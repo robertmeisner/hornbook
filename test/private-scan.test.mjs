@@ -59,8 +59,8 @@ test('placeholders, sandbox users, relative paths, SSH remotes, URL users and ve
   put(dir, 'ok.md', [
     'see /' + 'home/<name>/project and C:\\\\Users\\\\<you>\\\\x',
     '/' + 'home/alice/x, /' + 'home/bench/run, /' + 'home/codex, /' + 'Users/ok/, /' + 'home/a-person-with-a-long-name/x',
-    '$T/' + 'home/xdg and ${HOME}/' + 'home/q and ~/projects and ~/.claude',
-    'git@' + 'github.com:owner/repo.git and ssh://git@' + 'host.example.net/repo',
+    '<T>\\' + 'home\\AppData and $T/' + 'home/xdg and ${HOME}/' + 'home/q and ~/projects and ~/.claude',
+    'git@' + 'github.com:owner/repo.git and url.git@' + 'github.com:.insteadof and ssh://git@' + 'host.example.net/repo',
     'https://user@' + 'git.server.org/repo and pkg@1.2.3 and backlog.md@1.55.3 and plugin@marketplace',
     'dev@' + 'example.com, ci@' + 'build.test, x@' + 'host.invalid, 1+name@' + 'users.noreply.github.com',
   ].join('\n'));

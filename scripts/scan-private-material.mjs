@@ -11,8 +11,9 @@ import { fileURLToPath } from 'node:url';
 
 const COSTS = 'docs/costs.md';
 const SEP = String.raw`(?:\\+|/)`;
-// Not preceded by a word character, `$`, `}`, `)`, `.` or `-`, so a relative path such as `$T/home/xdg` is no match.
-const HOME = new RegExp(String.raw`(?<![\w$}).\-])(?:${SEP}home${SEP}|${SEP}Users${SEP}|[A-Za-z]:${SEP}Users${SEP})([<\w][\w.<>-]*)`, 'g');
+// Not preceded by a word character, `$`, `}`, `)`, `.` or `-`, so a relative path such as `$T/home/xdg` is no match; nor by
+// `>`, so a path after a placeholder such as `<T>\home\x` is no match either.
+const HOME = new RegExp(String.raw`(?<![\w$}).\->])(?:${SEP}home${SEP}|${SEP}Users${SEP}|[A-Za-z]:${SEP}Users${SEP})([<\w][\w.<>-]*)`, 'g');
 const PLACEHOLDER_NAMES = new Set(['alice', 'bob', 'carol', 'me', 'u', 'x', 'someone', 'tester', 'user', 'you', 'bench', 'codex', 'ok']);
 const EMAIL = /([\w.+-]+)@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![\w.-]*\w)/g;
 const PUBLIC_DOMAIN = /(?:^|\.)(?:example\.(?:com|org|net)|users\.noreply\.github\.com)$|\.(?:invalid|test)$/i;
@@ -33,8 +34,8 @@ function email(line) {
     // The user part of a `<scheme>://user@host` URL, ssh://git@host/ included.
     const token = line.slice(0, m.index).split(/[\s'"`(<\[]/).pop();
     if (token.includes('://')) continue;
-    // An SSH remote git@host:path.
-    if (m[1] === 'git' && /^[:/]/.test(line[m.index + m[0].length] ?? '')) continue;
+    // An SSH remote git@host:path, also in a rewrite key such as url.git@host:.
+    if (/(?:^|\.)git$/.test(m[1]) && /^[:/]/.test(line[m.index + m[0].length] ?? '')) continue;
     return true;
   }
   return false;

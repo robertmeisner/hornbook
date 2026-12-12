@@ -246,8 +246,19 @@ export function rules() {
     // hb ui shortens some text with an ellipsis on purpose, so only a box that hides its overflow without one counts.
     const style = getComputedStyle(el);
     const hides = (v) => v === 'hidden' || v === 'clip';
-    const across = hides(style.overflowX) && el.scrollWidth > el.clientWidth + 1 && style.textOverflow !== 'ellipsis';
-    const down = hides(style.overflowY) && el.scrollHeight > el.clientHeight + 1 && style.webkitLineClamp === 'none';
+    // The scroll size also counts a positioned decoration such as a ::after glow, which no range holds, so the
+    // contents themselves must reach past the box's padding edge.
+    let across = hides(style.overflowX) && el.scrollWidth > el.clientWidth + 1 && style.textOverflow !== 'ellipsis';
+    let down = hides(style.overflowY) && el.scrollHeight > el.clientHeight + 1 && style.webkitLineClamp === 'none';
+    if (across || down) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const c = range.getBoundingClientRect();
+      const box = el.getBoundingClientRect();
+      const [padLeft, padTop] = [box.left + el.clientLeft, box.top + el.clientTop];
+      across &&= c.right > padLeft + el.clientWidth + 1 || c.left < padLeft - 1;
+      down &&= c.bottom > padTop + el.clientHeight + 1 || c.top < padTop - 1;
+    }
     if (across || down) add('cut-off', el, `${quote(el)} needs ${el.scrollWidth} x ${el.scrollHeight} px in a box of ${el.clientWidth} x ${el.clientHeight} that hides the rest`);
   }
   // overlap: text rectangles bucketed by 40 px bands of the page, so a long page stays quick.

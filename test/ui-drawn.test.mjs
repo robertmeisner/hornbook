@@ -13,8 +13,11 @@ import { makeReady, refine, setup, snapshot, task } from './backlog-helpers.mjs'
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { bigLedger, boxFor, install, optionsFor, output, readyUrl } from './ui-page-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { statePath } from '../src/names.mjs';
 import { openUi } from '../src/ui.mjs';
+import { withPage } from '../src/ui-inspect.mjs';
 import { runScript } from '../src/ui-reads.mjs';
+import { writeJson } from '../src/util.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 
 const WIDTHS = [1440, 390];
@@ -133,6 +136,38 @@ describe('every view, drawn', { skip }, () => {
       assert.deepEqual(open.map((d) => d.line), [], `${view} breaks the drawn-page rules`);
     });
   }
+
+  // DH-1951: below 760 px the Updated label hangs under the top bar; with the newer-release banner shown it sits clear of
+  // the banner in Light, Dark and Green. The banner page is its own hb ui with an injected clock past the release reuse.
+  test('on a 390 px page with the release banner the Updated label and the banner do not overlap, in every theme', async (t) => {
+    const clock = { at: Date.parse('2026-12-11T23:39:00.000Z') };
+    const out = output();
+    const signals = new EventEmitter();
+    const dir = install(fixture(), { name: 'shop' });
+    const done = openUi([dir], optionsFor(boxFor('drawn-banner'), out, { signals, extra: { now: () => new Date(clock.at), metrics, setup: { doctor, env: {} } } }));
+    done.catch(() => {});
+    t.after(() => { signals.emit('SIGTERM'); return done.catch(() => {}); });
+    const url = new URL('/p/shop/overview', await readyUrl(out)).toString();
+    writeJson(statePath(dir, 'releases', 'rel-2', 'release.json'), { id: 'rel-2', tools: {} });
+    writeJson(statePath(dir, 'active.json'), { release: 'rel-2', content: 'rel-2-content', history: [] });
+    clock.at += 6000;
+    const boxes = () => Object.fromEntries(['live-status', 'release-banner'].map((id) => {
+      const el = document.getElementById(id);
+      if (!el) return [id, null];
+      const b = el.getBoundingClientRect();
+      return [id, { top: b.top, bottom: b.bottom, left: b.left, right: b.right }];
+    }));
+    for (const theme of ['light', 'dark', 'green']) {
+      const preload = `try{localStorage.setItem('hb-theme',${JSON.stringify(theme)})}catch(e){}`;
+      const features = [{ name: 'prefers-color-scheme', value: theme === 'dark' ? 'dark' : 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }];
+      const got = await withPage(browser, url, { width: 390, features, preload }, ({ evaluate }) => evaluate(`(${boxes})()`));
+      const label = got['live-status'];
+      const banner = got['release-banner'];
+      assert.ok(label && banner, `${theme}: the page draws the Updated label and the release banner`);
+      const apart = label.bottom <= banner.top || banner.bottom <= label.top || label.right <= banner.left || banner.right <= label.left;
+      assert.ok(apart, `${theme}: the Updated label ${JSON.stringify(label)} is clear of the release banner ${JSON.stringify(banner)}`);
+    }
+  });
 
   test('a planted page that breaks every rule is reported for each rule, naming its view, width, theme and element', async (t) => {
     const planted = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0">

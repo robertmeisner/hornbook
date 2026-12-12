@@ -591,7 +591,7 @@ div.setup{display:grid;gap:18px}
 .part-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 14px;margin:0 0 14px}
 .part-head h2{margin:0;font-size:var(--text-lg);letter-spacing:-.01em}
 .part-head>.how-link{margin:0 auto 0 -6px}
-.setup .part-def{margin:-6px 0 14px;font-size:var(--text-md);color:var(--muted)}
+.setup .part-def{margin:0 0 14px;font-size:var(--text-md);color:var(--muted)}
 .setup .setup-problems{margin:0 0 12px;padding:10px 14px 10px 30px;border:1px solid color-mix(in srgb,var(--warn) 22%,transparent);border-radius:var(--radius);background:var(--warn-bg);color:var(--warn);font-size:var(--text-sm)}
 .setup .setup-problems li+li{margin-top:4px}
 .guide-link,.guide-missing{display:block}

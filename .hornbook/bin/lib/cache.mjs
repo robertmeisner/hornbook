@@ -60,10 +60,24 @@ const ANSWER = { m: (v) => v === null || isId(v), a: (v) => typeof v === 'boolea
 const validAnswer = (k, v) => ANSWER[k.split(':')[0]]?.(v) ?? false;
 
 const cacheRoot = (common, route) => common && path.join(common, route ? `hb/workflow/${route}/cache` : 'hb/cache');
-// The answers stored in dir, none in a shallow repository or when the file cannot be read.
+// answers.json's mark: the patch-id format of its `p` and `q` answers, the one historyAnswers uses (DH-2000).
+const MARK = 'format';
+// The kinds another script version's answers lend a version that has no answers.json yet: they hold for fixed commits
+// whatever the code version; `o` and `v` (state.mjs, pointKey) depend on it and are worked out again.
+const TAKEN_KINDS = new Set(['a', 'm', 'c', 'f', 'p', 'q']);
+const answerObject = (d) => (d && typeof d === 'object' && !Array.isArray(d) ? d : null);
+// The answers stored in dir, none in a shallow repository or when the file cannot be read. Without a file of its own,
+// the TAKEN_KINDS answers of the most recently used other version in the same folder, when its file has the current mark.
 const storedAnswers = (common, dir) => {
-  const disk = dir && !fs.existsSync(path.join(common, 'shallow')) ? readJson(path.join(dir, 'answers.json')) : null;
-  return new Map(disk && typeof disk === 'object' && !Array.isArray(disk) ? Object.entries(disk) : []);
+  if (!dir || fs.existsSync(path.join(common, 'shallow'))) return new Map();
+  const file = path.join(dir, 'answers.json');
+  if (fs.existsSync(file)) return new Map(Object.entries(answerObject(readJson(file)) ?? {}));
+  const root = path.dirname(dir);
+  const newest = attempt(() => fs.readdirSync(root, { withFileTypes: true }), []).filter((e) => e.isDirectory() && e.name !== path.basename(dir))
+    .map((e) => ({ name: e.name, used: mtime(path.join(root, e.name, 'used')) })).sort((a, b) => b.used - a.used)[0];
+  const other = newest && answerObject(readJson(path.join(root, newest.name, 'answers.json')));
+  if (other?.[MARK] !== HISTORY_FORMAT || Object.keys(other).length > MAX_ANSWERS + 1) return new Map();
+  return new Map(Object.entries(other).filter(([k, v]) => TAKEN_KINDS.has(k.split(':')[0]) && validAnswer(k, v)));
 };
 
 // The answers openCache stores, for a read-only load: read from disk on first use, new ones kept in memory only. It
@@ -299,10 +313,14 @@ export function openCache(common, scriptHash, route, { readOnly = false } = {}) 
     },
     remember(key, value) { loadAnswers().set(key, value); added.set(key, value); },
     flush() {
-      if (!dir || readOnly || !added.size || fs.existsSync(path.join(common, 'shallow'))) return;
-      const disk = readJson(path.join(dir, 'answers.json'));
-      const base = disk && typeof disk === 'object' && !Array.isArray(disk) && Object.keys(disk).length <= MAX_ANSWERS ? disk : {};
-      writeFile(path.join(dir, 'answers.json'), JSON.stringify({ ...base, ...Object.fromEntries(added) }));
+      if (!dir || readOnly || fs.existsSync(path.join(common, 'shallow'))) return;
+      const file = path.join(dir, 'answers.json');
+      const own = fs.existsSync(file);
+      // The first save of a version keeps the answers it took from another version (storedAnswers), also with none new.
+      if (!added.size && (own || !answers?.size)) return;
+      const disk = own ? readJson(file) : Object.fromEntries(answers);
+      const base = answerObject(disk) && Object.keys(disk).length <= MAX_ANSWERS ? disk : {};
+      writeFile(file, JSON.stringify({ ...base, ...Object.fromEntries(added), [MARK]: HISTORY_FORMAT }));
       added.clear();
     },
   };

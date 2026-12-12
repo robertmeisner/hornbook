@@ -69,7 +69,7 @@ difference, and report the cost finding unchanged only when the run record's `co
 
 The four free probes copy `test/fixtures/probe/archon/` into an isolated project, start the installed Archon with
 `ARCHON_HOME`, `HOME` and `USERPROFILE` in a fresh folder under `<store>/probe/<time>/`, with no model key, and
-run no model call. The fixture workflows name no provider: their steps are bash only, and Archon 0.18.0 refuses to
+run no model call. The fixture workflows name no provider: their steps are bash only, and Archon 0.19.0 refuses to
 load a workflow that names a provider the probe's empty home has not installed. The offline tests start
 `test/fixtures/probe/archon/stub.mjs` instead, named by `HB_TEST_ARCHON`; it refuses such a workflow the same way.
 

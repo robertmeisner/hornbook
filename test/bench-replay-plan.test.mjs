@@ -81,7 +81,7 @@ test('approval: --plan on a set over the unapproved size prints its estimate and
   assert.match(text.stdout, /3 tasks × 2 arms = 6 attempts on claude\/replay-model, effort high/);
   assert.match(text.stdout, /harness \(harness\): the run's model claude\/replay-model; estimate \$3\.75 from the tasks' recorded run costs, 1 of 3 tasks unknown/);
   assert.match(text.stdout, /direct \(direct\): the run's model claude\/replay-model; up to \$450\.00, its cap of \$150\.00 per attempt/);
-  assert.match(text.stdout, /Estimated cost: \$453\.75, plus 1 tasks of unknown cost per harness-kind arm: DH-3/);
+  assert.match(text.stdout, /Estimated cost: \$453\.75, plus 1 task of unknown cost per harness-kind arm: DH-3/);
   assert.match(text.stdout, /A run needs --approved: more than 2 tasks of 2 arms/);
   assert.equal(run.status, 1, run.stdout);
   assert.match(run.stderr, /3 instances; a run of more than 2 needs --approved/);

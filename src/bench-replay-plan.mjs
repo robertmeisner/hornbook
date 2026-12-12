@@ -9,6 +9,7 @@ import { readMetricSources } from './metrics.mjs';
 
 const cents = (usd) => Math.round(usd * 100) / 100;
 const money = (usd) => `$${usd.toFixed(2)}`;
+const count = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 // Each task's recorded cost: the sum of its runs' usd, or null when no run of it recorded one.
 function recordedCosts(sources, ids) {
@@ -52,12 +53,12 @@ const setupText = (arm, p) => {
 };
 
 export const replayPlanText = (p) => [
-  `bench-replay plan: ${p.tasks.length} tasks × ${p.arms.length} arms = ${p.attempts} attempts on ${p.model}, effort ${p.effort}`,
+  `bench-replay plan: ${count(p.tasks.length, 'task')} × ${count(p.arms.length, 'arm')} = ${count(p.attempts, 'attempt')} on ${p.model}, effort ${p.effort}`,
   ...p.arms.map((a) => `  ${a.name} (${a.kind}): ${setupText(a, p)}${a.overlay ? `, overlay ${a.overlay}` : ''}; `
     + (a.kind === 'harness'
       ? `estimate ${money(a.estimateUsd)} from the tasks' recorded run costs${a.unknown.length ? `, ${a.unknown.length} of ${p.tasks.length} tasks unknown` : ''}`
       : `up to ${money(a.estimateUsd)}, its cap of ${money(a.capUsd)} per attempt`)),
-  `Estimated cost: ${money(p.estimateUsd)}${p.unknown.length ? `, plus ${p.unknown.length} tasks of unknown cost per harness-kind arm: ${p.unknown.join(', ')}` : ''}`,
+  `Estimated cost: ${money(p.estimateUsd)}${p.unknown.length ? `, plus ${count(p.unknown.length, 'task')} of unknown cost per harness-kind arm: ${p.unknown.join(', ')}` : ''}`,
   p.needsApproval
     ? `A run needs --approved: more than ${p.maxUnapproved} tasks of ${p.arms.length} arms is a paid heavy run, the owner's decision`
     : 'A run needs no --approved',

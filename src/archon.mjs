@@ -2131,6 +2131,12 @@ function rejectionNote({ receipt, returnTo, reason }) {
   return `The owner rejected the finished work (receipt ${receipt}, return stage ${returnTo}). Reason: ${text}`;
 }
 
+// A fast-lane task's size limits as one run-input note, so its builder keeps the change within them or says early that
+// it cannot (DH-2003). The classes follow fastLanePathClass in components/backlog/lib/fast-lane.mjs.
+function fastLaneLimitNote({ maxFiles, maxLines, maxSupportFiles, maxSupportLines }) {
+  return `This task is on the fast lane, so its change from the task's base must stay within at most ${maxFiles} source files and ${maxLines} source lines, and at most ${maxSupportFiles} support files and ${maxSupportLines} support lines (added plus removed). Support files are files under a test/, tests/, docs/, changelog.d/ or .changeset/ folder, files whose name holds .test., README.md and CHANGELOG files; every other file counts as source, a one-line edit included. Harness-managed files (the .hornbook/, .harness/, .agents/, .claude/ and .archon/ folders and the harness lock file) may not change at all. The size is checked after the review, and a change over a limit goes back to the full route and is planned and built again. When the outcome cannot fit, stop before the checks with a coordinator: item that names the files it needs.`;
+}
+
 // The task's own content: what a recorded decision or note changes. The ledger commit and the derived claim and gate
 // state move without one — every run receipt advances the ledger, and an earlier commit moves the gates — so a stop
 // answer is judged on this alone, never on the whole pinned `hb task show`.
@@ -2338,6 +2344,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     const outstanding = (status.repairs ?? []).filter((r) => !r.repair);
     const repairNotes = outstanding.length ? `Accepted code findings needing repair:\n${outstanding.map((r) => `${r.receipt}#${r.finding} (${r.severity}, head ${r.head}): ${r.text}`).join('\n')}` : '';
     const rejectionNotes = status.rejection ? rejectionNote(status.rejection) : '';
+    const limitNote = status.fastLane?.selected && status.fastLane.limits ? fastLaneLimitNote(status.fastLane.limits) : '';
     message = runMessage({ id: show.id, version: show.version, title: show.meta.title, meta: show.meta, sections: show.sections }, { batchBaseline: status.batchBaseline, integration, notes: undefined, ...(route.key && { base: route.ref(integration) }) });
     const runHead = noWorktree ? 'HEAD' : route.ref(`hb/task/${task}`);
     const merges = status.batchBaseline && git(project, 'rev-list', '--merges', runHead, '--not', status.batchBaseline, route.ref(integration));
@@ -2345,7 +2352,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     message += `\n\n${taskContext(project, show)}`;
     // Each protected reference follows the task context line, for the provenance gate to verify and copy (DH-1636).
     for (const line of referenceLines(project, task)) message += `\n${line}`;
-    message += `\n${runInputLine([originalMessage, repairNotes, rejectionNotes].filter(Boolean))}`;
+    message += `\n${runInputLine([originalMessage, repairNotes, rejectionNotes, limitNote].filter(Boolean))}`;
     message += `\n\nClaim baseline: ${status.claim.baseline ?? 'unavailable'}`;
     base = `hb/task/${task}`;
   } else if (task && kind === 'hornbook-groom') {

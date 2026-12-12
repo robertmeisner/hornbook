@@ -1653,17 +1653,20 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const worked = list.some((r) => !['migrated', 'handover', 'role-change'].includes(r.type)) || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
   let fastLane = null;
-  if (!historical && selected?.attestation === 'observable' && fastLaneSettings(model.hb).enabled) {
+  const laneSettings = fastLaneSettings(model.hb);
+  if (!historical && selected?.attestation === 'observable' && laneSettings.enabled) {
     // The task's own patch, as lane prep compares it: from the merge base of the reviewed head with the integration branch,
     // so a refresh merge adds none of main's files (DH-1106). An eligible attestation's base stays while both still hold
     // it, so the digest survives the integration push; before that push no common ancestor is newer than the merge base.
     const held = (b) => !!b && !!integrationTip && ask().isAncestor(b, reviewedHead) && ask().isAncestor(b, integrationTip);
     const kept = repo && reviewedHead ? last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.head === reviewedHead && r.attestation === 'eligible' && held(r.base))) : null;
     const base = kept?.base ?? (repo && reviewedHead && integrationTip ? ask().mergeBase(reviewedHead, integrationTip) : null) ?? batchBaseline;
-    const diff = repo ? fastLaneDiff(repo, base, reviewedHead, fastLaneSettings(model.hb)) : { reason: 'diff unavailable' };
+    const diff = repo ? fastLaneDiff(repo, base, reviewedHead, laneSettings) : { reason: 'diff unavailable' };
     // A support-cap overage counts as attested only with the attesting reason (DH-1534).
     const attestation = last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.base === base && r.head === reviewedHead && r.digest === diff.digest && r.attestation === 'eligible' && (!diff.supportOver || (typeof r.reason === 'string' && !!r.reason.trim()))));
-    fastLane = { selected: true, eligible: !!attestation && !diff.reason && headReviewed, reason: diff.reason ?? (!attestation ? diff.supportOver ?? 'diff attestation missing or stale' : !headReviewed ? 'revision changed after review' : null), base, ...(!diff.reason && { digest: diff.digest }), ...(!diff.reason && !attestation && diff.supportOver && { attestable: true }),
+    // The limits in force travel with the lane, so a build can name them to its builder before it starts (DH-2003).
+    const { maxFiles, maxLines, maxSupportFiles, maxSupportLines } = laneSettings;
+    fastLane = { selected: true, limits: { maxFiles, maxLines, maxSupportFiles, maxSupportLines }, eligible: !!attestation && !diff.reason && headReviewed, reason: diff.reason ?? (!attestation ? diff.supportOver ?? 'diff attestation missing or stale' : !headReviewed ? 'revision changed after review' : null), base, ...(!diff.reason && { digest: diff.digest }), ...(!diff.reason && !attestation && diff.supportOver && { attestable: true }),
       // The command that attests it, named only where it would not refuse: a reviewed open task at VERIFY with an attestable diff (DH-1717).
       ...(stage === 'VERIFY' && !closed && headReviewed && !diff.reason && !attestation && { next: `hb task fast-lane-diff ${id}` }) };
   }

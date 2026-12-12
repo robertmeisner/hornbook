@@ -105,7 +105,7 @@ test('a build of a fast-lane task carries one note naming its limits, the suppor
   assert.match(note, /at most 2 source files and 300 source lines/);
   assert.match(note, /at most 6 support files and 600 support lines/);
   for (const part of ['test/', 'tests/', 'docs/', 'changelog.d/', '.changeset/', '.test.', 'README.md', 'CHANGELOG']) assert.ok(note.includes(part), part);
-  assert.match(note, /harness-managed/);
+  assert.match(note, /harness-managed files .* may not change/i);
   assert.match(note, /stop before the checks with a coordinator: item that names the files it needs/);
 });
 

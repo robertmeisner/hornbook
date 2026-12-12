@@ -85,9 +85,9 @@
       "kind": "plugin", "source": { "type": "local", "path": "../../components/core" }
     },
     "read-guard": {
-      "description": "Read-guard is a Claude Code plugin that stops unbounded reads of large files and offers a cheap reading subagent instead.",
+      "description": "Read-guard is a Claude Code plugin that stops unbounded reads of large files, refuses a find of the whole disk and offers a cheap reading subagent instead.",
       "rationale": "The harness uses it to keep large files from filling an agent's context and raising the cost of every later turn.",
-      "effect": "Without it agents may read whole large files, which costs more tokens and time; the saving is small and unmeasured, so turning it off is low risk.",
+      "effect": "Without it agents may read whole large files, which costs more tokens and time, and a find of the whole disk can hold a step open long after its answer (once for 22 minutes).",
       "kind": "plugin", "source": { "type": "local", "path": "../../components/hb-read-guard" }
     },
     "shell-guard": {

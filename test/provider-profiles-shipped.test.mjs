@@ -1,5 +1,5 @@
 // DH-1564: this repository's own hornbook.json names its provider profiles (the owner's own Claude subscription, the
-// default since DH-1772, builds and code reviews on Codex since DH-1998, Claude work subscription, Claude API key, Pi on the
+// builds and code reviews on Codex by default, Claude work subscription, Claude API key, Pi on the
 // Anthropic API, and Codex since DH-1926). The policy is read and compiled as shipped; the run checks use a fixture project whose
 // roster is compiled from that policy, with the committed login folders swapped for a disposable one and only synthetic
 // credentials, so no real account, key or network is touched.
@@ -9,6 +9,7 @@ import path from 'node:path';
 import test, { afterEach } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { preflightReport, prepareRun } from '../src/archon.mjs';
+import { modelClassOf } from '../src/model-classes.mjs';
 import { loadManifest } from '../src/manifest.mjs';
 import { compileProfiles } from '../src/models.mjs';
 import { variantFile } from '../src/provider-profiles.mjs';
@@ -19,7 +20,7 @@ import { placeStandIn } from './stand-in-binary.mjs';
 const REPO = path.resolve(import.meta.dirname, '..');
 const KEY = 'CORI_CLAUDE_API_KEY';
 const SENTINEL = 'sentinel-dh1564-not-a-real-key';
-const IDS = ['claude-personal', 'codex-builds', 'claude-subscription', 'claude-api', 'pi', 'codex'];
+const IDS = ['codex-builds', 'claude-personal', 'claude-subscription', 'claude-api', 'pi', 'codex'];
 const platform = `${process.platform}-${process.arch}`;
 const ARCHON = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
 
@@ -44,7 +45,7 @@ function withEnv(values) {
 }
 afterEach(() => { while (setters.length) setters.pop()(); });
 
-test('shipped profiles: hornbook.json allows claude-personal, codex-builds, claude-subscription, claude-api, pi and codex in that order, without failover', () => {
+test('shipped profiles: hornbook.json allows codex-builds, claude-personal, claude-subscription, claude-api, pi and codex in that order, without failover', () => {
   const policy = shipped.providerProfiles;
   assert.ok(policy, 'hornbook.json carries a providerProfiles policy');
   assert.deepEqual(policy.allowed, IDS);
@@ -95,8 +96,9 @@ test('shipped profiles: codex-builds builds and reviews code on GPT-6.3-Astra an
   assert.deepEqual(profile.providers.sort(), ['claude', 'codex']);
   const own = shipped.providerProfiles.profiles;
   assert.deepEqual(profile.accounts, { claude: own['claude-personal'].accounts.claude, codex: own.codex.accounts.codex });
-  assert.equal(shipped.modelClasses['gpt-6.3-astra'], 'frontier');
-  assert.equal(shipped.providerProfiles.allowed[0], 'claude-personal', 'claude-personal stays the standard choice');
+  assert.equal(modelClassOf('gpt-6.3-astra'), 'frontier');
+  assert.equal(shipped.modelClasses?.['gpt-6.3-astra'], undefined);
+  assert.equal(shipped.providerProfiles.allowed[0], 'codex-builds');
 });
 
 test('shipped profiles: each compiles with the repository workflows on its own route', () => {
@@ -165,7 +167,7 @@ function project() {
   writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   writeFile(path.join(p, '.archon/workflows/hornbook/demo/demo.yaml'), variant(conventional));
-  return { root, p, subFolder };
+  return { root, p, subFolder, codexHome };
 }
 
 // The Archon stand-in of test/provider-profiles-run.test.mjs: a link to this node binary (a launcher under Bun, DH-1911)
@@ -185,8 +187,8 @@ function standIn(root) {
 const auth = () => ({ claude: true, codex: true });
 const unmet = (report) => report.lines.filter((l) => l.startsWith('unmet:')).join('\n');
 
-test('shipped profiles: an unset key refuses claude-api and pi before Archon, and the two subscriptions, claude-personal the default, still resolve', () => {
-  const { p, root, subFolder } = project();
+test('shipped profiles: an unset key refuses claude-api and pi before Archon, and codex-builds and both Claude subscriptions still resolve', () => {
+  const { p, root, subFolder, codexHome } = project();
   const stand = standIn(root);
   withEnv({ [KEY]: undefined });
   const env = { ...process.env };
@@ -204,11 +206,12 @@ test('shipped profiles: an unset key refuses claude-api and pi before Archon, an
   }
   assert.deepEqual(stand.calls(), [], 'no Archon process was started for a refused profile');
   assert.equal(fs.existsSync(path.join(p, '.harness/runs.jsonl')), false, 'no run was recorded on another profile');
-  // A run without --profile takes the first allowed profile, the owner's own subscription, with no key set.
-  for (const [requested, id] of [[undefined, 'claude-personal'], ['claude-personal', 'claude-personal'], ['claude-subscription', 'claude-subscription']]) {
+  // A run without --profile takes the first allowed profile, with no key set.
+  for (const [requested, id] of [[undefined, 'codex-builds'], ['claude-personal', 'claude-personal'], ['claude-subscription', 'claude-subscription']]) {
     const sub = preflightReport(p, 'demo', { noWorktree: true, env, auth, profile: requested });
     assert.equal(sub.ok, true, sub.lines.join('\n'));
-    assert.ok(sub.lines.some((l) => l.startsWith(`profile: ${id} (`) && l.endsWith(`accounts claude ${subFolder})`)), sub.lines.join('\n'));
+    const folders = id === 'codex-builds' ? `claude ${subFolder}, codex ${codexHome}` : `claude ${subFolder}`;
+    assert.ok(sub.lines.some((l) => l.startsWith(`profile: ${id} (`) && l.endsWith(`accounts ${folders})`)), sub.lines.join('\n'));
   }
 });
 
@@ -220,7 +223,7 @@ test('shipped profiles: with the key set all six resolve, and its value reaches 
   const outputs = [];
   const scratch = [];
   for (const requested of [undefined, ...IDS]) {
-    const id = requested ?? 'claude-personal';
+    const id = requested ?? 'codex-builds';
     const report = preflightReport(p, 'demo', { noWorktree: true, env, auth, profile: requested });
     assert.equal(report.ok, true, report.lines.join('\n'));
     assert.ok(report.lines.some((l) => l.startsWith(`profile: ${id} (`)), report.lines.join('\n'));

@@ -1,13 +1,14 @@
 // DH-811: the activation check (src/upgrade.mjs) gives a reader that exports a point reader that reader, and a reader that
 // does not the snapshot lookup it was written for, and still refuses a pair that derives a different stage.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import cp, { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { upgrade } from '../src/upgrade.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
-import { refine, task, tmp } from './backlog-helpers.mjs';
+import { advance, makeReady, refine, task, tmp } from './backlog-helpers.mjs';
+import { syncBuiltins } from './runtime-fakes.cjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -143,4 +144,62 @@ test('a task list that cannot be read stops a candidate with the same reader fil
   await assert.rejects(upgrade(p, { validate }), /backlog reader: tasks\/broken\.md: /);
   assert.equal(readActive(p).release, first.release);
   assert.deepEqual(files.map((f) => fs.readFileSync(f)), before);
+});
+
+// DH-2004: the comparison gives the active reader the answers kept on disk, and the candidate too while its code that asks
+// git (asker in lib/state.mjs, lib/patch-id.mjs) is the active one's; a candidate that changes that code asks git itself.
+// A project whose DH-1 is DONE and whose answers a status read has just kept.
+async function finished() {
+  const p = project();
+  use(p, reader(path.join(tmp(), 'ledger.log'), {}, p));
+  assert.equal((await upgrade(p, { validate })).activated, true);
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'A task'], { as: 'claude:coord' });
+  refine(p, 'DH-1', 'claude:coord');
+  makeReady(p, 'DH-1');
+  task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+  advance(p, 'DH-1', 'DONE');
+  assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'DONE');
+  return p;
+}
+// A source edit that fails when its text is not there, so a candidate never silently equals the active reader.
+const swap = (from, to) => (s) => { assert.ok(s.includes(from), `missing: ${from}`); return s.replace(from, to); };
+// The `git patch-id` and `git merge-base` processes started in p while fn runs.
+async function gitAsks(p, fn) {
+  const asked = [];
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(command, args, options) {
+    if (command === 'git' && options?.cwd === p && ['patch-id', 'merge-base'].includes(args?.[0])) asked.push(args.join(' '));
+    return original.call(this, command, args, options);
+  };
+  syncBuiltins();
+  try { return { result: await fn(), asked }; } finally { cp.spawnSync = original; syncBuiltins(); }
+}
+
+test('a candidate that changes another function of lib/state.mjs starts no patch-id or merge-base for a kept answer', async () => {
+  const p = await finished();
+  use(p, reader(path.join(tmp(), 'ledger.log'), { state: swap('  const s = hb ?? {};\n', '  const s = hb || {};\n') }, p));
+  const { result, asked } = await gitAsks(p, () => upgrade(p, { validate }));
+  assert.equal(result.activated, true);
+  assert.deepEqual(asked, [], 'every patch-id and merge-base answer is kept');
+  assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'DONE');
+});
+
+// Each wrong candidate has a project of its own: a refused candidate's build folder is reused by the next build, and this
+// process would import that folder's modules from its module cache.
+const refused = /backlog task DH-1: active stage DONE, candidate stage (?!DONE)\w+/;
+
+test('a candidate whose asker answers wrong is refused although the right answers are kept', async () => {
+  const p = await finished();
+  use(p, reader(path.join(tmp(), 'ledger.log'), { state: swap('return { value: res.ok, keep: res.status', 'return { value: !res.ok, keep: res.status') }, p));
+  await assert.rejects(upgrade(p, { validate }), refused);
+});
+
+test('a candidate whose lib/patch-id.mjs answers wrong is refused although the right answers are kept', async () => {
+  const p = await finished();
+  const dir = reader(path.join(tmp(), 'ledger.log'), {}, p);
+  const file = path.join(dir, 'lib/patch-id.mjs');
+  fs.writeFileSync(file, swap("value: res.stdout.split(' ')[0] || 'empty'", 'value: b')(fs.readFileSync(file, 'utf8')));
+  use(p, dir);
+  await assert.rejects(upgrade(p, { validate }), refused);
 });

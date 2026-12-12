@@ -61,7 +61,8 @@ export function flowLines(f) {
   const [n, unit] = f.estimate.hours ? [f.estimate.hours, 'hour'] : [f.estimate.days, 'day'];
   const estimate = f.estimate.none ? `none (${f.estimate.none})`
     : `about ${n} ${unit}${n === 1 ? '' : 's'} for ${f.estimate.open} open task${f.estimate.open === 1 ? '' : 's'} at ${f.estimate.perDay}/day`;
-  return [`flow (last ${f.days} days): started ${f.started.perDay}/day, landed ${f.landed.perDay}/day; VERIFY ${f.verify}${f.behind ? ', landing behind starts' : ''}; estimate: ${estimate}`,
+  const warning = f.behind ? `; last 24 hours: ${f.landed.windows[0]} landed, ${f.started.windows[0]} started, landing is behind` : '';
+  return [`flow (last ${f.days} days): started ${f.started.perDay}/day, landed ${f.landed.perDay}/day; VERIFY ${f.verify}${warning}; estimate: ${estimate}`,
     ...(f.bottleneck ? [`bottleneck: landing (fewer landed than started 2 days running, VERIFY ${f.verify}); land bigger batches (pump.lane in hornbook.json) or start fewer builds (hb pump --builds)`] : [])];
 }
 

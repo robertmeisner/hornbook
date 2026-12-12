@@ -3682,7 +3682,14 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     // A blocked result, a resume judgement or a pending stop wins. Otherwise a failed implement node's own error names
     // the cause in place of the missing-status or unfinished verdict, when the run's states can be read.
     if (!result.ok && (result.blocked || result.cannotStart)) die(result.message);
-    if (!result.ok) die(failedNode(runNodes(), ['implement']) ?? `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`);
+    // A fast-lane build whose last try still failed a check ends on the full route (DH-1984), but only when the tries ran
+    // out: Archon names no failed implement node or reports its iteration limit. Any other node failure is named alone.
+    if (!result.ok) {
+      const node = failedNode(runNodes(), ['implement']);
+      const incomplete = `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`;
+      if (result.fullRoute && (!node || /exceeded max iterations/i.test(node))) die([result.fullRoute, incomplete, node].filter(Boolean).join('; '));
+      die(node ?? incomplete);
+    }
     return;
   }
   writeJson(saved, { ok: false, message: 'implement report is being evaluated', checks: 'not-run' });
@@ -3707,7 +3714,8 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
   // Checks that could not start end the tries (DH-689): at once when the project's own check says so, and otherwise
   // when the same cause comes back, because the first time the implementer's own change may have caused it.
   let cannot = null;
-  // A failed verify check that only this change's own regressions explain goes to the next try on the fast lane too (DH-1805).
+  // A failed check that goes to the next try on the fast lane too: the quick check (DH-1984), or a verify check that only
+  // this change's own regressions explain (DH-1805).
   let ownFailure = false;
   if (!decisions.length && !error && status.complete) {
     writeJson(saved, { ok: false, completeReport: true, message: 'completion gates are still running', checks: 'not-run' });
@@ -3725,6 +3733,8 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
       const quick = spawnHidden(process.execPath, [process.argv[1], 'checks', outDir, 'implement'], caller);
       if (quick.status !== 0) {
         checksState = 'failed';
+        // Only a quick tier: without tiers this pass is the whole suite, whose fast-lane rule stays as it was.
+        ownFailure = !!tierConfig();
         items.push(`run: checks gate: ${`${quick.stdout ?? ''}${quick.stderr ?? ''}`.trim() || 'process failed'}`);
       } else if (tierConfig()) {
         fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
@@ -3745,13 +3755,15 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     }
   }
   const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x))];
-  const fastFailure = checksState === 'failed' && !ownFailure ? fastLaneContext(outDir) : null;
-  const rule = decisions.length ? 'coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place (main checkout means the main checkout, not the run worktree)'  : fastFailure ? `fast lane check failed; use hb task fast-lane ${fastFailure.id} --full --as <coordinator-or-po>, then hb deliver ${fastFailure.id} for full route repair, independent review and fresh checks` : '';
+  const lane = checksState === 'failed' ? fastLaneContext(outDir) : null;
+  // A fast-lane check failure stops at once unless the next try may repair it; the last try's failure still names this route.
+  const fullRoute = lane ? `fast lane check failed; use hb task fast-lane ${lane.id} --full --as <coordinator-or-po>, then hb deliver ${lane.id} for full route repair, independent review and fresh checks` : '';
+  const rule = decisions.length ? 'coordinator-owned work stops retries; answer questions with --criterion and --answer or mark actions with --done after doing them at the named place (main checkout means the main checkout, not the run worktree)'  : ownFailure ? '' : fullRoute;
   // Not a coordinator stop: nothing in the task has to change before the next run, so `blocked` stays false.
   const stop = cannot && !rule ? `${blockedText(cannot)}; this is not a result about the change, so no further try, review or check is spent on it. Fix the cause, then start the run again` : '';
   const message = [rule || stop, ...ordered].filter(Boolean).join('; ') || 'complete';
   const ok = !error && status.complete && !items.length && !rule;
-  const result = { ok, blocked: !!rule, ...(decisions.length && { pendingDecision: true }), ...(stop && { cannotStart: cannot.cause }), message, count: items.length, checks: checksState, ...(decisions.length ? { coordinatorItems: decisions } : {}) };
+  const result = { ok, blocked: !!rule, ...(decisions.length && { pendingDecision: true }), ...(stop && { cannotStart: cannot.cause }), message, count: items.length, checks: checksState, ...(fullRoute && { fullRoute }), ...(decisions.length ? { coordinatorItems: decisions } : {}) };
   writeJson(saved, result);
   const run = process.env.WORKFLOW_ID;
   let evaluation;

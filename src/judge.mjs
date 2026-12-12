@@ -13,6 +13,7 @@ import { reads } from './bench-replay-select.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { releaseLimits } from './limits.mjs';
 import { readMetricSources } from './metrics.mjs';
+import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
 import { repairLinks } from './metrics-later-fixes.mjs';
 import { statePath } from './names.mjs';
 import { git, readJson, runAsync } from './util.mjs';
@@ -83,12 +84,19 @@ export async function runJudge(project, { task, actor, profile }, run = runAsync
   const w = await hb('run', '--wait', started.run, '--as', actor, '--json');
   const waited = parsed(w);
   if (!w.ok || waited?.verdict !== 'passed') throw new Error(`run ${started.run}: ${waited?.verdict ? `ended ${waited.verdict}` : reason(w)}`);
-  const answer = waited.artifacts ? readJson(path.join(waited.artifacts, 'answer.json'), null) : null;
+  let artifacts;
+  for (const { row } of runJournalRows(readRunJournal(project))) {
+    if (row?.run === started.run && row.workflow === JUDGE && row.verdict === 'passed') artifacts = row.artifacts;
+  }
+  if (!artifacts) throw new Error(`run ${started.run}: no verdict row with an artifacts folder in the run journal`);
+  const { record } = runRecordReader(project)(artifacts);
+  if (!record) throw new Error(`run ${started.run}: its run-record.json cannot be read`);
+  const answer = readJson(path.resolve(project, artifacts, 'answer.json'), null);
   if (!Array.isArray(answer?.answers)) throw new Error(`run ${started.run}: its answer.json cannot be read`);
-  const b = waited.bindings?.judge;
+  const b = record.bindings?.judge;
   return {
-    run: started.run, answers: answer.answers, profile: waited.profile?.id ?? null,
-    model: b ? `${b.provider}/${b.resolvedModel ?? b.requestedModel}` : null, usd: waited.spend?.usd ?? waited.costUsd ?? null, billing: waited.billing ?? null,
+    run: started.run, answers: answer.answers, profile: record.profile?.id ?? null,
+    model: b ? `${b.provider}/${b.resolvedModel ?? b.requestedModel}` : null, usd: record.spend?.usd ?? record.costUsd ?? null, billing: record.billing ?? null,
   };
 }
 

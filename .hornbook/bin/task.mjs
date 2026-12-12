@@ -3,7 +3,7 @@
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
 import { documents } from './lib/documents.mjs';
 import { authorizationProblems, authorizationStatement, freezeSelection, handoverRequest } from './lib/handover.mjs';
-import { fastLaneSettings, fastLaneDiff, fastLaneCriteriaProblem, fastLaneProposal } from './lib/fast-lane.mjs';
+import { fastLaneSettings, fastLaneDiff, fastLaneCriteriaProblem, fastLaneHarnessProblem, fastLaneProposal } from './lib/fast-lane.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -2755,7 +2755,7 @@ const commands = {
         if (!proposal?.eligible) throw refuse(proposal?.reasons.join('; ') || 'no eligible fast lane proposal for this task version');
       } else {
         if (opts.attest !== 'observable') throw refuse('use --attest observable after inspecting every criterion');
-        const problem = fastLaneCriteriaProblem(t);
+        const problem = fastLaneCriteriaProblem(t) ?? fastLaneHarnessProblem(t, call.project);
         if (problem) throw refuse(problem);
       }
       // Older task scripts recognize observable selections and tolerate an extra basis field.

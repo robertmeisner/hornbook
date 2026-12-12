@@ -23,6 +23,7 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 ## How it moves
 
 - The colour fields drift by the clock, so a reload keeps their place unless the page rested.
+- While you work in the page, the colour fields and the streaks move in small steps once a second, too small to notice, instead of every frame, so the graphics card is not kept busy redrawing the backdrop under the glass. The pulsing dots and a running step's flow keep moving smoothly.
 - The page rests after a minute without use, or at once when its window is not in front: the drift, the streaks, the pulses, the waiting bars and the scroll motion stand still where they are, so the graphics card goes quiet. The next mouse move, key, touch or wheel turn, or the window coming back in front, wakes the page and everything goes on from where it stopped. The counting clocks and the live updates keep going while it rests.
 - In a browser with scroll timelines, scrolling moves the page. A chroma line under the top bar fills, and the title photo sinks and blurs away. The title splits into colour fringes as it leaves, the colours travel the spectrum, and cards, every view's panels and the sections of a task's detail pane come into focus as they enter, finished 200 px in or once fully in.
 - A browser without scroll timelines shows the same look without the scroll motion.

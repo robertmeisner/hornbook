@@ -221,6 +221,16 @@ function writeCounts(file, counts) {
 }
 
 // Compare ownership case-insensitively on Windows without changing the ledger's historical claim rules.
+// The value a split child takes for a role its parent handed over, or null when none is independently authorized.
+// A handover is frozen to the parent, so neither it nor the retired literal grants a child a role, and an unrelated
+// draft role is never guessed. A pool default equal to the parent's value stays safe while it admits the current
+// holder: one of a pool's own members taking the role over does not retire the pool (DH-1950).
+export function handedOverRoleValue({ original, current, parentValue, draft, replacement }) {
+  if (!replacement || (draft !== parentValue && draft !== replacement)) return null;
+  if (replacement !== original) return replacement;
+  return replacement.startsWith('pool:') && matchesResponsibility(makeActor({ as: current }, {}), replacement) ? replacement : null;
+}
+
 export function ownershipOverlap(a, b, exclusive, platform = process.platform) {
   const canonical = (p) => platform === 'win32' ? p.replace(/\\/g, '/').split('/').map((part) => part.replace(/[ .]+$/, '').toLowerCase()).join('/') : p;
   return pathOverlap(a.map(canonical), b.map(canonical), withAdditive(exclusive.map(canonical), (exclusive.additive ?? []).map(canonical)));
@@ -2053,11 +2063,9 @@ const commands = {
           const current = rolesNow[role].holder;
           if (current === original) continue;
           const draft = parseTask(child.text).meta[role] ?? '';
-          const replacement = defaults[role] ?? '';
-          // A handover is frozen to the parent, so neither it nor the retired literal grants a child a role.
-          // Only the independently authorized new-task default is safe; do not guess an unrelated draft role.
-          if (!replacement || replacement === original || (draft !== (t.meta[role] ?? '') && draft !== replacement)) {
-            throw refuse(`cannot split ${id}: no independently authorized new-task default for ${role}; nothing written`);
+          const replacement = handedOverRoleValue({ original, current, parentValue: t.meta[role] ?? '', draft, replacement: defaults[role] ?? '' });
+          if (!replacement) {
+            throw refuse(`cannot split ${id}: no independently authorized new-task default for ${role}; nothing written; the owner sets one with hb task role-default ${role}=<holder>, then the split runs again`);
           }
           if (draft !== replacement) child.text = setField(child.text, role, replacement);
         }

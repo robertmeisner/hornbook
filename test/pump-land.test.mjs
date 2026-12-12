@@ -479,6 +479,51 @@ test('a pump that sees hb drift waits for the landing in flight before it re-exe
   assert.equal(p.lines.filter((l) => l.startsWith('landed ')).length, 1, p.lines.join('\n'));
 });
 
+// DH-1965: the landing's fast-forward changes the hb code on disk while its release still runs. The release is held
+// until a moment after the first sleep, and one task turns READY once the release has begun.
+const heldRelease = ({ start }) => {
+  let finish, begun;
+  const events = [];
+  const began = new Promise((resolve) => { begun = resolve; });
+  const p = project({ releaseOn: true, releases: [new Promise((resolve) => { finish = resolve; })] });
+  const release = p.io.release;
+  p.io.release = (branch) => { begun(); return release(branch); };
+  let offered = false;
+  p.io.propose = () => (!offered && p.calls.includes('release main') ? (offered = true, { ids: ['DH-7'], free: 1 }) : { ids: [], free: 0 });
+  p.io.claim = (id) => { events.push(`claim ${id}`); return `receipts/${id}/claim.json`; };
+  p.io.start = (workflow, task) => { events.push(`start ${task}`); return start; };
+  let sleeps = 0;
+  const sleep = async () => {
+    if (++sleeps > 1) return;
+    await began;
+    setImmediate(() => { events.push('release ended'); finish([{ step: 'upgrade', status: 'ok', detail: 'hornbook-0.0.2 is active; hornbook-0.0.1 was active' }]); });
+  };
+  const drift = () => ({ release: null, fingerprint: p.calls.includes('lane land') ? 'new' : 'old' });
+  const handed = [];
+  const reexec = async (args) => { events.push('reexec'); handed.push(args); };
+  const run = (cycles) => pump('unused', PO, { io: p.io, builds: 1, grooms: 0, cycles, land: true, env: {}, lock: async () => async () => {}, say: (l) => p.lines.push(l), sleep, drift, reexec });
+  return { p, events, handed, run, sleeps: () => sleeps };
+};
+
+test('while the release after a landing runs on changed hb code, the pump claims and starts a READY build, preps no second lane, and hands over once the release ends', async () => {
+  const { p, events, handed, run } = heldRelease({ start: { run: 'run-build-7' } });
+  assert.equal(await run(4), undefined);
+  assert.deepEqual(events, ['claim DH-7', 'start DH-7', 'release ended', 'reexec']);
+  assert.ok(p.lines.includes('build of DH-7 started: run run-build-7'), p.lines.join('\n'));
+  assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane check', 'lane land'], p.calls.join('\n'));
+  assert.equal(handed.length, 1);
+  assert.equal(handed[0].land, true);
+  assert.ok(p.lines.some((l) => l.startsWith('the hb code changed; the pump re-executes on the current hb')), p.lines.join('\n'));
+});
+
+test('a launch the activated release refuses during the hand-over wait ends the cycles: no further sleep, and the hand-over follows the release', async () => {
+  const olderHb = "this project's harness is release hornbook-0.0.2, built by hb 0.0.2; the hb you called is 0.0.1";
+  const { events, run, sleeps } = heldRelease({ start: { olderHb, error: 'nothing runs until hb itself is updated' } });
+  assert.equal(await run(6), undefined);
+  assert.deepEqual(events, ['claim DH-7', 'start DH-7', 'release ended', 'reexec']);
+  assert.equal(sleeps(), 1, 'the pump slept again after the refused launch');
+});
+
 test('projectIo runs hb lane beside the pump: a refusal is a rejected promise carrying its reason', async () => {
   const empty = fs.mkdtempSync(path.join(TEST_TMP, 'empty-'));
   assert.equal(typeof pumpModule.projectIo, 'function', 'src/pump.mjs exports projectIo');

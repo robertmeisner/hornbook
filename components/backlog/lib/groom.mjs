@@ -306,8 +306,9 @@ const PRIORITY_RANK = new Map([['high', 0], ['medium', 1], ['low', 2]]);
 // The one ranking of a written priority: high, then medium and any missing or other value, then low. next and the pump share it.
 export const priorityRank = (priority) => PRIORITY_RANK.get(priority) ?? 1;
 
-// Every task in the order next and next --parallel propose them: most unblocked tasks first, then higher priority (a
-// missing or other value ranks as medium), then smaller run text, then id with numbers compared as numbers. Each entry:
+// Every task in the order next and next --parallel propose them: most urgent first, a task being as urgent as the highest
+// priority among itself and the tasks it unblocks, then most unblocked tasks, then its own higher priority (a missing or
+// other value ranks as medium), then smaller run text, then id with numbers compared as numbers. Each entry:
 // { task, unblocks, priority, chars }. A task unblocks another when the other lists it as a dependency, directly or
 // through a chain of tasks that are not DONE; only leaves add dependency links, as the gates read them, and a link that a
 // counting dependency-override receipt names is skipped, as the gates skip it.
@@ -321,27 +322,32 @@ export function proposalOrder(model) {
   }
   // Walks from the task over the leaves waiting for it and over the parent links, a dependency on a parent being a
   // dependency on each child. Each task is entered once, a DONE task is neither counted nor entered, and parents are
-  // walked through but not counted; the seen set also ends a cycle.
-  const unblocks = (id) => {
-    const seen = new Set([id]);
-    const stack = [id];
-    let count = 0;
+  // walked through but not counted; the seen set also ends a cycle. Returns the count and the best priority rank among
+  // the task and the counted tasks.
+  const walk = (task) => {
+    const seen = new Set([task.id]);
+    const stack = [task.id];
+    let count = 0, urgency = priorityRank(priorityOf(task));
     while (stack.length) {
       const cur = stack.pop();
       const parent = model.parents.get(cur);
       for (const next of [...(waiting.get(cur) ?? []), ...(parent ? [parent] : [])]) {
         if (seen.has(next) || ended(model.derived(next).stage)) continue;
         seen.add(next);
-        if (!model.children.has(next)) count++;
+        if (!model.children.has(next)) {
+          count++;
+          urgency = Math.min(urgency, priorityRank(priorityOf(model.tasks.get(next))));
+        }
         stack.push(next);
       }
     }
-    return count;
+    return { count, urgency };
   };
-  return [...model.tasks.values()].map((task) => ({
-    task, unblocks: unblocks(task.id), priority: priorityOf(task), chars: taskSize({ ...task, title: task.meta.title }, {}).chars,
-  })).sort((a, b) => b.unblocks - a.unblocks || priorityRank(a.priority) - priorityRank(b.priority) || a.chars - b.chars
-    || a.task.id.localeCompare(b.task.id, 'en', { numeric: true }));
+  return [...model.tasks.values()].map((task) => {
+    const { count, urgency } = walk(task);
+    return { task, unblocks: count, urgency, priority: priorityOf(task), chars: taskSize({ ...task, title: task.meta.title }, {}).chars };
+  }).sort((a, b) => a.urgency - b.urgency || b.unblocks - a.unblocks || priorityRank(a.priority) - priorityRank(b.priority)
+    || a.chars - b.chars || a.task.id.localeCompare(b.task.id, 'en', { numeric: true })).map(({ urgency, ...e }) => e);
 }
 
 // The proposal of next --parallel: up to n unclaimed READY tasks, in proposalOrder, that pass every claim rule and do not

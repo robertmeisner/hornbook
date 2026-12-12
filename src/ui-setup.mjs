@@ -634,6 +634,7 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 .setup .about dt:first-child{margin-top:0}
 .setup .about dd{margin:0}
 .setup .note{margin:12px 0 0;font-size:var(--text-sm)}
+.setup .note+.setup-table-wrap{margin-top:var(--space-2)}
 @media (max-width:760px){.setup-part{padding:16px}.setup-part::before{left:16px;right:16px}.setup>.setup-sources{padding:12px 16px}}
 @keyframes cm-converge{from{opacity:0;transform:translate3d(0,14px,0);filter:blur(4px);text-shadow:-6px 0 var(--ca-1),6px 0 var(--ca-2)}}
 @media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){

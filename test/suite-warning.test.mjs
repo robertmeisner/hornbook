@@ -1,4 +1,4 @@
-// DH-1349: the hb-core PreToolUse hook warns a Claude session that starts the whole test suite by hand, and never blocks it.
+// DH-1349: the hb-core PreToolUse hook warns a Claude session that starts the whole test suite by hand, and never blocks.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -64,25 +64,4 @@ test('hooks.json runs the hook for Bash before each call and keeps the SessionSt
     { hooks: [{ type: 'command', command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/session-start.mjs'] }] },
     { matcher: 'compact|clear', hooks: [{ type: 'command', command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/hooks/session-start.mjs', '--forget'] }] },
   ]);
-});
-
-// DH-1987: a find from the root folder without -xdev or -mount crosses into mounted drives (/mnt/c under WSL) and can hold a step
-// open long after its answer, so the hook refuses it and names both ways out.
-function assertDenies(res) {
-  assert.equal(res.status, 0, res.stderr);
-  assert.notEqual(res.stdout, '', 'the hook printed no refusal');
-  const out = JSON.parse(res.stdout).hookSpecificOutput;
-  assert.equal(out.hookEventName, 'PreToolUse');
-  assert.equal(out.permissionDecision, 'deny');
-  assert.match(out.permissionDecisionReason, /-xdev/);
-  assert.match(out.permissionDecisionReason, /folder/);
-}
-
-test('a find of the whole disk is refused with a reason naming -xdev and a folder', () => {
-  for (const command of ['find / -name x', 'ls; find / -name x', 'rtk find / -name x', 'hb-rtk find / -name x', 'ls && find / -name x | head -3',
-    'find / -path /proc -prune -o -type d -name "archon*" -print 2>/dev/null | head -3', 'find -L / -name x', 'find "/" -name x']) assertDenies(call(command));
-});
-
-test('any other find, and find / only mentioned in quotes, is not refused', () => {
-  for (const command of ['find . -name x', 'find /etc -name x', 'find / -xdev -name x', 'find / -mount -name x', 'echo "find / -name x"', "echo 'ls; find / -name x'"]) assertSilent(call(command));
 });

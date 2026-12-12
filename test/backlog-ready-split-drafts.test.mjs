@@ -38,6 +38,13 @@ test('ready still approves when no drafts can be found', () => {
   assert.equal(status(q.project).stage, 'READY');
 });
 
+test('ready approves a task whose last groom left drafts but failed (DH-1948)', () => {
+  const p = setup(1);
+  groomRun(p.project, { status: 'failed', verdict: 'blocked' });
+  task(p.project, ['ready', 'DH-1', '--channel', 'chat: approve'], { as: PO });
+  assert.equal(status(p.project).stage, 'READY');
+});
+
 test('a decline is recorded and a changed task text lifts the refusal', () => {
   const p = setup(1);
   groomRun(p.project);

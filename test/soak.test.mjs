@@ -22,8 +22,9 @@ function fixture(history = [{ release: 'rel-0', action: 'activate', at: iso(-600
   fs.mkdirSync(path.join(state, 'bin'), { recursive: true });
   fs.writeFileSync(path.join(state, 'active.json'), JSON.stringify({ release: history.at(-1).release, history }));
   fs.writeFileSync(path.join(state, 'runs.jsonl'), '');
-  // The task script stands in for the ledger: `history --task * --json` prints the receipts the test wrote.
-  fs.writeFileSync(path.join(state, 'bin', 'task.mjs'), "import fs from 'node:fs';\nprocess.stdout.write(JSON.stringify({ ledger: 'x', history: JSON.parse(fs.readFileSync(new URL('./receipts.json', import.meta.url), 'utf8')) }));\n");
+  // The task script stands in for the ledger: `history --json` prints the receipts the test wrote, and `--task <id>` keeps
+  // only that id's receipts, as the real script does ('*' holds the ledger-wide receipts, never every task's).
+  fs.writeFileSync(path.join(state, 'bin', 'task.mjs'), "import fs from 'node:fs';\nconst i = process.argv.indexOf('--task');\nconst all = JSON.parse(fs.readFileSync(new URL('./receipts.json', import.meta.url), 'utf8'));\nprocess.stdout.write(JSON.stringify({ ledger: 'x', history: i < 0 ? all : all.filter((r) => r.task === process.argv[i + 1]) }));\n");
   const receipts = [];
   const saveReceipts = () => fs.writeFileSync(path.join(state, 'bin', 'receipts.json'), JSON.stringify(receipts));
   saveReceipts();

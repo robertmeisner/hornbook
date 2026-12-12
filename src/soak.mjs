@@ -9,8 +9,9 @@ const RUNS = 5;
 const HOURS = 2;
 const at = (s) => (typeof s === 'string' ? Date.parse(s) : NaN);
 
-// The ledger's verify and direct receipts, each { task, at }. The task script reads the ledger as every hb read does.
-const landings = (project) => taskScript(project, ['history', '--task', '*', '--json'], { env: { ...process.env, HB_FETCH_WINDOW: '0' } })
+// The ledger's verify and direct receipts, each { task, at }, from the unfiltered history: `--task *` would keep only the
+// ledger-wide receipts. The task script reads the ledger as every hb read does.
+const landings = (project) => taskScript(project, ['history', '--json'], { env: { ...process.env, HB_FETCH_WINDOW: '0' } })
   .history.filter((r) => r.type === 'verify' || r.type === 'direct');
 
 // The seven conditions for `release` (default: the active one) over the window from its latest activation to `now`, and the

@@ -60,8 +60,8 @@ describe('the proposal order in process', () => {
   });
 
   test('each key decides when the ones before it tie, and a missing or other priority ranks as medium', () => {
-    // Unblocks beats priority: X1 is low but blocks Y1; X2 is high and blocks nothing.
-    assert.deepEqual(order(stub([{ id: 'X1', priority: 'low' }, { id: 'Y1', deps: ['X1'], stage: 'REFINING' }, { id: 'X2', priority: 'high' }])), ['X1', 'X2']);
+    // Unblocks beats priority between equally urgent tasks: X1 is low but blocks the high Y1; X2 is high and blocks nothing.
+    assert.deepEqual(order(stub([{ id: 'X1', priority: 'low' }, { id: 'Y1', deps: ['X1'], stage: 'REFINING', priority: 'high' }, { id: 'X2', priority: 'high' }])), ['X1', 'X2']);
     // Priority beats size: P1 is medium and has the longer title; P2 is high and has the shorter one.
     assert.deepEqual(order(stub([{ id: 'P1', priority: 'medium', title: 'A much longer title than the other task has' }, { id: 'P2', priority: 'high', title: 'Tiny' }])), ['P2', 'P1']);
     // Size beats id: S1 is the larger run text, S2 the smaller, and S1 has the lower id.
@@ -72,6 +72,19 @@ describe('the proposal order in process', () => {
     const ranked = stub([{ id: 'L', priority: 'low' }, { id: 'U1', priority: ['urgent'] }, { id: 'N1' }, { id: 'M1', priority: 'medium' }, { id: 'H', priority: 'high' }]);
     assert.deepEqual(order(ranked), ['H', 'M1', 'N1', 'U1', 'L']);
     assert.deepEqual([entry(ranked, 'U1').priority, entry(ranked, 'N1').priority], ['urgent', null], 'a list priority reads as its text; a missing one is null');
+  });
+
+  test('urgency comes first: a task ranks as the most urgent of itself and the tasks it unblocks', () => {
+    // DH-1978: H is high and unblocks nothing; L is low and unblocks only the low W, so H goes first.
+    assert.deepEqual(order(stub([{ id: 'L', priority: 'low' }, { id: 'W', deps: ['L'], stage: 'REFINING', priority: 'low' }, { id: 'H', priority: 'high' }])), ['H', 'L']);
+    // L is low but the high W waits for it, so it ranks as high and stands before the medium M and the high H, which unblock nothing.
+    assert.deepEqual(order(stub([{ id: 'M', priority: 'medium' }, { id: 'H', priority: 'high' }, { id: 'L', priority: 'low' }, { id: 'W', deps: ['L'], stage: 'REFINING', priority: 'high' }])), ['L', 'H', 'M']);
+    // The urgency travels through a chain, and a DONE dependent lends none: L2 unblocks the high W2 through V2; L3's high W3 is DONE.
+    assert.deepEqual(order(stub([
+      { id: 'M', priority: 'medium' },
+      { id: 'L2', priority: 'low' }, { id: 'V2', deps: ['L2'], stage: 'REFINING', priority: 'low' }, { id: 'W2', deps: ['V2'], stage: 'REFINING', priority: 'high' },
+      { id: 'L3', priority: 'low' }, { id: 'W3', deps: ['L3'], stage: 'DONE', priority: 'high' },
+    ])), ['L2', 'M', 'L3']);
   });
 
   test('ids compare as numbers, so DH-9 comes before DH-10 when the run texts are the same size', () => {

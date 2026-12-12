@@ -210,3 +210,31 @@ test('two stopped sources of the same claim are ambiguous and a live continuatio
   assert.match(active.select().nextAction, /hb run --wait/);
   assert.equal(active.select().action, 'blocked');
 });
+
+// A fast-lane check that ends a build writes fullRoute and no stop (gate.mjs); the task then moves to the full route (DH-1991).
+const fastLaneStop = (f) => {
+  f.write('artifacts/implement-diagnostic.json', { ok: false, blocked: true, checks: 'failed', fullRoute: 'fast lane check failed; use hb task fast-lane APP-1 --full --as <coordinator-or-po>, then hb deliver APP-1 for full route repair, independent review and fresh checks' });
+  fs.unlinkSync(path.join(f.artifacts, 'implement-stop.json'));
+  f.input.decisions = [];
+};
+
+test('a fast-lane build its check ended leaves nothing to continue once the task is claimed again', () => {
+  const f = fixture();
+  fastLaneStop(f);
+  f.input.claim = { ...claim, receipt: 'reclaimed.json' };
+  assert.equal(f.select(), null);
+  const all = new Set(['po', 'owner', 'coordinator', 'implementer', 'claimant']);
+  const step = nextStep({ id: 'APP-1', stage: 'IMPLEMENTING', actor: claim.actor.id, claimant: claim.actor.id, coordinator: claim.actor.id, lead: true, roles: all, continuation: f.select() });
+  assert.ok(step.lines.some((line) => line.startsWith('hb deliver APP-1 --as codex:builder')), step.lines.join('\n'));
+  assert.equal(step.lines.some((line) => /saved coordinator stop/.test(line)), false);
+});
+
+test('a fast-lane build its check ended, still under its own claim, names the move to the full route', () => {
+  const f = fixture();
+  fastLaneStop(f);
+  const result = f.select();
+  assert.equal(result.action, 'blocked');
+  assert.equal(result.run, run);
+  assert.match(result.reason, /fast lane check failed/);
+  assert.equal(result.nextAction, 'hb task fast-lane APP-1 --full --as <coordinator-or-po>');
+});

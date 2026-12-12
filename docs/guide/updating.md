@@ -50,7 +50,7 @@ hb upgrade
 1. It re-resolves each component to its pin and refuses a moved release, as above.
 2. It builds a new release.
 3. It checks the release in a throwaway project, with real Claude Code and Archon validation. A release that pins no Archon tool fails this check with "the release pins no Archon tool".
-4. It reads one frozen backlog commit with both the active and candidate readers, checking every task and its derived stage against the same repository refs and Git history. A missing reader, unreadable or missing task, or changed stage refuses the upgrade and restores the manifest and lock. An existing ledger requires a usable active reader; a project without a ledger can install its first release.
+4. It reads one frozen backlog commit with both the active and candidate readers. When the files under `bin/lib` of the two releases differ, it checks every task and its derived stage with both readers against the same repository refs and Git history; when they are the same files with the same bytes, the stages cannot differ, so it only reads the commit and checks that every task file parses, which saves minutes on a long task list. A missing reader, unreadable or missing task, or changed stage refuses the upgrade and restores the manifest and lock. An existing ledger requires a usable active reader; a project without a ledger can install its first release.
 5. When it is to activate the release (not under `--no-activate`), it replays the project's 20 most recent recorded runs under the candidate's gates, as `hb replay` does. A replay with a difference refuses the activation, as described below.
 6. Only if the checks pass, it prints the release plan and makes the new release active.
 

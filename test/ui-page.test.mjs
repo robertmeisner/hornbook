@@ -1231,8 +1231,8 @@ for (const action of ['SIGTERM', 'restart', 'restart after adoption']) {
       return runScript(project, args, {
         // Exercise explicit worker shutdown too, even if a worker ignores cancellation.
         signal: hold && action === 'restart' ? undefined : signal,
-        fork(...argv) {
-          const child = fork(...argv);
+        fork: (file, args, options) => {
+          const child = fork(file, args, { ...options, windowsHide: true });
           children.push(child);
           const send = child.send.bind(child);
           child.send = (message, callback) => {

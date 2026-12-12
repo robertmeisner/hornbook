@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { calibrate, calibrateText } from '../src/judge.mjs';
+import { calibrate, calibrateText, runJudge } from '../src/judge.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = new Date('2026-12-12T00:00:00Z');
@@ -130,4 +130,25 @@ test('#4 a trial over the day limit is refused before the judge runs; one within
   assert.match(order[0], /^4 tasks to judge, estimated \$6\.00 \(\$1\.50 a run, the mean of 2 finished hornbook-judge runs\); today's charged spend is \$15\.00 of the \$30\.00 day limit/);
   assert.equal(order[1], 'judge R1');
   assert.equal(r.estimate.usd, 6);
+});
+
+test('each judge run is hb run hornbook-judge under --as and --profile, then hb run --wait; answers and cost come from the run', async () => {
+  const artifacts = fs.mkdtempSync(path.join(TEST_TMP, 'hb-judge-run-'));
+  fs.writeFileSync(path.join(artifacts, 'answer.json'), JSON.stringify({ answers: [{ criterion: 1, verdict: 'met', evidence: 'docs/a.md:3' }] }));
+  const calls = [];
+  const run = async (cmd, args) => {
+    const a = args.slice(1, args.indexOf('--project'));
+    calls.push(a);
+    if (a[1] === 'hornbook-judge') {
+      assert.deepEqual(a, ['run', 'hornbook-judge', '--task', 'DH-7', '--as', ACTOR, '--profile', 'claude-personal', '--json']);
+      return { ok: true, status: 0, stdout: JSON.stringify({ run: 'r-1' }), stderr: '' };
+    }
+    assert.deepEqual(a, ['run', '--wait', 'r-1', '--as', ACTOR, '--json']);
+    return { ok: true, status: 0, stderr: '', stdout: JSON.stringify({ verdict: 'passed', artifacts, profile: { id: 'claude-personal' }, bindings: { judge: { provider: 'claude', requestedModel: 'opus', resolvedModel: 'claude-opus-5-5' } }, spend: { usd: 0.42 }, billing: 'charged' }) };
+  };
+  const r = await runJudge('/p', { task: 'DH-7', actor: ACTOR, profile: 'claude-personal' }, run);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(r, { run: 'r-1', answers: [{ criterion: 1, verdict: 'met', evidence: 'docs/a.md:3' }], profile: 'claude-personal', model: 'claude/claude-opus-5-5', usd: 0.42, billing: 'charged' });
+  const blocked = async (cmd, args) => (args.includes('--wait') ? { ok: true, status: 0, stdout: JSON.stringify({ verdict: 'blocked' }), stderr: '' } : { ok: true, status: 0, stdout: JSON.stringify({ run: 'r-2' }), stderr: '' });
+  await assert.rejects(runJudge('/p', { task: 'DH-7', actor: ACTOR }, blocked), /run r-2: ended blocked/);
 });

@@ -1283,6 +1283,18 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     };
     let lane, verifying;
     try { lane = await io.lane('status'); verifying = io.verifying(); } catch (e) { tell(`land:read:${e.message}`, `the lane or the tasks at VERIFY could not be read (${quote(e)}); this pump lands nothing now`); return; }
+    const drop = async (what) => {
+      try { await io.lane('drop'); } catch (e) { need(`land:drop:${e.message}`, `${what}, and hb lane drop was refused: ${quote(e)}; this pump leaves the lane to you`); return false; }
+      return true;
+    };
+    // DH-1973: a lane this pump prepared whose check died with its process (a restart) before anything was pushed is
+    // dropped, once, and the tasks at VERIFY are prepared again; every other open lane is left as it is.
+    if (lane?.lane && lane.preparedBy === 'pump' && !lane.pushed && lane.checks === 'interrupted') {
+      const what = `the check of lane ${lane.lane} (${(lane.steps ?? []).map((s) => s.task).join(' ') || 'no task'}) was interrupted before anything was pushed`;
+      if (!once(`land:interrupted:${lane.lane}`) || !(await drop(what))) return;
+      say(`${what}; this pump dropped it and prepares a new lane`);
+      lane = null;
+    }
     if (lane?.lane) {
       need(`land:lane:${lane.lane}`, `lane ${lane.lane} (${(lane.steps ?? []).map((s) => s.task).join(' ') || 'no task'}) already exists and this pump never touches it; hb lane status prints its next step`);
       return;
@@ -1325,10 +1337,6 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       need(`land:left:${left.join(' ')}:${left.map((id) => `${holds.get(id).head}${holds.get(id).fast}`).join(' ')}`, `${left.join(' ')} could not join the lane and wait until their reviewed head or fast-lane state changes: ${(prep.lines ?? []).filter((l) => left.some((id) => l.startsWith(`${id}: `))).join('; ') || 'hb lane prep gave no reason'}`);
     }
     const ids = [...heads.keys()];
-    const drop = async (what) => {
-      try { await io.lane('drop'); } catch (e) { need(`land:drop:${e.message}`, `${what}, and hb lane drop was refused: ${quote(e)}; this pump leaves the lane to you`); return false; }
-      return true;
-    };
     if (!ids.length) {
       if (await drop('no task joined the lane')) { conflicted(null, prep); await repairConflicts(); }
       return;
@@ -1547,6 +1555,9 @@ export const startArgs = (workflow, task, actor, profile, subject) => ['run', wo
 
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
 // here is the same code, on the same host snapshot, as hb run --check.
+// The arguments of the real io's hb lane <sub>: land names the actor, and prep marks the lane as this pump's (DH-1973).
+export const laneArgs = (sub, tasks, actor, project) => ['lane', sub, ...tasks, ...(sub === 'prep' ? ['--by-pump'] : []), '--json', ...(sub === 'land' ? ['--as', actor] : []), '--project', project];
+
 export function projectIo(project, actor) {
   const hb = (args, timeout, env) => run(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, ...startEnv(env) });
   return {
@@ -1682,7 +1693,7 @@ export function projectIo(project, actor) {
     // hb lane itself, so each command takes the host, gates and lock a coordinator's would; run as a process of its own so
     // the pump's cycles go on beside it, and a refusal rejects with its reason.
     async lane(sub, tasks = []) {
-      const r = await runAsync(process.execPath, [HB, 'lane', sub, ...tasks, '--json', ...(sub === 'land' ? ['--as', actor] : []), '--project', project], { cwd: project, ...startEnv(process.env) });
+      const r = await runAsync(process.execPath, [HB, ...laneArgs(sub, tasks, actor, project)], { cwd: project, ...startEnv(process.env) });
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     async laneAsync(sub, profile) {

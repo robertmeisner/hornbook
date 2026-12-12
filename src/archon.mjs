@@ -4716,6 +4716,7 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
   };
   let last = null;
   let lastAt = 0;
+  let confirmingStale = false;
   for (;;) {
     const started = performance.now();
     const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], readMs, plain);
@@ -4723,11 +4724,17 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
     const status = detail?.status ?? null;
     if (stop) return interrupted(status);
     if (status === 'paused' || (status && !ACTIVE.includes(status))) break;
-    if (ownerGone(detail)) {
+    if (ACTIVE.includes(status) && ownerGone(detail)) {
+      // The owner may have finished between the state read and the process check.
+      if (status === 'running' && !confirmingStale) {
+        confirmingStale = true;
+        continue;
+      }
       off();
       return { run: runId, status, verdict: 'stale', problems: [], recorded: null, exitCode: 1,
         message: `hb: ${staleReport(project, runId, detail, { bin, env: plain, readMs })}` };
     }
+    confirmingStale = false;
     const line = progressLine(runId, status, supervisionOf(project, runId));
     if (line !== last || clock() - lastAt >= repeatMs) { say(line); last = line; lastAt = clock(); }
     const pause = lineWait(took, lineMs);

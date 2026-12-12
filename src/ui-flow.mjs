@@ -520,7 +520,7 @@ body:has(.step-panel :target) :is(.flow-bar,.time-bar,.fl-step)[aria-current]{ou
 @keyframes hb-wf-drift-in-r{from{opacity:0;transform:translate3d(26px,0,0);filter:blur(5px)}}
 @keyframes hb-wf-focus{from{opacity:.15;filter:blur(6px) saturate(1.6);letter-spacing:.04em}}
 @media (prefers-reduced-motion: no-preference){
-:is(.flow-bar,.time-bar,.fl-step).sign-running::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 30%,var(--ca-2) 45%,var(--sheen) 50%,var(--ca-1) 55%,transparent 70%);animation:hb-wf-streak 4.5s var(--ease) infinite}
+:is(.flow-bar,.time-bar,.fl-step).sign-running::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 30%,var(--ca-2) 45%,var(--sheen) 50%,var(--ca-1) 55%,transparent 70%);animation:hb-wf-streak 4.5s steps(18) infinite}
 @supports (animation-timeline: view()){
 .pf-card{animation:hb-wf-drift-in linear both;animation-timeline:view();animation-range:entry 0% entry 100%}
 .pf-row>.pf-card:nth-child(even){animation-name:hb-wf-drift-in-r}

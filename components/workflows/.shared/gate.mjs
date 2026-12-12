@@ -3682,8 +3682,14 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     // A blocked result, a resume judgement or a pending stop wins. Otherwise a failed implement node's own error names
     // the cause in place of the missing-status or unfinished verdict, when the run's states can be read.
     if (!result.ok && (result.blocked || result.cannotStart)) die(result.message);
-    // A fast-lane build whose last try still failed a check ends on the full route (DH-1984).
-    if (!result.ok) die(failedNode(runNodes(), ['implement']) ?? `${result.fullRoute ? `${result.fullRoute}; ` : ''}implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`);
+    // A fast-lane build whose last try still failed a check ends on the full route (DH-1984), but only when the tries ran
+    // out: Archon names no failed implement node or reports its iteration limit. Any other node failure is named alone.
+    if (!result.ok) {
+      const node = failedNode(runNodes(), ['implement']);
+      const incomplete = `implement incomplete after ${maxTries} tries: ${result.message ?? 'status was not evaluated'}`;
+      if (result.fullRoute && (!node || /exceeded max iterations/i.test(node))) die([result.fullRoute, incomplete, node].filter(Boolean).join('; '));
+      die(node ?? incomplete);
+    }
     return;
   }
   writeJson(saved, { ok: false, message: 'implement report is being evaluated', checks: 'not-run' });

@@ -67,7 +67,7 @@ test('default, exact, wildcard and workflow-qualified keys resolve by precedence
     'review*: codex/w1 medium',
     'fixture-flow.review-*: claude/w2 max',
     '',
-    '# build cannot take the default: a loop node must keep archon.effort',
+    '# build takes archon.effort, written on the workflow effort line',
     "build: 'claude/opus'",
   ].join('\n');
   const rel = await build(project({ models }));
@@ -128,9 +128,30 @@ test('each malformed or inconsistent mapping fails the build naming its key or l
     [`${d}plan: claude/opus high # note\n`, {}, /:2: plan: invalid model or trailing content/],
     [`${d}nope.review: codex/x\n`, {}, /:2: nope\.review: no workflow nope/],
     [`${d}nothing-here: codex/x\n`, {}, /:2: nothing-here: matches no AI node/],
-    [`${d}build: claude/opus low\n`, {}, /node build is a loop node .*:2: build asks for effort low but the manifest's archon.effort is high/],
   ];
   for (const [models, opts, reason] of cases) await assert.rejects(build(project({ models, ...opts })), reason, models);
+});
+
+// DH-1998: Archon gives a loop step the workflow's own effort, so the build writes the loop's effort there.
+test('a loop step runs at its own effort on the workflow effort line while every other AI step keeps its own', async () => {
+  const low = flow(await build(project({ models: 'default: claude/opus high\nbuild: claude/opus low\n' })));
+  assert.match(low, /^provider: claude\nmodel: opus\neffort: low$/m);
+  const nodes = nodesOf(low);
+  assert.deepEqual(picks(nodes.build), { provider: 'claude', model: '"opus"', effort: undefined });
+  for (const id of ['plan', 'review-r1', 'review-r2', 'review-security-r1', 'review-security-r2']) assert.equal(picks(nodes[id]).effort, 'high', id);
+  // With equal efforts only that line could differ, and it keeps the manifest's effort.
+  const equal = flow(await build(project({ models: 'default: claude/opus high\n' })));
+  assert.match(equal, /^provider: claude\nmodel: opus\neffort: high$/m);
+  assert.equal(low.replace(/^effort: low$/m, 'effort: high'), equal);
+});
+
+test('two loop steps of one workflow that ask for different efforts fail the build naming both', async () => {
+  const dir = project({ models: 'default: claude/opus high\nbuild: claude/opus low\nbuild-two: claude/opus high\n' });
+  const f = path.join(dir, 'workflows/fixture-flow/fixture-flow.yaml');
+  const text = read(f);
+  const loop = text.slice(text.indexOf('  - id: build\n'), text.indexOf('  - id: review-cycle\n'));
+  fs.writeFileSync(f, text.replace(loop, `${loop}${loop.replace('- id: build', '- id: build-two').replace('[plan]', '[build]')}`));
+  await assert.rejects(build(dir), /fixture-flow: loop nodes build and build-two ask for efforts low and high/);
 });
 
 test('a source node that names its own provider, or a Codex node that keeps skills, fails the build', async () => {

@@ -194,7 +194,14 @@ export function setField(raw, key, value) {
 // Backlog.md file name: lowercase prefix, title with unsafe characters replaced by dashes.
 export function taskFileName(id, title) {
   const clean = String(title).replace(/[<>:"/\\|?*\x00-\x1F'`#%&{}$!@+=,;^~[\]]/g, '').trim().replace(/\s+/g, '-').replace(/-+/g, '-');
-  return `${id.toLowerCase()} - ${clean || 'task'}.md`;
+  let name = `${id.toLowerCase()} - `;
+  let remaining = 240 - Buffer.byteLength(name + '.md');
+  for (const character of clean || 'task') {
+    remaining -= Buffer.byteLength(character);
+    if (remaining < 0) break;
+    name += character;
+  }
+  return name + '.md';
 }
 
 export function normativeValues(task) {

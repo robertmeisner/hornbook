@@ -57,18 +57,20 @@ function readLane(project, unavailable) {
   return items;
 }
 
-// Every run of the project with its state (its Archon status, or `paused at a decision` at a hornbook-task decision
-// wait) and next command, and the lane's items: { runs: [{ id, workflow, task, state, next }], lane, unavailable }.
+// Every run of the project with its state (its Archon status, `paused at a decision` at a hornbook-task decision wait,
+// or `stale` for a running run whose process is gone, with `why`) and next command, and the lane's items:
+// { runs: [{ id, workflow, task, state, next, why? }], lane, unavailable }.
 export function readInFlight(project, { now = new Date().toISOString(), client } = {}) {
   const runs = [], unavailable = {};
   try {
     const archon = client ?? defaultArchon(project, 1000);
     for (const r of runList(archon)) {
       const row = activeRow(r, now, archon);
-      const state = row.decision ? 'paused at a decision' : r.status;
-      const next = row.decision ? row.next : ['completed', 'failed', 'cancelled'].includes(state) ? `hb run --check ${r.id} --as <you>`
+      const dead = r.status === 'running' && row.stale;
+      const state = row.decision ? 'paused at a decision' : dead ? 'stale' : r.status;
+      const next = row.decision || dead ? row.next : ['completed', 'failed', 'cancelled'].includes(state) ? `hb run --check ${r.id} --as <you>`
         : state === 'running' || state === 'pending' ? 'hb watch --all --as <you>' : 'hb brief --as <you>';
-      runs.push({ id: String(r.id), workflow: row.workflow, task: row.task, state, next });
+      runs.push({ id: String(r.id), workflow: row.workflow, task: row.task, state, next, ...(dead && { why: row.why }) });
     }
   } catch (e) { unavailable.runs = `Archon runs: ${firstLine(e.message)}`; }
   return { runs, lane: readLane(project, unavailable), unavailable };
@@ -117,7 +119,8 @@ export async function watch(project, {
 
 // Reads a baseline, then polls every everySeconds: says one CHANGED: line per run whose state changed since its last
 // known state (a run first seen after the baseline was `new`) and lane items as plain watch's NEEDS COORDINATOR lines.
-// At the first read it also says one PENDING: line per runs or decisions item of a waiting read (what already waits).
+// At the first read it also says one PENDING: line per runs or decisions item of a waiting read (what already waits) and
+// per run read as `stale` (shown as running, its process gone), which is not waited on and is named in the RESULT: line.
 // Returns 0 after the first read, the baseline included, whose run list holds no run in flight, or after maxMinutes,
 // and always ends with one RESULT: line from a final waiting read (the first one when the watch ends at once).
 // An unreadable run list keeps the last known states and never counts as ended. Reads only local state and Archon.
@@ -184,13 +187,15 @@ export async function watchAll(project, {
   const result = ({ items, unavailable }, atMax) => {
     const inFlight = [...states].filter(([id, s]) => waits(id, s)).map(([id]) => id);
     const parked = [...states.keys()].filter((id) => parkOf(id)).length;
+    const need = new Set([...items.map((i) => i.run), ...[...states].filter(([, s]) => s === 'stale').map(([id]) => id)]);
     if (runsDown || ['runs', 'runsPartly', 'decisions'].some((p) => p in unavailable)) say('RESULT: unreadable');
-    else if (items.length) say(`RESULT: needs-coordinator ${[...new Set(items.map((i) => i.run))].join(' ')}`);
+    else if (need.size) say(`RESULT: needs-coordinator ${[...need].join(' ')}`);
     else if (atMax && inFlight.length) say(`RESULT: active ${inFlight.join(' ')}`);
     else say(parked ? `RESULT: settled ${parked} parked` : 'RESULT: settled');
     return 0;
   };
   const going = take();
+  for (const [id, r] of info) if (r.state === 'stale') say(`PENDING: run ${id} ${r.workflow ?? '-'} ${r.task ?? '-'} stale: ${r.why}; next: ${forYou(r.next)}`);
   const attach = pending();
   for (const i of attach.items) {
     const park = parkOf(i.run);

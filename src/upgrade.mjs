@@ -21,6 +21,13 @@ import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { BRANCH, git as routeGit, readLedger } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 
+// Whether two folders hold the same files with the same bytes.
+function sameFiles(a, b) {
+  const list = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => !e.isDirectory()).map((e) => path.relative(dir, path.join(e.parentPath, e.name))).sort();
+  const names = list(a);
+  return names.join('\0') === list(b).join('\0') && names.every((f) => fs.readFileSync(path.join(a, f)).equals(fs.readFileSync(path.join(b, f))));
+}
+
 async function checkLedger(project, active, candidate) {
   // On a private workflow route the ledger is the one the route tracks, never origin's (DH-1076).
   const route = runRoute(project);
@@ -46,13 +53,14 @@ async function checkLedger(project, active, candidate) {
   const files = new Map(snap.files.map(([p, , content]) => [p, content]));
   const order = new Map(snap.order.map(([p, index, sha]) => [p, { index, commit: sha }]));
   const expected = [...files.keys()].filter((p) => /^tasks\/[^/]+\.md$/.test(p));
-  const stages = (reader) => {
+  const stages = (reader, derive = true) => {
     try {
       const model = reader.state.buildModel(new Map(files), new Map(order));
       if (!(model.tasks instanceof Map) || !Array.isArray(model.errors)) throw new Error('incompatible model');
       if (model.errors.length) throw new Error(model.errors.join('; '));
       const parsed = [...model.tasks.values()].map((t) => t.file);
       if (parsed.length !== expected.length || expected.some((f) => !parsed.includes(f))) throw new Error('missing or duplicate task files');
+      if (!derive) return null;
       model.refs = new Map(refs);
       model.commit = commit;
       model.ask = reader.state.asker(project);
@@ -67,6 +75,8 @@ async function checkLedger(project, active, candidate) {
       }));
     } catch (e) { throw new Error(`${reader.label} backlog reader: ${e.message}`); }
   };
+  // Readers with the same bin/lib bytes cannot derive different stages, so the list is only read and built (DH-1986).
+  if (sameFiles(path.join(releasePath(project, active.release), 'bin/lib'), path.join(candidate, 'bin/lib'))) return void stages(next, false);
   const a = stages(old), b = stages(next);
   for (const id of new Set([...a.keys(), ...b.keys()])) if (!a.has(id) || !b.has(id) || a.get(id) !== b.get(id)) throw new Error(`backlog task ${id}: active stage ${a.get(id) ?? 'missing'}, candidate stage ${b.get(id) ?? 'missing'}`);
 }

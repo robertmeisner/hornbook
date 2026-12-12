@@ -1,7 +1,7 @@
 # The hb ui design system
 
 This is the one design system for the `hb ui` page. It names the colours, type, spacing, icons, states and chart rules
-every view follows, so the page looks like one product. There are three themes: Chromatic Motion's Light and Dark (a lilac dawn and an ink night
+every view follows, so the page looks like one product. There are three themes: Chromatic Motion's Light and Dark (a lilac daylight and an ink night
 under drifting colour, DH-1859) and Green (white panels on an off-white ground, ink text and one deep green as the working colour). The tokens live in
 the base style of `src/ui-shell.mjs`, so every view inherits them; `test/ui-design-tokens.test.mjs` checks that the
 token table below and the shell agree, and that the colour pairs reach WCAG AA in every palette (in Light and Dark also
@@ -33,20 +33,26 @@ Each palette has one working colour, and a status colour marks only its status.
   gradient, three colour fields in the chroma (`--chroma-1` magenta, `--chroma-2` violet, `--chroma-3` cyan) drifting
   over `--drift`, thin light streaks and a film grain (fine repeating gradients, with no image address). Surfaces are glass: `--glass` with a
   `--glass-line` hairline and the `--glass-hi` highlight, inner rows on `--glass-2`; only the sidebar and top bar blur
-  what lies behind them. `--chroma` draws lines, bars and progress, `--chroma-strong` fills primary buttons under white
+  what lies behind them, and the sidebar's sticky footer lays its glass tint on the opaque `--bg` without a blur, so no
+  menu entry shows through it (DH-1999). `--chroma` draws lines, bars and progress, `--chroma-strong` fills primary buttons under white
   text, `--chroma-soft` marks the selected item, `--glow` lifts what is hovered, and the title carries a faint
   chromatic fringe (`--ca-1`, `--ca-2`). Each family of views has a scene (`src/ui-photos.mjs`, by the families
   credits.json names): a free Unsplash photo graded in the chroma, a dark and a light version, behind its title, and a
-  hue its colour fields start from. Light shows the `-light` file and Dark the `-dark` one, both from `/hb-ui/photo/`;
-  a scrim fades the photo out toward the title and the page, so the title stays readable. The view-family photo map:
+  hue its colour fields start from; a palette turns that hue, and the scroll's 80deg travel, by its `--hue-turn`
+  share (Dark in full, Light by .15, so its daylight ground stays lilac to blue). Dark shows the `-dark` file. Light
+  shows the `-light` file for figure and horizon, and for trails, tunnel, dancer and prism the `-dark` file turned to
+  daylight by a filter (DH-1999): class `turned` is `invert(1) hue-rotate(180deg) saturate(1.05)`, and the tunnel's
+  `turned tinted` is `invert(1) grayscale(1) sepia(.35) hue-rotate(215deg) saturate(2.2)`, so Light and Dark show the
+  same scene. All come from `/hb-ui/photo/`; the palette's `--photo-veil` fades the photo out toward the title and the
+  page, so the title stays readable. The view-family photo map:
 
-  | Scene | Photos | Views | Hue |
+  | Scene | Photos (Light, Dark) | Views | Hue |
   | --- | --- | --- | --- |
   | figure | `figure-light.webp`, `figure-dark.webp` | Overview, Pipeline | 0deg |
-  | trails | `trails-light.webp`, `trails-dark.webp` | Tasks and task pages, Decisions | 30deg |
-  | tunnel | `tunnel-light.webp`, `tunnel-dark.webp` | Workflows and run pages | -50deg |
-  | dancer | `dancer-light.webp`, `dancer-dark.webp` | Documents, the Manual, Help | -25deg |
-  | prism | `prism-light.webp`, `prism-dark.webp` | Metrics, Improvements | 150deg |
+  | trails | `trails-dark.webp` turned, `trails-dark.webp` | Tasks and task pages, Decisions | 30deg |
+  | tunnel | `tunnel-dark.webp` turned and tinted, `tunnel-dark.webp` | Workflows and run pages | -50deg |
+  | dancer | `dancer-dark.webp` turned, `dancer-dark.webp` | Documents, the Manual, Help | -25deg |
+  | prism | `prism-dark.webp` turned, `prism-dark.webp` | Metrics, Improvements | 150deg |
   | horizon | `horizon-light.webp`, `horizon-dark.webp` | Setup, All projects | 60deg |
 
 - **Motion.** The colour fields drift by the clock from `--drift-at`, which the head script sets, so a reload keeps
@@ -64,9 +70,11 @@ Each palette has one working colour, and a status colour marks only its status.
   pauses every animation, scroll-driven ones and the live highlight included, so the browser draws no new frames and
   does not re-blur the glass; a paused animation goes on from where it stood.
 - **Scroll bars** are thin and take the theme's colours: every box sets `scrollbar-width:thin` and a thumb mixed from its own `--muted` on a transparent track (DH-1936).
-- **Light** is the lilac dawn: a pale lilac ground (`--bg`, `#f6f2fb`) with white glass, ink-violet text (`#1a1430`),
-  violet links and actions (`--accent`, `#6b2bd9`), the plum brand word (`#3a1670`, drawn in the chroma gradient),
-  muted `#5e5677`, done `#09704a` on `#d8f5e8`, waiting `#9a4d00` on `#fff0d9` and trouble `#b0124f` on `#ffe1ec`.
+- **Light** is the dark look in daylight (DH-1999): a tinted lilac ground (`--bg`, `#e2ddf1`) over a lilac to blue
+  backdrop (`--ground`), tinted lilac glass with white cards (`--panel`, `#ffffff`) and tinted inner rows (`--panel-2`,
+  `#ece8f8`), ink-violet text (`#150f29`), violet links and actions (`--accent`, `#5a1fc8`), the plum brand word
+  (`#32125f`, drawn in the chroma gradient), muted `#4d4569`, done `#075c3d` on `#cdf0df`, waiting `#7a3c00` on
+  `#ffe6c2` and trouble `#970c42` on `#fdd9e6`. Its colour fields are quieter (`--aura-opacity` .20) than Dark's.
 - **Dark** is the ink night: a near-black violet ground (`#07060e`), light text (`#f4f1ff`), lavender links
   (`#c6aaff`), the rose brand word (`#ffc2e6`, drawn in the chroma gradient), done `#7cf0c4`, waiting `#ffc36e` and
   trouble `#ff9db5`.
@@ -98,27 +106,27 @@ with room to spare on glass. Each pair the test checks, with its contrast ratio 
 
 | Pair | Light | Dark | Green | Green dark |
 | --- | --- | --- | --- | --- |
-| text on bg / panel / panel-2 | 16.02 / 17.70 / 15.29 | 18.12 / 16.74 / 15.33 | 15.71 / 17.09 / 15.68 | 15.94 / 14.52 / 12.97 |
-| muted on bg / panel / panel-2 | 6.19 / 6.83 / 5.90 | 9.10 / 8.41 / 7.70 | 5.77 / 6.27 / 5.76 | 8.31 / 7.57 / 6.76 |
-| accent on bg / panel / panel-2 | 6.40 / 7.06 / 6.10 | 10.17 / 9.40 / 8.61 | 9.95 / 10.82 / 9.92 | 6.99 / 6.37 / 5.69 |
-| warn on bg / panel / panel-2 | 5.53 / 6.11 / 5.28 | 12.75 / 11.78 / 10.79 | 5.45 / 5.93 / 5.44 | 11.09 / 10.10 / 9.02 |
-| done on bg / panel / panel-2 | 5.55 / 6.13 / 5.29 | 14.52 / 13.41 / 12.28 | 7.16 / 7.79 / 7.15 | 13.91 / 12.67 / 11.31 |
-| trouble-text on bg / panel / panel-2 | 6.24 / 6.90 / 5.96 | 10.31 / 9.53 / 8.73 | 4.99 / 5.42 / 4.97 | 7.98 / 7.27 / 6.49 |
-| accent on accent-soft | 5.83 | 7.59 | 9.18 | 5.09 |
-| warn on warn-bg | 5.45 | 9.58 | 5.37 | 8.85 |
-| done on done-bg | 5.29 | 11.01 | 6.77 | 9.40 |
-| trouble-text on trouble-bg | 5.66 | 8.31 | 4.70 | 6.84 |
-| brand on panel (the glass sidebar) | 13.74 | 12.51 | — | — |
+| text on bg / panel / panel-2 | 14.00 / 18.55 / 15.42 | 18.12 / 16.74 / 15.33 | 15.71 / 17.09 / 15.68 | 15.94 / 14.52 / 12.97 |
+| muted on bg / panel / panel-2 | 6.68 / 8.86 / 7.37 | 9.10 / 8.41 / 7.70 | 5.77 / 6.27 / 5.76 | 8.31 / 7.57 / 6.76 |
+| accent on bg / panel / panel-2 | 6.43 / 8.52 / 7.09 | 10.17 / 9.40 / 8.61 | 9.95 / 10.82 / 9.92 | 6.99 / 6.37 / 5.69 |
+| warn on bg / panel / panel-2 | 6.41 / 8.49 / 7.06 | 12.75 / 11.78 / 10.79 | 5.45 / 5.93 / 5.44 | 11.09 / 10.10 / 9.02 |
+| done on bg / panel / panel-2 | 6.08 / 8.05 / 6.70 | 14.52 / 13.41 / 12.28 | 7.16 / 7.79 / 7.15 | 13.91 / 12.67 / 11.31 |
+| trouble-text on bg / panel / panel-2 | 6.48 / 8.58 / 7.14 | 10.31 / 9.53 / 8.73 | 4.99 / 5.42 / 4.97 | 7.98 / 7.27 / 6.49 |
+| accent on accent-soft | 6.24 | 7.59 | 9.18 | 5.09 |
+| warn on warn-bg | 7.01 | 9.58 | 5.37 | 8.85 |
+| done on done-bg | 6.57 | 11.01 | 6.77 | 9.40 |
+| trouble-text on trouble-bg | 6.64 | 8.31 | 4.70 | 6.84 |
+| brand on panel (the glass sidebar) | 15.14 | 12.51 | — | — |
 | band-text on band | — | — | 10.82 | 12.41 |
 | brand on band | — | — | 9.41 | 10.82 |
 | band-muted on band | — | — | 6.75 | 7.25 |
 | band-text on band-soft | — | — | 7.89 | 9.52 |
 | band-muted on band-soft | — | — | 4.93 | 5.57 |
-| trouble (mark, 3:1) on bg | 5.32 | 9.38 | 3.99 | 7.98 |
-| lowest stage colour on bg / panel | 4.63 / 5.11 | 4.99 / 4.61 | 4.61 / 5.01 | 5.06 / 4.61 |
-| accent on badge-bg | 5.07 | 7.59 | 7.89 | 5.09 |
-| badge-bg on bg / panel (1.2:1) | 1.26 / 1.39 | 1.34 / 1.24 | 1.26 / 1.37 | 1.37 / 1.25 |
-| bg on panel (1.05:1) | 1.11 | 1.08 | 1.09 | 1.10 |
+| trouble (mark, 3:1) on bg | 5.09 | 9.38 | 3.99 | 7.98 |
+| lowest stage colour on bg / panel | 5.13 / 6.79 | 4.99 / 4.61 | 4.61 / 5.01 | 5.06 / 4.61 |
+| accent on badge-bg | 5.26 | 7.59 | 7.89 | 5.09 |
+| badge-bg on bg / panel (1.2:1) | 1.22 / 1.62 | 1.34 / 1.24 | 1.26 / 1.37 | 1.37 / 1.25 |
+| bg on panel (1.05:1) | 1.33 | 1.08 | 1.09 | 1.10 |
 
 A new colour token that carries text joins these pairs in the test.
 
@@ -245,39 +253,39 @@ styles that use it follow the palette without edits.
 | `--bad-bg` | `var(--trouble-bg)` | `var(--trouble-bg)` | `var(--trouble-bg)` | `var(--trouble-bg)` | older name of trouble background |
 | `--state-ok` | `var(--done)` | `var(--done)` | `var(--done)` | `var(--done)` | older name of done text |
 | `--state-ok-bg` | `var(--done-bg)` | `var(--done-bg)` | `var(--done-bg)` | `var(--done-bg)` | older name of done background |
-| `--bg` | `#f6f2fb` | `#07060e` | `#f3f6f5` | `#0b1714` | page ground |
+| `--bg` | `#e2ddf1` | `#07060e` | `#f3f6f5` | `#0b1714` | page ground |
 | `--panel` | `#ffffff` | `#13111f` | `#ffffff` | `#11211d` | panels and cards |
-| `--panel-2` | `#f2ecf9` | `#1c1930` | `#f2f6f4` | `#172b26` | soft panel, rows, hover |
-| `--line` | `#e4daf1` | `#2c2846` | `#dfe6e3` | `#24403a` | hairlines and borders |
-| `--text` | `#1a1430` | `#f4f1ff` | `#0d1f1b` | `#e9f1ee` | ink text |
-| `--muted` | `#5e5677` | `#b1aacb` | `#52645f` | `#9fb3ad` | secondary text |
-| `--accent` | `#6b2bd9` | `#c6aaff` | `#00463c` | `#2bb39a` | the working colour: links, focus, primary actions, bars |
-| `--accent-soft` | `#efe5ff` | `#2a1d52` | `#e3efeb` | `#12352e` | selected background |
-| `--badge-bg` | `#e4d3ff` | `#2a1d52` | `#cbe1da` | `#12352e` | count badge fill |
-| `--brand` | `#3a1670` | `#ffc2e6` | `#e6f5c8` | `#c9ec9a` | the brand word |
-| `--done` | `#09704a` | `#7cf0c4` | `#2f5d12` | `#c9ec9a` | done and running text |
-| `--done-bg` | `#d8f5e8` | `#0e2a22` | `#e6f5c8` | `#1e3a2c` | done and running background |
-| `--trouble` | `#c2185b` | `#ff8fab` | `#d9452f` | `#ff8a76` | trouble mark: dots, bars, borders |
-| `--trouble-text` | `#b0124f` | `#ff9db5` | `#c03a25` | `#ff8a76` | trouble text |
-| `--trouble-bg` | `#ffe1ec` | `#3a1224` | `#fdebe7` | `#3a1a15` | trouble background |
-| `--warn` | `#9a4d00` | `#ffc36e` | `#8a5a00` | `#f0c36a` | waiting text |
-| `--warn-bg` | `#fff0d9` | `#33230b` | `#fff3d6` | `#33270f` | waiting background |
-| `--elev-1` | `0 1px 2px rgba(46,20,96,.06)` | `0 1px 2px rgba(0,0,0,.5)` | `0 1px 2px rgba(13,31,27,.06)` | `0 1px 2px rgba(0,0,0,.5)` | resting panel |
-| `--elev-2` | `0 8px 24px rgba(66,32,140,.1)` | `0 10px 28px rgba(0,0,0,.5)` | `0 4px 12px rgba(13,31,27,.1)` | `0 6px 18px rgba(0,0,0,.45)` | hover, raised menu |
-| `--elev-3` | `0 20px 48px rgba(66,32,140,.16)` | `0 22px 52px rgba(0,0,0,.6)` | `0 12px 32px rgba(13,31,27,.16)` | `0 16px 40px rgba(0,0,0,.55)` | overlay |
-| `--dot` | `#6d6488` | `#9a92b8` | `#5f716c` | `#8fa39d` | default stage dot |
-| `--stage-idea` | `#716893` | `#8b84a8` | `#617087` | `#79899f` | IDEA stage colour |
-| `--stage-refining` | `#996206` | `#f59e0b` | `#a75c05` | `#d97706` | REFINING stage colour |
-| `--stage-ready` | `#0d7a6e` | `#14b8a6` | `#0b7d72` | `#0d998c` | READY stage colour |
-| `--stage-implementing` | `#5558f0` | `#6c6ff2` | `#2563eb` | `#5183ef` | IMPLEMENTING stage colour |
-| `--stage-review` | `#9733f5` | `#a855f7` | `#7c3aed` | `#9d6bf1` | REVIEW stage colour |
-| `--stage-verify` | `#04788c` | `#06b6d4` | `#077995` | `#0893b4` | VERIFY stage colour |
-| `--stage-acceptance` | `#d21673` | `#ec4899` | `#c2410c` | `#f0500f` | ACCEPTANCE stage colour |
-| `--stage-done` | `#0b7c56` | `#10b981` | `#117f3a` | `#16a34a` | DONE stage colour |
-| `--stage-closed` | `#656e7d` | `#9ca3af` | `#666f7f` | `#9ca3af` | CLOSED stage colour |
-| `--ok-step` | `#eefaf4` | `#0f2620` | `#f3faea` | `#14271f` | passed step background |
-| `--ok-step-line` | `#b7ebd3` | `#1f5a45` | `#cfe8ad` | `#2c5a3a` | passed step border |
-| `--bad-step` | `#fff0f5` | `#2b1220` | `#fdf1ee` | `#2a1512` | failed step background |
+| `--panel-2` | `#ece8f8` | `#1c1930` | `#f2f6f4` | `#172b26` | soft panel, rows, hover |
+| `--line` | `#cdc4e3` | `#2c2846` | `#dfe6e3` | `#24403a` | hairlines and borders |
+| `--text` | `#150f29` | `#f4f1ff` | `#0d1f1b` | `#e9f1ee` | ink text |
+| `--muted` | `#4d4569` | `#b1aacb` | `#52645f` | `#9fb3ad` | secondary text |
+| `--accent` | `#5a1fc8` | `#c6aaff` | `#00463c` | `#2bb39a` | the working colour: links, focus, primary actions, bars |
+| `--accent-soft` | `#e3d7fc` | `#2a1d52` | `#e3efeb` | `#12352e` | selected background |
+| `--badge-bg` | `#d4c3f8` | `#2a1d52` | `#cbe1da` | `#12352e` | count badge fill |
+| `--brand` | `#32125f` | `#ffc2e6` | `#e6f5c8` | `#c9ec9a` | the brand word |
+| `--done` | `#075c3d` | `#7cf0c4` | `#2f5d12` | `#c9ec9a` | done and running text |
+| `--done-bg` | `#cdf0df` | `#0e2a22` | `#e6f5c8` | `#1e3a2c` | done and running background |
+| `--trouble` | `#b3124f` | `#ff8fab` | `#d9452f` | `#ff8a76` | trouble mark: dots, bars, borders |
+| `--trouble-text` | `#970c42` | `#ff9db5` | `#c03a25` | `#ff8a76` | trouble text |
+| `--trouble-bg` | `#fdd9e6` | `#3a1224` | `#fdebe7` | `#3a1a15` | trouble background |
+| `--warn` | `#7a3c00` | `#ffc36e` | `#8a5a00` | `#f0c36a` | waiting text |
+| `--warn-bg` | `#ffe6c2` | `#33230b` | `#fff3d6` | `#33270f` | waiting background |
+| `--elev-1` | `0 1px 2px rgba(38,16,84,.10),0 2px 6px rgba(38,16,84,.06)` | `0 1px 2px rgba(0,0,0,.5)` | `0 1px 2px rgba(13,31,27,.06)` | `0 1px 2px rgba(0,0,0,.5)` | resting panel |
+| `--elev-2` | `0 10px 26px rgba(52,24,120,.16)` | `0 10px 28px rgba(0,0,0,.5)` | `0 4px 12px rgba(13,31,27,.1)` | `0 6px 18px rgba(0,0,0,.45)` | hover, raised menu |
+| `--elev-3` | `0 22px 50px rgba(52,24,120,.22)` | `0 22px 52px rgba(0,0,0,.6)` | `0 12px 32px rgba(13,31,27,.16)` | `0 16px 40px rgba(0,0,0,.55)` | overlay |
+| `--dot` | `#5a5177` | `#9a92b8` | `#5f716c` | `#8fa39d` | default stage dot |
+| `--stage-idea` | `#5d5580` | `#8b84a8` | `#617087` | `#79899f` | IDEA stage colour |
+| `--stage-refining` | `#7d4e00` | `#f59e0b` | `#a75c05` | `#d97706` | REFINING stage colour |
+| `--stage-ready` | `#085f55` | `#14b8a6` | `#0b7d72` | `#0d998c` | READY stage colour |
+| `--stage-implementing` | `#3f42d6` | `#6c6ff2` | `#2563eb` | `#5183ef` | IMPLEMENTING stage colour |
+| `--stage-review` | `#7d1fdb` | `#a855f7` | `#7c3aed` | `#9d6bf1` | REVIEW stage colour |
+| `--stage-verify` | `#035e6e` | `#06b6d4` | `#077995` | `#0893b4` | VERIFY stage colour |
+| `--stage-acceptance` | `#ad0d5c` | `#ec4899` | `#c2410c` | `#f0500f` | ACCEPTANCE stage colour |
+| `--stage-done` | `#08603f` | `#10b981` | `#117f3a` | `#16a34a` | DONE stage colour |
+| `--stage-closed` | `#525b6a` | `#9ca3af` | `#666f7f` | `#9ca3af` | CLOSED stage colour |
+| `--ok-step` | `#e6f7ee` | `#0f2620` | `#f3faea` | `#14271f` | passed step background |
+| `--ok-step-line` | `#9fdcc0` | `#1f5a45` | `#cfe8ad` | `#2c5a3a` | passed step border |
+| `--bad-step` | `#ffe9f1` | `#2b1220` | `#fdf1ee` | `#2a1512` | failed step background |
 | `--band` | — | — | `#00463c` | `#0e3029` | sidebar ground |
 | `--band-soft` | — | — | `#0d5c4f` | `#174438` | sidebar hover and current item |
 | `--band-line` | — | — | `#1f6a5d` | `#215548` | sidebar rules and borders |
@@ -286,24 +294,26 @@ styles that use it follow the palette without edits.
 | `--ease` | `cubic-bezier(.2,.8,.2,1)` | `cubic-bezier(.2,.8,.2,1)` | `cubic-bezier(.2,.8,.2,1)` | `cubic-bezier(.2,.8,.2,1)` | the ease of hover and reveal motion |
 | `--drift` | `64s` | `64s` | `64s` | `64s` | one drift of the colour fields |
 | `--blur-glass` | `18px` | `18px` | `18px` | `18px` | the blur behind the sidebar and top bar |
-| `--glass` | `rgba(255,255,255,.72)` | `rgba(19,17,31,.74)` | `#ffffff` | `#11211d` | translucent surface of panels, sections and cards |
-| `--glass-2` | `rgba(246,240,252,.8)` | `rgba(30,27,52,.72)` | `#f2f6f4` | `#172b26` | inner rows and sub-items on glass |
-| `--glass-line` | `rgba(91,45,170,.14)` | `rgba(255,255,255,.09)` | `#dfe6e3` | `#24403a` | hairline border of glass |
-| `--glass-hi` | `inset 0 1px 0 rgba(255,255,255,.85)` | `inset 0 1px 0 rgba(255,255,255,.06)` | `0 0 0 transparent` | `0 0 0 transparent` | inset top highlight of glass |
-| `--sheen` | `rgba(255,255,255,.6)` | `rgba(255,255,255,.07)` | `transparent` | `transparent` | the light that sweeps a card on hover |
-| `--chroma-1` | `#ff5fa2` | `#ff2e88` | `#00463c` | `#2bb39a` | chroma: magenta |
-| `--chroma-2` | `#a78bfa` | `#7c5cff` | `#2f8f6f` | `#2f8f6f` | chroma: violet |
-| `--chroma-3` | `#5ec8ff` | `#22d3ee` | `#7cc9a8` | `#7cc9a8` | chroma: cyan |
+| `--glass` | `rgba(243,239,252,.84)` | `rgba(19,17,31,.74)` | `#ffffff` | `#11211d` | translucent surface of panels, sections and cards |
+| `--glass-2` | `rgba(255,255,255,.94)` | `rgba(30,27,52,.72)` | `#f2f6f4` | `#172b26` | inner rows and sub-items on glass |
+| `--glass-line` | `rgba(74,36,156,.20)` | `rgba(255,255,255,.09)` | `#dfe6e3` | `#24403a` | hairline border of glass |
+| `--glass-hi` | `inset 0 1px 0 rgba(255,255,255,.9)` | `inset 0 1px 0 rgba(255,255,255,.06)` | `0 0 0 transparent` | `0 0 0 transparent` | inset top highlight of glass |
+| `--sheen` | `rgba(167,139,250,.14)` | `rgba(255,255,255,.07)` | `transparent` | `transparent` | the light that sweeps a card on hover |
+| `--chroma-1` | `#ff4d97` | `#ff2e88` | `#00463c` | `#2bb39a` | chroma: magenta |
+| `--chroma-2` | `#8b66ff` | `#7c5cff` | `#2f8f6f` | `#2f8f6f` | chroma: violet |
+| `--chroma-3` | `#22b8f0` | `#22d3ee` | `#7cc9a8` | `#7cc9a8` | chroma: cyan |
 | `--chroma-4` | `#ffb38a` | `#ffb347` | `#c9ec9a` | `#c9ec9a` | chroma: amber |
 | `--chroma` | `linear-gradient(100deg,#ff5fa2,#a78bfa 48%,#5ec8ff)` | `linear-gradient(100deg,#ff2e88,#7c5cff 48%,#22d3ee)` | `linear-gradient(100deg,#00463c,#2f8f6f)` | `linear-gradient(100deg,#2bb39a,#7cc9a8)` | bright chroma gradient for lines, bars and progress |
 | `--chroma-strong` | `linear-gradient(100deg,#c2185b,#6d28d9 52%,#0e7490)` | `linear-gradient(100deg,#c2185b,#6d28d9 52%,#0e7490)` | `linear-gradient(100deg,#00463c,#00463c)` | `linear-gradient(100deg,#0e5f52,#0e5f52)` | dark chroma fill under white text |
-| `--chroma-soft` | `linear-gradient(100deg,rgba(255,95,162,.16),rgba(167,139,250,.16) 50%,rgba(94,200,255,.16))` | `linear-gradient(100deg,rgba(255,46,136,.18),rgba(124,92,255,.18) 50%,rgba(34,211,238,.18))` | `linear-gradient(100deg,#e3efeb,#e3efeb)` | `linear-gradient(100deg,#12352e,#12352e)` | selected and active background |
+| `--chroma-soft` | `linear-gradient(100deg,rgba(255,77,151,.20),rgba(139,102,255,.22) 50%,rgba(34,184,240,.20))` | `linear-gradient(100deg,rgba(255,46,136,.18),rgba(124,92,255,.18) 50%,rgba(34,211,238,.18))` | `linear-gradient(100deg,#e3efeb,#e3efeb)` | `linear-gradient(100deg,#12352e,#12352e)` | selected and active background |
 | `--brand-text` | `linear-gradient(100deg,#c2185b,#6d28d9 52%,#0e7490)` | `linear-gradient(100deg,#ff7ac0,#c6aaff 50%,#67e8f9)` | `linear-gradient(100deg,#e6f5c8,#e6f5c8)` | `linear-gradient(100deg,#c9ec9a,#c9ec9a)` | the gradient of the brand word |
 | `--glow` | `0 8px 28px rgba(124,58,237,.18)` | `0 10px 34px rgba(124,92,255,.28)` | `0 4px 12px rgba(13,31,27,.1)` | `0 6px 18px rgba(0,0,0,.45)` | hover and active glow |
-| `--ca-1` | `rgba(255,46,136,.28)` | `rgba(255,46,136,.45)` | `transparent` | `transparent` | the title's magenta fringe |
-| `--ca-2` | `rgba(34,170,238,.28)` | `rgba(34,211,238,.45)` | `transparent` | `transparent` | the title's cyan fringe |
-| `--ground` | `linear-gradient(160deg,#fcf8ff,#f6f0fb 45%,#eef4fd)` | `linear-gradient(160deg,#0c0a18,#07060e 55%,#050a12)` | `#f3f6f5` | `#0b1714` | the backdrop's ground |
-| `--aura-opacity` | `.55` | `.4` | `0` | `0` | strength of the drifting colour fields |
-| `--streak-opacity` | `.5` | `.55` | `0` | `0` | strength of the light streaks |
-| `--grain-opacity` | `.05` | `.09` | `0` | `0` | strength of the film grain |
-| `--photo-opacity` | `.92` | `.82` | `0` | `0` | strength of the photo behind the title |
+| `--ca-1` | `rgba(255,46,136,.30)` | `rgba(255,46,136,.45)` | `transparent` | `transparent` | the title's magenta fringe |
+| `--ca-2` | `rgba(14,140,220,.30)` | `rgba(34,211,238,.45)` | `transparent` | `transparent` | the title's cyan fringe |
+| `--ground` | `linear-gradient(160deg,#dcd2f3,#d8d7f2 45%,#c9dff4)` | `linear-gradient(160deg,#0c0a18,#07060e 55%,#050a12)` | `#f3f6f5` | `#0b1714` | the backdrop's ground |
+| `--aura-opacity` | `.20` | `.4` | `0` | `0` | strength of the drifting colour fields |
+| `--streak-opacity` | `.35` | `.55` | `0` | `0` | strength of the light streaks |
+| `--grain-opacity` | `.04` | `.09` | `0` | `0` | strength of the film grain |
+| `--photo-opacity` | `.85` | `.82` | `0` | `0` | strength of the photo behind the title |
+| `--hue-turn` | `.15` | `1` | `0` | `0` | share of each scene's hue, and of the scroll's hue travel, the backdrop turns |
+| `--photo-veil` | `linear-gradient(100deg,color-mix(in srgb,var(--bg) 88%,transparent) 20%,color-mix(in srgb,var(--bg) 55%,transparent) 62%,transparent 88%)` | `linear-gradient(100deg,color-mix(in srgb,var(--bg) 72%,transparent),transparent 58%)` | `none` | `none` | the veil of the ground colour over the photo where the title sits |

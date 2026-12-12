@@ -251,6 +251,24 @@ Options:
 Without `--arms` that is a replay set of more than 2 instances; with 3 or 4 arms, more than 1 instance. The
 text is saved as `approved.txt` in the work folder, and a `--resume` of that run uses it.
 
+**The plan view.** Before deciding on a run, see what it holds and what it may cost:
+
+```sh
+hb bench-replay run --plan --set <replay-set.json> [--arms <arms.json>] [--model <provider>/<model>]
+  [--effort <level>] [--cross-class] [--json]
+```
+
+`--plan` reads the set, the arms, the model and the effort as a run does, then prints the number of tasks and attempts,
+each arm's setup (its provider profile, its step models, or the run's model), whether a run would need `--approved`, and
+an estimated cost. A harness-kind arm is estimated by what the replayed tasks cost when they were first delivered: the
+sum of the USD of the runs the project's run journal and run records attribute to each task, the same join `hb profile`
+uses. A task with no recorded cost is named and counted as unknown. A direct-kind arm is estimated at its cap: the
+benchmark limit of $150 per attempt, times the tasks. The estimate is no token price or per-model rate.
+
+The plan view works at any size without `--approved`, needs no `--work`, takes no claim, creates no folder and starts no
+`hb` or `claude` program, so it spends nothing. `--json` prints the same facts as JSON. A real run's approval rule is
+unchanged.
+
 ## Report
 
 ```sh

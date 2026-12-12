@@ -5,6 +5,7 @@
 // an ordinary hb run inside the day's spend limit.
 import fs from 'node:fs';
 import path from 'node:path';
+import { acceptedChangeOf } from '../components/backlog/lib/acceptance.mjs';
 import { criterionTests } from '../components/backlog/lib/criterion-tests.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { activeRelease, todaySpend } from './archon.mjs';
@@ -32,9 +33,8 @@ const UNKNOWN_BUILDER = {
 const usd = (n) => `$${n.toFixed(2)}`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-// Every accepted task: its criteria and newest accept decision from the ledger's tip model that readMetricSources read, and
-// the DONE stage from the task script's list. A task's landing is read only when the choice reaches it (landedRange), as
-// one task script show per task costs a few tenths of a second and a ledger holds thousands.
+// Every accepted task: its criteria, newest accept decision and the change its owner first accepted (acceptedChangeOf),
+// from the ledger's tip model that readMetricSources read, and the DONE stage from the task script's list.
 export function readCandidates(project, sources) {
   const model = sources.ledger.tipModel;
   if (!model) throw new Error('the ledger history cannot be read, so no accepted task can be chosen');
@@ -42,25 +42,17 @@ export function readCandidates(project, sources) {
   return list.tasks.filter((t) => t.stage === 'DONE' && model.tasks.has(t.id)).map((t) => {
     const receipts = model.receipts.get(t.id) ?? [];
     const accepts = receipts.filter((r) => r?.type === 'owner-decision' && r.outcome === 'accept' && typeof r.at === 'string').map((r) => r.at).sort();
-    // A task with no landing receipt at all is known unreadable without a show.
-    return { id: t.id, title: t.title ?? '', acceptedAt: accepts.at(-1) ?? null, criteria: (model.tasks.get(t.id).sections?.acceptance ?? []).map((c) => c?.text ?? ''), landing: receipts.some((r) => r?.type === 'landing') };
+    return { id: t.id, title: t.title ?? '', acceptedAt: accepts.at(-1) ?? null, criteria: (model.tasks.get(t.id).sections?.acceptance ?? []).map((c) => c?.text ?? ''), acceptedChange: acceptedChangeOf(model, t.id) };
   });
 }
 
-// The change that landed for a task, claim baseline to the integrated commit of its first landing receipt, as the judge's
-// evidence step reads it; { reason } when it cannot be read.
+// The change a task's owner first accepted, as the judge's evidence step reads it: base and head of the range its first
+// acceptance names; { reason } when there is none or git lacks a commit of it.
 export function landedRange(project, c) {
-  if (c.landing === false) return { reason: 'it has no landing receipt (hb task landing)' };
-  let t;
-  try { [t] = reads(project, [['show', c.id]]); } catch (e) { return { reason: e.message }; }
-  const baseline = t.derived?.claim?.baseline, landing = t.landings?.[0]?.receipt;
-  if (!landing) return { reason: 'it has no landing receipt' };
-  if (!SHA.test(baseline ?? '')) return { reason: 'it has no claim baseline' };
-  let integrated;
-  try { integrated = JSON.parse(git(project, 'show', `${t.ledger}:${landing}`).stdout).integrated; } catch { /* named below */ }
-  if (!SHA.test(integrated ?? '')) return { reason: `its landing receipt ${landing} is unreadable` };
-  for (const sha of [baseline, integrated]) if (!git(project, 'cat-file', '-e', `${sha}^{commit}`).ok) return { reason: `git has no commit ${sha.slice(0, 12)}` };
-  return { baseline, integrated };
+  const { base, head } = c.acceptedChange ?? {};
+  if (!SHA.test(base ?? '') || !SHA.test(head ?? '')) return { reason: 'it has no recorded acceptance that names its change' };
+  for (const sha of [base, head]) if (!git(project, 'cat-file', '-e', `${sha}^{commit}`).ok) return { reason: `git has no commit ${sha.slice(0, 12)}` };
+  return { baseline: base, integrated: head };
 }
 
 // The provider and model the judge step runs on: the --profile named, else the release's first allowed profile, as hb run

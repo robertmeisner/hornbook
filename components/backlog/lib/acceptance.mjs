@@ -23,6 +23,18 @@ export function decisionOf(model, id) {
     && holdsRole(authority, 'owner', decider(r), by(r), r.order) && binds(model, t, r)).at(-1) ?? null;
 }
 
+// The change a task's owner first accepted (DH-2001): the first owner accept among all its receipts, counted or not, since
+// a return after acceptance stops the first one counting and the judge trial needs it, and the range of the verify or
+// direct receipt it names. Null when the task has no acceptance or that receipt names no range.
+export function acceptedChangeOf(model, id) {
+  const receipts = model.receipts.get(id) ?? [];
+  const decision = receipts.find((r) => r?.type === 'owner-decision' && r.outcome === 'accept');
+  const named = decision && receipts.find((r) => (r?.type === 'verify' || r?.type === 'direct') && r.file === decision.verify);
+  const { base, head } = named?.range ?? {};
+  if (typeof base !== 'string' || typeof head !== 'string') return null;
+  return { base, head, integrated: named.integrated ?? null, verify: named.file, at: decision.at ?? null };
+}
+
 // A decision names the version it accepted. One that names none binds a leaf only when the task's text at the decision's
 // ledger commit equals its text now; a parent's stage ignores its version, so a parent needs a decision that names it.
 function binds(model, t, r) {

@@ -380,34 +380,34 @@ describe('ledger cache', () => {
   });
 
   test('a new script version takes no owner or version answers, and nothing from a file of another format or none', () => {
-    for (const stage of ['REVIEW', 'DONE']) {
-      const { project } = fixtures.at(stage);
-      const args = ['status', 'DH-1', '--json', ...NOW];
-      const own = cacheDir(project);
+    // At DONE the status depends on merge bases and patch ids as well as on ancestry and counts.
+    const stage = 'DONE';
+    const { project } = fixtures.at(stage);
+    const args = ['status', 'DH-1', '--json', ...NOW];
+    const own = cacheDir(project);
+    fs.rmSync(cacheRoot(project), { recursive: true, force: true });
+    const want = counted(project, args).out;
+    const right = JSON.parse(fs.readFileSync(path.join(own, 'answers.json'), 'utf8'));
+    const id = (c) => c.repeat(40);
+    // Every fixed-commit answer turned into another valid one, so a taken wrong answer shows in the status.
+    const flip = (k, v) => (k.startsWith('a:') ? !v : k.startsWith('c:') ? v + 1 : k.startsWith('m:') ? (v ? null : id('1')) : /^[pq]:/.test(k) ? (v === 'empty' ? id('2') : 'empty') : v);
+    const flipped = Object.fromEntries(Object.entries(right).filter(([k]) => /^[amcfpq]:/.test(k)).map(([k, v]) => [k, flip(k, v)]));
+    const ownerVersion = { [`o:${id('3')}:${'4'.repeat(64)}`]: 'claude:nobody', [`v:${id('3')}:${'4'.repeat(64)}`]: null };
+    const fromOther = (answers) => {
       fs.rmSync(cacheRoot(project), { recursive: true, force: true });
-      const want = counted(project, args).out;
-      const right = JSON.parse(fs.readFileSync(path.join(own, 'answers.json'), 'utf8'));
-      const id = (c) => c.repeat(40);
-      // Every fixed-commit answer turned into another valid one, so a taken wrong answer shows in the status.
-      const flip = (k, v) => (k.startsWith('a:') ? !v : k.startsWith('c:') ? v + 1 : k.startsWith('m:') ? (v ? null : id('1')) : /^[pq]:/.test(k) ? (v === 'empty' ? id('2') : 'empty') : v);
-      const flipped = Object.fromEntries(Object.entries(right).filter(([k]) => /^[amcfpq]:/.test(k)).map(([k, v]) => [k, flip(k, v)]));
-      const ownerVersion = { [`o:${id('3')}:${'4'.repeat(64)}`]: 'claude:nobody', [`v:${id('3')}:${'4'.repeat(64)}`]: null };
-      const fromOther = (answers) => {
-        fs.rmSync(cacheRoot(project), { recursive: true, force: true });
-        const other = path.join(cacheRoot(project), '0'.repeat(64));
-        fs.mkdirSync(other, { recursive: true });
-        fs.writeFileSync(path.join(other, 'used'), '');
-        fs.writeFileSync(path.join(other, 'answers.json'), JSON.stringify(answers));
-        return counted(project, args).out;
-      };
-      // The control: wrong answers of the current format are taken and change the status.
-      assert.notEqual(fromOther({ ...flipped, format: 2 }), want, stage);
-      for (const [name, answers] of [['owner and version', { ...right, ...ownerVersion }], ['another format', { ...flipped, format: 1 }], ['no format', flipped]]) {
-        assert.equal(fromOther(answers), want, `${stage} ${name}`);
-        const kept = JSON.parse(fs.readFileSync(path.join(own, 'answers.json'), 'utf8'));
-        assert.deepEqual(Object.keys(kept).filter((k) => /^[ov]:/.test(k) && k in ownerVersion), [], `${stage} ${name}`);
-        for (const [k, v] of Object.entries(right)) assert.deepEqual(kept[k], v, `${stage} ${name} ${k}`);
-      }
+      const other = path.join(cacheRoot(project), '0'.repeat(64));
+      fs.mkdirSync(other, { recursive: true });
+      fs.writeFileSync(path.join(other, 'used'), '');
+      fs.writeFileSync(path.join(other, 'answers.json'), JSON.stringify(answers));
+      return counted(project, args).out;
+    };
+    // The control: wrong answers of the current format are taken and change the status.
+    assert.notEqual(fromOther({ ...flipped, format: 2 }), want, stage);
+    for (const [name, answers] of [['owner and version', { ...right, ...ownerVersion }], ['another format', { ...flipped, format: 1 }], ['no format', flipped]]) {
+      assert.equal(fromOther(answers), want, `${stage} ${name}`);
+      const kept = JSON.parse(fs.readFileSync(path.join(own, 'answers.json'), 'utf8'));
+      assert.deepEqual(Object.keys(ownerVersion).filter((k) => k in kept), [], `${stage} ${name}`);
+      for (const [k, v] of Object.entries(right)) assert.deepEqual(kept[k], v, `${stage} ${name} ${k}`);
     }
   });
 
@@ -492,6 +492,12 @@ test('a version without answers starts from the most recently used other version
   const { format, ...unmarked } = JSON.parse(fs.readFileSync(raw, 'utf8'));
   assert.equal(format, 2);
   fs.writeFileSync(raw, JSON.stringify(unmarked));
+  used('older', new Date('2026-12-01'));
+  used('fresh', new Date('2026-12-02'));
   used('newer', new Date('2026-12-03'));
   assert.equal(openCache(common, 'unmarked').answer(keys.m), undefined);
+  // With the mark back, the same folder lends its answers.
+  fs.writeFileSync(raw, JSON.stringify({ ...unmarked, format }));
+  used('unmarked', new Date('2026-11-01'));
+  assert.equal(openCache(common, 'marked').answer(keys.m), a);
 });

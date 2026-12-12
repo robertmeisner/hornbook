@@ -1,0 +1,73 @@
+name: hornbook-judge
+# hb:about Has a fresh AI judge read one accepted task and say, for each acceptance criterion no test checks, whether it was met, partly met or not met, with the evidence it saw. Started with hb run hornbook-judge --task <id>; it writes answer.json in the run's artifacts and records nothing on the ledger.
+description: Judge one accepted task. The evidence step reads the task's acceptance criteria that name no test file and the change that landed for it (claim baseline to the integrated commit of its first landing receipt); one fresh, read-only judge answers met, partly met or not met for each, with the evidence it saw; the final gate refuses an answer that leaves out a criterion, uses another word or gives no evidence. It records no receipt and changes nothing. Message is the task id; hb run sets it.
+provider: {{provider}}
+model: {{model}}
+effort: {{effort}}
+nodes:
+  - id: provenance # hb:gate
+    # hb:about Checks that the harness is the release this run was built from, so the run can be traced. It records the release in provenance.json.
+    # hb:lane Prepare
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-judge "$ARGUMENTS"
+
+  - id: evidence
+    # hb:about Reads the task's criteria that name no test file and the change that landed for it into evidence.json; stops with the reason when there is none.
+    # hb:lane Prepare
+    depends_on: [provenance]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/judge-evidence.mjs gather "$ARTIFACTS_DIR" "$ARGUMENTS"
+
+  # One fresh judge, no earlier conversation. It answers; nothing waits on or acts on its answer.
+  - id: judge
+    # hb:about A fresh judge who cannot edit anything reads each criterion and the landed change and says met, partly met or not met, with the evidence it saw.
+    # hb:lane Judge
+    depends_on: [evidence]
+    context: fresh
+    mutates_checkout: false
+    systemPrompt: {{policy}}
+    output_format:
+      type: object
+      properties:
+        answers:
+          type: array
+          items:
+            type: object
+            properties:
+              criterion: { type: integer }
+              verdict: { type: string, enum: [met, partly met, not met] }
+              evidence: { type: string }
+            required: [criterion, verdict, evidence]
+            additionalProperties: false
+      required: [answers]
+      additionalProperties: false
+    prompt: |
+      You have no earlier context and you decide nothing: you judge one accepted task, and a person checks your answers line by line. Read $ARTIFACTS_DIR/evidence.json. It holds the task id, title, version and description, "baseline" and "integrated" (the change that landed for the task runs from the first to the second), "files" (the files that change touched) and "criteria": each acceptance criterion that names no test file, with its number "n" and its "text". Criteria that name a test file are left out on purpose: tests already check them.
+
+      Read the landed change with git diff <baseline> <integrated> and any file at the integrated commit with git show <integrated>:<path>, using the values in evidence.json. Judge against that commit, not the current checkout. A page, a document, a picture or a plan is judged by reading what it says or shows at the integrated commit. Run no command that changes a file, a task, a branch or a remote.
+
+      Return "answers": exactly one entry for each criterion in evidence.json, with "criterion" set to its number "n", "verdict" one of met, partly met or not met, and "evidence" naming what you saw: the file and line, or the text or part of the change, that shows the criterion met, or what is missing or wrong. Use met only when the change shows every part of the criterion; partly met when it shows some part and lacks another, and say which; not met when it shows none, or when what you need cannot be read, and say what could not be read. Keep each evidence short and concrete, so a person can find what you saw.
+
+  - id: save
+    # hb:about Saves the judge's answers as answer.json in the run's artifacts.
+    # hb:lane Judge
+    depends_on: [judge]
+    bash: |
+      set -euo pipefail
+      p=$judge.output
+      printf '%s' "$p" > "$ARTIFACTS_DIR/answer.json"
+
+  - id: final-gate # hb:gate
+    # hb:about A last check that runs even after a failure. Checks the harness files, an unchanged backlog/, one verdict word and evidence for every criterion, and a clean worktree.
+    # hb:lane Gates
+    depends_on: [save]
+    trigger_rule: all_done
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify {{releaseId}} {{coreDigest}}
+      node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
+      node .archon/workflows/hornbook/.shared/judge-evidence.mjs check "$ARTIFACTS_DIR"
+      test -z "$(git status --porcelain)"

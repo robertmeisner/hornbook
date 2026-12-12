@@ -2844,6 +2844,7 @@ function validateRunTargetOptions(workflow, { task, subject, head }) {
   const kind = currentWorkflow(workflow);
   if (subject !== undefined && kind !== ADJUDICATE && kind !== RECHECK) throw new Error(`--subject is only for ${ADJUDICATE} or ${RECHECK}`);
   if (head !== undefined && kind !== RECHECK) throw new Error(`--head is only for ${RECHECK}`);
+  if (kind === JUDGE && !task) throw new Error(`${JUDGE} needs --task`);
   if (kind === RECHECK) {
     if (!task) throw new Error(`${RECHECK} needs --task`);
     if (!['task', 'code'].includes(subject ?? '')) throw new Error(`${RECHECK} needs --subject task or code`);
@@ -4895,6 +4896,8 @@ const ADJUDICATE = 'hornbook-adjudicate';
 const RECHECK = 'hornbook-recheck';
 // Merges the integration branch into a conflicting task branch (DH-1360); a passed run is delivered as a build is.
 const CONFLICT = 'hornbook-conflict';
+// Judges one accepted task's criteria that no test checks (DH-1974); it records no receipt and needs no claim.
+const JUDGE = 'hornbook-judge';
 const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 
 // The exact bytes the coordinator reads; their digest is what a confirmation must name.

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
+import { criterionTests } from '../components/workflows/.shared/criterion-tests.mjs';
 import { repairDue } from '../components/backlog/lib/state.mjs';
 import { nothingToContinue, stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { ACTIVE, archonJson, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
@@ -959,9 +960,8 @@ export async function deliver(project, id, actor, {
     // DH-1348: the test files the criteria name and one command each; the build ran the quick and changed tiers and the lane
     // the whole suite, so acceptance runs only these files.
     const acceptanceChecks = (criteria, release, integrated) => {
-      const text = Array.isArray(criteria) ? criteria.map((c) => c?.text ?? '').join('\n') : String(criteria ?? '');
-      const tokens = text.split(/[\s`'"()[\]{},;]+/).map((t) => t.replace(/[.:]+$/, ''));
-      const named = [...new Set(tokens.filter((t) => /\.(?:test|spec)\.|_test\.|^test_.*\./.test(path.posix.basename(t))))];
+      const texts = Array.isArray(criteria) ? criteria.map((c) => c?.text ?? '') : [String(criteria ?? '')];
+      const named = [...new Set(texts.flatMap(criterionTests))];
       // DH-1716: a bare name becomes the one path the integrated commit tracks with it, or goes to unresolved.
       const { files, unresolved } = resolveTestFiles(project, named, integrated);
       const argv = release ? singleTestOf(project, release) : null;

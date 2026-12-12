@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { rewriteEffort, preflightReport, prepareRun, runWorkflow } from '../src/archon.mjs';
 import { fixtures, git, ledgerTip, run, task, taskPath } from './backlog-helpers.mjs';
+import { variantFile } from '../src/provider-profiles.mjs';
+import { hashFile, readJson, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 const ACTOR = 'claude:tester';
@@ -220,6 +222,37 @@ test('a card without the field launches the installed workflow unchanged at the 
   assert.deepEqual(leftoverSources(), []);
   assert.ok(errs.includes('effort: max (manifest)'), errs.join('\n'));
 });
+
+for (const effort of [undefined, 'medium']) {
+  test(`profiled preflight and launch report the ${effort ? 'card' : 'loop'} effort`, () => {
+    const { project, root } = fixture({ effort, releaseEffort: 'high' });
+    const release = path.join(project, '.harness/releases/rel-B');
+    const file = path.join(release, 'release.json');
+    const name = 'hornbook-task';
+    const variant = variantFile(release, 'build', name);
+    writeFile(variant, workflow({ releaseEffort: 'low', mapped: 'high' }));
+    const codexHome = path.join(root, 'codex');
+    writeJson(path.join(codexHome, 'auth.json'), { tokens: { access_token: 'synthetic', account_id: 'fixture' } });
+    const profile = { id: 'build', providers: ['codex'], accounts: { codex: { codexHome } }, variants: { [name]: hashFile(variant) } };
+    const providerProfiles = { runtime: 'profile-selection', failover: false, profiles: [profile] };
+    const pick = { provider: 'codex', model: 'test' };
+    profile.models = { [name]: { implement: pick, review: pick, fix: pick } };
+    profile.gates = { [name]: ['provenance'] };
+    profile.sessions = { [name]: {} };
+    writeJson(path.join(release, 'provider-profiles.json'), providerProfiles);
+    writeJson(file, { ...readJson(file), providerProfiles });
+    const options = { task: ID, actor: ACTOR };
+    const report = standIn(() => preflightReport(project, name, { ...options, auth: () => ({ codex: true }) }));
+    const errs = [];
+    const prep = standIn(() => prepareRun(project, name, '', options), errs);
+    try {
+      const expected = effort ? `effort: medium (task ${ID})` : 'effort: low (profile build)';
+      for (const lines of [report.lines, errs]) assert.ok(lines.includes(expected), lines.join('\n'));
+    } finally {
+      if (prep.workflowSourceDir) fs.rmSync(prep.workflowSourceDir, { recursive: true, force: true });
+    }
+  });
+}
 
 test('a hand-edited effort outside the levels refuses the run before any launch', () => {
   const { project } = fixture({ effort: 'impossible' });

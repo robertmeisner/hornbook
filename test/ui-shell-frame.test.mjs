@@ -109,7 +109,7 @@ test('a low window tightens the menu, and nothing shows through the sticky menu 
   assert.ok(px(decl('.section-link', 'padding-block')) < 7, `the menu entries are tighter than their 7px: ${decl('.section-link', 'padding-block')}`);
   assert.ok(px(decl('.foot-link', 'padding-block')) < 6 && px(decl('.console-link', 'padding-block')) < 6, 'the footer links are tighter than their 6px');
   assert.ok(px(decl('.sidebar', 'gap')) < 18, `the menu's gaps are tighter than 18px: ${decl('.sidebar', 'gap')}`);
-  const foot = rules(css.slice(0, css.indexOf('@media'))).filter(([sels]) => sels.includes('.side-foot')).map(([, body]) => body).join(';');
+  const foot = /\n\.side-foot\{([^}]*)\}/.exec(css)?.[1] ?? '';
   assert.match(foot, /(?:^|;)background:linear-gradient\(var\(--glass\),var\(--glass\)\),var\(--bg\)(?:;|$)/, 'the footer lays its glass tint on the opaque ground');
-  assert.ok(!/backdrop-filter:(?!none)/.test(foot), `the footer has no blur: ${foot}`);
+  assert.ok(!/backdrop-filter:(?!none)/.test(foot) && !/\.side-foot\{[^}]*backdrop-filter:blur/.test(css), `the footer has no blur: ${foot}`);
 });

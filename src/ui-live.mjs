@@ -47,6 +47,7 @@ export function folds(part) {
 export const LIVE_SCRIPT = `(() => {
   const DRIFT = ${JSON.stringify(DRIFT)}, FIELD = 'input,select,textarea,[contenteditable]', FOCUS = 'a,summary,button', duration = ${duration}, itemText = ${itemText}, texts = ${texts}, changedKeys = ${changedKeys}, folds = ${folds};
   const status = document.getElementById('live-status');
+  const foldsByPart = Object.create(null);
   let last = Date.now(), reason = '', busy = false, again = false, timer = null;
   const show = () => { if (status) status.textContent = document.hidden ? 'Paused' : reason ? 'Not updated: ' + reason : 'Updated ' + duration(Date.now() - last) + ' ago'; };
   // A person selecting text or typing in a field of a live part is not interrupted: the update waits for the next turn.
@@ -59,7 +60,8 @@ export const LIVE_SCRIPT = `(() => {
   };
   const fresh = (from) => { for (const s of from.querySelectorAll('script')) s.remove(); return [...from.childNodes].map((n) => document.importNode(n, true)); };
   const swap = (part, next) => {
-    const before = texts(part, DRIFT), open = Object.create(null);
+    const before = texts(part, DRIFT);
+    const open = foldsByPart[part.getAttribute('data-live')] ??= Object.create(null);
     for (const [k, d] of folds(part)) open[k] = d.open;
     const picked = part.querySelector('.stage-col.shown'), stage = picked && picked.getAttribute('data-stage');
     const box = part.parentNode, left = box ? box.scrollLeft : 0, x = scrollX, y = scrollY;

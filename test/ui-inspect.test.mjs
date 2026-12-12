@@ -1,5 +1,5 @@
 // DH-1943: `hb ui inspect <address>` draws one served page at 1440 and 390 px in Light, Dark and Green, saves a
-// screenshot of each shot and lists what the four rules find. Planted pages are served on 127.0.0.1; the command runs as
+// screenshot of each shot and lists what the rules find. Planted pages are served on 127.0.0.1; the command runs as
 // the CLI from a temp folder with HB_UI_BROWSER set to the browser the drawn-page helper finds. Without a browser the
 // drawn cases are skipped with the lookup's reason.
 import assert from 'node:assert/strict';
@@ -23,14 +23,21 @@ const page = (body) => `<!doctype html><html><head><meta name="viewport" content
 <style>body{margin:8px;font:16px sans-serif}:root[data-theme=dark] body{background:#111;color:#eee}:root[data-theme=green] body{background:#e3efeb}</style>
 </head><body>${body}</body></html>`;
 const PAGES = {
-  // A clean page: a deliberate ellipsis and a wide row inside a box that scrolls sideways are not findings.
+  // A clean page: a deliberate ellipsis, a wide row inside a box that scrolls sideways and (DH-1977) a tile whose
+  // decoration a box clips while its text fits, as the Workflows view's today strip draws one, are not findings.
   '/clean': page(`<h1>A clean page</h1><p>Short words that fit.</p>
 <div style="width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">A long title shortened with an ellipsis on purpose</div>
-<div style="overflow-x:auto;width:200px"><div style="width:600px">A wide row in a box that scrolls sideways</div></div>`),
+<div style="overflow-x:auto;width:200px"><div style="width:600px">A wide row in a box that scrolls sideways</div></div>
+<style>#tile{position:relative;overflow:hidden;width:169px;padding:14px}#tile::after{content:"";position:absolute;top:-48px;right:-40px;width:130px;height:130px}</style>
+<div id="tile"><b style="display:block">3 runs</b> today</div>`),
   // A 1000 px row scrolls a 390 px window sideways; a box hides its long text without an ellipsis; two lines cross.
   '/defects': page(`<div style="width:1000px;height:10px"></div>
 <div id="cut" style="width:100px;overflow:hidden;white-space:nowrap">Words that run on past the edge of their box</div>
 <p id="first">First line of text</p><p id="second" style="margin-top:-1.6em">Second line drawn over it</p>`),
+  // DH-1977: a word and a task id broken over two lines in narrow boxes, and a long path that has to break, which is fine.
+  '/words': page(`<div id="narrow" style="width:90px;overflow-wrap:anywhere">IMPLEMENTING</div>
+<div id="id" style="width:30px;overflow-wrap:anywhere">DH-1737</div>
+<div id="path" style="width:120px;overflow-wrap:anywhere">src/a/very/long/path/to/some-file-name.mjs</div>`),
   // A bubble opens on a tap and lies under the next panel, which is drawn later at the same stacking level.
   '/tap': page(`<section style="position:relative;z-index:1"><button id="open" onclick="document.getElementById('bubble').hidden=false">Show the step</button>
 <div id="bubble" hidden style="position:absolute;top:30px;left:0;width:200px;height:60px;background:#ffd">Step details</div></section>
@@ -103,6 +110,15 @@ test('defects: a planted page gets one finding per rule, naming its element, and
     for (const f of report.shots.find((s) => s.shot === shot).findings) assert.equal(f.shot, shot);
   }
   assert.equal(report.findings, 6 + 3 + 6, 'only the planted defects are found');
+});
+
+test('broken word: IMPLEMENTING and a task id drawn on two lines are found, and a long path that has to break is not', { skip }, async () => {
+  const r = await inspect(`${base}/words`, { env: browserEnv(), args: ['--json'] });
+  assert.equal(r.code, 1, r.stderr);
+  for (const s of json(r).shots) {
+    assert.deepEqual(s.findings.map((f) => `${f.rule} ${f.element}`), ['broken-word body > div#narrow', 'broken-word body > div#id'], `${s.shot}: only the broken word and id`);
+    assert.match(s.findings[0].detail, /"IMPLEMENTING" is drawn on [2-9] lines/);
+  }
 });
 
 test('tap: a bubble that opens on a tap and lies under a later panel is found covered at both widths', { skip }, async () => {

@@ -30,6 +30,16 @@ const show = (project, id) => task(project, ['show', id, '--no-fetch', '--json']
 // The quoted lines of a Description, without their quote marks (an empty line is stored as a bare >).
 const quoted = (description) => description.split('\n').filter((l) => l.startsWith('>')).map((l) => l.replace(/^> ?/, '')).join('\n');
 
+test('intake titles keep the first sentence or stop after a whole word', () => {
+  const { project } = base();
+  const sentence = 'Why does saving a second copy of a document overwrite the original file without asking first?';
+  const words = 'Help! Saving a second copy of a document overwrites the original file';
+  const titles = [sentence + ' Steps follow.', words + ' unexpectedly', 'Save! Try again.', 'x'.repeat(90)];
+  const { filed } = intake(project, titles.map((title, i) => ({ source: issue(i + 1), title, body: 'Details' })));
+  assert.deepEqual(filed.map(({ task }) => show(project, task).meta.title),
+    [sentence, words + '...', titles[2], 'x'.repeat(77) + '...']);
+});
+
 test('intake: files an event as quoted data', () => {
   const { project } = base();
   const res = intake(project, [{ source: issue(7), title: 'Crash on save', body: 'Open a file.\nPress save.' }]);

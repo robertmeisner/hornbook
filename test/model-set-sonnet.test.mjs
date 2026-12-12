@@ -22,9 +22,9 @@ test('sonnet-only puts every AI step of the shipped workflows on claude/sonnet a
   for (const [step, pick] of picks) assert.deepEqual(pick, { provider: 'claude', model: 'sonnet', effort: 'high' }, step);
 });
 
-test('a project whose archon.effort is not high is refused, naming the loop step, the set and both efforts', () => {
-  assert.throws(() => resolveModels(readModelSet('sonnet-only'), workflows, archon('max'), AGENTS),
-    /hornbook-task: node \S+ is a loop node and Archon ignores node effort there; model set sonnet-only:2: default asks for effort high but the manifest's archon\.effort is max/);
+test('a project whose archon.effort is not high still runs the loop step at the set\'s high effort', () => {
+  const models = resolveModels(readModelSet('sonnet-only'), workflows, archon('max'), AGENTS);
+  assert.deepEqual(models['hornbook-task'].implement, { provider: 'claude', model: 'sonnet', effort: 'high' });
 });
 
 test("this repository's own model set resolves with its own archon settings", () => {

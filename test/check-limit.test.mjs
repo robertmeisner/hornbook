@@ -1414,8 +1414,9 @@ test('a legacy reclaim marker cannot dislodge a version-2 registration guard', l
 const ADMITTED = ADMITTED_ENV;
 const CUSTODY = 'HB_HEAVY_CUSTODY';
 // DH-1644: a check under a held slot also carries its worker budget, max(1, floor(cores / limit)); a check without one, none.
+// DH-1990: the check that holds the only taken slot of its lock folder gets at least floor(cores * 0.6).
 const WORKERS = 'HB_HEAVY_WORKERS';
-const budget = (limit) => String(Math.max(1, Math.floor(os.availableParallelism() / limit)));
+const budget = (limit, cores = os.availableParallelism()) => String(Math.max(1, Math.floor(cores / limit), Math.floor(cores * 0.6)));
 const linux = process.platform === 'linux';
 // One line of a test's slot environment: the marker, and whether a custody token came with it.
 const slotEnv = (labelExpr) => `JSON.stringify({ label: ${labelExpr}, admitted: process.env.${ADMITTED} ?? null, custody: !!process.env.${CUSTODY}, workers: process.env.${WORKERS} ?? null })`;
@@ -1588,7 +1589,8 @@ test('a host check is named admitted while its host still holds the slot, and ca
   const custody = 'b'.repeat(32);
   const lock = (extra = {}) => fs.writeFileSync(lockFile, JSON.stringify({ version: extra.custody ? 2 : 1, slot: 1, pid: process.pid, start, project: p.repo, run: 'host-run', at: new Date().toISOString(), ...extra }));
   const runner = path.join(root, 'components/backlog/lib/heavy-check-run.mjs');
-  const outer = { ...process.env, [ADMITTED]: '1', [CUSTODY]: 'outer-marker', [WORKERS]: '99' };
+  // The runner counts the slots of its own store's lock folder, where this case's slot is the only one.
+  const outer = { ...process.env, HB_HOME: home, [ADMITTED]: '1', [CUSTODY]: 'outer-marker', [WORKERS]: '99' };
   const workers = budget(heavyCheckSettings(outer).limit);
   const run = (held, env = outer, cwd = p.repo) => {
     fs.rmSync(log, { force: true });
@@ -1621,7 +1623,7 @@ test('a host check is named admitted while its host still holds the slot, and ca
   fs.writeFileSync(path.join(p.repo, 'hornbook.json'), JSON.stringify({ heavyChecks: 3 }));
   const { HB_HEAVY_CHECKS: _, ...machineOnly } = outer;
   lock({ custody });
-  assert.deepEqual(run({ ...held, custody }, { ...machineOnly, HB_HOME: home }, p.dir), [['1', true, budget(3)]]);
+  assert.deepEqual(run({ ...held, custody }, machineOnly, p.dir), [['1', true, budget(3)]]);
 });
 
 test('a waiter keeps waiting while a live holder occupies the slot, however long, and takes it once it is free', async () => {

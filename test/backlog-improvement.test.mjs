@@ -80,6 +80,21 @@ const taskFiles = (project) => fs.readdirSync(path.join(project, 'backlog/tasks'
 const WIN_REPO = ['C:', 'Users', 'qzdana', 'repo'].join('\\');
 
 
+test('lesson titles keep the first sentence or stop after a whole word', () => {
+  const { project } = base();
+  const sentence = 'A search for a folder by its name finds the folder.';
+  const words = 'Every time a folder moves the search results keep pointing to the old path';
+  const short = 'Save. '.padEnd(80, 'a');
+  const texts = [sentence + ' The results should also include its parent.', words + ' indefinitely', short, 'x'.repeat(90)];
+  const titles = texts.map((text) => {
+    const made = task(project, ['lesson', text, '--json'], { as: 'claude:coord' });
+    const idea = read(project, ['show', made.id]);
+    assert.equal(idea.sections.description, text);
+    return idea.meta.title;
+  });
+  assert.deepEqual(titles, [sentence, words + '...', short, 'x'.repeat(77) + '...']);
+});
+
 test('lesson --task appends one dated line to the notes and keeps version and stage; without --task it creates an improvement idea', () => {
   const { project, remote } = base();
   const out = task(project, ['lesson', 'Record friction', 'instead', 'of', 'working', 'around', 'it', 'at', WIN_REPO, '--task', 'DH-1', '--now', '2026-11-05T09:00:00.000Z', '--json'], { as: 'claude:coord' });

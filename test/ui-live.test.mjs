@@ -284,3 +284,19 @@ test('DH-1989 criterion 1: an open page shows the newest reading in the top bar 
   assert.equal(q.doc.querySelector('.host-load'), null, 'an answer without a reading takes it away');
   assert.ok(q.doc.querySelector('.counters') && q.doc.querySelector('.side-foot'), 'and leaves the counters and the footer');
 });
+
+test('each live part remembers its own open and closed sections across a missing update', async () => {
+  const sections = '<div data-live="a"><details data-key="same"></details></div>'
+    + '<div data-live="b"><details data-key="same" open></details></div>';
+  const p = live(sections, { answer: answer('<div data-live="a"></div><div data-live="b"></div>') });
+  const states = () => p.doc.querySelectorAll('details').map((d) => d.open);
+  assert.deepEqual(states(), [false, true]);
+  const [a, b] = p.doc.querySelectorAll('details');
+  a.open = true;
+  b.open = false;
+  await p.tick();
+  assert.deepEqual(states(), []);
+  p.reply.answer = answer(sections);
+  await p.tick();
+  assert.deepEqual(states(), [true, false]);
+});

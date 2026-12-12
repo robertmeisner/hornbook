@@ -91,6 +91,27 @@ test('status proposes the fast lane only when the task meets every sign', async 
   ineligible(/checks: none/);
   writeJsonFile(release, 'release.json', { checks: [] });
 
+  const selections = () => task(project, ['history', id, '--json']).history.filter((r) => r.type === 'fast-lane');
+  await t.test('choosing the lane for a task naming a harness-managed file is refused with that file', () => {
+    for (const file of ['hornbook.lock.json', '.archon/workflows/hornbook/task.yaml']) {
+      save(card.replace('src/dh-1', file));
+      const tip = ledgerTip(remote), before = selections().length;
+      const err = task(project, ['fast-lane', id, '--attest', 'observable'], { as: coordinator, fail: true });
+      assert.ok(err.includes(`planned path is harness-managed: ${file}`), err);
+      assert.equal(ledgerTip(remote), tip);
+      assert.equal(selections().length, before);
+    }
+  });
+  await t.test('a cap or a sensitive name still leaves the lane to the coordinator', () => {
+    for (const text of [card.replace('src/dh-1', 'src/one\n  - src/two'), card.replace('src/dh-1', 'src/AuthToken/util.mjs')]) {
+      save(text);
+      const before = selections().length;
+      task(project, ['fast-lane', id, '--attest', 'observable'], { as: coordinator });
+      assert.equal(selections().length, before + 1);
+    }
+  });
+  save(card);
+
   task(project, ['fast-lane', id, '--attest', 'observable'], { as: coordinator });
   const selected = status();
   assert.equal(selected.fastLaneProposal, null);

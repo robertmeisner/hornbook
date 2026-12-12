@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.448 13b0ce25f8f0afa1af92ba3e9c6c7e46c784739f5010eeed45a723209141b282
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.455 c29988748b7606e4a6619744e92db43a24bf0be25fa05062ee9009e54dab412b
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -173,7 +173,7 @@ nodes:
         - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
         - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
         - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
-        - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check.
+        - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
         - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
         - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
         - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
@@ -353,7 +353,7 @@ nodes:
       - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
-      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
       - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
@@ -586,7 +586,7 @@ nodes:
       - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
-      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
       - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
@@ -768,7 +768,7 @@ nodes:
       - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
-      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
       - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
@@ -992,7 +992,7 @@ nodes:
       - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
-      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
       - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
@@ -1174,7 +1174,7 @@ nodes:
       - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
-      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
       - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
@@ -1399,7 +1399,7 @@ nodes:
       - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
-      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
       - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
@@ -1581,7 +1581,7 @@ nodes:
       - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
       - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
       - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
-      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
       - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
       - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
@@ -1647,7 +1647,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.448 13b0ce25f8f0afa1af92ba3e9c6c7e46c784739f5010eeed45a723209141b282
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.455 c29988748b7606e4a6619744e92db43a24bf0be25fa05062ee9009e54dab412b
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

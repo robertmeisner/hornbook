@@ -21,12 +21,12 @@ const RECORD = '# hb-test-concurrency ';
 // below 2, because admission keeps at most that many suites on the machine; limit 0 disables admission and the cap.
 // Without a limit (a copy of this runner that has no admission module beside it) the cores are shared out among the
 // test runs going, and never below 2. `workers` is the raw HB_HEAVY_WORKERS of an admitted check (DH-1644): a positive
-// integer caps the result, and is the cap when there is no other; any other value is ignored.
+// integer is the number of test files at once (DH-1990); any other value is ignored.
 export function testConcurrency({ cores, active, limit, workers }) {
   const share = limit !== undefined ? limit : active > 1 ? active : 0;
   const cap = share > 0 ? Math.max(2, Math.floor(cores / share)) : null;
   const budget = /^\d+$/.test(String(workers ?? '').trim()) ? Number(String(workers).trim()) : 0;
-  return budget > 0 ? Math.min(cap ?? budget, budget) : cap;
+  return budget > 0 ? budget : cap;
 }
 
 const PATTERN = 'test/**/*.test.mjs';

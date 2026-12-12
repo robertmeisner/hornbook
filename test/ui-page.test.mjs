@@ -285,14 +285,14 @@ test('the shell carries its Light, Dark and Green palettes, visible focus and si
   const url = await pageUrl(out);
   const body = await readPage(url);
   const css = body.slice(body.indexOf('<style>'), body.indexOf('</style>'));
-  // DH-1859: Light and Dark are Chromatic Motion (a lilac dawn with violet links, an ink night with lavender links, a
+  // DH-1859, DH-1999: Light and Dark are Chromatic Motion (a lilac daylight with violet links, an ink night with lavender links, a
   // plum or rose brand word); with no choice the page follows the system setting with them. Green is the DH-1328 green design system, light or dark by the system.
   // DH-1381: the theme switch sets `data-theme` on the root.
-  assert.match(css, /:root\{color-scheme:light dark;[^}]*--bg:#f6f2fb;--panel:#ffffff;[^}]*--line:#e4daf1;--text:#1a1430;[^}]*--accent:#6b2bd9;/, 'the base palette is Chromatic Light and follows the system setting');
-  assert.match(css, /:root\[data-theme=light\]\{color-scheme:light;[^}]*--bg:#f6f2fb;--panel:#ffffff;[^}]*--text:#1a1430;[^}]*--accent:#6b2bd9;/, 'Light keeps the Chromatic light tokens against a dark system');
+  assert.match(css, /:root\{color-scheme:light dark;[^}]*--bg:#e2ddf1;--panel:#ffffff;[^}]*--line:#cdc4e3;--text:#150f29;[^}]*--accent:#5a1fc8;/, 'the base palette is Chromatic Light and follows the system setting');
+  assert.match(css, /:root\[data-theme=light\]\{color-scheme:light;[^}]*--bg:#e2ddf1;--panel:#ffffff;[^}]*--text:#150f29;[^}]*--accent:#5a1fc8;/, 'Light keeps the Chromatic light tokens against a dark system');
   assert.match(css, /:root\[data-theme=dark\]\{color-scheme:dark;[^}]*--bg:#07060e[^}]*--text:#f4f1ff[^}]*--accent:#c6aaff;/, 'Dark sets the Chromatic dark tokens');
   assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root:not\(\[data-theme\]\)\{[^}]*--bg:#07060e[^}]*--text:#f4f1ff/, 'with no choice a dark system gets the same Chromatic dark tokens');
-  assert.match(css, /:root\{color-scheme:light dark;[^}]*--brand:#3a1670[;}]/, 'the light brand colour is plum');
+  assert.match(css, /:root\{color-scheme:light dark;[^}]*--brand:#32125f[;}]/, 'the light brand colour is plum');
   assert.match(css, /:root\[data-theme=dark\]\{[^}]*--brand:#ffc2e6[;}]/, 'Dark takes rose');
   assert.match(css, /:root\[data-theme=green\]\{[^}]*--bg:#f3f6f5;[^}]*--accent:#00463c;[^}]*--brand:#e6f5c8;--band:#00463c;/, 'Green on a light system is the deep green with its band, on an off-white ground (DH-1845)');
   assert.match(css, /@media \(prefers-color-scheme: dark\)\{:root\[data-theme=green\]\{[^}]*--bg:#0b1714;[^}]*--accent:#2bb39a;[^}]*--brand:#c9ec9a;/, 'Green on a dark system is the bright green on green-black');

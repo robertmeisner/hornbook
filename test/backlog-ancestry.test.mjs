@@ -1,0 +1,97 @@
+// DH-2002: after the main branch moves, a reading of the backlog asks git about its new tip a handful of times, not once
+// per finished task: past a few questions about one commit, hb reads that commit's history once and answers from it.
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import cp from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { syncBuiltins } from './runtime-fakes.cjs';
+import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { asker } from '../components/backlog/lib/state.mjs';
+import { advance, git, makeReady, run, setup, sharedSnapshot, task } from './backlog-helpers.mjs';
+
+const DONE = 12;
+// Twelve DONE tasks, each integrated on main by its own commit.
+const finished = () => sharedSnapshot(`ancestry ${DONE} done`, () => {
+  const p = setup(DONE);
+  for (let i = 1; i <= DONE; i++) {
+    makeReady(p.project, `DH-${i}`);
+    task(p.project, ['claim', `DH-${i}`], { as: 'codex:w1' });
+    advance(p.project, `DH-${i}`, 'DONE');
+  }
+  return p;
+});
+
+// The git processes this process starts while fn runs, each with its arguments and exit status.
+function gitCalls(fn) {
+  const calls = [];
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(command, args, options) {
+    const result = original.call(this, command, args, options);
+    if (command === 'git') calls.push({ args, status: result.status });
+    return result;
+  };
+  syncBuiltins();
+  try { return { result: fn(), calls }; } finally { cp.spawnSync = original; syncBuiltins(); }
+}
+
+const list = (project) => {
+  const res = run(project, ['list', '--json'], { env: { HB_FETCH_WINDOW: '0' } });
+  assert.equal(res.status, 0, res.stderr);
+  return Object.fromEntries(JSON.parse(res.stdout).tasks.map((t) => [t.id, t.stage]));
+};
+// A new commit on origin's main, as a landing makes it.
+function moveMain(project, file) {
+  git(project, 'checkout', '-q', '-B', `move-${file}`, 'origin/main');
+  fs.writeFileSync(path.join(project, file), `${file}\n`);
+  git(project, 'add', file);
+  git(project, 'commit', '-qm', file);
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  return git(project, 'rev-parse', 'HEAD');
+}
+const answersFile = (project) => {
+  const root = path.join(commonDir(project), 'hb/cache');
+  return path.join(root, fs.readdirSync(root)[0], 'answers.json');
+};
+
+describe('ancestry questions about a new tip of main', () => {
+  test('one list reads the new tip once and asks a handful of single questions, whatever the number of finished tasks, and keeps few answers', () => {
+    const { project } = finished();
+    const before = list(project);
+    assert.equal(Object.values(before).filter((s) => s === 'DONE').length, DONE);
+    const tip = moveMain(project, 'landing.txt');
+    const { result: after, calls } = gitCalls(() => list(project));
+    assert.deepEqual(after, before);
+    const about = calls.filter((c) => c.args.includes(tip));
+    const single = about.filter((c) => c.args[0] === 'merge-base' && c.args[1] === '--is-ancestor');
+    assert.ok(single.length <= 5, `${single.length} merge-base --is-ancestor for the new tip`);
+    assert.equal(about.filter((c) => c.args[0] === 'rev-list').length, 1, JSON.stringify(about));
+    const kept = Object.keys(JSON.parse(fs.readFileSync(answersFile(project), 'utf8'))).filter((k) => k.startsWith('a:') && k.endsWith(`:${tip}`));
+    assert.ok(kept.length <= 5, `${kept.length} ancestry answers kept for the new tip`);
+  });
+
+  test('once the history is read, a commit on another branch and a commit the repository lacks still answer false, and the missing one is not kept', () => {
+    const { project } = finished();
+    git(project, 'fetch', '-q', 'origin');
+    const tip = git(project, 'rev-parse', 'origin/main');
+    const reachable = git(project, 'rev-list', tip).split('\n').filter(Boolean);
+    assert.ok(reachable.length > 6);
+    git(project, 'checkout', '-q', '-B', 'side', 'origin/main~3');
+    fs.writeFileSync(path.join(project, 'side.txt'), 'side\n');
+    git(project, 'add', 'side.txt');
+    git(project, 'commit', '-qm', 'side');
+    const side = git(project, 'rev-parse', 'HEAD');
+    const missing = 'f'.repeat(40);
+    const kept = new Map();
+    const ask = asker(project, { answer: (k) => kept.get(k), remember: (k, v) => kept.set(k, v) });
+    const { calls } = gitCalls(() => {
+      for (const c of reachable) assert.equal(ask.isAncestor(c, tip), true, c);
+      assert.equal(ask.isAncestor(side, tip), false);
+      assert.equal(ask.isAncestor(missing, tip), false);
+    });
+    assert.equal(calls.filter((c) => c.args[0] === 'rev-list').length, 1);
+    assert.equal(kept.get(`a:${side}:${tip}`), false);
+    assert.equal(kept.has(`a:${missing}:${tip}`), false);
+    assert.ok([...kept.keys()].filter((k) => k.startsWith('a:')).length <= 5, [...kept.keys()].join(' '));
+  });
+});

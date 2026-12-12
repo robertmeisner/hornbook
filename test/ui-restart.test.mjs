@@ -144,18 +144,19 @@ test('no owned path: no button, the banner names the exact command with its port
   assert.doesNotMatch(await banner(second, other), /Restart dashboard/);
 });
 
-// The banner script in node:vm: elements by id, a stub fetch whose POST answers `post` and whose release polls answer
-// `boots` in turn (an Error rejects), manual timers and a counted location.reload().
+// The banner script in node:vm: a click listener on the page, a stub fetch whose POST answers `post` and whose release
+// polls answer `boots` in turn (an Error rejects), manual timers and a counted location.reload(). The script starts
+// before any banner exists; `addBanner` then adds one with the token and command as the banner carries them.
 function runScript(source, { post, boots }) {
   const elements = {};
-  const element = (id) => (elements[id] ??= { id, textContent: '', disabled: false, listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; } });
   const timers = [];
   const calls = [];
+  const listeners = {};
   let reloads = 0;
   let poll = 0;
   const answer = (value) => (value instanceof Error ? Promise.reject(value) : Promise.resolve(value));
   const context = {
-    document: { getElementById: element },
+    document: { getElementById: (id) => elements[id] ?? null, addEventListener: (type, fn) => { listeners[type] = fn; } },
     fetch: (address, init = {}) => {
       calls.push({ address, method: init.method ?? 'GET', headers: init.headers });
       if (address === '/hb-ui/restart') return answer(post);
@@ -167,9 +168,15 @@ function runScript(source, { post, boots }) {
   };
   vm.runInNewContext(source, context);
   const settle = async () => { for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r)); };
+  const addBanner = ({ token, command }) => {
+    const attrs = { 'data-restart-token': token, 'data-restart-command': command };
+    const banner = elements['release-banner'] = { id: 'release-banner', getAttribute: (name) => attrs[name] ?? null };
+    elements['restart-status'] = { id: 'restart-status', textContent: '' };
+    const button = elements['restart-button'] = { id: 'restart-button', disabled: false, closest: (selector) => ({ '#restart-button': button, '#release-banner': banner })[selector] ?? null };
+  };
   return {
-    elements, calls, timers, reloads: () => reloads, settle,
-    click: async () => { elements['restart-button'].listeners.click(); await settle(); },
+    elements, calls, timers, reloads: () => reloads, settle, addBanner,
+    click: async () => { listeners.click({ target: elements['restart-button'] }); await settle(); },
     tick: async () => { const next = timers.shift(); if (next) { next.fn(); await settle(); } return next; },
   };
 }
@@ -179,10 +186,12 @@ test('button states: Restarting… on click, Ready and one reload on a new boot 
   assert.equal(mod.RESTART_POLLS, 30, 'RESTART_POLLS is exported');
   assert.equal(mod.RESTART_POLL_MS, 2000, 'RESTART_POLL_MS is exported');
   const command = 'hb ui --project /work/shop --port 4000';
-  const source = mod.restartScript('boot-1', 'tok-1', command);
+  const source = mod.restartScript('boot-1');
   const accepted = { ok: true, status: 202, json: () => Promise.resolve({ state: 'starting' }) };
+  const banner = { token: 'tok-1', command };
 
   const ready = runScript(source, { post: accepted, boots: [new Error('down'), 'boot-1', 'boot-2'] });
+  ready.addBanner(banner);
   await ready.click();
   assert.equal(ready.elements['restart-status'].textContent, 'Restarting…');
   assert.deepEqual(JSON.parse(JSON.stringify(ready.calls[0])), { address: '/hb-ui/restart', method: 'POST', headers: { 'x-hb-restart-token': 'tok-1' } });
@@ -192,6 +201,7 @@ test('button states: Restarting… on click, Ready and one reload on a new boot 
   assert.equal(ready.calls.filter((c) => c.address === '/hb-ui/release').length, 3, 'polling stops at the new boot id');
 
   const never = runScript(source, { post: accepted, boots: ['boot-1'] });
+  never.addBanner(banner);
   await never.click();
   assert.ok(never.timers.every((timer) => timer.ms === mod.RESTART_POLL_MS), 'it polls every RESTART_POLL_MS');
   while (await never.tick());
@@ -202,12 +212,45 @@ test('button states: Restarting… on click, Ready and one reload on a new boot 
 
   for (const post of [new Error('connection refused'), { ok: false, status: 409, json: () => Promise.resolve({ state: 'unavailable', command }) }]) {
     const refused = runScript(source, { post, boots: ['boot-2'] });
+    refused.addBanner(banner);
     await refused.click();
     assert.match(refused.elements['restart-status'].textContent, /failed/i);
     assert.ok(refused.elements['restart-status'].textContent.includes(command));
     assert.equal(refused.calls.filter((c) => c.address === '/hb-ui/release').length, 0, 'a failed POST polls nothing');
     assert.equal(refused.reloads(), 0);
   }
+});
+
+// DH-1988: an open page gets the banner from `/hb-ui/release` after its scripts started; its button restarts as on a
+// fresh page, with the page's own token and command read from that banner.
+test('arrived banner: the button of a banner added after the page script started restarts with the page token', async (t) => {
+  const dir = install(shop(), { release: 'rel-1' });
+  const page = await start(t, dir, { restart: { ...FACTS, execve: stubExecve().execve } });
+  const served = await request(page.url, { path: '/p/shop/help' });
+  const boot = JSON.parse((await request(page.url, { path: '/hb-ui/release' })).body).boot;
+  const pageToken = /data-stop-token="([^"]+)"/.exec(served.body)?.[1];
+  assert.ok(pageToken, 'the page carries its token');
+  const script = /<script id="release-restart">([\s\S]*?)<\/script>/.exec(served.body)?.[1];
+  assert.ok(script, 'a page without a banner still carries the restart script');
+  activate(dir, 'rel-2');
+  page.clock.at = T0 + 6000;
+  const arrived = JSON.parse((await request(page.url, { path: '/hb-ui/release' })).body).banner;
+  assert.match(arrived ?? '', /id="restart-button"[^>]*>Restart dashboard</, 'the arriving banner carries the button');
+  const attr = (name) => new RegExp(`${name}="([^"]*)"`).exec(arrived)?.[1];
+  const command = `hb ui --project ${dir} --port ${page.port}`;
+  assert.equal(attr('data-restart-token'), pageToken);
+  assert.equal(attr('data-restart-command'), command);
+
+  const accepted = { ok: true, status: 202, json: () => Promise.resolve({ state: 'starting' }) };
+  const run = runScript(script, { post: accepted, boots: [boot, 'boot-new'] });
+  run.addBanner({ token: attr('data-restart-token'), command: attr('data-restart-command') });
+  await run.click();
+  const posts = run.calls.filter((c) => c.method === 'POST');
+  assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ address: '/hb-ui/restart', method: 'POST', headers: { 'x-hb-restart-token': pageToken } }], 'one POST with the page token');
+  assert.equal(run.elements['restart-status'].textContent, 'Restarting…');
+  for (let i = 0; i < 4; i += 1) await run.tick();
+  assert.equal(run.elements['restart-status'].textContent, 'Ready');
+  assert.equal(run.reloads(), 1, 'one reload on a new boot id');
 });
 
 // Reads the child's stdout lines as they come.

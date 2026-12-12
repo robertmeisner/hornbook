@@ -14,7 +14,7 @@ nodes:
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-judge "$ARGUMENTS"
 
   - id: evidence
-    # hb:about Reads the task's criteria that name no test file and the change that landed for it into evidence.json; stops with the reason when there is none.
+    # hb:about Gathers the task's criteria that no test checks and the change that landed for it, and stops with the reason when there is none. It writes evidence.json.
     # hb:lane Prepare
     depends_on: [provenance]
     bash: |
@@ -52,7 +52,7 @@ nodes:
       Return "answers": exactly one entry for each criterion in evidence.json, with "criterion" set to its number "n", "verdict" one of met, partly met or not met, and "evidence" naming what you saw: the file and line, or the text or part of the change, that shows the criterion met, or what is missing or wrong. Use met only when the change shows every part of the criterion; partly met when it shows some part and lacks another, and say which; not met when it shows none, or when what you need cannot be read, and say what could not be read. Keep each evidence short and concrete, so a person can find what you saw.
 
   - id: save
-    # hb:about Saves the judge's answers as answer.json in the run's artifacts.
+    # hb:about Saves the judge's answers with the run's records. It writes answer.json in the run's artifacts.
     # hb:lane Judge
     depends_on: [judge]
     bash: |

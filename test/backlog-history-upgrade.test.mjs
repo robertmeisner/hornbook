@@ -132,7 +132,7 @@ test('a task list that cannot be read stops a candidate with the same reader fil
   task(p, ['new', 'A task'], { as: 'claude:coord' });
   // A task file no reader can parse, written to the ledger and published.
   const env = { ...process.env, GIT_INDEX_FILE: path.join(tmp(), 'index') };
-  const plumb = (args, input) => execFileSync('git', args, { cwd: p, encoding: 'utf8', env, input }).trim();
+  const plumb = (args, input) => execFileSync('git', args, { cwd: p, encoding: 'utf8', env, input, windowsHide: true }).trim();
   plumb(['read-tree', 'refs/heads/hb/backlog']);
   plumb(['update-index', '--add', '--cacheinfo', `100644,${plumb(['hash-object', '-w', '--stdin'], 'not a task\n')},tasks/broken.md`]);
   git(p, 'update-ref', 'refs/heads/hb/backlog', plumb(['commit-tree', plumb(['write-tree']), '-p', 'refs/heads/hb/backlog', '-m', 'broken task']));

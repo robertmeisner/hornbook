@@ -3854,14 +3854,17 @@ const commands = {
     const sinceMs = Date.parse(since);
     const settings = parallelSettings(model.hb);
     const holders = pathHolders(model);
-    const needsYou = [], done = [], claims = [], next = [];
+    const needsYou = [], finished = [], done = [], claims = [], next = [];
     const material = (text) => text.replace(/^material:\s*/i, '').replace(/^owner:\s*/i, '').replace(/\r?\n/g, ' ').trim();
     // AC #3: one item per reason, tasks in ordinal order and Decision before PO approval before Acceptance.
     // DH-1317: ended tasks hold no item; each item names the role holder it waits on, whether that is a person (an
     // empty holder too: someone must be named) and the newest receipt time as the wait's start.
     for (const t of byOrdinal(model)) {
       const d = model.derived(t.id);
-      if (ended(d.stage)) continue;
+      if (ended(d.stage)) {
+        finished.push(t.id);
+        continue;
+      }
       const roles = effectiveRoles(model, t);
       const since = (model.receipts.get(t.id) ?? []).map((r) => r.at).filter((at) => Number.isFinite(Date.parse(at)))
         .reduce((a, b) => (a && Date.parse(a) >= Date.parse(b) ? a : b), null);
@@ -3919,7 +3922,7 @@ const commands = {
       }
     }
     if (tests) delete tests.order;
-    const data = { ledger: model.commit, now, since, needsYou, done, claims, next, tests };
+    const data = { ledger: model.commit, now, since, needsYou, finished, done, claims, next, tests };
     const testsText = (t) => (t.pass === null ? `count not recorded (${t.checks.map((c) => `${c.name} exit ${c.exitCode}`).join(', ')})` : `${t.pass}/${t.total}`);
     const line = (kind, items) => items.map((i) => `${kind} ${i.id} ${i.outcome}: ${i.result}`);
     print(opts, data, () => [

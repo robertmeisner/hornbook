@@ -171,14 +171,17 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
   const ledger = ledgerError ? null : (data?.ledger ?? null);
   const fromLedger = (items, pick = ({ id, outcome, result }) => ({ id, outcome, result })) => (ledgerError ? [unavailable('Ledger', ledgerError)] : (items ?? []).map(pick));
   const needsYou = fromLedger(data?.needsYou, ({ id, outcome, result, waitsOn, person, since }) => ({ id, outcome, result, waitsOn, person, since }));
-  // The open lane and the refused landings are local state: read without the ledger, so --no-fetch changes nothing here.
+  // Keep local refusals unless the ledger confirms the task has finished.
   // A lane whose check is running waits on no one: it is listed under Running (DH-1546).
   let laneCheck = null;
   try {
     const { lane, refused } = laneWaiting(project);
     if (lane?.stage === 'checking') laneCheck = { id: lane.id, outcome: 'Lane check', result: `checking, ${elapsed(lane.since, nowMs)}; next: ${lane.next}` };
     else if (lane) needsYou.push({ id: lane.id, outcome: 'Lane', result: `${lane.stage}, waiting ${elapsed(lane.since, nowMs)}; next: ${lane.next}` });
-    for (const r of refused) needsYou.push({ id: r.task ?? '-', outcome: 'Landing refused', result: `${r.code ?? 'unknown'} (${r.kind ?? 'unknown'}), waiting ${elapsed(r.since, nowMs)}` });
+    for (const r of refused) {
+      if (data?.finished?.includes(r.task)) continue;
+      needsYou.push({ id: r.task ?? '-', outcome: 'Landing refused', result: `${r.code ?? 'unknown'} (${r.kind ?? 'unknown'}), waiting ${elapsed(r.since, nowMs)}` });
+    }
   } catch (e) { needsYou.push(unavailable('Lane', e.message)); }
   const done = fromLedger(data?.done);
   const next = fromLedger(data?.next);

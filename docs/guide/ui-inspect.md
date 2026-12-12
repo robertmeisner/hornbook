@@ -1,8 +1,8 @@
 # Hornbook guide: inspecting an hb ui view
 
-`hb ui inspect` draws a page of a running hb ui at desktop and phone width in every theme, saves a screenshot of each and lists what is cut off, scrolls sideways, overlaps, is covered or breaks a word. A build checks every view by the same rules ([testing](../testing.md#the-drawn-page-check)).
+`hb ui inspect` draws a page of a running hb ui at desktop and phone width in every theme, saves a screenshot of each and lists what is cut off, scrolls sideways, overlaps, is covered or breaks a word.
 
-It speeds up the look at a changed view before acceptance; how the view feels stays a person's judgement.
+A build checks every view by the same rules ([testing](../testing.md#the-drawn-page-check)). The command speeds up the look at a changed view before acceptance; how the view feels stays a person's judgement.
 
 ## The command
 

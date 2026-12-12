@@ -365,11 +365,11 @@ function installProviders(home, version) {
   return receipt;
 }
 
-function realProject(root) {
+function realProject(root, step = 'bash: echo ok') {
   const project = path.join(root, 'project');
   fs.mkdirSync(path.join(project, '.archon/workflows/pm'), { recursive: true });
   writeFile(path.join(project, '.archon/workflows/pm/pm.yaml'),
-    'name: pm\ndescription: provider round trip fixture\nprovider: claude\nnodes:\n  - id: ok\n    bash: echo ok\n');
+    `name: pm\ndescription: provider round trip fixture\nprovider: claude\nnodes:\n  - id: ok\n    ${step}\n`);
   git(project, 'init', '-q', '-b', 'main');
   git(project, 'config', 'user.email', 'tests@example.invalid');
   git(project, 'config', 'user.name', 'hb tests');
@@ -383,7 +383,9 @@ function validate(bin, home, project) {
   const res = spawnSync(bin, ['validate', 'workflows', 'pm', '--cwd', project], {
     encoding: 'utf8', env: { ...process.env, ARCHON_HOME: home, DO_NOT_TRACK: '1', ARCHON_TELEMETRY_DISABLED: '1' }, windowsHide: true, timeout: 120000,
   });
-  return { ok: res.status === 0, output: `${res.stdout ?? ''}${res.stderr ?? ''}` };
+  // Match hb validate (src/validate.mjs). Archon 0.19 reports an unavailable provider as a warning.
+  const output = `${res.stdout ?? ''}${res.stderr ?? ''}`;
+  return { ok: res.status === 0 && !/\bWARN(ING)?\b/.test(output), output };
 }
 
 test('real engines: a shared home fails workflow validation on the provider protocol; each matching home passes across rollback', { skip: !REAL || !have('0.14.0') || !have(PIN) }, () => {
@@ -391,7 +393,8 @@ test('real engines: a shared home fails workflow validation on the provider prot
   const base = path.join(root, 'archon-base');
   const newHome = engineHome(PIN, { ARCHON_HOME: base });
   fs.mkdirSync(newHome, { recursive: true });
-  const project = realProject(root);
+  // 0.19 validates Bash-only workflows without the provider. Only validate this prompt, never run it.
+  const project = realProject(root, 'prompt: Say ok');
   const legacy = installProviders(base, '0.14.0');
   const candidate = installProviders(newHome, PIN);
   assert.deepEqual([legacy.tag, legacy.descriptor.protocol], ['v0.14.0', 3]);
@@ -405,7 +408,8 @@ test('real engines: a shared home fails workflow validation on the provider prot
   // On the shared (legacy) home the protocol-3 receipt is not compatible with the pinned engine: the red case.
   const shared = validate(sourceBin(PIN), base, project);
   assert.equal(shared.ok, false, shared.output);
-  assert.match(shared.output, /protocol 3|protocol 6|not installed/i);
+  assert.match(shared.output, /uses protocol 3, but this Archon requires protocol 6/i);
+  assert.match(shared.output, /WARNING \[provider\].*not installed/i);
   // Rollback selects 0.14.0 again; both stores keep their verified receipt and neither binary changed.
   const rolledBack = validate(sourceBin('0.14.0'), base, project);
   assert.ok(rolledBack.ok, rolledBack.output);

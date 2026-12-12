@@ -174,3 +174,14 @@ A compiled hb is identified by the source it was built from: the build computes 
 Under Bun the execution contract recorded with each host check names, as `node`, the version that the `node` on PATH prints, read once per process, because that `node` runs the workflow gate and the project's checks; when it cannot be read, the contract keeps the binary's own version and a run's checks are run again rather than reused (DH-1119).
 
 To run the tests with the binary in place of `node bin/hb.mjs`, see [The suite under a compiled hb](../testing.md#the-suite-under-a-compiled-hb). docs/evidence.md, section DH-1112, records the sizes and the runs, and section DH-1119 the runs after the stand-in and the contract changed.
+
+## Contributing and reporting
+
+People outside the team read three files at the repository root, and two forms open issues:
+
+- [CONTRIBUTING.md](../../CONTRIBUTING.md) says how to run the checks and how to propose a change by issue or pull request without access to the backlog; a maintainer turns an accepted proposal into a task.
+- [CHANGELOG.md](../../CHANGELOG.md) lists what changed between versions, in Keep a Changelog form. A maintainer writes its entry when a version is published, in plain words without task ids, and no task adds a line to it.
+- [SECURITY.md](../../SECURITY.md) says how to report a vulnerability privately.
+- `.github/ISSUE_TEMPLATE/bug_report.md` and `feature_request.md` ask for `hb --version` and `hb doctor` output and tell the reporter to remove private paths, names and tokens first. They set no label: a template label applies to anyone who opens an issue, and `hb intake github` trusts a label ([The label is the trust gate](tasks.md)).
+
+`test/community-files.test.mjs` checks these files, and the scan above keeps them free of private material.

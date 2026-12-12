@@ -3,7 +3,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
-import { criterionTests } from '../components/workflows/.shared/criterion-tests.mjs';
+import { criterionTests } from '../components/backlog/lib/criterion-tests.mjs';
 import { repairDue } from '../components/backlog/lib/state.mjs';
 import { nothingToContinue, stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { ACTIVE, archonJson, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';

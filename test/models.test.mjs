@@ -218,6 +218,7 @@ test('the mix set maps half of the AI nodes to Codex', () => {
     'hornbook-groom': { draft: opus, 'grill-structure': sol('medium'), 'grill-risk': sol('high'), synthesize: { ...opus, effort: 'medium' } },
     'hornbook-integrate': {},
     'hornbook-recheck': { review: sol('high') },
+    'hornbook-judge': { judge: opus },
     'hornbook-maintain': { report: opus },
     'hornbook-retro': { report: opus },
     'hornbook-selftest': {},

@@ -89,6 +89,9 @@ test('the final gate passes a complete answer and refuses a missing criterion, a
 test('the shared rule names the test files of one criterion and none for a criterion without one', () => {
   assert.deepEqual(criterionTests('Check: `test/a.test.mjs` and test/b.test.mjs pass, as test/a.test.mjs did.'), ['test/a.test.mjs', 'test/b.test.mjs']);
   assert.deepEqual(criterionTests('The guide page explains it in docs/guide/x.md.'), []);
+  // hb deliver imports the copy in hb's host files; both copies stay one rule.
+  const bytes = (f) => fs.readFileSync(path.join(ROOT, 'components', f, 'criterion-tests.mjs'));
+  assert.ok(bytes('workflows/.shared').equals(bytes('backlog/lib')), 'the two criterion-tests.mjs copies are byte-identical');
 });
 
 test('hb run refuses hornbook-judge without --task; its judge step is fresh and read-only', () => {

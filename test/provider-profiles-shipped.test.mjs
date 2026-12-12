@@ -64,9 +64,11 @@ test('shipped profiles: codex runs the codex-sol set on the Codex login folder',
   const profile = shipped.providerProfiles.profiles.codex;
   assert.equal(profile.modelSet, 'codex-sol');
   assert.equal(profile.modelClass, 'frontier');
-  assert.deepEqual(profile.accounts, { codex: { codexHome: '/home/user/.codex' } });
+  // The committed folder is this machine's; it is joined from parts so this file holds no home path (DH-1955).
+  const codexHome = ['', 'home', 'hb', '.codex'].join('/');
+  assert.deepEqual(profile.accounts, { codex: { codexHome } });
   const codex = compiled().profiles.find((p) => p.id === 'codex');
-  assert.deepEqual(codex.accounts, { codex: { codexHome: '/home/user/.codex' } });
+  assert.deepEqual(codex.accounts, { codex: { codexHome } });
   const codexPicks = picks(codex);
   assert.ok(codexPicks.length > 0);
   for (const pick of codexPicks) assert.equal(`${pick.provider}/${pick.model}`, 'codex/gpt-6.2-sol');

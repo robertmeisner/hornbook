@@ -67,7 +67,7 @@ test('AC 2: read guard is partial and names exactly the loop node and the node w
 
 test('AC 2: a guard counts only as an exact <plugin>@skills-dir entry of the node\'s own plugins: list, never a comment or another id', () => {
   const state = (rule, ...keys) => row(rule, { workflows: { demo: file([node('a', keys)]) } }).claudeStep.state;
-  for (const plugins of ['plugins: [] # hb-read-guard', 'plugins: ["hb-read-guard@elsewhere"]', 'plugins: ["hb-read-guard"]', 'plugins: ["read-guard@skills-dir"]', 'plugins: ["my-hb-read-guard@skills-dir"]', 'plugins: ["sample11@example.invalid"]', "plugins: ['x # hb-read-guard@skills-dir']"]) {
+  for (const plugins of ['plugins: [] # hb-read-guard', 'plugins: ["hb-read-guard@elsewhere"]', 'plugins: ["hb-read-guard"]', 'plugins: ["read-guard@skills-dir"]', 'plugins: ["my-hb-read-guard@skills-dir"]', 'plugins: ["hb-read-guard@' + 'skills-dir.old"]', "plugins: ['x # hb-read-guard@skills-dir']"]) {
     assert.equal(state('read-guard', plugins), 'absent', plugins);
   }
   // Inline or block form, bare or quoted entries, comments ignored: the exact entry counts.

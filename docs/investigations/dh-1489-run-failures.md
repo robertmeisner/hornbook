@@ -1,6 +1,6 @@
 # DH-1489: why runs failed and why runs were repeated
 
-Read on 2026-12-04 (about 15:45 UTC) from the project journal `/home/user/dev-harness/.hornbook/runs.jsonl` (8,535 lines) and the logs and artifact folders its records name in their `log` and `artifacts` fields.
+Read on 2026-12-04 (about 15:45 UTC) from the project journal `~/dev-harness/.hornbook/runs.jsonl` (8,535 lines) and the logs and artifact folders its records name in their `log` and `artifacts` fields.
 
 ## Rules
 
@@ -33,7 +33,7 @@ By workflow: hornbook-task 493 runs (76 not passed), hornbook-groom 355 (19), ho
 This command prints the three totals and the no-task count:
 
 ```sh
-node -e 'const fs=require("fs"),S="2026-11-27T15:42:29.854Z",E="2026-12-04T15:42:29.854Z",V={},L=[];for(const l of fs.readFileSync("/home/user/dev-harness/.hornbook/runs.jsonl","utf8").split("\n")){let r;try{r=JSON.parse(l)}catch{continue}if(r.launch){if(r.at>=S&&r.at<E)L.push(r)}else if(r.verdict)V[r.run]=r.verdict}const t=L.filter(r=>r.task);console.log({runs:L.length,failedOrBlocked:L.filter(r=>V[r.run]!=="passed").length,repeats:t.length-new Set(t.map(r=>r.task)).size,noTask:L.length-t.length})'
+node -e 'const fs=require("fs"),S="2026-11-27T15:42:29.854Z",E="2026-12-04T15:42:29.854Z",V={},L=[];for(const l of fs.readFileSync(require("os").homedir()+"/dev-harness/.hornbook/runs.jsonl","utf8").split("\n")){let r;try{r=JSON.parse(l)}catch{continue}if(r.launch){if(r.at>=S&&r.at<E)L.push(r)}else if(r.verdict)V[r.run]=r.verdict}const t=L.filter(r=>r.task);console.log({runs:L.length,failedOrBlocked:L.filter(r=>V[r.run]!=="passed").length,repeats:t.length-new Set(t.map(r=>r.task)).size,noTask:L.length-t.length})'
 ```
 
 On 2026-12-04 it printed `{ runs: 1139, failedOrBlocked: 110, repeats: 728, noTask: 9 }`. A paused run that is later resumed would change the second number.

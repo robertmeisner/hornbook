@@ -885,14 +885,14 @@ flowchart TD
 | Node | Kind | What it does |
 |---|---|---|
 | `provenance` | gate | Checks the harness files of the release the run started on and writes `provenance.json`, as in `hornbook-groom`. |
-| `evidence` | script | Runs `judge-evidence.mjs gather`: reads the task through the task script and writes `evidence.json` with its acceptance criteria that name no test file, each with its number, and the change that landed for it, from the claim baseline to the integrated commit of its first landing receipt, with the files that change touched. It stops with the reason when the task is not accepted, has no such criterion, or has no readable landing. |
+| `evidence` | script | Runs `judge-evidence.mjs gather`: reads the task through the task script and writes `evidence.json` with its acceptance criteria that name no test file, each with its number, and the change its owner first accepted, base to head of the range that acceptance names (`acceptedChange` of `hb task show --json`), with the files that change touched; `baseline` and `integrated` in `evidence.json` hold those two commits. It stops with the reason when the task is not accepted, has no such criterion, or has no recorded acceptance that names its change. |
 | `judge` | model | One fresh agent reads `evidence.json`, the landed change and the files at the integrated commit, and answers `met`, `partly met` or `not met` for each criterion with the evidence it saw. It changes nothing. |
 | `save` | script | Writes the agent's output as `answer.json`. |
 | `final-gate` | gate | Runs even after a failure: checks the harness files, an unchanged `backlog/`, that `answer.json` answers every criterion of `evidence.json` once with one of the three words and nonempty evidence (`judge-evidence.mjs check`), and a clean worktree. |
 
 ### What it reads
 
-The task as the ledger holds it, its first landing receipt, and the git history from its claim baseline to that receipt's integrated commit. It reads what the landed change holds, not the private copies under `hb-deliverables/`.
+The task as the ledger holds it, its first owner acceptance with the verify or direct receipt that acceptance names, and the git history from that receipt's range base to its range head. It reads what the landed change holds, not the private copies under `hb-deliverables/`.
 
 ### What it records
 
@@ -903,7 +903,7 @@ Nothing on the ledger and nothing on a remote: the run records no receipt. The r
 | Outcome | What you see | Next action |
 |---|---|---|
 | Passed | `answer.json` in the artifacts, with a verdict and evidence for each criterion. | Read each answer and check it against the evidence it names. |
-| Stopped: nothing to judge | The `evidence` step failed with `judge-evidence: <task> is not accepted`, `has no acceptance criterion without a named test file` or `has no landing receipt`. | Nothing to do for that task; judge an accepted, landed task with a criterion no test checks. |
+| Stopped: nothing to judge | The `evidence` step failed with `judge-evidence: <task> is not accepted`, `has no acceptance criterion without a named test file` or `has no recorded acceptance that names its change`. | Nothing to do for that task; judge an accepted task with a criterion no test checks. |
 | Refused: answer | `final-gate` failed with `judge-evidence: criterion #<n> has no answer`, `verdict ... is not one of met, partly met, not met` or `gives no evidence`. | Run it again; if it repeats, read the `judge` step's log in hb ui. |
 | Failed Archon run | Status `failed` for another reason, such as a provider error. | Read the failed node's log in hb ui, fix the cause, and run again. |
 

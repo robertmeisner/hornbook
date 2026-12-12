@@ -21,7 +21,7 @@ import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, first
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindings, resolveCommit, sources as recheckSources, target as recheckTarget } from './lib/recheck.mjs';
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, improvementAnswers, improvementRequest, judgeCause, oneLine, receiptCite, requestSize, scrub, timeoutFrom } from './lib/jev.mjs';
-import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
+import { acceptedChangeOf, applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { listLine, plan as decisionPlan, readDecisions } from './lib/decisions.mjs';
 import { blobPath, readEvidence, sha256 as bytesDigest } from './lib/evidence.mjs';
 import { REVIEW_FILE, cycleOf, fold, nextReviewId, parseQuestions, readReviews, validateReview } from './lib/goals.mjs';
@@ -3937,7 +3937,7 @@ const commands = {
     const related = opts.related ? relatedTasks(model, t) : null;
     const relatedLines = (related ?? []).map((r) => `related ${r.id} ${r.stage}${r.claim ? ` (claimed by ${r.claim})` : ''}: ${r.title} [${r.why.join(', ')}${r.overlap ? `: ${r.overlap} ${r.paths.join(', ')}` : ''}]`);
     // Keep the original contract beside the current, receipt-derived authority.
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, ...liveTargets(model, t), owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, accepted: accepted ?? null, ...((v) => v.length ? { continuesFrom: v.map((x) => x.slice(0, 12)) } : {})(continuingVersions(model, t.id)), ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, ...liveTargets(model, t), owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, accepted: accepted ?? null, acceptedChange: acceptedChangeOf(model, t.id), ...((v) => v.length ? { continuesFrom: v.map((x) => x.slice(0, 12)) } : {})(continuingVersions(model, t.id)), ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
   },
 
   // Prepare an object only; the host pushes it together with the integration ref under leases.

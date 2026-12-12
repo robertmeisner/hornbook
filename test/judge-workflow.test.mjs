@@ -1,5 +1,5 @@
-// DH-1974: hornbook-judge's evidence step hands the judge only the criteria that name no test file, with the change that
-// landed for the task; its final gate refuses an answer that leaves out a criterion, uses another word or gives no
+// DH-1974: hornbook-judge's evidence step hands the judge only the criteria that name no test file, with the change its
+// owner accepted (DH-2001); its final gate refuses an answer that leaves out a criterion, uses another word or gives no
 // evidence; and the test-file rule hb deliver uses is one shared function. Local fixture project, no network, no model.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { advance, git, makeProject, makeReady, refine, sharedSnapshot, task, taskPath, tmp } from './backlog-helpers.mjs';
 import { criterionTests } from '../components/workflows/.shared/criterion-tests.mjs';
 import { check } from '../components/workflows/.shared/judge-evidence.mjs';
+import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { prepareRun } from '../src/archon.mjs';
+import { landedRange, readCandidates } from '../src/judge.mjs';
 import { parseNodes } from '../src/models.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
@@ -54,23 +56,42 @@ const gather = (project, id) => {
   return { res, evidence: fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null };
 };
 
-test('gather hands the judge only the criteria without a test file, with the landed baseline and integrated commits', () => {
+// The range of the verify receipt a task's acceptance names: the change its owner accepted.
+const acceptedRange = (project, id) => {
+  const shown = task(project, ['show', id, '--json']);
+  return JSON.parse(git(project, 'show', `${shown.ledger}:${shown.accepted}`)).range;
+};
+
+test('gather hands the judge only the criteria without a test file, with the change its owner accepted', () => {
   const p = fixture();
   const { res, evidence } = gather(p.project, 'DH-1');
   assert.equal(res.status, 0, res.stderr);
-  const shown = task(p.project, ['show', 'DH-1', '--json']);
-  const landing = JSON.parse(git(p.project, 'show', `${shown.ledger}:${shown.landings[0].receipt}`));
+  const range = acceptedRange(p.project, 'DH-1');
   assert.deepEqual(evidence.criteria, [{ n: 1, text: CRITERIA[0] }, { n: 3, text: CRITERIA[2] }]);
-  assert.equal(evidence.baseline, shown.derived.claim.baseline);
-  assert.equal(evidence.integrated, landing.integrated);
+  assert.equal(evidence.baseline, range.base);
+  assert.equal(evidence.integrated, range.head);
   assert.ok(evidence.files.includes('docs/dh-1/DH-1.txt'), evidence.files.join(', '));
+  assert.ok(!evidence.files.some((f) => f.startsWith('docs/dh-2/')), evidence.files.join(', '));
 });
 
-test('gather stops with a named reason for a task with no landing receipt', () => {
-  const { res, evidence } = gather(fixture().project, 'DH-2');
-  assert.notEqual(res.status, 0);
-  assert.match(res.stderr, /DH-2 has no landing receipt/);
-  assert.equal(evidence, null);
+test('gather reads the accepted change of a task with no landing record', () => {
+  const p = fixture();
+  const { res, evidence } = gather(p.project, 'DH-2');
+  assert.equal(res.status, 0, res.stderr);
+  const range = acceptedRange(p.project, 'DH-2');
+  assert.equal(evidence.baseline, range.base);
+  assert.equal(evidence.integrated, range.head);
+  assert.ok(evidence.files.includes('docs/dh-2/DH-2.txt'), evidence.files.join(', '));
+  assert.ok(!evidence.files.some((f) => f.startsWith('docs/dh-1/')), evidence.files.join(', '));
+});
+
+test('the trial reads each accepted change, and leaves out a task without one with its reason', () => {
+  const p = fixture();
+  const candidates = readCandidates(p.project, { ledger: { tipModel: readLedgerHistory(p.project).tipModel } });
+  const range = acceptedRange(p.project, 'DH-2');
+  assert.deepEqual(landedRange(p.project, candidates.find((c) => c.id === 'DH-2')), { baseline: range.base, integrated: range.head });
+  // readCandidates gives DONE tasks only, so the case without an accepted change is built by hand.
+  assert.deepEqual(landedRange(p.project, { id: 'DH-9', acceptedChange: null }), { reason: 'it has no recorded acceptance that names its change' });
 });
 
 test('the final gate passes a complete answer and refuses a missing criterion, another word or empty evidence', () => {

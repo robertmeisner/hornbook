@@ -1043,8 +1043,24 @@ function integrationSha(model, ask, branch) {
 // The gates' questions about commits. Answers about full object ids never change, so each is kept in `store` the first
 // time git gives it; a question with another argument, or one git could not answer (a missing object), is asked again.
 const memoryStore = () => { const m = new Map(); return { answer: (k) => m.get(k), remember: (k, v) => m.set(k, v) }; };
+// Past this many ancestry questions git answered about one commit, its history is read once and answers the rest (DH-2002).
+const HISTORY_AFTER = 3;
 export function asker(repo, store = memoryStore()) {
   const causes = new Map();
+  const asked = new Map();
+  const histories = new Map();
+  // The commits b reaches, read with one rev-list once b was asked about more than HISTORY_AFTER times; null before that
+  // or when git cannot list them.
+  const history = (b) => {
+    if (histories.has(b)) return histories.get(b);
+    const n = (asked.get(b) ?? 0) + 1;
+    asked.set(b, n);
+    if (n <= HISTORY_AFTER) return null;
+    const res = git(repo, ['rev-list', b], { allowFail: true });
+    const list = res.ok ? new Set(res.out.split('\n')) : null;
+    histories.set(b, list);
+    return list;
+  };
   const ask = (kind, a, b, query, extra = '') => {
     const key = isId(a) && isId(b) ? `${kind}:${a}:${b}${extra}` : null;
     const known = key ? store.answer(key) : undefined;
@@ -1059,7 +1075,10 @@ export function asker(repo, store = memoryStore()) {
       const res = git(repo, ['cat-file', '-e', `${a}^{commit}`], { allowFail: true });
       return { value: res.ok, keep: res.ok };
     }),
+    // An answer from b's history is not kept: each new tip of main would add one per finished task. A commit the history
+    // lacks is asked on its own.
     isAncestor: (a, b) => ask('a', a, b, () => {
+      if (isId(a) && isId(b) && history(b)?.has(a)) return { value: true, keep: false };
       const res = git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true });
       return { value: res.ok, keep: res.status === 0 || res.status === 1 };
     }),

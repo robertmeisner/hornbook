@@ -39,6 +39,7 @@ import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneRecheck, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
 import { laneHostNotice } from '../src/lane-host-notice.mjs';
 import { promote } from '../src/promote.mjs';
+import { soak, soakLines } from '../src/soak.mjs';
 import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { replayRuns, replayText } from '../src/replay.mjs';
@@ -220,6 +221,11 @@ const USAGE = `hb <command> [--project dir] [--help]
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
     integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
+  soak [<release-id>] [--work-fault <run-id>[,<run-id>...]]  say, condition by condition, whether the release (default:
+    the active one) has run enough real work since its latest activation to be offered to other projects: a passed
+    hornbook-groom run, a passed hornbook-task run, a landed task, five finished runs, no blocked run the harness may
+    have caused unless --work-fault names it, no rollback, two hours. It reads and changes nothing; exits 1 while a
+    condition is not met. docs/guide/soak.md
   pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--total N] [--land [--lane N]] [--continuous]  keep build and groom places full;
     --profile picks the allowed provider profile of every fresh run this pump starts (default: the first),
     the lane rechecks of --land included;
@@ -571,6 +577,7 @@ const HELP = {
   deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>] | hb deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>]',
   lane: 'hb lane prep <task>... | hb lane prep <task> --bootstrap-merge-suffix <text> | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name [--profile <id>]',
   promote: 'hb promote <task>... --to <branch>',
+  soak: 'hb soak [<release-id>] [--work-fault <run-id>[,<run-id>...]]',
   pump: 'hb pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--total N] [--land [--lane N]] [--continuous]',
   run: 'hb run <workflow> [message | --message-file path] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach] [--preflight] | hb run --resume <run-id> --as host:name | hb run --adopt <run-id> --as host:name | hb run --wait <run-id> --as host:name | hb run --answer <run-id> --as host:name | hb run --check <run-id> --as host:name [--digest sha256 | --reverify] | hb run --cancel <run-id> | hb run --retire <run-id> --as host:name --reason "<why>" | hb run --park <run-id> --reason "<why>" --as host:name | hb run --handoff <run-id> --as host:name [--release-custody] | hb run --clear-route-hold <route> --as host:name',
   guide: 'hb guide',
@@ -629,6 +636,7 @@ const EXAMPLE = {
   deliver: 'hb deliver APP-3 --as claude:coordinator (admission defaults to auto below parallel.max; an authorized owner can require --admission for each launch with hb task set admission declared --channel "<why>" --as <owner>; with findings open delivery weighs them and prints the proposal and one command to confirm it: hb deliver APP-3 --as claude:coordinator --digest <sha256>; for an eligible unclaimed IDEA or REFINING task it returns fast-lane-proposed with the confirmation command; grooming or confirming the lane leads to approval-required when only PO approval is missing)',
   lane: 'hb lane prep APP-3 APP-4, then hb lane recheck --as claude:coordinator beside hb lane check, then hb lane land --as claude:coordinator; hb lane prep APP-5 --bootstrap-merge-suffix "[skip ci]" for the one task that adds integration.mergeMessageSuffix',
   promote: 'hb promote APP-3 APP-4 --to main',
+  soak: 'hb soak (the active release), or hb soak hornbook-0.12.40 --work-fault 1a2b3c4d-0000-4000-8000-000000000000 for a blocked run that was the work\'s own fault',
   pump: 'hb pump --as claude:coordinator --builds 3 --grooms 1',
   run: 'hb run hornbook-task --task APP-3 --as codex:worker-1, then hb run --wait <the run id it printed> --as codex:worker-1; a route held after a credits error is cleared with hb run --clear-route-hold claude/claude-sonnet-5-5 --as claude:coordinator',
   guide: 'hb guide',
@@ -672,7 +680,7 @@ try {
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, total: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' },
     // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
     'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
-    'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
+    'work-fault': { type: 'string' }, 'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     limit: { type: 'string' }, domain: { type: 'boolean' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' }, records: { type: 'boolean' }, 'older-than': { type: 'string' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
@@ -693,6 +701,7 @@ try {
   if (opts['bootstrap-merge-suffix'] !== undefined && positionals[0] !== 'lane') throw new Error("unknown option '--bootstrap-merge-suffix'");
   if (opts['per-task'] && positionals[0] !== 'report') throw new Error("unknown option '--per-task'");
   if (opts.file !== undefined && positionals[0] !== 'retro') throw new Error("unknown option '--file'");
+  if (opts['work-fault'] !== undefined && positionals[0] !== 'soak') throw new Error("unknown option '--work-fault'");
   if (opts.tap !== undefined && (positionals[0] !== 'ui' || positionals[1] !== 'inspect')) throw new Error("unknown option '--tap'");
   if (opts.source !== undefined && positionals[0] !== 'bench-replay') throw new Error("unknown option '--source'");
   if (opts.domain && positionals[0] !== 'validate') throw new Error("unknown option '--domain'");
@@ -1576,6 +1585,14 @@ const commands = {
     const r = promote(project, { tasks: args, to: opts.to });
     if (!r.ok) throw new Error(`cannot promote ${args.join(' ')} to ${opts.to}; nothing to run:\n${r.causes.map((c) => `  ${c}`).join('\n')}`);
     for (const line of r.lines) console.log(line);
+  },
+  // Whether a release has soaked; reads only, and exits 1 while a condition is not met.
+  soak() {
+    if (args.length > 1) throw Object.assign(new Error(`usage: ${HELP.soak}`), { exitCode: 2 });
+    const workFault = (opts['work-fault'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    const r = soak(project, { release: args[0], workFault });
+    for (const line of soakLines(r)) console.log(line);
+    if (!r.ok) process.exitCode = 1;
   },
   // Keeps the places full between a coordinator's decisions; it starts runs through hb run and decides nothing itself.
   async pump() {

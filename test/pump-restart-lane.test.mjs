@@ -34,7 +34,7 @@ function project({ lane, drop = null, verify = ['DH-2'] }) {
       if (sub === 'drop') { if (drop) throw drop; current = null; return { ok: true, lines: ['lane removed'] }; }
       if (sub === 'prep') { current = { lane: 'lane-new', preparedBy: 'pump', steps: tasks.map((task) => ({ task, reviewedHead: `${task}-head` })), pushed: null, checks: 'not run on this head' }; return { ok: true, steps: current.steps, missing: [], lines: [] }; }
       if (sub === 'check') return { ok: true, lines: [] };
-      if (sub === 'land') { const ids = current.steps.map((s) => s.task); current = null; return { ok: true, tasks: ids, integration: 'main', integrated: 'f'.repeat(40), lines: [] }; }
+      if (sub === 'land') { const ids = current.steps.map((s) => s.task); current = null; verify = verify.filter((id) => !ids.includes(id)); return { ok: true, tasks: ids, integration: 'main', integrated: 'f'.repeat(40), lines: [] }; }
       throw new Error(`unknown lane command ${sub}`);
     },
   };

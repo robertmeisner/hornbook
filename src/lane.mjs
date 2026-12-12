@@ -313,16 +313,19 @@ function addTask(project, lane, task, lines, earlier = []) {
 export const ACTIVATION_NOT_COMMITTED = 'the activation is written but not committed';
 // Builds or extends the lane. Nothing is pushed and nothing is written to the ledger. A lane prepared while the checkout
 // holds an activation HEAD does not would fail its check (hostRelease), so prep waits for that commit.
-export function lanePrep(project, tasks, { bootstrapSuffix = null } = {}) {
+// `byPump` marks a new lane as one hb pump prepared (hb lane prep --by-pump), so the pump may drop it after an
+// interrupted check (DH-1973); a lane prepared without it has no mark.
+export function lanePrep(project, tasks, { bootstrapSuffix = null, byPump = false } = {}) {
   const upgrading = upgradeBuilding(project);
   if (upgrading) throw new Error(`an hb upgrade (process ${upgrading}) is running and will write an activation, treated as the same wait: ${ACTIVATION_NOT_COMMITTED}; run hb lane prep again once its activation is committed; nothing was prepared`);
   const drift = activeDrift(project);
   if (drift) throw new Error(`the checkout's active release (${drift.checkout}) differs from the one at HEAD (${drift.head}): ${ACTIVATION_NOT_COMMITTED}; commit and push it, then run hb lane prep again; nothing was prepared`);
-  return locked(project, () => prepare(project, tasks, [], null, bootstrapSuffix));
+  return locked(project, () => prepare(project, tasks, [], null, bootstrapSuffix, byPump ? 'pump' : null));
 }
 // `start`, from refresh, is the commit a new lane starts at in place of origin's tip read now. `bootstrap` is the merge
 // subject suffix of a new one-task lane whose start commit configures none (DH-1577); every refusal comes before any write.
-function prepare(project, tasks, earlier = [], start = null, bootstrap = null) {
+// `by` is the preparedBy mark of a new lane (DH-1973).
+function prepare(project, tasks, earlier = [], start = null, bootstrap = null, by = null) {
   const lines = [];
   let lane = readJson(stateFile(project), null);
   if (lane?.mergeSuffix?.source === 'bootstrap') throw new Error(`${BOOTSTRAPPED(lane)} and takes no other task; nothing is added. Land it with hb lane check and hb lane land, or remove it with hb lane drop`);
@@ -346,7 +349,7 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null) {
     outIn(runGitEnv(project, readActive(project).release), project, 'worktree', 'add', '-q', '--detach', worktree, base);
     // An invalid configured value is saved as no field, so addTask refuses it from the start commit as before DH-1577.
     const saved = !configured.ok ? null : configured.suffix ? { value: configured.suffix, source: 'target' } : bootstrap !== null ? { value: bootstrap, source: 'bootstrap' } : { value: '', source: 'none' };
-    lane = { v: 1, id, integration, route: routeId(route), remote: route.alias, base, worktree, steps: [], conflicts: [], result: null, pushed: null, at: now(), ...(saved && { mergeSuffix: saved }) };
+    lane = { v: 1, id, integration, route: routeId(route), remote: route.alias, base, worktree, steps: [], conflicts: [], result: null, pushed: null, at: now(), ...(saved && { mergeSuffix: saved }), ...(by && { preparedBy: by }) };
     fs.mkdirSync(folder(project, lane), { recursive: true });
     save(project, lane);
     lines.push(`lane ${id} starts at ${short(base)} for ${integration}; worktree ${worktree}`);
@@ -922,7 +925,7 @@ function stateOf(lane) {
     : !lane.steps.length ? ['empty', lane.at] : checks === 'checking' ? ['checking', checking.at] : checks === 'interrupted' ? ['check interrupted', checking.at]
       : checks === 'passed' ? ['checks passed', r.at] : checks === 'failed' ? ['checks failed', r.at] : ['prepared', lane.at];
   return {
-    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, conflicts, checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, mergeSuffix: lane.mergeSuffix ?? null, next,
+    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, conflicts, checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, mergeSuffix: lane.mergeSuffix ?? null, preparedBy: lane.preparedBy ?? null, next,
     stage, since: since ?? null,
   };
 }
@@ -1112,7 +1115,7 @@ export function laneSplit(project, without) {
     if (!keep.length || keep.length === ids.length) throw new Error(`a split of ${ids.join(' ') || 'no task'} without ${without.join(' ') || 'a named task'} leaves ${keep.length ? 'every task' : 'no task'}; name other tasks, or remove the lane with hb lane drop`);
     const rest = ids.filter((t) => !keep.includes(t));
     const dropped = drop(project, lane);
-    const prep = prepare(project, keep, lane.steps);
+    const prep = prepare(project, keep, lane.steps, null, null, lane.preparedBy ?? null);
     // DH-1891: the conflicts the dropped lane recorded for tasks it never held move to the rebuilt lane as recorded, so the
     // pump repairs them once it lands. Its own tasks had none there; the prep above records only those it keeps.
     const carried = (lane.conflicts ?? []).filter((c) => !ids.includes(c.task));
@@ -1155,7 +1158,7 @@ export function laneRefresh(project) {
     const ids = lane.steps.map((s) => s.task);
     const dropped = drop(project, lane);
     // The new lane starts at the tip checked above; a commit origin gains meanwhile makes land refuse again.
-    const prep = prepare(project, ids, lane.steps, tip);
+    const prep = prepare(project, ids, lane.steps, tip, null, lane.preparedBy ?? null);
     return { ...prep, lines: [...pre, `${on(lane)} moved from ${short(lane.base)} to ${short(tip)} by commits that change no file of the lane's tasks; the lane is built again on it`, ...dropped.lines, ...prep.lines] };
   });
 }

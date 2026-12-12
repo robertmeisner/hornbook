@@ -1,7 +1,7 @@
 // DH-1661: a headless Chrome or Chromium for test/ui-drawn.test.mjs. Not a test file; `npm test` runs only files named
 // *.test.mjs. The lookup and the DevTools-protocol driver are hb ui inspect's (src/ui-inspect.mjs, DH-1943); this helper
 // reads HB_TEST_UI_BROWSER and HB_TEST_REAL_HOME, keeps the browser profile in the test temp folder, and measure draws a
-// page at one width and colour scheme and returns the defects the three rules find.
+// page at one width and colour scheme and returns the defects the four rules find.
 import * as shared from '../src/ui-inspect.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -17,7 +17,7 @@ export async function openBrowser(binary, { commandMs = 30000 } = {}) {
 }
 
 // Draws url in a new tab at `width` (390 as a phone, else a desktop window) in the `scheme` colour scheme with reduced
-// motion, waits for its load and fonts, and returns the defects the three rules find in the drawn page.
+// motion, waits for its load and fonts, and returns the defects the four rules find in the drawn page.
 export const measure = (browser, url, { width, scheme }) => inPage(browser, url, { width, scheme }, defects);
 
 // Draws url as measure does, with `motion` the prefers-reduced-motion value, and returns what `fn(arg)` gives inside the
@@ -27,7 +27,7 @@ export function inPage(browser, url, { width, scheme, motion = 'reduce' }, fn, a
   return shared.withPage(browser, url, { width, features }, ({ evaluate }) => evaluate(`(${fn})(${JSON.stringify(arg)})`));
 }
 
-// The three rules, run inside the drawn page; each defect is { rule, selector, detail }, one per rule and selector.
+// The four rules, run inside the drawn page; each defect is { rule, selector, detail }, one per rule and selector.
 // Only visible elements count: a box larger than 2 x 2 px, not hidden, transparent or inside a closed details element.
 function defects() {
   const doc = document.documentElement;
@@ -65,6 +65,16 @@ function defects() {
     if (size < 11.95) add('small-text', el, `${quote} is drawn at ${Math.round(size * 10) / 10} px`);
     const box = el.getBoundingClientRect();
     if ((box.right > width + 1 || box.left < -1) && !scrollsSideways(el)) add('off-screen', el, `${quote} spans ${Math.round(box.left)} to ${Math.round(box.right)} px in a ${width} px window`);
+  }
+  // title-gap: the first visible h1 and the first visible element after it in the page that lies under it, not beside it.
+  const title = [...document.body.querySelectorAll('h1')].find(visible);
+  if (title) {
+    const t = title.getBoundingClientRect();
+    const under = [...document.body.querySelectorAll('*')].find((el) => !title.contains(el) && (title.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && !['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(el.tagName) && visible(el)
+      && ((b) => b.left < t.right && b.right > t.left && b.bottom > t.top)(el.getBoundingClientRect()));
+    const gap = under ? under.getBoundingClientRect().top - t.bottom : Infinity;
+    if (gap < 7.95) add('title-gap', under, `"${title.textContent.replace(/\s+/g, ' ').trim().slice(0, 40)}" is ${Math.round(gap * 10) / 10} px above it`);
   }
   return [...found.values()];
 }

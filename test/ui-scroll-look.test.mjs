@@ -88,7 +88,7 @@ test('the streaks keep their look', () => {
   assert.ok(Math.abs(band - 40) <= 1, `the bright band covers ${band.toFixed(2)}% of the row, not 40% ± 1`);
   const animation = decl(body, 'animation');
   assert.match(animation, /(?:^|\s)4\.5s(?:\s|$)/);
-  assert.match(animation, /var\(--ease\)/);
+  assert.match(animation, /(?:^|\s)steps\(18\)(?:\s|$)/, 'the row streak changes in 18 steps, 8 times a second');
   assert.ok(found.length && found.every((b) => b.heads.includes(MOTION)), 'the row streak is inside the reduced-motion rule');
   const steps = rulesFor(wfStyle, ':is(.flow-bar,.time-bar,.fl-step).sign-running::after');
   assert.ok(steps.found.length && steps.found.every((b) => b.heads.includes(MOTION)), 'the step bar streaks are inside the reduced-motion rule');

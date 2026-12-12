@@ -90,7 +90,7 @@ test('a run whose step graph the page drew shows its steps under its row in grap
   assert.match(track, /^<tr class="ov-track"/, 'the track row has its class');
   assert.match(track, /<td colspan="7">/, 'it spans the table');
   assert.deepEqual(steps(track).map((s) => [s.name, s.sign]), [['prepare', 'done'], ['implement', 'running'], ['review', 'not-yet']]);
-  assert.ok(steps(track).every((s) => s.title === s.name), 'each step hovers its id');
+  assert.ok(steps(track).every((s) => s.title === undefined), 'DH-1983: no step carries the browser\'s own hover title beside its bubble');
   // DH-1937: a click, tap or Enter on a step opens a bubble with its id, what it does and its state in plain words.
   assert.deepEqual(bubbles(track).map((b) => b.lines), [
     ['prepare', ABOUTS.prepare, 'State: done'], ['implement', ABOUTS.implement, 'State: running now'], ['review', 'no description', 'State: not yet'],
@@ -99,7 +99,7 @@ test('a run whose step graph the page drew shows its steps under its row in grap
   assert.match(track, /<span class="ov-step-id">implement<\/span>/, 'the running step names itself');
 });
 
-test('each step\'s sign is the summary of its own details element holding its bubble, and keeps its hover', async () => {
+test('each step\'s sign is the summary of its own details element holding its bubble, without a hover title', async () => {
   const dir = fixture({ definitions: { 'hornbook-task': yaml('hornbook-task', ['prepare', 'implement', 'review'], ABOUTS) } });
   const body = running(await render(dir, { list: [listed(ID(1), 'hornbook-task', 'running', 'implement')] }));
   const track = rowOf(body, `track:shop:${ID(1)}`);
@@ -110,7 +110,7 @@ test('each step\'s sign is the summary of its own details element holding its bu
     const signs = steps(t.summary);
     assert.equal(signs.length, 1, `step ${i + 1}: its summary holds its sign alone`);
     assert.equal(signs[0].name, ['prepare', 'implement', 'review'][i], 'the sign keeps its accessible name');
-    assert.ok(signs[0].title.startsWith(signs[0].name), 'and its hover names the step');
+    assert.equal(signs[0].title, undefined, 'and no hover title of the browser\'s own (DH-1983)');
   });
 });
 
@@ -121,7 +121,7 @@ test('a run read only from the run list shows its definition\'s steps, only the 
   const live = steps(rowOf(body, `track:shop:${ID(1)}`));
   assert.deepEqual(live.map((s) => s.name), ['prepare', 'implement', 'review'], 'the steps in definition order');
   assert.equal(live[1].sign, 'running', 'the named step runs');
-  for (const s of [live[0], live[2]]) assert.equal(s.title, `${s.name}: ${UNREAD}`, `${s.name} is not read`);
+  assert.ok(live.every((s) => s.title === undefined), 'DH-1983: an unread step says so in its bubble, not in a hover title');
   assert.ok(!unescape(body).includes(OLD_UNREAD), 'the old console wording is gone');
   const paused = steps(rowOf(body, `track:shop:${ID(2)}`));
   assert.deepEqual(paused.map((s) => s.sign === 'paused'), [false, false, true], 'a paused run\'s named step waits');

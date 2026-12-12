@@ -80,6 +80,8 @@ const QUICK_NAMES = [
   'groom-context-pack', 'groom-split-state',
   // DH-1850: the link and guide page-size rules over the README and docs/; it ran in 585 ms solo at load 25 on 2026-12-10.
   'guide-links',
+  // DH-1976: the guide index rule over docs/guide/; it ran in 0.2 s solo on 2026-12-12.
+  'guide-index',
   // DH-1032's effort test builds two small release fixtures and starts one supervisor; it ran in 5.7 s through the runner on 2026-11-22.
   'dh-1032-task-effort',
   // DH-1048's .gitignore regression spawns one git check-ignore per audited path and ran in 0.2 s solo on 2026-11-21.
@@ -117,6 +119,8 @@ const QUICK_NAMES = [
   'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce',
   // DH-1850: the hb ui font floor and phone-width rules over every view; it ran in 301 ms solo at load 25 on 2026-12-10.
   'ui-responsive',
+  // DH-1976: the shared-parts, theme and view-style rules over every hb ui view; they ran in 0.1, 0.1 and 0.3 s solo on 2026-12-12.
+  'ui-shared-parts', 'ui-theme', 'ui-view-styles',
   'validate',
   'wordmerge',
   // DH-1850: the plain first sentence of every workflow description; it ran in 124 ms solo at load 25 on 2026-12-10.

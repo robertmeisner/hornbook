@@ -164,6 +164,7 @@ a.section-link:hover{background:var(--glass-2);color:var(--text)}
 /* DH-1929: a menu entry's cue sits at the row's end: a count pill in the shared badge fill, or the shared live dot. */
 .nav-cue{margin-left:auto;padding:calc(var(--space-1) / 2) var(--space-2);border-radius:var(--radius-pill);background:var(--badge-bg);color:var(--accent);font-size:var(--text-xs);font-weight:var(--weight-strong);line-height:1.4;white-space:nowrap;font-variant-numeric:tabular-nums}
 .nav-cue-dot{display:inline-flex;background:none}
+.nav-cue.amber{background:var(--warn-bg);color:var(--warn)}
 .side-heading{margin:0 0 6px;padding:0 10px;font-size:var(--text-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
 .menu{display:flex;flex-direction:column;gap:2px}
 .menu-link{padding:6px 10px;border-radius:var(--radius-sm);color:var(--accent);text-decoration:none;word-break:break-word}
@@ -211,7 +212,7 @@ details.more[open]>summary{margin-bottom:var(--space-2)}
 th{overflow-wrap:normal}
 td{overflow-wrap:break-word}
 td .task-link{white-space:nowrap;overflow-wrap:normal}
-h1{font-size:var(--text-xl);line-height:1.2;letter-spacing:-.02em;font-weight:var(--weight-title);margin:0 0 6px;text-shadow:-.5px 0 var(--ca-1),.5px 0 var(--ca-2)}
+h1{font-size:var(--text-xl);line-height:1.2;letter-spacing:-.02em;font-weight:var(--weight-title);margin:0 0 var(--space-3);text-shadow:-.5px 0 var(--ca-1),.5px 0 var(--ca-2)}
 h2{font-size:var(--text-lg);font-weight:var(--weight-strong);letter-spacing:-.005em;margin:0 0 10px}
 h3{font-size:var(--text-md)}
 .badge{display:inline-block;margin-left:var(--space-2);padding:calc(var(--space-1) / 2) var(--space-2);border-radius:var(--radius-pill);background:var(--badge-bg);color:var(--accent);font-size:var(--text-xs);font-weight:var(--weight-strong);letter-spacing:0;vertical-align:middle}
@@ -247,20 +248,20 @@ h3{font-size:var(--text-md)}
 .needs-outcome{font-weight:var(--weight-strong)}
 .needs-why{color:var(--muted);font-size:var(--text-md)}
 .chat-note{margin:14px 0 0;font-size:var(--text-sm);color:var(--muted)}
-.ledger-more{margin:-14px 0 18px;color:var(--muted);font-size:var(--text-xs)}
+.ledger-more{margin:0 0 18px;color:var(--muted);font-size:var(--text-xs)}
 .ledger-more>summary,.fold>summary{cursor:pointer;color:var(--muted)}
 .fold>summary{margin:var(--space-2) 0;font-size:var(--text-sm)}
 .empty{color:var(--muted)}
 .empty-state{margin:0;padding:var(--space-6) var(--space-5);border:1px dashed var(--glass-line);border-radius:var(--radius-lg);background:var(--glass);color:var(--muted);text-align:center}
-.is-loading{opacity:.6;cursor:progress;pointer-events:none;animation:hb-loading 1.4s ease-in-out infinite}
+.is-loading{opacity:.6;cursor:progress;pointer-events:none;animation:hb-loading 1.4s steps(5) infinite}
 @keyframes hb-loading{50%{opacity:.35}}
 /* DH-1682: the shared signs of work happening now; reduced motion stops every animation, the words and clocks stay. */
-.live-dot{display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;background:currentColor;animation:hb-pulse 1.6s ease-in-out infinite}
+.live-dot{display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;background:currentColor;animation:hb-pulse 1.6s steps(6) infinite}
 @keyframes hb-pulse{50%{opacity:.35;transform:scale(.75)}}
 .counter:has(.live-dot)::before{content:none}
 .attention{animation:hb-attention 1.2s ease-out 1}
 @keyframes hb-attention{from{box-shadow:0 0 0 0 var(--warn)}to{box-shadow:0 0 0 8px transparent}}
-.waiting-bar{display:block;height:3px;border-radius:var(--radius-pill);background:linear-gradient(90deg,transparent,var(--chroma-1),var(--chroma-3),transparent) no-repeat var(--accent-soft);background-size:40% 100%;animation:hb-slide 1.2s linear infinite}
+.waiting-bar{display:block;height:3px;border-radius:var(--radius-pill);background:linear-gradient(90deg,transparent,var(--chroma-1),var(--chroma-3),transparent) no-repeat var(--accent-soft);background-size:40% 100%;animation:hb-slide 1.2s steps(9) infinite}
 @keyframes hb-slide{from{background-position:-100% 0}to{background-position:200% 0}}
 /* DH-1686: a place still reading its data: the bar over one line with its clock and its countdown. */
 .waiting{margin:0 0 12px}.waiting>p{margin:6px 0 0}.waiting time{font-variant-numeric:tabular-nums}
@@ -271,7 +272,7 @@ h3{font-size:var(--text-md)}
 .sign-stopped,.sign-skipped,.sign-not-yet{--sign:var(--muted);--sign-bg:var(--panel-2)}
 .sign{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:var(--radius-pill);background:var(--sign-bg);color:var(--sign);font-size:var(--text-xs);font-weight:var(--weight-strong);white-space:nowrap;vertical-align:1px}
 .sign-icon{flex:none;min-width:14px;text-align:center;font-weight:700;color:var(--sign)}
-:is(.sign-running .sign-icon,.sign-icon.sign-running){display:inline-block;animation:hb-pulse 1.6s ease-in-out infinite}
+:is(.sign-running .sign-icon,.sign-icon.sign-running){display:inline-block;animation:hb-pulse 1.6s steps(6) infinite}
 @media (prefers-reduced-motion: reduce){.is-loading,.live-dot,.attention,.waiting-bar,.aura,.streaks,:is(.sign-running .sign-icon,.sign-icon.sign-running){animation:none}}
 @media (prefers-reduced-motion: reduce){.card,.card::after{transition:none}.card:hover{transform:none}}
 [data-stage=IDEA]{--dot:var(--stage-idea)}[data-stage=REFINING]{--dot:var(--stage-refining)}[data-stage=READY]{--dot:var(--stage-ready)}[data-stage=IMPLEMENTING]{--dot:var(--stage-implementing)}[data-stage=REVIEW]{--dot:var(--stage-review)}[data-stage=VERIFY]{--dot:var(--stage-verify)}[data-stage=ACCEPTANCE]{--dot:var(--stage-acceptance)}[data-stage=DONE]{--dot:var(--stage-done)}[data-stage=CLOSED]{--dot:var(--stage-closed)}
@@ -338,7 +339,7 @@ h3{font-size:var(--text-md)}
 @media (max-width:760px){.app{--bar:52px;grid-template-columns:auto minmax(0,1fr);align-content:start}.content{display:contents}.release-banner,.main{grid-column:1/-1}.sidebar{z-index:3;height:var(--bar);overflow:visible;border-right:0;border-bottom:1px solid var(--glass-line);padding:0 0 0 14px;flex-direction:row;align-items:center;background:none;-webkit-backdrop-filter:none;backdrop-filter:none}.sidebar::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--glass);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5)}.menu-button{display:inline-flex}.project-switcher{padding:0}.side-body{display:none;position:fixed;top:var(--bar);right:0;bottom:0;left:0;overflow:auto;flex-direction:column;gap:14px;padding:14px;background:var(--panel)}.sidebar.open .side-body{display:flex}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{height:var(--bar);flex-wrap:nowrap;padding:0 14px 0 10px}.breadcrumb{display:none}.counters{flex:none;flex-wrap:nowrap;gap:6px}.topbar .host-load{display:none}.side-body .host-load{display:block}.counter::before{content:none}.main{padding:20px 18px}.view-photo{left:0;width:auto;height:210px;-webkit-mask-image:linear-gradient(to bottom,#000 30%,transparent);mask-image:linear-gradient(to bottom,#000 30%,transparent)}.view-photo img{opacity:calc(var(--photo-opacity) * .55)}.view-photo::after{background:color-mix(in srgb,var(--bg) 50%,transparent)}.help-inner{padding:16px}.doc{padding:16px}}
 /* DH-1859: Green stays as it was. Each shared rule the Chromatic look restyled gets its earlier values back under Green;
    :where() keeps the specificity of the rule it restores, so a view's own style still wins as before. */
-:where(:root[data-theme=green]) h1{font-size:22px;line-height:1.25;letter-spacing:-.015em;font-weight:650;margin:0 0 4px;text-shadow:none}
+:where(:root[data-theme=green]) h1{font-size:22px;line-height:1.25;letter-spacing:-.015em;font-weight:650;margin:0 0 var(--space-3);text-shadow:none}
 :where(:root[data-theme=green]) button.control{border-color:var(--accent);background:var(--accent);color:var(--panel);box-shadow:none;transition:none}
 :where(:root[data-theme=green]) button.control:hover{filter:none;box-shadow:none}
 :where(:root[data-theme=green]) .app{position:static;z-index:auto}
@@ -393,18 +394,21 @@ function nav(views, view, key, all, cues = {}) {
   return entries.map((v) => `<a class="section-link${isOn(v, view) ? ' on' : ''}" href="${all && v.id === 'overview' ? '/overview' : `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}${cues[v.id] ?? ''}</a>`).join('\n');
 }
 
-// DH-1929: the small cues beside Tasks, Decisions and Workflows, from the project's waiting items (people's and agents')
-// and the top bar's running count; a cue only where something waits or runs. Each count is of distinct tasks, as the
-// views list them; the Workflows dot carries no number, so no total of the top bar is repeated.
+// DH-1929: the small cues beside Tasks, Decisions and Workflows. DH-1979: a number counts only what waits for you (the
+// project's `needsYou`, distinct tasks, amber as the top bar's need-you counter); the live dot says work moves there now:
+// beside Workflows while runs go, beside Pipeline while a landing is open (`landing`, its task ids, or null).
 const cue = (shown, said, cls = '') => `<span class="nav-cue${cls}" title="${said}"><span aria-hidden="true">${shown}</span><span class="sr-only">${said}</span></span>`;
-export function navCues(project, running) {
-  const tasks = (outcomes) => new Set([...(project.needsYou ?? []), ...(project.agentQueue ?? [])].filter((i) => outcomes.includes(i.outcome)).map((i) => i.id)).size;
+const dot = (said) => cue('<span class="live-dot"></span>', said, ' nav-cue-dot');
+export function navCues(project, running, landing = null) {
+  const tasks = (outcomes) => new Set((project.needsYou ?? []).filter((i) => outcomes.includes(i.outcome)).map((i) => i.id)).size;
   const [ready, decide] = [tasks(['PO approval', 'Acceptance']), tasks(['Decision'])];
   const { count } = typeof running === 'number' ? { count: running } : running ?? {};
+  const landingTasks = Array.isArray(landing) ? new Set(landing).size : null;
   return {
-    ...(ready > 0 && { tasks: cue(ready, `${ready} ${ready === 1 ? 'task waits' : 'tasks wait'} for approval or acceptance`) }),
-    ...(decide > 0 && { decisions: cue(decide, `${decide} ${decide === 1 ? 'task waits' : 'tasks wait'} for a decision`) }),
-    ...(Number.isInteger(count) && count > 0 && { workflows: cue('<span class="live-dot"></span>', 'Runs in progress', ' nav-cue-dot') }),
+    ...(ready > 0 && { tasks: cue(ready, `${ready} ${ready === 1 ? 'task waits' : 'tasks wait'} for your approval or acceptance`, ' amber') }),
+    ...(decide > 0 && { decisions: cue(decide, `${decide} ${decide === 1 ? 'task waits' : 'tasks wait'} for your decision`, ' amber') }),
+    ...(landingTasks !== null && { pipeline: dot(landingTasks ? `${landingTasks} ${landingTasks === 1 ? 'task is' : 'tasks are'} landing` : 'A landing is open') }),
+    ...(Number.isInteger(count) && count > 0 && { workflows: dot('Runs in progress') }),
   };
 }
 
@@ -455,9 +459,10 @@ function runningCounter(running, to) {
 // project switcher and the views open over the page; the button reads Close while the menu is open.
 // `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
 // `notice` (the newer-release banner) and `boot` (the reload script) are rendered only when given. DH-1761: `stop`
-// ({ token, command }) renders the footer's Turn off button, its status line and script. DH-1980: `hostLoad`, the last
-// reading of how busy the computer is (src/host-load.mjs), shows in the top bar, and below 760 px in the opened menu.
-export function shell(projects, current, view, content, { views, pagePort, running, all = false, notice = null, boot = null, stop = null, hostLoad = null }) {
+// ({ token, command }) renders the footer's Turn off button, its status line and script. DH-1979: `landing` (the open
+// landing's task ids, or null) puts the live dot beside Pipeline. DH-1980: `hostLoad`, the last reading of how busy the
+// computer is (src/host-load.mjs), shows in the top bar, and below 760 px in the opened menu.
+export function shell(projects, current, view, content, { views, pagePort, running, all = false, landing = null, notice = null, boot = null, stop = null, hostLoad = null }) {
   const key = encodeURIComponent(current.key);
   // DH-1687: a page holding a live part updates itself; its clocks tick, including those an update brings.
   const live = isLive(content);
@@ -505,7 +510,7 @@ ${REST_SCRIPT}
 ${BRAND}
 ${switcher(projects, current, view, views, all)}
 <nav class="sections" aria-label="Views">
-${nav(views, view, key, all, all ? {} : navCues(current, running))}
+${nav(views, view, key, all, all ? {} : navCues(current, running, landing))}
 </nav>
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
 ${load}<footer class="side-foot">

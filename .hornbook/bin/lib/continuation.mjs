@@ -76,6 +76,10 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
     catch (e) { if (e.code !== 'ENOENT') throw e; }
   } catch { return nothingToContinue(rows, run) ? null : blocked('the source stop evidence is unavailable', run); }
   if (!stop && diagnostic?.blocked !== true) return null;
+  // A fast-lane check that ended the build leaves its fullRoute text and no stop (gate.mjs): under a new claim a fresh build follows (DH-1991).
+  if (!stop && typeof diagnostic.fullRoute === 'string' && diagnostic.fullRoute.trim() && diagnostic.coordinatorItems === undefined) {
+    return proof.claimReceipt === claim?.receipt ? blocked(diagnostic.fullRoute, run, `hb task fast-lane ${id} --full --as <coordinator-or-po>`) : null;
+  }
   if (!stop || !Array.isArray(stop.remaining) || stop.remaining.some((item) => typeof item !== 'string' || !/^\s*(coordinator|run|verify):\s*\S/i.test(item))) return blocked('the saved coordinator stop is unavailable or malformed; restore its artifacts before continuing', run);
   const questions = stop?.coordinatorItems ?? diagnostic?.coordinatorItems;
   if (!Array.isArray(questions) || !questions.length || questions.some((q) => typeof q !== 'string' || !q.trim())) return blocked('the exact coordinator items are unavailable', run);

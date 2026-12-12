@@ -1,13 +1,14 @@
 // DH-811: the activation check (src/upgrade.mjs) gives a reader that exports a point reader that reader, and a reader that
 // does not the snapshot lookup it was written for, and still refuses a pair that derives a different stage.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import cp, { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { upgrade } from '../src/upgrade.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
-import { refine, task, tmp } from './backlog-helpers.mjs';
+import { advance, makeReady, refine, task, tmp } from './backlog-helpers.mjs';
+import { syncBuiltins } from './runtime-fakes.cjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const components = (c) => path.join(repoRoot, 'components', c);
@@ -149,7 +150,6 @@ test('a task list that cannot be read stops a candidate with the same reader fil
 // git (asker in lib/state.mjs, lib/patch-id.mjs) is the active one's; a candidate that changes that code asks git itself.
 // A project whose DH-1 is DONE and whose answers a status read has just kept.
 async function finished() {
-  const { advance, makeReady } = await import('./backlog-helpers.mjs');
   const p = project();
   use(p, reader(path.join(tmp(), 'ledger.log'), {}, p));
   assert.equal((await upgrade(p, { validate })).activated, true);
@@ -166,16 +166,14 @@ async function finished() {
 const swap = (from, to) => (s) => { assert.ok(s.includes(from), `missing: ${from}`); return s.replace(from, to); };
 // The `git patch-id` and `git merge-base` processes started in p while fn runs.
 async function gitAsks(p, fn) {
-  const cp = await import('node:child_process');
-  const { syncBuiltins } = await import('./runtime-fakes.cjs');
   const asked = [];
-  const original = cp.default.spawnSync;
-  cp.default.spawnSync = function spawnSync(command, args, options) {
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(command, args, options) {
     if (command === 'git' && options?.cwd === p && ['patch-id', 'merge-base'].includes(args?.[0])) asked.push(args.join(' '));
     return original.call(this, command, args, options);
   };
   syncBuiltins();
-  try { return { result: await fn(), asked }; } finally { cp.default.spawnSync = original; syncBuiltins(); }
+  try { return { result: await fn(), asked }; } finally { cp.spawnSync = original; syncBuiltins(); }
 }
 
 test('a candidate that changes another function of lib/state.mjs starts no patch-id or merge-base for a kept answer', async () => {
@@ -187,11 +185,18 @@ test('a candidate that changes another function of lib/state.mjs starts no patch
   assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'DONE');
 });
 
-test('a candidate whose asker or patch-id.mjs answers wrong is refused although the right answers are kept', async () => {
+// Each wrong candidate has a project of its own: a refused candidate's build folder is reused by the next build, and this
+// process would import that folder's modules from its module cache.
+const refused = /backlog task DH-1: active stage DONE, candidate stage (?!DONE)\w+/;
+
+test('a candidate whose asker answers wrong is refused although the right answers are kept', async () => {
   const p = await finished();
-  const refused = /backlog task DH-1: active stage DONE, candidate stage (?!DONE)\w+/;
   use(p, reader(path.join(tmp(), 'ledger.log'), { state: swap('return { value: res.ok, keep: res.status', 'return { value: !res.ok, keep: res.status') }, p));
   await assert.rejects(upgrade(p, { validate }), refused);
+});
+
+test('a candidate whose lib/patch-id.mjs answers wrong is refused although the right answers are kept', async () => {
+  const p = await finished();
   const dir = reader(path.join(tmp(), 'ledger.log'), {}, p);
   const file = path.join(dir, 'lib/patch-id.mjs');
   fs.writeFileSync(file, swap("value: res.stdout.split(' ')[0] || 'empty'", 'value: b')(fs.readFileSync(file, 'utf8')));

@@ -143,6 +143,11 @@ test('a loop step runs at its own effort on the workflow effort line while every
   const equal = flow(await build(project({ models: 'default: claude/opus high\n' })));
   assert.match(equal, /^provider: claude\nmodel: opus\neffort: high$/m);
   assert.equal(low.replace(/^effort: low$/m, 'effort: high'), equal);
+  // A workflow without its own effort line gets one.
+  const dir = project({ models: 'default: claude/opus high\nbuild: claude/opus low\n' });
+  const f = path.join(dir, 'workflows/fixture-flow/fixture-flow.yaml');
+  fs.writeFileSync(f, read(f).replace('effort: {{effort}}\n', ''));
+  assert.match(flow(await build(dir)), /^model: opus\neffort: low\nnodes:$/m);
 });
 
 test('two loop steps of one workflow that ask for different efforts fail the build naming both', async () => {

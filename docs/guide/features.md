@@ -28,6 +28,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - see what is moving now: run step tracks (a tap opens a step's name, purpose and state), the open lane, pulsing dots, counting clocks, highlights on what waits on you, wait bars and live pages, even under reduced motion ([signs guide page](ui-signs.md))
   - see in the menu where something waits or runs: a count beside Tasks and Decisions, a pulsing dot beside Workflows ([sidebar cues guide page](ui-sidebar.md))
   - see who took the photos hb ui carries and under which licence, in Help's Photos part ([look guide page](ui-look.md))
+  - see how busy the computer is in the top bar: CPU, graphics and disk activity and the free space, Windows' own numbers on Windows and WSL, read about once a minute while a page is open ([look guide page](ui-look.md#how-busy-the-computer-is))
   - see the Chromatic Motion look in Light and Dark: drifting colour, glass panels, a graded photo behind each view's title and motion as you scroll, still under reduced motion ([look guide page](ui-look.md))
   - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog board` link that starts the Backlog.md board the same way; each link says it starts and where it opens
   - The backlog follows the ledger within a minute and the Workflows run list every 15 seconds; a value Hornbook never recorded is named, not filled in. It never changes a task, claim or ledger.

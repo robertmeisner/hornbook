@@ -20,6 +20,10 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 | Metrics, Improvements | a prism of colour |
 | Setup, All projects | a horizon |
 
+## How busy the computer is
+
+The top bar has one quiet line, for example `CPU 58% · GPU 65% · Disk 10% · 364 GB free`. CPU is the share of the processor in use across all cores, GPU is the busiest engine of the graphics card, Disk is the share of time the disks were busy, and the last number is the space left on the project's disk. On Windows, and when hb runs in its Linux subsystem (WSL), these are Windows' own numbers, the ones Task Manager shows; in WSL the free space is the smaller of the project's disk and the Windows system drive, because the Linux disk grows inside that drive. On Linux they come from the system's own counters and, for the graphics card, `nvidia-smi` where it is installed. hb ui reads them about once a minute, and only while a page is open: a page never waits for a reading, so it shows the last one, or nothing before the first. A number the computer cannot give is left out, never shown as zero. Hovering over the line names each number and the time it was read. Below 760 px the line sits in the opened menu, so the phone's header keeps its one row.
+
 ## How it moves
 
 - The colour fields drift by the clock, so a reload keeps their place unless the page rested.

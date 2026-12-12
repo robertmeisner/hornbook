@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseTask } from '../components/backlog/lib/format.mjs';
 import { plainTextFindings } from '../components/backlog/lib/plain-text.mjs';
 import { parseCommand } from '../src/packet-commands.mjs';
 import { fixtures, git, run, task, taskPath } from './backlog-helpers.mjs';
@@ -68,3 +69,23 @@ test('packet: an outcome-first criterion with its command at the end still gives
   const criterion = 'A person who saves a task with code in its title sees a note, and the task is saved. Check: the save case in `node --test test/task-writing-for-people.test.mjs` fails before the change and passes after.';
   assert.deepEqual(parseCommand(criterion).argv, ['node', '--test', 'test/task-writing-for-people.test.mjs']);
 });
+
+test('new: the real-use hint sits outside the empty acceptance checklist', () => {
+  const { project } = fixtures.tasks(0);
+  const { id } = task(project, ['new', 'Read a report', '--json'], { as: CO });
+  const raw = fs.readFileSync(taskPath(project, id), 'utf8');
+  assert.deepEqual(parseTask(raw).sections.acceptance, []);
+  const hint = raw.match(/^## Acceptance Criteria\n\n(.+)\n\n<!-- AC:BEGIN -->/m)?.[1];
+  assert.match(hint, /for real.*after-landing:/);
+});
+
+for (const file of GUIDES.slice(2)) {
+  test(`real-use guidance in ${file} covers evidence, timing and review severity`, () => {
+    const rule = fs.readFileSync(path.join(REPO, file), 'utf8').split('\n').find(line => line.includes('Try it for real'));
+    assert.ok(rule);
+    for (const phrase of ['people or other programs', 'own data', 'real program', 'what to expect',
+      '$ARTIFACTS_DIR/task-record.md', 'after-landing:', 'before acceptance', 'should finding, never a blocker']) {
+      assert.ok(rule.includes(phrase), phrase);
+    }
+  });
+}

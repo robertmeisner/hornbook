@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
+import { parseEnv } from 'node:util';
 import path from 'node:path';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { sha256, storeDir } from './util.mjs';
@@ -85,6 +86,30 @@ export function stepEnv(env, opts, preparedPath = stepPath(env, opts)) {
 }
 
 export const claudeConfigFiles = (project, archonHomeDir) => [path.join(archonHomeDir, 'config.yaml'), path.join(archonHomeDir, '.env'), path.join(project, '.archon', 'config.yaml'), path.join(project, '.archon', 'config.yml')];
+
+// Doctor may probe the user's engine settings, never a command supplied by a checkout.
+export function configuredClaudeBinary([yaml, dotenv, ...projectFiles]) {
+  const read = (file) => {
+    try { return fs.readFileSync(file, 'utf8'); } catch { return ''; }
+  };
+  const override = parseEnv(read(dotenv)).CLAUDE_BIN_PATH;
+  if (override) return path.isAbsolute(override) ? override : null;
+  if (projectFiles.some((file) => read(file).includes('claudeBinaryPath'))) return null;
+  // shortcut: read block mappings and literal paths only, use a YAML parser if Archon emits flow mappings.
+  const parents = [];
+  for (const line of read(yaml).split(/\r?\n/)) {
+    if (/^\s*(#|$)/.test(line)) continue;
+    const indent = line.length - line.trimStart().length;
+    while (parents.at(-1)?.indent >= indent) parents.pop();
+    const mapping = line.trim().match(/^(\w+):\s*(?:#.*)?$/);
+    if (mapping) parents.push({ indent, key: mapping[1] });
+    if (parents.map((p) => p.key).join('.') !== 'assistants.claude') continue;
+    const value = line.trim().match(/^claudeBinaryPath:\s+(?:"([^"]+)"|'([^']+)'|([^#'"]+?))(?:\s+#.*)?$/);
+    const file = value?.[1] ?? value?.[2] ?? value?.[3];
+    if (file && path.isAbsolute(file)) return file;
+  }
+  return null;
+}
 
 // The Claude Code executable Archon's provider starts before its PATH step: a non-empty CLAUDE_BIN_PATH, then
 // `assistants.claude.claudeBinaryPath` in its config, then <home>/.local/bin/claude. That is the whole 0.17.2 order;

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { activeRelease, archonBin, archonEnv, archonProjects, protectedAdmission, runRoute, todaySpend } from './archon.mjs';
-import { claudeBinary, claudeConfigFiles } from './node-env.mjs';
+import { claudeBinary, claudeConfigFiles, configuredClaudeBinary } from './node-env.mjs';
 import { engineHome, providerReceipts } from './archon-home.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
@@ -676,9 +676,11 @@ function releaseProviders(archon = {}) {
 function claudeVersionStep(project, engine, env) {
   if (compareVersions(engine, '0.19.0') < 0) return null;
   const minimum = '2.1.334';
-  const binary = claudeBinary(env, claudeConfigFiles(project, engineHome(engine, env)));
-  if (binary === 'configured') return null;
-  const target = env.CLAUDE_BIN_PATH || fs.statSync(binary, { throwIfNoEntry: false })?.isFile() ? binary : 'claude';
+  const files = claudeConfigFiles(project, engineHome(engine, env));
+  const binary = claudeBinary(env, files);
+  const target = binary === 'configured' ? configuredClaudeBinary(files)
+    : env.CLAUDE_BIN_PATH || fs.statSync(binary, { throwIfNoEntry: false })?.isFile() ? binary : 'claude';
+  if (!target) return null;
   const result = run(target, ['--version'], { env: { ...env, DISABLE_AUTOUPDATER: '1' }, timeout: 5000, allowFail: true });
   const version = result.ok && result.stdout.match(/\d+\.\d+\.\d+/)?.[0];
   if (!version || compareVersions(version, minimum) >= 0) return null;

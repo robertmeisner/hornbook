@@ -14,7 +14,7 @@ Not copied into a release: `hb tools` downloads each from its upstream release a
 
 Their files are copied into every release that enables them, each with its upstream licence text under `licenses/` and in `LICENSES.md`.
 
-- **ponytail** 5.3.3 (7801d061243d7b753bad0e0b3c057cd250b11755), licence MIT, source https://github.com/DietrichGebert/ponytail
+- **ponytail** 5.4.0 (4b36f09c2754e7663f93afe1ee8b79b684e59356), licence MIT, source https://github.com/DietrichGebert/ponytail
 - **egm** 0.2.0 (95a088f4348798a1e0053d026d27d9b4b81ec613), licence Apache-2.0, source https://github.com/google/elephant-goldfish-model
 
 ## Components in the profile but not enabled

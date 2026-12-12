@@ -515,7 +515,7 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
   assert.match(guide, /Why `hb sync` and not `hb tools`/);
   assert.match(guide, /DH-147/);
   const readme = doc('docs/readme-reference.md');
-  assert.match(readme, /"constraint":"5\.3\.3"/);
+  assert.match(readme, /"constraint":"5\.4\.0"/);
   assert.match(readme, /hb install \.hornbook\/build\/my-project-0\.2\.1 --no-activate/);
   assert.match(readme, /guide\/updating\.md#keeping-the-harness-up-to-date/);
   assert.match(readme, /a moved release is refused/);

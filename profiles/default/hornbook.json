@@ -65,7 +65,7 @@
       "rationale": "The harness uses it as the single source of those rules, so every agent and workflow step writes code the same lean way.",
       "effect": "Without it agents tend to write larger changes with extra options and abstractions, which take longer to review and carry more risk of defects.",
       "kind": "plugin",
-      "source": { "type": "git", "repo": "DietrichGebert/ponytail", "constraint": "5.3.3" },
+      "source": { "type": "git", "repo": "DietrichGebert/ponytail", "constraint": "5.4.0" },
       "include": [".claude-plugin/plugin.json", "LICENSE", "package.json", "hooks/claude-codex-hooks.json", "hooks/ponytail-activate.js", "hooks/ponytail-config.js", "hooks/ponytail-instructions.js", "hooks/ponytail-mode-tracker.js", "hooks/ponytail-runtime.js", "hooks/ponytail-subagent.js", "skills/ponytail", "skills/ponytail-review"],
       "overlay": { ".claude-plugin/plugin.json": { "hooks": ["./hooks/claude-codex-hooks.json"], "types": null, "userConfig": null } },
       "codexSkills": ["ponytail"]

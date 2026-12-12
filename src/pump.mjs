@@ -188,6 +188,8 @@ export function launchOutcomes(project) {
 // refused map counts, per run, the checks that recorded nothing, memo.landing is the landing in flight, if any, and
 // memo.unnamed holds the unnamed launches whose hold was said, so the end of that hold is said once, and memo.open
 // holds each request said from the ledger's brief, so the cycle whose brief no longer lists it says it handled once.
+// pump() sets memo.handover while it waits to hand over (DH-1965): no landing or review starts then, and memo.olderHb
+// is set when a launch met a release built by a newer hb.
 export async function pumpCycle({ actor, builds, grooms, total, land = false, lane: laneSize, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
   const refused = (memo.refused ??= new Map());
   const deferred = (memo.deferred ??= new Map());
@@ -436,6 +438,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       tell(`launch-deferred:${task}:${s.error}`, `deferred ${what} of ${task}: ${s.error}`);
       return WAITING;
     }
+    if (s?.olderHb) memo.olderHb = true;
     if (s?.olderHb && what !== 'adjudication') {
       tell(`older-hb:${s.olderHb}`, `waiting for hb itself to be updated: ${s.olderHb}`);
       return WAITING;
@@ -970,7 +973,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // fails is said once per message and tried again the next day or after the next landing, not every cycle. It runs
   // beside the cycles (DH-1869): memo.review is the review in flight, and no second one starts until it settles.
   const day = new Date(now).toISOString().slice(0, 10);
-  if (io.optimiseReview && !memo.landing && !memo.review && (memo.reviewDay !== day || memo.landedSinceReview)) {
+  if (io.optimiseReview && !memo.landing && !memo.review && !memo.handover && (memo.reviewDay !== day || memo.landedSinceReview)) {
     memo.reviewDay = day;
     memo.landedSinceReview = false;
     memo.review = new Promise((resolve) => resolve(io.optimiseReview())).then(({ counts: c, needsCoordinator = [] }) => {
@@ -1003,7 +1006,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // ends. An error its own steps do not catch is said once and ends only that landing.
   let releaseOn, activation, waiting, limited;
   await repairConflicts();
-  if (land && !memo.landing) {
+  if (land && !memo.landing && !memo.handover) {
     memo.landing = landing().catch((e) => say(`landing stopped: ${e.message}`)).finally(() => { memo.landing = null; });
   }
   return memo.landing ? { builds: nb, grooms: ng, landing: memo.landing } : { builds: nb, grooms: ng };
@@ -1713,11 +1716,13 @@ export async function pump(project, actor, {
     const memo = { said: new Set(), tried: new Set(), refused: new Map() };
     say(`pump started for ${limit} cycle${limit === 1 ? '' : 's'} (builds ${builds}, grooms ${grooms}${total === undefined ? '' : `, total ${total}`}${land ? ', approving clean grooms under pumpConfirm and landing the tasks at VERIFY' : ''})`);
     const seen = drift();
-    let places = { builds: null, grooms: null };
+    let places = { builds: null, grooms: null }, why = null;
     for (let c = 1; c <= limit; c++) {
       // An activation leaves this process on the old hb, whose every launch is refused: hand over to the current hb.
-      const why = c > 1 && hbDrift(seen, drift());
-      if (why) {
+      why ||= c > 1 && hbDrift(seen, drift());
+      // While a landing with its release is in flight the cycles go on (DH-1965), starting no second landing; the pump
+      // hands over once it has ended, on its last cycle, or right after a launch the activated release refused.
+      if (why && (!memo.landing || c === limit || memo.olderHb)) {
         // A landing in flight ends before the hand-over, so the new pump never meets this pump's lane; a review in flight
         // ends too, so the new pump's first review never runs beside it.
         await memo.landing;
@@ -1730,8 +1735,11 @@ export async function pump(project, actor, {
         await reexec({ actor, builds, grooms, profile, cycles: left, ...(land && { land }), ...(lane !== undefined && { lane }), ...(total !== undefined && { total }) });
         return;
       }
+      memo.handover = !!why;
+      memo.olderHb = false;
       try { places = await pumpCycle({ actor, builds, grooms, total, land, lane, io, say, memo, profile, now: now() }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
-      if (c < limit) await sleep(intervalMs);
+      // A hand-over that is due waits for no interval.
+      if (c < limit && !(why && (memo.olderHb || !memo.landing))) await sleep(intervalMs);
     }
     await memo.landing;
     await memo.review;

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseTask } from '../components/backlog/lib/format.mjs';
 import { plainTextFindings } from '../components/backlog/lib/plain-text.mjs';
 import { parseCommand } from '../src/packet-commands.mjs';
 import { fixtures, git, run, task, taskPath } from './backlog-helpers.mjs';
@@ -28,9 +29,19 @@ test('guidance: every place a task is written or groomed states the three rules'
 });
 
 test('grill: task-fields makes a breach of the three rules a should finding, never a blocker', () => {
-  const fields = read(GUIDES[3]);
+  const fields = fs.readFileSync(path.join(REPO, GUIDES[3]), 'utf8').split(/\r?\n\r?\n/)
+    .map(p => p.replace(/\s+/g, ' ')).find(p => p.includes('a breach of the three rules for people'));
+  assert.ok(fields);
   assert.ok(fields.includes('Wording, style and nice-to-haves are nits, with one exception: a breach of the three rules for people (a plain title, a plain opening and outcome first criteria)'));
   assert.ok(fields.includes('is a should finding, never a blocker.'));
+});
+
+test('backlog: the real-use check follows the three writing rules and their review guidance', () => {
+  const guide = fs.readFileSync(path.join(REPO, GUIDES[2]), 'utf8');
+  const [list, review, check] = guide.split(/by three rules:\s*/)[1].split(/\r?\n\r?\n/);
+  assert.equal(list.match(/^- /gm)?.length, 3);
+  assert.match(review, /a breach of the three rules/);
+  assert.match(check, /^\*\*Try it for real/);
 });
 
 test('findings: one per place, every kind it holds, and only in the title and the opening paragraph', () => {
@@ -68,3 +79,23 @@ test('packet: an outcome-first criterion with its command at the end still gives
   const criterion = 'A person who saves a task with code in its title sees a note, and the task is saved. Check: the save case in `node --test test/task-writing-for-people.test.mjs` fails before the change and passes after.';
   assert.deepEqual(parseCommand(criterion).argv, ['node', '--test', 'test/task-writing-for-people.test.mjs']);
 });
+
+test('new: the real-use hint sits outside the empty acceptance checklist', () => {
+  const { project } = fixtures.tasks(0);
+  const { id } = task(project, ['new', 'Read a report', '--json'], { as: CO });
+  const raw = fs.readFileSync(taskPath(project, id), 'utf8');
+  assert.deepEqual(parseTask(raw).sections.acceptance, []);
+  const hint = raw.match(/^## Acceptance Criteria\n\n(.+)\n\n<!-- AC:BEGIN -->/m)?.[1];
+  assert.match(hint, /for real.*after-landing:/);
+});
+
+for (const file of GUIDES.slice(2)) {
+  test(`real-use guidance in ${file} covers evidence, timing and review severity`, () => {
+    const rule = fs.readFileSync(path.join(REPO, file), 'utf8').split('\n').find(line => line.includes('Try it for real'));
+    assert.ok(rule);
+    for (const phrase of ['people or other programs', 'own data', 'real program', 'what to expect',
+      '$ARTIFACTS_DIR/task-record.md', 'after-landing:', 'before acceptance', 'should finding, never a blocker']) {
+      assert.ok(rule.includes(phrase), phrase);
+    }
+  });
+}

@@ -154,7 +154,8 @@ export function launchOutcomes(project) {
 //   interrupted run is checked as before (DH-1866)
 //   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?, profile?, subject?) -> { run } | { noWork } | refusal
 //   propose(n) -> { ids, free, waits }: up to n READY tasks hb task next would claim, the ledger's free places, and the
-//   READY tasks it passed over for a dependency as [{ id, list }] (proposalOf; waits may be missing from a fake)
+//   READY tasks it passed over for a dependency as [{ id, list }] (proposalOf; waits may be missing from a fake), and
+//   holds?: those held back by a claimed task's overlapping paths as [{ id, other, paths }]
 //   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task
 //   refresh(id) -> the reply of hb task refresh: { outcome, release: { from, to } }, or throws its refusal
 //   refining() -> [{ id, condition, priority, regrill, declined, groomHold }] in the ledger's order (priority, regrill, declined and groomHold are missing from the
@@ -846,8 +847,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       // The build's own account is limited; no task is claimed, and grooms whose own accounts allow still run.
       noneReady = true;
     } else {
-      let proposed = { ids: [], free: 0 };
-      try { proposed = io.propose(builds - nb); } catch (e) { need(`next:${e.message}`, `the next READY tasks could not be read: ${e.message.slice(0, 300)}`); }
+      let proposed = { ids: [], free: 0 }, read = false;
+      try { proposed = io.propose(builds - nb); read = true; } catch (e) { need(`next:${e.message}`, `the next READY tasks could not be read: ${e.message.slice(0, 300)}`); }
       noneReady = proposed.ids.length < Math.min(builds - nb, proposed.free);
       // A READY task passed over for a dependency is said once per wait (DH-1898); a dependency held from grooming or
       // paused cannot move, so that one asks the coordinator to order the tasks. A wait changes no claim or start.
@@ -864,6 +865,18 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
           need(`ready-wait:${w.id}:${dep}:${list}`, `${w.id} is READY and waits on ${dep}, which cannot move: ${why}; decide the order: override the dependency with hb task override ${w.id} --dependency ${dep} --reason <why>, or clear the hold or resume ${dep}`);
         }
         if (!stuck) tell(`ready-wait:${w.id}:${list}`, `${w.id} is READY and waits (${list}); this pump builds it once each dependency is DONE or overridden with hb task override ${w.id} --dependency <dep> --reason <why>`);
+      }
+      // A READY task held back because its paths overlap a claimed task's is said once per hold; a hold the reply no longer
+      // lists is forgotten, so one that comes back, or names another task or other paths, is said again (DH-1966).
+      if (read) {
+        const before = memo.pathHolds ?? new Set();
+        memo.pathHolds = new Set();
+        for (const h of proposed.holds ?? []) {
+          const paths = h.paths.join(', ');
+          const key = `${h.id}\n${h.other}\n${paths}`;
+          if (!before.has(key)) say(`${h.id} is READY and waits for the build of ${h.other} to end: both change ${paths}; this pump builds it once that build ends`);
+          memo.pathHolds.add(key);
+        }
       }
       for (const id of proposed.ids) {
         if (quotaBlocked('hornbook-task')) break; // a warn account keeps at most one live run of the workflow
@@ -1468,10 +1481,20 @@ export function decisionOf(detail, id, interpretations = []) {
 // The reply of hb task next --parallel --json as the pump reads it: the proposed ids, the free places, and the READY tasks
 // the claim checks passed over for a dependency (`<id>: dependency <dep> is <stage>[; ...]`). Other skipped lines (a task
 // not READY, no free slot, a claim or path refusal) are no waits, and a reply without skipped gives none (DH-1898).
+// holds: the READY tasks held back because their paths overlap a claimed task's, one { id, other, paths } per claimed
+// task with this task's own overlapping entries (`<id> paths overlap <other>, claimed by <actor>: <own> (<id>) and
+// <held> (<other>)[; ...]`, joined by `; also `); absent when there is none (DH-1966).
 export function proposalOf(reply) {
-  const waits = (reply.skipped ?? []).filter((s) => s.reason?.startsWith(`${s.id}: dependency `))
+  const skipped = reply.skipped ?? [];
+  const waits = skipped.filter((s) => s.reason?.startsWith(`${s.id}: dependency `))
     .map((s) => ({ id: s.id, list: s.reason.slice(s.id.length + 2).split('; ') }));
-  return { ids: reply.tasks.map((t) => t.id), free: reply.free, waits };
+  const holds = skipped.filter((s) => s.reason?.startsWith(`${s.id} paths overlap `)).flatMap((s) =>
+    s.reason.slice(`${s.id} paths overlap `.length).split('; also ').flatMap((part) => {
+      const m = part.match(/^(\S+), claimed by \S+: ([\s\S]*)$/);
+      const paths = m ? m[2].split('; ').map((pair) => pair.match(/^([\s\S]*) \(\S+\) and [\s\S]* \(\S+\)$/)?.[1]).filter(Boolean) : [];
+      return paths.length ? [{ id: s.id, other: m[1], paths: [...new Set(paths)] }] : [];
+    }));
+  return { ids: reply.tasks.map((t) => t.id), free: reply.free, waits, ...(holds.length && { holds }) };
 }
 
 export const startArgs = (workflow, task, actor, profile, subject) => ['run', workflow, ...(task === undefined ? [] : ['--task', task]), '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', subject ?? 'task'] : workflow === 'hornbook-recheck' ? ['--subject', 'code'] : []), ...(profile === undefined ? [] : ['--profile', profile])];

@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, claudeConfigOf, forgetSavedListing, gone, lastAttemptOf, launchLine, liveLimits, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, STATUS_READ_MS, unconfirmedCleanup, withRecordLock, withRunHome, writeDeliveryLine } from './archon.mjs';
 import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
@@ -33,16 +33,24 @@ const CONFIRM_MS = 300000;
 const endpoint = (token) => process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
 const proof = (token, challenge, status) => createHmac('sha256', token).update(`${challenge}:${status}`).digest('hex');
 
+// When no supervisor answers, a run Archon shows as running whose process is gone gets the one step that works
+// (DH-1969); any other run, or one that cannot be read, keeps the reason.
+function noSupervisor(project, run, actor, reason) {
+  let detail = null;
+  try { detail = withRunHome(project, run, () => archonJson(project, ['workflow', 'get', run], STATUS_READ_MS)); } catch { /* the reason alone */ }
+  return new Error(detail?.status === 'running' && ownerGone(detail) ? goneAnswer(run, detail.workflow_name, actor) : reason);
+}
+
 // A live connection, rather than a PID, identifies the supervisor even if an old PID has been reused. A run continued by
 // a later recovery has more than one launch line; the latest is the supervisor that is watching it now.
-export async function cancelDetached(project, run) {
+export async function cancelDetached(project, run, { actor = '<you>' } = {}) {
   // hb run --retire settles a run Archon reports pending with no owner, which no supervisor will ever answer (DH-1707).
   const retire = `; a run Archon reports pending with no owner is settled with hb run --retire ${run} --as <you> --reason "<why>"`;
   let lines;
   try { lines = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter((line) => line?.launch && line.run === run); }
-  catch { throw new Error(`no launch journal for this run${retire}`); }
+  catch { throw noSupervisor(project, run, actor, `no launch journal for this run${retire}`); }
   const line = lines.at(-1);
-  if (!line || line.host !== os.hostname() || !/^[a-f0-9]{24}$/.test(line.token)) throw new Error(`supervisor ownership is missing, ambiguous or remote${retire}`);
+  if (!line || line.host !== os.hostname() || !/^[a-f0-9]{24}$/.test(line.token)) throw noSupervisor(project, run, actor, `supervisor ownership is missing, ambiguous or remote${retire}`);
   const { token } = line;
   const challenge = randomBytes(24).toString('hex');
   return new Promise((resolve, reject) => {
@@ -51,7 +59,7 @@ export async function cancelDetached(project, run) {
     const timer = setTimeout(() => socket.destroy(new Error('supervisor acknowledgement timed out')), 120000);
     socket.on('connect', () => socket.write(JSON.stringify({ run, challenge }) + '\n'));
     socket.on('data', (data) => { response += data; if (response.length > 65536) socket.destroy(new Error('invalid supervisor acknowledgement')); });
-    socket.on('error', (err) => { clearTimeout(timer); reject(new Error(`cannot confirm supervisor cancellation: ${err.message}`)); });
+    socket.on('error', (err) => { clearTimeout(timer); reject(noSupervisor(project, run, actor, `cannot confirm supervisor cancellation: ${err.message}`)); });
     socket.on('end', () => {
       clearTimeout(timer);
       try {

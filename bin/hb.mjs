@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitRun } from '../src/archon.mjs';
+import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitCommand, waitRun } from '../src/archon.mjs';
 import { journalLines, operatorStopResult, operatorStops, runBillings, settledRunLine, storedRunVerdict, withRecordLock } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
@@ -1699,7 +1699,7 @@ const commands = {
     }
     if (opts.cancel !== undefined) {
       if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', 'resume', 'adopt', 'retire', 'reason'].some(given)) throw new Error('--cancel takes only a run id');
-      return show(await cancelDetached(project, opts.cancel));
+      return show(await cancelDetached(project, opts.cancel, { actor }));
     }
     if (opts.reason !== undefined && opts.retire === undefined && opts.park === undefined) throw new Error('--reason goes with --retire <run-id> or --park <run-id>');
     // A park writes one line to the state folder; it reads Archon's run list and the task's roles and changes neither.
@@ -1804,11 +1804,13 @@ const commands = {
       const delivery = r.recorded?.delivery;
       const blockers = (r.problems ?? []).map((message) => ({ message, references }));
       if (['failed', 'blocked'].includes(r.verdict) && !blockers.length) blockers.push({ message: `Run status is ${r.status}; no problem details recorded`, references });
+      if (r.ownerGone) blockers.push({ message: r.message, references });
       if (r.verdict === 'paused') blockers.push({ message: r.decisionWait ? `Paused for a coordinator decision${r.decisionWait.items?.length ? `: ${r.decisionWait.items.join('; ')}` : ''}` : 'Run is paused', references });
       if (r.recorded?.refused) blockers.push({ message: `Recording refused (run ${r.run}, verdict ${r.verdict}): ${r.recorded.refused}`, references });
       if (delivery?.outcome === 'refused') blockers.push({ message: `Delivery refused: ${delivery.reason}`, references });
       const check = `hb run --check ${r.run} --as <you>`;
-      const next_action = r.verdict === 'running' ? `Check again later: ${check}`
+      const next_action = r.ownerGone ? waitCommand(r.run, actor ?? '<you>')
+        : r.verdict === 'running' ? `Check again later: ${check}`
         : r.verdict === 'paused' && r.decisionWait ? `Answer the paused decision once every item is recorded: hb run --answer ${r.run} --as ${actor ?? '<you>'}`
         : r.verdict === 'paused' ? `Resolve the pause in the run, then check again: ${check}`
           : r.recorded?.refused ? `Fix the recording refusal and retry: ${check}`
@@ -1846,6 +1848,7 @@ const commands = {
         costLine(c);
       }
       timed('retire', () => retire(r));
+      if (r.ownerGone) { console.error(`hb: ${r.message}`); process.exitCode = 1; }
       if (r.recorded?.refused || delivery?.outcome === 'refused' || !['passed', 'paused', 'running'].includes(r.verdict)) process.exitCode = r.exitCode ?? 1;
       return;
     }
@@ -1855,7 +1858,8 @@ const commands = {
     if (r.verdict === 'cancelled' || r.verdict === 'interrupted') { console.error(r.message); process.exitCode = r.exitCode; return; }
     if (r.verdict === 'stale') { console.error(r.message); process.exitCode = 1; return; }
     if (r.verdict === 'running') {
-      show({ run: r.run, status: r.status, verdict: 'running', ...(r.claudeConfig && { claudeConfig: r.claudeConfig }), recorded: null });
+      show({ run: r.run, status: r.status, verdict: 'running', ...(r.claudeConfig && { claudeConfig: r.claudeConfig }), ...(r.ownerGone && { ownerGone: true }), recorded: null });
+      if (r.ownerGone) { console.error(`hb: ${r.message}`); process.exitCode = 1; return; }
       console.error(`hb: run ${r.run} is ${r.status}; nothing is recorded yet; check it again later with: hb run --check ${r.run} --as <you>`);
       return;
     }

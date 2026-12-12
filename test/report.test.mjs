@@ -275,6 +275,26 @@ const LANE_ITEMS = [
   { id: 'DH-6', outcome: 'Landing refused', result: 'check-failed (retry), waiting 30m' },
 ];
 
+test('only an open task counts for a refused landing unless the ledger is unreadable', async () => {
+  const { project } = setup(2);
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  advance(project, 'DH-1', 'DONE');
+  const dir = statePath(project, 'integration');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const id of ['DH-1', 'DH-2']) {
+    writeJsonFile(dir, `${id}.json`, { v: 1, task: id, phase: 'refused', refusal: { code: 'check-failed', kind: 'retry', at: AT(6) } });
+  }
+  const ids = (data) => data.needsYou.filter((row) => row.outcome === 'Landing refused').map((row) => row.id).sort();
+  const data = await panel(project);
+  assert.match(data.status, / 1 need you /);
+  assert.deepEqual(ids(data), ['DH-2']);
+  fs.rmSync(statePath(project, 'bin/task.mjs'));
+  const bare = await panel(project);
+  assert.deepEqual(ids(bare), ['DH-1', 'DH-2']);
+  assert.match(bare.status, / 2 need you /);
+});
+
 test('needs you: the open lane and a refused landing with how long each has waited, counted by the status line', async () => {
   const { project } = fixture();
   laneFixture(project);

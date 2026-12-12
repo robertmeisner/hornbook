@@ -525,6 +525,17 @@ describe('hb brief: the whole project', () => {
     assert.match(briefText(result), /runs in progress\n {2}run-deci hornbook-task DH-7 paused decision: coordinator: choose one; coordinator: confirm the path; next: hb run --check run-decision --as <you>/);
   });
 
+  test('the brief leaves out a refused landing for a CLOSED task', () => {
+    const { project } = fixtures.refining();
+    task(project, ['close', 'DH-1', '--kind', 'obsolete', '--reason', 'No longer needed.'], { as: 'human:robert' });
+    const dir = statePath(project, 'integration');
+    fs.mkdirSync(dir, { recursive: true });
+    writeJsonFile(dir, 'run-x.json', { v: 1, task: 'DH-1', phase: 'refused', refusal: { code: 'check-failed', kind: 'retry', at: NOW } });
+    const result = brief(project, { fetch: false, now: NOW, archon: emptyArchon });
+    assert.match(briefText(result, NOW), /^  no refused landing$/m);
+    assert.deepEqual(result.lane.refused, []);
+  });
+
   test('the lane: section names the open lane with its stage, age and next command, and each refused landing with its code', () => {
     const { project } = fixtures.ready();
     const at = (minutes) => new Date(Date.parse(NOW) - minutes * 60000).toISOString();

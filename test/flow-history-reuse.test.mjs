@@ -42,7 +42,9 @@ function assertSame(actual, expected) {
   const { tipModel: a, ...restA } = actual;
   const { tipModel: e, ...restE } = expected;
   assert.deepEqual(restA, restE);
-  assert.deepEqual(a.tasks, e.tasks);
+  for (const key of ['tasks', 'versions', 'versionRaw', 'config', 'defaults', 'hb', 'hbError', 'parents', 'children', 'linkProblems', 'parentLoops']) {
+    assert.deepEqual(a[key], e[key], key);
+  }
   assert.deepEqual(a.receipts, e.receipts);
   assert.ok(e.tasks.size > 1, 'the fixture has several tasks');
   for (const id of e.tasks.keys()) assert.deepEqual(countedReceipts(a, id).valid, countedReceipts(e, id).valid, `counted receipts of ${id}`);
@@ -154,7 +156,9 @@ test('AC #2 continued stages, waits, links, configuration and gaps match a fresh
     const next = read(f);
     assert.deepEqual(next.logs, [[sha]]);
     history = next.history;
+    const continued = fs.readFileSync(keptFile(f));
     assertSame(history, fresh(f));
+    fs.writeFileSync(keptFile(f), continued);
   }
   assert.equal(history.completions.length, 1);
   assert.equal(history.regressions.length, 1);
@@ -206,7 +210,11 @@ test('AC #4 a corrupt kept file or one of another format is ignored and replaced
   for (const bad of ['{"format": 1, "tip": ', serialize({ format: 999, tip: f.ledger.tip() })]) {
     fs.mkdirSync(path.dirname(keptFile(f)), { recursive: true });
     fs.writeFileSync(keptFile(f), bad);
-    assertSame(read(f).history, expected);
-    assertSame(read(f).history, expected);
+    const rebuilt = read(f);
+    assert.deepEqual(rebuilt.logs, [expected.commits.map((c) => c.sha)]);
+    assertSame(rebuilt.history, expected);
+    const warm = read(f);
+    assert.deepEqual(warm.logs, []);
+    assertSame(warm.history, expected);
   }
 });

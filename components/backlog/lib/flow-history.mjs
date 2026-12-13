@@ -356,17 +356,12 @@ let ownCode = null;
 const replayCode = () => (ownCode ??= sha256(fs.readdirSync(LIB).filter((f) => f.endsWith('.mjs')).sort()
   .map((f) => `${f}\0${sha256(fs.readFileSync(path.join(LIB, f)))}\n`).join('')));
 
-// The kept replay (DH-1925) when this code made it for this tip and route and every commit it found absent is absent still;
-// null otherwise, a kept value of the wrong shape included.
-function reuseReplay(project, kept, tip, route, answers) {
-  try {
-    if (kept?.code !== replayCode() || kept.tip !== tip || kept.route !== route.alias || !kept.absent.every((a) => isId(a) && !commitPresent(project, a))) return null;
-    const { result, model, configTextLog, taskPointLog } = kept;
-    const commitIndex = new Map(result.commits.map((c, idx) => [c.sha, idx]));
-    return { ...result, tipModel: tipModelOf(model, offlineAsker(project, commitIndex, answers), replayPoint(commitIndex, configTextLog, taskPointLog), route) };
-  } catch {
-    return null;
-  }
+function reusable(project, saved, route) {
+  return saved?.code === replayCode() && saved.route === route.alias && isId(saved.tip)
+    && Array.isArray(saved.result?.commits) && saved.result.commits.at(-1)?.sha === saved.tip
+    && saved.state?.trackers instanceof Map && saved.model?.tasks instanceof Map && saved.model.receipts instanceof Map
+    && saved.taskPointLog instanceof Map && Array.isArray(saved.configTextLog)
+    && Array.isArray(saved.absent) && saved.absent.every((a) => isId(a) && !commitPresent(project, a));
 }
 
 // saveEvery: new git answers after which the answers file is saved, so a stopped read keeps what it asked.
@@ -392,24 +387,37 @@ function replayLedger(project, answers, kept) {
   const tipRes = offlineGit(project, ['rev-parse', '--verify', '--quiet', `${route.ref(BRANCH)}^{commit}`]);
   if (!tipRes.ok || !tipRes.out) return emptyHistory('missing', route.alias);
   const tip = tipRes.out;
-  const reused = reuseReplay(project, kept.read(), tip, route, answers);
-  if (reused) return reused;
+  let saved = kept.read();
+  if (!reusable(project, saved, route)) saved = null;
+  if (saved?.tip === tip) {
+    const { result, model, configTextLog, taskPointLog } = saved;
+    const index = new Map(result.commits.map((c, idx) => [c.sha, idx]));
+    return { ...result, tipModel: tipModelOf(model, offlineAsker(project, index, answers), replayPoint(index, configTextLog, taskPointLog), route) };
+  }
 
-  const logRes = offlineGit(project, [
+  const log = (range) => offlineGit(project, [
     'log', '--first-parent', '--reverse', '--root', '--raw', '--no-renames', '--no-abbrev', '-z',
-    '--format=%x1e%H%x00%ct%x00%P', tip,
+    '--format=%x1e%H%x00%ct%x00%P', range,
   ], { raw: true });
-  const commits = parseCommitLog(logRes.out);
+  let logRes = log(saved ? `${saved.tip}..${tip}` : tip);
+  let commits = parseCommitLog(logRes.out);
+  if (saved && (!logRes.ok || commits[0]?.parents[0] !== saved.tip || commits.at(-1)?.sha !== tip)) {
+    saved = null;
+    logRes = log(tip);
+    commits = parseCommitLog(logRes.out);
+  }
   if (!commits.length) return emptyHistory('invalid', route.alias, { tip, incompleteHistory: !logRes.ok });
 
   // Detect shallow/truncated history by checking the raw commit object of the oldest commit for any parent header.
-  let incompleteHistory = !logRes.ok;
-  const oldestRaw = offlineGit(project, ['cat-file', '-p', commits[0].sha], { raw: true });
-  if (!oldestRaw.ok) incompleteHistory = true;
-  else {
-    const headerEnd = oldestRaw.out.indexOf('\n\n');
-    const headers = headerEnd >= 0 ? oldestRaw.out.slice(0, headerEnd) : oldestRaw.out;
-    if (/^parent [0-9a-f]{40,64}$/m.test(headers)) incompleteHistory = true;
+  let incompleteHistory = saved?.result.coverage.incompleteHistory ?? !logRes.ok;
+  if (!saved) {
+    const oldestRaw = offlineGit(project, ['cat-file', '-p', commits[0].sha], { raw: true });
+    if (!oldestRaw.ok) incompleteHistory = true;
+    else {
+      const headerEnd = oldestRaw.out.indexOf('\n\n');
+      const headers = headerEnd >= 0 ? oldestRaw.out.slice(0, headerEnd) : oldestRaw.out;
+      if (/^parent [0-9a-f]{40,64}$/m.test(headers)) incompleteHistory = true;
+    }
   }
 
   // Collect all unique blob SHAs needed across the entire first-parent replay.
@@ -466,21 +474,24 @@ function replayLedger(project, answers, kept) {
   };
 
   // Incremental model state.
-  const commitIndex = new Map(commits.map((c, idx) => [c.sha, idx]));
+  const previous = saved?.result ?? emptyHistory('readable');
+  const state = saved?.state ?? {};
+  const commitTimes = previous.commits;
+  const offset = commitTimes.length;
+  const commitIndex = new Map(commitTimes.map((c, idx) => [c.sha, idx]));
+  commits.forEach((c, idx) => commitIndex.set(c.sha, offset + idx));
   const ask = offlineAsker(project, commitIndex, answers);
-  const configTextLog = [];
-  const taskPointLog = new Map(); // id -> [{ idx, task, broken }]
-
+  for (const sha of saved?.absent ?? []) ask.absent.add(sha);
+  const { configTextLog = [], taskPointLog = new Map() } = saved ?? {};
   const point = replayPoint(commitIndex, configTextLog, taskPointLog);
 
-  const tasks = new Map();
-  const fileToTaskId = new Map();
-  const receipts = new Map(); // taskId -> array of receipt entries sorted by order
-  const fileToReceipt = new Map(); // filePath -> { taskId, entry }
-  const receiptOrder = new Map(); // filePath -> { index, commit }
-  let nextReceiptIndex = 0;
+  const { tasks = new Map(), receipts = new Map(), versions = new Set(), versionRaw = new Map() } = saved?.model ?? {};
+  let { config = {}, defaults = {}, hb = {}, hbError = null } = saved?.model ?? {};
+  const { fileToTaskId = new Map(), fileToReceipt = new Map(), receiptOrder = new Map(),
+    versionUsers = new Map(), hbSubPaths = new Set(), brokenPaths = new Set(),
+    prevStage = new Map(), trackers = new Map() } = state;
+  let { nextReceiptIndex = 0, configText = '', defaultsError = false, openDataGapStart = null } = state;
 
-  const versionUsers = new Map(); // version -> Set<taskId> referencing it via path-change/role-change/receipts
   const trackReceiptVersions = (taskId, data) => {
     for (const v of [data.from, data.to, data.taskVersion]) {
       if (typeof v === 'string' && v.length === 64) {
@@ -490,15 +501,6 @@ function replayLedger(project, answers, kept) {
       }
     }
   };
-  const versions = new Set();
-  const versionRaw = new Map();
-  const hbSubPaths = new Set();
-  let configText = '';
-  let config = {};
-  let defaults = {};
-  let defaultsError = false;
-  let hb = {};
-  let hbError = null;
   let links = linkTasks(tasks);
   let reverseDeps = new Map();
 
@@ -535,25 +537,14 @@ function replayLedger(project, answers, kept) {
   }, ask, point, route);
 
   const memo = new Map();
-  const prevStage = new Map();
-  const trackers = new Map(); // id -> per-task flow tracking state
-
-  const commitTimes = [];
-  const completions = [];
-  const regressions = [];
-  const stageIntervals = [];
-  const waitIntervals = [];
-  const dataGapSpans = [];
-  const authorityGapSpans = [];
-  const branchGapSpans = [];
-  const backwardSpans = [];
-
-  let parseErrors = 0;
-  let branchFactGaps = 0;
-  let authorityGaps = 0;
-  let backwardTimestamps = 0;
-  let openDataGapStart = null;
-  let prevAt = null;
+  if (saved) rebuildReverseDeps();
+  const { completions, regressions, stageIntervals, waitIntervals, dataGapSpans,
+    authorityGapSpans, branchGapSpans, backwardSpans } = previous;
+  // The final snapshot appends open spans. Their trackers carry the starts into the next commit.
+  for (const list of [stageIntervals, waitIntervals]) while (list.at(-1)?.end === null) list.pop();
+  for (const list of [dataGapSpans, authorityGapSpans, branchGapSpans]) while (list.at(-1)?.[1] === null) list.pop();
+  let { parseErrors, branchFactGaps, authorityGaps, backwardTimestamps } = previous.coverage;
+  let prevAt = previous.lastCommitAt;
 
   const getTracker = (id) => {
     let tr = trackers.get(id);
@@ -612,8 +603,6 @@ function replayLedger(project, answers, kept) {
     log.push({ idx, task: taskObj, broken });
   };
 
-  const brokenPaths = new Set();
-
   const clearReleaseClassFor = (taskId) => {
     const list = receipts.get(taskId);
     if (!list) return;
@@ -661,8 +650,8 @@ function replayLedger(project, answers, kept) {
     return [prevTask, data.task];
   };
 
-  for (let i = 0; i < commits.length; i += 1) {
-    const c = commits[i];
+  for (const c of commits) {
+    const i = commitTimes.length;
     const rawAt = BigInt(c.sec) * NS_PER_SEC;
     let at = rawAt;
     if (prevAt !== null && rawAt < prevAt) {
@@ -1062,7 +1051,7 @@ function replayLedger(project, answers, kept) {
       status: 'readable',
       tip,
       route: route.alias,
-      commits: commits.length,
+      commits: commitTimes.length,
       incompleteHistory,
       missingObjects: missingBlobs.size,
       parseErrors,
@@ -1091,6 +1080,8 @@ function replayLedger(project, answers, kept) {
       tip,
       route: route.alias,
       absent: [...ask.absent],
+      state: { fileToTaskId, fileToReceipt, receiptOrder, nextReceiptIndex, versionUsers, hbSubPaths,
+        brokenPaths, prevStage, trackers, configText, defaultsError, openDataGapStart },
       result,
       model: Object.fromEntries(MODEL_DATA.map((k) => [k, model[k]])),
       configTextLog,

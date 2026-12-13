@@ -196,7 +196,7 @@ test('--changed runs every test file in test/scan/ with the quick tier', () => {
 test('--changed runs the whole suite and writes HB_CHANGED_WHOLE_SUITE when a lane check sets it, even with a usable base (DH-1782)', () => {
   const { dir, base } = changedFixture();
   const whole = path.join(dir, 'whole-suite');
-  const r = run(dir, { HB_FULL_PASS_HEAD: base, HB_CHANGED_WHOLE_SUITE: whole }, '--changed');
+  const r = run(dir, { HB_FULL_PASS_HEAD: base, HB_CHANGED_WHOLE_SUITE: whole, HB_QUICK_PASS_TREE: git(dir, 'rev-parse', 'HEAD^{tree}') }, '--changed');
   // The whole suite runs b.test.mjs, which fails, not only the quick tier and the two changed files.
   assert.equal(r.status, 1, r.out);
   assert.deepEqual(r.ran, ['a.test.mjs', 'b.test.mjs', 'c.test.mjs', 'unrelated.test.mjs', 'unrelated2.test.mjs', path.basename(QUICK_ONLY)].sort());

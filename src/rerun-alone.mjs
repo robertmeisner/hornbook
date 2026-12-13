@@ -29,6 +29,7 @@ export function soloAttempt(project, run, id, { results, singleTest, cwd, execut
   const own = path.join(path.dirname(results), `results-${randomBytes(8).toString('hex')}.json`), argv = singleTest.map((x) => (x === '{test}' ? id : x));
   const t = performance.now();
   const options = { cwd, env: { ...env, HB_TEST_RESULTS: own }, timeout: ms, maxBuffer: 1 << 28 };
+  delete options.env.HB_QUICK_PASS_TREE;
   function finish(res) {
     const durationMs = Math.round(performance.now() - t), bytes = Buffer.from(`${res.stdout}${res.stderr}`), { output } = keepOutput(project, run, bytes);
     // listed: the file's own entry in its results list, 'passed' or 'failed', or null when it has none.

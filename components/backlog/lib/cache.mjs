@@ -68,17 +68,21 @@ const MARK = 'format';
 const TAKEN_KINDS = new Set(['a', 'm', 'c', 'f', 'p', 'q']);
 const answerObject = (d) => (d && typeof d === 'object' && !Array.isArray(d) ? d : null);
 // The answers stored in dir, none in a shallow repository or when the file cannot be read. Without a file of its own,
-// the TAKEN_KINDS answers of the most recently used other version in the same folder, when its file has the current mark.
+// take the most recently used sibling's reusable answers, skipping stores that have none.
 const storedAnswers = (common, dir) => {
   if (!dir || fs.existsSync(path.join(common, 'shallow'))) return new Map();
   const file = path.join(dir, 'answers.json');
   if (fs.existsSync(file)) return new Map(Object.entries(answerObject(readJson(file)) ?? {}));
   const root = path.dirname(dir);
-  const newest = attempt(() => fs.readdirSync(root, { withFileTypes: true }), []).filter((e) => e.isDirectory() && e.name !== path.basename(dir))
-    .map((e) => ({ name: e.name, used: mtime(path.join(root, e.name, 'used')) })).sort((a, b) => b.used - a.used)[0];
-  const other = newest && answerObject(readJson(path.join(root, newest.name, 'answers.json')));
-  if (other?.[MARK] !== HISTORY_FORMAT || Object.keys(other).length > MAX_ANSWERS + 1) return new Map();
-  return new Map(Object.entries(other).filter(([k, v]) => TAKEN_KINDS.has(k.split(':')[0]) && validAnswer(k, v)));
+  const others = attempt(() => fs.readdirSync(root, { withFileTypes: true }), []).filter((e) => e.isDirectory() && e.name !== path.basename(dir))
+    .map((e) => ({ name: e.name, used: mtime(path.join(root, e.name, 'used')) })).sort((a, b) => b.used - a.used);
+  for (const { name } of others) {
+    const other = answerObject(readJson(path.join(root, name, 'answers.json')));
+    if (other?.[MARK] !== HISTORY_FORMAT || Object.keys(other).length > MAX_ANSWERS + 1) continue;
+    const entries = Object.entries(other).filter(([k, v]) => TAKEN_KINDS.has(k.split(':')[0]) && validAnswer(k, v));
+    if (entries.length) return new Map(entries);
+  }
+  return new Map();
 };
 
 // The answers openCache stores, for a read-only load: read from disk on first use, new ones kept in memory only. It

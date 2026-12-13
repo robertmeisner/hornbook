@@ -481,6 +481,7 @@ test('a version without answers starts from the most recently used other version
   assert.equal(fs.existsSync(path.join(common, 'hb/cache/fresh-read')), false);
   const fresh = openCache(common, 'fresh');
   assert.deepEqual(read(fresh), want);
+  fresh.remember(keys.m, b); // Distinguish this store from newer when its mark is missing.
   fresh.remember(`a:${b}:${a}`, false);
   fresh.flush();
   const file = JSON.parse(fs.readFileSync(path.join(common, 'hb/cache/fresh/answers.json'), 'utf8'));
@@ -495,9 +496,29 @@ test('a version without answers starts from the most recently used other version
   used('older', new Date('2026-12-01'));
   used('fresh', new Date('2026-12-02'));
   used('newer', new Date('2026-12-03'));
-  assert.equal(openCache(common, 'unmarked').answer(keys.m), undefined);
+  assert.equal(openCache(common, 'unmarked').answer(keys.m), b);
   // With the mark back, the same folder lends its answers.
   fs.writeFileSync(raw, JSON.stringify({ ...unmarked, format }));
   used('unmarked', new Date('2026-11-01'));
   assert.equal(openCache(common, 'marked').answer(keys.m), a);
 });
+
+for (const state of ['missing', 'corrupt', 'wrong format', 'no reusable answers']) {
+  test(`a new version skips the most recent store when it is ${state} (DH-2075)`, () => {
+    const common = tmp();
+    const key = `a:${'a'.repeat(40)}:${'b'.repeat(40)}`;
+    const older = openCache(common, 'older');
+    older.remember(key, false);
+    older.flush();
+    openCache(common, 'newer');
+    const root = path.join(common, 'hb/cache');
+    fs.utimesSync(path.join(root, 'older/used'), 1, 1);
+    fs.utimesSync(path.join(root, 'newer/used'), 2, 2);
+    const file = path.join(root, 'newer/answers.json');
+    if (state === 'corrupt') fs.writeFileSync(file, '{');
+    if (state === 'wrong format') fs.writeFileSync(file, JSON.stringify({ format: 1, [key]: true }));
+    if (state === 'no reusable answers') fs.writeFileSync(file, JSON.stringify({ format: 2, [key]: 'bad' }));
+    assert.equal(cacheModule.readAnswers(common, 'fresh').answer(key), false);
+    assert.equal(openCache(common, 'fresh').answer(key), false);
+  });
+}

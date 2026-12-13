@@ -3,7 +3,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { archonJson, resolveTaskLaunch } from './archon.mjs';
 import { currentWorkflow } from './names.mjs';
-import { acquireDeliveryLock, deferredLaunch, knownAttemptRun, lockProcess, lockRecord, taskLaunchInventory } from './task-launch.mjs';
+import { acquireDeliveryLock, deferredLaunch, knownAttemptRun, printedRun, lockProcess, lockRecord, taskLaunchInventory } from './task-launch.mjs';
 
 const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const startFile = (dir, id) => path.join(dir, 'start-' + id.replace(/[^\w.-]/g, '_') + '.lock');
@@ -81,7 +81,7 @@ export function acquireExclusive(project, lock, id, actor, record, options = {})
 
 // Take the pending snapshot BEFORE reading inventory. Only build admission
 // holds this mutex, never preparation, supervisor handoff or confirmation.
-export function admitBuild(project, id, actor, check) {
+export function admitBuild(project, id, actor, check, log) {
   const dir = path.join(commonDir(project), 'hb');
   const gate = path.join(dir, 'admission.lock');
   const record = lockRecord(gate, id, actor, lockProcess, 'admission');
@@ -90,12 +90,16 @@ export function admitBuild(project, id, actor, check) {
   const place = path.join(dir, 'build-' + id.replace(/[^\w.-]/g, '_') + '.lock');
   try {
     const pending = new Map();
+    // Confirmation can remove both files during the inventory read. Keep the unique log and read its ID at count time.
+    const remember = (task, { project, log }) => pending.set(task, {
+      project, get run() { return log ? printedRun(log) : knownAttemptRun(dir, task); },
+    });
     for (const name of fs.readdirSync(dir)) {
       if (!/^build-.*\.lock$/.test(name)) continue;
       const file = path.join(dir, name);
       const probe = acquireDeliveryLock(file, id, actor, record.body, { current: record.current, readProcess: lockProcess });
       if (!probe.blocked) record.release(file);
-      else if (probe.busy === 'launch') pending.set(name.slice(6, -5), probe.project);
+      else if (probe.busy === 'launch') remember(name.slice(6, -5), probe);
       else requireLock(probe);
     }
     for (const name of fs.readdirSync(dir)) {
@@ -108,16 +112,15 @@ export function admitBuild(project, id, actor, check) {
       // A dead launcher can leave a live supervisor. Serialize settlement with a retry of that task.
       const file = startFile(dir, task);
       const probe = acquireDeliveryLock(file, id, actor, record.body, { current: record.current, readProcess: lockProcess });
-      if (probe.busy === 'launch') { pending.set(task, attempt.project); continue; }
+      if (probe.busy === 'launch') { remember(task, attempt); continue; }
       requireLock(probe);
       try {
         const state = resolveTaskLaunch(project, task, actor, () => taskLaunchInventory(project, task, archonJson));
-        if (state.pending) pending.set(task, attempt.project);
+        if (state.pending) remember(task, attempt);
       } finally { record.release(file); }
     }
-    for (const [task, project] of pending) pending.set(task, { project, run: knownAttemptRun(dir, task) });
     check(pending);
-    const slot = lockRecord(place, id, actor, lockProcess, 'launch', path.resolve(project));
+    const slot = lockRecord(place, id, actor, lockProcess, 'launch', path.resolve(project), log);
     if (slot.blocked) throw deferredLaunch(slot.blocked.reason);
     requireLock(acquire(place, id, actor, slot));
     return () => slot.release(place);

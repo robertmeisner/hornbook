@@ -104,7 +104,7 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
       // A launch of another task holds the lock only until Archon names its run (DH-938), so hb deliver may wait for it (DH-1419).
       if (live.identity === held.identity && ['register', 'admission', 'activation'].includes(held.kind))
         return { busy: held.kind, holder: held.task, blocked: { outcome: 'blocked', task: id, reason, nextAction: 'Retry after the holder finishes.' } };
-      if (live.identity === held.identity && held.kind === 'launch' && held.task !== id) return { busy: 'launch', project: held.project, blocked: { outcome: 'blocked', task: id, reason, nextAction: `a launch of task ${held.task ?? 'unknown'} is being admitted or named; wait for Archon to name its run, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
+      if (live.identity === held.identity && held.kind === 'launch' && held.task !== id) return { busy: 'launch', project: held.project, log: held.log, blocked: { outcome: 'blocked', task: id, reason, nextAction: `a launch of task ${held.task ?? 'unknown'} is being admitted or named; wait for Archon to name its run, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
       if (live.identity === held.identity) return { blocked: { outcome: 'blocked', task: id, reason, nextAction: `wait for that delivery to finish, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
     }
     // The holder is gone, but another delivery may finish its own takeover before this process renames it. The claim lets
@@ -137,12 +137,12 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
   return { blocked: manual(`the delivery lock ${lock} kept changing while it was being acquired`) };
 }
 
-export function lockRecord(lock, task, actor, readProcess = lockProcess, kind = null, project = null) {
+export function lockRecord(lock, task, actor, readProcess = lockProcess, kind = null, project = null, log = null) {
   let current;
   try { current = readProcess(process.pid); } catch { current = null; }
   if (!current || typeof current.platform !== 'string' || current.state !== 'live' || current.platform === 'linux' && (!linuxIdentity(current.identity) || !pidNamespace(current.pidNamespace) || !timeNamespace(current.timeNamespace)))
     return { blocked: inspectLock(lock, task, actor, 'this delivery cannot establish its own process identity and namespaces') };
-  const body = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task, token: randomUUID(), ...(kind ? { kind } : {}), ...(project && { project }),
+  const body = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task, token: randomUUID(), ...(kind ? { kind } : {}), ...(project && { project, log }),
     ...(current.platform === 'linux' ? { identityVersion: LOCK_IDENTITY_VERSION, identity: current.identity, pidNamespace: current.pidNamespace, timeNamespace: current.timeNamespace } : {}) });
   const release = (file) => {
     try {

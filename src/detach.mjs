@@ -175,7 +175,7 @@ export async function launchDetached(project, workflow, message, opts = {}) {
       }
     };
     guard.check = () => {
-      if (!opts.reserved && currentWorkflow(workflow) === 'hornbook-task') place = admitBuild(project, id, opts.actor, check);
+      if (!opts.reserved && currentWorkflow(workflow) === 'hornbook-task') place = admitBuild(project, id, opts.actor, check, guard.log);
       else check();
     };
     return await startDetached(project, workflow, message, opts, guard);
@@ -191,13 +191,14 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
   // run, and until the named run is confirmed.
   const began = performance.now();
   const launch = `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`;
+  const log = statePath(project, `last-run-${launch}.log`);
+  if (guardedTaskLaunch) guardedTaskLaunch.log = log;
   // The preparation's named steps and their times (DH-1611), on the launch's monotonic clock.
   let prepareSteps = [];
   const prep = withProgress(() => prepareRun(project, workflow, message, { ...opts, launchId: launch, guardedTaskLaunch }),
     { now: () => Math.round(performance.now()), onSteps: (steps) => { prepareSteps = steps; } });
   if (prep.noWork) return { noWork: prep.noWork };
   const token = randomBytes(12).toString('hex');
-  const log = statePath(project, `last-run-${launch}.log`);
   const spec = {
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
     launch, token, host: os.hostname(), project, bin: prep.bin, engine: prep.engine, workflow, task: opts.task, actor: opts.actor,

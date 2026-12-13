@@ -12,6 +12,8 @@ import { pump, pumpCycle, reexecPump } from '../src/pump.mjs';
 import { reexecContinuous } from '../src/pump-continuous.mjs';
 import * as laneApi from '../src/lane.mjs';
 import { git } from '../src/util.mjs';
+import { PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
+import { toolPath, hostPlatform } from '../src/tools.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-01T12:00:00Z');
@@ -119,6 +121,53 @@ function project({ priorities = {}, verify = ['DH-1'], lane = null, roles = {}, 
     flow: () => calls.filter((c) => /^(lane|confirm )/.test(c) && c !== 'lane status'), confirmedLines: () => lines.filter((l) => l.startsWith('confirmed recheck ')),
     followUps: () => lines.filter((l) => l.startsWith('follow-up: ')) };
 }
+
+test('one place stays available to other tasks until Archon providers are ready', async (t) => {
+  const home = fs.mkdtempSync(path.join(TEST_TMP, 'held-'));
+  const { HB_HOME, ARCHON_HOME } = process.env;
+  t.after(() => {
+    if (HB_HOME === undefined) delete process.env.HB_HOME;
+    else process.env.HB_HOME = HB_HOME;
+    process.env.ARCHON_HOME = ARCHON_HOME;
+  });
+  process.env.HB_HOME = home;
+  process.env.ARCHON_HOME = path.join(home, 'engines');
+  const version = '0.18.0';
+  const entry = { version, bin: { [hostPlatform()]: 'archon' } };
+  const binary = toolPath('archon', entry);
+  fs.mkdirSync(path.dirname(binary), { recursive: true });
+  fs.writeFileSync(binary, '');
+  const verify = ['DH-1', 'DH-2'];
+  const waiting = [{ task: 'DH-1', tool: 'archon', version, ref: 'DH-1-head', entry }];
+  const p = project({ verify, preps: [{ steps: [], waiting, lines: [] }] });
+  p.io.laneSetting = () => 1;
+  p.io.project = home;
+  const release = path.join(home, '.hornbook/releases/test');
+  fs.mkdirSync(release, { recursive: true });
+  fs.writeFileSync(path.join(home, '.hornbook/active.json'), JSON.stringify({ release: 'test' }));
+  fs.writeFileSync(path.join(release, 'release.json'), JSON.stringify({ id: 'test', archon: { providers: ['extra'] } }));
+  const receipt = (id, tag = 'v0.18.0') => {
+    const dir = path.join(process.env.ARCHON_HOME, 'hornbook-engines', version, ...PROVIDER_RECEIPTS, 'provider-' + id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'receipt.json'), JSON.stringify({ descriptor: { id }, tag }));
+  };
+  await p.cycle(true);
+  await p.cycle(true);
+  const landed = ['lane prep DH-1', 'lane drop', 'lane prep DH-2', 'lane check', 'lane land'];
+  assert.deepEqual(p.lanes(), landed);
+  verify.pop();
+  for (const id of ['claude', 'codex', 'pi']) {
+    receipt(id);
+    await p.cycle(true);
+    assert.deepEqual(p.lanes(), landed);
+  }
+  receipt('extra', 'v0.17.2');
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), landed, 'a refused community replacement stays held');
+  receipt('extra');
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), [...landed, 'lane prep DH-1', 'lane check', 'lane land']);
+});
 
 test('landing: without land no lane command runs; with land: true the task at VERIFY is prepped, checked and landed in that order', async () => {
   const off = project();

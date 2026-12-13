@@ -2,7 +2,7 @@
 // shared stage strip, DH-1886), the open lane (its tasks on one track, the tasks it left out beside
 // it, its check and next step) and the reviewed tasks waiting at VERIFY, ready for the next lane or grouped by the files
 // their recorded conflicts share. It reads the page's kept task list and the lane state files under the project's state
-// folder (laneState, laneConflicts); it starts no process and offers no action: decisions are made in chat.
+// folder, plus history and code findings for differing patches. Decisions are made in chat.
 import { age, listArgs, errorView } from './ui-backlog.mjs';
 import { dateText, escapeHtml as esc, howLink, panel as sharedPanel, taskLink } from './ui-components.mjs';
 import { fromMemory } from './ui-reads.mjs';
@@ -28,11 +28,29 @@ const MARK = {
 // DH-1886: the shared stage strip, IDEA to ACCEPTANCE, under the panel's Stages heading.
 const stagesPanel = (key, tasks) => panel(key, 'Stages', 'stages', stageStrip(key, { tasks }));
 
+const recheckArgs = (project, id) => [['history', id], ['findings', id, '--subject', 'code']]
+  .map((args) => [...args, '--ref', project.ledger, '--no-fetch']);
+
+function recheckState(project, step, read) {
+  const unknown = 'recheck status unknown';
+  try {
+    const [historyArgs, findingsArgs] = recheckArgs(project, step.task);
+    const rows = read(historyArgs).history.filter((r) => r.type === 'recheck');
+    // Older project scripts omit recheck targets.
+    if (rows.some((r) => !r.subject || (r.subject === 'code' && !r.head))) return unknown;
+    const receipts = new Set(rows.filter((r) => r.subject === 'code' && r.head === step.merge).map((r) => r.receipt));
+    if (!receipts.size) return 'land needs its recheck';
+    const open = read(findingsArgs).findings.filter((f) => receipts.has(f.receipt)).length;
+    return 'recheck recorded' + (open ? `, ${open} open finding${open === 1 ? '' : 's'}` : '');
+  } catch { return unknown; }
+}
+
 // The open lane's steps on one track in lane order, the tasks it left out beside it, its check and its next step.
-function lanePanel(key, state) {
+function lanePanel(project, state, read) {
+  const { key } = project;
   if (state.problem) return oneLine(key, 'Open lane', 'open-lane', `The open lane's state cannot be read: ${esc(state.problem)}.`);
   if (!state.lane) return oneLine(key, 'Open lane', 'open-lane', 'No open lane.');
-  const nodes = state.steps.map((s) => `<li class="pl-node ${s.samePatch ? 'pl-clean' : 'pl-differs'}">${MARK[s.samePatch ? 'clean' : 'warn']}${taskLink(key, s.task)}<span class="pl-state">${s.samePatch ? 'merged cleanly' : 'patch differs, land needs its recheck'}</span></li>`);
+  const nodes = state.steps.map((s) => `<li class="pl-node ${s.samePatch ? 'pl-clean' : 'pl-differs'}">${MARK[s.samePatch ? 'clean' : 'warn']}${taskLink(key, s.task)}<span class="pl-state">${s.samePatch ? 'merged cleanly' : 'patch differs, ' + recheckState(project, s, read)}</span></li>`);
   const off = state.conflicts.map((c) => `<li class="pl-node pl-off">${MARK.warn}${taskLink(key, c.task)}<span class="pl-state">left out, conflict on ${files(c.files ?? [])}, ${when(c.at)}</span></li>`);
   return panel(key, 'Open lane', 'open-lane', `<p class="pl-sub">Lane <code>${esc(state.lane)}</code> for <code>${esc(state.integration)}</code></p>
 ${nodes.length ? `<ol class="pl-track" aria-label="Tasks in lane order">${nodes.join('')}</ol>` : '<p class="pl-sub">No task joined the lane.</p>'}
@@ -95,15 +113,17 @@ export function landingOf(project) {
   try { const state = laneState(project.dir); return state.lane ? state.steps.map((s) => s.task) : null; } catch { return null; }
 }
 
+function openLane(project) {
+  try { return laneState(project.dir); } catch (e) { return { lane: null, problem: String(e?.message ?? e).split('\n')[0] }; }
+}
+
 // What the page shows on `/p/<project>/pipeline`; `now` is the page clock that ages closed lanes' conflicts.
-export function pipelineView(project, { read, now }) {
+export function pipelineView(project, { read, now, state = openLane(project) }) {
   const tasks = read(listArgs(project)).tasks ?? [];
-  let state;
-  try { state = laneState(project.dir); } catch (e) { state = { lane: null, problem: String(e?.message ?? e).split('\n')[0] }; }
   const conflicts = laneConflicts(project.dir, { now });
   return `<h1>Pipeline</h1>${howLink(project.key, 'pipeline', 'pipeline')}
 ${stagesPanel(project.key, tasks)}
-${lanePanel(project.key, state)}
+${lanePanel(project, state, read)}
 ${verifyPanel(project.key, tasks, state, conflicts, now)}`;
 }
 
@@ -112,10 +132,12 @@ export const PIPELINE_VIEW = {
   icon: '<svg class="icon pipeline" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="3" cy="8" r="1.8"/><circle cx="8" cy="8" r="1.8"/><circle cx="13" cy="8" r="1.8"/><path d="M4.8 8h1.4M9.8 8h1.4"/></svg>',
   help: '<strong>Pipeline</strong> draws where the tasks stand: the Overview\'s stage strip, each count linking its Tasks column, '
     + "the open lane's tasks on one track with those it left out beside it, and the reviewed tasks waiting at VERIFY, ready or grouped by the files they conflict on. "
-    + 'It reads only the task list and the recorded lane state and runs nothing; a conflict shown is one the open lane or a lane of the last 24 hours recorded.',
+    + 'Differing patches show their recheck status. Conflicts come from the open lane or lanes closed in the last 24 hours.',
   route: async ({ project, parts, read, ctx }) => {
     if (parts[2] !== 'pipeline' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);
-    return pipelineView(project, { read: await fromMemory(project, read, [listArgs(project)]), now: ctx?.now ?? Date.now() });
+    const state = openLane(project);
+    const reviews = (state.steps ?? []).flatMap((s) => s.samePatch ? [] : recheckArgs(project, s.task));
+    return pipelineView(project, { state, read: await fromMemory(project, read, [listArgs(project), ...reviews]), now: ctx?.now ?? Date.now() });
   },
 };

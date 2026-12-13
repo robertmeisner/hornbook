@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
 import { parseTask } from './format.mjs';
-import { originRoute, pushWorkflowRefs } from './remotes.mjs';
+import { originRoute, pushWorkflowRefs, remoteGitEnv } from './remotes.mjs';
 import { connectionLost, fetchFailure, isLockRace, LOCK_ATTEMPTS, lockRetry, NET_RETRY_MS, netRetry } from './ref-lock.mjs';
 import { sweepRunRefs } from './run-refs.mjs';
 
@@ -37,7 +37,7 @@ const notStarted = (res) => res.error?.syscall === 'spawnSync git' && res.status
 const refused = (res) => notStarted(res) && ['EAGAIN', 'ENOMEM'].includes(res.error.code);
 export function spawnGit(args, options, { allowFail = false } = {}) {
   // Retry diagnostics are parsed in English, including direct batch/status calls.
-  const childOptions = { ...options, env: { ...(options?.env ?? process.env), LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' } };
+  const childOptions = { ...options, env: { ...remoteGitEnv(args, options?.env ?? process.env), LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' } };
   let res = starter.spawn('git', args, childOptions);
   for (const ms of RETRY_MS) {
     if (!refused(res)) break;

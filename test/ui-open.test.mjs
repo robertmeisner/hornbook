@@ -85,7 +85,7 @@ test('before the route is opened the counter and Workflows show the run from the
   run = runObject({ id: 'run-0001-shop', status: 'running', origin: fs.realpathSync(s.dir), codebase: stub.codebases[0] });
   stub.runs.set('run-0001-shop', { run, events: [] });
   const before = await page(s.url, '/p/shop/backlog');
-  assert.ok(topBar(before).includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 running</span>'), topBar(before));
+  assert.ok(topBar(before).includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 run</span>'), topBar(before));
   const workflows = await page(s.url, '/p/shop/workflows');
   assert.ok(workflows.includes('<tr data-run="run-0001-shop"'), 'the run in progress is listed');
   assert.ok(!workflows.includes('No console is running') && !workflows.includes('live runs are not shown'), 'no console line');
@@ -93,7 +93,7 @@ test('before the route is opened the counter and Workflows show the run from the
   assert.equal(stub.requests.length, 0, 'no console is read before one runs');
   assert.equal(await openConsole(s.url), `http://127.0.0.1:${stub.port}/`);
   const after = await page(s.url, '/p/shop/backlog');
-  assert.ok(topBar(after).includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 running</span>'), topBar(after));
+  assert.ok(topBar(after).includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 run</span>'), topBar(after));
   await s.stop();
 });
 

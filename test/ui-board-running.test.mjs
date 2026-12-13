@@ -28,7 +28,7 @@ const project = (over = {}) => ({ key: 'shop', name: 'shop', ledger: 'abc123', n
 const board = (over = {}, opts = {}) => boardView(project(over), { esc: escapeHtml, now: NOW, read: () => ({ tasks: TASKS }), dates: () => new Map(), ...opts });
 const list = (over = {}, opts = {}) => tasksView(project(over), { read: () => ({ tasks: TASKS }), selected: null, ctx: { now: NOW }, ...opts });
 
-const columns = (body) => [...body.matchAll(/<section class="stage-col( shown)?" data-stage="([^"]+)" id="stage-\2"[^>]*><h2>([^<]*) <span class="badge">(\d+)<\/span><\/h2><ul class="stage-cards">([\s\S]*?)<\/ul><\/section>/g)]
+const columns = (body) => [...body.matchAll(/<section class="stage-col( shown)?" data-stage="([^"]+)" id="stage-\2"[^>]*><h2>([^<]*) <span class="badge">(\d+)(?: tasks?)?<\/span><\/h2><ul class="stage-cards">([\s\S]*?)<\/ul><\/section>/g)]
   .map(([, shown, stage, label, count, cards]) => ({ stage, label, count: Number(count), shown: Boolean(shown), cards: cards.split('</li>').filter(Boolean) }));
 const chips = (body) => [.../<nav class="stage-tabs"[^>]*>([\s\S]*?)<\/nav>/.exec(body)[1].matchAll(/data-stage="([^"]+)"( aria-current="true")?>([^<]*)<\/a>/g)].map(([, stage, on, text]) => ({ stage, on: Boolean(on), text }));
 const card = (cards, id) => cards.find((c) => c.includes(`>${id}</a>`)) ?? assert.fail(`a card for ${id}`);
@@ -58,9 +58,9 @@ test('with nothing running the board shows one muted line and no Running now col
 test('Running now follows Needs you, its chip leads with its count, a phone starts on it when nothing needs the person, and a paused run says paused', () => {
   const needs = board({ needsYou: [QUESTION] }, { live: LIVE, lane: LANE });
   assert.deepEqual(columns(needs).slice(0, 3).map((c) => c.stage), ['needs-you', 'running-now', 'with-agents']);
-  assert.deepEqual(chips(needs).slice(0, 2).map((c) => [c.stage, c.text, c.on]), [['needs-you', 'Needs you 1', true], ['running-now', 'Running now 4', false]], 'a phone starts on Needs you while it holds an item');
+  assert.deepEqual(chips(needs).slice(0, 2).map((c) => [c.stage, c.text, c.on]), [['needs-you', 'Needs you 1', true], ['running-now', 'Running now 4 tasks', false]], 'a phone starts on Needs you while it holds an item');
   const calm = board({}, { live: LIVE, lane: LANE });
-  assert.deepEqual(chips(calm)[0], { stage: 'running-now', on: true, text: 'Running now 4' }, 'with nothing needing the person, the chips lead with Running now and a phone starts on it');
+  assert.deepEqual(chips(calm)[0], { stage: 'running-now', on: true, text: 'Running now 4 tasks' }, 'with nothing needing the person, the chips lead with Running now and a phone starts on it');
   assert.ok(columns(calm)[0].shown);
   const paused = columns(board({}, { live: new Map([['DH-1', run('build-run-1', 'hornbook-task', 'implement', { status: 'paused' })]]) }))[0];
   assert.match(card(paused.cards, 'DH-1'), /title="Run build-run-1">building · paused <time/, 'paused, with no pulsing dot');
@@ -69,7 +69,7 @@ test('Running now follows Needs you, its chip leads with its count, a phone star
 
 test('the list layout opens with the same Running now group, after Needs you', () => {
   const rows = (body) => /<nav class="task-list"[^>]*><div data-live="rows">([\s\S]*?)<\/div><\/nav>/.exec(body)[1];
-  const groups = (body) => [...rows(body).matchAll(/<details class="stage-group" data-stage="([^"]+)"[^>]*><summary>([^<]*) <span class="badge">(\d+)<\/span><\/summary>([\s\S]*?)<\/details>/g)]
+  const groups = (body) => [...rows(body).matchAll(/<details class="stage-group" data-stage="([^"]+)"[^>]*><summary>([^<]*) <span class="badge">(\d+)(?: tasks?)?<\/span><\/summary>([\s\S]*?)<\/details>/g)]
     .map(([, stage, label, count, html]) => ({ stage, label, count: Number(count), html }));
   const calm = groups(list({}, { live: LIVE, lane: LANE }));
   assert.deepEqual(calm[0] && [calm[0].stage, calm[0].label, calm[0].count], ['running-now', 'Running now', 4], 'the group comes first');
@@ -104,4 +104,13 @@ test('the Tasks route reads the open landing for the board and the list, and the
   const body = await route('layout=list');
   assert.equal(asked, 1, 'a list with no pane reads the runs for its Running now group');
   assert.equal(body.split('landing · prepared').length - 1, 2);
+});
+
+test('Running now labels five distinct tasks across three runs and four landing steps', () => {
+  const live = new Map([...LIVE, ['DH-3', run('build-3', 'hornbook-task', 'implement')]]);
+  const lane = { ...LANE, steps: [2, 3, 4, 5].map((n) => ({ task: `DH-${n}`, merge: `a${n}` })) };
+  const body = board({}, { live, lane });
+  const heading = (html) => /Running now <span class="badge">([^<]+)/.exec(html)[1];
+  assert.deepEqual([heading(body), chips(body)[0].text, heading(list({}, { live, lane }))], ['5 tasks', 'Running now 5 tasks', '5 tasks']);
+  assert.equal(columns(body)[0].cards.length, 5);
 });

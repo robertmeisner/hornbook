@@ -59,7 +59,7 @@ test('one aligned summary table: a row per project with Waiting on you, Running,
   const body = await render([shop(), laboratory()]);
   const { head, rows } = summary(body);
   assert.deepEqual(head, ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h']);
-  assert.deepEqual(rows.map((r) => r.map(text)), [['shop', '2', '0', '0', '1'], ['laboratory-of-long-names', '1', '0', '0', '0']]);
+  assert.deepEqual(rows.map((r) => r.map(text)), [['shop', '2', '0 runs', '0', '1'], ['laboratory-of-long-names', '1', '0 runs', '0', '0']]);
   const [waiting, running, paused, done] = rows[1].slice(1).map((c) => /href="([^"]*)"/.exec(c)?.[1]);
   assert.deepEqual([waiting, running, paused, done], ['/p/laboratory-of-long-names/tasks', '/p/laboratory-of-long-names/workflows', '/p/laboratory-of-long-names/workflows', '#done']);
   assert.ok(!body.includes('ov-figures'), 'no figures row');
@@ -69,7 +69,7 @@ test('one aligned summary table: a row per project with Waiting on you, Running,
 test('a paused run is counted apart: Running 1 and Paused 1, and Running now still lists it marked Paused', async () => {
   const body = await render([shop()], { runs: { shop: [run('run-1', 'running'), run('run-2', 'paused')] } });
   const [row] = summary(body).rows;
-  assert.deepEqual(row.map(text).slice(1, 4), ['2', '1', '1'], 'Running 1 and Paused 1');
+  assert.deepEqual(row.map(text).slice(1, 4), ['2', '1 run', '1'], 'Running 1 and Paused 1');
   assert.ok(body.includes('<span class="sign sign-paused"><span class="sign-icon" aria-hidden="true">⏸</span>Paused</span>'), 'the paused row keeps its paused sign');
 });
 

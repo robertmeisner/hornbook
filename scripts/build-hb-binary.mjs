@@ -1,6 +1,6 @@
 // Repository-local build of a Bun-compiled hb (DH-1112); it is not part of the shipped package.
 //   node scripts/build-hb-binary.mjs [--target linux-x64 | windows-x64]
-// Run on Linux x64 from a checkout. It fetches Bun 1.4.2 (npm package @oven/bun-linux-x64) into a new hb-bun- folder under
+// Run on Linux x64 from a checkout. It fetches Bun 1.4.5 (npm package @oven/bun-linux-x64) into a new hb-bun- folder under
 // the system temporary folder, with npm's and Bun's caches inside it, checks the tarball's sha512 against the registry's
 // dist.integrity and the version Bun prints (fetchBun in scripts/fetch-bun.mjs, shared with the Bun test runner), records
 // this checkout's hb identity (computed here with Node) in the binary, and compiles bin/hb.mjs to hb-linux-x64, or

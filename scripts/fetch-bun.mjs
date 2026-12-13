@@ -1,6 +1,6 @@
 // Repository-local fetch of a verified Bun (DH-1910); it is not part of the shipped package.
 //   node scripts/fetch-bun.mjs
-// Run on Linux x64. It fetches Bun 1.4.2 (npm package @oven/bun-linux-x64) into a new hb-bun- folder under the system
+// Run on Linux x64. It fetches Bun 1.4.5 (npm package @oven/bun-linux-x64) into a new hb-bun- folder under the system
 // temporary folder, with npm's and Bun's caches inside it, checks the tarball's sha512 against the registry's
 // dist.integrity and the version Bun prints, and prints the Bun binary's path alone on stdout (its other lines go to
 // stderr), so HB_TEST_BUN=$(node scripts/fetch-bun.mjs) works. The folder stays until the caller removes it; on failure it
@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const BUN = '1.4.2';
+export const BUN = '1.4.5';
 const PACKAGE = `@oven/bun-linux-x64@${BUN}`;
 
 export function exec(cmd, args, opts) {

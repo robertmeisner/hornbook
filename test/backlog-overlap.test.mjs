@@ -1,15 +1,15 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { advance, commitOnTaskBranch, makeReady, refine, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, commitOnTaskBranch, git, makeReady, refine, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const FUTURE = '2100-01-01T00:00:00.000Z';
 // One READY task per entry, in one migrate write: the claims and stages below are what this file checks, not how a
 // task reaches READY.
-function readyTasks(paths) {
+function readyTasks(paths, dependencies = {}) {
   const { project } = setup(0);
   const tasks = Object.entries(paths).map(([id, p], i) => ({
     meta: {
-      id, title: id, labels: [], dependencies: [], ordinal: i + 1,
+      id, title: id, labels: [], dependencies: dependencies[id] ?? [], ordinal: i + 1,
       po: 'human:robert', owner: 'human:robert', coordinator: 'claude:coord', implementer: 'pool:agents',
       baseline: 'main', integration: 'main', environment: 'local', paths: [p], permissions: 'none',
     },
@@ -31,6 +31,28 @@ describe('backlog overlap by stage', () => {
     task(project, ['claim', 'DH-2'], { as: 'codex:w2' });
     const refusal = task(project, ['claim', 'DH-3'], { as: 'codex:w3', fail: true });
     assert.match(refusal, /DH-3 paths overlap DH-1, claimed by codex:w1: lib \(DH-3\) and lib\/a \(DH-1\); also DH-2, claimed by codex:w2: lib \(DH-3\) and lib\/b \(DH-2\)/);
+  });
+
+  test('reopening a dependency leaves a merged DONE task’s paths free', () => {
+    const project = readyTasks({ 'DH-1': 'dep', 'DH-2': 'lib', 'DH-3': 'lib' }, { 'DH-2': ['DH-1'] });
+    for (const id of ['DH-1', 'DH-2']) {
+      task(project, ['claim', id], { as: 'codex:w1' });
+      advance(project, id, 'DONE');
+      // advance squashes. Keep the task tip in main's history too.
+      git(project, 'merge', '-qm', 'keep ancestry', `origin/hb/task/${id}`);
+      git(project, 'push', '-q', 'origin', 'main');
+    }
+    const status = (id) => task(project, ['status', id, '--json']);
+    assert.equal(status('DH-2').stage, 'DONE');
+    commitOnTaskBranch(project, 'DH-1', 'dep/new.txt');
+    assert.equal(status('DH-1').stage, 'REVIEW');
+    assert.equal(task(project, ['show', 'DH-2', '--json']).meta.status, 'DONE');
+    const dependent = status('DH-2');
+    assert.equal(dependent.stage, 'READY');
+    assert.equal(dependent.claim.actor.id, 'codex:w1');
+    git(project, 'merge-base', '--is-ancestor', 'origin/hb/task/DH-2', 'origin/main');
+    task(project, ['claim', 'DH-3'], { as: 'codex:w3' });
+    assert.equal(status('DH-3').claim.actor.id, 'codex:w3');
   });
 
   test('claims on tasks in VERIFY, ACCEPTANCE or DONE stop reserving paths; DONE is not active', () => {

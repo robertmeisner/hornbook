@@ -146,3 +146,70 @@ test('local record writer, unbound intent and unknown stop cannot be confirmed a
     assert.deepEqual(fs.readFileSync(file), before);
   }
 });
+
+test('Archon operator stops require resolution of the same occurrence', t => {
+  const { p, root, cli } = fixture(t);
+  const { token } = JSON.parse(cli(preview));
+  const run = { id: uuid, workflow_name: 'hornbook-groom', status: 'failed',
+    completed_at: '2026-01-02T00:00:00Z', metadata: { stop_reason: { reason: 'outcome_unknown' } } };
+  writeJsonFile(root, 'listing', { total: 1, runs: [run] });
+  cli(apply(token), /operator stop/i);
+  const occurrence = JSON.stringify([run.completed_at, null]);
+  appendRunsLine(p, { run: uuid, workflow: run.workflow_name, operatorStop: { reason: 'outcome_unknown', occurrence } });
+  appendRunsLine(p, { run: uuid, occurrence, operatorStopResolution: { action: 'cancelled' } });
+  cli(preview);
+  run.completed_at = '2026-01-03T00:00:00Z';
+  writeJsonFile(root, 'listing', { total: 1, runs: [run] });
+  cli(preview, /operator stop/i);
+});
+
+test('invalid UTF-8 cannot resolve an intact stop', t => {
+  const { p, file, cli } = fixture(t);
+  appendRunsLine(p, { run: uuid, operatorStop: { reason: 'outcome_unknown', occurrence: 'one' } });
+  fs.appendFileSync(file, Buffer.concat([Buffer.from(`{"run":"${uuid}","occurrence":"one","operatorStopResolution":"`),
+    Buffer.from([255]), Buffer.from('"}\n')]));
+  cli(preview, /operator stop/i);
+});
+
+test('quota handoff waits for a matching successor or proof of no start', t => {
+  const { p, cli } = fixture(t);
+  const handoff = { intent: 'attempt', occurrence: 'failed:1', state: 'intent' };
+  appendRunsLine(p, { run: uuid, quotaHandoff: handoff });
+  cli(preview, /handoff/i);
+  appendRunsLine(p, { run: uuid, quotaHandoff: { ...handoff, state: 'held', noStart: true } });
+  cli(preview);
+  handoff.intent = 'retry';
+  appendRunsLine(p, { run: uuid, quotaHandoff: handoff });
+  appendRunsLine(p, { run: 'next', quotaSource: { run: uuid, intent: 'retry', occurrence: handoff.occurrence } });
+  cli(preview, /handoff/i);
+  appendRunsLine(p, { run: 'next', verdict: 'passed', at: '2026-01-02' });
+  cli(preview);
+});
+
+test('delivery reservations and unbound integration journals exclude recovery', t => {
+  const { p, cli } = fixture(t);
+  const { token } = JSON.parse(cli(preview));
+  for (const name of ['delivery-DH-1.lock', 'delivery-landing.lock']) {
+    const lock = path.join(p, '.git/hb', name);
+    fs.writeFileSync(lock, 'held');
+    cli(apply(token), /reservation/i);
+    fs.unlinkSync(lock);
+  }
+  fs.mkdirSync(path.join(p, '.harness/integration'), { recursive: true });
+  writeJsonFile(p, '.harness/integration/pending.json', { v: 1, phase: 'launching', launch: 'pending', run: null });
+  cli(apply(token), /integration/i);
+});
+
+test('foreground integration log agrees with the completed journal and inventory', t => {
+  const { p, root, cli, recover } = fixture(t);
+  const workflow = 'hornbook-integrate', message = 'DH-1 integration';
+  fs.mkdirSync(path.join(p, '.harness/integration'), { recursive: true });
+  writeJsonFile(p, '.harness/integration/' + uuid + '.json', { v: 1, phase: 'done', launch: 'bound', run: uuid, workflow, message });
+  appendRunsLine(p, { run: uuid, workflow, verdict: 'passed', at: '2026-01-02' });
+  writeJsonFile(root, 'listing', { total: 1, runs: [{ id: uuid, workflow_name: workflow, status: 'completed', user_message: message }] });
+  const log = path.join(p, '.harness/last-run-123.log');
+  fs.writeFileSync(log, 'logs/' + uuid + '.jsonl\n');
+  recover();
+  fs.writeFileSync(log, 'logs/' + uuid.replace('a', 'b') + '.jsonl\n');
+  cli(preview, /launch log/i);
+});

@@ -288,11 +288,21 @@ function verifyProblem(list, id, j) {
 
 // Every receipt at L, historical and invalidated ones included, as [path, parsed] pairs; a receipt that cannot be read
 // or parsed stops the plan, because its branch names might be the only thing protecting a ref.
-// names limits the read to those receipt paths.
-function receipts(project, L, names = ledgerPaths(project, L, 'receipts/').filter((n) => n.endsWith('.json'))) {
+// On recheck, only changed receipts still present at L need reading.
+function receipts(project, L, changed) {
+  const tree = must(project, ['ls-tree', '-r', '-z', L, '--', 'receipts/'], 'git ls-tree failed');
+  const names = [], ids = [];
+  for (const entry of tree.split('\0')) {
+    if (!entry.endsWith('.json')) continue;
+    const tab = entry.indexOf('\t');
+    const name = entry.slice(tab + 1);
+    if (changed && !changed.has(name)) continue;
+    names.push(name);
+    ids.push(entry.slice(0, tab).split(' ')[2]);
+  }
   if (!names.length) return [];
-  // <commit>:<path> names the blob at the snapshot, even for a path that is not a valid object id.
-  const r = run('git', ['cat-file', '--batch'], { cwd: project, input: names.map((n) => `${L}:${n}\n`).join(''), allowFail: true, encoding: null });
+  // Batch in tree order by id so Git need not walk the tree again for each path.
+  const r = run('git', ['cat-file', '--batch'], { cwd: project, input: ids.join('\n') + '\n', allowFail: true, encoding: null });
   if (!r.ok) throw new Error(`git cat-file failed: ${String(r.stderr || r.stdout).trim().split('\n').pop()}`);
   const out = [];
   let pos = 0;
@@ -849,9 +859,7 @@ function recheck(project, from, to, view, items) {
   const receiptPaths = new Set(changed.filter((p) => p.startsWith('receipts/') && p.endsWith('.json')));
   if (receiptPaths.size) {
     for (const p of receiptPaths) touched.add(p.split('/')[1]);
-    // A deleted receipt is the one path that is gone at to.
-    const present = new Set(ledgerPaths(project, to, 'receipts/'));
-    view.receipts = [...view.receipts.filter(([p]) => !receiptPaths.has(p)), ...receipts(project, to, [...receiptPaths].filter((p) => present.has(p)))];
+    view.receipts = [...view.receipts.filter(([p]) => !receiptPaths.has(p)), ...receipts(project, to, receiptPaths)];
   }
   if (changed.some((p) => p.startsWith('tasks/'))) {
     const files = taskFiles(project, to);

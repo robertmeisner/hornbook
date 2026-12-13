@@ -77,31 +77,31 @@ function windowsPrivacy(create) {
     throw new Error('cannot verify private recovery permissions on Windows');
 }
 
-function moveExclusive(candidate, lock) {
+function moveExclusive(candidate, lock, runMove) {
   const saved = identity(stat(candidate));
   if (process.platform === 'win32') {
     const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
-    run(shell, ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference = 'Stop'; [IO.File]::Move($env:HB_SAVED_LOCK, $env:HB_LOCK_PATH)"],
+    runMove(shell, ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference = 'Stop'; [IO.File]::Move($env:HB_SAVED_LOCK, $env:HB_LOCK_PATH)"],
       { env: { ...process.env, HB_SAVED_LOCK: path.resolve(candidate), HB_LOCK_PATH: path.resolve(lock) } });
   } else {
-    run('/bin/mv', [process.platform === 'linux' ? '-nT' : '-n', candidate, lock]);
+    runMove('/bin/mv', [process.platform === 'linux' ? '-nT' : '-n', candidate, lock]);
   }
   if (identity(stat(lock)) !== saved || fs.lstatSync(candidate, { throwIfNoEntry: false }))
     throw new Error('cannot verify exclusive lock move');
 }
 
-function restoreReplacement(candidate, lock) {
+function restoreReplacement(candidate, lock, runMove) {
   const saved = identity(stat(candidate));
   try { fs.linkSync(candidate, lock); }
   catch (error) {
     if (fs.lstatSync(lock, { throwIfNoEntry: false })) throw error;
-    return moveExclusive(candidate, lock);
+    return moveExclusive(candidate, lock, runMove);
   }
   if (identity(stat(lock)) !== saved) throw new Error('restored lock changed');
   fs.unlinkSync(candidate);
 }
 
-export function recoverDeliveryLock(project, actor, expected, confirm = false) {
+export function recoverDeliveryLock(project, actor, expected, confirm = false, runMove = run) {
   if ((expected !== undefined) !== confirm) throw new Error('apply requires both --expect-lock and --confirm-inactive-everywhere');
   if (confirm && workflowStep(project)) throw new Error('a workflow step cannot recover its protected project');
   const dir = directory(project);
@@ -183,7 +183,7 @@ export function recoverDeliveryLock(project, actor, expected, confirm = false) {
         throw new Error('lock replaced during retirement');
       // Exercise the no-clobber fallback on our private pin before risking the shared entry.
       const original = 'original-' + randomUUID();
-      moveExclusive(retired, original);
+      moveExclusive(retired, original, runMove);
       retired = original;
       const verified = readRegular(retired, 2n);
       if (identity(verified.info) !== identity(info) || !bytes.equals(verified.bytes))
@@ -204,7 +204,7 @@ export function recoverDeliveryLock(project, actor, expected, confirm = false) {
     } catch (error) {
       release = false;
       if (captured) {
-        try { restoreReplacement(candidate, lock); }
+        try { restoreReplacement(candidate, lock, runMove); }
         catch (failure) {
           throw new Error(`could not restore delivery lock. Preserve ${marker} and ${folder}/${candidate}`, { cause: failure });
         }

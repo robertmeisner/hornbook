@@ -2,11 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { syncBuiltinESMExports } from 'node:module';
-import childProcess, { spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { setup, git, task, clone } from './backlog-helpers.mjs';
 import { surfaceFiles } from '../src/project.mjs';
-import { hashFile, treeHash, writeJson } from '../src/util.mjs';
+import { hashFile, run, treeHash, writeJson } from '../src/util.mjs';
 import { builderIdentity } from '../src/identity.mjs';
 import { importHost } from '../src/host.mjs';
 import { recoverDeliveryLock, sameDirectory } from '../src/delivery-lock-recovery.mjs';
@@ -336,22 +335,21 @@ for (const late of [false, true]) test('unavailable restore operations ' + (late
     }
     rename(from, to);
   });
-  const spawn = childProcess.spawnSync;
-  const mock = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
-    if ((!late || captured) && (command === '/bin/mv' || args.some(arg => arg.includes('[IO.File]::Move'))))
-      return { status: 1, stderr: 'move unavailable' };
-    return spawn(command, args, options);
-  });
-  syncBuiltinESMExports();
-  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const runMove = (command, args, options) => {
+    if (late && !captured) return run(command, args, options);
+    const destination = options?.env.HB_LOCK_PATH ?? args.at(-1);
+    if (late) assert.equal(destination, lock);
+    else assert.match(path.basename(destination), /^original-/);
+    throw new Error('move unavailable');
+  };
   const link = fs.linkSync;
   t.mock.method(fs, 'linkSync', (from, to) => {
     if (to === lock) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
     link(from, to);
   });
-  const recover = () => recoverDeliveryLock(project, actor, token, true);
+  const recover = () => recoverDeliveryLock(project, actor, token, true, runMove);
   if (late) {
-    assert.throws(recover, error => error.message.includes('could not restore') && error.message.includes(captured));
+    assert.throws(recover, error => error.message.includes('could not restore') && error.message.includes(captured) && error.cause.message === 'move unavailable');
     assert.equal(fs.statSync(captured).ino, replacement);
     assert.equal(fs.statSync(captured).nlink, 1);
     assert.equal(fs.readFileSync(captured, 'utf8'), 'broken');

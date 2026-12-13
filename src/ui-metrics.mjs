@@ -189,7 +189,7 @@ function cellOf(row, unit) {
   return `<strong>${esc(typeof row.value === 'object' ? JSON.stringify(row.value) : row.value)}</strong> <span class="unit">${esc(unit ?? '')}</span> <span class="meta">${facts}</span>`;
 }
 
-const setupOf = (s) => (s.effort ? `${s.model} ${s.effort}` : s.model);
+const setupOf = (s) => [s.provider === 'codex' && 'Codex', s.model, s.effort].filter(Boolean).join(' ');
 // DH-1855: `all` is the report's cohort list. A cohort sharing its name with others there gets ` · ` and the fewest steps,
 // from the front, on which the group's setups differ (its own step order first, then steps only others have) that tell it
 // from every other: `<step> <model> <effort>`, or `no <step>` for a step it lacks.

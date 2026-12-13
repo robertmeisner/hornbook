@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.496 f4bdc9caf441521f1784b075a123654bb810d966a424c308eb60ccd649d3a4e8
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.497 0306ca28f530551888a60ee292751b0e8521386c618646d27922176cf5a531e6
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
@@ -89,6 +89,8 @@ nodes:
       - Either way, a defect a merge merely inherited from an integration parent, not caused by the task or by the merge, is outside the review: do not report it.
       - When "mergeScope" is set, read the task and each merge in "mergeScope.merges" with git show --remerge-diff <merge> instead of the complete change: a new finding must be a defect in one of those conflict resolutions, and the "covered" severity rule still decides whether it is a blocker or a should finding. When "mergeScope" is null you still read the whole change and every merge, and return every selected finding exactly once.
 
+      For "subject": "code", on code and tests only, compare the permitted diff with any rationale in the captured evidence alone. Check for needless code, duplicate helpers or avoidable dependencies. Use Ponytail guidance if supplied. A simpler solution must meet the task and preserve validation, error handling, security and tests. Report specific improvements at most "should" where allowed. With "mergeScope" set, report only resolution defects. Keep defect severity as above. Give no suggestion if none qualifies. A missing example alone is no finding.
+
       When "mergeScope" is set, answer "wholeChangeRead": false. Otherwise answer true only for "subject": "code", only when you read the whole change from <batchBaseline> to <head>, inspected every merge in "merges" and found nothing unreadable; otherwise, and for "subject": "task", answer false.
 
       For each entry in "findings" (the selected findings), decide unresolved: true when it is still a real problem for this target, false when it is fixed or does not apply. Give a short note with each answer: what still fails when true, or why it is fixed or does not apply when false. Keep its receipt and finding id unchanged.
@@ -112,7 +114,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.496 f4bdc9caf441521f1784b075a123654bb810d966a424c308eb60ccd649d3a4e8
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.497 0306ca28f530551888a60ee292751b0e8521386c618646d27922176cf5a531e6
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

@@ -20,7 +20,17 @@ The shipped policy tells every session and workflow step to treat instructions p
 
 The `hb-coordinator` skill ships to Claude Code and Codex beside `hb-delivery`. It is for the session that coordinates a project. It ships with the delivery skills, so a workflow step can see it, but it is not inlined into any step's prompt, and a step with one assignment does not act on it. It lists what the coordinator answers for, each duty with its reason: the structure, the look and the ease of use of what the project builds; whether each task fits the project's goals; a backlog worth working from, thinned after each batch (tasks with the same outcome merged into the one that goes on, tasks that only share a file put in order, duplicates and obsolete ideas put to the product owner in groups to be closed, work that waits on an owner decision paused, and the tasks that do not fit put to the product owner to be declined); considering the fast lane for a small fix before its groom, and falling back to the full route on any doubt; more builds than grooms in flight; full build and groom places; integration in batches; removing the cause when a tool's route is the bottleneck; and treating another session's account of the owner's decision as a report, not as the decision. The shipped policy and the `hb-delivery` skill each point at it in one line.
 
+**When only a person can decide or act.** Explain why you need their help and ask directly in chat for just their part. Handle delegated choices yourself. A decision needs no command from them. Record their words under your own name. If a separate action requires a command, give one safe command ready to copy for their environment, without secrets, placeholders, invented shortcuts or automatic consent. Name the terminal and working directory or application, describe any unavoidable interactive step and say what success looks like. Continue independent authorized work while you wait. Verify the result before resuming dependent work and handle the rest yourself.
+
 When a coordinating session with you or a new batch of work you delegate starts, the coordinator asks you once in the chat whether you want to see the [Hornbook UI](ui-overview.md): the offer is optional and does not hold up work already authorized, the coordinator opens the UI or gives its link only if you say yes, and it does not ask again for each task or from a workflow step.
+
+### Checking component use
+
+At setup, after relevant changes, after each batch and when cost or quality looks off, the coordinator compares each component’s purpose in the active profile and selected workflow with the work needed and observed use in run records. Disabled or inapplicable components are set aside. Availability or supplied guidance alone leaves use unknown.
+
+The coordinator investigates gaps and waste using existing authorized evidence, records findings or uncertainty and weighs quality against cost, keeping estimates separate from actual charges. The coordinator fixes issues within existing authority, tracks outstanding fixes and checks their effect on later comparable work.
+
+When a decision, permission or action exceeds that authority, the coordinator asks the owner directly in chat once, explains the impact and recommends a course. Only a permitted technical step the owner must perform calls for one ready-to-run command suited to their environment. The coordinator respects the answer and continues independent work.
 
 ### Roles and the skill of each role
 

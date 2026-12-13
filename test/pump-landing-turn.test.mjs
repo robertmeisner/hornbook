@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { runAsync } from '../src/util.mjs';
 import { projectIo, pumpCycle } from '../src/pump.mjs';
 import { preloadEnv } from './runtime-fakes.cjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -16,13 +17,14 @@ fs.writeFileSync(script, `
   const [file, ...args] = process.argv.slice(1);
   const ready = file.endsWith('task.mjs');
   const id = ready ? args[1] : args[2];
+  const action = ['--check', '--answer', '--handoff'].includes(args[1]);
   const expected = ready ? ['ready', id, '--channel', 'approved', '--expect-version', 'v', '--as', 'claude:po', '--json']
-    : ['run', ...(args[1] === 'hornbook-task' ? ['hornbook-task', '--task', args[3]] : ['--check', id]),
-       '--as', 'claude:po', ...(args[1] === '--check' ? ['--json'] : []), '--project', process.cwd()];
+    : ['run', ...(args[1] === 'hornbook-task' ? ['hornbook-task', '--task', args[3]] : [args[1], id]),
+       '--as', 'claude:po', ...(action ? ['--json'] : []), '--project', process.cwd()];
   assert.deepEqual(args, expected);
-  await new Promise(resolve => setTimeout(resolve, process.env.START_MS || 1000));
+  await new Promise(resolve => setTimeout(resolve, process.env.START_MS || 20));
   if (id === 'DH-9') { console.error('approval refused'); process.exit(1); }
-  console.log(JSON.stringify(ready ? { id } : { run: args[1] === '--check' ? id : args[3] }));
+  console.log(JSON.stringify(ready ? { id } : { run: action ? id : args[3] }));
   process.exit(0);
 `);
 Object.assign(process.env, preloadEnv(script, process.env));
@@ -39,9 +41,11 @@ test('hb commands let timers run and keep their results and refusals', async () 
   }
   assert.deepEqual(await during('start', () => io.start('hornbook-task', 'DH-1')), { run: 'DH-1' });
   assert.deepEqual(await during('check', () => io.check('run-1')), { run: 'run-1' });
+  assert.deepEqual(await during('answer', () => io.answer('run-2')), { run: 'run-2' });
+  assert.deepEqual(await during('handoff', () => io.handoff('run-3')), { run: 'run-3' });
   assert.deepEqual(await during('ready', () => io.ready('DH-1', 'v', 'approved')), { id: 'DH-1' });
   await assert.rejects(during('refusal', () => io.ready('DH-9', 'v', 'approved')), /task ready: approval refused/);
-  assert.deepEqual(turns, ['start', 'check', 'ready', 'refusal']);
+  assert.deepEqual(turns, ['start', 'check', 'answer', 'handoff', 'ready', 'refusal']);
 });
 
 test('a start cut off at its ten-minute limit returns the existing failure', async (t) => {
@@ -83,4 +87,84 @@ test('a checked lane lands during the next cycle’s starts, once', async () => 
   await first.landing;
   await second.landing;
   assert.deepEqual(calls, ['status', 'prep', 'check', 'DH-1', 'land', 'DH-2', 'DH-3']);
+});
+
+for (const adjudicated of [false, true]) {
+  test(`READY refusal after ${adjudicated ? 'confirmation' : 'a clean groom'} is reported before announcing approval`, async () => {
+    const lines = [], task = 'DH-1';
+    const runs = adjudicated ? ['groom', 'adjudicate'].map((id, started) => ({
+      id, workflow: 'hornbook-' + id, task, started, ended: started, status: 'completed',
+    })) : [];
+    const proposal = { subject: 'task', taskVersion: 'v', findings: [{ disposition: 'rejected' }] };
+    await pumpCycle({ actor, builds: 0, grooms: 0, land: !adjudicated, say: line => lines.push(line), io: {
+      runs: () => runs, recorded: () => new Map(runs.map(r => [r.id, 'passed'])),
+      brief: () => ({ settings: { pumpConfirm: { value: true } }, claims: [], next: [],
+        decisions: adjudicated ? [] : [{ task, kind: 'po-approval' }] }),
+      refining: () => adjudicated ? [{ id: task }] : [], verifying: () => [], lane: () => ({ lane: null }),
+      roles: () => ({ coordinator: actor, po: actor, version: 'v' }),
+      status: () => ({ stage: 'REFINING', gates: [{ into: 'READY', reasons: ['no PO approval for the current version'] }] }),
+      check: () => ({ verdict: 'passed', proposal: { text: JSON.stringify(proposal), digest: 'd' } }),
+      confirm() {},
+      async ready() { await Promise.resolve(); throw new Error('version changed'); },
+    } });
+    assert.match(lines.join('\n'), /READY was refused: version changed/);
+    assert.doesNotMatch(lines.join('\n'), /recorded READY/);
+  });
+}
+
+for (const launch of ['build', 'handoff']) for (const manual of [false, true]) {
+  test(`repair waits for ${launch} and respects hand launch = ${manual}`, async () => {
+    const memo = { said: new Set(), tried: new Set(), refused: new Map() };
+    const calls = [], lines = [], tasks = [];
+    const release = Promise.withResolvers(), entered = Promise.withResolvers();
+    async function pending() {
+      calls.push(launch);
+      entered.resolve();
+      await release.promise;
+      calls.push('done');
+      return launch === 'build' ? { run: 'build' } : { state: 'started', successor: 'next' };
+    }
+    const cycle = repair => pumpCycle({ actor, builds: 1, grooms: 0, memo, now: 100, say: line => lines.push(line), io: {
+      runs: () => [], recorded: () => new Map(), brief: () => ({ claims: [], next: [] }),
+      roles: () => ({ coordinator: actor, po: actor }), refining: () => [],
+      launches: () => ({ tasks }), verifying: () => [{ id: 'DH-2' }],
+      conflicts: () => repair ? [{ task: 'DH-2', at: new Date(50).toISOString() }] : [],
+      propose: () => ({ ids: !repair && launch === 'build' ? ['DH-1'] : [], free: 1 }), claim() {},
+      handoffs: () => !repair && launch === 'handoff' ? [{ workflow: 'hornbook-task', task: 'DH-1', run: 'old' }] : [],
+      handoff: pending,
+      start(workflow, id) {
+        if (id === 'DH-1') return pending();
+        calls.push([workflow, id]);
+        return { run: 'repair' };
+      },
+    } });
+    const first = cycle(false);
+    await entered.promise;
+    const second = cycle(true);
+    await new Promise(resolve => setImmediate(resolve));
+    if (manual) tasks.push('DH-2');
+    release.resolve();
+    await Promise.all([first, second]);
+    const repair = ['hornbook-conflict', 'DH-2'];
+    assert.deepEqual(calls, manual ? [launch, 'done'] : [launch, 'done', repair], lines.join('\n'));
+    if (manual) {
+      assert.match(lines.join('\n'), /DH-2 is being launched/);
+      tasks.pop();
+      await cycle(true);
+      assert.deepEqual(calls, [launch, 'done', repair]);
+    }
+  });
+}
+
+test('signal ends the group holding stdout before the hard deadline', { skip: process.platform !== 'linux' }, async t => {
+  const schedule = setTimeout;
+  let expired = false;
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
+    if (ms !== 600000) return schedule(fn, ms, ...args);
+    return schedule(() => { expired = true; fn(); }, 3000);
+  });
+  const result = await runAsync('/bin/sh', ['-c', '(sleep 5; echo survived) & echo started; kill -TERM $$'], { timeout: 600000 });
+  assert.equal(result.stdout, 'started\n');
+  assert.equal(result.status, null);
+  assert.equal(expired, false);
 });

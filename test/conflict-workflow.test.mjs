@@ -42,26 +42,26 @@ function gitIn(dir, ...a) {
 // (a conflict), hb/task/DH-2 adds t.txt only (a clean merge). main also changes c.txt, which no task touches. The base
 // tracks a ledger naming harness rel-A and main moves it to rel-B, the active release, so both task branches are one
 // release behind.
-function build() {
+function build(first = 'a.txt') {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-'));
   const seed = path.join(dir, 'seed');
   fs.mkdirSync(seed);
   const write = (f, t) => fs.writeFileSync(path.join(seed, f), t);
   const commit = (m) => { gitIn(seed, 'add', '-A'); gitIn(seed, 'commit', '-qm', m); return gitIn(seed, 'rev-parse', 'HEAD'); };
   gitIn(seed, 'init', '-q', '-b', 'main');
-  for (const f of ['a.txt', 'b.txt', 'c.txt']) write(f, `${f} one\n${f} two\n`);
+  for (const f of [first, 'b.txt', 'c.txt']) write(f, `${f} one\n${f} two\n`);
   fs.mkdirSync(path.join(seed, '.hornbook'));
   write('.hornbook/ledger.json', ledgerText('rel-A'));
   commit('base');
   gitIn(seed, 'checkout', '-q', '-b', 'hb/task/DH-1');
-  write('a.txt', 'a.txt task\na.txt two\n');
+  write(first, 'a.txt task\na.txt two\n');
   write('b.txt', 'b.txt task\nb.txt two\n');
   commit('DH-1 work');
   gitIn(seed, 'checkout', '-q', '-b', 'hb/task/DH-2', 'main');
   write('t.txt', 'task\n');
   commit('DH-2 work');
   gitIn(seed, 'checkout', '-q', 'main');
-  write('a.txt', 'a.txt main\na.txt two\n');
+  write(first, 'a.txt main\na.txt two\n');
   write('b.txt', 'b.txt main\nb.txt two\n');
   write('c.txt', 'c.txt main\nc.txt two\n');
   write('.hornbook/ledger.json', ledgerText('rel-B'));
@@ -267,6 +267,17 @@ test('resolved: a resolution of the two conflicted files is committed as a merge
   const build = r.gate('commits', r.out);
   assert.equal(build.status, 1);
   assert.match(build.stderr, /merge commit/);
+});
+
+test('a repair leaving conflict markers in żółw.txt is refused by name', () => {
+  const r = run('DH-1', build('żółw.txt').origin);
+  r.git('config', 'core.quotePath', 'true');
+  assert.equal(r.prepare().stdout.trim(), 'conflict');
+  r.write('b.txt', 'b.txt main\nb.txt two\n');
+  const fin = r.finish();
+  assert.equal(fin.status, 1, fin.stdout);
+  assert.match(fin.stderr, /conflict markers remain in żółw\.txt/);
+  assert.equal(r.git('rev-parse', 'HEAD'), r.head);
 });
 
 for (const [name, act, reason, more] of [

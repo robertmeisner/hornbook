@@ -56,5 +56,7 @@ test('release switch waits for all three listings and verifies the checkout befo
   assert.equal(fs.readFileSync(f('release-DH-6'), 'utf8'), 'next');
   publish(fresh.id);
   assert.equal((await fresh.done).code, 0);
-  assert.match((await start(10, side).event()).out, /older|behind|up to date/);
+  const stale = await start(10, side).event();
+  assert.match(stale.out, /older|behind|up to date/);
+  assert.doesNotMatch(stale.out, /launch deferred: /);
 });

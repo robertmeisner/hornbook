@@ -202,5 +202,27 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
         assert.deepEqual({ fits, modes }, { fits: true, modes: [[true, true, true, true], [true, true, true, true]] });
       });
     }
+
+    writeJournal(dir, b, [6, 7, 8].map(n => ({
+      run: ID.slice(0, -1) + n, task: 'DH-2110', verdict: 'passed', startedAt: new Date(T0).toISOString(),
+      completedAt: new Date(T0 + MIN).toISOString(), cost: 123.45, tokens: { input: 1234567 },
+    })));
+    build.started_at = new Date(T0 - 120 * MIN).toISOString();
+    build.user_message = 'Backlog task DH-2110 (version abc): Task';
+    stub.runs.set(build.id, { run: build, events: eventsFor({ review, audit: { ...review, model: 'other' } }) });
+    for (const width of [1440, 390]) for (const value of ['light', 'dark']) {
+      const features = [{ name: 'prefers-color-scheme', value }];
+      await withPage(browser, new URL('/p/shop/workflows', url).href, { width, features, preload }, async ({ evaluate }) => {
+        const layout = await evaluate(`(() => {
+          const row = document.querySelector('tr.selected'), box = row.closest('.runs-scroll');
+          return [row.querySelector('.ov-over').textContent, row.querySelector('.run-step').textContent,
+            box.scrollWidth - box.clientWidth, row.querySelector('.run-step').getBoundingClientRect().width];
+        })()`);
+        assert.match(layout[0], /over usual/);
+        assert.match(layout[1], /review.*assigned high.*audit.*assigned high/);
+        assert.equal(layout[2], 0, JSON.stringify(layout));
+        if (width === 1440) assert.ok(layout[3] >= 150, JSON.stringify(layout));
+      });
+    }
   });
 });

@@ -608,6 +608,7 @@ test('Find keeps page two through opening, Back, Close and layout changes', asyn
       await settle();
       assert.equal(doc.querySelector('.task-pane').scrolled, 1);
       assert.equal(doc.querySelector('.pane-close').getAttribute('href'), bare);
+      assert.equal(doc.querySelector('.connections-link').getAttribute('href'), '/p/shop/tasks?task=DH-21&links=1&find=A+%26+B&page=2');
       for (const tab of doc.querySelector('.tabs').children) {
         const params = new URL(tab.getAttribute('href'), 'http://shop').searchParams;
         assert.deepEqual(['find', 'page', 'task'].map((key) => params.get(key)), ['A & B', '2', 'DH-21']);

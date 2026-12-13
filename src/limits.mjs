@@ -132,6 +132,32 @@ export function weighedRunTokens(detail) {
   return sum;
 }
 
+const midnight = (date) => new Date(date).setHours(0, 0, 0, 0);
+
+// Only the initial short, unpaginated answer can imply completeness without a total.
+// A capped engine may return that same page even when asked for a larger one.
+export function dailyListing({ home, listing }, now, read, limit = 1000) {
+  if (!Array.isArray(listing?.runs)) return { unavailable: `an Archon home could not be read (${home})` };
+  if (listing.scopeFallback) return listing;
+  const start = midnight(now);
+  let previous = -1;
+  for (;;) {
+    const { runs, total } = listing;
+    const count = runs.length;
+    if (count === total || (previous < 0 && total == null && count < limit) ||
+        Date.parse(runs.at(-1)?.started_at) < start) return listing;
+    const size = total == null ? `${count} runs with no total` : `${count} of ${total} runs`;
+    const gap = `${home} returned ${size} without covering today`;
+    if (count <= previous || limit >= 100000 || (total != null && (!Number.isInteger(total) || total < count))) {
+      return { unavailable: gap };
+    }
+    previous = count;
+    limit = Math.min(Math.max(1000, limit * 10), 100000);
+    listing = read(limit);
+    if (!Array.isArray(listing?.runs) || listing.scopeFallback) return { unavailable: gap + ', larger read failed' };
+  }
+}
+
 // This project's runs that started on the local calendar day of now. A run with recorded totals uses them; any other
 // run (running, cancelled, failed early) is summed from its nodes. A scope fallback lists other projects' runs: none count.
 // `billingOf` gives each run's charge mode from its launch line; a run with no such record counts as charged. `deepseekOf`
@@ -140,7 +166,7 @@ export function weighedRunTokens(detail) {
 export function daySpend(listings, getDetail, now = new Date(), billingOf = () => 'charged', deepseekOf = () => null) {
   const day = { usd: 0, chargedUsd: 0, estimateUsd: 0, tokens: 0, runs: 0 };
   const add = (value, billing) => { if (billing === 'estimate') day.estimateUsd += value; else day.chargedUsd += value; };
-  const today = new Date(now).toDateString();
+  const today = midnight(now);
   // Both known homes' listings count together: the day's spend belongs to the project, whichever engine ran it. A row
   // carries `_home` when it came from a two-home read, so a detail query goes to the owning route. A run id names one
   // run, so a run both homes list counts once, not twice.
@@ -148,7 +174,7 @@ export function daySpend(listings, getDetail, now = new Date(), billingOf = () =
   for (const listing of Array.isArray(listings) ? listings : [listings]) {
     if (listing?.scopeFallback) continue;
     for (const r of listing?.runs ?? []) {
-      if (!r?.started_at || new Date(r.started_at).toDateString() !== today) continue;
+      if (!r?.started_at || midnight(r.started_at) !== today) continue;
       if (typeof r.id === 'string') {
         if (seen.has(r.id)) continue;
         seen.add(r.id);

@@ -497,11 +497,14 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         guardStagedWorkflow(checkout, cmd);
         projects.set(checkout, activation);
       }
+      // Wait for piped output before the executable exits. hb.mjs handles stdout errors.
+      const print = (result, format) => new Promise(resolve => {
+        const text = opts.json ? JSON.stringify(result, null, 2) : format(result);
+        process.stdout.write(text + '\n', resolve);
+      });
       if (named) {
         const result = compareReport([...projects].map(([project, activation]) => ({ project, activation })), change, opts.by, invocationStarted);
-        if (opts.json) show(result);
-        else console.log(formatChange(result));
-        return;
+        return print(result, formatChange);
       }
       // DH-1331: include older builds for completions in either report window; progress goes to stderr, never stdout.
       const since = windows.previous[0];
@@ -512,13 +515,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation, { since, progress, until: spec ? undefined : windows.current[1] }) }));
       if (spec) {
         const result = viewReport(sources, windows, spec);
-        if (opts.json) show(result);
-        else console.log(formatView(result));
-        return;
+        return print(result, formatView);
       }
       const result = metricsReport(sources, windows, opts.by);
-      if (opts.json) show(result);
-      else console.log(formatMetrics(result));
+      return print(result, formatMetrics);
     }, true),
     profile: () => withLocalGit(() => {
       if (Object.keys(opts).some((key) => !['since', 'project', 'json'].includes(key)) || namedProjects.length > 1

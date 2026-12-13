@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { builderIdentity, builderRoot } from '../src/identity.mjs';
+import { evidenceCodeHash } from '../src/metrics.mjs';
 import { exec, fetchBun } from './fetch-bun.mjs';
 
 // Bun's --target for each (none: this host's own runtime) and the binary's name.
@@ -28,7 +29,8 @@ try {
   const out = path.join(builderRoot, target[1]);
   // The identity of the source compiled here; a compiled hb reports it instead of hashing the files beside it.
   const define = `HB_BUILT_IDENTITY=${JSON.stringify(builderIdentity())}`;
-  process.stdout.write(exec(bun, ['build', '--compile', ...(target[0] ? [`--target=${target[0]}`] : []), 'bin/hb.mjs', '--outfile', out, '--define', define], { env, cwd: builderRoot }));
+  const metrics = `HB_METRICS_HASH=${JSON.stringify(evidenceCodeHash())}`;
+  process.stdout.write(exec(bun, ['build', '--compile', ...(target[0] ? [`--target=${target[0]}`] : []), 'bin/hb.mjs', '--outfile', out, '--define', define, '--define', metrics], { env, cwd: builderRoot }));
   console.log(`${out}: ${fs.statSync(out).size} bytes`);
 } catch (e) {
   console.error(`build-hb-binary: ${e.message}`);

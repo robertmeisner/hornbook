@@ -198,12 +198,14 @@ export function daySpend(listings, getDetail, now = new Date(), billingOf = () =
         add(Number(m.total_cost_usd) || 0, billing);
         day.tokens += m.total_tokens_in + (Number(m.total_tokens_out) || 0);
       } else {
+        // Recovery can finish again before any reader sees the run active.
+        const occurrence = ended && r.completed_at && cache?.occurrence(r);
         let s = cache?.runs.get(r.id);
-        if (!s) {
+        if (!occurrence || s?.occurrence !== occurrence || s.status !== r.status) {
           const detail = getDetail(r.id, r._home);
           s = runSpend(detail, billing);
-          if (cache && ended && typeof r.id === 'string' && Array.isArray(detail?.nodes)) {
-            cache.runs.set(r.id, { usd: s.usd, tokens: s.tokens });
+          if (occurrence && typeof r.id === 'string' && Array.isArray(detail?.nodes)) {
+            cache.runs.set(r.id, { occurrence, status: r.status, usd: s.usd, tokens: s.tokens });
             cache.changed = true;
           }
         }

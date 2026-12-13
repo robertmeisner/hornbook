@@ -155,15 +155,15 @@ function dailyReader(t, statuses) {
   fs.mkdirSync(gitDir);
   const file = path.join(gitDir, 'hb/cache/day-spend.json');
   const asked = [];
-  function sum(missing) {
+  function sum(missing, completed_at = new Date().toISOString(), usd = 2, input = 5) {
     asked.length = 0;
-    const runs = Object.entries(statuses).map(([id, status]) => ({ id, status, started_at: new Date().toISOString() }));
+    const runs = Object.entries(statuses).map(([id, status]) => ({ id, status, started_at: new Date().toISOString(), completed_at }));
     return homeDay(root, [{ listing: { runs } }], id => id === 'b' ? 'estimate' : 'charged', undefined, {
       get(id) {
         asked.push(id);
         if (id === missing) return null;
         return { nodes: [{ nodeId: 'step', state: 'completed', execution: { node: { kind: 'agent' }, spend: {
-          costUsd: { source: 'provider', value: 2 }, tokens: { source: 'provider', value: { input: 5, output: 1 } },
+          costUsd: { source: 'provider', value: usd }, tokens: { source: 'provider', value: { input, output: 1 } },
         } } }] };
       },
     });
@@ -204,4 +204,15 @@ test('missing details are retried and cache damage or write failure leaves total
   fs.mkdirSync(file);
   assert.deepEqual(sum(), full);
   assert.deepEqual(asked, ['a', 'b', 'c', 'd']);
+});
+
+test('a resumed run that fails again between daily sums has a new cost', t => {
+  const { sum, asked } = dailyReader(t, { a: 'failed' });
+  assert.equal(sum().usd, 2);
+  const later = new Date(Date.now() + 60000).toISOString();
+  const updated = { usd: 9, chargedUsd: 9, estimateUsd: 0, tokens: 91, runs: 1 };
+  assert.deepEqual(sum(null, later, 9, 90), updated);
+  assert.deepEqual(asked, ['a']);
+  assert.deepEqual(sum(null, later, 9, 90), updated);
+  assert.deepEqual(asked, []);
 });

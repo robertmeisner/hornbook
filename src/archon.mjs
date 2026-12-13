@@ -4256,7 +4256,7 @@ export function homeDay(project, listings, billingOf = () => 'charged', deepseek
   const common = commonDir(project);
   const file = common && path.join(common, 'hb/cache/day-spend.json');
   const date = now.toDateString();
-  const cache = { runs: new Map(), changed: false };
+  const cache = { runs: new Map(), changed: false, occurrence: stopOccurrence };
   if (file) {
     try {
       const saved = readJson(file, null);

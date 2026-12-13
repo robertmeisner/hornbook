@@ -453,7 +453,7 @@ In hb ui, the run is listed as `hornbook-groom`. Its graph shows `context-pack`,
 
 ### Time and tokens
 
-Estimates from the 41 groom runs in [docs/costs.md](costs.md), collected on 2026-11-04: usually 5 to 25 minutes, and about 1M to 8M input tokens and 5k to 150k output tokens. Runs on the Claude provider cost about $3 to $8 each. A measured 2026-11-22 groom spent 21 minutes and $14.11 for 251 tool calls, 133 of them in the draft, because it explored the project freely; the `context-pack` step now gives the drafter a scripted summary before it starts. The draft's tool-call budget is 60 and each reviewer's is 25, and a step that spends its budget stops exploring and finishes with what it has. Each groom model step's tool-call count, its budget and whether it went over are recorded in the run's `stepUsage`, and `hb runs report` prints the median tool calls per step so later tuning is measured rather than guessed.
+Estimates from the 41 groom runs in `docs/costs.md` (omitted from the public copy), collected on 2026-11-04: usually 5 to 25 minutes, and about 1M to 8M input tokens and 5k to 150k output tokens. Runs on the Claude provider cost about $3 to $8 each. A measured 2026-11-22 groom spent 21 minutes and $14.11 for 251 tool calls, 133 of them in the draft, because it explored the project freely; the `context-pack` step now gives the drafter a scripted summary before it starts. The draft's tool-call budget is 60 and each reviewer's is 25, and a step that spends its budget stops exploring and finishes with what it has. Each groom model step's tool-call count, its budget and whether it went over are recorded in the run's `stepUsage`, and `hb runs report` prints the median tool calls per step so later tuning is measured rather than guessed.
 
 ## `hornbook-adjudicate`: Weigh open findings
 
@@ -557,7 +557,7 @@ In the run's artifacts folder: `provenance.json`, `selection.json` (the findings
 
 ### Time and tokens
 
-Estimates from the 6 adjudicate runs in [docs/costs.md](costs.md), collected on 2026-11-04: about 1 minute, 0.14M to 0.20M input tokens and 2k to 4k output tokens, and $0.17 to $0.37 each.
+Estimates from the 6 adjudicate runs in `docs/costs.md` (omitted from the public copy), collected on 2026-11-04: about 1 minute, 0.14M to 0.20M input tokens and 2k to 4k output tokens, and $0.17 to $0.37 each.
 
 ## `hornbook-recheck`: Recheck a repaired task version or a code head
 
@@ -1048,7 +1048,7 @@ When a round fails at once, the message is the failed `fix-check-r<n>` node's er
 
 ### Time and tokens
 
-Estimates from the 16 task runs in [docs/costs.md](costs.md), collected on 2026-11-04: a run that finishes a real task usually takes 30 minutes to 3 hours, with about 3M to 25M input tokens and 15k to 270k output tokens, and $3 to $17 each on the Claude provider. Runs that stop early at `implement` took 2 to 15 minutes.
+Estimates from the 16 task runs in `docs/costs.md` (omitted from the public copy), collected on 2026-11-04: a run that finishes a real task usually takes 30 minutes to 3 hours, with about 3M to 25M input tokens and 15k to 270k output tokens, and $3 to $17 each on the Claude provider. Runs that stop early at `implement` took 2 to 15 minutes.
 
 ## `hornbook-integrate`: Merge and verify finished work
 
@@ -1223,7 +1223,7 @@ In the run's artifacts folder: `provenance.json`, `checks.json` and `check-<name
 
 ### Time and tokens
 
-Estimates from the 12 self-test runs in [docs/costs.md](costs.md), collected on 2026-11-04: under 2 minutes, and no model tokens.
+Estimates from the 12 self-test runs in `docs/costs.md` (omitted from the public copy), collected on 2026-11-04: under 2 minutes, and no model tokens.
 
 ## Worked example: DH-40
 

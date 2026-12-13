@@ -17,17 +17,23 @@ const ID = '00000001-0000-4000-8000-000000000001';
 const parts = (body) => [...body.matchAll(/\sdata-live="([^"]+)"/g)].map((m) => m[1]);
 const script = (body) => body.includes('<script id="live-update">');
 
-test('both Overviews, the Workflows list and the Tasks board and list are live; a run page and Links are not', async (t) => {
+test('both Overviews, the Workflows list and the Tasks board and list are live; only active runs update their header, Links stays static', async (t) => {
   const b = box('live-pages');
   const dir = install(shop());
   const checkout = fs.realpathSync(dir);
-  writeJournal(dir, b, [{ run: ID, task: 'DH-1' }]);
+  const settled = ID.slice(0, -1) + '2';
+  writeJournal(dir, b, [{ run: ID, task: 'DH-1' }, { run: settled, verdict: 'passed' }]);
   const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }] });
   t.after(() => stub.close());
   const run = { ...runObject({ id: ID, status: 'running', origin: checkout, codebase: stub.codebases[0], startedAt: 0 }), current_step_name: 'implement' };
+  let now = T0 + 12 * MIN;
+  const runRead = async (_, id) => {
+    assert.equal(id, ID);
+    return { ...run, nodes: [{ nodeId: run.current_step_name, state: 'running' }] };
+  };
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: null, extra: { now: () => new Date(T0 + 12 * MIN), runList: async () => ({ runs: [run] }) } }));
+  const promise = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: null, extra: { now: () => new Date(now), runRead, runList: async () => ({ runs: [run] }) } }));
   promise.catch(() => {});
   t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
   const url = await pageUrl(out);
@@ -44,7 +50,17 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   const board = await page(url, '/p/shop/tasks');
   assert.match(board, /<div class="stage-scroll"[^>]*><div data-live="board">/, 'the board updates inside its scroll box');
   assert.ok(board.indexOf('class="tasks-bar"') < board.indexOf('data-live="board"') && board.indexOf('class="stage-tabs"') < board.indexOf('data-live="board"'), 'the Find bar and stage buttons stay outside');
-  for (const address of [`/p/shop/workflows/run/${ID}`, '/p/shop/tasks?links=1']) {
+  const address = `/p/shop/workflows/run/${ID}`;
+  const running = await page(url, address);
+  assert.deepEqual(parts(running), ['run-implement']);
+  assert.ok(script(running) && running.includes('id="live-status"'));
+  const header = running.split('data-live="run-implement">')[1].split('</section></section></div>');
+  assert.match(header[0], /<h1>.*Running.*<\/h1>[\s\S]*Now and next/);
+  assert.ok(header[1]?.includes('Step graph'), 'the graph follows the live header');
+  now += MIN;
+  run.current_step_name = 'review-r1';
+  assert.deepEqual(parts(await page(url, address)), ['run-review-r1']);
+  for (const address of [`/p/shop/workflows/run/${settled}`, '/p/shop/tasks?links=1']) {
     const body = await page(url, address);
     assert.deepEqual(parts(body), [], `${address} has no live part`);
     assert.ok(!script(body) && !body.includes('id="live-status"'), `${address} carries no live script or status line`);

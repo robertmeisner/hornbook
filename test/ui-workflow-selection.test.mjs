@@ -145,8 +145,12 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     }));
     records.unshift({ run: finished.id, task: 'DH-1', verdict: 'passed', at: iso(MIN), record: false, rowExtra: { artifacts } });
     save();
-    clock += 16000;
+    // The journal can settle before the active list expires.
     await evaluate('window.next = tick(); answer(2).then(() => next)');
+    assert.equal(await evaluate('new Set(rows().map(r => r.dataset.key)).size === rows().length'), true);
+    assert.deepEqual(await evaluate('snapshot()'), [[id(2)], id(2), 'complete', 'complete']);
+    clock += 16000;
+    await evaluate('window.next = tick(); answer(3).then(() => next)');
     const settled = await evaluate('[snapshot(), document.activeElement === pick(2)]');
     assert.deepEqual({ reviewing, settled }, {
       reviewing: ['review', [[id(2)], id(2), 'review', 'review']],

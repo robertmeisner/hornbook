@@ -432,7 +432,7 @@ const settledRows = (rows, liveById) => rows.map((r) => settledRow(r, liveById.g
 // The first 8 rows, the rest hidden in the same table behind a "Show N more" toggle that is open when it holds the selected
 // run (DH-1837, src/ui-run-row.mjs runList). DH-1472: one line per run. DH-1766: the shared run row's six cells, then
 // Tokens and Cost.
-const rowKey = r => `run:${r.run}:${r.active ? 'active' : r.attempt ?? 0}`;
+const rowKey = r => `run:${r.run}:${r.attempt ?? 0}${r.superseded ? ':live' : ''}`;
 function runsTable(project, rows, selected, now) {
   if (!rows.length) return '<p class="empty">No recorded runs and no active runs.</p>';
   // `html` answers the cell's markup (DH-1836: the token form carries its exact count on hover).
@@ -765,7 +765,15 @@ async function workflowsView(project, ctx, query) {
   const defs = readDefinitions(project.dir);
   const matching = active.filter(run => visible(run, journal));
   const shownActive = list.f.page === 1 ? matching : [];
-  const rows = [...activeRows(project, ctx, shownActive, drawnById, journal), ...settledRows(recorded, liveById)];
+  // The attempt keeps its identity when it moves from the live list into the journal.
+  const running = activeRows(project, ctx, shownActive, drawnById, journal);
+  const settledKeys = new Set(recorded.map(rowKey));
+  for (const [i, row] of running.entries()) {
+    row.attempt = shownActive[i].attempt ?? journal.resumes.get(row.run);
+    // If the cached list still contains a finished attempt, its journal row takes the stable key.
+    row.superseded = settledKeys.has(rowKey(row));
+  }
+  const rows = [...running, ...settledRows(recorded, liveById)];
   const sources = [journal.error ? `The run journal cannot be read: ${journal.error}` : journal.missing ? 'This project has no run journal yet.' : null,
     journal.unreadable ? `${journal.unreadable} unreadable journal line${journal.unreadable === 1 ? ' was' : 's were'} skipped.` : null].filter(Boolean);
   const row = rows.find(r => rowKey(r) === query?.get('inspect')) ?? rows.find(r => r.active);

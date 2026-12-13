@@ -3,6 +3,7 @@
 // run (hb run --handoff, hb deliver, hb pump) use it and archon.mjs itself never does.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { activeRelease, archonJson, checkRun, deliveryLaunchOf, failoverOpted, handoffBase, journalLines, messagePointer, quotaStopsFor, readRunInput, recordedFullMessage, runArtifactsOf, STATUS_READ_MS, taskScript, withRecordLock, withRunHome, writeDeliveryLine } from './archon.mjs';
 import { launchDetached } from './detach.mjs';
@@ -66,7 +67,15 @@ export function handoffIo(project, runId, { actor, admit = () => null, launch = 
   let held = null;
   let detail = null;
   let task = null;
-  const rows = () => journalLines(project);
+  // The orchestrator reads under the record lock and again under the launch reservation.
+  const rows = () => {
+    if (detail) return currentWorkflow(detail.workflow_name) === 'hornbook-task' ? readRunJournal(project, task) : journalLines(project);
+    const history = journalLines(project);
+    const source = history.findLast(row => row.run === runId && row.workflow);
+    if (source && currentWorkflow(source.workflow) !== 'hornbook-task') return history;
+    const proof = history.findLast(row => row.run === runId && row.deliveryLaunch)?.deliveryLaunch;
+    return readRunJournal(project, proof?.task);
+  };
   const entryOf = () => quotaStopsFor(project, runId).findLast((h) => h.complete && String(h.occurrence).startsWith('failed:'));
   const factsOf = () => {
     detail = readDetail(project, runId);

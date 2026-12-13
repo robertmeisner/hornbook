@@ -2,12 +2,12 @@
 // holds the four limits, and a hornbook-task run of it carries one run-input note naming them; a task on the full route
 // gets no such note.
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { prepareRun, readRunInput } from '../src/archon.mjs';
+import { prepareRun, readRunInput, writeDeliveryLine } from '../src/archon.mjs';
 import { fixtures, git, task } from './backlog-helpers.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
@@ -73,15 +73,20 @@ function startRunInput(fastLane) {
       meta: { title: 'Limit note fixture', integration: '' },
       sections: { description: 'd', scope: 's', excluded: 'e', acceptance: [{ text: 'a' }], dod: [{ text: 'd' }], plan: 'p' } },
   }));
-  const saved = { HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS, error: console.error };
+  const saved = { ARCHON_HOME: process.env.ARCHON_HOME, HB_HOME: process.env.HB_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS, error: console.error };
+  process.env.ARCHON_HOME = path.join(archonRoot, 'archon');
   process.env.HB_HOME = home;
   process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
   console.error = () => {};
   try {
-    return readRunInput(prepareRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR }).message);
+    const workflow = 'hornbook-task';
+    const { message, deliveryLaunch } = prepareRun(project, workflow, '', { task: ID, actor: ACTOR });
+    // Bind this intent as the launcher would before the fixture prepares another build.
+    writeDeliveryLine(project, { workflow, deliveryLaunch, run: randomUUID() });
+    return readRunInput(message);
   } finally {
     console.error = saved.error;
-    for (const k of ['HB_HOME', 'NODE_OPTIONS']) { const v = saved[k]; if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    for (const k of ['ARCHON_HOME', 'HB_HOME', 'NODE_OPTIONS']) { const v = saved[k]; if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }
 }
 

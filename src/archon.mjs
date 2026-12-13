@@ -1,3 +1,4 @@
+import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import { appendJournal } from './run-journal-append.mjs';
 import { runStep } from './run-step.mjs';
 import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_LEGACY_COMMANDS } from './groom-proof-command.mjs';
@@ -2342,6 +2343,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     // worktree from the task branch, so the two warnings name what such a run would otherwise discover after it started.
     if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run hornbook-task --task ${task} --as ${actor}) to deliver.`);
     else {
+      if (!branch) readRunJournal(project, task);
       const result = !branch && refreshStale
         ? checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh })
         : { checked: checkTaskBranch(project, task, { integration, actor, route }) };
@@ -2355,13 +2357,14 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     if (!noWorktree && !branch) {
       const release = activeRelease(project);
       const binding = release.archon?.models?.[workflow]?.implement ?? { provider: release.archon?.provider ?? null, model: release.archon?.model ?? null };
-      const runs = readRuns(RUNS(project));
+      const lines = readRunJournal(project, task);
       recovery = resumeDecision({
         task, version: show.version, branch: `hb/task/${task}`, provider: binding.provider, model: binding.model,
         runInput: originalMessage, contextDigest: taskContentDigest(show), decisions: show.interpretations ?? [],
-        lines: runs.lines, malformed: runs.malformed, mechanism: crossRunResume(release),
+        lines, mechanism: crossRunResume(release),
       });
       if (recovery.action === 'blocked') {
+        if (!recovery.source) throw new Error(recovery.reason);
         throw refused(`${task}'s latest run (${recovery.source.run}) stopped on a coordinator item: ${recovery.reason} Nothing has answered it since. Record the decision in the task's Implementation Notes (hb task save ${task} --as ${actor}), have the PO record it with hb task interpret ${task} --run ${recovery.source.run}, or pass it as this run's message, then start the rerun again; nothing launched.`, 'stop-unanswered');
       }
     }
@@ -3241,6 +3244,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
+  if (deliveryLaunch && kind === 'hornbook-task') readRunJournal(project, task);
   if (deliveryLaunch && !guardedTaskLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
   // Printed here, so every launcher shows the warning before the run it starts.
   for (const warning of prep.warnings) console.error(warning);
@@ -3511,6 +3515,7 @@ function continuedEnv(project, release, env, route, integration, bin) {
 // Everything a continuation needs, read before anything is written or started. Every refusal names the route that
 // remains. The caller runs this again under the run lock, so a state that moved while it waited is refused there.
 export function prepareRecovery(project, { mode, runId, actor } = {}) {
+  try { readRunJournal(project); } catch (error) { throw recoveryRefused(error.message); }
   if (protectedLaunchOf(project, runId)) throw recoveryRefused('protected rechecks cannot be resumed or adopted; start a fresh recheck with --require-step-boundary');
   if (!RECOVERY_MODES.includes(mode)) throw new Error(`recovery mode must be resume or adopt, not ${mode}`);
   { const held = RUN_UUID.test(String(runId ?? '')) ? quotaCustodyRefusal(project, runId) : null; if (held) throw recoveryRefused(held); }
@@ -3528,7 +3533,9 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   if (!provenance || typeof provenance !== 'object' || Array.isArray(provenance)) {
     throw recoveryRefused(`run ${runId} has no readable provenance.json at ${artifacts}; its recorded artifacts are needed for recovery`);
   }
-  const proof = deliveryLaunchOf(project, runId);
+  let rows;
+  try { rows = readRunJournal(project, provenance.criteriaSnapshot?.id); } catch (error) { throw recoveryRefused(error.message); }
+  const proof = rows.findLast(row => row.run === runId && currentWorkflow(row.workflow) === 'hornbook-task' && row.deliveryLaunch)?.deliveryLaunch;
   if (!proof) {
     throw recoveryRefused(`run ${runId} has no host launch proof in ${stateRel(project, 'runs.jsonl')}; only a managed run started with hb run hornbook-task --task <ID> --as <actor> can be continued; start over with that command`);
   }
@@ -4551,6 +4558,7 @@ export function crossRunResume(release) {
 // A coordinator stop that nothing has answered since blocks the rerun outright. The decision is recorded on the rerun:
 //   { action: 'resume', code: 'resume', source }                  the session can be continued by the supplied mechanism
 //   { action: 'fresh', code, reason, source }                     the rerun starts fresh for the stated reason
+//   { action: 'blocked', code: 'evidence-unavailable', reason, source: null }  uncertain history
 //   { action: 'blocked', code: 'stop-unanswered', reason, source }  starting the rerun would retry an unanswered stop
 export function resumeDecision({
   task, version, branch, provider, model, runInput = '', contextDigest = null, decisions = [],
@@ -4564,7 +4572,8 @@ export function resumeDecision({
 } = {}) {
   const fresh = (code, reason, source = null) => ({ action: 'fresh', code, reason, source });
   // A malformed line could be the latest prior run, so nothing is selected from an inventory that cannot be trusted.
-  if (malformed) return fresh('evidence-unavailable', `runs.jsonl has ${malformed} unreadable line(s), so the latest prior run cannot be told`);
+  const blocked = reason => ({ action: 'blocked', code: 'evidence-unavailable', reason, source: null });
+  if (malformed) return blocked('runs.jsonl contains unreadable entries');
   // A delivery launch line attributes a managed task run to this task, even before its record is written.
   const delivered = new Map();
   let pending = null;
@@ -4574,7 +4583,7 @@ export function resumeDecision({
   }
   // A launch with no run id is the latest attempted run for this task. Its run cannot be established, and an older run
   // must never stand in for it, so no session is offered while the intent is unresolved.
-  if (pending) return fresh('evidence-unavailable', 'a managed launch for this task is recorded without a run id, so its run cannot be established; start no older session');
+  if (pending) return blocked('a source launch has no run id');
   // Every line of each run: a run is attributed by any of them, read from the one that names its artifacts (a delivery
   // line recovered after the fact has none) and ordered by the latest time recorded for it.
   const current = new Map();
@@ -4892,6 +4901,7 @@ export function answerAccount(project, runId, release, provenance) {
 export async function answerRun(project, runId, actor, options) {
   if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('--answer <run-id> needs --as host:name: the actor recording the answer');
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(runId ?? '')) throw new Error('--answer needs the full run id; nothing recorded');
+  readRunJournal(project);
   // The run may live in an engine home other than the selected one, so its first read, the answer launch and the poll all
   // go through the home that owns it (withRunHome), as --check and --wait do (DH-1215).
   return withRunHome(project, runId, () => answerRunInHome(project, runId, actor, options));
@@ -4911,6 +4921,7 @@ async function answerRunInHome(project, runId, actor, {
   const provenance = readJson(path.join(artifacts, 'provenance.json'));
   const pinned = provenance?.criteriaSnapshot;
   if (typeof pinned?.id !== 'string' || typeof pinned?.version !== 'string') throw new Error(`run ${runId} has no pinned task in provenance.json; nothing recorded`);
+  readRunJournal(project, pinned.id);
   // The answer's Archon process runs the rest of the workflow itself, so it continues on the release the run started on,
   // read from the release copy its provenance names even when a newer release is active. A copy that is missing or
   // altered is refused with the route that restores it.

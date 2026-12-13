@@ -124,8 +124,12 @@ test('resumeDecision: completed, paused, live, missing and unorderable evidence 
   // No record at all, a pending launch with no run id, a malformed line and an unreadable time each make the latest
   // prior run unknowable, so none of them may fall through to an older run.
   assert.equal(decide(prior({ runs: both(), records: [] })).code, 'evidence-unavailable');
-  assert.equal(decide(prior({ runs: [{ workflow: 'hornbook-task', deliveryLaunch: { task: TASK, branch: 'hb/hornbook-task-9' } }] })).code, 'evidence-unavailable');
-  assert.equal(decide(prior({ runs: both(), records: [rec('r1')], malformed: 1 })).code, 'evidence-unavailable');
+  for (const world of [prior({ runs: [{ workflow: 'hornbook-task', deliveryLaunch: { task: TASK, branch: 'hb/hornbook-task-9' } }] }),
+    prior({ runs: both(), records: [rec('r1')], malformed: 1 })]) {
+    const decision = decide(world);
+    assert.equal(decision.code, 'evidence-unavailable');
+    assert.equal(decision.action, 'blocked');
+  }
   assert.equal(decide(prior({ runs: [launch('r1', undefined), line('r1', undefined)], records: [rec('r1')] })).code, 'evidence-unavailable');
   // A run for another task is not a candidate at all.
   assert.equal(decide(prior({ runs: [line('r1', '2026-01-01T00:00:10.000Z')], records: [rec('r1', { provenance: { criteriaSnapshot: { id: 'DH-10', version: VERSION.slice(0, 12) } } })] })).code, 'no-prior-run');

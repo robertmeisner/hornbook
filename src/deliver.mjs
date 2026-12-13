@@ -1,3 +1,4 @@
+import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
@@ -678,6 +679,9 @@ export async function deliver(project, id, actor, {
     };
 
     let state = read();
+    if (['READY', 'IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
+      try { readRunJournal(project); } catch (error) { return stop(error.message, state); }
+    }
     // The source run of this call, once it reached VERIFY: under admission auto the call goes on into the integration.
     let source = null;
     if (state.status.condition === 'PAUSED') return stop('task is paused', state);
@@ -711,6 +715,8 @@ export async function deliver(project, id, actor, {
     if (state.status.stage === 'READY' && !state.status.claim && actor !== 'pool:agents' && (taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) {
       const refused = profileRefusal(state);
       if (refused) return refused;
+      await settleBindings();
+      try { readRunJournal(project, id); } catch (error) { return stop(error.message, state); }
       try { task(project, ['claim', id, '--as', actor]); } catch (e) { return stop(`cannot claim ${id} for ${actor}: ${e.message}`, state); }
       state = read();
     }
@@ -730,6 +736,9 @@ export async function deliver(project, id, actor, {
       if (actor === 'pool:agents' || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('actor is not the task coordinator or PO', state);
       if (['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(state.status.stage)) {
         await settleBindings();
+        if (state.status.stage !== 'VERIFY') {
+          try { readRunJournal(project, id); } catch (error) { return stop(error.message, state); }
+        }
         const held = await inspectOperatorStops();
         if (held) return held;
       }

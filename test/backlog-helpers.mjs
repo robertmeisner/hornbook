@@ -124,7 +124,7 @@ export const gate = (project, id, into) => task(project, ['status', id, '--json'
 
 export const setup = (n = 1) => fixtures.tasks(n);
 
-function freshSetup(n = 1) {
+export function freshSetup(n = 1) {
   const p = freshProject();
   task(p.project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
   for (let i = 1; i <= n; i++) {

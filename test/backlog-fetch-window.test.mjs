@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { syncBuiltins } from './runtime-fakes.cjs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { ledgerTip, run, setup } from './backlog-helpers.mjs';
+import { freshSetup, ledgerTip, run } from './backlog-helpers.mjs';
 
 // The fetches of one program run, counted in this process: the same spawnSync the counter patches in a child.
 function fetches(project, args, window, as) {
@@ -29,9 +29,9 @@ function fetches(project, args, window, as) {
 
 describe('fetch window', () => {
   test('reads inside the window skip the fetch; writes, dry runs and HB_FETCH_WINDOW=0 fetch; --no-fetch never does', () => {
-    const { project, remote } = setup(1);
+    const { project, remote } = freshSetup(1);
     const lastFetch = path.join(commonDir(project), 'hb/last-fetch');
-    // setup's last write fetched a moment ago.
+    // A shared snapshot can predate the fetch window.
     assert.ok(Date.now() - Number(fs.readFileSync(lastFetch, 'utf8')) < 30000);
     // A fresh fetch time before each read that should skip the fetch, so a slow setup on a busy machine cannot outlast the window.
     const fetchedNow = () => fs.writeFileSync(lastFetch, `${Date.now()}\n`);

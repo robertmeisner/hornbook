@@ -178,10 +178,14 @@ const scopeOf = (row) => {
 const rowKey = (row) => JSON.stringify([row.measureId, Object.entries(row.dimensions ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)), row.size ?? null]);
 
 // One value as the report gives it, with its sample, eligible count and coverage. A null or absent value is a named gap.
+const measureFormats = new Map([['ms', 'duration'], ['rate', 'rate'], ['USD', 'usd'], ['tokens', 'tokens']]);
+
 function cellOf(row, unit) {
   if (!row) return '<span class="gap">missing</span> <span class="meta">this window reports no row for it</span>';
   const facts = `coverage ${esc(row.sourceCoverage ?? 'unknown')}, sample ${esc(row.sampleSize ?? 'unknown')} of ${esc(row.eligibleCount ?? 'unknown')}${'missingCount' in row ? `, missing ${esc(row.missingCount ?? 'unknown')}` : ''}`;
   if (row.value === null || row.value === undefined) return `<span class="gap">missing</span> <span class="meta">${facts}</span>`;
+  const format = measureFormats.get(unit);
+  if (format && known(row.value)) return `<strong title="${row.value} ${unit}">${esc(FORMATS[format](row.value))}</strong> <span class="meta">${facts}</span>`;
   return `<strong>${esc(typeof row.value === 'object' ? JSON.stringify(row.value) : row.value)}</strong> <span class="unit">${esc(unit ?? '')}</span> <span class="meta">${facts}</span>`;
 }
 
@@ -242,7 +246,7 @@ function cohortSection(report, project, key, full, group) {
     const body = shown.map((k) => {
       const row = now.get(k) ?? before.get(k);
       const m = report.measures[row.measureId];
-      return `<tr><th scope="row"><span title="${esc(m.definition)}">${esc(m.name)}</span> <code>${esc(row.measureId)}</code></th><td>${esc(scopeOf(row))}</td><td>${cellOf(now.get(k), m.unit)}</td><td>${cellOf(before.get(k), m.unit)}</td><td class="source">${esc(m.source)}</td></tr>`;
+      return `<tr><th scope="row"><span title="${esc(m.definition)}">${esc(m.name)}</span> <code>${esc(row.measureId)}</code></th><td data-label="Scope">${esc(scopeOf(row))}</td><td data-label="Current">${cellOf(now.get(k), m.unit)}</td><td data-label="Previous">${cellOf(before.get(k), m.unit)}</td><td class="source" data-label="Source">${esc(m.source)}</td></tr>`;
     }).join('');
     return `<h3>${name}</h3><div class="table-wrap">${table('metrics', ['Measure', 'Scope', 'Current', 'Previous', 'Source'], body, COLUMNS)}</div>${more}`;
   }).join('');
@@ -801,6 +805,15 @@ table.metrics tbody th{font-weight:600}
 table.metrics strong{font-variant-numeric:tabular-nums}
 table.metrics code{font-size:var(--text-xs);color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 table.metrics .source{color:var(--muted);font-size:var(--text-xs)}
+@media (max-width:760px){
+.cohort table.metrics{display:block;min-width:0}
+.cohort table.metrics :is(colgroup,thead){display:none}
+.cohort table.metrics tbody{display:block}
+.cohort table.metrics tbody tr{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:12px 14px;border-bottom:1px solid var(--glass-line)}
+.cohort table.metrics tbody tr:last-child{border-bottom:0}
+.cohort table.metrics :is(th,td){padding:0;border-bottom:0;overflow-wrap:anywhere}
+.cohort table.metrics td[data-label]::before{content:attr(data-label);display:block;font-size:var(--text-xs);font-weight:600;color:var(--muted)}
+}
 .metrics .meta{display:block;font-size:var(--text-xs);color:var(--muted)}
 .metrics .unit{color:var(--muted);font-size:var(--text-xs)}
 .metrics .tok{display:block;white-space:nowrap}

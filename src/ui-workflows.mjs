@@ -999,7 +999,7 @@ const WORKFLOW_STYLE = `
 .unavailable{margin:6px 0;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:var(--radius);font-size:var(--text-md)}
 .muted{color:var(--muted);font-size:var(--text-sm);font-weight:400}
 .runs-split{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 20px}
-.runs-main{flex:3 1 560px;min-width:0}
+.runs-main{flex:3 1 660px;min-width:0}
 .runs-scroll{overflow-x:auto;max-width:100%;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
 :is(table.runs,table.workflows){width:100%;border-collapse:separate;border-spacing:0;font-size:var(--text-md)}
 :is(table.runs,table.workflows) :is(th,td){padding:10px 14px;text-align:left;border-bottom:1px solid var(--glass-line);vertical-align:top}
@@ -1025,6 +1025,7 @@ details.fold{margin:8px 0 0}
 .runs-main .run-pick{display:block;margin:4px 0 0}
 .runs-main .ov-over{max-width:12ch;white-space:normal}
 .runs-main .ov-usual{flex-direction:column;align-items:flex-start}
+.runs-main .ov-bar{flex:none;width:4em}
 }
 .run-pick{margin-left:8px;padding:3px 8px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);font:inherit;font-size:var(--text-xs);background:var(--glass-2);color:var(--text);cursor:pointer}
 .run-pick[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent)}

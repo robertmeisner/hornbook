@@ -222,10 +222,14 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
           return [row.querySelector('.ov-over').textContent, row.querySelector('.run-step').textContent,
             box.scrollWidth - box.clientWidth, row.querySelector('.run-step').getBoundingClientRect().width];
         })()`);
-        assert.match(layout[0], /over usual/);
+        assert.equal(layout[0], 'over usual by 2 h 15 min');
         assert.match(layout[1], /review.*assigned high.*audit.*assigned high/);
         assert.equal(layout[2], 0, JSON.stringify(layout));
-        if (width >= 1280) assert.ok(layout[3] >= (width === 1440 ? 150 : 120), JSON.stringify(layout));
+        if (width >= 1280) {
+          assert.ok(layout[3] >= (width === 1440 ? 150 : 120), JSON.stringify(layout));
+          assert.equal(await evaluate(`document.querySelector('.run-panel').getBoundingClientRect().left >=
+            document.querySelector('.runs-main').getBoundingClientRect().right`), true);
+        }
       });
     }
   });

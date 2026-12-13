@@ -1024,8 +1024,7 @@ details.fold{margin:8px 0 0}
 .runs-main table.runs :is(th,td){padding-inline:6px}
 .runs-main .run-pick{display:block;margin:4px 0 0}
 .runs-main .ov-over{max-width:12ch;white-space:normal}
-.runs-main .ov-usual{flex-direction:column;align-items:flex-start}
-.runs-main .ov-bar{flex:none;width:4em}
+.runs-main .ov-usual{display:grid;grid-template-columns:minmax(4em,max-content)}
 }
 .run-pick{margin-left:8px;padding:3px 8px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);font:inherit;font-size:var(--text-xs);background:var(--glass-2);color:var(--text);cursor:pointer}
 .run-pick[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent)}

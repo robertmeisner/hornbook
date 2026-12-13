@@ -48,7 +48,7 @@ function state({ project, remote }, backlog) {
   return {
     local: git(project, 'show-ref'),
     remote: git(remote, 'show-ref'),
-    tasks: backlog ? task(project, ['list', '--json']).tasks.map(({ id, title, stage }) => [id, title, stage]) : [],
+    tasks: backlog ? task(project, ['list', '--json', '--no-fetch']).tasks.map(({ id, title, stage }) => [id, title, stage]) : [],
   };
 }
 

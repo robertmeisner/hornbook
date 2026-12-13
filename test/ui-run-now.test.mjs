@@ -51,7 +51,7 @@ async function start(t, runs) {
     const r = runs[id];
     if (r.unreadable) throw new Error('archon exited 1');
     const done = (r.done ?? []).map(([nodeId, ago, ms]) => ({ nodeId, state: 'completed', startedAt: iso(60 * MIN - ago * MIN), durationMs: ms * MIN }));
-    return { ...objectOf(id, r), nodes: [...done, ...(r.step ? [{ nodeId: r.step, state: 'running', startedAt: iso(60 * MIN - r.startMin * MIN), durationMs: null }] : [])] };
+    return { ...objectOf(id, r), nodes: [...done, ...(r.step ? [{ nodeId: r.step, state: r.state ?? 'running', startedAt: iso(60 * MIN - r.startMin * MIN), durationMs: null }] : [])] };
   };
   const out = output();
   const signals = new EventEmitter();
@@ -83,12 +83,37 @@ test('the coordinator sees the question at a decision wait', async (t) => {
   assert.match(block, /What to do<\/dt><dd>.*coordinator.*answer.*Keep &lt;draft&gt;\?/i);
 });
 
-test('unreadable steps direct the coordinator to the log', async (t) => {
-  const url = await start(t, { [ID(1)]: { status: 'running', unreadable: true } });
+test('a parallel step ends after the current step started', async (t) => {
+  const url = await start(t, { [ID(1)]: { status: 'running', step: 'review-r2', startMin: 12, done: [['notes', 3, 2]] } });
+  const block = blockOf(await page(url, `/p/shop/workflows/run/${ID(1)}`));
+  assert.match(block, /12 min 00 s of usual/);
+  assert.match(block, /Last movement<\/dt><dd><time[^>]+>1 min ago/);
+});
+
+for (const status of ['running', 'paused']) test(`unreadable steps direct the coordinator to the log when ${status}`, async (t) => {
+  const url = await start(t, { [ID(1)]: { status, unreadable: true } });
   const block = blockOf(await page(url, `/p/shop/workflows/run/${ID(1)}`));
   assert.match(block, /Last movement<\/dt><dd>Unknown/);
   assert.match(block, /What to do<\/dt><dd>.*coordinator.*run log/i);
+  assert.doesNotMatch(block, /answer|question/i);
   assert.doesNotMatch(block, /no step has started yet/);
+});
+
+for (const [scenario, detail, resumeAt] of [
+  ['failed', { state: 'failed' }, '2026-12-01T14:00:00Z'],
+  ['waiting', {}],
+  ['invalid reset', {}, 'invalid'],
+  ['unreadable', { unreadable: true }, '2026-12-01T15:00:00+01:00'],
+]) test(`quota pause with ${scenario} step tells people to wait`, async (t) => {
+  const wait = { kind: 'quota', nodeId: 'implement', resumeAt };
+  const url = await start(t, { [ID(1)]: { status: 'paused', step: wait.nodeId, startMin: 5, wait, ...detail } });
+  const body = await page(url, `/p/shop/workflows/run/${ID(1)}`);
+  const card = body.slice(body.indexOf('id="outcome"'), body.indexOf('<details class="wf-fold">'));
+  assert.doesNotMatch(card, /answer|question/i);
+  assert.match(card, /outcome-paused[^]*?provider limit/i);
+  assert.match(card, /What to do<\/dt><dd>Wait.*Archon retries automatically/i);
+  assert.match(card, scenario === 'waiting' || scenario === 'invalid reset' ? /retry time is unknown/i : /2026-12-01 14:00.*UTC/);
+  if (!detail.state && !detail.unreadable) assert.doesNotMatch(body, /waiting for an answer/i);
 });
 
 test('now and next', async (t) => {
@@ -140,6 +165,7 @@ test('commands', async (t) => {
     assert.ok(fold, `run ${id.slice(0, 8)} has its command list inside a fold`);
     assert.equal(fold[1], ' class="more"', 'the shared fold, closed');
     assert.equal(fold[2], 'Commands', 'with the summary Commands');
+    assert.match(block, /Use your hb name to wait until the run pauses or finishes and record a result only when it finishes\.<div><code class="now-cmd">hb run --wait/);
     assert.ok(command(block, `hb run --wait ${id} --as &lt;you&gt;`), `run ${id.slice(0, 8)} shows its wait command with a copy button`);
     assert.ok(command(block, `hb run --cancel ${id}`), `run ${id.slice(0, 8)} shows its cancel command with a copy button`);
   }

@@ -17,7 +17,7 @@ export const SECTIONS = {
   description: { title: 'Description', marker: 'SECTION:DESCRIPTION', hint: 'Write two to four plain sentences for a person with no context: what the task achieves and why. Type the text between the marker lines below.' },
   scope: { title: 'Scope', marker: 'SECTION:HB_SCOPE', hint: 'What the change includes, as plain statements a builder can check. Type the text between the marker lines below.' },
   excluded: { title: 'Excluded', marker: 'SECTION:HB_EXCLUDED', hint: 'What the change must not do, so the builder does not widen it. Type the text between the marker lines below.' },
-  acceptance: { title: 'Acceptance Criteria', marker: 'AC', list: true, hint: 'Checks that can be observed, one per line as `- [ ] text`. Type the items between the marker lines below.' },
+  acceptance: { title: 'Acceptance Criteria', marker: 'AC', list: true, hint: 'Checks that can be observed, one per line as `- [ ] text`. Include one check that tries the result for real. Start it with `after-landing:` if only the merged result can show it. Type the items between the marker lines below.' },
   dod: { title: 'Definition of Done', marker: 'DOD', list: true, hint: 'Checks every change must pass before review, one per line as `- [ ] text`. Type the items between the marker lines below.' },
   plan: { title: 'Implementation Plan', marker: 'SECTION:PLAN', hint: 'The steps to build it, numbered, with the files each step touches. Type the text between the marker lines below.' },
   questions: { title: 'Open Questions', marker: 'SECTION:HB_QUESTIONS', hint: 'Open questions, one per line as `- [ ] text`; start one with `material:` if it blocks READY. Type the items between the marker lines below.' },
@@ -192,9 +192,23 @@ export function setField(raw, key, value) {
 }
 
 // Backlog.md file name: lowercase prefix, title with unsafe characters replaced by dashes.
-export function taskFileName(id, title) {
+export function fullTaskFileName(id, title) {
   const clean = String(title).replace(/[<>:"/\\|?*\x00-\x1F'`#%&{}$!@+=,;^~[\]]/g, '').trim().replace(/\s+/g, '-').replace(/-+/g, '-');
   return `${id.toLowerCase()} - ${clean || 'task'}.md`;
+}
+
+export function taskFileName(id, title) {
+  const full = fullTaskFileName(id, title);
+  if (Buffer.byteLength(full) <= 240) return full;
+  let name = `${id.toLowerCase()} - `;
+  let remaining = 240 - Buffer.byteLength(name + '.md');
+  if (remaining < 0) throw new Error('task id too long for filename');
+  for (const character of full.slice(name.length, -3)) {
+    remaining -= Buffer.byteLength(character);
+    if (remaining < 0) break;
+    name += character;
+  }
+  return name + '.md';
 }
 
 export function normativeValues(task) {

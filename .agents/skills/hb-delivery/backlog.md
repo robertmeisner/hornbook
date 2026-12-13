@@ -31,6 +31,8 @@ Write the task for the people who read the backlog first, then for the agents wh
 
 `hb task save` prints one `note: <id>:` line when the title or the opening holds backticked code, a file path or a function call, and still saves the task. A grill reports a breach of the three rules as a should finding, never a blocker.
 
+**Try it for real.** When a task adds or changes something people or other programs use, write one criterion that tries it once as they would with the project's own data or the real program. Say what to expect. If the build can do this in its own worktree without writing, sending or paying anything, it runs the check and saves the output in `$ARTIFACTS_DIR/task-record.md`. Otherwise start the criterion with `after-landing:` and check it before acceptance. Internal cleanups and tests nobody uses directly need no such check. A missing check is a should finding, never a blocker.
+
 Then set the other fields in the task file:
 
 - **po**, **owner**, **coordinator**, **implementer**: who decides what the task is, who accepts the result, who adjudicates findings and integrates, and who may claim it: an actor id such as `claude:me`, or `pool:agents` for any agent. They come from the role defaults; an agent does not edit them. An empty one is set by the person, in the file, saved as themselves with `hb task save <id> --as human:<name>`. A recorded delegate acts under its own name; `hb task history` and `hb task who` show the delegations the project records. Never invent a delegation or approval words. One actor may hold several roles.

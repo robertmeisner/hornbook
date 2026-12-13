@@ -89,7 +89,8 @@ if (slot) {
   env[ADMITTED_ENV] = '1';
   // Its share of the cores under the limit the slot was taken under (DH-1644): the slot names the project the host
   // admitted, whose hornbook.json may set its own limit, and this process's folder may be another one.
-  const workers = heavyWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env, slot.project).limit });
+  // A short overlap must not halve the landing's worker budget for the entire suite.
+  const workers = heavyWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env, slot.project).limit, taken: 1 });
   if (workers !== null) env[WORKERS_ENV] = String(workers);
 }
 const child = spawn(command, { shell: true, cwd: process.cwd(), stdio: 'inherit', windowsHide: true, env });

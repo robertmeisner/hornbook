@@ -14,7 +14,7 @@ The first version listed here. It describes what Hornbook offers at this point r
 
 - A backlog of small tasks with acceptance criteria, kept on its own branch of the project's Git repository, with every approval, review and acceptance recorded beside the task.
 - Workflows that refine a task, build it with an AI coding agent, have a separate agent review it, run the project's own checks and leave the result for a person to accept.
-- Parallel builds in separate worktrees, landed one at a time onto the integration branch.
+- Builds run in parallel in separate worktrees. Finished tasks land together on the integration branch as one batch after one run of all the checks.
 - A local web view of the backlog, the runs and the project's documents.
 - Run reports of time, tokens and cost per run and per release.
 - A check that finds home folder paths, e-mail addresses and listed private words in files before they are shared.

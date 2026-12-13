@@ -10,6 +10,8 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { lockFingerprint } from './resolve.mjs';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { admittedEnv, atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';
@@ -23,7 +25,7 @@ import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, rerunAlone, resultsList,
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, PROSE, wordMergeFile } from './wordmerge.mjs';
 import { toolWaitLine, toolWaits } from './tools.mjs';
-import { sharedWorkflowFile, statePath } from './names.mjs';
+import { lockName, sharedWorkflowFile, statePath } from './names.mjs';
 import { upgradeBuilding } from './upgrade-mark.mjs';
 
 const ACTOR = /^[a-z]+:\S+$/;
@@ -234,6 +236,49 @@ const leftOut = (task, left) => `${task}: left out: ${left.join(', ')} conflict$
 // Why a fast-lane task cannot join, naming the command that attests its diff where one would (DH-1717).
 const fastLaneWhy = (f) => (f.next ? `${f.reason}; inspect the diff and attest it with ${f.next}` : f.reason);
 
+// Only the two entry maps merge below the top level. A version and its hashes must travel together.
+function mergeLock(wt, file) {
+  const stages = [];
+  const record = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  for (const stage of [1, 2, 3]) {
+    const blob = git(wt, 'show', `:${stage}:${file}`);
+    if (!blob.ok) return { left: 1, note: `missing or unreadable stage ${stage}` };
+    let lock;
+    try { lock = JSON.parse(blob.stdout); }
+    catch { return { left: 1, note: `stage ${stage} is not JSON` }; }
+    if (!record(lock) || !record(lock.components) || (lock.bases !== undefined && !record(lock.bases))
+      || !Object.values(lock.components).every(record) || !Object.values(lock.bases ?? {}).every(record)) {
+      return { left: 1, note: `invalid lock in stage ${stage}` };
+    }
+    stages.push(lock);
+  }
+
+  const [original, landing, task] = stages;
+  const keepBases = original.bases ? landing.bases && task.bases : landing.bases || task.bases;
+  let ours;
+  for (const group of [null, 'components', 'bases']) {
+    const maps = stages.map((lock) => new Map(Object.entries(group ? lock[group] ?? {} : lock)));
+    const [base, current, incoming] = maps;
+    for (const key of new Set([...base.keys(), ...incoming.keys()])) {
+      if (!group && ['components', 'bases', 'fingerprint'].includes(key)) continue;
+      const old = base.get(key), next = incoming.get(key);
+      if (isDeepStrictEqual(old, next) || isDeepStrictEqual(current.get(key), next)) continue;
+      if (!isDeepStrictEqual(current.get(key), old)) {
+        return { left: 1, note: `both sides changed ${group ? group + '.' : ''}${key} differently` };
+      }
+      if (next === undefined) current.delete(key);
+      else current.set(key, next);
+    }
+    if (!group) ours = Object.fromEntries(current);
+    else if (current.size || group === 'components' || keepBases) {
+      ours[group] = Object.fromEntries(current);
+    } else delete ours.bases;
+  }
+  ours.fingerprint = lockFingerprint(ours.components, ours.bases);
+  writeJsonAtomic(path.join(wt, file), ours);
+  return { left: 0, note: 'merged by entry and recalculated the fingerprint' };
+}
+
 // Merges one task onto the lane; a task whose merge conflicts is left out with a hand-off for its builder. `earlier` holds
 // the steps of the lane this one replaces: a step with the same base and reviewed head is fast-forwarded to, not merged
 // again, so the commit id and every recheck recorded for it stay (a new merge of the same parents would get a new id).
@@ -282,8 +327,10 @@ function addTask(project, lane, task, lines, earlier = []) {
       throw new Error(`${task}: git could not merge ${short(bh)} and reports no conflicted file; the lane stays at ${short(base)}`);
     }
     const left = [];
+    const lock = lockName(project);
     for (const f of files) {
-      const r = PROSE.test(f) ? wordMergeFile(wt, f) : { merged: 0, left: 1, note: 'not a prose file, so it is not merged word by word' };
+      const r = f === lock ? mergeLock(wt, f)
+        : PROSE.test(f) ? wordMergeFile(wt, f) : { merged: 0, left: 1, note: 'not a prose file, so it is not merged word by word' };
       lines.push(`${task}: ${f}: ${r.note ?? `${r.merged} block(s) merged word by word, ${r.left} left`}`);
       if (r.left) left.push(f);
     }
@@ -303,7 +350,11 @@ function addTask(project, lane, task, lines, earlier = []) {
     }
     out(wt, 'add', '--', ...files);
     out(wt, 'commit', '-q', '-F', message);
-    how = `conflict merged word by word: ${files.join(' ')}`;
+    const prose = files.filter((f) => f !== lock);
+    how = [
+      files.includes(lock) && `merged ${lock} by entry`,
+      prose.length && `conflict merged word by word: ${prose.join(' ')}`,
+    ].filter(Boolean).join('; ');
   }
   lane.conflicts = (lane.conflicts ?? []).filter((c) => c.task !== task);
   addStep(project, lane, { task, base, reviewedHead: rh, branchHead: bh, how, files }, lines);

@@ -660,8 +660,8 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
         .map((r) => ({ ...activeRow(r, now, client, finished), ...(r.status === 'paused' && parks.has(r.id) && { park: parks.get(r.id) }) })),
     toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route, finished })),
   };
-  // Local state only, so it reads the same with or without the fetch.
   const lane = part(() => laneWaiting(project));
+  if (finished && !lane.unavailable) lane.refused = lane.refused.filter((r) => !finished.has(r.task));
   let staleBranches = backlog.unavailable ? { unavailable: backlog.unavailable } : part(() => staleOf(project, backlog, active, route));
   if (fetchErr && Array.isArray(staleBranches)) staleBranches = { entries: staleBranches, unavailable: fetchErr };
   const tasks = part(() => tasksOf(read));

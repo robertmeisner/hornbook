@@ -1893,7 +1893,6 @@ const commands = {
     };
     if (r.spend?.unmetered.length) console.error(`unmetered steps: ${r.spend.unmetered.join(', ')}`);
     quotaNote(r);
-    // A collection failure goes to stderr; a line goes to stdout, unless stdout already carries the proposal bytes.
     const suggestionsTo = (print) => {
       // The sentinel is in the summary only; printing it would put a line after every run's JSON.
       if (r.suggestions?.line && r.suggestions.line !== 'no suggestions') print(`suggestions: ${r.suggestions.line}`);
@@ -1925,7 +1924,7 @@ const commands = {
     deliverablesNote(r);
     if (stopNotice(r)) console.error(stopNotice(r));
     if (r.readOnly) { costLine(recoveryCosts); console.error(STORED_VERDICT(r.run)); return groomNext(r, actor); }
-    suggestionsTo((line) => console.log(line));
+    suggestionsTo(opts.json ? console.error : console.log);
     if (r.recorded?.unchanged) console.error(`already recorded: run ${r.run} was recorded before; this call added nothing`);
     costs();
     timed('retire', () => retire(r));

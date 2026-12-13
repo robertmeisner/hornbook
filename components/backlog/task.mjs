@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { plainTextFindings } from './lib/plain-text.mjs';
 import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from './lib/fixes.mjs';
-import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
+import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, fullTaskFileName, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, outsideRepository, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
@@ -3854,14 +3854,17 @@ const commands = {
     const sinceMs = Date.parse(since);
     const settings = parallelSettings(model.hb);
     const holders = pathHolders(model);
-    const needsYou = [], done = [], claims = [], next = [];
+    const needsYou = [], finished = [], done = [], claims = [], next = [];
     const material = (text) => text.replace(/^material:\s*/i, '').replace(/^owner:\s*/i, '').replace(/\r?\n/g, ' ').trim();
     // AC #3: one item per reason, tasks in ordinal order and Decision before PO approval before Acceptance.
     // DH-1317: ended tasks hold no item; each item names the role holder it waits on, whether that is a person (an
     // empty holder too: someone must be named) and the newest receipt time as the wait's start.
     for (const t of byOrdinal(model)) {
       const d = model.derived(t.id);
-      if (ended(d.stage)) continue;
+      if (ended(d.stage)) {
+        finished.push(t.id);
+        continue;
+      }
       const roles = effectiveRoles(model, t);
       const since = (model.receipts.get(t.id) ?? []).map((r) => r.at).filter((at) => Number.isFinite(Date.parse(at)))
         .reduce((a, b) => (a && Date.parse(a) >= Date.parse(b) ? a : b), null);
@@ -3919,7 +3922,7 @@ const commands = {
       }
     }
     if (tests) delete tests.order;
-    const data = { ledger: model.commit, now, since, needsYou, done, claims, next, tests };
+    const data = { ledger: model.commit, now, since, needsYou, finished, done, claims, next, tests };
     const testsText = (t) => (t.pass === null ? `count not recorded (${t.checks.map((c) => `${c.name} exit ${c.exitCode}`).join(', ')})` : `${t.pass}/${t.total}`);
     const line = (kind, items) => items.map((i) => `${kind} ${i.id} ${i.outcome}: ${i.result}`);
     print(opts, data, () => [
@@ -4334,7 +4337,7 @@ function migrateManifest(opts) {
     if (!/^[A-Z]+-\d+$/.test(m.id ?? '') || !nonempty(m.title) || /[\r\n]/.test(m.title)) throw new Error('invalid canonical id or title');
     if (ids.has(m.id)) throw new Error(`duplicate task id: ${m.id}`);
     ids.set(m.id, t);
-    const filename = taskFileName(m.id, m.title).toLowerCase();
+    const filename = fullTaskFileName(m.id, m.title).toLowerCase();
     if (filename.length > 240 || /[. ]\.md$/.test(filename) || filenames.has(filename)) throw new Error('unsafe or duplicate task filename');
     filenames.add(filename);
     for (const [k, v] of Object.entries(m)) if (!metaKeys.has(k) || (lists.has(k) ? !list(v) : k === 'ordinal' ? !Number.isSafeInteger(v) || v < 1 : typeof v !== 'string')) throw new Error(`invalid metadata: ${k}`);

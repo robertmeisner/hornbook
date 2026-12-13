@@ -422,7 +422,7 @@ test('compiled evidence uses the matching digest even without source files', () 
       globalThis.HB_METRICS_HASH = ${JSON.stringify(hash)};
       const read = fs.readFileSync;
       fs.readFileSync = (file, ...args) => {
-        if (file instanceof URL && file.pathname.endsWith('/metrics-tools.mjs')) throw Error('no source');
+        if (args[0] === 'utf8' && file instanceof URL && file.pathname.endsWith('/metrics-tools.mjs')) throw Error('no source');
         return read(file, ...args);
       };
     `);

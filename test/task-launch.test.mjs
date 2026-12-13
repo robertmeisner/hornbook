@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { git } from './backlog-helpers.mjs';
+import { takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { fixture } from './launch-fixture.mjs';
 
 test('linked grooms overlap before listing and restore the public ref', async t => {
@@ -13,9 +14,11 @@ test('linked grooms overlap before listing and restore the public ref', async t 
   await first.reached('fetch-DH-1');
   assert.equal(tracking(), tip(p));
   const second = start(2, side);
-  await second.reached('prepared-DH-2');
-  mark('cut');
+  await second.reached('snapshot-DH-2');
+  mark('cut-DH-1');
   await first.reached();
+  await second.reached('fetch-DH-2');
+  mark('cut-DH-2');
   await second.reached();
   for (const run of [first, second]) {
     assert.equal(tip(f('wt-' + run.id)), tip(p));
@@ -29,16 +32,22 @@ test('linked grooms overlap before listing and restore the public ref', async t 
 test('last place admits ten builds and defers two until capacity returns', async t => {
   const { start, publish } = fixture(t, 12);
   const runs = [];
-  for (let i = 1; i <= 10; i++) {
+  for (let i = 1; i <= 9; i++) {
     const run = start(i);
     await run.reached();
     runs.push(run);
   }
-  const full = async i => assert.match((await start(i).done).out, /deferred: .*parallel.max 10/);
-  await full(11);
+  const contenders = [start(10), start(11), start(12)];
+  const results = await Promise.all(contenders.map(run => run.event()));
+  for (const [index, result] of results.entries()) {
+    if (typeof result === 'string') runs.push(contenders[index]);
+    else assert.match(result.out, /deferred: .*parallel.max 10/);
+  }
+  assert.equal(runs.length, 10);
   for (const run of runs) publish(run.id);
   for (const run of runs) assert.equal((await run.done).code, 0);
-  await full(12);
+  const retry = contenders.find(run => !runs.includes(run));
+  assert.match((await start(Number(retry.id.slice(3))).event()).out, /deferred: .*parallel.max 10/);
 });
 
 for (const mode of ['warn', 'refuse']) test('lower limit counts pending builds in ' + mode + ' mode', async t => {
@@ -71,4 +80,16 @@ test('dead starter before supervisor handoff leaves both tasks free to launch', 
     publish(run.id);
     assert.equal((await run.done).code, 0);
   }
+});
+
+test('automatic refresh takes exclusive admission without blocking on its own reservation', t => {
+  const { p } = fixture(t, 0);
+  const own = takeTaskLaunchLock(p, 'DH-1', 'codex:w1', 'launch');
+  const other = takeTaskLaunchLock(p, 'DH-2', 'codex:w1', 'launch');
+  assert.throws(own.reserveRefresh, /held .*DH-2/);
+  other();
+  const release = own.reserveRefresh();
+  assert.throws(() => takeTaskLaunchLock(p, 'DH-2', 'codex:w1', 'launch'), /held .*DH-1/);
+  release();
+  own();
 });

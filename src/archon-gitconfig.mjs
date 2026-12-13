@@ -188,8 +188,8 @@ const realClock = { now: () => performance.now(), sleep: pause };
 
 // The lock is `<file>.lock`, the name Git uses for config writes, so Git writers and hb exclude each other. It is taken with
 // O_EXCL and held by this process only once created; a lock held by another process is never removed here.
-function acquire(lock, clock) {
-  const until = clock.now() + LOCK_MS;
+function acquire(lock, clock, waitMs = LOCK_MS) {
+  const until = clock.now() + waitMs;
   for (;;) {
     try {
       fs.closeSync(fs.openSync(lock, 'wx'));
@@ -272,7 +272,7 @@ export function harnessGitConfig(env = process.env, clock = realClock) {
 // directory, so its steps keep the shared configuration. Archon's fetch still writes origin's tracking ref for <base>, so
 // that ref's earlier value is kept here and restored by restoreBaseView once the worktree is cut.
 const GLOB = /[*?[\\]/;
-export function workflowBaseView(project, route, base, tip, env = process.env) {
+export function workflowBaseView(project, route, base, tip, env = process.env, detached = false) {
   const gitDir = run('git', ['rev-parse', '--absolute-git-dir'], { cwd: project, allowFail: true }).stdout.trim();
   // Git matches insteadOf against the configured URL, before the person's own rewrites; fetch uses the first value.
   // shortcut: a personal rule keyed on origin's whole URL ties with this one and wins; key it on a prefix if that is ever needed.
@@ -281,7 +281,6 @@ export function workflowBaseView(project, route, base, tip, env = process.env) {
   if (!gitDir || GLOB.test(gitDir)) throw new Error(`hb: the Git directory of ${project} cannot be named in a Git condition; nothing launched`);
   if (!originUrl) throw new Error('hb: Archon cuts a run from origin, and this checkout has no origin remote; nothing launched');
   const ref = `refs/remotes/origin/${base}`;
-
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-view-'));
   const file = path.join(dir, 'view.gitconfig');
   // Origin follows no tags, prunes nothing and keeps its HEAD ref, so the fetch writes only the base's tracking ref.
@@ -292,19 +291,30 @@ export function workflowBaseView(project, route, base, tip, env = process.env) {
   }
   fs.chmodSync(file, 0o600);
   const count = Number(env.GIT_CONFIG_COUNT) || 0;
-  // The supervisor releases this per-ref lock as soon as the branch is cut.
-  const lock = path.join(commonDir(project), 'hb', 'view-' + sha256(ref) + '.lock');
+  const view = { dir, ref, tip, env: { GIT_CONFIG_COUNT: String(count + 1), [`GIT_CONFIG_KEY_${count}`]: `includeIf.gitdir:${gitDir}.path`, [`GIT_CONFIG_VALUE_${count}`]: file } };
+  if (!detached) lockBaseView(project, view);
+  return view;
+}
+
+// A detached supervisor takes the snapshot itself, after the launcher hands
+// off. Its lifetime covers the fetch even if the launcher goes away.
+export function lockBaseView(project, view) {
+  const lock = path.join(commonDir(project), 'hb', 'view-' + sha256(view.ref) + '.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });
-  try { acquire(lock, realClock); }
-  catch (error) { fs.rmSync(dir, { recursive: true, force: true }); throw error; }
-  const old = run('git', ['rev-parse', '-q', '--verify', ref], { cwd: project, allowFail: true }).stdout.trim() || null;
-  return { dir, ref, old, tip, lock, env: { GIT_CONFIG_COUNT: String(count + 1), [`GIT_CONFIG_KEY_${count}`]: `includeIf.gitdir:${gitDir}.path`, [`GIT_CONFIG_VALUE_${count}`]: file } };
+  try { acquire(lock, realClock, 300000); }
+  catch (error) { fs.rmSync(view.dir, { recursive: true, force: true }); throw error; }
+  view.lock = lock;
+  view.old = run('git', ['rev-parse', '-q', '--verify', view.ref], { cwd: project, allowFail: true }).stdout.trim() || null;
 }
 
 // Puts origin's tracking ref back to its value before the launch, unless something else moved it since Archon wrote it,
 // and removes the view. Waits while the run branch is not cut yet (Archon still reads the ref), unless `force`.
 export function restoreBaseView(project, view, runBranch, force = false) {
   if (!view || view.restored) return;
+  if (!view.lock) {
+    fs.rmSync(view.dir, { recursive: true, force: true });
+    return;
+  }
   const at = (...args) => run('git', args, { cwd: project, allowFail: true });
   if (!force && runBranch && !at('rev-parse', '-q', '--verify', `refs/heads/${runBranch}`).ok) return;
   const now = at('rev-parse', '-q', '--verify', view.ref).stdout.trim() || null;
@@ -313,6 +323,6 @@ export function restoreBaseView(project, view, runBranch, force = false) {
     else at('update-ref', '-d', view.ref, now);
   }
   fs.rmSync(view.dir, { recursive: true, force: true });
-  if (view.lock) fs.unlinkSync(view.lock);
+  fs.unlinkSync(view.lock);
   view.restored = true;
 }

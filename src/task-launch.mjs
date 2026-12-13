@@ -103,7 +103,7 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
       // A matching identity is the delivery itself, still running: wait for it rather than escalate.
       // A launch of another task holds the lock only until Archon names its run (DH-938), so hb deliver may wait for it (DH-1419).
       if (live.identity === held.identity && ['register', 'admission', 'activation'].includes(held.kind))
-        return { busy: held.kind, blocked: { outcome: 'blocked', task: id, reason, nextAction: 'Retry after the holder finishes.' } };
+        return { busy: held.kind, holder: held.task, blocked: { outcome: 'blocked', task: id, reason, nextAction: 'Retry after the holder finishes.' } };
       if (live.identity === held.identity && held.kind === 'launch' && held.task !== id) return { busy: 'launch', project: held.project, blocked: { outcome: 'blocked', task: id, reason, nextAction: `a launch of task ${held.task ?? 'unknown'} is being admitted or named; wait for Archon to name its run, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
       if (live.identity === held.identity) return { blocked: { outcome: 'blocked', task: id, reason, nextAction: `wait for that delivery to finish, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
     }
@@ -186,7 +186,7 @@ export const deferredLaunch = (reason) => Object.assign(new Error(reason), { lau
 export async function acquireWaiting(acquire, { waitMs, pollMs = 2000, pause }) {
   let result = acquire();
   for (let waited = 0; result.busy === 'launch' && waited < waitMs; waited += pollMs) {
-    await pause(pollMs);
+    await pause(Math.min(pollMs, waitMs - waited));
     result = acquire();
   }
   return result;
@@ -199,7 +199,7 @@ export function takeTaskLaunchLock(project, id, actor, kind = null) {
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const record = lockRecord(lock, id, actor, lockProcess, kind);
   if (record.blocked) throw deferredLaunch(record.blocked.reason);
-  if (kind === 'launch') return reserveStart(path.dirname(lock), id, actor, record);
+  if (kind === 'launch') return reserveStart(project, path.dirname(lock), id, actor, record);
   const acquired = acquireExclusive(project, lock, id, actor, record);
   if (acquired.blocked) throw Object.assign(deferredLaunch(acquired.blocked.reason), acquired.busy ? { busy: acquired.busy } : {});
   return () => record.release(lock);
@@ -217,16 +217,19 @@ const syncPause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)
 export function takeActivationLock(project, actor = 'activation', { waitMs = 300000, pollMs = 1000, pause = syncPause, say = console.error } = {}) {
   if (!commonDir(project)) return () => {};
   let waited = 0;
+  const began = performance.now();
   for (;;) {
     try { return takeTaskLaunchLock(project, 'activation', actor, 'activation'); } catch (e) {
       if (!e.launchDeferred) throw e;
-      if (e.busy !== 'launch' || waited >= waitMs) throw new Error(`activation refused, nothing written: a task launch or another activation holds the project launch reservation (${e.message}); ${waited ? `waited ${Math.round(waited / 1000)} s; ` : ''}retry when it ends`);
+      const remaining = waitMs - Math.max(waited, performance.now() - began);
+      if (e.busy !== 'launch' || remaining <= 0) throw new Error(`activation refused, nothing written: a task launch or another activation holds the project launch reservation (${e.message}); ${waited ? `waited ${Math.round(waited / 1000)} s; ` : ''}retry when it ends`);
       if (!waited) {
         const [, pid = 'unknown', task = 'unknown'] = /process (\d+) on .*? for task ([^;\s]+)/.exec(e.message) ?? [];
         say(`activation: waiting up to ${Math.round(waitMs / 1000)} s for the launch of task ${task} (process ${pid}) to be named`);
       }
-      pause(pollMs);
-      waited += pollMs;
+      const delay = Math.min(pollMs, remaining);
+      pause(delay);
+      waited += delay;
     }
   }
 }

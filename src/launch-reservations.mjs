@@ -21,10 +21,10 @@ function acquire(file, id, actor, record, options, ordinary = false) {
 }
 
 function requireLock(result) {
-  if (result.blocked) throw Object.assign(deferredLaunch(result.blocked.reason + '; retry when the holder finishes'), { busy: result.busy });
+  if (result.blocked) throw Object.assign(deferredLaunch(result.blocked.reason), { busy: result.busy });
 }
 
-export function reserveStart(dir, id, actor, record) {
+export function reserveStart(project, dir, id, actor, record) {
   const gate = path.join(dir, 'delivery.lock');
   const file = startFile(dir, id);
   const registration = lockRecord(gate, id, actor, lockProcess, 'register');
@@ -32,24 +32,32 @@ export function reserveStart(dir, id, actor, record) {
   requireLock(acquire(gate, id, actor, registration, {}, true));
   try {
     requireLock(acquire(file, id, actor, record));
-    return () => record.release(file);
+    const release = () => record.release(file);
+    release.reserveRefresh = () => {
+      const refresh = lockRecord(gate, id, actor);
+      if (refresh.blocked) throw deferredLaunch(refresh.blocked.reason);
+      requireLock(acquireExclusive(project, gate, id, actor, refresh, { ownStart: record.body }));
+      return () => refresh.release(gate);
+    };
+    return release;
   } finally { registration.release(gate); }
 }
 
 // Hold the gate while probing the exact owner of every reservation. A dead
 // launcher may already have handed off, so scan attempts after the locks.
 export function acquireExclusive(project, lock, id, actor, record, options = {}) {
-  const result = acquire(lock, id, actor, record, options);
+  const result = acquireDeliveryLock(lock, id, actor, record.body, { current: record.current, readProcess: lockProcess, ...options });
+  if (result.busy === 'register' && result.holder !== id) result.busy = 'launch';
   if (result.blocked) return result;
   const dir = path.dirname(lock);
   let keep = false;
   try {
     const starts = fs.readdirSync(dir).filter(name => /^start-.*\.lock$/.test(name));
-    starts.sort(name => path.join(dir, name) === startFile(dir, id) ? -1 : 0);
     let waiting;
     for (const name of starts) {
       const file = path.join(dir, name);
-      const probe = acquire(file, id, actor, record, { readProcess: options.readProcess ?? lockProcess });
+      if (options.ownStart && file === startFile(dir, id) && fs.readFileSync(file, 'utf8') === options.ownStart) continue;
+      const probe = acquireDeliveryLock(file, id, actor, record.body, { current: record.current, readProcess: options.readProcess ?? lockProcess });
       if (!probe.blocked) record.release(file);
       else if (probe.busy === 'launch') waiting ??= probe;
       else return probe;

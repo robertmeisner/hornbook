@@ -25,13 +25,19 @@ function engine(root) {
     fs.writeFileSync(file('supervisor-' + task), process.argv[1]);
     process.on('exit', () => mark('done-' + task));
   }
+  if (process.argv.includes('--supervise')) {
+    const open = fs.openSync;
+    fs.openSync = function (name, ...args) {
+      if (String(name).includes('/hb/view-')) mark('snapshot-' + task);
+      return open.call(this, name, ...args);
+    };
+  }
   if (!process.execPath.includes('/tools/archon/')) return;
   require('module').runMain = () => {};
   const [cmd, arg] = process.argv.slice(2);
   const rows = fs.readdirSync(root).filter(n => n.startsWith('row-')).map(n => JSON.parse(fs.readFileSync(file(n))));
   const send = data => { fs.writeSync(1, JSON.stringify(data)); process.exit(); };
   if (cmd === 'runs') {
-    mark('prepared-' + task);
     if (process.env.STOP_BEFORE && !fs.existsSync(file('stop'))) {
       mark('stop');
       fs.watch(root, () => { if (fs.existsSync(file('resume'))) process.exit(1); }); if (fs.existsSync(file('resume'))) process.exit(1); return;
@@ -52,13 +58,12 @@ function engine(root) {
       git('worktree', 'add', '-q', '-b', flag('--branch'), file('wt-' + task), flag('--from'));
       nameRun();
     };
-    if (task === 'DH-1') {
-      const watch = fs.watch(root, check);
-      function check() { if (fs.existsSync(file('cut'))) { watch.close(); cut(); } }
-      check();
-      return;
+    const watch = fs.watch(root, check);
+    function check() {
+      if (fs.existsSync(file('cut-' + task))) { watch.close(); cut(); }
     }
-    return cut();
+    check();
+    return;
   }
   nameRun();
   function nameRun() {
@@ -159,14 +164,19 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
       resolve({ code, out });
     }));
     runs.push(done);
-    return { id, child, done, async reached(name = 'pending-' + id) {
+    async function event(name = 'pending-' + id) {
       const cancel = new AbortController();
       const result = await Promise.race([wait(name, cancel.signal), done]).finally(() => cancel.abort());
-      if (result !== name) throw Error(result.out);
+      return result;
+    }
+    return { id, child, done, event, async reached(name) {
+      const result = await event(name);
+      if (typeof result !== 'string') throw Error(result.out);
     } };
   }
   t.after(async () => {
-    mark('cut');
+    mark('cut-DH-1');
+    mark('cut-DH-2');
     for (const name of fs.readdirSync(root).filter(n => n.startsWith('pending-'))) publish(name.slice(8));
     mark('finish');
     await Promise.all(runs);

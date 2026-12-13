@@ -15,7 +15,7 @@ import { ACTIVE, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJs
 import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
-import { restoreBaseView } from './archon-gitconfig.mjs';
+import { lockBaseView, restoreBaseView } from './archon-gitconfig.mjs';
 import { withProgress } from './progress.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { runSpend, spendStop } from './limits.mjs';
@@ -157,7 +157,8 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     // A handoff already holds the project launch reservation (DH-1173); it is the one this launch runs under.
     release = opts.reserved === true ? () => {} : takeTaskLaunchLock(project, id, opts.actor, 'launch');
     await opts.revalidate?.();
-    const guard = { id, inventory, reserved: opts.reserved, revalidateSource: !!opts.revalidate, release: () => { place?.(); release(); } };
+    const guard = { id, inventory, reserved: opts.reserved, reserveRefresh: release.reserveRefresh,
+      revalidateSource: !!opts.revalidate, release: () => { place?.(); release(); } };
     const check = (pending = new Map()) => {
       guard.pending = pending;
       // The run lists this check reads, by arguments: the preparation that follows reuses them (DH-1493). Reads after
@@ -609,7 +610,10 @@ export async function supervise() {
     });
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(endpoint(token), resolve); });
-  const beat = () => out(`heartbeat ${token} ${new Date().toISOString()}\n`);
+  const beat = () => {
+    out(`heartbeat ${token} ${new Date().toISOString()}\n`);
+    if (view?.lock && !view.restored) restoreBaseView(project, view, args?.[1]);
+  };
   out(`supervisor-pid ${process.pid}\n`);
   beat();
   // The launcher handed the attempt to the stager that started this supervisor; take it over before Archon starts so the
@@ -620,6 +624,7 @@ export async function supervise() {
   const beatTimer = setInterval(beat, timing.heartbeatMs);
   const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', '--workflow-source', '/input', boundary.message], boundary.state)
     : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env: { ...env, ...view?.env, ...memory?.env } };
+  if (view) lockBaseView(project, view);
   const child = spawnTaskArchon(attempt, command.bin, command.args, { cwd: project, env: command.env, engine: spec.engine, detached: DETACHED });
   const end = () => {
     if (!boundary) return endTree(child);

@@ -44,7 +44,7 @@ import { ACTIVE, RUN_ID, beginTaskAttempt, deferredLaunch, inspectTaskLaunch, la
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
-import { releaseAnchor } from './host.mjs';
+import { activeDrift, releaseAnchor } from './host.mjs';
 import { restoreRelease } from './release-restore.mjs';
 import { integrationBranch } from './session.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
@@ -2067,7 +2067,7 @@ export function checkTaskBranch(project, id, { integration = 'main', actor, rout
 // do not count), the project's own `hb task refresh` merges the integration branch into it once, and the strict check runs
 // again on the pushed result. A kept refusal adds one line saying why there was no refresh, or how the refresh failed (a
 // conflict names its files). `{ checked }`, plus a warning when the branch moved.
-function checkTaskBranchForRun(project, task, { integration, actor, route }) {
+function checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh }) {
   try {
     return { checked: checkTaskBranch(project, task, { integration, actor, route }) };
   } catch (err) {
@@ -2082,12 +2082,13 @@ function checkTaskBranchForRun(project, task, { integration, actor, route }) {
         : `a launch of ${task} is starting and not yet named by Archon`).join('; ')}. A paused run goes on with hb run --resume <run>; hb run --check records a run that has stopped.`);
     }
     let refreshed;
+    const release = reserveRefresh?.();
     try { refreshed = taskScript(project, ['refresh', task, '--as', actor, '--json'], { timeout: 5 * 60000 }); }
     catch (e) {
       const files = String(e.message).match(/conflicts in ([^;]+);/)?.[1];
       throw kept(files ? `The automatic refresh conflicts in ${files}. The manual route above resolves it.`
         : `The automatic refresh failed: ${String(e.message).split('\n')[0]}`);
-    }
+    } finally { release?.(); }
     return {
       checked: checkTaskBranch(project, task, { integration, actor, route }),
       warning: `hb: warning: refreshed ${route.alias}/hb/task/${task} from harness ${refreshed?.release?.from ?? '(newer)'} to ${refreshed?.release?.to ?? '(newer)'} before starting the run; hb task refresh merged ${route.alias}/${integration} and pushed it`,
@@ -2259,7 +2260,7 @@ function verifyLaunchSource(project, ref) {
   const shown = showState(spec => git(project, 'show', spec), ref, 'active.json');
   let saved;
   try { if (shown.ok) saved = JSON.parse(shown.stdout); } catch { /* refuse below */ }
-  if (!saved?.release || JSON.stringify(saved) !== JSON.stringify(readActive(project)))
+  if (!saved?.release || activeDrift(project, saved))
     throw deferredLaunch(`${ref} lacks the active release; commit the activation and make it available on the source branch, then retry`);
 }
 
@@ -2277,7 +2278,7 @@ function requireRunActor(kind, task, actor) {
   }
 }
 
-function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList, prepareSteps = false, refreshStale = true, profile, profileSelection, profileResolved = false } = {}) {
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList, prepareSteps = false, refreshStale = true, reserveRefresh, profile, profileSelection, profileResolved = false } = {}) {
   const kind = currentWorkflow(workflow);
   requireRunActor(kind, task, actor);
   // recordRun delivers the task a run's message names, so only a --task run may carry that prefix.
@@ -2328,7 +2329,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run hornbook-task --task ${task} --as ${actor}) to deliver.`);
     else {
       const result = !branch && refreshStale
-        ? checkTaskBranchForRun(project, task, { integration, actor, route })
+        ? checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh })
         : { checked: checkTaskBranch(project, task, { integration, actor, route }) };
       const { checked } = result;
       if (result.warning) warnings.push(result.warning);
@@ -3011,7 +3012,6 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   validateRunTargetOptions(workflow, { task, subject, head });
   if (guardedTaskLaunch?.check) {
     try { requireRunActor(kind, task, actor); } catch (error) { throw briefPointer(error); }
-    if (guardedTaskLaunch.revalidateSource) verifyLaunchSource(project, 'HEAD');
     guardedTaskLaunch.check();
   }
   if (kind === RECHECK) {
@@ -3064,7 +3064,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     }
     launch = kind === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
-    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env, prepareSteps: true, profile, profileSelection: selection, profileResolved: true });
+    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env, prepareSteps: true, reserveRefresh: guardedTaskLaunch?.reserveRefresh, profile, profileSelection: selection, profileResolved: true });
     if (guardedTaskLaunch?.revalidateSource && !noWorktree && (task || pre.baseTip))
       verifyLaunchSource(project, pre.baseTip ?? route.ref(pre.base));
   } catch (err) {
@@ -3199,7 +3199,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
   // The view numbers its GIT_CONFIG entry after those of the run environment it is merged into (DH-1551).
   const runEnv = runGitEnv(project, release.id, stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath));
-  view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip, runEnv) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target, runEnv) : null;
+  view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip, runEnv, !!launchId) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target, runEnv, !!launchId) : null;
   const prep = { engine: release.tools?.archon?.version, message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runEnv, gitConfig,
     route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
     warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...(disk ? [disk.line] : []), ...estimateLines],

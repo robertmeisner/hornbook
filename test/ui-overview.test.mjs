@@ -336,10 +336,51 @@ test('Done, last 24 hours keeps an Elapsed duration on one line', async () => {
   assert.match(OVERVIEW_VIEW.style, /^\.ov-nowrap\{(?:[^}]*;)?white-space:nowrap[;}]/m, 'the class keeps its text on one line');
 });
 
+const retryId = '22222222-0000-4000-8000-000000000002';
+async function failedPanel(reason, retry) {
+  const dir = box('attempt').root;
+  writeJournal(dir, box('attempt-journal'), [
+    { run: '11111111-0000-4000-8000-000000000001', task: 'DH-1', verdict: 'failed', at: iso(-2 * MIN), recordExtra: { problems: [reason] } },
+    ...(retry ? [{ run: retryId, verdict: 'passed', at: iso(-MIN), recordExtra: retry === 'manual' ? { provenance: { task: 'DH-1' } } : {} }] : []),
+  ]);
+  if (retry === 'adopted') {
+    const file = statePath(dir, 'runs.jsonl');
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    lines.find(row => row.launch && row.run === retryId).deliveryLaunch = { task: 'DH-1' };
+    fs.writeFileSync(file, lines.map(row => JSON.stringify(row)).join('\n') + '\n');
+  }
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
+  const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0, ownRuns: noRuns },
+    projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics });
+  return section(body, 'ov-done');
+}
+
+for (const retry of ['adopted', 'manual']) {
+  test(`a later ${retry} pass clears the open attempt`, async () => {
+    const panel = await failedPanel('checks failed', retry);
+    assert.match(panel, /1 failed · 0 open/);
+    assert.ok(panel.includes(`href="/p/shop/workflows/run/${retryId}">Passed later</a>`));
+  });
+}
+
+test('the collapsed gate warning identifies the failed check', async () => {
+  const panel = await failedPanel('GATE FAILED: run: checks gate: checks key 66eb check limit 9000 s FAIL test (npm run test:quick)');
+  const visible = panel.match(/<td class="ov-reason">(?:<details><summary>)?([^<]*)/)[1];
+  assert.match(visible, /FAIL test/);
+});
+
+test('a passing check before the failure stays in the full gate log without hiding the failed check', async () => {
+  const reason = 'GATE FAILED: run: checks gate: checks key 66eb1234567890123456789012345678 check limit 9000 s pass lint (npm run lint) FAIL test (npm run test:quick)';
+  const panel = await failedPanel(reason);
+  assert.match(panel.match(/<summary>([^<]*)<\/summary>/)[1], /FAIL test/);
+  assert.ok(panel.includes(`<div class="ov-reason-full">${reason}</div>`));
+});
+
 // DH-1695: the attempts that ended failed, blocked or interrupted in the last 24 hours, under the finished tasks.
 test('Done, last 24 hours lists the failed attempts under the finished tasks: task, title, workflow, step, start and one-line reason, counted apart', async () => {
   const runId = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const LONG = `implement did not finish: ${'the suite kept failing on a shared lock '.repeat(5)}\nsecond line of the reason`;
+  const noisy = 'review not started: fast lane check failed; use hb task fast-lane DH-4 --full run:' + ' check passed'.repeat(190);
   const dir = box('failed').root;
   const b = box('failed-journal');
   const iso = (offset) => new Date(T0 + offset).toISOString();
@@ -350,21 +391,33 @@ test('Done, last 24 hours lists the failed attempts under the finished tasks: ta
     run(3, 'DH-2', 'failed', 2 * 60 * MIN, { workflow: 'hornbook-groom', recordExtra: { problems: [LONG], nodes: { draft: 'failed' } } }),
     run(4, 'DH-3', 'interrupted', 3 * 60 * MIN, { recordExtra: { problems: [] }, files: { 'implement-stop.json': { coordinatorItems: ['coordinator: approve the new path'] } } }),
     run(5, 'DH-3', 'blocked', 4 * 60 * MIN, { recordExtra: { problems: [] } }),
+    run(7, 'DH-2', 'passed', 10 * MIN),
+    run(8, 'DH-4', 'blocked', 5 * 60 * MIN, { recordExtra: { problems: [noisy] } }),
+    { run: runId(9), task: 'DH-4' },
     run(6, 'DH-1', 'blocked', DAY + MIN, { recordExtra: { problems: ['too old'] } }),
   ]);
   const done = [{ id: 'DH-1', outcome: 'accepted', at: iso(-10 * MIN) }];
-  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done, dir };
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [{ id: 'DH-2', waitsOn: 'human:po' }],
+    agentQueue: [{ id: 'DH-3', waitsOn: 'claude:coord' }], done, dir };
+  const ownRuns = async () => ({ runs: [{ id: runId(9), workflow_name: 'hornbook-task', status: 'running', started_at: iso(-MIN) }] });
   const read = async () => ({ tasks: ['DH-1', 'DH-2', 'DH-3'].map((id) => ({ id, title: `Title ${id}` })) });
-  const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 }, projects: [project], read, metrics: noMetrics });
+  const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0, ownRuns }, projects: [project], read, metrics: noMetrics });
   const landed = section(body, 'ov-done');
-  assert.match(landed, /<h2>Done, last 24 hours <span class="badge">1<\/span><span class="badge ov-failed-badge">4 failed<\/span><\/h2>/, 'the heading counts finished tasks and failed attempts apart');
+  assert.match(landed, /<h2>Done, last 24 hours <span class="badge">1<\/span><span class="badge ov-failed-badge">5 failed · 3 open<\/span><\/h2>/, 'the heading counts finished tasks and failed attempts apart');
   assert.deepEqual(rows(landed).map((r) => text(r[0])), ['DH-1'], 'the finished task keeps its own row');
   const at = landed.indexOf('<h3>Failed attempts</h3>');
   assert.ok(at > landed.search(/<tr data-key="done:[^"]*"><td class="run-lead">/), 'the failed attempts come under the finished tasks');
   const failed = [...landed.matchAll(/<tr class="ov-failed"[^>]*>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
-  assert.equal(failed.length, 4, 'every failed row carries the ov-failed class; the passed run and the run older than 24 hours are left out');
+  assert.equal(failed.length, 5, 'every failed row carries the ov-failed class; the passed run and the run older than 24 hours are left out');
   assert.deepEqual(head(landed.slice(at)), ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Reason']);
-  const [blocked, groom, stopped, bare] = failed;
+  const [blocked, groom, stopped, bare, retry] = failed;
+  assert.ok(blocked[2].includes(`href="/p/shop/workflows/run/${runId(2)}">Passed later</a>`));
+  assert.match(text(groom[2]), /Open · human:po/, 'a different workflow cannot settle the groom');
+  assert.match(text(bare[2]), /Open · claude:coord/);
+  assert.ok(bare[2].includes(`href="/p/shop/workflows/run/${runId(5)}"`));
+  assert.ok(retry[2].includes(`href="/p/shop/workflows/run/${runId(9)}">Running now</a>`));
+  assert.match(retry[5], /<summary>review not started: fast lane check failed…<\/summary>/);
+  assert.ok(retry[5].includes(noisy));
   assert.deepEqual([blocked[0], blocked[1], blocked[3], blocked[5]].map(text), ['DH-1', 'Title DH-1', 'verdict-gate', 'checks failed'], 'a blocked build: task, title, the step where it stopped and its first problem that is not a gate summary (DH-1935)');
   assert.ok(blocked[2].includes(`href="/p/shop/workflows/run/${runId(1)}"`) && blocked[2].includes('<span class="sign sign-failed"><span class="sign-icon" aria-hidden="true">✕</span>Blocked</span>'), 'the workflow links the run and names how it ended');
   assert.equal(timeOf(blocked[4]).datetime, iso(-70 * MIN), 'Started is the run start');

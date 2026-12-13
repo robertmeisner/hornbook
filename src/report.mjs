@@ -219,10 +219,13 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
     }
   }
   if (laneCheck) running.push(laneCheck);
+  const today = Number.isFinite(nowMs) ? new Date(nowMs).toISOString().slice(0, 10) : '';
   if (ledgerError) running.push(unavailable('Ledger', ledgerError));
   else for (const c of data?.claims ?? []) {
     const at = Date.parse(c.at);
-    running.push({ id: c.id, outcome: `claim ${c.actor}`, result: `${elapsed(c.at, nowMs)} since ${Number.isFinite(at) ? new Date(at).toISOString().slice(11, 16) : c.at}` });
+    const stamp = Number.isFinite(at) ? new Date(at).toISOString() : null;
+    const sinceClaim = stamp ? stamp.slice(stamp.startsWith(today) ? 11 : 0, 16).replace('T', ' ') : c.at;
+    running.push({ id: c.id, outcome: `claim ${c.actor}`, result: `${elapsed(c.at, nowMs)} since ${sinceClaim}` });
   }
 
   // Numbers: the windowed run log, then provider spend, the newest test count and the release activations.

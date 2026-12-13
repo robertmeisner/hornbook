@@ -3,6 +3,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { landingTimes } from '../src/metrics-landings.mjs';
+import { readMetricSources, timestamp } from '../src/metrics.mjs';
 import { releasePath } from '../src/project.mjs';
 import { makeLedgerFixture } from './ledger-history-fixture.mjs';
 
@@ -27,7 +29,7 @@ function fixture(shared) {
     const workflow = 'hornbook-task', artifacts = path.join(project, run);
     write(path.join(releasePath(project, release), 'release.json'), { archon: { models: { [workflow]: { implement: { provider: 'codex', model: release } } } } });
     write(path.join(artifacts, 'run-record.json'), { run, workflow, startedAt: at(-3000), provenance: { release } });
-    fs.appendFileSync(path.join(state, 'runs.jsonl'), JSON.stringify({ task, run, workflow, artifacts, at: at(-2900), verdict: 'passed' }) + '\n');
+    fs.appendFileSync(path.join(state, 'runs.jsonl'), JSON.stringify({ task: release === 'B' ? undefined : task, run, workflow, artifacts, at: at(-2900), verdict: 'passed' }) + '\n');
     const { file, raw, version: taskVersion } = ledger.taskSpec(task, { created_date: '2026-10-30 00:00' });
     const base = shared && steps.length ? steps.at(-1).merge : baseCommit;
     const head = makeCodeCommit(base, task);
@@ -71,6 +73,18 @@ test('older builds retain distinct completion groups in text and JSON', () => {
     const rows = current.rows.filter(r => r.cohort?.includes('codex/' + model) && r.measureId.startsWith('flow.landing.'));
     assert.deepEqual(rows.map(r => [r.value, r.sampleSize, r.eligibleCount, r.missingCount]), values.map(v => v ? [v, 2, 2, 0] : [null, 0, 1, 1]));
   }
+  const { ledger, landings } = readMetricSources(project);
+  const receipts = ledger.tipModel.receipts.get('APP-1');
+  const lane = landings.get('APP-1');
+  const [step] = lane.steps;
+  const review = receipts.find(r => r.type === 'review');
+  const code = { ...review, type: 'recheck', subject: 'code', branch: true, at: at(9) };
+  const chain = [...receipts, code, { ...code, at: at(10), branch: false },
+    { ...code, at: at(10), actor: receipts.find(r => r.type === 'claim').actor }];
+  const gaps = extra => landingTimes(chain, new Map([[lane.id, { ...lane, ...extra }]]), timestamp);
+  assert.deepEqual(gaps({ steps: [step, { task: 'unused', merge: 'unused' }], landedSteps: 1 }), { wait: 60000, verify: 600000, accept: 360000 });
+  for (const bad of [{ givenUp: [step] }, { at: at(21) }, { steps: [step, { merge: 'wrong' }] },
+    { steps: [{ ...step, base: 'wrong' }] }, { steps: [{ ...step, reviewedHead: 'wrong' }] }]) assert.equal(gaps(bad), null);
   const text = report(project);
   for (const v of [300000, 420000, 240000]) assert.ok(text.includes(' | ' + v + ' | 2 | 2 | complete | missing 0'));
   assert.match(text, /codex\/B[\s\S]*unavailable \| 0 \| 1 \| unavailable \| missing 1/);

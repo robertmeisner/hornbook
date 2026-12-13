@@ -18,17 +18,19 @@ export function landingIndex(lanes) {
 
 export function landingTimes(receipts, index, timestamp) {
   const valid = receipts.filter(r => !validateReceipt(r).length);
-  const accepted = valid.find(r => r.type === 'owner-decision' && r.outcome === 'accept');
-  const verify = accepted?.verify && valid.find(r => r.type === 'verify' && r.file === accepted.verify);
+  const accepted = receipts.find(r => r.type === 'owner-decision' && r.outcome === 'accept');
+  if (!accepted?.verify || !valid.includes(accepted)) return null;
+  const verify = valid.find(r => r.type === 'verify' && r.file === accepted.verify);
   const lane = verify?.run && index?.get(verify.run);
   const steps = landedPrefix(lane);
   if (!steps.length || steps.at(-1)?.merge !== verify.integrated || lane.givenUp?.some(g => g?.task === verify.task)) return null;
   const matches = steps.filter(s => s?.task === verify.task);
   const [step] = matches;
-  if (matches.length !== 1 || !verify.range || !verify.reviewedHead || step.base !== verify.range.base
+  if (matches.length !== 1 || !verify.range?.base || !verify.range.head || !verify.integrated || !verify.reviewedHead || step.base !== verify.range.base
     || step.merge !== verify.range.head || step.reviewedHead !== verify.reviewedHead) return null;
   const start = timestamp(lane.at), end = timestamp(verify.at), done = timestamp(accepted.at);
   if (start === null || end === null || done === null || start > end || end > done) return null;
+  if (valid.some(r => r.type === 'run' && r.implementers != null && !Array.isArray(r.implementers))) return null;
   const builders = new Set(valid.flatMap(r => r.type === 'claim' ? [r.actor.id]
     : r.type === 'run' ? [r.claimant, ...(r.implementers ?? [])] : []));
   let review = null;

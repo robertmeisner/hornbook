@@ -170,9 +170,21 @@ export function readMetricSources(project, activation = readMetricActivations(pr
   const keptTasks = new Set(finals.filter(entry => !ended(entry)).flatMap(tasksOf));
   const olderBuilds = [];
   const completed = new Set(until === undefined ? [] : ledger.completions.filter(c => since <= c.at && c.at < until).map(c => c.task));
-  const candidates = finals.filter(entry => !ended(entry) || tasksOf(entry).some(task => keptTasks.has(task)
-    || (completed.has(task) && (workflowOf(entry.workflow) ?? launchTasksByRun.get(entry.run)?.[0]?.workflow) === 'hornbook-task')))
-    .map(entry => ({ entry, ...readRecord(label(entry.artifacts)) }));
+  const buildLinks = new Map();
+  for (const task of completed) {
+    for (const r of ledger.tipModel?.receipts.get(task) ?? []) {
+      if (r.type !== 'run' || !label(r.run)) continue;
+      const links = buildLinks.get(r.run) ?? [];
+      links.push({ workflow: 'hornbook-task', task });
+      buildLinks.set(r.run, links);
+    }
+  }
+  const metadataOnly = entry => ended(entry) && !tasksOf(entry).some(task => keptTasks.has(task));
+  const candidates = finals.filter(entry => {
+    if (!metadataOnly(entry)) return true;
+    const workflow = workflowOf(entry.workflow) ?? launchTasksByRun.get(entry.run)?.[0]?.workflow;
+    return (!workflow || workflow === 'hornbook-task') && (buildLinks.has(entry.run) || tasksOf(entry).some(task => completed.has(task)));
+  }).map(entry => ({ entry, ...readRecord(label(entry.artifacts)) }));
   const legacyBindings = new Map();
   for (const { record } of candidates) {
     if (record && record.run == null && record.provenance?.run == null) {
@@ -216,11 +228,13 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       if (label(entry.release)) startingReleases.add(entry.release);
     }
     const release = startingReleases.size === 1 ? startingReleases.values().next().value : null;
-    const task = extractRunTask(workflow, record, launchTasksByRun.get(entry.run) ?? []);
-    if (ended(entry) && !tasksOf(entry).some(id => keptTasks.has(id))) {
+    const linked = launchTasksByRun.get(entry.run) ?? [];
+    if (metadataOnly(entry)) {
+      const task = extractRunTask(workflow, record, [...linked, ...(buildLinks.get(entry.run) ?? [])]);
       if (completed.has(task) && workflow === 'hornbook-task') olderBuilds.push({ run: entry.run, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: record.bindings, release, task });
       continue;
     }
+    const task = extractRunTask(workflow, record, linked);
     const artifactsDir = label(entry.artifacts) ? path.resolve(project, label(entry.artifacts)) : null;
     const claudeConfig = claudeConfigByRun.get(entry.run) ?? (object(entry.claudeConfig) ? entry.claudeConfig : null);
     let recordStat = null;

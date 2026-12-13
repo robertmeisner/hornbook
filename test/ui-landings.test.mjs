@@ -29,12 +29,17 @@ test('Integrate keeps its usual single-task figure and counts each shared landin
   const name = 'hornbook-integrate';
   const page = () => catalogue({ dir, key: 'demo' }, [{ name, definition: { nodes: [] } }], new Map([[name, { durationMs: 120000, usd: 1 }]]));
   assert.match(page(), /Single-task.*2 min 00 s.*Shared.*not measured/s);
-  for (const minutes of [6, 10, 18, 30]) {
+  const add = minutes => {
     const folder = path.join(dir, '.hornbook/integration/lane', String(minutes));
     fs.mkdirSync(folder, { recursive: true });
     const steps = Array.from({ length: minutes === 18 ? 5 : 2 }, (_, i) => ({ task: 'APP-' + i }));
     fs.writeFileSync(path.join(folder, 'lane.json'), JSON.stringify({ id: String(minutes), outcome: 'landed', steps,
       givenUp: minutes === 30 ? [steps[1]] : [], at: '2026-11-02T00:00Z', recorded: new Date(Date.UTC(2026, 10, 2, 0, minutes)).toISOString() }));
-  }
+  };
+  [6, 10, 30].forEach(add);
+  assert.match(page(), /Shared.*not measured/);
+  add(18);
   assert.match(page(), /Single-task.*2 min 00 s.*Shared.*10 min 00 s/s);
+  [20, 21, 22, 23, 24, 25, 26].forEach(add);
+  assert.match(page(), /Shared.*22 min 00 s/s);
 });

@@ -116,18 +116,23 @@ for (const busy of [true, false]) {
     const { go } = await load(p);
     const home = path.join(tmp, `slots-${count}`);
     const previous = process.env;
-    process.env = { ...previous, HB_HOME: home, HB_HEAVY_CHECKS: '3' };
+    process.env = { ...previous, HB_HOME: home, HB_HEAVY_CHECKS: '3', HB_TEST_PROC_ROOT: home };
     delete process.env.HB_HEAVY_ADMITTED;
     delete process.env.HB_HEAVY_CUSTODY;
     t.after(() => { process.env = previous; });
     const dir = lockDirectory();
+    const builds = [];
     if (busy) {
       for (const run of ['one', 'two']) {
         const holder = acquireHeavyCheckSync({ project: p, run });
-        t.after(() => holder.releaseSync());
+        builds.push(holder);
       }
       writeJson(dir, 'wait-1-1-ab.json', { pid: process.pid, limit: 2 });
-      t.mock.method(Atomics, 'wait', () => assert.fail('release waited behind a build'));
+      const report = console.error;
+      t.mock.method(console, 'error', (message, ...args) => {
+        assert.doesNotMatch(message, /waiting for a slot/);
+        report(message, ...args);
+      });
     }
     const probe = path.join(home, 'probe.mjs');
     put(home, 'probe.mjs', `import fs from 'node:fs';
@@ -143,7 +148,9 @@ for (const busy of [true, false]) {
     assert.equal(first[0], '1');
     if (process.platform === 'linux') assert.ok(first[1]);
     assert.deepEqual(json(home, 'second'), first);
-    assert.equal(takenSlots(dir), busy ? 2 : 0);
+    assert.equal(takenSlots(dir), builds.length);
+    for (const holder of builds) holder.releaseSync();
+    assert.equal(takenSlots(dir), 0);
   });
 }
 

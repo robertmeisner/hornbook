@@ -6,11 +6,12 @@
 // release.after commands run, then hb task refresh for each claimed task with no live run, one more line for each.
 import fs from 'node:fs';
 import path from 'node:path';
+import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { applySetup, changedPaths } from './apply.mjs';
 import { taskScript } from './archon.mjs';
-import { blocking, journals, permission, targetLock, withLock } from './integrate.mjs';
+import { admittedEnv, blocking, journals, permission, targetLock, withLock } from './integrate.mjs';
 import { laneStatus } from './lane.mjs';
 import { checkLimitSeconds, loadManifest } from './manifest.mjs';
 import { lockName, manifestName, statePath, stateRel } from './names.mjs';
@@ -279,13 +280,24 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
   step('upgrade', 'ok', `${result.release} is active; ${p.previous} was active`);
 
   const timings = [];
-  for (const [name, command] of Object.entries(p.checks)) {
-    const t = performance.now();
-    let r;
-    try { r = await x.check(command, { cwd: project, seconds: p.limit }); } catch (e) { r = { ok: false, output: e.message }; }
-    const seconds = ((performance.now() - t) / 1000).toFixed(1);
-    if (!r.ok) { abandon('checks', `${name} (${command}) ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s; end of its output:\n${tail(r.output)}`); return steps; }
-    timings.push(`${name} ${seconds} s`);
+  const checks = Object.entries(p.checks);
+  if (checks.length) {
+    let slot;
+    try { slot = acquireHeavyCheckSync({ project, run: result.release, short: true }); }
+    catch (e) { abandon('checks', e.message); return steps; }
+    try {
+      const env = admittedEnv(slot);
+      for (const [name, command] of checks) {
+        const t = performance.now();
+        let r;
+        try { r = await x.check(command, { cwd: project, seconds: p.limit, env }); } catch (e) { r = { ok: false, output: e.message }; }
+        const seconds = ((performance.now() - t) / 1000).toFixed(1);
+        if (!r.ok) { abandon('checks', `${name} (${command}) ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s; end of its output:\n${tail(r.output)}`); return steps; }
+        timings.push(`${name} ${seconds} s`);
+      }
+    } finally {
+      slot.releaseSync();
+    }
   }
   step('checks', 'ok', timings.join(', ') || 'none set in release.checks');
 

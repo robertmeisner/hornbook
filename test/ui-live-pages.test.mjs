@@ -51,7 +51,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   promise.catch(() => {});
   t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
   const url = await pageUrl(out);
-  for (const [address, want] of [['/overview', ['overview']], ['/p/shop/overview', ['overview']], ['/p/shop/workflows', ['today', 'runs']],
+  for (const [address, want] of [['/overview', ['overview']], ['/p/shop/overview', ['overview']], ['/p/shop/workflows', ['today', 'runs', 'run-panel', 'run-graph']],
     ['/p/shop/tasks', ['board']], ['/p/shop/tasks?layout=list', ['rows']]]) {
     const body = await page(url, address);
     assert.deepEqual(parts(body), want, `${address} has its live part`);

@@ -30,7 +30,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - see who took the photos hb ui carries and under which licence, in Help's Photos part ([look guide page](ui-look.md))
   - open [Computer load](ui-look.md#how-busy-the-computer-is) in the top bar or left menu to see what CPU, graphics, disk activity and free space measure and how old the reading is
   - see the Chromatic Motion look in Light and Dark: drifting colour, glass panels, a tinted phone menu, a graded photo behind each view's title and motion as you scroll, still under reduced motion ([look guide page](ui-look.md))
-  - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog board` link that starts the Backlog.md board the same way; each link says it starts and where it opens
+  - one link to Archon's console for controls, started on its first click and ended when the page stops, and a `Backlog.md` link that starts the project board the same way. Both links open in a new tab and say so
   - The backlog follows the ledger within a minute and the Workflows run list every 15 seconds; a value Hornbook never recorded is named, not filled in. It never changes a task, claim or ledger.
   - Every page, an open one too, shows a newer-release banner when a newer release is active, with the exact restart command (port kept) and a Restart dashboard button: one guarded POST restarts only the page, same port and options; open pages then reload.
   - In the sidebar footer, choose Turn off beside the page address and confirm once. This stops the page and its reads, including backlog refreshes, and shows the restart command. Builds, the pump, hb monitor and the Archon console keep running.

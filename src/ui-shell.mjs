@@ -481,11 +481,8 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   // DH-1335: the open route starts the console on the first click or redirects to the one that runs. DH-1737: its
   // text says so and names the new tab, so it is the link's whole name and needs no aria-label. DH-1844: those words are
   // visually hidden and the hover title; the link shows a ↗ mark.
-  const hinted = (hint) => ` <span class="ext" aria-hidden="true">↗</span> <span class="sr-only">${hint}</span>`;
-  const [newTab, thisTab] = ['Starts it if needed, opens a new tab', 'Starts it if needed, opens in this tab'];
-  const consoleLink = `<a class="console-link" title="${newTab}" href="/p/${key}/open/console" target="_blank" rel="noopener noreferrer">${ICONS.console} Archon console${hinted(newTab)}</a>`;
-  // DH-1336: the board's open route starts the project's Backlog.md board on a scratch copy of its pinned ledger.
-  const boardLink = `<a class="console-link" title="${thisTab}" href="/p/${key}/open/board">${ICONS.board} Backlog board${hinted(thisTab)}</a>`;
+  const newTab = 'Starts it if needed, opens a new tab';
+  const outwardLink = (route, label) => `<a class="console-link" title="${newTab}" href="/p/${key}/open/${route}" target="_blank" rel="noopener noreferrer">${ICONS[route]} ${label} <span class="ext" aria-hidden="true">↗</span> <span class="sr-only">${newTab}</span></a>`;
   const here = views.find((v) => v.label && isOn(v, view))?.label ?? view;
   // DH-1844: a record page's content starts with its own crumb line, its one breadcrumb, so the top bar shows no trail;
   // the record, the text after the line's last " / " without its How this works link, names the tab. The views escaped it.
@@ -527,8 +524,8 @@ ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : 
 ${load}<footer class="side-foot">
 <a class="foot-link${view === 'help' ? ' on' : ''}" href="/p/${key}/help">${HELP_VIEW.icon} Help</a>
 <a class="foot-link${view === 'manual' ? ' on' : ''}" href="/p/${key}/manual">${MANUAL_VIEW.icon} Manual</a>
-${consoleLink}
-${boardLink}
+${outwardLink('console', 'Archon console')}
+${outwardLink('board', 'Backlog.md')}
 ${THEME_SWITCH}
 <div class="foot-row"><span class="address">127.0.0.1:${pagePort}</span>${stop ? `<button type="button" class="stop-button" id="stop-button" data-stop-token="${escape(stop.token)}">Turn off</button>` : ''}</div>
 ${stop ? `<span id="stop-status" class="stop-status" role="status"></span><script id="stop-page">${stopScript(stop.token, stop.command)}</script>` : ''}

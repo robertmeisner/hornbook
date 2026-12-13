@@ -78,8 +78,51 @@ test('open lane', async () => {
   assert.ok(!track.includes('task/DH-3"'), 'the task left out is drawn off the track');
   const { checks, next } = laneStatus(dir);
   assert.equal(checks, 'passed');
-  assert.match(text(lane), new RegExp(`Lane check passed, checks passed ${ago(1).replace('T', ' ').slice(0, 16)} UTC`), 'the check state with the time it was reached');
+  assert.match(text(lane), /Landing Checks passed · 1 h 00 min What to do The coordinator lands/);
+  assert.ok(lane.includes(`<time class="ticking" datetime="${ago(1)}" title="10 Dec 2026, 11:00 UTC">1 h 00 min</time>`));
   assert.ok(lane.includes(`<code>${next.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code>`), `the next step as hb lane status words it: ${next}`);
+});
+
+for (const live of [true, false]) {
+  test(live ? 'running checks need no action' : 'stopped checks need a retry', async () => {
+    const checking = { head: sha('2'), at: ago(1), pid: live ? process.ppid : process.pid, identity: null };
+    const dir = fixture({ lane: openLane({ result: null, checking }) });
+    const lane = panel(await render(dir, []), 'Open lane');
+    assert.match(text(lane), live
+      ? /Landing Checks running · 1 h 00 min What to do Nothing to do\.$/
+      : /Landing Checks stopped without a result · 1 h 00 min What to do The coordinator reruns the checks\. hb lane check$/);
+    assert.doesNotMatch(lane, /pid |checking,|interrupted,/);
+    assert.ok(lane.includes(`<time class="ticking" datetime="${checking.at}"`));
+  });
+}
+
+for (const partial of [null, { at: ago(2), left: [{ task: 'DH-2' }] }]) {
+  for (const status of ['running', 'stopped without a result', 'failed']) {
+    test(`${partial ? 'partly recorded' : 'pushed'} lane with checks ${status}`, async () => {
+      const lane = openLane({ pushed: sha('2'), partial });
+      if (status === 'failed') {
+        lane.result.onOrigin = true;
+        lane.result.records[0].exitCode = 1;
+      } else {
+        lane.result.at = ago(3);
+        lane.checking = { head: lane.pushed, at: ago(1), pid: status === 'running' ? process.ppid : process.pid, identity: null };
+      }
+      const html = panel(await render(fixture({ lane }), []), 'Open lane');
+      assert.ok(text(html).includes(`Landing Checks ${status} · 1 h 00 min What to do`));
+      assert.ok(html.includes(`<time class="ticking" datetime="${ago(1)}"`));
+      assert.doesNotMatch(html, /hb lane land|pid /);
+      if (status === 'running') assert.match(text(html), /Nothing to do\.$/);
+      else assert.match(html, /The coordinator [^<]+<br><code>hb lane check<\/code>/);
+    });
+  }
+}
+
+test('failed checks show the split command below the advice', async () => {
+  const lane = openLane();
+  lane.result.records[0].exitCode = 1;
+  const html = panel(await render(fixture({ lane }), []), 'Open lane');
+  assert.match(text(html), /Landing Checks failed · 1 h 00 min What to do The coordinator splits/);
+  assert.match(html, /<code>hb lane split \[&lt;task&gt;\.\.\.\]<\/code>/);
 });
 
 test('only a recorded code recheck of this merge satisfies the lane label', async () => {

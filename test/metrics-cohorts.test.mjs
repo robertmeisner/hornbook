@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { hashFile } from '../src/util.mjs';
 import { validate } from '../src/manifest.mjs';
 import { compareReport, parseChange } from '../src/metrics-compare.mjs';
 import { cohortWindow, readCohorts } from '../src/metrics-cohorts.mjs';
@@ -324,4 +325,61 @@ test('DH-1428 reviewer findings: each row takes the cohort of its receipt\'s run
   assert.notEqual(cohortOf('groom-a'), cohortOf('groom-b'));
   assert.deepEqual(rows.map((r) => [r.cohort, r.dimensions.reviewer, r.eligibleCount]).sort(),
     [[cohortOf('groom-a'), 'grill-structure', 1], [cohortOf('groom-b'), 'grill-structure', 1], ['unknown', 'unknown', 1]].sort());
+});
+
+test('profiled builds and launches use verified historical variants across both windows', (t) => {
+  const f = fixture('profiled');
+  const release = 'rel-frontier', workflow = 'hornbook-task';
+  const dir = path.join(f.state, 'releases', release);
+  const file = path.join(dir, 'release.json');
+  const defaults = JSON.parse(fs.readFileSync(file));
+  const profiles = [];
+  function retain(id, steps) {
+    const folder = path.join(dir, 'provider-profiles', id);
+    fs.mkdirSync(folder, { recursive: true });
+    const yaml = path.join(folder, workflow + '.yaml');
+    fs.writeFileSync(yaml, 'nodes:\n' + Object.entries(steps).map(([name, b]) =>
+      `  - id: ${name}\n    provider: ${b.provider}\n    model: ${b.model}\n    effort: ${b.effort}\n    prompt: work\n`).join(''));
+    const variant = hashFile(yaml);
+    profiles.push({ id, variants: { [workflow]: variant }, models: { [workflow]: steps } });
+    return { id, workflow, variant };
+  }
+  const profile = retain('codex-builds', buildMapping('codex', 'gpt-6.3-astra', { work: 'low', review: 'high' }));
+  const claude = retain('personal', defaults.archon.models[workflow]);
+  write(file, { ...defaults, providerProfiles: { profiles } });
+  const roster = path.join(dir, 'provider-profiles.json');
+  write(roster, { profiles });
+  const now = '2026-11-16T08:00:00Z';
+  const launch = (run) => fs.appendFileSync(path.join(f.state, 'runs.jsonl'), JSON.stringify({ run, launch: true, at: now, workflow, release, profile }) + '\n');
+  launch('pending');
+  launch('host');
+  f.run('host', now);
+  f.run('previous', '2026-11-10T08:00:00Z', { record: { profile } });
+  f.run('new', now, { record: { provenance: { release, profile, task: 'Backlog task DH-1 title' },
+    bindings: { implement: { provider: 'codex', requestedModel: 'gpt-6.3-astra', effort: 'low' } } } });
+  f.run('other', now, { record: { profile: claude } });
+  f.run('bad', now, { record: { profile: { ...profile, variant: claude.variant } } });
+  f.run('missing', now, { record: { profile: { id: profile.id } } });
+  f.run('binding', now, { record: { profile, bindings: { 'review-r1': { effort: 'low' } } } });
+  launch('conflict');
+  f.run('conflict', now, { record: { profile: claude } });
+  const read = fs.readFileSync;
+  let reads = 0;
+  t.mock.method(fs, 'readFileSync', (name, ...args) => {
+    if (name === roster) reads++;
+    return read(name, ...args);
+  });
+  const sources = sourcesOf(f.project);
+  const astra = key('codex/gpt-6.3-astra', 'low', 'high');
+  assert.equal(sources.cohorts.ofRun('new'), astra);
+  assert.equal(sources.cohorts.ofRun('pending'), astra);
+  assert.equal(sources.cohorts.taskCohort('DH-1'), astra);
+  assert.equal(reads, 1);
+  const { current, previous } = metricsReport([{ project: f.project, sources }], metricWindows(range)).projects[0];
+  assert.equal(total(previous, 'runs.count', astra).value, 1);
+  assert.equal(total(current, 'runs.count', astra).value, 2);
+  assert.equal(total(current, 'runs.count', FRONTIER).value, 1);
+  assert.equal(total(current, 'runs.count', 'unknown').value, 4);
+  write(roster, {});
+  assert.equal(sourcesOf(f.project).cohorts.ofRun('previous'), 'unknown');
 });

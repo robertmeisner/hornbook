@@ -97,3 +97,12 @@ test('conflict cohorts where only one has a repair step are named apart, the oth
   assert.match(names, />hornbook-conflict · claude-sonnet-5-5 high · repair claude-sonnet-5-5 high<\/a>/);
   assert.match(names, />hornbook-conflict · claude-sonnet-5-5 high · no repair<\/a>/);
 });
+
+test('Codex builds show the provider and Astra efforts in the chooser and each step on hover', async () => {
+  const codex = (name, effort) => ({ ...step(name, effort, 'gpt-6.3-astra'), provider: 'codex' });
+  const names = namesIn(await render([...COHORTS, { key: 'astra', workflow: 'hornbook-task',
+    steps: [codex('implement', 'low'), codex('review', 'high')], runs: 4 }], 'astra'));
+  assert.match(names, />Builds · Codex gpt-6\.3-astra low \+ Codex gpt-6\.3-astra high<\/a>/);
+  assert.match(names, /hornbook-task\.implement codex\/gpt-6\.3-astra effort low/);
+  assert.match(names, /hornbook-task\.review codex\/gpt-6\.3-astra effort high/);
+});

@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { baseManifestPath, LOCK_NAMES } from './names.mjs';
+import { baseManifestPath, LOCK_NAMES, statePath } from './names.mjs';
 import { bareFileName, exists, git, readJson, run, sha256, storeDir } from './util.mjs';
+import { engineHome, planProviderRegistration } from './archon-home.mjs';
+import { providerProfileFacts } from './models.mjs';
 import { builderRoot } from './identity.mjs';
 
 const platform = () => `${process.platform}-${process.arch}`;
@@ -97,8 +99,18 @@ export function lockAt(project, ref) {
 // with the lock's version, tag and assets. A tool the lock does not pin is left out.
 export const lockedTools = (release, lock) => enabledTools(release).flatMap(([name, tool]) => {
   const c = lock?.components?.[name];
+  if (c?.kind === 'tool' && c.version && !bareFileName(c.version)) throw new Error(`invalid ${name} version in lock`);
   return c?.kind === 'tool' && c.version ? [[name, { ...tool, version: c.version, tag: c.tag, assets: c.assets }]] : [];
 });
+
+export function providerPlan(project, release, version) {
+  // The union of the conventional render's providers and every allowed profile's required providers (DH-1169), deduplicated
+  // after the bundle is verified against its hashed authority.
+  const profiles = release.providerProfiles ? providerProfileFacts(release, statePath(project, 'releases', release.id), {}) : null;
+  const profiled = (profiles?.profiles ?? []).flatMap((profile) => profile.providers ?? []);
+  const configured = [...new Set([...(release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : [])), ...profiled])];
+  return planProviderRegistration({ home: engineHome(version), version, configured });
+}
 
 // The tool pins a task's own change moves to a version this machine lacks (DH-1901): the lock at `head` pins a version
 // the lock at the merge base of `target` and `head` does not, nor the lock at `target`, so a branch whose lock differs
@@ -110,15 +122,21 @@ export function toolWaits(project, { target, head, release }) {
   if (!atBase || !atHead || !atTarget) return [];
   const pinned = (lock, name) => lock.components?.[name]?.version;
   return lockedTools(release, atHead)
-    .filter(([name, tool]) => tool.version !== pinned(atBase, name) && tool.version !== pinned(atTarget, name) && !toolInstalled(name, tool))
+    .filter(([name, tool]) => tool.version !== pinned(atBase, name) && tool.version !== pinned(atTarget, name))
+    .filter(([name, tool]) => {
+      if (!toolInstalled(name, tool)) return true;
+      if (name !== 'archon') return false;
+      const plan = providerPlan(project, release, tool.version);
+      return plan.refuse || plan.add.length;
+    })
     .map(([tool, entry]) => ({ tool, version: entry.version, ref: head, entry }));
 }
 // The one wording of a wait, for lane prep, hornbook-integrate and the pump.
-export const toolWaitLine = (w) => `its change pins ${w.tool} ${w.version}, which is not installed on this machine; once its download is approved, hb tools --ref ${w.ref} downloads it`;
+export const toolWaitLine = (w) => `its change pins ${w.tool} ${w.version}, which is not fully installed on this machine; once its download is approved, hb tools --ref ${w.ref} prepares it`;
 
 // hb tools --ref: each enabled tool version the lock at `ref` pins and this machine lacks, downloaded into the same store
-// with the same checksum check. Nothing is activated and no provider is registered (activation does that). { name: path }.
-export async function installRefTools(project, ref, { release, announce = (line) => console.error(line), size = toolSize }) {
+// with the same checksum check. Prepare providers only for a different engine. Nothing is activated. { name: path }.
+export async function installRefTools(project, ref, { release, exec, announce = (line) => console.error(line), size = toolSize }) {
   if (typeof ref !== 'string' || !ref || ref.startsWith('-')) throw new Error(`--ref needs a git ref, not ${JSON.stringify(ref)}`);
   const lock = lockAt(project, ref);
   if (!lock) throw new Error(`${ref} holds no readable ${LOCK_NAMES.join(' or ')}; nothing was downloaded`);
@@ -126,6 +144,11 @@ export async function installRefTools(project, ref, { release, announce = (line)
   await announceDownloads(tools, announce, size);
   const done = {};
   for (const [name, tool] of tools) done[name] = await installTool(name, tool);
+  const version = lock.components?.archon?.version;
+  if (done.archon && version !== release.tools.archon.version) {
+    const { registerProviders } = await import('./archon.mjs');
+    registerProviders(project, release, version, done.archon, exec);
+  }
   return done;
 }
 

@@ -33,11 +33,11 @@ import { preserveDeliverables, referenceLines } from './deliverables.mjs';
 import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, runGitEnv, settleLaunch } from './integrate.mjs';
-import { announceDownloads, enabledTools, installTool, pinnedRtk, toolInstalled, toolPath, toolSize } from './tools.mjs';
+import { announceDownloads, enabledTools, installTool, providerPlan, pinnedRtk, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, claudeConfigFiles, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
 import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
-import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, keepRunRecords, planProviderRegistration, withArchonHome } from './archon-home.mjs';
+import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, keepRunRecords, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
@@ -503,26 +503,20 @@ export async function installTools(project, { exec = run, onProvider = () => {},
   await announceDownloads(tools, announce, size);
   const done = {};
   for (const [name, tool] of tools) done[name] = await installTool(name, tool);
-  // Providers belong to the selected engine's home (DH-1152): a matching receipt is reused, a community provider is left
-  // alone and a mixed or ambiguous destination is refused before anything is written.
-  const version = release.tools?.archon?.version;
+  if (done.archon) registerProviders(project, release, release.tools.archon.version, done.archon, exec, onProvider);
+  return done;
+}
+
+export function registerProviders(project, release, version, bin, exec = run, onProvider = () => {}) {
   const home = engineHome(version);
-  // The union of the conventional render's providers and every allowed profile's required providers (DH-1169), deduplicated
-  // after the bundle is verified against its hashed authority.
-  const profiles = release.providerProfiles ? providerProfileFacts(release, releasePath(project, release.id), {}) : null;
-  const profiled = (profiles?.profiles ?? []).flatMap((profile) => profile.providers ?? []);
-  const configured = [...new Set([...(release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : [])), ...profiled])];
-  const plan = done.archon ? planProviderRegistration({ home, version, configured }) : { add: [] };
+  const plan = providerPlan(project, release, version);
   if (plan.refuse) throw new Error(`provider registration refused: ${plan.refuse}`);
-  if (done.archon) {
-    fs.mkdirSync(home, { recursive: true });
-    keepRunRecords(home, version);
-  }
+  fs.mkdirSync(home, { recursive: true });
+  keepRunRecords(home, version);
   for (const provider of plan.add) {
-    exec(done.archon, ['provider', 'add', provider], { env: archonEnv(release), cwd: project });
+    exec(bin, ['provider', 'add', provider], { env: { ...archonEnv(version), ARCHON_HOME: home }, cwd: project });
     onProvider(provider);
   }
-  return done;
 }
 
 // Archon calls added for stopping runs: never throw and never hang. null is no answer: a non-zero exit, a timeout,

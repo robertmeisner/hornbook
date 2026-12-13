@@ -3886,14 +3886,14 @@ const commands = {
       const m = (verify?.checks ?? []).map((c) => String(c?.source ?? '').match(/(\d+)\s+tests?,\s*(\d+)\s+pass/i)).find(Boolean);
       done.push({
         id: t.id, outcome: 'accepted',
-        result: `${m ? `${m[2]}/${m[1]} tests recorded in verify receipt` : 'test count not recorded in verify receipt'}, release used for verification: ${verify?.harness?.release || 'not recorded'}`,
+        result: m ? `${t.meta.title} · ${m[2]}/${m[1]} tests` : t.meta.title,
         at: acceptance.at, order: acceptance.order,
       });
     }
     done.sort((a, b) => ((Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)) || (b.order - a.order));
     for (const t of byOrdinal(model)) {
       const d = model.derived(t.id);
-      if (d.claim && d.stage !== 'DONE') claims.push({ id: t.id, actor: d.claim.actor.id, at: d.claim.at });
+      if (d.claim && d.condition !== 'PAUSED' && ['IMPLEMENTING', 'REVIEW'].includes(d.stage)) claims.push({ id: t.id, actor: d.claim.actor.id, at: d.claim.at });
     }
     // AC #6: every READY task that is not paused, not waiting on a dependency and does not block an active claim or an earlier pick.
     const picked = [];

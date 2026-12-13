@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { allRunsListing, taskOf } from './archon.mjs';
 import { runList } from './brief.mjs';
+import { compiled } from './identity.mjs';
 import { checkExecution } from './integrate.mjs';
 import { laneWaiting } from './lane.mjs';
 import { readActive } from './project.mjs';
@@ -418,4 +419,4 @@ export function monitorStatusText(r) {
   ].join('\n');
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === HERE) await main(process.argv.slice(2));
+if (!compiled && process.argv[1] && path.resolve(process.argv[1]) === HERE) await main(process.argv.slice(2));

@@ -55,6 +55,10 @@ for (const [name, builds, grooms] of [['ten builds', 10, 0], ['groom starts', 0,
 test('two places hold two hb children and prevent a third claim', async t => {
   const p = fixture(5, 0, 2);
   p.io.start = projectIo(TEST_TMP, actor).start;
+  p.io.launches = () => ({
+    tasks: [...p.pending.keys()],
+    unnamed: [...p.pending.keys()].map((_, i) => ({ name: 'last-run-' + (100 + i) + '-abc.log', pid: 200 + i })),
+  });
   t.mock.method(ChildProcess.prototype, 'spawn', function ({ args }) {
     const id = args[5];
     assert.deepEqual(args.slice(2), ['run', 'hornbook-task', '--task', id, '--as', actor, '--project', TEST_TMP]);

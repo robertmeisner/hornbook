@@ -105,6 +105,8 @@ export const runAsync = (cmd, args, opts = {}) => new Promise((resolve) => {
   const child = spawn(cmd, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   if (timeout) {
     const timer = setTimeout(() => endTree(child, { graceMs: 0 }), timeout);
+    // A descendant can keep the pipes open after the group leader dies.
+    child.once('exit', (_, signal) => { if (signal) endTree(child, { graceMs: 0 }); });
     child.once('close', () => clearTimeout(timer));
   }
   child.stdout.setEncoding('utf8').on('data', (d) => { out.stdout += d; });

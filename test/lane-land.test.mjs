@@ -16,7 +16,7 @@ process.env.HB_HEAVY_CHECKS = '0';
 
 test('a missing lane worktree is recreated for check and land without repeating checks', () => {
   const p = fixture();
-  const prep = lanePrep(p.project, ['DH-1']);
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   const { worktree } = laneStatus(p.project);
   fs.rmSync(worktree, { recursive: true });
   const checked = laneCheck(p.project);

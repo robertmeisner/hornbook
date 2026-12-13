@@ -1,4 +1,4 @@
-# Runs only by hand or on a version tag: the repository is private and hosted minutes are paid.
+# Runs only by hand or on a version tag because hosted minutes can cost money.
 # Linux gates; Windows and macOS are reported but do not gate (known Windows failures and load-sensitive tests are not fixed here).
 # The prepare step (scripts/ci-prepare.mjs, every leg, no condition) installs what a fresh runner lacks: the pinned tools through hb tools and the Archon providers the suite validates with.
 # The smoke step runs after a failed `npm test` (not after a cancel, so a cancelled paid run stops) so the non-gating legs still report it; a failed `npm test` still fails the Linux job.

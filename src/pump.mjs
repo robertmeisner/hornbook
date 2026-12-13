@@ -447,13 +447,28 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   const conflicts = new Set();
   // The reason the last start gave for a launcher deferral or an ordinary refusal, so its caller can record it.
   let deferredReason = null, startError = null;
+  // A landing can request a repair while another cycle is launching a job.
+  const launch = async (dispatch) => {
+    const previous = memo.launch;
+    const turn = Promise.withResolvers();
+    memo.launch = turn.promise;
+    try {
+      if (previous) await previous;
+      if (previous && placeTaken()) return FULL;
+      return await dispatch(!!previous);
+    } finally {
+      if (memo.launch === turn.promise) delete memo.launch;
+      turn.resolve();
+    }
+  };
   // A start that fails is tried once more when retry() says so; the other results are final. `quiet` suppresses the
   // generic NEEDS COORDINATOR line: a refused retry of a deferred build is recorded and named once, in a later cycle.
-  const started = async (what, workflow, task, retry, receipt, quiet = false, subject) => {
+  const started = (what, workflow, task, retry, receipt, quiet = false, subject) => launch(async waited => {
     deferredReason = null;
     startError = null;
-    if (placeTaken()) return FULL;
+    if (!waited && placeTaken()) return FULL;
     if (quotaBlocked(workflow)) return QUOTA;
+    if (waited && held(task, what)) return HELD;
     const start = () => io.start(workflow, task, receipt, profile, subject);
     let s = await start();
     if (!s?.run && !s?.noWork) holdAnswer(task, `the ${what} of ${task} that answered without a run`);
@@ -482,7 +497,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (!s?.noWork) startError = why;
     if (!quiet && !s?.noWork && !conflicts.has(task)) need(`start:${workflow}:${task}`, `the ${what} of ${task} did not start: ${why.slice(0, 300)}`);
     return false;
-  };
+  });
   // A build usually fails to start because its branch still names an older release. hb task refresh merges origin's
   // integration branch into such a branch and does nothing for any other, so it is asked once after a failed start,
   // never while a run of the task is live (that run's own publish refuses a branch that moved). True when it pushed.
@@ -693,7 +708,10 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       if (placeTaken()) break;
       memo.tried.add(`handoff:${src.run}`);
       let out;
-      try { out = await io.handoff(src.run); } catch (e) { holdAnswer(src.task, `the handoff of run ${src.run}`); need(`handoff:${src.run}:error`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and its handoff failed: ${String(e.message).slice(0, 300)}; inspect it with hb run --handoff ${src.run} --as ${actor}`); continue; }
+      try {
+        out = await launch(() => io.handoff(src.run));
+        if (out === FULL) { memo.tried.delete(`handoff:${src.run}`); break; }
+      } catch (e) { holdAnswer(src.task, `the handoff of run ${src.run}`); need(`handoff:${src.run}:error`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and its handoff failed: ${String(e.message).slice(0, 300)}; inspect it with hb run --handoff ${src.run} --as ${actor}`); continue; }
       if (out?.state === 'started' && out.successor) {
         say(`run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and was continued as run ${out.successor}${out.reason ? ` (${out.reason})` : ''}`);
         runs.push({ id: out.successor, workflow: wf, task: src.task ?? null, status: 'running', live: true, stale: false, started: now, ended: now });
@@ -815,7 +833,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       const claim = readStatus(n.id)?.claim;
       const receipt = claim?.actor?.id === actor && claim.at === claims.get(n.id)?.since ? claim.receipt : undefined;
       const result = await startBuild(n.id, { receipt });
-      if (result === WAITING || result === FULL) memo.tried.delete(`idle:${n.id}`);
+      if (result === WAITING || result === HELD || result === FULL) memo.tried.delete(`idle:${n.id}`);
       if (result !== false) continue;
     }
     const build = n.stage === 'IMPLEMENTING' || n.action?.startsWith('repair:') ? last('hornbook-task', n.id) : null;
@@ -881,7 +899,9 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       if (receipt) { need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} (run ${adjudication.id}) is already recorded in ${receipt}; ${again}`); continue; }
       const why = await confirmed(t.id, adjudication);
       if (why !== true) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
-    } else if (!placeTaken() && !quotaBlocked('hornbook-adjudicate') && !memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && !heldRoutes('hornbook-adjudicate').length && once(`adjudicate:${groom.id}`)) await started('adjudication', 'hornbook-adjudicate', t.id);
+    } else if (!placeTaken() && !quotaBlocked('hornbook-adjudicate') && !memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && !heldRoutes('hornbook-adjudicate').length && once(`adjudicate:${groom.id}`)) {
+      if (await started('adjudication', 'hornbook-adjudicate', t.id) === HELD) memo.tried.delete(`adjudicate:${groom.id}`);
+    }
   }
 
   // (c) Builds first: claim and start the READY tasks hb task next proposes while a build place is free. With no
@@ -1000,7 +1020,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     else if (stopped.has(t.id)) say(`${t.id}'s last groom (run ${stopped.get(t.id)}) was stopped from outside and recorded as interrupted; this pump grooms ${t.id} again`);
     const result = await started('groom', 'hornbook-groom', t.id);
     if (result === true) ng++;
-    if (result === WAITING || result === FULL) memo.tried.delete(key);
+    if (result === WAITING || result === HELD || result === FULL) memo.tried.delete(key);
   }
 
   // Under pumpConfirm a recheck whose passed proposal on code selects no finding and adds none but should, nit or advice
@@ -1033,9 +1053,10 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     let due = null;
     try { const f = io.retro(); due = retroDue(f.setting, { ...f, now }); } catch (e) { need(`retro:${e.message}`, `the delivery retrospective's cadence could not be read: ${String(e.message).slice(0, 300)}; this pump starts none until it can`); }
     if (due?.due && !quotaBlocked(RETRO) && !heldRoutes(RETRO).length && once(`retro:${due.since}`)) {
-      const s = await io.start(RETRO, undefined, undefined, profile);
+      const s = await launch(() => io.start(RETRO, undefined, undefined, profile));
       const { value, every } = due.progress[due.reached];
-      if (s?.run) {
+      if (s === FULL) memo.tried.delete(`retro:${due.since}`);
+      else if (s?.run) {
         say(`delivery retrospective started: run ${s.run} (${due.reached} ${value} of ${every} since ${due.since})`);
         runs.push({ id: s.run, workflow: RETRO, task: null, status: 'running', live: true, stale: false, started: now, ended: now });
       } else if (!s?.noWork) {
@@ -1210,7 +1231,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       if (!receipt || held(n.id, 'adjudication') || heldRoutes('hornbook-adjudicate').length) return false;
       once(key);
       const result = await started('adjudication', 'hornbook-adjudicate', n.id, undefined, undefined, false, 'code');
-      if (result === WAITING || result === QUOTA || result === FULL) memo.tried.delete(key);
+      if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
       return true;
     }
     once(key);

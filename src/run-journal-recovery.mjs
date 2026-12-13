@@ -43,7 +43,9 @@ function reconcile(project, { review, rows, bytes }, held) {
   const settled = new Set(), launches = new Map(), logs = new Set(), results = new Map();
   for (const row of rows) {
     if (row.deliveryLaunch && (!row.deliveryLaunch.task || !row.deliveryLaunch.branch)) conflict('Incomplete launch evidence');
-    if (row.launch && !row.run) conflict('Unnamed launch');
+    if ((row.launch || row.log || row.stopped || row.operatorStop || row.verdict) && !row.run) conflict('Unnamed launch or stop');
+    if (row.stopped && !rows.some(result => result.run === row.run && result.verdict && result.artifacts))
+      conflict('Unresolved stop without a run result');
     if (row.deliveryLaunch && row.run) {
       const prior = launches.get(row.run);
       if (prior && prior !== row.deliveryLaunch.task) conflict('Conflicting host launch tasks');
@@ -59,13 +61,15 @@ function reconcile(project, { review, rows, bytes }, held) {
   for (const [id, row] of results) {
     if (currentWorkflow(row.workflow) !== 'hornbook-task') continue;
     if (!launches.has(id)) conflict('Task result lacks host launch evidence');
-    if (!row.artifacts) continue;
+    if (!row.artifacts) conflict('Cannot verify the task run record');
     let record;
     try {
       const file = path.join(row.artifacts, 'run-record.json');
       record = JSON.parse(readRegular(file).bytes);
+      if (row.verdict === 'passed' && fs.lstatSync(path.join(row.artifacts, 'implement-stop.json'), { throwIfNoEntry: false }))
+        conflict('Unexpected implementation stop');
     } catch { conflict('Cannot verify local task result'); }
-    if (record.run !== id || record.verdict !== row.verdict || record.unfinished ||
+    if (record?.run !== id || record.verdict !== row.verdict || record.unfinished ||
         record.provenance?.criteriaSnapshot?.id !== launches.get(id) || (record.operatorStop && !record.operatorStopResolution))
       conflict('Conflicting local task result or stop');
   }

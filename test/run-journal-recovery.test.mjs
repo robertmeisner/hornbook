@@ -136,6 +136,7 @@ test('local record writer, unbound intent and unknown stop cannot be confirmed a
   git(p, 'update-ref', '-d', 'refs/hb/record/' + uuid);
   for (const row of [
     { workflow, deliveryLaunch: { task: id, branch: 'pending' } },
+    { run: uuid, stopped: 'limit' },
     { run: uuid, operatorStop: { reason: 'outcome_unknown', occurrence: 'one' }, verdict: 'blocked' },
   ]) {
     fs.writeFileSync(file, prefix);

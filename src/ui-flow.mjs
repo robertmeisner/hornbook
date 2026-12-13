@@ -370,7 +370,7 @@ export function renderStepCard(graph, id, { consoleUrl = null, runId = null, ste
   const pool = drawn.some((x) => x.id === id) ? drawn : all;
   const level = levels(pool);
   const list = (key, ids) => (ids.length ? `<ul class="card-steps" data-list="${key}">${ids.map((s) => `<li>${stepHref ? `<a href="${esc(stepHref(s))}">${esc(s)}</a>` : esc(s)}</li>`).join('')}</ul>` : '<span class="muted">none</span>');
-  const runner = SCRIPT.has(n.kind) ? 'script' : n.model ? `${n.model}${n.effort ? `, effort ${n.effort}` : ''}` : KIND(n);
+  const runner = SCRIPT.has(n.kind) ? 'script' : modelOf(n) || KIND(n);
   const start = Number.isFinite(n.startedAt) ? new Date(n.startedAt).toISOString() : null;
   const t = n.tokens;
   const tokens = t ? `${tokenCount((t.input ?? 0) + (t.output ?? 0))} (${tokenCount(t.input ?? 0)} in, ${tokenCount(t.output ?? 0)} out)` : null;

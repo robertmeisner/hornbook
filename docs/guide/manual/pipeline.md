@@ -2,7 +2,7 @@
 
 The Pipeline view draws where the project's tasks stand and how they move toward landing, in one picture. It opens at `/p/<project>/pipeline`. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
-The view only reads: it reads the task list and the lane state files under the project's state folder, starts no process and offers no action. Decisions are made in the chat.
+Pipeline reads the task list, lane state files and review records. Decisions are made in chat.
 
 ## Stages
 
@@ -22,15 +22,15 @@ Look at the stage that piles up first: work waiting there holds up what comes af
 
 ### What it shows
 
-The open lane is the batch of reviewed tasks `hb lane` merges and checks together before it lands them in one push. Each task in the lane is a node on one track, in lane order, labelled `merged cleanly` when its merged patch is the one that was reviewed, or `patch differs, land needs its recheck` when it is not. Each task the lane left out is drawn beside the track with the files it conflicted on and when. Under the track come the lane check's state with the time it was reached, and the lane's next step. With no open lane the panel says so in one line.
+The open lane is the batch of reviewed tasks `hb lane` merges and checks together before it lands them in one push. Each task in the lane is a node on one track, in lane order, labelled `merged cleanly` when its merged patch is the one that was reviewed, or `patch differs` with the recheck status when it changed. Each task the lane left out is drawn beside the track with the files it conflicted on and when. Under the track come the lane check's state with the time it was reached, and the lane's next step. With no open lane the panel says so in one line.
 
 ### The rule
 
-Everything here is read from the open lane's state file (`integration/lane/current.json` in the project's state folder), as `hb lane status` reads it, and the next step is worded as `hb lane status` words it. Nothing is fetched or run, so the panel does not say whether a differing patch's recheck is already recorded: `hb lane status` does.
+The lane state comes from `integration/lane/current.json` in the project’s state folder. For each differing patch, Pipeline checks the backlog for a recorded code review of that exact merge commit. A proposal alone or a review of another commit leaves the label at `land needs its recheck`. A match shows `recheck recorded` and the number of open findings, if any. If Pipeline cannot read the review records, it shows `recheck status unknown`.
 
 ### How to use it
 
-The next step names the command the coordinator runs. A task marked `patch differs` needs an independent recheck of its merge before the lane can land it; a task left out goes to its claimant to resolve the conflict.
+The next step names the command the coordinator runs. If the status is unknown, check the backlog before requesting another review. Resolve open findings before landing. A task left out goes to its claimant to resolve the conflict.
 
 ## Waiting at VERIFY
 

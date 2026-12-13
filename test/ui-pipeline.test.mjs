@@ -29,7 +29,7 @@ function fixture({ lane = null, closed = [] } = {}) {
 }
 
 const project = (dir) => ({ key: 'shop', name: 'shop', ledger: 'abc', dir });
-const render = (dir, tasks) => PIPELINE_VIEW.route({ project: project(dir), parts: ['p', 'shop', 'pipeline'], query: new URLSearchParams(), ctx: { now: NOW }, read: async () => ({ tasks }) });
+const render = (dir, tasks, read = async (_, [command]) => command === 'list' ? { tasks } : { history: [], findings: [] }) => PIPELINE_VIEW.route({ project: project(dir), parts: ['p', 'shop', 'pipeline'], query: new URLSearchParams(), ctx: { now: NOW }, read });
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const panel = (body, title) => {
   const found = body.split(/(?=<section class="panel pl-panel">)/).find((s) => s.includes(`<h2>${title}</h2>`));
@@ -80,6 +80,39 @@ test('open lane', async () => {
   assert.equal(checks, 'passed');
   assert.match(text(lane), new RegExp(`Lane check passed, checks passed ${ago(1).replace('T', ' ').slice(0, 16)} UTC`), 'the check state with the time it was reached');
   assert.ok(lane.includes(`<code>${next.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code>`), `the next step as hb lane status words it: ${next}`);
+});
+
+test('only a recorded code recheck of this merge satisfies the lane label', async () => {
+  const lane = openLane();
+  const step = lane.steps[1];
+  lane.steps.push({ ...step, task: 'DH-4', merge: sha('4') }, { ...step, task: 'DH-5', merge: sha('5') });
+  const calls = [];
+  const body = await render(fixture({ lane }), [], async (_, args) => {
+    const [command, id] = args;
+    if (command === 'list') return { tasks: [] };
+    calls.push(args);
+    if (command === 'findings') return { findings: [] };
+    return { history: id === 'DH-5' ? [] : [{ type: 'recheck', subject: 'code', head: step.merge, receipt: 'review.json' }] };
+  });
+  const track = text(panel(body, 'Open lane'));
+  assert.match(track, /DH-2 patch differs, recheck recorded/);
+  for (const id of ['DH-4', 'DH-5']) assert.ok(track.includes(id + ' patch differs, land needs its recheck'));
+  assert.ok(calls.every((args) => args[1] !== 'DH-1'), 'no read for a clean merge');
+  for (const args of calls) assert.deepEqual(args, [args[0], args[1], ...(args[0] === 'findings' ? ['--subject', 'code'] : []), '--ref', 'abc', '--no-fetch']);
+});
+
+test('the lane shows open findings for the merge and distinguishes unreadable history', async () => {
+  const lane = openLane();
+  lane.steps.push({ ...lane.steps[1], task: 'DH-4', merge: sha('4') });
+  const body = await render(fixture({ lane }), [], async (_, [command, id]) => {
+    if (command === 'list') return { tasks: [] };
+    if (id === 'DH-4') throw new Error('unavailable');
+    if (command === 'history') return { history: [{ type: 'recheck', subject: 'code', head: sha('2'), receipt: 'merge.json' }] };
+    return { findings: [{ receipt: 'merge.json', finding: 'F1' }, { receipt: 'other.json', finding: 'F2' }] };
+  });
+  const track = text(panel(body, 'Open lane'));
+  assert.match(track, /DH-2 patch differs, recheck recorded, 1 open finding\b/);
+  assert.match(track, /DH-4 patch differs, recheck status unknown/);
 });
 
 test('verify groups', async () => {

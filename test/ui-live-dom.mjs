@@ -48,6 +48,7 @@ export function element(tag, attrs = {}, parent = null) {
     querySelectorAll: (sel) => { const m = matcher(sel), out = []; const walk = (x) => { for (const k of x.children) { if (m(k)) out.push(k); walk(k); } }; walk(e); return out; },
     querySelector: (sel) => e.querySelectorAll(sel)[0] ?? null,
     focus: () => { let r = e; while (r.parentNode) r = r.parentNode; r.activeElement = e; },
+    append: (node) => { node.remove(); node.parentNode = e; e.childNodes.push(node); },
     before: (...nodes) => { const p = e.parentNode; for (const n of nodes) { if (n.parentNode) n.parentNode.childNodes = n.parentNode.childNodes.filter((x) => x !== n); n.parentNode = p; } p.childNodes.splice(p.childNodes.indexOf(e), 0, ...nodes); },
     remove: () => { if (e.parentNode) e.parentNode.childNodes = e.parentNode.childNodes.filter((n) => n !== e); e.parentNode = null; },
     replaceChildren: (...nodes) => { for (const n of nodes) { if (n.parentNode) n.parentNode.childNodes = n.parentNode.childNodes.filter((x) => x !== n); n.parentNode = e; } e.childNodes = nodes; },

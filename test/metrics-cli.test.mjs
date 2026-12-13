@@ -472,14 +472,14 @@ test('unavailable cache storage still gives the fresh report', () => {
 
 test('a long read reports progress on stderr while a slow reader receives one JSON document', async () => {
   const { project } = manyRuns();
-  const expected = JSON.parse(success(source(project)));
   const child = spawn(process.execPath, [CLI, 'metrics', ...current, '--json'], { cwd: project, windowsHide: true });
   const closed = once(child, 'close');
   let stderr = '', stdout = '';
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
-  // Hold the pipe until output is buffered, then yield between chunks.
+  // Leave the pipe unread while Node computes the reference, then yield between chunks.
   child.stdout.setEncoding('utf8');
   await once(child.stdout, 'readable');
+  const reference = source(project);
   child.stdout.on('data', chunk => {
     child.stdout.pause();
     stdout += chunk;
@@ -488,7 +488,7 @@ test('a long read reports progress on stderr while a slow reader receives one JS
   const [status] = await closed;
   const result = { status, stderr, stdout };
   const report = JSON.parse(success(result));
-  assert.deepEqual(report, expected);
+  assert.deepEqual(report, JSON.parse(success(reference)));
   assert.equal(report.projects[0].current.rows[0].value, 120);
   assert.match(result.stderr, /hb metrics: reading 120 runs finished since \S+/);
   assert.match(result.stderr, /hb metrics: read 100 of 120 runs/);

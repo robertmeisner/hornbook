@@ -4,6 +4,8 @@ import { placeStandIn } from './stand-in-binary.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { git } from './backlog-helpers.mjs';
+import { admitBuild } from '../src/launch-reservations.mjs';
+import { checkBuildCapacity, resolveTaskLaunch } from '../src/archon.mjs';
 import { beginTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { fixture } from './launch-fixture.mjs';
 
@@ -126,4 +128,23 @@ test('completed abandoned attempts free capacity and previous engines count only
   publish(first.id);
   assert.equal((await first.done).code, 0);
   assert.match((await start(2).event()).out, /parallel\.max 10 reached/);
+});
+
+test('last place stays available when a build is named and confirmed during inventory', t => {
+  const { p, f } = fixture(t, 2);
+  const actor = 'codex:w1';
+  const log = f('first.log');
+  const first = admitBuild(p, 'DH-1', actor, () => {}, log);
+  t.after(first);
+  const rows = Array.from({ length: 9 }, (_, i) => ({
+    id: randomUUID(), workflow_name: 'hornbook-task', status: 'running', user_message: 'DH-' + (i ? i + 2 : 1),
+  }));
+  const run = rows[0];
+  admitBuild(p, 'DH-2', actor, pending => {
+    beginTaskAttempt(p, 'DH-1', run.workflow_name, run.user_message, [], log);
+    fs.writeFileSync(log, 'logs/' + run.id + '.jsonl\n');
+    assert.ok(resolveTaskLaunch(p, 'DH-1', actor, () => rows).settled);
+    first();
+    checkBuildCapacity(p, 'DH-2', { id: 'test' }, { rows }, pending);
+  })();
 });

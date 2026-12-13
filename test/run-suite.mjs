@@ -566,6 +566,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // whole-suite pattern must not stand in for an empty changed run (DH-1239).
   if (!problem && selection && !selection.capped && !files.length) {
     console.log(`${CHANGED_OPTION}: nothing changed since ${base} and the quick tier already passed on this tree, so no test runs`);
+    if (process.env.HB_TEST_RESULTS) fs.writeFileSync(process.env.HB_TEST_RESULTS, '[]');
     process.exit(0);
   }
   if (problem || agentOwnRun({ env: process.env, ancestors: ancestorCommands(), files })) {

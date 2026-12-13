@@ -978,6 +978,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       for (const line of r.lines) console.log(line);
     },
     // Keeps the places full between a coordinator's decisions; it starts runs through hb run and decides nothing itself.
+    async startup() {
+      const { startup } = await import('../src/startup.mjs');
+      return withLocalGit(() => startup(project, args, opts), true);
+    },
     async pump() {
       if (args.length) throw new Error(`usage: ${HELP.pump}`);
       const count = (flag, least) => {
@@ -1001,7 +1005,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const own = opts['carry-session'] === undefined && agentSession();
         const carried = opts['carry-session'] !== undefined ? parseSession(opts['carry-session']) : own?.pid || own?.pseudo ? own : null;
         await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, total: limits.total, profile: opts.profile, land: opts.land === true, lane,
-          carried, expectRelease: opts['expect-release'], expectHb: opts['expect-hb'] });
+          startup: opts.startup, carried, expectRelease: opts['expect-release'], expectHb: opts['expect-hb'] });
       }
       else await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true, lane });
     },

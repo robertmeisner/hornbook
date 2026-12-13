@@ -110,7 +110,7 @@ export function observePump(project, actor, options = {}) {
   let failed = false;
   const fail = () => { failed = true; };
   // The lock a continuous hand-over keeps (DH-1606): { write, end } until options.reexec(args, held) takes it.
-  let deferred = null;
+  let deferred = null, detach;
   const write = (changes = {}) => {
     if (!status) return;
     Object.assign(status, changes);
@@ -154,6 +154,7 @@ export function observePump(project, actor, options = {}) {
       const end = (changes) => {
         const at = now();
         write({ phaseAt: at, landingSince: null, ...(open && { lastCycleAt: at, held, holdsRead: { at, workflows: read } }), ...changes });
+        detach?.();
         status = null;
         return release(...rest);
       };
@@ -166,7 +167,7 @@ export function observePump(project, actor, options = {}) {
   // hands over and the release write says so.
   const observedDrift = (...args) => {
     const value = tap(drift, undefined, args, () => {}, fail);
-    if (first) { first = false; seen = value; startCycle({ release: value?.release ?? null }); }
+    if (first) { first = false; detach = options.onStart?.(status.builds); seen = value; startCycle({ release: value?.release ?? null }); }
     else if (hbDrift(seen, value)) handoff = true;
     else startCycle();
     return value;

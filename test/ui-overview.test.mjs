@@ -334,6 +334,39 @@ test('Done, last 24 hours keeps an Elapsed duration on one line', async () => {
   assert.match(OVERVIEW_VIEW.style, /^\.ov-nowrap\{(?:[^}]*;)?white-space:nowrap[;}]/m, 'the class keeps its text on one line');
 });
 
+const retryId = '22222222-0000-4000-8000-000000000002';
+async function failedPanel(reason, retry) {
+  const dir = box('attempt').root;
+  writeJournal(dir, box('attempt-journal'), [
+    { run: '11111111-0000-4000-8000-000000000001', task: 'DH-1', verdict: 'failed', at: iso(-2 * MIN), recordExtra: { problems: [reason] } },
+    ...(retry ? [{ run: retryId, verdict: 'passed', at: iso(-MIN), recordExtra: retry === 'manual' ? { provenance: { task: 'DH-1' } } : {} }] : []),
+  ]);
+  if (retry === 'adopted') {
+    const file = statePath(dir, 'runs.jsonl');
+    const lines = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    lines.find(row => row.launch && row.run === retryId).deliveryLaunch = { task: 'DH-1' };
+    fs.writeFileSync(file, lines.map(row => JSON.stringify(row)).join('\n') + '\n');
+  }
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
+  const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0, ownRuns: noRuns },
+    projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics });
+  return section(body, 'ov-done');
+}
+
+for (const retry of ['adopted', 'manual']) {
+  test(`a later ${retry} pass clears the open attempt`, async () => {
+    const panel = await failedPanel('checks failed', retry);
+    assert.match(panel, /1 failed · 0 open/);
+    assert.ok(panel.includes(`href="/p/shop/workflows/run/${retryId}">Passed later</a>`));
+  });
+}
+
+test('the collapsed gate warning identifies the failed check', async () => {
+  const panel = await failedPanel('GATE FAILED: run: checks gate: checks key 66eb check limit 9000 s FAIL test (npm run test:quick)');
+  const visible = panel.match(/<td class="ov-reason">(?:<details><summary>)?([^<]*)/)[1];
+  assert.match(visible, /FAIL test/);
+});
+
 // DH-1695: the attempts that ended failed, blocked or interrupted in the last 24 hours, under the finished tasks.
 test('Done, last 24 hours lists the failed attempts under the finished tasks: task, title, workflow, step, start and one-line reason, counted apart', async () => {
   const runId = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;

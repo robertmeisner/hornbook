@@ -1,6 +1,6 @@
 {
-  "release": "hornbook-0.12.475",
-  "lockFingerprint": "2f3166900b163a7fc1ab8c97fe1344a3a57e4ef05850574e81103dc7ee29b946",
+  "release": "hornbook-0.12.476",
+  "lockFingerprint": "30a449b32452ab5bae4e8cc5ec1c812fdd0deabf4e27ed917d942ba4ac01a164",
   "provider": "codex",
   "model": "gpt-6.2-sol",
   "effort": "high",

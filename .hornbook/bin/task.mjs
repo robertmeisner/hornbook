@@ -3320,7 +3320,7 @@ const commands = {
     };
     const merged = git(dir, ['merge', '--no-edit', call.route.key ? targetHead : target.ref], { allowFail: true });
     if (!merged.ok) {
-      const files = git(dir, ['diff', '--name-only', '--diff-filter=U'], { allowFail: true }).out.split('\n').filter(Boolean);
+      const files = git(dir, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=U'], { allowFail: true }).out.split('\n').filter(Boolean);
       drop();
       // hb pump matches the words "conflicts in" to skip this one task: keep them.
       if (files.length) throw new Error(`merging ${routeName()}/${integration} into ${branch} conflicts in ${files.join(', ')}; nothing was pushed and ${branch} is unchanged. Resolve it by hand:\n${refreshRoute(id, integration, dir)}`);

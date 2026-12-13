@@ -279,7 +279,7 @@ function taskPane(project, id, read, ctx, href, { live, close = false } = {}) {
   const loading = !code || !history;
   return `${loading ? RELOAD : ''}<header class="pane-head"><h2 class="pane-title" title="${esc(title)}">${esc(title)}</h2>${how('a-tasks-page')}
 <div class="pane-chips">${stageChip(show.derived?.stage ?? '')}${show.derived?.condition ? chip(show.derived.condition, 'cond-chip') : ''}</div>
-${liveLine(project, live?.get(show.id), now)}${factsRow(project, show, href)}
+${live ? `<div data-live="pane-run"><span data-key="pane-run" style="display:contents">${liveLine(project, live.get(show.id), now)}</span></div>` : ''}${factsRow(project, show, href)}
 <p class="pane-actions"><a class="stable-link" href="${esc(stable)}" title="${esc(stable)}">Copy link</a><a class="connections-link" href="${esc(href({ task: show.id, list: false, links: '1' }))}">Links</a>${close ? `<a class="pane-close" href="${esc(href({ task: null }))}">Close</a>` : ''}</p></header>
 <div class="detail">
 <section><h2>Description</h2>${how('description')}${description}</section>
@@ -376,7 +376,7 @@ export function tasksView(project, { read, selected, ctx, find, allDone = false,
   const titles = new Map(tasks.map((t) => [t.id, t.title]));
   const waitRow = (n) => `<li class="task-row">${idLink(href, n.id)}<span class="row-title">${esc(titles.get(n.id) ?? '')}</span><span class="row-reason">${esc(cut(waitText(n, titles.get(n.id))))}</span></li>`;
   // DH-1982: after Needs you, a Running now group, a row per task being built, refined or landed with its live line.
-  const runRow = ({ id: task, line }) => `<li class="task-row">${idLink(href, task)}<span class="row-title">${esc(titles.get(task) ?? '')}</span><span class="row-reason">${line}</span></li>`;
+  const runRow = ({ id: task, line }) => `<li class="task-row" data-key="running:${esc(task)}">${idLink(href, task)}<span class="row-title">${esc(titles.get(task) ?? '')}</span><span class="row-reason">${line}</span></li>`;
   const running = loading ? [] : runningNow(project, live, lane, ctx?.now);
   const waits = loading ? '' : [['needs-you', 'Needs you', needs.map(waitRow)], ['running-now', 'Running now', running.map(runRow)], ['with-agents', 'With agents', (project.agentQueue ?? []).map(waitRow)]].filter(([, , items]) => items.length)
     .map(([key, label, items]) => `<details class="stage-group" data-stage="${key}" open><summary>${label} ${badge(stageCount(key, items.length))}</summary>${fold(items, (html) => `<ul class="task-rows">${html}</ul>`)}</details>`).join('');

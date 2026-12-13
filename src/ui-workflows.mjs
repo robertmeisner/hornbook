@@ -542,7 +542,7 @@ export async function readActive(project, ctx, journal) {
     }
     const ids = run.active_nodes?.length && Array.isArray(run.active_nodes) ? run.active_nodes : [run.current_step_name].filter(Boolean);
     if (!ids.length || run.status === 'paused') return run;
-    if (!plan && !d?.definition && !installed.has(workflow)) installed.set(workflow, readDefinition(project.dir, workflow).definition);
+    if (project.dir && !plan && !d?.definition && !installed.has(workflow)) installed.set(workflow, readDefinition(project.dir, workflow).definition);
     const definition = plan ?? d?.definition ?? installed.get(workflow);
     const nodes = archonNodes(run);
     const graph = buildGraph({ definition, run, events: [], now: ctx.now, record: { ...sources?.record, ...nodes,

@@ -97,6 +97,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   run.parallel = ['security'];
   now += MIN;
   assert.notDeepEqual(parts(await page(url, address)), parallel);
+  now += MIN;
   run.parallel = [];
   run.status = 'completed';
   const finishing = await page(url, address);

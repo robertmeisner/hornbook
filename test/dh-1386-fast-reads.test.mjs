@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { pathClaim, pathHolders } from '../components/backlog/lib/groom.mjs';
 import { readLedger, refs } from '../components/backlog/lib/ledger.mjs';
 import { asker, buildModel, deriveTask } from '../components/backlog/lib/state.mjs';
+import { startRunsListing } from '../src/archon.mjs';
 import { report } from '../src/report.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { statePath } from '../src/names.mjs';
@@ -156,7 +157,7 @@ else process.stdout.write('{}');
   return { project, env };
 }
 
-const hbBrief = ({ project, env }) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'brief', '--project', project, '--no-fetch'], { encoding: 'utf8', env, windowsHide: true });
+const hbBrief = ({ project, env }) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'brief', '--project', project, '--no-fetch'], { encoding: 'utf8', env, windowsHide: true, timeout: 30_000 });
 // The printed brief between two headings: the heading line up to the next heading.
 const between = (text, from, to) => {
   const lines = text.split('\n');
@@ -192,8 +193,26 @@ describe('hb brief reads the run list beside the task script', { skip: WINDOWS &
     assert.equal(runsPart(res.stdout), `runs in progress\nnone\nruns to record\nnone\n${LANE}`);
   });
 
+  for (const list of [null, { runs: [], total: 0 }]) {
+    test(`second take returns the same ${list ? 'good' : 'failed'} listing without waiting`, (t) => {
+      const { project, env } = briefProject({ list });
+      const previous = process.env;
+      process.env = env;
+      t.after(() => { process.env = previous; });
+      const listing = startRunsListing(project);
+      t.after(() => listing.wait());
+      const first = listing.take();
+      assert.deepEqual(first, list);
+      t.mock.method(Atomics, 'wait', () => assert.fail('second take waited for a removed answer file'));
+      const start = performance.now();
+      assert.equal(listing.take(), first);
+      assert.ok(performance.now() - start < 5000);
+    });
+  }
+
   test('unavailable list: a failing list and an unregistered project print the runs part as before', () => {
     const failed = hbBrief(briefProject({ list: null }));
+    assert.ifError(failed.error);
     assert.equal(failed.status, 0, failed.stderr);
     assert.equal(runsPart(failed.stdout), `runs in progress\nunavailable: Archon's run list is unreadable\nruns to record\nunavailable: Archon runs: Archon's run list is unreadable\n${LANE}`);
     const unregistered = hbBrief(briefProject({ list: { runs: [], total: 0, scopeFallback: true } }));

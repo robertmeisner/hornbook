@@ -446,16 +446,43 @@ test('a failing deferred check routes fix, and a review that says changes runs n
   assert.match(gate(cwd, ['post-fix', 'art', '1', '3'], as('fix-check-r2')).stderr, /caller/);
 });
 
-test('fast lane stops on a blocker and keeps advice on the review path', () => {
+function fastLaneRepo() {
   const cwd = repo();
   const context = JSON.stringify({ id: 'DH-1', derived: { fastLane: { selected: true } } });
   const digest = createHash('sha256').update(context).digest('hex');
   writeJson(path.join(art(cwd), 'provenance.json'), { task: `Backlog task DH-1\n\nTask context: source "/tmp/source.json" (SHA-256 ${digest}).` });
   fs.writeFileSync(path.join(art(cwd), 'task-context.json'), context);
-  writeJson(path.join(art(cwd), 'reviews/01.json'), { verdict: 'changes' });
-  const stopped = gate(cwd, ['fix-route', 'art', '1']);
-  assert.notEqual(stopped.status, 0);
-  assert.match(stopped.stderr, /full route/);
+  return cwd;
+}
+
+for (const outcome of ['approve', 'changes', 'failed checks']) {
+  test(`fast lane allows one repair then handles ${outcome}`, () => {
+    const cwd = fastLaneRepo();
+    reviewed(cwd, 1, 'changes', [finding('B', 'blocker', 'Wrong result')]);
+    assert.equal(ok(route(cwd, 1)).stdout, 'fix\n');
+    const repair = commit(cwd, 'repair');
+    deferredFix(cwd, 1);
+    if (outcome === 'failed checks') writeJson(path.join(cwd, '.archon/workflows/hornbook/.shared/checks.json'), { test: 'node -e "process.exit(1)"' });
+    const blocked = outcome === 'changes';
+    assert.equal(reviewed(cwd, 2, blocked ? 'changes' : 'approve', blocked ? [finding('C', 'blocker', 'Still wrong')] : []).head, repair);
+    const result = route(cwd, 2);
+    if (outcome === 'approve') {
+      assert.equal(ok(result).stdout, 'skip\n');
+      ok(approved(cwd));
+    } else {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /hb task fast-lane DH-1 --full --as <coordinator-or-po>/);
+    }
+    if (!blocked) {
+      const [check] = readJson(path.join(art(cwd), 'post-fix/1/checks.json'));
+      assert.equal(check.head, repair);
+      assert.equal(check.exitCode, outcome === 'approve' ? 0 : 1);
+    }
+  });
+}
+
+test('fast lane keeps advice on the review path and refuses stale heads', () => {
+  const cwd = fastLaneRepo();
   writeJson(path.join(art(cwd), 'reviews/01.json'), { verdict: 'approve', head: head(cwd), advice: [{ id: 'A1', text: 'Consider it' }] });
   assert.equal(ok(gate(cwd, ['fix-route', 'art', '1'])).stdout, 'skip\n');
   commit(cwd, 'changed after review');

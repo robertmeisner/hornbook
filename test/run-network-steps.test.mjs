@@ -4,9 +4,10 @@ import cp, { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltins } from './runtime-fakes.cjs';
 import os from 'node:os';
-import { remoteGitEnv } from '../components/backlog/lib/remotes.mjs';
 import path from 'node:path';
 import test from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
+import { remoteGitEnv } from '../components/backlog/lib/remotes.mjs';
 import { archonTry, fetchBranch } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { stillWorking, thresholdMs, withProgress } from '../src/progress.mjs';
@@ -29,12 +30,15 @@ git(project, 'push', '-q', 'origin', 'main');
 const TASK = 'hb/task/DH-1';
 git(project, 'push', '-q', 'origin', `main:refs/heads/${TASK}`);
 
+const keys = '^(core\\.(sshcommand|askpass)|credential(\\..*)?\\.helper)$';
+const wslHelperLookup = ['config', '--null', '--get-regexp', keys];
+
 // The git processes fetchBranch starts in this project, by subcommand.
 function gitCalls(fn, cwd = project) {
   const calls = [];
   const originalSpawn = cp.spawnSync;
   cp.spawnSync = function (command, args, options) {
-    if (command === 'git' && options?.cwd === cwd) calls.push(args[0]);
+    if (command === 'git' && options?.cwd === cwd && !isDeepStrictEqual(args, wslHelperLookup)) calls.push(args[0]);
     return originalSpawn.call(this, command, args, options);
   };
   syncBuiltins();

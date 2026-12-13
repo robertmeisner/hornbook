@@ -786,6 +786,47 @@ const BUILD_GATES = { verify: 'completed', 'final-gate': 'completed' };
 // DH-1424: a fact the bar's title names, as `duration 1 min 00 s · cost $0.25 · ...`.
 const fact = (bar, key) => hover(bar)?.split(' · ').find((p) => p.startsWith(`${key} `))?.slice(key.length + 1) ?? null;
 
+test('run bars and cards use recorded models, then the launch profile, and never guess a missing profile', async (t) => {
+  const s = await start(t);
+  const workflow = 'hornbook-task';
+  const standard = path.join(s.dir, '.archon', 'workflows', 'hornbook', workflow, workflow + '.yaml');
+  const variant = statePath(s.dir, 'releases', 'rel-1', 'provider-profiles', 'codex-builds', workflow + '.yaml');
+  for (const [file, model] of [[standard, 'opus'], [variant, 'gpt-6.3-astra']]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `name: hornbook-task
+model: ${model}
+effort: high
+nodes:
+  - id: implement
+    loop:
+      max_iterations: 15
+  - id: review-r1
+    depends_on: [implement]
+    prompt: review
+`);
+  }
+  const rows = recordedRun(s, ID(201), { steps: {}, files: { 'run-record.json': {
+    run: ID(201), workflow, status: 'completed', verdict: 'passed', nodes: { implement: 'completed' },
+    bindings: { implement: { provider: 'codex', resolvedModel: 'gpt-6.3-astra', effort: 'low' } },
+  } } });
+  for (const [n, profile] of [[202, 'codex-builds'], [203, null], [204, 'missing']]) {
+    s.add(runObject({ id: ID(n), status: 'running', origin: s.checkout, codebase: s.cb, nodeIds: ['implement', 'review-r1'] }));
+    rows.push({ launch: 'l-' + n, run: ID(n), workflow });
+    if (profile) rows.push({ run: ID(n), workflow, profile: { id: profile } });
+  }
+  journalOf(s.dir, rows);
+  for (const [n, step, expected] of [[201, 'implement', 'gpt-6.3-astra, effort low'], [202, 'review-r1', 'gpt-6.3-astra, effort high'],
+    [203, 'review-r1', 'opus, effort high'], [204, 'review-r1', null]]) {
+    const html = await page(s.url, '/p/shop/workflows/run/' + ID(n));
+    const bar = barOf(html, step);
+    assert.ok(bar, step);
+    assert.equal(bar.match(/<span class="model">([^<]+)</)?.[1] ?? null, expected, 'bar ' + n);
+    const card = html.split('data-card="' + step + '"')[1]?.split('</aside>')[0];
+    if (expected) assert.ok(card?.includes(expected), 'card ' + n);
+    else assert.doesNotMatch(card, /opus|gpt-6/);
+  }
+});
+
 test('recorded build, no console', async (t) => {
   for (const consoleUp of [false, true]) {
     // With a console up, the stub lists no run of this checkout, so it says nothing about this one.

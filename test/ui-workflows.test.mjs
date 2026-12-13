@@ -653,7 +653,7 @@ test('no console running: the runs in progress from the run list come first with
     assert.match(row(n), new RegExp(`<td class="run-step"><span class="live-dot" aria-hidden="true"></span>${step}</td>`), `run ${n} shows the step the list names`);
   }
   assert.ok(!body.includes('live runs are not shown'), 'no "live runs are not shown" line');
-  assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span>'));
+  assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 runs</span>'));
   assert.equal(s.stub.requests.length, 0, 'no console is read');
 });
 
@@ -675,7 +675,7 @@ test('another Archon home: the runs in progress of a home the journal names are 
   const row = body.slice(body.indexOf(`data-run="${ID(2)}"`)).split('</tr>')[0];
   assert.ok(row.includes(RUNNING));
   assert.match(row, /DH-1/, 'the task its launch row names');
-  assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span>'));
+  assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 runs</span>'));
 });
 
 for (const [name, opts, reads] of [

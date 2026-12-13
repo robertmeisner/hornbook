@@ -1,3 +1,5 @@
+import { runningCount } from '../src/ui-own-runs.mjs';
+import { shell } from '../src/ui-shell.mjs';
 // DH-1284: the Overview view of hb ui, the page's landing view. Fixtures are real harness projects read through their
 // installed task script, and the console is the stub Archon of test/ui-workflow-helpers.mjs on loopback. The page clock
 // is injected, so elapsed times and the report's 24-hour window are fixed. No network, browser or real Archon.
@@ -158,7 +160,7 @@ test('Running now lists the active runs of this checkout with task, title, workf
   // DH-1469: with no console started and an empty run list, the counter reads 0 and Running now is one line, not a warning.
   const silent = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }], { up: false });
   const quiet = await read(silent.url, '/p/shop/overview');
-  assert.ok(quiet.includes('<span class="counter running">0 running</span>'), 'an empty run list counts 0');
+  assert.ok(quiet.includes('<span class="counter running">0 runs</span>'), 'an empty run list counts 0');
   assert.equal(section(quiet, 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now" aria-label="How this works" title="How this works">?</a><span class="ov-none">Nothing running.</span></div>');
   assert.equal(section(await read(silent.url, '/overview'), 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now" aria-label="How this works" title="How this works">?</a><span class="ov-none">Nothing running.</span></div>', 'one line serves All projects');
   assert.ok(!quiet.includes('No console is running'), 'no console notice');
@@ -181,7 +183,7 @@ test('with no console, the counter and Running now list the runs in progress fro
   ];
   const s = await start(t, [{ dir, name: 'shop' }], { now: T0 + 12 * MIN, up: false, list: async () => ({ runs }) });
   const body = await read(s.url, '/p/shop/overview');
-  assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span>'), 'the counter counts the two runs in progress of this checkout');
+  assert.ok(body.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 runs</span>'), 'the counter counts the two runs in progress of this checkout');
   const running = section(body, 'ov-running');
   assert.deepEqual(rows(running).map((r) => r.map(text)), [
     ['DH-3', 'Task 3', 'groom', '◌Running', 'grill-risk', '10 min ago', '10 min 00 s'],
@@ -194,7 +196,7 @@ test('with no console, the counter and Running now list the runs in progress fro
   const paused = listed('approve', { id: ID(5), workflow: 'hornbook-task', status: 'paused', startedAt: 4 * MIN, message: 'Backlog task DH-2 (version x): Task 2' });
   const p2 = await start(t, [{ dir, name: 'shop' }], { now: T0 + 12 * MIN, up: false, list: async () => ({ runs: [...runs, paused] }) });
   const withPaused = await read(p2.url, '/p/shop/overview');
-  assert.ok(withPaused.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span></a><a class="counter-link" href="/p/shop/overview#running-now"><span class="counter paused">1 paused</span>'), 'the paused run is counted apart');
+  assert.ok(withPaused.includes('<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 runs</span></a><a class="counter-link" href="/p/shop/overview#running-now"><span class="counter paused">1 paused</span>'), 'the paused run is counted apart');
   const first = rows(section(withPaused, 'ov-running'))[0];
   assert.deepEqual(first.map(text), ['DH-2', 'Task 2', 'task', '⏸Paused', 'approve', '8 min ago', '8 min 00 s']);
   assert.ok(first[3].includes('<span class="sign sign-paused"><span class="sign-icon" aria-hidden="true">⏸</span>Paused</span>'), 'the paused run carries the paused sign (DH-1765)');
@@ -633,7 +635,7 @@ test('a summary row per project (waiting, running, paused, done) linking its vie
     done: [{ id: 'DH-3' }, { id: 'DH-4' }, { id: 'DH-5' }], runs: [run], metrics: headlineReader(0.75, 4.2),
   });
   const body = await shop.render(true);
-  assert.deepEqual(summaryOf(body), [['shop', ['/p/shop/tasks', '2'], ['/p/shop/workflows', '1'], ['/p/shop/workflows', '0'], ['#done', '3']]]);
+  assert.deepEqual(summaryOf(body), [['shop', ['/p/shop/tasks', '2'], ['/p/shop/workflows', '1 run'], ['/p/shop/workflows', '0'], ['#done', '3']]]);
   assert.match(body, /<section class="panel ov-done" id="done">/, 'the done figure links the list on this page');
   const open = await settleView(() => shop.render(false, [], 'quality=1'));
   assert.deepEqual(qualityOf(open), [['shop', ['/p/shop/metrics', '75%'], ['/p/shop/metrics', '$4.20']]]);
@@ -642,7 +644,7 @@ test('a summary row per project (waiting, running, paused, done) linking its vie
   await settleView(() => lab.render(false, [], 'quality=1'));
   const all = await settleView(() => shop.render(true, [lab.project], 'quality=1'));
   assert.deepEqual(summaryOf(all).map((r) => r[0]), ['shop', 'lab'], 'one row per project');
-  assert.deepEqual(summaryOf(all)[1].slice(1).map((c) => c[1]), ['0', '0', '0', '0'], "lab's own counts");
+  assert.deepEqual(summaryOf(all)[1].slice(1).map((c) => c[1]), ['0', '0 runs', '0', '0'], "lab's own counts");
   assert.equal(summaryOf(all)[1][1][0], '/p/lab/tasks', "lab's values link its own views");
   assert.deepEqual(qualityOf(all)[1], ['lab', ['/p/lab/metrics', '50%'], ['/p/lab/metrics', '$1.00']], "lab's own rate and cost");
 });
@@ -737,11 +739,11 @@ test('Quality and cost reads only on opening and names measured zeros separately
 test('when Archon\'s run list cannot be read, Running and Paused show the unknown placeholder, not 0', async () => {
   const shop = inProcess('shop');
   const runCells = (body) => summaryOf(body)[0].slice(2, 4);
-  assert.deepEqual(runCells(await shop.render(true)), [['/p/shop/workflows', '0'], ['/p/shop/workflows', '0']], 'a readable empty list is 0 running and 0 paused');
+  assert.deepEqual(runCells(await shop.render(true)), [['/p/shop/workflows', '0 runs'], ['/p/shop/workflows', '0']], 'a readable empty list is 0 runs and 0 paused');
   const ctx = { now: T0, ownRuns: async () => ({ error: 'archon: connection refused' }) };
   const body = await OVERVIEW_VIEW.route({ project: shop.project, parts: ['overview'], ctx, projects: [shop.project], read: async () => ({ tasks: [] }), metrics: noMetrics });
   const missing = '<span class="gap">missing</span>';
-  assert.deepEqual(runCells(body), [['/p/shop/workflows', missing], ['/p/shop/workflows', missing]], 'the unknown placeholder the rate and cost use, never 0');
+  assert.deepEqual(runCells(body), [['/p/shop/workflows', missing + ' runs'], ['/p/shop/workflows', missing]], 'the unknown placeholder the rate and cost use, never 0');
   assert.ok(section(body, 'ov-running').includes('shop: Archon&#39;s run list is unavailable (archon: connection refused)'), 'the reason stays in the Running now note');
 });
 
@@ -751,5 +753,19 @@ test('All projects counts an open landing in Running with no runs', async () => 
   writeJson(statePath(shop.project.dir, 'integration/lane', 'current.json'), {
     id: 'lane-1', integration: 'main', at: iso(T0), steps: [{ task: 'DH-1', merge: 'a1' }],
   });
-  assert.deepEqual(summaryOf(await shop.render(true))[0][2], ['/p/shop/workflows', '1']);
+  assert.deepEqual(summaryOf(await shop.render(true))[0][2], ['/p/shop/workflows', '0 runs · 1 landing']);
+});
+
+test('All projects separates runs and landings in the header and each Running cell', async () => {
+  const run = (n) => runObject({ id: `run-${n}`, workflow: 'hornbook-task', status: 'running', codebase: { id: 'cb1' }, message: `Backlog task DH-${n} (version x): Task ${n}` });
+  const shop = inProcess('shop', { runs: [1, 2, 3].map(run) });
+  const lab = inProcess('lab', { runs: [run(6)] });
+  shop.project.dir = fs.mkdtempSync(path.join(TEST_TMP, 'overview-lane-'));
+  const steps = [2, 3, 4, 5].map((n) => ({ task: `DH-${n}`, merge: `a${n}` }));
+  writeJson(statePath(shop.project.dir, 'integration/lane', 'current.json'), { id: 'lane-1', steps });
+  const projects = [shop.project, lab.project];
+  const running = await runningCount(projects, async (p) => ({ runs: RUNS.get(p) }));
+  const html = shell(projects, shop.project, 'overview', '', { views: [], pagePort: 1, all: true, running });
+  assert.deepEqual([/<span class="counter running">(.*?)<\/span><\/a>/.exec(html)[1].replace(/<[^>]+>/g, ''),
+    ...summaryOf(await shop.render(true, [lab.project])).map((r) => r[2][1])], ['4 runs · 1 landing', '3 runs · 1 landing', '1 run']);
 });

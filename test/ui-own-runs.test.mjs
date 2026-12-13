@@ -83,8 +83,8 @@ test('one read serves 15 seconds; a list slower than the bound is an error now a
 test('the counter is a dash whose title names the reason when the list cannot be read', () => {
   const p = { key: 'shop', name: 'shop' };
   const html = shell([p], p, 'overview', '', { views: [], pagePort: 1, running: { error: 'archon exited 1' } });
-  assert.match(html, /<span class="counter running unread"><span class="dash" title="Active runs are not counted: Archon&#39;s run list cannot be read \(archon exited 1\)\. The next page load asks again">—<\/span> running<\/span>/);
-  assert.match(shell([p], p, 'overview', '', { views: [], pagePort: 1, running: 0 }), /<span class="counter running">0 running<\/span>/);
+  assert.match(html, /<span class="counter running unread"><span class="dash" title="Active runs are not counted: Archon&#39;s run list cannot be read \(archon exited 1\)\. The next page load asks again">—<\/span> runs<\/span>/);
+  assert.match(shell([p], p, 'overview', '', { views: [], pagePort: 1, running: 0 }), /<span class="counter running">0 runs<\/span>/);
 });
 
 // DH-1579: one unreadable project no longer hides the count of the others; the mark's hover names it and why.
@@ -92,7 +92,7 @@ test('the counter counts the projects that answered and its mark names each unre
   const a = { ...project(), key: 'alpha', name: 'alpha' }, b = { ...project(), key: 'beta', name: 'beta' };
   const partial = { count: 1, unread: [{ name: 'beta', error: 'archon exited 1' }] };
   const html = shell([a, b], a, 'overview', '', { views: [], pagePort: 1, running: partial });
-  assert.match(html, /<span class="counter running"><span class="live-dot" aria-hidden="true"><\/span>1 running <span class="dash" title="Not counted: beta, whose Archon run list cannot be read \(archon exited 1\)\. The next page load asks again">\?<\/span><\/span>/);
+  assert.match(html, /<span class="counter running"><span class="live-dot" aria-hidden="true"><\/span>1 run <span class="dash" title="Not counted: beta, whose Archon run list cannot be read \(archon exited 1\)\. The next page load asks again">\?<\/span><\/span>/);
   const ownRuns = async (p) => (p === a ? { runs: [at(a.dir, ID(1), 'running')] } : { error: 'archon exited 1' });
   assert.deepEqual(await own.runningCount([a, b], ownRuns), { ...partial, paused: 0 });
   assert.deepEqual(await own.runningCount([a, b], async () => ({ error: 'archon exited 1' })), { error: 'archon exited 1' }, 'all unread keeps the dash');
@@ -197,17 +197,17 @@ test("runs under another Archon home the journal names count in Running now and 
   for (const id of [ID(3), ID(4)]) assert.ok(!running.includes(id), `Running now leaves out ${id}`);
 });
 
-test('the running counter adds one open landing and ignores unreadable lane state', async () => {
+test('the running counter separates one open landing and ignores unreadable lane state', async () => {
   const p = project();
   const file = statePath(p.dir, 'integration/lane', 'current.json');
-  const count = async (runs) => (await own.runningCount([p], async () => ({ runs }))).count;
+  const count = async (runs) => own.runningCount([p], async () => ({ runs }));
   const runs = [at(p.dir, ID(1), 'running'), at(p.dir, ID(2), 'running')];
-  assert.equal(await count([]), 0);
+  assert.deepEqual(await count([]), { count: 0, paused: 0 });
   writeJson(file, { id: 'lane-1', steps: [{ task: 'DH-1', merge: 'a1' }] });
-  assert.equal(await count(runs), 3);
-  assert.equal(await count([]), 1);
+  assert.deepEqual(await count(runs), { count: 2, paused: 0, landings: 1 });
+  assert.deepEqual(await count([]), { count: 0, paused: 0, landings: 1 });
   fs.writeFileSync(file, '{');
-  assert.equal(await count(runs), 2);
+  assert.deepEqual(await count(runs), { count: 2, paused: 0 });
 });
 
 for (const seconds of [20, 180]) {
@@ -232,11 +232,11 @@ for (const seconds of [20, 180]) {
     if (seconds === 20) {
       assert.ok(page.includes(runHref(p, ID(1))), 'Running now keeps the previous row');
       assert.match(page, /Run list read 23 s ago/);
-      assert.match(page, />1 running<\/span>/);
+      assert.match(page, />1 run<\/span>/);
     } else {
       assert.ok(!page.includes(runHref(p, ID(1))));
       assert.match(page, /Not shown.*run list is unavailable/);
-      assert.match(page, /—<\/span> running/);
+      assert.match(page, /—<\/span> runs/);
     }
     t.mock.timers.tick(7000);
     await new Promise(setImmediate);
@@ -260,4 +260,17 @@ test('failed refreshes preserve only this project’s last success through two m
   assert.deepEqual(await read(p), { runs: [], staleAt: T0, ageMs: 120000 });
   clock++;
   assert.deepEqual(await read(p), { error: 'offline' });
+});
+
+test('a known landing survives an unavailable run list alone and in a partial total', async () => {
+  const p = { ...project(), name: 'shop', key: 'shop' };
+  const other = { ...project(), name: 'lab', key: 'lab' };
+  writeJson(statePath(p.dir, 'integration/lane', 'current.json'), { id: 'lane-1', steps: [{ task: 'DH-1', merge: 'a1' }] });
+  const read = async (item) => item === p ? { error: 'unavailable' } : { runs: [at(other.dir, ID(1), 'running')] };
+  const label = async (projects) => {
+    const running = await own.runningCount(projects, read);
+    const html = shell(projects, p, 'overview', '', { views: [], pagePort: 1, all: projects.length > 1, running });
+    return /<span class="counter running[^"]*">(.*?)<\/span><\/a>/.exec(html)[1].replace(/<[^>]+>/g, '');
+  };
+  assert.deepEqual([await label([p]), await label([p, other])], ['— runs · 1 landing', '1 run ? · 1 landing']);
 });

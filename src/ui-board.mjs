@@ -113,6 +113,8 @@ export function liveLine(project, run, now) {
   return `<a class="card-live" href="${runHref(project, run.id)}" title="Run ${esc(run.id)}">${paused ? '' : '<span class="live-dot" aria-hidden="true"></span>'}${esc(what)}${clock}</a>`;
 }
 
+export const stageCount = (stage, n) => stage === 'running-now' ? `${n} ${n === 1 ? 'task' : 'tasks'}` : n;
+
 // DH-1982: what is being worked on now: [{ id, line }], one per task with a run in progress (live, runsByTask), then one
 // per other task in the open landing (lane, laneState) unless that lane is landed and recorded, its line linked to the
 // Pipeline with the lane's stage and a clock from when it reached it.
@@ -167,10 +169,11 @@ export function boardView(project, { read, now, dates, allDone = false, selected
   const tabs = [];
   const column = (stage, label, items, total = 0) => {
     const on = stage === start;
-    tabs.push(`<a href="#stage-${esc(stage)}" data-stage="${esc(stage)}"${on ? ' aria-current="true"' : ''}>${esc(label)} ${total || items.length}</a>`);
+    const count = stageCount(stage, total || items.length);
+    tabs.push(`<a href="#stage-${esc(stage)}" data-stage="${esc(stage)}"${on ? ' aria-current="true"' : ''}>${esc(label)} ${count}</a>`);
     const more = total > FOLD_AT ? allDoneLink(allHref, total)
       : items.length > FOLD_AT ? `<li class="stage-more"><details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary><ul class="stage-cards">${items.slice(FOLD_AT).join('')}</ul></details></li>` : '';
-    return `<section class="stage-col${on ? ' shown' : ''}" data-stage="${esc(stage)}" id="stage-${esc(stage)}" data-key="${esc(`col:${stage}`)}"><h2>${esc(label)} ${badge(total || items.length)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
+    return `<section class="stage-col${on ? ' shown' : ''}" data-stage="${esc(stage)}" id="stage-${esc(stage)}" data-key="${esc(`col:${stage}`)}"><h2>${esc(label)} ${badge(count)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
   };
   // DH-1318: a waiting card names whom it waits on and, when the report gives its start, how long it has waited.
   // DH-1687: a card's live key names its column, as a task can wait in both and sit in its stage. DH-1840: it leads with

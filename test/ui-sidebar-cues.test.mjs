@@ -88,7 +88,7 @@ test('criterion 4: no cue where nothing waits or runs, none on All projects, and
   ]) assert.ok(!navOf(html).includes('nav-cue'), `${name}: no cue in the nav`);
   // DH-1737's counters for one person's wait and one run.
   assert.equal(/<div class="counters"[\s\S]*?<\/div>/.exec(page(busy, 1))[0],
-    '<div class="counters" title="in Shop"><a class="counter-link" href="/p/shop/overview#running-now"><span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 running</span></a><a class="counter-link" href="/p/shop/overview#needs-you"><span class="counter amber">1 need you</span></a></div>');
+    '<div class="counters" title="in Shop"><a class="counter-link" href="/p/shop/overview#running-now"><span class="counter running"><span class="live-dot" aria-hidden="true"></span>1 run</span></a><a class="counter-link" href="/p/shop/overview#needs-you"><span class="counter amber">1 need you</span></a></div>');
 });
 
 // The stub parses markup only: the page's scripts, styles and comments are dropped first.

@@ -26,10 +26,10 @@ test('the dot, the attention highlight and the waiting bar animate, and reduced 
 });
 
 test('the top bar running counter shows the dot while something runs and not when nothing does', () => {
-  const counter = (running) => /<span class="counter running">.*? running<\/span>/.exec(page(running))?.[0];
-  assert.equal(counter(2), '<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 running</span>');
-  assert.equal(counter(0), '<span class="counter running">0 running</span>');
-  assert.equal(counter({ count: 0, paused: 1 }), '<span class="counter running">0 running</span>', 'a paused run alone is not moving');
+  const counter = (running) => /<span class="counter running">.*? runs<\/span>/.exec(page(running))?.[0];
+  assert.equal(counter(2), '<span class="counter running"><span class="live-dot" aria-hidden="true"></span>2 runs</span>');
+  assert.equal(counter(0), '<span class="counter running">0 runs</span>');
+  assert.equal(counter({ count: 0, paused: 1 }), '<span class="counter running">0 runs</span>', 'a paused run alone is not moving');
   assert.match(rule('.counter:has(.live-dot)::before'), /content:none/, 'the dot replaces the counter\'s still dot');
 });
 

@@ -62,13 +62,13 @@ test('criterion 1: 15 seconds after load the page asks for its current address, 
   const p = live(OVERVIEW(card('DH-1', 'Accept result')), { answer: answer(OVERVIEW(card('DH-1', 'Accept result') + card('DH-2', 'Approve READY')), 3) });
   assert.deepEqual(p.calls.fetched, [], 'nothing is asked at load');
   assert.deepEqual(p.timers.map((t) => t.ms).filter((ms) => ms > 1000), [15000], 'one update every 15 seconds');
-  assert.match(p.counters(), /1 running/);
+  assert.match(p.counters(), /1 run/);
   // The Tasks pane pushed another address after load: the update asks for it.
   p.win.location.href = 'http://127.0.0.1:4000/p/shop/tasks?task=DH-5';
   await p.tick();
   assert.deepEqual(p.calls.fetched, ['http://127.0.0.1:4000/p/shop/tasks?task=DH-5'], 'the address the page shows now is asked for');
   assert.ok(keyed(p.doc, 'need:shop:DH-2'), "the answer's live part is shown");
-  assert.match(p.counters(), /3 running/, "the answer's top-bar counters are shown");
+  assert.match(p.counters(), /3 runs/, "the answer's top-bar counters are shown");
   assert.equal(p.status(), 'Updated 0 s ago');
   p.clock.now += 65_000;
   p.every(1000).fn();

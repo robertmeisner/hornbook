@@ -260,4 +260,23 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
       assert.equal((await send('Page.getFrameTree')).frameTree.frame.url, new URL(href, url).href);
     });
   }
+  writeJournal(dir, b, records.slice(-6));
+  clock += MIN;
+  for (const width of [1440, 390]) {
+    await withPage(browser, url + '?verdict=passed', { width, preload }, async ({ evaluate, sessionId }) => {
+      if (width === 1440) await browser.send('Emulation.setDeviceMetricsOverride',
+        { width, height: 899, deviceScaleFactor: 1, mobile: false }, sessionId);
+      await evaluate('pick(0).click(); answer(0)');
+      assert.equal(await evaluate('rows().length'), 6);
+      assert.ok(await evaluate('snapshot()[3]'));
+      const before = await evaluate('rows()[5].scrollIntoView({block:"center"}); scrollY');
+      assert.ok(before > 0);
+      await evaluate('rows()[5].querySelector(".run-elapsed").click()');
+      assert.deepEqual(await evaluate('snapshot().slice(1)'), [null, null, null]);
+      assert.equal(await evaluate('scrollY'), before, 'last row stays put while loading at ' + width);
+      await evaluate('answer(1)');
+      assert.deepEqual(await evaluate('snapshot()'), expected(49, 'done-'));
+      assert.equal(await evaluate('scrollY'), before, 'last row stays put after loading at ' + width);
+    });
+  }
 });

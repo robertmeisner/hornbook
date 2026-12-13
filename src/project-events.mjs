@@ -7,6 +7,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git } from '../components/backlog/lib/ledger.mjs';
 import { workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { withLock } from './integrate.mjs';
 import { statePath } from './names.mjs';
 
 const FIELDS = ['kind', 'state', 'previous', 'run', 'workflow', 'task', 'verdict', 'route', 'reset', 'cycle', 'detail'];
@@ -63,14 +64,14 @@ const sizeOf = (file) => { try { return fs.statSync(file).size; } catch (e) { if
 // Walks the complete lines of file[start, end) in 64 KiB chunks and calls take(event, end) for each that parses to an
 // object, end being the offset just past it; returns the end of the last complete line. Only one chunk (and the line
 // it cuts) stays in memory. A tail walk (tail, start > 0) drops the first, possibly cut, line.
-function scan(file, start, end, tail, take) {
+function scan(file, start, end, tail, take, chunkSize = TAIL) {
   let last = start;
   if (end <= start) return last;
   const fd = fs.openSync(file, 'r');
   try {
     let carry = Buffer.alloc(0), drop = tail && start > 0;
     for (let pos = start; pos < end;) {
-      const chunk = Buffer.alloc(Math.min(TAIL, end - pos));
+      const chunk = Buffer.alloc(Math.min(chunkSize, end - pos));
       const n = fs.readSync(fd, chunk, 0, chunk.length, pos);
       if (!n) break;
       const buf = Buffer.concat([carry, chunk.subarray(0, n)]);
@@ -81,7 +82,7 @@ function scan(file, start, end, tail, take) {
         if (drop) { drop = false; continue; }
         let event;
         try { event = JSON.parse(buf.toString('utf8', at, nl)); } catch { continue; }
-        if (event && typeof event === 'object' && !Array.isArray(event)) take(event, last);
+        if (event && typeof event === 'object' && !Array.isArray(event) && take(event, last) === false) return last;
       }
       carry = buf.subarray(at);
       pos += n;
@@ -102,10 +103,29 @@ function page(feed, bookmark, size, limit) {
     return { events, more: 0, next: { seq, offset: last } };
   }
   let more = 0, cut = bookmark.offset, seq = bookmark.seq;
+  const { countedTo, unread } = bookmark;
+  // A full page inside the counted range needs only a small read-ahead and a count of new lines.
+  if (Number.isSafeInteger(countedTo) && countedTo > cut && countedTo <= size &&
+      Number.isSafeInteger(unread) && unread > limit && limit > 0) {
+    scan(feed, cut, countedTo, false, (e, end) => {
+      events.push(e);
+      cut = end;
+      seq = seqOf(e, seq);
+      return events.length < limit;
+    }, 256);
+    if (events.length === limit) {
+      more = unread - events.length;
+      const last = scan(feed, countedTo, size, false, () => { more++; });
+      return { events, more, next: { seq, offset: cut, countedTo: last, unread: more } };
+    }
+    events.length = 0;
+    cut = bookmark.offset;
+    seq = bookmark.seq;
+  }
   const last = scan(feed, bookmark.offset, size, false, (e, end) => {
     if (events.length < limit) { events.push(e); cut = end; seq = seqOf(e, seq); } else more++;
   });
-  return { events, more, next: { seq, offset: more ? cut : last } };
+  return { events, more, next: { seq, offset: more ? cut : last, countedTo: last, unread: more } };
 }
 
 const linesOf = ({ events, more }) => [...events.map(formatEvent), ...(more ? [`MORE: ${more} unread`] : [])];
@@ -117,12 +137,23 @@ function readBookmark(file, size) {
   } catch { return null; }
 }
 
-function writeBookmark(dir, file, bookmark) {
+function writeBookmark(dir, feed, file, bookmark) {
   ensure(dir);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(bookmark));
-  fs.renameSync(tmp, file);
+  const deadline = performance.now() + 5000;
+  for (;;) {
+    try {
+      return withLock(`${file}.lock`, () => {
+        const size = sizeOf(feed);
+        if (bookmark.offset > size || readBookmark(file, size)?.offset > bookmark.offset) return;
+        const tmp = `${file}.${process.pid}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify(bookmark));
+        fs.renameSync(tmp, file);
+      });
+    } catch (e) {
+      if (e.code !== 'lock-held' || performance.now() >= deadline) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
 }
 
 // Appends one event, keeping only the allowed fields whose value is a scalar; a string is cut to 200 characters.
@@ -158,9 +189,9 @@ export async function readEvents(project, consumer, { limit = PAGE, emit = () =>
   const { dir, feed, cursor } = monitorOf(project, consumer);
   const size = sizeOf(feed);
   const { events, more, next } = page(feed, readBookmark(cursor, size), size, limit);
-  const result = { events, more, bookmark: next, lines: linesOf({ events, more }) };
+  const result = { events, more, bookmark: { seq: next.seq, offset: next.offset }, lines: linesOf({ events, more }) };
   await emit(result);
-  writeBookmark(dir, cursor, next);
+  writeBookmark(dir, feed, cursor, next);
   return result;
 }
 
@@ -174,7 +205,7 @@ export async function waitEvents(project, consumer, { maxMinutes = 30, everySeco
   let bookmark = readBookmark(cursor, size);
   if (!bookmark) {
     bookmark = page(feed, null, size, 0).next;
-    writeBookmark(dir, cursor, bookmark);
+    writeBookmark(dir, feed, cursor, bookmark);
   }
   const deadline = now() + maxMinutes * 60000;
   let found = { events: [], more: 0, next: bookmark };
@@ -192,6 +223,6 @@ export async function waitEvents(project, consumer, { maxMinutes = 30, everySeco
   }
   const lines = [...linesOf(found), found.events.length ? `RESULT: ${found.events.length} new` : 'RESULT: none'];
   for (const line of lines) await say(line);
-  if (found.next.offset !== bookmark.offset) writeBookmark(dir, cursor, found.next);
-  return { events: found.events, more: found.more, bookmark: found.next, lines };
+  if (found.next.offset !== bookmark.offset) writeBookmark(dir, feed, cursor, found.next);
+  return { events: found.events, more: found.more, bookmark: { seq: found.next.seq, offset: found.next.offset }, lines };
 }

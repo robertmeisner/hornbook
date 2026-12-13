@@ -6,11 +6,13 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { test } from 'node:test';
+import { deserialize, serialize } from 'node:v8';
+import { keptReplay } from '../components/backlog/lib/cache.mjs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { countedReceipts } from '../components/backlog/lib/state.mjs';
 import { gitRun, makeLedgerFixture } from './ledger-history-fixture.mjs';
 
-const keptFile = (f) => path.join(f.project, '.git', 'hb', 'cache', 'history-replay-1.json');
+const keptFile = (f) => path.join(f.project, '.git', 'hb', 'cache', 'history-replay-2.bin');
 
 // One read, with the `git log` and `git cat-file --batch` processes it started.
 function read(f) {
@@ -18,9 +20,10 @@ function read(f) {
   const batches = [];
   const original = cp.spawnSync;
   cp.spawnSync = function spawnSync(command, args, options) {
-    if (command === 'git' && args[0] === 'log') logs.push(args);
-    if (command === 'git' && args[0] === 'cat-file' && args[1] === '--batch') batches.push(args);
-    return original.call(this, command, args, options);
+    const result = original.call(this, command, args, options);
+    if (command === 'git' && args[0] === 'log') logs.push(result.stdout.split('\x1e').slice(1).map((r) => r.split('\0')[0]));
+    if (command === 'git' && args[0] === 'cat-file' && args[1] === '--batch') batches.push(options.input.trim().split('\n'));
+    return result;
   };
   syncBuiltinESMExports();
   try {
@@ -39,7 +42,9 @@ function assertSame(actual, expected) {
   const { tipModel: a, ...restA } = actual;
   const { tipModel: e, ...restE } = expected;
   assert.deepEqual(restA, restE);
-  assert.deepEqual(a.tasks, e.tasks);
+  for (const key of ['tasks', 'versions', 'versionRaw', 'config', 'defaults', 'hb', 'hbError', 'parents', 'children', 'linkProblems', 'parentLoops']) {
+    assert.deepEqual(a[key], e[key], key);
+  }
   assert.deepEqual(a.receipts, e.receipts);
   assert.ok(e.tasks.size > 1, 'the fixture has several tasks');
   for (const id of e.tasks.keys()) assert.deepEqual(countedReceipts(a, id).valid, countedReceipts(e, id).valid, `counted receipts of ${id}`);
@@ -99,22 +104,118 @@ test('AC #2 a reused replay answers the metrics readers as a fresh replay does',
   assertSame(warm, fresh(f));
 });
 
-test('AC #3 a new ledger commit brings a fresh replay', () => {
+test('AC #1 only the two new commits and their blobs are read, once', () => {
   const f = ledger('reuse-moved');
   read(f);
-  read(f);
-  f.ledger.commit('2026-11-02T03:00:00Z', [
-    f.ledger.receipt('APP-2', 'run', 'codex:w1', 'implementer', '2026-11-02T03:00:00Z', { run: 'r-2', head: f.c1, verdict: 'passed' }),
-  ]);
+  const t = f.ledger.taskSpec('APP-5');
+  const first = f.ledger.commit('2026-11-02T03:00:00Z', [[t.file, t.raw]]);
+  const run = f.ledger.receipt('APP-2', 'run', 'codex:w1', 'implementer', '2026-11-02T04:00:00Z', { run: 'r-2', head: f.c1, verdict: 'passed' });
+  const second = f.ledger.commit('2026-11-02T04:00:00Z', [run]);
   const next = read(f);
-  assert.ok(next.logs.length > 0, 'the moved tip is replayed');
+  assert.deepEqual(next.logs, [[first, second]]);
+  assert.deepEqual(next.batches, [[f.ledger.files.get(t.file), f.ledger.files.get(run[0])]]);
+  const warm = read(f);
+  assert.deepEqual([warm.logs, warm.batches], [[], []]);
+  assertSame(warm.history, next.history);
   assertSame(next.history, fresh(f));
+});
+
+test('AC #2 continued stages, waits, links, configuration and gaps match a fresh replay', () => {
+  const f = ledger('reuse-changes');
+  const { taskSpec, receipt, commit } = f.ledger;
+  const task = (id, opts) => {
+    const t = taskSpec(id, opts);
+    return [t.file, t.raw];
+  };
+  const time = (h) => `2026-11-02T${String(h).padStart(2, '0')}:00:00Z`;
+  const decision = (h, fields) => receipt('APP-1', 'owner-decision', 'human:alice', 'owner', time(h), { channel: 'ok', ...fields });
+  const verify = [...f.ledger.files.keys()].find((p) => p.startsWith('receipts/APP-1/') && p.endsWith('-verify.json'));
+  const head = f.makeCodeCommit(f.c1, 'rework');
+  const again = receipt('APP-1', 'verify', 'claude:coord', 'coordinator', time(7), {
+    integrated: head, integration: 'main', range: { base: f.baseCommit, head }, reviewedHead: head, checks: [{ name: 'test', exitCode: 0 }],
+  });
+  const changes = [
+    [decision(3, { outcome: 'accept', verify })],
+    [decision(4, { outcome: 'reject', returnTo: 'IMPLEMENTING' })],
+    [receipt('APP-1', 'claim', 'codex:w1', 'implementer', time(5), { taskVersion: taskSpec('APP-1').version, branch: 'hb/task/APP-1', baseline: f.baseCommit }),
+      receipt('APP-1', 'run', 'codex:w1', 'implementer', time(6), { run: 'again', head, verdict: 'passed' }),
+      receipt('APP-1', 'review', 'claude:rev', 'coordinator', time(7), { base: f.baseCommit, head, findings: [] }), again],
+    [decision(8, { outcome: 'accept', verify: again[0] })],
+    [task('APP-5')],
+    [task('APP-5', { paths: ['other'] })],
+    [task('APP-6'), task('APP-5', { parent_task_id: 'APP-6', dependencies: ['APP-2'] })],
+    [[taskSpec('APP-5').file, null]],
+    [['config.yml', 'project_name: changed\ntask_prefix: APP\n']],
+    [['hb.json', '{']],
+    [['hb.json', '{"integration":"other"}']],
+  ];
+  let history = read(f).history;
+  assert.ok(history.waitIntervals.some((w) => w.task === 'APP-1' && w.end === null));
+  for (const [i, files] of changes.entries()) {
+    const sha = commit(time(i * 2 + 3), files);
+    const next = read(f);
+    assert.deepEqual(next.logs, [[sha]]);
+    history = next.history;
+    const continued = fs.readFileSync(keptFile(f));
+    assertSame(history, fresh(f));
+    fs.writeFileSync(keptFile(f), continued);
+  }
+  assert.equal(history.completions.length, 1);
+  assert.equal(history.regressions.length, 1);
+  assert.ok(history.waitIntervals.some((w) => w.task === 'APP-1' && w.end !== null));
+  assert.ok(!history.stageIntervals.some((s) => s.task === 'APP-1' && s.end === null));
+});
+
+test('AC #2 continuing after an ordinal-only edit preserves sibling order', () => {
+  const f = makeLedgerFixture('reuse-ordinal');
+  const { init, taskSpec, commit } = f.ledger;
+  const parent = taskSpec('APP-1');
+  const child = (id, ordinal) => {
+    const t = taskSpec(id, { parent_task_id: parent.id });
+    return [t.file, t.raw.replace('ordinal: 1', `ordinal: ${ordinal}`)];
+  };
+  init('2026-11-01T00:00:00Z');
+  commit('2026-11-02T01:00:00Z', [[parent.file, parent.raw], child('APP-2', 2), child('APP-3', 3)]);
+  commit('2026-11-02T02:00:00Z', [child('APP-2', 4)]);
+  const saved = read(f).history.tipModel;
+  assert.equal(saved.tasks.get('APP-2').meta.ordinal, 4);
+  const sha = commit('2026-11-02T03:00:00Z', [['hb.json', '{"integration":"other"}']]);
+  const next = read(f);
+  assert.deepEqual(next.logs, [[sha]]);
+  assertSame(next.history, fresh(f));
+});
+
+test('AC #2 a rewritten ledger discards the saved prefix', () => {
+  const f = ledger('reuse-rewrite');
+  const before = read(f).history;
+  const parent = before.commits[1].sha;
+  gitRun(f.project, ['update-ref', f.ledgerRef, parent]);
+  const next = read(f);
+  assert.deepEqual(next.logs.at(-1), before.commits.slice(0, 2).map((c) => c.sha));
+  assertSame(next.history, fresh(f));
+});
+
+test('AC #3 binary replay preserves shared values and replaces format one', () => {
+  const f = makeLedgerFixture('reuse-binary');
+  const old = path.join(path.dirname(keptFile(f)), 'history-replay-1.json');
+  fs.mkdirSync(path.dirname(old), { recursive: true });
+  fs.writeFileSync(old, '{}');
+  const cache = keptReplay(path.join(f.project, '.git'));
+  const entry = { at: 1n, missing: undefined, ids: new Set(['a']), end: null };
+  const value = { entry, map: new Map([['a', entry]]) };
+  cache.keep(value);
+  assert.equal(fs.existsSync(old), false);
+  assert.deepEqual(deserialize(fs.readFileSync(keptFile(f))), { format: 2, replay: value });
+  const saved = cache.read();
+  assert.deepEqual(saved, value);
+  assert.equal(saved.entry, saved.map.get('a'));
 });
 
 test('AC #3 a code commit the kept replay found absent, once created, brings a fresh replay', () => {
   const g = ledger('reuse-absent', { absent: true });
-  const before = read(g).history;
   read(g);
+  g.ledger.commit('2026-11-02T03:00:00Z', []);
+  const before = read(g).history;
   gitRun(g.project, ['hash-object', '-t', 'commit', '-w', '--stdin'], { input: g.later.text });
   const after = read(g).history;
   const { tipModel, ...data } = after;
@@ -125,10 +226,14 @@ test('AC #3 a code commit the kept replay found absent, once created, brings a f
 test('AC #4 a corrupt kept file or one of another format is ignored and replaced', () => {
   const f = ledger('reuse-damaged');
   const expected = fresh(f);
-  for (const bad of ['{"format": 1, "tip": ', JSON.stringify({ format: 999, tip: f.ledger.tip() })]) {
+  for (const bad of ['{"format": 1, "tip": ', serialize({ format: 999, tip: f.ledger.tip() })]) {
     fs.mkdirSync(path.dirname(keptFile(f)), { recursive: true });
     fs.writeFileSync(keptFile(f), bad);
-    assertSame(read(f).history, expected);
-    assertSame(read(f).history, expected);
+    const rebuilt = read(f);
+    assert.deepEqual(rebuilt.logs, [expected.commits.map((c) => c.sha)]);
+    assertSame(rebuilt.history, expected);
+    const warm = read(f);
+    assert.deepEqual(warm.logs, []);
+    assertSame(warm.history, expected);
   }
 });

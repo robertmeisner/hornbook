@@ -16,7 +16,7 @@ const readAnswers = (f) => JSON.parse(fs.readFileSync(answersFile(f), 'utf8'));
 // `onGate(args, n)` runs before the nth gate starts. The kept replay (DH-1925) is deleted first, so every read replays
 // and these tests see what the answers file alone saves.
 function read(f, { onGate, ...opts } = {}) {
-  fs.rmSync(path.join(f.project, '.git', 'hb', 'cache', 'history-replay-1.json'), { force: true });
+  fs.rmSync(path.join(f.project, '.git', 'hb', 'cache', 'history-replay-2.bin'), { force: true });
   const gates = [];
   const exists = [];
   const original = cp.spawnSync;

@@ -678,7 +678,7 @@ function usualLine(spent, usualMs) {
 // and what to do next, from its own records (runStop); then for a settled run where the time went (`wallMs`; DH-1885: a run
 // in progress has only partial step times, so it leaves it out), and for a run in progress Now and next (`now`) as its lower part. DH-1684: a run in progress that is not paused shows its steps done, a counting clock
 // and its time against the usual time (`usual`).
-function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, state, summary, row, heading, usual, wallMs, now }) {
+function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, state, summary, row, heading, usual, wallMs, now, items }) {
   const nodes = summary?.graph.nodes ?? [];
   const start = stamp(first?.record?.startedAt) ?? stamp(found?.started_at) ?? stamp(inProgress?.started_at);
   const paused = state === 'paused';
@@ -691,7 +691,6 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, rec
     first ? `cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}` : null].filter(Boolean).join(', ');
   const task = row?.task ?? first?.task ?? null;
   const waiting = nodes.find((n) => n.state === 'waiting');
-  const items = Array.isArray(record?.decisionWait?.items) ? record.decisionWait.items.filter((x) => typeof x === 'string' && x.trim()) : [];
   const what = items.length ? `a decision on ${items.join('; ')}` : waiting ? `an answer at ${waiting.id}` : null;
   const pause = paused ? `<p class="outcome-paused">Paused since ${at(waiting?.startedAt ?? stamp(first?.at))}, waiting for ${what ? esc(what) : dash('the run records nothing it waits for')}</p>` : '';
   const node = nodes.find((n) => n.state === 'failed') ?? nodes.find((n) => n.state === 'stopped');
@@ -747,12 +746,13 @@ async function runView(project, ctx, id, q, query) {
   const title = row?.task ?? first?.task ?? heading;
   const runState = runStateWord(first?.verdict, found?.status ?? inProgress?.status, summary && !summary.unread ? summary.graph.nodes : []);
   const usual = workflow ? usualFigures(journal, readRecord, [workflow], ctx).get(workflow) : undefined;
-  const now = inProgressState(runState) ? nowNext({ id, status: runState, workflow, drawn, summary, journal, readRecord, ctx }) : '';
+  const items = Array.isArray(record?.decisionWait?.items) ? record.decisionWait.items.filter((x) => typeof x === 'string' && x.trim()) : [];
+  const now = inProgressState(runState) ? nowNext({ id, status: runState, workflow, drawn, summary, hasDecisionItems: items.length > 0, journal, readRecord, ctx }) : '';
   // A finishing run is still in motion, so its badge takes the running sign.
   const badge = runState === 'finishing' ? sign('running', 'Finishing') : runState ? sign(runState) : '';
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>
 <h1>${esc(heading)}${badge ? ` ${badge}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
-${outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now })}
+${outcomeBlock(project, ctx, { id, first, found, inProgress, sources, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now, items })}
 <details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${lifecycle(drawn)}${stableLink(runHref(project, id))}</details>
 ${notes(live)}${card}${graph}

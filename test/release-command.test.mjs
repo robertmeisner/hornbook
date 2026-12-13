@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { after, before } from 'node:test';
+import { acquireHeavyCheckSync, lockDirectory, takenSlots } from '../components/backlog/lib/heavy-checks.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { loadManifest, validate } from '../src/manifest.mjs';
 import { wayOut } from '../src/session.mjs';
@@ -107,6 +108,70 @@ function moveOrigin(bare, name) {
   put(other, 'elsewhere.txt', 'moved\n');
   git(other, 'add', '.'); git(other, 'commit', '-qm', 'elsewhere');
   git(other, 'push', '-q', 'origin', 'main');
+}
+
+for (const queued of [false, true]) for (const success of [true, false]) {
+  const title = success ? 'release checks use the short slot ahead of a queued build' : 'a failed release check returns its slot';
+  test(title + (queued ? ' after queueing' : ''), async (t) => {
+    const { p } = checkout('admission');
+    const { go } = await load(p);
+    const home = path.join(tmp, `slots-${count}`);
+    const previous = process.env;
+    process.env = { ...previous, HB_HOME: home, HB_HEAVY_CHECKS: '3', HB_TEST_PROC_ROOT: home };
+    delete process.env.HB_HEAVY_ADMITTED;
+    delete process.env.HB_HEAVY_CUSTODY;
+    t.after(() => { process.env = previous; });
+    const dir = lockDirectory();
+    const builds = [];
+    if (success || queued) {
+      for (const run of ['one', 'two']) {
+        const holder = acquireHeavyCheckSync({ project: p, run });
+        builds.push(holder);
+      }
+      writeJson(dir, 'wait-1-1-ab.json', { pid: process.pid, limit: 2 });
+    }
+    if (queued) {
+      const last = acquireHeavyCheckSync({ project: p, run: 'three', short: true });
+      let now = 0;
+      t.mock.method(performance, 'now', () => now);
+      t.mock.method(Atomics, 'wait', () => {
+        if (now) { now += 100; return 'timed-out'; } // Linux custody needs two scans 100 ms apart.
+        assert.equal(takenSlots(dir), 3);
+        now = 900;
+        last.releaseSync();
+        now = 1000;
+        return 'timed-out';
+      });
+    } else if (success) {
+      const report = console.error;
+      t.mock.method(console, 'error', (message, ...args) => {
+        assert.doesNotMatch(message, /waiting for a slot/);
+        report(message, ...args);
+      });
+    }
+    const probe = path.join(home, 'probe.mjs');
+    put(home, 'probe.mjs', `import fs from 'node:fs';
+      const env = process.env;
+      fs.writeFileSync(process.argv[2], JSON.stringify([env.HB_HEAVY_ADMITTED, env.HB_HEAVY_CUSTODY]));
+      process.exitCode = Number(process.argv[3]);`);
+    const check = (name, code) => `node "${probe}" "${path.join(home, name)}" ${code}`;
+    configure(p, { checks: { first: check('first', 0), second: check('second', success ? 0 : 1) } });
+    const steps = await go({ acceptReleaseCommands: true });
+    assert.equal(steps.at(-1).step, success ? 'push' : 'rollback');
+    assert.equal(steps.at(-1).status, 'ok');
+    const detail = steps[2].detail;
+    if (queued) {
+      assert.deepEqual(detail.match(/waited [\d.]+ s/g), ['waited 1.0 s'], detail);
+      assert.match(detail, success ? /first 0\.0 s, second 0\.0 s$/ : /second .* exited 1 after 0\.0 s/);
+    } else assert.doesNotMatch(detail, /waited/);
+    const first = json(home, 'first');
+    assert.equal(first[0], '1');
+    if (process.platform === 'linux') assert.ok(first[1]);
+    assert.deepEqual(json(home, 'second'), first);
+    assert.equal(takenSlots(dir), builds.length);
+    for (const holder of builds) holder.releaseSync();
+    assert.equal(takenSlots(dir), 0);
+  });
 }
 
 test('a release upgrades, runs each check in order, commits and pushes, one report line per step', async () => {

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { pathToFileURL } from 'node:url';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -31,6 +33,14 @@ function fixture(name, layout = '.hornbook', active = { release: 'new', history:
 }
 function invoke(project, args, env = {}) {
   return spawnSync(process.execPath, [CLI, 'metrics', ...args], {
+    cwd: project, encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true,
+  });
+}
+// A source-only reference even when test:bin redirects direct CLI starts to the executable.
+function source(project, setup = '', env = {}) {
+  const script = path.join(TEST_TMP, 'metrics-source.mjs');
+  fs.writeFileSync(script, \`\${setup}\nawait import(\${JSON.stringify(pathToFileURL(CLI).href)});\`);
+  return spawnSync(process.execPath, [script, 'metrics', ...current, '--json'], {
     cwd: project, encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true,
   });
 }
@@ -217,10 +227,23 @@ test('read-boundary fixture works offline and checks each checkout without writi
       const file = path.join(e.parentPath, e.name);
       return [path.relative(dir, file), e.isFile() ? fs.readFileSync(file).toString('hex') : null];
     }).sort());
+  const cache = path.join(f.project, kept);
+  assert.equal(fs.existsSync(cache), false);
   const before = snapshot();
   const ok = invoke(f.project, [...current, '--json'], env);
   assert.equal(JSON.parse(success(ok)).projects[0].current.rows[0].value, 1);
   assert.match(ok.stderr, /newer hb is available/);
+  const saved = fs.readFileSync(cache, 'utf8');
+  const entry = JSON.parse(saved).runs.one;
+  assert.ok(Array.isArray(entry.value.steps));
+  assert.match(JSON.parse(entry.key)[0], /^[a-f0-9]{64}$/);
+  // A miss rewrites compact JSON, losing this harmless marker.
+  fs.writeFileSync(cache, saved + '\n');
+  assert.deepEqual(JSON.parse(success(invoke(f.project, [...current, '--json'], env))), JSON.parse(ok.stdout));
+  assert.equal(fs.readFileSync(cache, 'utf8'), saved + '\n');
+  fs.unlinkSync(cache);
+  assert.deepEqual(JSON.parse(success(source(f.project, '', env))), JSON.parse(ok.stdout));
+  assert.equal(JSON.parse(fs.readFileSync(cache)).runs.one.key, entry.key);
   const refused = invoke(f.project, [...current, '--project', gated.project, '--project', f.project], env);
   assert.equal(refused.status, 1);
   assert.equal(refused.stdout, '');
@@ -365,12 +388,82 @@ const manyRuns = () => {
   for (let i = 0; i < 120; i++) many.run(`run-${i}`, start, { journalRow: { at: '2026-11-02T00:00Z' } });
   return many;
 };
-// Bun writes stdout to a pipe asynchronously and hb's exit drops what is still queued: the 120-run report arrived cut at
-// 219,264 bytes with exit 0 under Bun 1.4.2. Making hb's exit wait for stdout is a change to hb, not to this test.
-const BUN_CUTS_STDOUT = Boolean(process.versions.bun) && 'Bun drops stdout still queued for a pipe when hb exits, so the long JSON report arrives cut';
-test('a long read reports progress on stderr while stdout stays one JSON document', { skip: BUN_CUTS_STDOUT }, () => {
-  const result = invoke(manyRuns().project, [...current, '--json']);
+test('a pending Metrics write completes before dispatch returns', () => {
+  const f = fixture('pending');
+  const result = source(f.project, \`
+    let pending = false;
+    process.stdout.write = (data, done) => {
+      pending = true;
+      setImmediate(() => { pending = false; done?.(); });
+      return true;
+    };
+    await import(\${JSON.stringify(pathToFileURL(CLI).href)});
+    if (pending) throw Error('Metrics returned before stdout completed');
+  \`);
+  success(result);
+});
+
+test('compiled evidence uses the matching digest even without source files', () => {
+  const f = fixture('embedded');
+  f.run('one', start);
+  fs.mkdirSync(path.join(f.project, '.git'));
+  const cache = path.join(f.project, '.git/hb/cache/metrics-runs-1.json');
+  const expected = JSON.parse(success(source(f.project)));
+  const saved = fs.readFileSync(cache, 'utf8');
+  const digest = JSON.parse(JSON.parse(saved).runs.one.key)[0];
+  fs.unlinkSync(cache);
+  const simulate = hash => {
+    const result = source(f.project, \`
+      import fs from 'node:fs';
+      globalThis.HB_METRICS_HASH = \${JSON.stringify(hash)};
+      const read = fs.readFileSync;
+      fs.readFileSync = (file, ...args) => {
+        if (file instanceof URL && file.pathname.endsWith('/metrics-tools.mjs')) throw Error('no source');
+        return read(file, ...args);
+      };
+    \`);
+    assert.deepEqual(JSON.parse(success(result)), expected);
+  };
+  simulate(digest);
+  assert.ok(fs.existsSync(cache), 'embedded digest enables caching');
+  assert.deepEqual(JSON.parse(fs.readFileSync(cache)), JSON.parse(saved));
+  const other = 'a'.repeat(64);
+  simulate(other);
+  assert.equal(JSON.parse(JSON.parse(fs.readFileSync(cache)).runs.one.key)[0], other);
+  fs.unlinkSync(cache);
+  simulate(null);
+  assert.equal(fs.existsSync(cache), false);
+});
+
+test('unavailable cache storage still gives the fresh report', () => {
+  const f = fixture('unavailable');
+  f.run('one', start);
+  const cache = path.join(f.project, '.git/hb/cache/metrics-runs-1.json');
+  fs.mkdirSync(path.dirname(cache), { recursive: true });
+  const expected = json(f.project, ...current);
+  fs.writeFileSync(cache, '{');
+  assert.deepEqual(json(f.project, ...current), expected);
+  fs.unlinkSync(cache);
+  fs.mkdirSync(cache);
+  assert.deepEqual(json(f.project, ...current), expected);
+});
+
+test('a long read reports progress on stderr while a slow reader receives one JSON document', async () => {
+  const { project } = manyRuns();
+  const expected = JSON.parse(success(source(project)));
+  const child = spawn(process.execPath, [CLI, 'metrics', ...current, '--json'], { cwd: project, windowsHide: true });
+  const closed = once(child, 'close');
+  let stderr = '', stdout = '';
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+  child.stdout.setEncoding('utf8').on('data', chunk => {
+    child.stdout.pause();
+    stdout += chunk;
+    setImmediate(() => child.stdout.resume());
+  });
+  const [status] = await closed;
+  const result = { status, stderr, stdout };
   const report = JSON.parse(success(result));
+  assert.deepEqual(report, expected);
   assert.equal(report.projects[0].current.rows[0].value, 120);
   assert.match(result.stderr, /hb metrics: reading 120 runs finished since \S+/);
   assert.match(result.stderr, /hb metrics: read 100 of 120 runs/);

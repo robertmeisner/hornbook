@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pumpLock } from '../src/pump.mjs';
 import { pumpLockAddress } from '../src/pump-status.mjs';
 import { askMonitor, classifyPump, monitorAddress, monitorLoop, probePump, readStatusFile } from '../src/pump-monitor.mjs';
@@ -25,6 +25,27 @@ const ago = (ms, t = T0) => new Date(t - ms).toISOString();
 const HOLD = { workflow: 'hornbook-task', route: 'claude/claude-opus', until: '2026-12-06T18:00:00.000Z' };
 const LIMITS = { checkSeconds: 3600 };
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
+
+test('only direct script execution enters the monitor when argv matches the module path', () => {
+  const script = path.join(ROOT, 'src/pump-monitor.mjs');
+  const run = (...flags) => spawnSync(process.execPath, [...flags, script, 'run', 'hornbook-task', 'APP-7', '--version'],
+    { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true });
+  const direct = run();
+  assert.equal(direct.status, 1, direct.stderr);
+  assert.match(direct.stdout, /cannot identify the project Git common directory/);
+
+  // Bundled modules share the executable's entry path. Keep that match and change only the runtime flag.
+  const url = JSON.stringify(pathToFileURL(path.join(ROOT, 'src/identity.mjs')).href);
+  const bun = !!process.versions.bun;
+  const preload = path.join(TEST_TMP, 'compiled.mjs');
+  fs.writeFileSync(preload, `import { mock } from '${bun ? 'bun:test' : 'node:test'}';
+    import * as identity from ${url};
+    const exports = { ...identity, compiled: true };
+    mock.module(${url}, ${bun ? '() => exports' : '{ namedExports: exports }'});`);
+  const bundled = bun ? run('--preload', preload) : run('--experimental-test-module-mocks', '--import', preload);
+  assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
+  assert.equal(bundled.stdout, '');
+});
 
 let n = 0;
 // A Git project with one commit; `args` go to git init (a separate Git directory, for one).

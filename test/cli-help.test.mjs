@@ -52,6 +52,7 @@ test('hb run with a positional task ID still honors global --version', () => {
     const result = run('run', 'hornbook-task', 'APP-7', ...mode, '--version');
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(result.stdout, version.stdout);
+    assert.doesNotMatch(result.stdout + result.stderr, /cannot identify the project Git common directory/);
   }
 });
 

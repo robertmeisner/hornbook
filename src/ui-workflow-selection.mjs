@@ -1,6 +1,6 @@
 // Embedded in the live script. Only requests carry the choice, so links and the address bar stay unchanged.
 export function workflowSelection(update) {
-  let key = null;
+  let key = null, inspect = false;
   const panel = document.querySelector('[data-live="run-panel"]');
   const graph = document.querySelector('[data-live="run-graph"]');
   const runs = document.querySelector('[data-live="runs"]');
@@ -19,6 +19,7 @@ export function workflowSelection(update) {
     const row = event.target.closest('tr[data-run]');
     if (!row || event.target.closest('a') || event.defaultPrevented) return;
     key = row.dataset.key;
+    inspect = !!event.target.closest('.run-pick');
     for (const item of runs.querySelectorAll('tr[data-run]')) {
       const picked = item === row;
       item.classList.toggle('selected', picked);
@@ -36,9 +37,17 @@ export function workflowSelection(update) {
       return location.pathname + (query.size ? '?' + query : '');
     },
     refreshed() {
+      const reveal = inspect;
+      inspect = false;
       if (selected()?.dataset.key !== key) key = null;
+      const section = reveal && key && graph.querySelector('.graph-section');
+      if (section) {
+        const header = document.querySelector('.topbar').getBoundingClientRect();
+        scrollBy({ top: section.getBoundingClientRect().top - header.bottom - 12, behavior: 'instant' });
+      }
     },
     failed() {
+      inspect = false;
       if (key) message('Details unavailable');
     },
   };

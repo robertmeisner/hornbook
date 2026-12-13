@@ -435,16 +435,16 @@ const settledRows = (rows, liveById) => rows.map((r) => settledRow(r, liveById.g
 
 // The first 8 rows, the rest hidden in the same table behind a "Show N more" toggle that is open when it holds the selected
 // run (DH-1837, src/ui-run-row.mjs runList). DH-1472: one line per run. DH-1766: the shared run row's six cells, then
-// Tokens and Cost.
+// Tokens, Cost and Inspect.
 const rowKey = r => `run:${r.run}:${r.attempt ?? 0}${r.superseded ? ':live' : ''}`;
 function runsTable(project, rows, selected, now) {
   if (!rows.length) return '<p class="empty">No recorded runs and no active runs.</p>';
   // `html` answers the cell's markup (DH-1836: the token form carries its exact count on hover).
   const cell = (v, r, why, html) => (v === null || v === undefined ? dash(why) : v === 'not read' ? dash(r.unread) : html(v));
-  const headers = [...RUN_HEADERS, 'Tokens', 'Cost'];
-  const tr = (r) => `<tr data-run="${esc(r.run)}" data-key="${esc(rowKey(r))}"${r === selected ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, r, now,
-    `<button type="button" class="run-pick" aria-pressed="${r === selected}" aria-label="Inspect run ${esc(r.run)}${r.attempt ? ` attempt ${esc(r.attempt)}` : ''}">Inspect</button>`).join('')}
-<td class="num">${cell(r.tokens, r, 'no token count was recorded', tokenCount)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', (v) => esc(money(v)))}</td></tr>`;
+  const headers = [...RUN_HEADERS, 'Tokens', 'Cost', 'Action'];
+  const tr = (r) => `<tr data-run="${esc(r.run)}" data-key="${esc(rowKey(r))}"${r === selected ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, r, now).join('')}
+<td class="num">${cell(r.tokens, r, 'no token count was recorded', tokenCount)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', (v) => esc(money(v)))}</td>
+<td><button type="button" class="run-pick" aria-pressed="${r === selected}" aria-label="Inspect run ${esc(r.run)}${r.attempt ? ` attempt ${esc(r.attempt)}` : ''}">Inspect</button></td></tr>`;
   // DH-1372: the table scrolls sideways in its own box on a wide window; on a phone its rows are two lines (DH-1837).
   return runList('runs', headers, rows.map(tr), { box: 'runs-scroll', key: 'fold:runs', open: rows.indexOf(selected) >= FOLD_AT });
 }
@@ -1021,7 +1021,7 @@ const WORKFLOW_STYLE = `
 .unavailable{margin:6px 0;padding:8px 12px;background:var(--warn-bg);color:var(--warn);border-radius:var(--radius);font-size:var(--text-md)}
 .muted{color:var(--muted);font-size:var(--text-sm);font-weight:400}
 .runs-split{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:0 0 20px}
-.runs-main{flex:3 1 660px;min-width:0}
+.runs-main{flex:3 1 700px;min-width:0}
 .runs-scroll{overflow-x:auto;max-width:100%;background:var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi)}
 :is(table.runs,table.workflows){width:100%;border-collapse:separate;border-spacing:0;font-size:var(--text-md)}
 :is(table.runs,table.workflows) :is(th,td){padding:10px 14px;text-align:left;border-bottom:1px solid var(--glass-line);vertical-align:top}
@@ -1040,15 +1040,16 @@ details.fold{margin:8px 0 0}
 .when time[title],.dash{cursor:help}.dash{color:var(--muted)}
 .run-step .live-dot{margin-right:6px;vertical-align:middle;color:var(--accent)}
 .chip{display:inline-block;padding:1px 10px;border-radius:var(--radius-pill);font-size:var(--text-xs);font-weight:600;background:var(--glass-2);color:var(--muted);white-space:nowrap;box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 18%,transparent)}
-.run-panel{flex:1 1 260px;max-width:380px;min-width:0;overflow-wrap:anywhere;margin:0}
+.run-panel{flex:1 1 220px;max-width:380px;min-width:0;overflow-wrap:anywhere;margin:0}
 .runs-main tr[data-run]{cursor:pointer}
 @media (min-width:761px){
-.runs-main table.runs :is(th,td){padding-inline:6px}
-.runs-main .run-pick{display:block;margin:4px 0 0}
-.runs-main .ov-over{max-width:12ch;white-space:normal}
+.runs-main table.runs :is(th,td){padding-inline:4px;vertical-align:middle}
+.runs-main table.runs{font-size:var(--text-sm)}
+.runs-main table.runs td:last-child{width:1%;padding-right:8px}
+.runs-main .ov-over{max-width:10ch;white-space:normal}
 .runs-main .ov-usual{display:grid;grid-template-columns:minmax(4em,max-content)}
 }
-.run-pick{margin-left:8px;padding:3px 8px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);font:inherit;font-size:var(--text-xs);background:var(--glass-2);color:var(--text);cursor:pointer}
+.run-pick{padding:3px 8px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);font:inherit;font-size:var(--text-xs);background:var(--glass-2);color:var(--text);cursor:pointer}
 .run-pick[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent)}
 @media (scripting:none){.runs-main .run-pick{display:none}.runs-main tr[data-run]{cursor:auto}}
 @media (max-width:760px){.run-panel{max-width:100%;flex-basis:100%}}

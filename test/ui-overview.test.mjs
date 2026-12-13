@@ -337,7 +337,7 @@ test('Done, last 24 hours keeps an Elapsed duration on one line', async () => {
 });
 
 const retryId = '22222222-0000-4000-8000-000000000002';
-async function failedPanel(reason, retry, extra = {}, done = []) {
+async function failedPanel(reason, retry, extra = {}, done = [], tasks = []) {
   const dir = box('attempt').root;
   writeJournal(dir, box('attempt-journal'), [
     { run: '11111111-0000-4000-8000-000000000001', task: 'DH-1', verdict: 'failed', at: iso(-2 * MIN), recordExtra: { problems: [reason] }, ...extra },
@@ -351,9 +351,24 @@ async function failedPanel(reason, retry, extra = {}, done = []) {
   }
   const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done, dir };
   const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0, ownRuns: noRuns },
-    projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics });
+    projects: [project], read: async (_, args) => ({ tasks: args[0] === 'list'
+      ? tasks.filter(t => t.stage !== 'CLOSED' || args.includes('--all')) : [] }), metrics: noMetrics });
   return section(body, 'ov-done');
 }
+
+test('a closed task settles its blocked build and keeps its title and link', async () => {
+  const panel = await failedPanel('blocked', null, { verdict: 'blocked' }, [], [
+    { id: 'DH-1', title: 'Retire the old report', stage: 'CLOSED' },
+  ]);
+  assert.match(panel, /1 failed · 0 open/);
+  assert.match(panel, /data-settled[^]*Retire the old report[^]*href="\/p\/shop\/task\/DH-1">Task closed<\/a>/);
+});
+
+test('a failed outcome wraps separately from the workflow and verdict', async () => {
+  const panel = await failedPanel('cancelled', null, { verdict: 'blocked', rowExtra: { cancelledBy: 'human:pat' } });
+  assert.match(panel, /<td class="ov-outcome"><span class="ov-nowrap"><a [^>]+>task<\/a> <span class="sign sign-failed">[^]*?Blocked<\/span><\/span> · Stopped on purpose · human:pat<\/td>/);
+  assert.match(OVERVIEW_VIEW.style, /table\.ov-table tr\.ov-failed td\.ov-outcome\{white-space:normal[;}]/);
+});
 
 test('only acceptance after a blocked conflict repair settles it without a retry', async () => {
   for (const offset of [null, -3, -2, -1]) {

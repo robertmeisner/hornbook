@@ -323,7 +323,7 @@ test('a launch of another task that keeps the project lock past the wait is refu
   assert.match(result.nextAction, /launch/);
   assert.doesNotMatch(result.nextAction, /wait for that delivery to finish/);
   assert.deepEqual(polls, [2000, 2000, 2000]);
-  assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')), ['delivery.lock'], 'the task\'s own lock is given back');
+  assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')), ['start-DH-2.lock'], 'the task\'s own lock is given back');
   release();
 });
 

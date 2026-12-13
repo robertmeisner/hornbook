@@ -15,7 +15,7 @@ function fetchOffline({ badHash = false, version = BUN } = {}) {
   const executable = (name, body) => fs.writeFileSync(path.join(root, name), '#!/bin/sh\nset -eu\n' + body, { mode: 0o755 });
   fs.mkdirSync(path.join(root, 'package/bin'), { recursive: true });
   executable('package/bin/bun', '[ "$*" = "--version" ] && echo "$VERSION"');
-  const archive = execFileSync('tar', ['-czf', '-', 'package'], { cwd: root });
+  const archive = execFileSync('tar', ['-czf', '-', 'package'], { cwd: root, windowsHide: true });
   fs.writeFileSync(path.join(root, 'bun.tgz'), archive);
   const integrity = 'sha512-' + createHash('sha512').update(badHash ? 'wrong' : archive).digest('base64');
   executable('npm', `
@@ -30,7 +30,7 @@ case "$1" in
 esac`);
   executable('tar', 'echo tar >> "$ROOT/calls"\nPATH="$TOOLS" exec tar "$@"');
   const result = spawnSync(process.execPath, [script], {
-    encoding: 'utf8',
+    encoding: 'utf8', windowsHide: true,
     env: { ...process.env, ROOT: root, TMPDIR: root, VERSION: version, PKG: `@oven/bun-linux-x64@${BUN}`,
       TOOLS: process.env.PATH, PATH: root + ':' + process.env.PATH },
   });

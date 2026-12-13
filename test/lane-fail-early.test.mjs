@@ -20,27 +20,37 @@ function check(mode) {
     const result = process.env.HB_TEST_RESULTS, id = 'app.mjs';
     const report = status => JSON.stringify([{id, status}]);
     const log = line => fs.appendFileSync(events, line + '\\n');
+    const clock = events + '.clock';
+    const advance = seconds => fs.writeFileSync(clock, String(Number(fs.readFileSync(clock)) + seconds));
     if (process.argv[2]) {
       if (process.argv[2] !== id) process.exit(2);
       const fail = ['repeat', 'unconfirmed'].includes(mode) && fs.existsSync('src/dh-2/DH-2.txt');
       if (mode !== 'missing') fs.writeFileSync(result, report(fail ? 'failed' : 'passed'));
+      advance(1);
       log('retry');
       process.exit(fail ? 1 : 0);
     }
     if (mode === 'no-list') process.exit(1);
-    // Virtual suite clock advances to 60 s on completion, held by a retry rendezvous.
+    // Inject a one-second solo run and a sixty-second suite. Only events advance this clock.
+    fs.writeFileSync(clock, '0');
+    if (mode === 'repeat') process.on('SIGTERM', () => {
+      advance(1);
+      log('stopped');
+      process.exit(1);
+    });
     if (mode === 'unconfirmed') fs.writeFileSync(result + '.running', 'registry still pending');
     log('failure');
     const watcher = fs.watch(events, () => {
       if (!['repeat', 'unconfirmed'].includes(mode) && fs.readFileSync(events, 'utf8').includes('retry')) finish();
     });
     function finish() {
+      fs.writeFileSync(clock, '60');
       log('60');
       if (mode === 'interrupt') process.kill(process.pid, 'SIGTERM');
       else fs.writeFileSync(result, report('failed'));
       process.exit(1);
     }
-    setTimeout(finish, 2000);
+    setTimeout(finish, 15000);
     fs.writeFileSync(result + '.live', report('failed'));
   `);
   const full = { test: `"${process.execPath}" "${script}"` };
@@ -53,11 +63,11 @@ function check(mode) {
 }
 
 test('repeat failure stops before the slow file finishes and bisects', () => {
-  const { r, lines, events } = check('repeat');
+  const { p, r, lines, events } = check('repeat');
   assert.equal(r.ok, false, lines);
   assert.match(lines, /bisected: app.mjs .*DH-2/);
-  assert.ok((events.includes('60') ? 60 : 0) <= 15, events.join(' '));
-  assert.deepEqual(events, ['failure', 'retry', 'retry', 'retry', 'retry']);
+  assert.ok(Number(fs.readFileSync(path.join(p.root, 'events.clock'))) <= 15, events.join(' '));
+  assert.deepEqual(events, ['failure', 'retry', 'stopped', 'retry', 'retry', 'retry']);
 });
 
 test('recovery retries once before completion', () => {

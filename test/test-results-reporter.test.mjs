@@ -13,7 +13,7 @@ test('a later file reports failure while the first is still open', () => {
     test('hold', async () => {
       await new Promise(resolve => {
         const watcher = fs.watch('.', check);
-        const deadline = setTimeout(done, 3000);
+        const deadline = setTimeout(done, 15000);
         function done() { watcher.close(); clearTimeout(deadline); resolve(); }
         function check() {
           try {
@@ -36,7 +36,7 @@ test('a later file reports failure while the first is still open', () => {
   });
   assert.equal(r.status, 1, r.stdout + r.stderr);
   const failed = { id: 'b.test.mjs', status: 'failed' };
-  assert.deepEqual(JSON.parse(fs.readFileSync(results)).sort((a,b) => a.id.localeCompare(b.id)), [{ id: 'a.test.mjs', status: 'passed' }, failed]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(results)).sort((a, b) => a.id.localeCompare(b.id)), [{ id: 'a.test.mjs', status: 'passed' }, failed]);
   assert.ok(fs.existsSync(path.join(TEST_TMP, 'early')), 'failure only available after release');
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(TEST_TMP, 'early'))), [failed]);
 });

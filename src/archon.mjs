@@ -3087,8 +3087,11 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     launch = kind === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
     pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env, prepareSteps: true, reserveRefresh: guardedTaskLaunch?.reserveRefresh, profile, profileSelection: selection, profileResolved: true });
-    if (guardedTaskLaunch?.revalidateSource && !noWorktree && (task || pre.baseTip))
-      verifyLaunchSource(project, pre.baseTip ?? route.ref(pre.base));
+    if (guardedTaskLaunch?.revalidateSource && !noWorktree) {
+      const ref = pre.baseTip ?? (task ? route.ref(pre.base) : fetchBranch(project, pre.base, route).ref);
+      if (!ref) throw deferredLaunch('cannot verify the launch source on ' + route.alias + '; check the base branch and retry');
+      verifyLaunchSource(project, ref);
+    }
   } catch (err) {
     const r = recordRefusal(project, err, { workflow, task, runTask: filer(project) });
     if (r.line) console.error(r.line);

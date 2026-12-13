@@ -31,8 +31,8 @@ import { watch, watchAll } from '../src/waiting.mjs';
 import { readEvents, waitEvents } from '../src/project-events.mjs';
 import { monitorStatus, monitorStatusText, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
-import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, touchProject, versionsOf } from '../src/changes.mjs';
-import { integrationBranch, pendingIntegrationRelease, activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
+import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseOrder, releaseChanges, startChanges, startScreen, thisHb, touchProject, versionsOf } from '../src/changes.mjs';
+import { integrationBranch, upstreamReleases, activatedAt, agentSession, coordinatorOf, lastMark, markOriented, orientation, personNameRefusal, readSession, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { conflictAnchor, protectedControl, protectedLaunchOf } from '../src/archon.mjs';
@@ -474,7 +474,7 @@ function localOrientationGate(projectDir, name, rest, flags, called, personOnly,
   const check = orientation({ project: projectDir, release: active.release, activated: activatedAt(active), hb: hbId(me), reads: readsOnly(name, rest, flags), as: flags.as, session });
   for (const line of check.lines) console.error(line);
   if (check.refuse) process.exit(1);
-  return { state: gate.state, active: JSON.stringify(active) };
+  return { state: gate.state, identity: gateIdentity, active: JSON.stringify(active) };
 }
 
 // A drift entry (`modified: <path>`) for the task script or a rule: a path under either state folder.
@@ -1793,9 +1793,11 @@ const commands = {
           throw new Error('active release changed during launch selection; retry after activation is committed');
         const host = await selectedHost();
         if (fs.realpathSync(builderRoot) !== fs.realpathSync(host)) throw new Error('active host changed; retry on the verified release');
-        const gate = releaseGate({ project, active, cmd, args, opts, me: active.builder, as: actor });
+        const me = invocationGate?.identity ?? thisHb();
+        const gate = releaseGate({ project, active, cmd, args, opts, me, as: actor, origin: () => hbOrigin(project) });
         if (gate.refuse) throw new Error(gate.lines.join('\n'));
-        const newer = pendingIntegrationRelease(project, integrationBranch(project), active.release, active.builder);
+        const newer = upstreamReleases(project, integrationBranch(project)).find(upstream =>
+          !upstream.contained && upstream.release !== active.release && releaseOrder(me, upstream) !== 'newer');
         if (newer) throw new Error(`this checkout is behind ${newer.name}; bring it up to date and retry`);
       };
       const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { revalidate, branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary, profile: opts.profile });

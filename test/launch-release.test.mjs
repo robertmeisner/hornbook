@@ -8,6 +8,7 @@ import { takeActivationLock } from '../src/task-launch.mjs';
 test('release switch waits for all three listings and verifies the checkout before spawn', async t => {
   const { p, start, linked, activate, commit, publish, f, host } = fixture(t, 0);
   const side = linked();
+  git(side, 'push', '-q', 'origin', 'side');
   const priorHost = host();
   task(p, ['new', 'Groom after activation'], { as: 'claude:coord' });
   refine(p, 'DH-1', 'claude:coord');
@@ -33,7 +34,7 @@ test('release switch waits for all three listings and verifies the checkout befo
   assert.match((await start(5).done).out, /active release differs from the project baseline/);
   for (const i of [4, 5]) assert.ok(!fs.existsSync(f('pending-DH-' + i)));
   const finish = takeActivationLock(p);
-  const behind = start(7, side);
+  const behind = start(7, side, { cli: priorHost });
   try {
     await behind.reached('selected-DH-7');
     commit(false);

@@ -152,10 +152,10 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
   });
   const publish = id => fs.renameSync(f('pending-' + id), f('row-' + id));
   const runs = [];
-  function start(i, cwd = p, { positional = !n, build = n && !privateRoute, env = {} } = {}) {
+  function start(i, cwd = p, { positional = !n, build = n && !privateRoute, cli = host, env = {} } = {}) {
     const id = 'DH-' + i;
     const args = ['run', build ? 'hornbook-task' : 'hornbook-groom', ...(positional ? [id] : ['--task', id]), '--as', 'codex:w1', '--detach'];
-    const child = spawn(process.execPath, [path.join(host, 'bin/hb.mjs'), ...args], { cwd, windowsHide: true,
+    const child = spawn(process.execPath, [path.join(cli, 'bin/hb.mjs'), ...args], { cwd, windowsHide: true,
       env: { ...process.env, HB_HOME: home, ARCHON_HOME: f('archon'), TEST_TASK: id, NODE_OPTIONS: '--require=' + shim, ...env } });
     let out = '', stdout = '';
     child.stdout.on('data', d => { stdout += d; });

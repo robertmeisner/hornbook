@@ -40,11 +40,11 @@ import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, keepRunRecords, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
-import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
+import { ACTIVE, RUN_ID, beginTaskAttempt, listedBuild, deferredLaunch, taskLaunchInventory, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
-import { releaseAnchor } from './host.mjs';
+import { activeDrift, releaseAnchor } from './host.mjs';
 import { restoreRelease } from './release-restore.mjs';
 import { integrationBranch } from './session.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
@@ -2075,7 +2075,7 @@ export function checkTaskBranch(project, id, { integration = 'main', actor, rout
 // do not count), the project's own `hb task refresh` merges the integration branch into it once, and the strict check runs
 // again on the pushed result. A kept refusal adds one line saying why there was no refresh, or how the refresh failed (a
 // conflict names its files). `{ checked }`, plus a warning when the branch moved.
-function checkTaskBranchForRun(project, task, { integration, actor, route }) {
+function checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh }) {
   try {
     return { checked: checkTaskBranch(project, task, { integration, actor, route }) };
   } catch (err) {
@@ -2090,12 +2090,13 @@ function checkTaskBranchForRun(project, task, { integration, actor, route }) {
         : `a launch of ${task} is starting and not yet named by Archon`).join('; ')}. A paused run goes on with hb run --resume <run>; hb run --check records a run that has stopped.`);
     }
     let refreshed;
+    const release = reserveRefresh?.();
     try { refreshed = taskScript(project, ['refresh', task, '--as', actor, '--json'], { timeout: 5 * 60000 }); }
     catch (e) {
       const files = String(e.message).match(/conflicts in ([^;]+);/)?.[1];
       throw kept(files ? `The automatic refresh conflicts in ${files}. The manual route above resolves it.`
         : `The automatic refresh failed: ${String(e.message).split('\n')[0]}`);
-    }
+    } finally { release?.(); }
     return {
       checked: checkTaskBranch(project, task, { integration, actor, route }),
       warning: `hb: warning: refreshed ${route.alias}/hb/task/${task} from harness ${refreshed?.release?.from ?? '(newer)'} to ${refreshed?.release?.to ?? '(newer)'} before starting the run; hb task refresh merged ${route.alias}/${integration} and pushed it`,
@@ -2263,6 +2264,14 @@ function refuseOrigin(project, branch, id, route) {
 }
 
 // A worktree run is cut from a tree; a release file that tree lacks fails the run at its provenance step (DH-829).
+function verifyLaunchSource(project, ref) {
+  const shown = showState(spec => git(project, 'show', spec), ref, 'active.json');
+  let saved;
+  try { if (shown.ok) saved = JSON.parse(shown.stdout); } catch { /* refuse below */ }
+  if (!saved?.release || activeDrift(project, saved))
+    throw deferredLaunch(`${ref} lacks the active release; commit the activation and make it available on the source branch, then retry`);
+}
+
 function refuseUnsaved(project, ref) {
   const missing = missingFromTree(project, ref);
   if (missing.length) throw refused(`${ref} lacks ${missing.length} file(s) the active release needs, so the run cut from it would fail: ${missingText(missing)}. Commit them${ref === 'HEAD' ? '' : ' to the branch and push it'}, then run again.`, 'release-files-unsaved');
@@ -2277,7 +2286,7 @@ function requireRunActor(kind, task, actor) {
   }
 }
 
-function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList, prepareSteps = false, refreshStale = true, profile, profileSelection, profileResolved = false } = {}) {
+function preflightRunBody(project, workflow, message, { noWorktree, task, actor, branch, claimed, env = process.env, pluginList, prepareSteps = false, refreshStale = true, reserveRefresh, profile, profileSelection, profileResolved = false } = {}) {
   const kind = currentWorkflow(workflow);
   requireRunActor(kind, task, actor);
   // recordRun delivers the task a run's message names, so only a --task run may carry that prefix.
@@ -2328,7 +2337,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     if (noWorktree) warnings.push(`hb: warning: a --no-worktree run cannot deliver its task branch automatically: delivery needs a host launch proof that only a managed run records. The run still starts; rerun it as a managed run (hb run hornbook-task --task ${task} --as ${actor}) to deliver.`);
     else {
       const result = !branch && refreshStale
-        ? checkTaskBranchForRun(project, task, { integration, actor, route })
+        ? checkTaskBranchForRun(project, task, { integration, actor, route, reserveRefresh })
         : { checked: checkTaskBranch(project, task, { integration, actor, route }) };
       const { checked } = result;
       if (result.warning) warnings.push(result.warning);
@@ -2817,7 +2826,46 @@ const managedBuildBranch = (branch, workflow) => {
 
 export const branchName = (workflow, now = Date.now(), pid = process.pid) => `hb/${workflow}-${now}${pid}`;
 
-export function taskRunLimitCheck(config, list) {
+export function otherEngineTaskRows(project, task, release) {
+  const rows = [];
+  for (const entry of listingEntries(project, release)) {
+    if (entry.selected) continue;
+    rows.push(...taskLaunchInventory(project, task, (dir, args) =>
+      archonTry(entry.bin, dir, [...args, '--json'], LIST_MS, listEnv(entry))));
+  }
+  return rows;
+}
+
+function buildCount(rows, pending) {
+  const unlisted = new Map(pending);
+  let count = 0;
+  for (const row of rows) {
+    if (currentWorkflow(row.workflow_name) !== 'hornbook-task') continue;
+    const task = taskIdInRun(row.user_message);
+    const slot = unlisted.get(task);
+    if (row.id && slot && listedBuild(slot, row)) unlisted.delete(task);
+    if (ACTIVE.includes(row.status)) count++;
+  }
+  return count + unlisted.size;
+}
+
+// Check both limits before publishing the build place. A refused contender
+// must never appear in the next contender's count.
+export function checkBuildCapacity(project, task, release, guardedTaskLaunch, pending) {
+  const answered = args => guardedTaskLaunch?.listings?.get(JSON.stringify(args));
+  if (pending) {
+    const { parallelMax } = taskScript(project, ['status', task, '--json']);
+    if (!Number.isSafeInteger(parallelMax) || parallelMax < 1) throw deferredLaunch('cannot establish parallel.max; inspect task status and retry');
+    const count = buildCount(guardedTaskLaunch.rows.filter(row => !row.attributionUnknown), pending);
+    if (count >= parallelMax) throw deferredLaunch(`parallel.max ${parallelMax} reached (${count} builds active or starting); retry when a place opens`);
+  }
+  const scoped = [...pending ?? []].filter(([, slot]) => slot.project === path.resolve(project));
+  const file = path.join(releasePath(project, release.id), 'task-run-limit.json');
+  const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => answered(['workflow', 'runs', '--limit', String(limit)]) ?? archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release), scoped);
+  if (warning) console.error(warning);
+}
+
+export function taskRunLimitCheck(config, list, pending) {
   if (config === undefined) return null;
   if (!config || typeof config !== 'object' || Array.isArray(config) || !Number.isSafeInteger(config.limit) || config.limit <= 0 || !['warn', 'refuse'].includes(config.mode) || Object.keys(config).some((k) => !['limit', 'mode'].includes(k)))
     throw new Error('taskRunLimit in the manifest requires a positive integer limit and mode warn or refuse');
@@ -2828,7 +2876,7 @@ export function taskRunLimitCheck(config, list) {
       if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length) throw new Error('incomplete inventory');
       if (res.runs.length === res.total) {
         if (res.runs.some((r) => typeof r?.workflow_name !== 'string' || ![...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'].includes(r.status))) throw new Error('invalid inventory');
-        count = res.runs.filter((r) => currentWorkflow(r.workflow_name) === 'hornbook-task' && ACTIVE.includes(r.status)).length;
+        count = buildCount(res.runs, pending);
         break;
       }
       if (res.runs.length < limit) break;
@@ -3052,7 +3100,12 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     }
     launch = kind === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
-    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env, prepareSteps: true, profile, profileSelection: selection, profileResolved: true });
+    pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env, prepareSteps: true, reserveRefresh: guardedTaskLaunch?.reserveRefresh, profile, profileSelection: selection, profileResolved: true });
+    if (guardedTaskLaunch?.revalidateSource && !noWorktree) {
+      const ref = pre.baseTip ?? (task ? route.ref(pre.base) : fetchBranch(project, pre.base, route).ref);
+      if (!ref) throw deferredLaunch('cannot verify the launch source on ' + route.alias + '; check the base branch and retry');
+      verifyLaunchSource(project, ref);
+    }
   } catch (err) {
     const r = recordRefusal(project, err, { workflow, task, runTask: filer(project) });
     if (r.line) console.error(r.line);
@@ -3100,11 +3153,8 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // A task launch's guard has just read the selected home's run lists; a read with the same arguments takes that answer
   // instead of asking Archon again (DH-1493).
   const answered = (limit) => guardedTaskLaunch?.listings?.get(JSON.stringify(['workflow', 'runs', '--limit', String(limit)]));
-  if (kind === 'hornbook-task') {
-    const file = path.join(releasePath(project, release.id), 'task-run-limit.json');
-    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => answered(limit) ?? archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release));
-    if (warning) console.error(warning);
-  }
+  if (kind === 'hornbook-task' && !guardedTaskLaunch?.capacityChecked)
+    checkBuildCapacity(project, task, release, guardedTaskLaunch);
   // The run starts in the selected engine's home; a row from the other known home still counts for the day's spend.
   const listings = engineListings(project, { limit: 1000, release, timeout: queryTimeout, selectedListing: answered(1000) });
   const selected = listings.find((e) => e.selected);
@@ -3177,7 +3227,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
   // The view numbers its GIT_CONFIG entry after those of the run environment it is merged into (DH-1551).
   const runEnv = runGitEnv(project, release.id, stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath));
-  view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip, runEnv) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target, runEnv) : null;
+  view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip, runEnv, !!launchId) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target, runEnv, !!launchId) : null;
   const prep = { engine: release.tools?.archon?.version, message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runEnv, gitConfig,
     route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
     warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...(disk ? [disk.line] : []), ...estimateLines],

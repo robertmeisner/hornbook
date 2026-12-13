@@ -1,3 +1,4 @@
+import { acquireExclusive, reserveStart } from './launch-reservations.mjs';
 import { compareVersions } from './identity.mjs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -65,7 +66,12 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
   const manual = (why) => inspectLock(lock, id, actor, why);
   let pending = null;
   for (let attempt = 0; attempt < 6; attempt++) {
-    try { fs.writeFileSync(lock, body, { flag: 'wx' }); return { tookOver: pending }; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    try {
+      const temp = lock + '.' + randomUUID();
+      fs.writeFileSync(temp, body, { flag: 'wx' });
+      try { fs.linkSync(temp, lock); } finally { fs.unlinkSync(temp); }
+      return { tookOver: pending };
+    } catch (e) { if (e.code !== 'EEXIST') throw e; }
     pending = null;
     let raw;
     try { raw = fs.readFileSync(lock, 'utf8'); } catch (e) {
@@ -96,7 +102,9 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
       const reason = prefix + (live.identity === held.identity && held.kind === 'launch' ? `the holder is a launch of that task, not a delivery; ${inspect}` : inspect);
       // A matching identity is the delivery itself, still running: wait for it rather than escalate.
       // A launch of another task holds the lock only until Archon names its run (DH-938), so hb deliver may wait for it (DH-1419).
-      if (live.identity === held.identity && held.kind === 'launch' && held.task !== id) return { busy: 'launch', blocked: { outcome: 'blocked', task: id, reason, nextAction: `a launch of task ${held.task ?? 'unknown'} is being admitted or named; wait for Archon to name its run, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
+      if (live.identity === held.identity && ['register', 'admission', 'activation'].includes(held.kind))
+        return { busy: held.kind, holder: held.task, blocked: { outcome: 'blocked', task: id, reason, nextAction: 'Retry after the holder finishes.' } };
+      if (live.identity === held.identity && held.kind === 'launch' && held.task !== id) return { busy: 'launch', project: held.project, log: held.log, blocked: { outcome: 'blocked', task: id, reason, nextAction: `a launch of task ${held.task ?? 'unknown'} is being admitted or named; wait for Archon to name its run, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
       if (live.identity === held.identity) return { blocked: { outcome: 'blocked', task: id, reason, nextAction: `wait for that delivery to finish, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
     }
     // The holder is gone, but another delivery may finish its own takeover before this process renames it. The claim lets
@@ -129,12 +137,12 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
   return { blocked: manual(`the delivery lock ${lock} kept changing while it was being acquired`) };
 }
 
-export function lockRecord(lock, task, actor, readProcess = lockProcess, kind = null) {
+export function lockRecord(lock, task, actor, readProcess = lockProcess, kind = null, project = null, log = null) {
   let current;
   try { current = readProcess(process.pid); } catch { current = null; }
   if (!current || typeof current.platform !== 'string' || current.state !== 'live' || current.platform === 'linux' && (!linuxIdentity(current.identity) || !pidNamespace(current.pidNamespace) || !timeNamespace(current.timeNamespace)))
     return { blocked: inspectLock(lock, task, actor, 'this delivery cannot establish its own process identity and namespaces') };
-  const body = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task, token: randomUUID(), ...(kind ? { kind } : {}),
+  const body = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task, token: randomUUID(), ...(kind ? { kind } : {}), ...(project && { project, log }),
     ...(current.platform === 'linux' ? { identityVersion: LOCK_IDENTITY_VERSION, identity: current.identity, pidNamespace: current.pidNamespace, timeNamespace: current.timeNamespace } : {}) });
   const release = (file) => {
     try {
@@ -178,20 +186,21 @@ export const deferredLaunch = (reason) => Object.assign(new Error(reason), { lau
 export async function acquireWaiting(acquire, { waitMs, pollMs = 2000, pause }) {
   let result = acquire();
   for (let waited = 0; result.busy === 'launch' && waited < waitMs; waited += pollMs) {
-    await pause(pollMs);
+    await pause(Math.min(pollMs, waitMs - waited));
     result = acquire();
   }
   return result;
 }
 
-export function takeTaskLaunchLock(project, id, actor, kind = null) {
+export function takeTaskLaunchLock(project, id, actor, kind = null, options) {
   const common = commonDir(project);
   if (!common) throw new Error('cannot identify the project Git common directory; nothing launched');
   const lock = path.join(common, 'hb', 'delivery.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const record = lockRecord(lock, id, actor, lockProcess, kind);
   if (record.blocked) throw deferredLaunch(record.blocked.reason);
-  const acquired = acquireDeliveryLock(lock, id, actor, record.body, { current: record.current, readProcess: lockProcess });
+  if (kind === 'launch') return reserveStart(project, path.dirname(lock), id, actor, record);
+  const acquired = acquireExclusive(project, lock, id, actor, record, options);
   if (acquired.blocked) throw Object.assign(deferredLaunch(acquired.blocked.reason), acquired.busy ? { busy: acquired.busy } : {});
   return () => record.release(lock);
 }
@@ -205,19 +214,27 @@ const syncPause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)
 // so activation waits for it, polling about once a second for at most waitMs in all (DH-1800). Any other holder (another
 // activation, a quota successor, a delivery, a lock it cannot check) and a launch held past waitMs refuse the activation
 // before anything is written, with the phrase the pump's release retry matches (DH-1541).
-export function takeActivationLock(project, actor = 'activation', { waitMs = 300000, pollMs = 1000, pause = syncPause, say = console.error } = {}) {
+export function takeActivationLock(project, actor = 'activation', { waitMs = 300000, pollMs = 1000, pause = syncPause, say = console.error, read } = {}) {
   if (!commonDir(project)) return () => {};
   let waited = 0;
+  const began = performance.now();
+  const remainingMs = () => Math.floor(waitMs - Math.max(waited, performance.now() - began));
+  const waitForLaunch = message => {
+    const remaining = remainingMs();
+    if (remaining <= 0) return false;
+    if (!waited) {
+      const [, pid = 'unknown', task = 'unknown'] = /process (\d+) on .*? for task ([^;\s]+)/.exec(message) ?? [];
+      say(`activation: waiting up to ${Math.round(waitMs / 1000)} s for the launch of task ${task} (process ${pid}) to be named`);
+    }
+    const delay = Math.min(pollMs, remaining);
+    pause(delay);
+    waited += delay;
+    return true;
+  };
   for (;;) {
-    try { return takeTaskLaunchLock(project, 'activation', actor); } catch (e) {
+    try { return takeTaskLaunchLock(project, 'activation', actor, 'activation', { waitForLaunch, read, remainingMs }); } catch (e) {
       if (!e.launchDeferred) throw e;
-      if (e.busy !== 'launch' || waited >= waitMs) throw new Error(`activation refused, nothing written: a task launch or another activation holds the project launch reservation (${e.message}); ${waited ? `waited ${Math.round(waited / 1000)} s; ` : ''}retry when it ends`);
-      if (!waited) {
-        const [, pid = 'unknown', task = 'unknown'] = /process (\d+) on .*? for task ([^;\s]+)/.exec(e.message) ?? [];
-        say(`activation: waiting up to ${Math.round(waitMs / 1000)} s for the launch of task ${task} (process ${pid}) to be named`);
-      }
-      pause(pollMs);
-      waited += pollMs;
+      if (e.busy !== 'launch' || !waitForLaunch(e.message)) throw new Error(`activation refused, nothing written: a task launch or another activation holds the project launch reservation (${e.message}); ${waited ? `waited ${Math.round(waited / 1000)} s; ` : ''}retry when it ends`);
     }
   }
 }
@@ -292,7 +309,12 @@ const readAttempt = (file) => {
 export function printedRun(log) {
   try { return fs.readFileSync(log, 'utf8').match(RUN_ID)?.[1] ?? null; } catch { return null; }
 }
-function knownAttemptRun(dir, task) {
+export function pendingAttempt(dir, task, log) {
+  const saved = readAttempt(attemptFile(dir, task));
+  if (saved?.task === task && saved.log === log) return saved;
+}
+
+export function knownAttemptRun(dir, task) {
   if (typeof task !== 'string') return null;
   try { return printedRun(readAttempt(attemptFile(dir, task))?.log); } catch { return null; }
 }
@@ -303,18 +325,22 @@ const ownerOf = (pid, archon = false) => {
     pidNamespace: self.pidNamespace, timeNamespace: self.timeNamespace };
 };
 
-function registrationImpossible(owner) {
-  if (!validPid(owner?.pid) || owner.host !== os.hostname() || owner.platform !== process.platform) return false;
+function registrationState(owner) {
+  if (!validPid(owner?.pid) || owner.host !== os.hostname() || owner.platform !== process.platform) return 'unknown';
   const self = lockProcess(process.pid);
-  if (process.platform === 'linux' && (!linuxIdentity(owner.identity) || !linuxIdentity(self.identity) || !sameNamespace(owner, self))) return false;
+  if (process.platform === 'linux' && (!linuxIdentity(owner.identity) || !linuxIdentity(self.identity) || !pidNamespace(self.pidNamespace) || !timeNamespace(self.timeNamespace) || !sameNamespace(owner, self))) return 'unknown';
   const state = liveness(owner.pid);
-  if (state === 'dead') return true;
-  if (state !== 'live' || !owner.identity) return false;
+  if (state === 'dead') return 'gone';
+  if (state !== 'live' || !owner.identity) return 'unknown';
   const identity = processStart(owner.pid);
-  if (!identity) return false;
-  if (identity !== owner.identity) return true;
-  if (process.platform !== 'linux') return false;
-  try { return /^\) [ZX] /.test(fs.readFileSync(`/proc/${owner.pid}/stat`, 'utf8').match(/\) [^)]*$/)?.[0] ?? ''); } catch { return false; }
+  if (!identity) return 'unknown';
+  if (identity !== owner.identity) return 'gone';
+  if (process.platform !== 'linux') return 'live';
+  try {
+    const status = fs.readFileSync(`/proc/${owner.pid}/stat`, 'utf8').match(/\) (\w) [^)]*$/)?.[1];
+    if (!status) return 'unknown';
+    return status === 'Z' || status === 'X' ? 'gone' : 'live';
+  } catch { return 'unknown'; }
 }
 
 export function beginTaskAttempt(project, task, workflow, message, rows, log, deliveryLaunch) {
@@ -358,6 +384,23 @@ export function spawnTaskArchon(attempt, bin, args, { cwd, env, detached, engine
   return child;
 }
 
+function ownedByAttempt(saved, row) {
+  return saved.owner?.archon && row.metadata?.execution_owner?.host === saved.owner.host &&
+    row.metadata.execution_owner.pid === saved.owner.pid;
+}
+
+function sameAttemptMessage(saved, row) {
+  return !saved.before.includes(row.id) && row.workflow_name === saved.workflow &&
+    typeof row.user_message === 'string' && sha256(row.user_message.trim()) === saved.messageHash;
+}
+
+export function listedBuild(slot, row) {
+  const saved = slot.attempt;
+  const run = slot.run;
+  if (run) return run === row.id;
+  return saved && ownedByAttempt(saved, row) && sameAttemptMessage(saved, row);
+}
+
 // A no-start read is ordered after the owner check. Recheck the attempt bytes after reading Archon so a handoff
 // from a launcher to a supervisor or to Archon cannot pass unnoticed.
 export function inspectTaskLaunch(project, task, actor, inventory, { named, settle, onlyPending = false } = {}) {
@@ -373,21 +416,19 @@ export function inspectTaskLaunch(project, task, actor, inventory, { named, sett
   const hint = run ? ` as run ${run}; inspect it with ${checkRunLine(run, actor)}`
     : saved.owner?.pid ? ` (process ${saved.owner.pid} on ${saved.owner.host})` : '';
   const pending = `launch attempt for ${task} may still register${hint}; inspect ${file}`;
-  const gone = !saved.handoff && registrationImpossible(saved.owner);
+  const registration = saved.handoff ? 'unknown' : registrationState(saved.owner);
   let rows;
   try { rows = inventory(); } catch (error) { throw deferredLaunch(`${pending}; ${error.message}`); }
-  const candidates = rows.filter((row) => row.id === run || (!saved.before.includes(row.id) && saved.owner?.archon &&
-    row.metadata?.execution_owner?.host === saved.owner.host && row.metadata.execution_owner.pid === saved.owner.pid));
-  const sameMessage = (row) => !saved.before.includes(row.id) && row.workflow_name === saved.workflow &&
-    typeof row.user_message === 'string' && sha256(row.user_message.trim()) === saved.messageHash;
+  const candidates = rows.filter((row) => row.id === run || (!saved.before.includes(row.id) && ownedByAttempt(saved, row)));
+  const sameMessage = (row) => sameAttemptMessage(saved, row);
   const matching = candidates.filter(sameMessage);
   const matched = matching.length === 1 && candidates.length === 1;
-  const noStart = gone && candidates.length === 0 && !rows.some((row) => sameMessage(row) || row.possibleConflict && !staleRun(row));
+  const noStart = registration === 'gone' && candidates.length === 0 && !rows.some((row) => sameMessage(row) || row.possibleConflict && !staleRun(row));
   if ((matched || noStart) && JSON.stringify(readAttempt(file)) === JSON.stringify(saved)) {
     const row = matching[0] ?? null;
     settle?.(saved, row);
     fs.unlinkSync(file);
     return { rows, row, settled: true };
   }
-  return { rows, pending };
+  return { rows, pending, liveOwner: registration === 'live' ? saved.owner : null };
 }

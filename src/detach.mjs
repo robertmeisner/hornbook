@@ -11,11 +11,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, STATUS_READ_MS, unconfirmedCleanup, withRecordLock, withRunHome, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, STATUS_READ_MS, unconfirmedCleanup, withRecordLock, withRunHome, writeDeliveryLine } from './archon.mjs';
 import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
-import { restoreBaseView } from './archon-gitconfig.mjs';
+import { lockBaseView, restoreBaseView } from './archon-gitconfig.mjs';
 import { withProgress } from './progress.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { runSpend, spendStop } from './limits.mjs';
@@ -23,6 +23,7 @@ import { accounting } from './costs.mjs';
 import { boundaryCommand, boundaryExec, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
 import { builderRoot, compiled, startEnv } from './identity.mjs';
 
+import { admitBuild } from './launch-reservations.mjs';
 import { beginTaskAttempt, deferredLaunch, handoffTaskAttempt, launchTaskId, matchingTaskRun, printedRun as idInLog, spawnTaskArchon, takeTaskLaunchLock, taskLaunchInventory } from './task-launch.mjs';
 
 const HERE = compiled ? path.join(builderRoot, 'src/detach.mjs') : fileURLToPath(import.meta.url);
@@ -151,26 +152,37 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     keep?.set(JSON.stringify(args), answer);
     return answer;
   });
-  let release;
+  let release, place;
   try {
     // A handoff already holds the project launch reservation (DH-1173); it is the one this launch runs under.
     release = opts.reserved === true ? () => {} : takeTaskLaunchLock(project, id, opts.actor, 'launch');
-    const guard = { id, inventory, release };
-    guard.check = () => {
+    await opts.revalidate?.();
+    const guard = { id, inventory, reserveRefresh: release.reserveRefresh,
+      revalidateSource: !!opts.revalidate, release: () => { place?.(); release(); } };
+    const check = pending => {
       // The run lists this check reads, by arguments: the preparation that follows reuses them (DH-1493). Reads after
       // naming go through `inventory` itself and are always fresh.
       guard.listings = new Map();
       const state = resolveTaskLaunch(project, id, opts.actor, () => inventory(undefined, guard.listings));
       if (state.pending) throw deferredLaunch(state.pending);
-      const conflict = matchingTaskRun(state.rows, id, opts.actor);
+      const active = opts.reserved ? null : activeRelease(project);
+      guard.rows = active ? state.rows.concat(otherEngineTaskRows(project, id, active)) : state.rows;
+      const conflict = matchingTaskRun(guard.rows, id, opts.actor);
       if (conflict) throw deferredLaunch(conflict.reason);
-      guard.rows = state.rows;
+      if (pending) {
+        checkBuildCapacity(project, id, active, guard, pending);
+        guard.capacityChecked = true;
+      }
+    };
+    guard.check = () => {
+      if (!opts.reserved && currentWorkflow(workflow) === 'hornbook-task') place = admitBuild(project, id, opts.actor, check, guard.log);
+      else check();
     };
     return await startDetached(project, workflow, message, opts, guard);
   } catch (error) {
     if (error.launchDeferred) return { error: error.message, deferred: true };
     throw error;
-  } finally { release?.(); }
+  } finally { place?.(); release?.(); }
 }
 
 async function startDetached(project, workflow, message, opts, guardedTaskLaunch) {
@@ -179,13 +191,14 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
   // run, and until the named run is confirmed.
   const began = performance.now();
   const launch = `${Date.now()}-${process.pid}-${randomBytes(4).toString('hex')}`;
+  const log = statePath(project, `last-run-${launch}.log`);
+  if (guardedTaskLaunch) guardedTaskLaunch.log = log;
   // The preparation's named steps and their times (DH-1611), on the launch's monotonic clock.
   let prepareSteps = [];
   const prep = withProgress(() => prepareRun(project, workflow, message, { ...opts, launchId: launch, guardedTaskLaunch }),
     { now: () => Math.round(performance.now()), onSteps: (steps) => { prepareSteps = steps; } });
   if (prep.noWork) return { noWork: prep.noWork };
   const token = randomBytes(12).toString('hex');
-  const log = statePath(project, `last-run-${launch}.log`);
   const spec = {
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
     launch, token, host: os.hostname(), project, bin: prep.bin, engine: prep.engine, workflow, task: opts.task, actor: opts.actor,
@@ -220,6 +233,7 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
   } catch (e) {
     removeMessageFile(prep.messageFile?.dir);
     removeTempDir(prep.workflowSourceDir);
+    restoreBaseView(project, prep.view, null, true);
     if (prep.boundary) finishBoundary(prep.boundary, { code: 1, status: null });
     throw e;
   }
@@ -601,7 +615,10 @@ export async function supervise() {
     });
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(endpoint(token), resolve); });
-  const beat = () => out(`heartbeat ${token} ${new Date().toISOString()}\n`);
+  const beat = () => {
+    out(`heartbeat ${token} ${new Date().toISOString()}\n`);
+    if (view?.lock && !view.restored) restoreBaseView(project, view, args?.[1]);
+  };
   out(`supervisor-pid ${process.pid}\n`);
   beat();
   // The launcher handed the attempt to the stager that started this supervisor; take it over before Archon starts so the
@@ -612,6 +629,7 @@ export async function supervise() {
   const beatTimer = setInterval(beat, timing.heartbeatMs);
   const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', '--workflow-source', '/input', boundary.message], boundary.state)
     : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env: { ...env, ...view?.env, ...memory?.env } };
+  if (view) lockBaseView(project, view);
   const child = spawnTaskArchon(attempt, command.bin, command.args, { cwd: project, env: command.env, engine: spec.engine, detached: DETACHED });
   const end = () => {
     if (!boundary) return endTree(child);

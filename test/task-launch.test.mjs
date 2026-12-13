@@ -1,0 +1,159 @@
+import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { placeStandIn } from './stand-in-binary.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { git } from './backlog-helpers.mjs';
+import { admitBuild } from '../src/launch-reservations.mjs';
+import { appendRunsLine, checkBuildCapacity, resolveTaskLaunch } from '../src/archon.mjs';
+import { beginTaskAttempt, handoffTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
+import { fixture } from './launch-fixture.mjs';
+
+test('linked grooms overlap before listing and restore the public ref', async t => {
+  const { p, f, start, linked, mark, publish } = fixture(t, 2, { privateRoute: true });
+  const side = linked();
+  const tip = dir => git(dir, 'rev-parse', 'HEAD');
+  const tracking = () => git(p, 'rev-parse', 'origin/main');
+  const original = tracking();
+  const first = start(1);
+  await first.reached('fetch-DH-1');
+  assert.equal(tracking(), tip(p));
+  const second = start(2, side);
+  await second.reached('snapshot-DH-2');
+  mark('cut-DH-1');
+  await first.reached();
+  await second.reached('fetch-DH-2');
+  mark('cut-DH-2');
+  await second.reached();
+  for (const run of [first, second]) {
+    assert.equal(tip(f('wt-' + run.id)), tip(p));
+    publish(run.id);
+    assert.equal((await run.done).code, 0);
+  }
+  assert.equal(tracking(), original);
+  console.log('private', tip(p), 'restored', tracking());
+});
+
+test('last place admits ten builds and defers two until capacity returns', async t => {
+  const { start, publish } = fixture(t, 12);
+  const runs = [];
+  for (let i = 1; i <= 9; i++) {
+    const run = start(i);
+    await run.reached();
+    runs.push(run);
+  }
+  const contenders = [start(10), start(11), start(12)];
+  const results = await Promise.all(contenders.map(run => run.event()));
+  for (const [index, result] of results.entries()) {
+    if (typeof result === 'string') runs.push(contenders[index]);
+    else assert.match(result.out, /deferred: .*parallel\.max 10 reached \(10 builds active or starting\)/);
+  }
+  assert.equal(runs.length, 10);
+  for (const run of runs) publish(run.id);
+  for (const run of runs) assert.equal((await run.done).code, 0);
+  const retry = contenders.find(run => !runs.includes(run));
+  assert.match((await start(Number(retry.id.slice(3))).event()).out, /deferred: .*parallel\.max 10 reached \(10 builds active or starting\)/);
+});
+
+for (const mode of ['warn', 'refuse']) test('lower limit counts pending builds in ' + mode + ' mode', async t => {
+  const { start, publish } = fixture(t, 2, { mode });
+  const first = start(1);
+  await first.reached();
+  const second = start(2);
+  if (mode === 'warn') {
+    await second.reached();
+    publish(second.id);
+  }
+  const result = await second.done;
+  assert.equal(result.code, mode === 'warn' ? 0 : 1);
+  assert.match(result.out, /task-run limit 1 reached: active count 1/);
+  publish(first.id);
+  assert.equal((await first.done).code, 0);
+});
+
+test('dead starter before supervisor handoff leaves both tasks free to launch', async t => {
+  const { start, publish, mark } = fixture(t, 0);
+  const abandoned = start(1, undefined, { env: { STOP_BEFORE: '1' } });
+  await abandoned.reached('stop');
+  abandoned.child.kill('SIGKILL');
+  mark('resume');
+  const stopped = await abandoned.done;
+  assert.equal(stopped.code, null);
+  for (const i of [2, 1]) {
+    const run = start(i);
+    await run.reached();
+    publish(run.id);
+    assert.equal((await run.done).code, 0);
+  }
+});
+
+test('automatic refresh takes exclusive admission without blocking on its own reservation', t => {
+  const { p } = fixture(t, 0);
+  const own = takeTaskLaunchLock(p, 'DH-1', 'codex:w1', 'launch');
+  const other = takeTaskLaunchLock(p, 'DH-2', 'codex:w1', 'launch');
+  assert.throws(own.reserveRefresh, /held .*DH-2/);
+  other();
+  const release = own.reserveRefresh();
+  assert.throws(() => takeTaskLaunchLock(p, 'DH-2', 'codex:w1', 'launch'), /held .*DH-1/);
+  release();
+  own();
+});
+
+test('completed abandoned attempts free capacity and previous engines count only toward parallel.max', async t => {
+  const { p, f, start, publish } = fixture(t, 2, { mode: 'refuse' });
+  const row = i => ({ id: randomUUID(), workflow_name: 'hornbook-task', status: 'running',
+    user_message: 'DH-' + i, metadata: { workflow_source: { origin: p } } });
+  const completed = { ...row(99), status: 'completed' };
+  fs.writeFileSync(f('row-DH-99'), JSON.stringify(completed));
+  fs.writeFileSync(f('done-DH-99'), '');
+  fs.writeFileSync(f('abandoned'), 'logs/' + completed.id + '.jsonl\n');
+  const attempt = beginTaskAttempt(p, 'DH-99', completed.workflow_name, completed.user_message, [], f('abandoned'));
+  fs.mkdirSync(f('archon/hornbook-engines/previous'), { recursive: true });
+  placeStandIn(f('home/.dev-harness/tools/archon/previous/archon-test'));
+  const previous = Array.from({ length: 8 }, (_, i) => row(i + 10));
+  const other = row(1);
+  const listWith = last => fs.writeFileSync(f('previous'), JSON.stringify([...previous, last]));
+  listWith(other);
+  const duplicate = await start(1).event();
+  assert.equal(duplicate.code, 1, 'previous engine already holds DH-1');
+  assert.ok(duplicate.out.includes(other.id));
+  listWith(row(18));
+  const first = start(1);
+  await first.reached();
+  assert.ok(!fs.existsSync(attempt.file));
+  // An unrelated run with the same task number cannot stand in for the pending run.
+  listWith(other);
+  assert.match((await start(2).event()).out, /parallel\.max 10 reached/);
+  listWith(row(18));
+  publish(first.id);
+  assert.equal((await first.done).code, 0);
+  assert.match((await start(2).event()).out, /parallel\.max 10 reached/);
+});
+
+test('last place stays available when a build is named and confirmed during inventory', t => {
+  const { p, f } = fixture(t, 2);
+  const actor = 'codex:w1';
+  const log = f('first.log');
+  const first = admitBuild(p, 'DH-1', actor, () => {}, log);
+  t.after(first);
+  const rows = Array.from({ length: 9 }, (_, i) => ({
+    id: randomUUID(), workflow_name: 'hornbook-task', status: 'running', user_message: 'DH-' + (i ? i + 2 : 1),
+  }));
+  const run = rows[0];
+  admitBuild(p, 'DH-2', actor, pending => {
+    const attempt = beginTaskAttempt(p, 'DH-1', run.workflow_name, run.user_message, [], log);
+    handoffTaskAttempt(attempt, process.pid, true);
+    run.metadata = { execution_owner: { host: attempt.owner.host, pid: process.pid } };
+    checkBuildCapacity(p, 'DH-2', { id: 'test' }, { rows }, pending);
+    const failed = [{ ...run, status: 'failed' }, ...rows.slice(1), { ...rows[1], id: randomUUID(), user_message: 'DH-20' }];
+    checkBuildCapacity(p, 'DH-2', { id: 'test' }, { rows: failed }, pending);
+    fs.writeFileSync(log, 'logs/' + run.id + '.jsonl\n');
+    assert.ok(resolveTaskLaunch(p, 'DH-1', actor, () => rows).settled);
+    first();
+    checkBuildCapacity(p, 'DH-2', { id: 'test' }, { rows }, pending);
+    // Inventory discovery also survives confirmation without a printed ID.
+    fs.writeFileSync(log, '');
+    appendRunsLine(p, { launch: randomUUID(), log, run: run.id });
+    checkBuildCapacity(p, 'DH-2', { id: 'test' }, { rows }, pending);
+  })();
+});

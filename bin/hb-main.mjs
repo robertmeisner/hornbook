@@ -29,8 +29,8 @@ import { watch, watchAll } from '../src/waiting.mjs';
 import { readEvents, waitEvents } from '../src/project-events.mjs';
 import { monitorStatus, monitorStatusText, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
-import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
-import { agentSession, coordinatorOf, lastMark, markOriented, readSession } from '../src/session.mjs';
+import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, releaseOrder, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
+import { agentSession, coordinatorOf, integrationBranch, lastMark, markOriented, readSession, releaseGate, upstreamReleases } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { conflictAnchor, protectedControl, protectedLaunchOf } from '../src/archon.mjs';
@@ -1118,7 +1118,20 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       }
       if (!readOnlyResult && !protectedLaunchOf(project, opts.check ?? opts.wait)) await recoverRelease(project);
       if (opts.wait === undefined && !opts.check) {
-        const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary, profile: opts.profile });
+        const revalidate = async () => {
+          const active = readActive(project);
+          if (invocationGate?.active && invocationGate.active !== JSON.stringify(active))
+            throw new Error('active release changed during launch selection; retry after activation is committed');
+          const host = await selectedHost();
+          if (fs.realpathSync(builderRoot) !== fs.realpathSync(host)) throw new Error('active host changed; retry on the verified release');
+          const me = invocationGate?.identity ?? thisHb();
+          const gate = releaseGate({ project, active, cmd, args, opts, me, as: actor, origin: () => hbOrigin(project) });
+          if (gate.refuse) throw new Error(gate.lines.join('\n'));
+          const newer = upstreamReleases(project, integrationBranch(project)).find(upstream =>
+            !upstream.contained && upstream.release !== active.release && releaseOrder(me, upstream) !== 'newer');
+          if (newer) throw new Error(`this checkout is behind ${newer.name}; bring it up to date and retry`);
+        };
+        const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { revalidate, branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary, profile: opts.profile });
         if (d.error) {
           console.error(`hb: ${d.deferred ? 'launch deferred: ' : ''}${d.error}`);
           // Not "hb: ": the pump reads the last "hb: " line as the deferral reason. Manual-inspection stops (; preserve ) get no hint (DH-1346).

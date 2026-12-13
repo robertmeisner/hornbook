@@ -942,6 +942,7 @@ test('only a landing that finishes during the rest starts the next cycle before 
     elapsed = 60000;
     interval.resolve();
     await new Promise(setImmediate);
+    if (mode === 'slow') assert.deepEqual(starts, [0, 60000], mode);
     p.release();
     await running;
     assert.deepEqual(starts, [0, mode === 'early' ? 0 : 60000], mode);

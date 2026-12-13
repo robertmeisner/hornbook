@@ -12,7 +12,7 @@ import { workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { workflowSteps } from './archon.mjs';
 import { statePath } from './names.mjs';
 import { profileAdmission } from './launch-admission.mjs';
-import { GROOMS, hbDrift, hbState, projectIo, pump, pumpLock } from './pump.mjs';
+import { GROOMS, hbDrift, hbState, projectIo, pump, pumpLock, pumpSleep } from './pump.mjs';
 import { routeKey } from './route-hold.mjs';
 
 const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
@@ -93,7 +93,7 @@ export function observePump(project, actor, options = {}) {
   const io = options.io ?? profileAdmission(projectIo(project, actor), project, options.profile, { env });
   const lock = options.lock ?? pumpLock;
   const drift = options.drift ?? (() => hbState(project));
-  const sleep = options.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const sleep = options.sleep ?? pumpSleep;
   // Without a profile, the routes a workflow's hold read covers: the routes its installed steps select, as projectIo
   // reads them. With one, only the read's own scope proves anything (DH-1593).
   const profiled = options.profile !== undefined;
@@ -172,11 +172,11 @@ export function observePump(project, actor, options = {}) {
     return value;
   };
   // The pump sleeps only after a cycle that is not its last.
-  const observedSleep = (ms) => {
+  const observedSleep = (ms, wake) => {
     const at = now();
     write({ lastCycleAt: at, intervalMs: ms, held, holdsRead: { at, workflows: read }, phase: 'sleeping', phaseAt: at });
     open = false;
-    return tap(sleep, undefined, [ms], () => {}, fail);
+    return tap(sleep, undefined, [ms, wake], () => {}, fail);
   };
 
   const wrapped = Object.create(io);

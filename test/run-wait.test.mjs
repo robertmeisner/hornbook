@@ -216,6 +216,53 @@ beforeEach(() => {
     }
   }
 
+  test('a terminal transcript wakes the default wait and only Archon decides the result', async (t) => {
+    t.mock.method(performance, 'now', () => 0);
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    const file = path.join(root, 'logs', UUID + '.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    t.after(() => fs.rmSync(file, { force: true }));
+    const log = progress();
+    const signals = new EventEmitter();
+    const wait = waitRun(p, UUID, 'claude:wait', { signals, say: log.say });
+    await log.next(/running/);
+    runs([run('completed')]);
+    fs.appendFileSync(file, '{"type":"workflow_complete"}\n');
+    t.mock.timers.tick(1000);
+    // Interrupt a wait still sitting out the 25-second interval.
+    await Promise.resolve();
+    signals.emit('SIGINT');
+    const result = await wait;
+    assert.equal(result.status, 'completed');
+    assert.equal(runsLines().find((l) => l.verdict)?.verdict, result.verdict);
+  });
+
+  test('a growing or missing transcript keeps regular polls and a terminal line wakes only once', async (t) => {
+    t.mock.method(performance, 'now', () => 0);
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    const file = path.join(root, 'logs', UUID + '.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    t.after(() => fs.rmSync(file, { force: true }));
+    const log = progress();
+    const signals = new EventEmitter();
+    const polls = [];
+    let second = 0;
+    const wait = waitRun(p, UUID, 'claude:wait', { signals, say: log.say, onPause: () => polls.push(second) });
+    await log.next(/running/);
+    for (second = 1; second <= 52; second++) {
+      if (second <= 25) fs.appendFileSync(file, '{"type":"step","text":"workflow_complete"}\n');
+      if (second === 26) fs.rmSync(file);
+      if (second === 51) fs.appendFileSync(file, '{"type":"workflow_error"}\n');
+      t.mock.timers.tick(1000);
+      await Promise.resolve();
+    }
+    signals.emit('SIGINT');
+    assert.equal((await wait).verdict, 'interrupted');
+    assert.deepEqual(polls, [0, 25, 50, 51]);
+    assert.equal(log.lines.length, 1);
+    assert.match(log.lines[0], / running; UNSUPERVISED/);
+  });
+
   test('progress lines come while the run goes, then the run is recorded as --check does', async () => {
     const log = progress();
     const wait = waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, say: log.say });

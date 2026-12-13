@@ -448,12 +448,13 @@ export function runningTasks(project, { missingIsEmpty = false } = {}) {
 
 // The rows of runs.jsonl folded per run (by Archon run id) and the managed launches Archon has not named yet (by task and
 // branch); runningTasks and taskRuns read the same answer.
-function runRows(text) {
+export function runRows(text) {
   const runs = new Map();
   const intents = new Map();
-  text.split('\n').forEach((line, index) => {
+  const parsed = Array.isArray(text);
+  (parsed ? text : text.split('\n')).forEach((line, index) => {
     let row;
-    try { row = JSON.parse(line); } catch { return; }
+    try { row = parsed ? line : JSON.parse(line); } catch { return; }
     if (!row || typeof row !== 'object') return;
     const task = row.deliveryLaunch?.task ?? row.task;
     const intent = row.deliveryLaunch && typeof task === 'string' && task ? `${task}\n${row.deliveryLaunch.branch}` : null;

@@ -68,12 +68,12 @@ function save(file, j) {
 
 // Journals are <launch>.json until Archon names the run, then <run>.json; batch files and temporaries are skipped.
 // Every journal file is reported, the unreadable and unknown-version ones with their error, so readiness can name one.
-function journalFiles(project) {
+export function journalFiles(project, read = readJson) {
   const d = dir(project);
   return (exists(d) ? fs.readdirSync(d) : []).filter((f) => /^[\w-]+\.json$/.test(f)).sort().map((f) => {
     const file = path.join(d, f);
     try {
-      const j = readJson(file);
+      const j = read(file);
       return j?.v === 1 ? { file, j } : { file, j: null, error: 'not a version 1 integration journal' };
     } catch (e) { return { file, j: null, error: e.message }; }
   });

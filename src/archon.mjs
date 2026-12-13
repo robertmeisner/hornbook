@@ -1466,9 +1466,9 @@ export const isOperatorStop = (detail) => detail?.status === 'failed' && detail.
   && OPERATOR_STOP_WORKFLOWS.includes(currentWorkflow(detail.workflow_name));
 
 // Only these host-written rows change the hold. Ordinary verdicts, attempts and inventory rows cannot replace them.
-export function operatorStops(project) {
+export function operatorStops(project, rows = journalLines(project)) {
   const stops = new Map();
-  for (const row of journalLines(project)) {
+  for (const row of rows) {
     if (row.operatorStop?.reason === 'outcome_unknown') stops.set(row.run, row);
     else if (row.operatorStopEvent && stops.get(row.run)?.operatorStop.occurrence === row.occurrence) {
       const hold = stops.get(row.run);

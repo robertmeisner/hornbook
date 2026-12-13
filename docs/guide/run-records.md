@@ -60,6 +60,14 @@ Leave the journal and branch untouched. Give the coordinator only the location a
 
 If a task launch still lacks a run ID, check for the original run before retrying. Keep work on hold while its identity or the history remains uncertain. Delivery waits for a run ID before claiming a READY task. A journal refusal also stops quota handoff before it records custody or delivers the stopped build’s work.
 
+### Review a gap without changing history
+
+1. As the current project coordinator, run `hb recover run-journal --as <actor>` on the original checkout. This read-only preview lists up to ten damaged ranges, their total count, checks and a token. Keep the token private.
+2. Independently match each host launch and its log to Archon history, the run record, any stop or pause and the corresponding ledger decisions. Check all sharing checkouts, hosts and containers. Stop every writer, including older tools and manual writes, through confirmation. A stable file or an empty active list proves too little.
+3. If any launch, stop, writer or missing evidence remains unexplained, keep work on hold. Resolve outstanding runs and reservations through their normal recovery routes. Check access and repeat the preview after any change or refusal. Never edit the journal or acknowledgement.
+4. Only after those checks, substitute the same actor and exact token in `hb recover run-journal --as <actor> --expect-journal <token> --confirm-reconciled --confirm-inactive-everywhere`. Hornbook rechecks authority, inventory and the snapshot under launch exclusion. It saves a private acknowledgement in Git’s common directory. It starts nothing and leaves every byte in place.
+5. Retry the original authorized operation once. Check its run ID and verdict in Workflows and follow the tail verification below. The unreadable count should still include the reviewed gaps. Changed bytes, new damage or an unverifiable acknowledgement require another review. An intact pause or pending launch still needs its own resolution.
+
 ## Inspect the last journal line
 
 An interruption can leave a complete entry without its final line feed or a fragment of an entry. Hornbook keeps every old byte and adds the missing line feed with the next record. A fragment still counts as unreadable. This cannot recover missing bytes or separate entries already joined together. If another writer fails partway between inspection and append, the new entry can still be hidden.

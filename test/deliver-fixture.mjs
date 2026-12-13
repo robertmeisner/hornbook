@@ -33,6 +33,8 @@ export function writeDeliveryArchonShim(shim, fixture, { listing, launches } = {
     const detail = JSON.parse(fs.readFileSync(fixture, 'utf8'));
     const id = path.basename(detail.transcript_path ?? '', '.jsonl');
     const registered = fixture + '.run';
+    if (mode === 'answer' && workflow === id && args[0] === '--occurrence' && args[1] === detail.metadata.wait.pauseId &&
+        args[2] === '--text' && args[3].includes('Confirmed')) fs.writeFileSync(fixture, JSON.stringify({ ...detail, status: 'running' }));
     if (mode === 'run') {
       // The published row attributes the run by the checkout it started from, not by a working path: these fixtures
       // keep their run worktrees for a recheck, where a real Archon run's path would let hb retire it.

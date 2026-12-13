@@ -16,7 +16,7 @@ const stat = file => fs.lstatSync(file, { bigint: true });
 const identity = s => `${s.dev}:${s.ino}:${s.birthtimeNs}`;
 const version = s => `${identity(s)}:${s.ctimeNs}:${s.size}:${s.nlink}`;
 
-function authorize(project, actor) {
+export function authorize(project, actor, subject = 'a delivery lock') {
   if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('recovery requires explicit --as host:name');
   const script = stateRel(project, 'bin/task.mjs');
   const ledger = readLedger(project);
@@ -26,14 +26,14 @@ function authorize(project, actor) {
   try {
     start = taskScript(project, ['start', '--json'], { script: path.join(project, script), env: { ...process.env, HB_FETCH_WINDOW: '0' } });
   } catch { throw new Error('cannot establish fresh project coordinator authority'); }
-  if (!start?.ledger || start.coordinatorDefault !== actor) throw new Error('only the current project coordinator can recover a delivery lock');
+  if (!start?.ledger || start.coordinatorDefault !== actor) throw new Error('only the current project coordinator can recover ' + subject);
 }
 
 export function sameDirectory(a, b, paths = path) {
   return paths.isAbsolute(a) && paths.isAbsolute(b) && paths.normalize(a) === paths.normalize(b);
 }
 
-function directory(project) {
+export function directory(project) {
   const common = commonDir(project);
   const reported = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   if (!common || !reported.ok || !sameDirectory(reported.stdout.trimEnd(), common) || !sameDirectory(fs.realpathSync(common), common))
@@ -43,7 +43,7 @@ function directory(project) {
   return dir;
 }
 
-function readRegular(file, links = 1n) {
+export function readRegular(file, links = 1n) {
   const before = stat(file);
   if (!before.isFile() || before.nlink !== links || (process.platform === 'win32'
     ? !before.ino || !sameDirectory(fs.realpathSync(file), path.resolve(file))
@@ -61,7 +61,7 @@ function readRegular(file, links = 1n) {
 }
 
 // Use the pinned working directory. Windows mode bits cannot restrict access to the backup.
-function windowsPrivacy(create) {
+export function windowsPrivacy(create, cwd) {
   const script = `
     $ErrorActionPreference = 'Stop'
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -76,7 +76,7 @@ function windowsPrivacy(create) {
     if ($rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne $sid.Value -or $rules[0].AccessControlType -ne 'Allow') { exit 1 }
   `;
   const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
-  if (!run(shell, ['-NoProfile', '-NonInteractive', '-Command', script], { allowFail: true }).ok)
+  if (!run(shell, ['-NoProfile', '-NonInteractive', '-Command', script], { allowFail: true, cwd }).ok)
     throw new Error('cannot verify private recovery permissions on Windows');
 }
 

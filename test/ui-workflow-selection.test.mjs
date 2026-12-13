@@ -52,7 +52,7 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
   const runRead = async (_, key) => {
     reads.push(key);
     const run = active.find(r => r.id === key);
-    return { ...run, nodes: [{ nodeId: run.current_step_name ?? 'live-' + key, state: 'running', durationMs: MIN }] };
+    return { ...run, nodes: [{ nodeId: run.current_step_name ?? 'live-' + key, state: run.status === 'failed' ? 'failed' : 'running', durationMs: MIN }] };
   };
   const records = Array.from({ length: 40 }, (_, i) => {
     const run = id(i + 10), step = 'done-' + run;
@@ -136,6 +136,27 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     assert.deepEqual(await evaluate(`[!!rows()[1].querySelector('.sign-paused'), !!rows()[1].querySelector('.live-dot'),
       !!document.querySelector('.panel-facts .sign-paused'), rows()[1].querySelector('.run-step').textContent,
       !!document.querySelector('.graph-section .sign-paused')]`), [true, false, true, 'live-' + id(2) + ' (waiting)', true]);
+    active[1].status = 'running';
+  });
+  clock += MIN;
+  await withPage(browser, url, { width: 1440, preload }, async ({ evaluate }) => {
+    active[1].status = 'failed';
+    active[1].completed_at = iso(-MIN);
+    clock += 5000;
+    await evaluate('pick(1).click(); answer(0)');
+    assert.deepEqual(await evaluate(`[!!rows()[1].querySelector('.sign-failed'), !!document.querySelector('.panel-facts .sign-failed'),
+      !!document.querySelector('tr.selected .live-dot, tr.selected .ticking, .panel-facts .ticking'),
+      rows()[1].querySelector('.run-elapsed').textContent, document.querySelector('.panel-facts div:nth-child(3) dd').textContent]`),
+    [true, true, false, '1 min 00 s', '1 min 00 s']);
+    active[1].status = 'running';
+    active[1].completed_at = null;
+  });
+  clock += MIN;
+  await withPage(browser, url + '?verdict=running', { width: 1440, preload }, async ({ evaluate }) => {
+    active[1].status = 'paused';
+    clock += 5000;
+    await evaluate('pick(1).click(); answer(0)');
+    assert.deepEqual(await evaluate('[rows().map(r => r.dataset.run), snapshot()]'), [[id(1), id(3)], expected(1, 'live-')]);
     active[1].status = 'running';
   });
   clock += MIN; // Start a new list read before the mid-interval selection.

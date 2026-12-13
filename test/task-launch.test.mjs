@@ -108,10 +108,21 @@ test('completed abandoned attempts free capacity and previous engines count only
   const attempt = beginTaskAttempt(p, 'DH-99', completed.workflow_name, completed.user_message, [], f('abandoned'));
   fs.mkdirSync(f('archon/hornbook-engines/previous'), { recursive: true });
   placeStandIn(f('home/.dev-harness/tools/archon/previous/archon-test'));
-  fs.writeFileSync(f('previous'), JSON.stringify(Array.from({ length: 9 }, (_, i) => row(i + 10))));
+  const previous = Array.from({ length: 8 }, (_, i) => row(i + 10));
+  const other = row(1);
+  const listWith = last => fs.writeFileSync(f('previous'), JSON.stringify([...previous, last]));
+  listWith(other);
+  const duplicate = await start(1).event();
+  assert.equal(duplicate.code, 1, 'previous engine already holds DH-1');
+  assert.ok(duplicate.out.includes(other.id));
+  listWith(row(18));
   const first = start(1);
   await first.reached();
   assert.ok(!fs.existsSync(attempt.file));
+  // An unrelated run with the same task number cannot stand in for the pending run.
+  listWith(other);
+  assert.match((await start(2).event()).out, /parallel\.max 10 reached/);
+  listWith(row(18));
   publish(first.id);
   assert.equal((await first.done).code, 0);
   assert.match((await start(2).event()).out, /parallel\.max 10 reached/);

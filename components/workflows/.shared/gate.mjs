@@ -265,6 +265,24 @@ const checkGraceMs = () => {
   return Number.isFinite(value) && value >= 0 ? value : 1000;
 };
 
+// The Linux supervisor leads the group. If procfs is unavailable, keep the full grace.
+function groupHasOthers() {
+  try {
+    for (const pid of fs.readdirSync('/proc')) {
+      if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue;
+      let stat;
+      try { stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); }
+      catch (error) {
+        if (error.code === 'ENOENT' || error.code === 'ESRCH') continue;
+        return true;
+      }
+      const [state, , group] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      if (Number(group) === process.pid && state !== 'Z' && state !== 'X') return true;
+    }
+    return false;
+  } catch { return true; }
+}
+
 // A check has a small owner outside the gate's process group. If the gate is killed, its IPC channel closes and this
 // owner still ends the check's group. Detached descendants are tracked by the slot's inherited custody marker.
 // The owner waits for the gate's start message, so the gate can record the owner in the heavy-check slot before any
@@ -274,14 +292,23 @@ async function superviseCheck(command) {
   let started = false;
   let finishing = false;
   let before = null;
-  const finish = (code, spawnError) => {
+  const finish = (code, spawnError, finishedCheck = false) => {
     if (finishing) return;
     finishing = true;
     // The whole check's disk writes, once: the kernel counts the writes of the children this process waited for in its own figure (DH-1244).
     const after = before === null ? null : writes.writeBytes();
     const stop = () => {
       try { process.kill(-process.pid, 'SIGTERM'); } catch {}
-      setTimeout(() => { try { process.kill(-process.pid, 'SIGKILL'); } catch { process.exit(1); } }, checkGraceMs());
+      const end = () => { try { process.kill(-process.pid, 'SIGKILL'); } catch { process.exit(1); } };
+      const grace = checkGraceMs();
+      setTimeout(end, grace);
+      if (grace && finishedCheck) {
+        const poll = () => {
+          if (groupHasOthers()) setTimeout(poll, 25);
+          else end();
+        };
+        poll();
+      }
     };
     if (process.connected) {
       try { process.send({ status: code ?? 1, ...(spawnError && { spawnError }), ...(after !== null && { writeBytes: after - before }) }, stop); } catch { stop(); }
@@ -297,7 +324,7 @@ async function superviseCheck(command) {
     });
     // A check that could not be started is reported as such, not as a check that ran and exited 1.
     child.on('error', (e) => finish(1, typeof e.code === 'string' ? e.code : 'error'));
-    child.on('exit', (code) => finish(code));
+    child.on('exit', (code) => finish(code, undefined, true));
   };
   process.on('disconnect', () => finish(1));
   for (const signal of STOP_SIGNALS) process.on(signal, () => finish(128 + os.constants.signals[signal]));

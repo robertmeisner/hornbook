@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
+import { parse } from './ui-live-dom.mjs';
 import { pathToFileURL } from 'node:url';
 import test, { after, before, describe } from 'node:test';
 import { setup, snapshot } from './backlog-helpers.mjs';
@@ -50,6 +52,21 @@ test('load age comes from the sample, with a strict three-minute cutoff and Wind
   assert.equal(readout(old), 'CPU 100%');
   assert.match(old, /Windows.*rated speed.*100%/);
   assert.doesNotMatch(hostLoadHtml(sample, AT + 180000), /Old/);
+});
+
+test('a static page marks the sample old without another request', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: AT + 180000 });
+  const html = page({ cpu: 7, at: AT });
+  const script = /<script id="live-clocks">([\s\S]*?)<\/script>/.exec(html);
+  assert.ok(script, 'the readout has a ticking clock');
+  const document = parse(topbar(html));
+  let tick;
+  vm.runInNewContext(script[1], { document, Date, setInterval(fn) { tick = fn; } });
+  assert.doesNotMatch(document.querySelector('summary').textContent, /Old/);
+  t.mock.timers.tick(1000);
+  tick();
+  assert.match(document.querySelector('summary').textContent, /Old/);
+  assert.equal(document.querySelector('time').textContent, '3 min 01 s');
 });
 
 test('below 1200 px the readout sits in the left menu in balanced lines, so the header keeps its one row', () => {

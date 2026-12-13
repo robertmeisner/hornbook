@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { setup, git } from './backlog-helpers.mjs';
 import { surfaceFiles } from '../src/project.mjs';
-import { hashFile, writeJson } from '../src/util.mjs';
+import { hashFile, treeHash, writeJson } from '../src/util.mjs';
 import { builderIdentity } from '../src/identity.mjs';
 import { importHost } from '../src/host.mjs';
 
@@ -20,7 +20,11 @@ function fixture() {
   importHost(root, builder, { HB_HOME: home });
   const files = Object.fromEntries(surfaceFiles(project).map(f => [f, hashFile(path.join(project, f))]));
   writeJson(path.join(project, '.harness/ledger.json'), { release: 'test', files, preexisting: {}, reused: {} });
-  writeJson(path.join(project, '.harness/active.json'), { release: 'test', builder });
+  const rel = path.join(project, '.harness/releases/test');
+  fs.cpSync(path.join(project, '.harness/bin'), path.join(rel, 'bin'), { recursive: true });
+  const content = treeHash(rel);
+  writeJson(path.join(rel, 'release.json'), { id: 'test', content, lockFingerprint: 'lock', skills: {}, gates: {} });
+  writeJson(path.join(project, '.harness/active.json'), { release: 'test', content, lockFingerprint: 'lock', builder });
   const dir = path.join(project, '.git/hb');
   fs.mkdirSync(dir, { recursive: true });
   const cli = (args, cwd = project, env = {}) => spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), ...args], {
@@ -36,6 +40,7 @@ test('two blocked requests distinguish the requested task from the unknown holde
     for (const id of ['DH-1', 'DH-2']) {
       const r = cli(['deliver', id, '--as', actor]);
       assert.equal(r.status, 1, r.stderr);
+      assert.ok(r.stdout, r.stderr);
       const result = JSON.parse(r.stdout);
       assert.equal(result.outcome, 'blocked');
       assert.equal(result.task, id);

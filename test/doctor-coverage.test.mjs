@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { variantFile } from '../src/provider-profiles.mjs';
+import { toolPath } from '../src/tools.mjs';
+import { transcriptFolder } from '../src/evidence.mjs';
+import { hashFile, sha256, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
+
+const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-coverage-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+const home = path.join(root, 'home');
+const env = { HOME: home, USERPROFILE: home, HB_HOME: home, ARCHON_HOME: path.join(home, 'archon'),
+  CODEX_HOME: path.join(home, '.codex'), PATH: '/usr/bin:/bin', ...process.platform === 'win32' && { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH } };
+const state = path.join(root, '.hornbook');
+const dir = path.join(state, 'releases/r1');
+const task = 'hornbook-task', groom = 'hornbook-groom', review = 'hornbook-recheck';
+const bin = { [process.platform + '-' + process.arch]: process.platform === 'win32' ? 'rtk.exe' : 'rtk' };
+const pin = { version: '1.3.0', bin };
+const old = toolPath('rtk', { ...pin, version: '1.1.0' }, env);
+for (const file of [old, toolPath('rtk', pin, env)]) writeFile(file, 'offline');
+const command = '"' + old.replaceAll('\\', '/') + '" hook codex';
+const hook = path.join(root, '.codex/hooks.json');
+writeJson(hook, { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command }] }] } });
+writeJson(path.join(state, 'local.json'), { entries: [{ kind: 'codex-hook', command, file: hook }], skipped: [] });
+const identity = { event_name: 'pre_tool_use', hooks: [{ async: false, command, timeout: 600, type: 'command' }], matcher: 'Bash' };
+writeFile(path.join(env.CODEX_HOME, 'config.toml'), '[hooks.state.' + JSON.stringify(hook + ':pre_tool_use:0:0') + ']\ntrusted_hash = "sha256:' + sha256(JSON.stringify(identity)) + '"\n');
+const profiles = ['mixed', 'other'].map(id => {
+  const models = {}, variants = {};
+  for (const [workflow, node] of [[task, 'implement'], [groom, 'grill-r1'], [review, 'review']]) {
+    const provider = id === 'mixed' && workflow !== review ? 'codex' : 'claude';
+    models[workflow] = { [node]: { provider, model: 'demo' } };
+    const file = variantFile(dir, id, workflow);
+    const prompt = workflow === groom ? 'Read .shared/egm/structural.md' : '# Ponytail';
+    const yaml = `name: ${workflow}
+nodes:
+  - id: ${node}
+    provider: ${provider}
+    model: demo
+    systemPrompt: policy
+    prompt: |
+      ${prompt}
+      private-prompt
+`;
+    writeFile(file, yaml);
+    variants[workflow] = hashFile(file);
+    if (id === 'other') writeFile(path.join(root, '.archon/workflows/hornbook', workflow, workflow + '.yaml'), yaml);
+  }
+  return { id, models, variants, accounts: {}, providers: ['claude', 'codex'] };
+});
+const providerProfiles = { runtime: 'profile-selection', profiles };
+writeJson(path.join(dir, 'provider-profiles.json'), providerProfiles);
+const components = Object.fromEntries(['ds', 'egm', 'ponytail', 'rtk'].map(id => [id, { kind: id === 'rtk' ? 'tool' : 'plugin', enabled: true, version: id === 'rtk' ? pin.version : '1' }]));
+const release = { id: 'r1', providerProfiles, components, plugins: [], skills: { ponytail: { component: 'ponytail' } },
+  agents: ['claude'], tools: { rtk: pin, archon: { version: '0.19.0' } }, archon: { provider: 'claude' }, gates: {}, jev: false, improvement: null, content: treeHash(dir, walk(dir)) };
+writeJson(path.join(dir, 'release.json'), release);
+writeJson(path.join(state, 'active.json'), { release: 'r1' });
+const transcript = transcriptFolder(root, path.join(home, '.claude'));
+const calls = { message: { content: [{ type: 'tool_use', name: 'Bash', id: 'a', input: { command: 'hb-rtk git private-command' } },
+  { type: 'tool_use', name: 'Skill', id: 'b', input: { skill: 'ponytail' } }] } };
+const rewrite = { attachment: { type: 'hook_success', hookEvent: 'PreToolUse', toolUseID: 'a',
+  stdout: JSON.stringify({ hookSpecificOutput: { permissionDecisionReason: 'RTK auto-rewrite', updatedInput: { command: 'private-output' } } }) } };
+function runs(withRewrite = true) {
+  const lines = [task, groom, review].map((workflow, i) => {
+    const p = profiles[i ? 0 : 1];
+    const node = Object.keys(p.models[workflow])[0];
+    const artifacts = path.join(root, workflow);
+    const line = { run: 'run-' + i, workflow, artifacts, release: 'r1', at: '2026-12-01T00:00:00Z', verdict: 'passed' };
+    const session = 'private-session-' + i;
+    const steps = { [node]: { provider: p.models[workflow][node].provider, state: 'completed', origin: 'fresh', sessionIds: [session] } };
+    if (i === 1) steps['grill-r2'] = { provider: 'codex', state: 'skipped', sessionIds: [] };
+    writeJson(path.join(artifacts, 'run-record.json'), { ...line, workingPath: root, profile: { id: p.id, workflow, variant: p.variants[workflow] }, steps });
+    writeFile(path.join(transcript, session + '.jsonl'), [calls, ...(withRewrite ? [rewrite] : [])].map(x => JSON.stringify(x)).join('\n'));
+    return JSON.stringify(line);
+  });
+  writeFile(path.join(state, 'runs.jsonl'), lines.join('\n'));
+}
+runs();
+writeFile(path.join(env.CODEX_HOME, 'sessions/2026/12/01/rollout-private-session-1.jsonl'), JSON.stringify(calls));
+const trace = path.join(root, 'trace.cjs');
+writeFile(trace, `const fs = require('node:fs');
+for (const method of ['openSync', 'readFileSync']) {
+  const original = fs[method];
+  fs[method] = function(file, ...args) {
+    if (/private-session/.test(file)) fs.appendFileSync('reads', (new Error().stack.includes('quota.mjs') ? 'quota' : 'other') + file.slice(-7) + '\\n');
+    return original.call(this, file, ...args);
+  };
+}`);
+function cli(json) {
+  const r = spawnSync(process.execPath, ['--require', trace, path.resolve('bin/hb.mjs'), 'doctor', ...(json ? ['--json'] : [])], { cwd: root, env, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /private-(session|command|prompt|output)/);
+  return json ? JSON.parse(r.stdout) : r.stdout;
+}
+const report = cli(true);
+const text = cli(false);
+test('privacy and metadata-only recheck', () => {
+  const reads = fs.readFileSync(path.join(root, 'reads'), 'utf8');
+  assert.match(reads, /other0.jsonl/);
+  assert.doesNotMatch(reads, /other[12].jsonl/);
+  const e = report.evidence.find(x => x.workflow === review);
+  assert.equal(e?.profile, 'mixed');
+  assert.equal(e.steps[0].provider, 'claude');
+  assert.equal(e.steps[0].boundary, 'not-measured');
+  assert.match(text, /hornbook-recheck: run .*profile mixed\nreview \(claude\): not measured/);
+});
+test('default profile covers Codex despite installed Claude workflows', () => {
+  assert.equal(report.contexts.find(x => x.rule === 'policy').codexStep.state, 'advisory');
+  assert.equal(report.coverage.profile, 'mixed');
+  assert.ok(report.coverage.steps.some(s => s.id === 'implement' && s.provider === 'codex'));
+  assert.match(text, /default profile mixed[\s\S]*hornbook-task.implement \(codex\)/);
+});
+test('guidance and direct skills stay distinct', () => {
+  const [build, refinement] = report.evidence;
+  assert.equal(report.components.find(c => c.id === 'egm').exercised, 'unknown');
+  assert.equal(report.components.find(c => c.id === 'ds').exercised, 'unknown');
+  assert.equal(report.components.find(c => c.id === 'ponytail').exercised, 'Skill: ponytail');
+  assert.equal(build.steps[0].guidance.ponytail, 'inlined');
+  assert.equal(build.steps[0].guidance.egm, 'absent');
+  assert.equal(refinement.steps[0].guidance.egm, 'reference');
+  assert.equal(refinement.steps[1].boundary, 'not-run');
+  assert.match(text, /Ponytail inlined.*EGM absent/);
+  assert.match(text, /EGM reference/);
+});
+test('recorded-profile rewrite stays with the build', () => {
+  assert.equal(report.evidence[0].steps[0].counts.rewritten, 1);
+  assert.equal(report.contexts.find(x => x.rule === 'rtk').claudeStep.state, 'advisory');
+  assert.equal(report.evidence[0].profile, 'other');
+  assert.match(text, /hornbook-task: run .*profile other\nimplement .*rewritten 1/);
+});
+test('RTK approval, pin and explicit call without rewrite', () => {
+  runs(false);
+  const result = cli(true);
+  assert.equal(result.rtk.codexHook, 'project hook (trusted)');
+  assert.equal(result.rtk.hookVersion, '1.1.0');
+  assert.equal(result.rtk.pin, '1.3.0');
+  assert.equal(result.evidence[0].steps[0].counts.explicitRtk, 1);
+  assert.equal(result.evidence[0].steps[0].counts.rewritten, 0);
+  assert.match(cli(false), /project hook \(trusted\).*1\.1\.0.*pin 1\.3\.0[\s\S]*hb-rtk 1/);
+});
+test('unverified variant does not fall back, legacy uses installed workflows', () => {
+  writeFile(variantFile(dir, 'mixed', task), 'changed');
+  assert.equal(cli(true).coverage.source, 'unverified');
+  assert.match(cli(false), /workflow coverage unavailable/);
+  fs.unlinkSync(path.join(dir, 'provider-profiles.json'));
+  writeJson(path.join(dir, 'release.json'), { ...release, providerProfiles: undefined });
+  assert.equal(cli(true).coverage.source, 'installed');
+  assert.match(cli(false), /installed workflows[\s\S]*hornbook-task.implement \(claude\)/);
+});

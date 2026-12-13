@@ -58,3 +58,17 @@ test('doctor checks the engine home selection with shell, dotenv and YAML preced
   env.CLAUDE_BIN_PATH = current;
   assert.deepEqual(warnings(), []);
 });
+
+test('Claude in a runtime profile needs a version check even with Codex-only conventional steps', () => {
+  const profile = { id: 'personal', providers: ['claude'], models: { task: { implement: { provider: 'claude' } } } };
+  writeJson(path.join(TEST_TMP, '.hornbook/releases/test/release.json'), {
+    archon: { provider: 'claude', providers: ['claude', 'codex'], models: { task: { implement: { provider: 'codex' } } } },
+    providerProfiles: { runtime: 'profile-selection', profiles: [profile] },
+    tools: { archon: { version: '0.19.0', bin: { 'linux-x64': 'archon' } } },
+  });
+  fs.writeFileSync(binary, '#!/bin/sh\n[ "$1" = --version ] && echo "2.1.325 (Claude Code)"\n', { mode: 0o755 });
+  const env = { ...process.env, CLAUDE_BIN_PATH: binary };
+  const warnings = nextSteps(TEST_TMP, { probe, env }).items.filter((i) => i.actor === 'person' && i.id === 'claude-version');
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0].what, /2\.1\.325.*2\.1\.334/);
+});

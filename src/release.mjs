@@ -282,17 +282,24 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
   const timings = [];
   const checks = Object.entries(p.checks);
   if (checks.length) {
-    let slot;
-    try { slot = acquireHeavyCheckSync({ project, run: result.release, short: true }); }
+    let slot, queued = false;
+    const log = (message) => {
+      // waitedMs includes the first scan even when a slot is immediately free.
+      if (message.startsWith('waiting for a slot')) queued = true;
+      console.error(`heavy checks: ${message}`);
+    };
+    try { slot = acquireHeavyCheckSync({ project, run: result.release, short: true, log }); }
     catch (e) { abandon('checks', e.message); return steps; }
     try {
+      const wait = queued ? `waited ${(slot.waitedMs / 1000).toFixed(1)} s` : '';
+      if (wait) timings.push(wait);
       const env = admittedEnv(slot);
       for (const [name, command] of checks) {
         const t = performance.now();
         let r;
         try { r = await x.check(command, { cwd: project, seconds: p.limit, env }); } catch (e) { r = { ok: false, output: e.message }; }
         const seconds = ((performance.now() - t) / 1000).toFixed(1);
-        if (!r.ok) { abandon('checks', `${name} (${command}) ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s; end of its output:\n${tail(r.output)}`); return steps; }
+        if (!r.ok) { abandon('checks', `${wait ? wait + ', ' : ''}${name} (${command}) ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s; end of its output:\n${tail(r.output)}`); return steps; }
         timings.push(`${name} ${seconds} s`);
       }
     } finally {

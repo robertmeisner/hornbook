@@ -210,12 +210,12 @@ test('AC 5: the Codex-step policy cell follows the recorded reading of the pinne
   assert.deepEqual(['read-guard', 'shell-guard'].map((r) => row(r, { workflows }).codexStep.state), ['absent', 'absent']);
 });
 
-test('RTK in a step: absent without an enabled, installed pin, else the policy cell, enforced on Claude when a run shows a rewrite', () => {
+test('RTK in a step: absent without an enabled, installed pin, else the policy cell, even when a past run shows a rewrite', () => {
   const cells = (over) => ['claudeStep', 'codexStep'].map((k) => row('rtk', over)[k]);
   const codexNodes = { demo: file([node('a', [POLICY])], 'codex') };
-  // A passed run that shows a rewrite: enforced on a Claude step, and its reason names hb-rtk on the step PATH.
+  // A past rewrite cannot establish enforcement for a fresh step.
   const [claude] = cells();
-  assert.equal(claude.state, 'enforced');
+  assert.equal(claude.state, 'advisory');
   assert.match(claude.reason, /hb-rtk.*step PATH/);
   // No rewrite shown: the state of the policy row's cell for the same provider.
   const seen = { rtkExercised: { value: 'no', reason: 'no rewrite' } };
@@ -335,7 +335,7 @@ test('Codex session: the guards are absent, Ponytail follows the release, RTK fo
   assert.equal(row('ponytail', { release: release({ skills: skills(['claude']) }) }).codexSession.state, 'absent');
   assert.equal(row('ponytail', { release: release() }).codexSession.state, 'absent');
   const hook = (codexHook) => row('rtk', { codexHook }).codexSession;
-  assert.equal(hook('project hook (trusted)').state, 'enforced');
+  assert.equal(hook('project hook (trusted)').state, 'unmeasured');
   assert.deepEqual([hook('project hook (needs /hooks trust)').state, hook('project hook (needs /hooks trust)').reason], ['absent', 'project hook (needs /hooks trust)']);
   assert.equal(hook('no hook').state, 'absent');
   assert.equal(hook('project hook (trust state unknown)').state, 'unmeasured');

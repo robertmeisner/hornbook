@@ -346,7 +346,7 @@ export function buildGraph({ definition, events, run, record, now }) {
       about: def.about ?? null, lane: def.lane ?? null,
     };
   });
-  return { nodes, differs: Boolean(planned && defined.length && defined.some((n) => !planned.includes(n.id))), fromEvents: !defined.length };
+  return { nodes, live: !settled, differs: Boolean(planned && defined.length && defined.some((n) => !planned.includes(n.id))), fromEvents: !defined.length };
 }
 
 // ---- rendering ----

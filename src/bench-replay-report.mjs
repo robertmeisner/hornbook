@@ -48,9 +48,12 @@ function median(values) {
   const mid = Math.floor(v.length / 2);
   return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
 }
-const total = (values) => {
-  const v = values.filter((x) => typeof x === 'number');
-  return v.length ? Math.round(v.reduce((a, b) => a + b, 0) * 1e6) / 1e6 : null;
+const costs = (values) => {
+  const known = values.filter((x) => typeof x === 'number');
+  return {
+    totalCostUsd: known.length ? Math.round(known.reduce((a, b) => a + b, 0) * 1e6) / 1e6 : null,
+    unknownCosts: values.length - known.length,
+  };
 };
 
 // One group's comparison of an arm with the reference over their paired tasks: both arms' cards, and comparePairs with
@@ -60,7 +63,7 @@ function compare(by, value, pairs, cohort, arm, reference) {
     const cards = pairs.map((p) => p.cards[name]);
     return [name, {
       model: cohort.model, effort: cohort.effort, cards: cards.length, solveRate: rate(cards, 'solved'), regressionRate: rate(cards, 'regressed'),
-      medianWallSeconds: median(cards.map((c) => c.wallSeconds)), totalCostUsd: total(cards.map((c) => c.costUsd)),
+      medianWallSeconds: median(cards.map((c) => c.wallSeconds)), ...costs(cards.map((c) => c.costUsd)),
     }];
   }));
   const scored = (c) => (typeof c.solved === 'boolean' ? { status: 'scored', success: c.solved } : { status: 'ungraded' });
@@ -106,7 +109,11 @@ function cohorts(cards, names) {
 
 const percent = (x) => (x === null ? 'n/a' : `${Math.round(x * 100)}%`);
 const points = (x) => `${(x * 100).toFixed(1)} pp`;
-const usd = (x) => (x === null ? 'n/a' : `$${x.toFixed(2)}`);
+function costText({ totalCostUsd, unknownCosts, cards }) {
+  if (totalCostUsd === null) return 'unknown';
+  const amount = `$${totalCostUsd.toFixed(2)}`;
+  return unknownCosts ? `${amount} known, ${unknownCosts} of ${cards} unknown` : amount;
+}
 const graderName = (g) => (typeof g === 'string' ? g : `${(g?.command ?? []).join(' ')}${g?.version === undefined ? '' : ` (version ${g.version})`}`);
 // A card's setup in words: its profile, its step models, or the run's model.
 const setupText = (s) => (s?.profile ? `profile ${s.profile}` : s?.models ? `models ${Object.entries(s.models).map(([k, v]) => `${k} ${v}`).join(', ')}` : "the run's model");
@@ -130,7 +137,7 @@ function markdown(cohortList, cards, names, crossClass) {
         '| --- | --- | --- | --- | --- | --- | --- | --- |',
         ...[g.arm, g.reference].map((arm) => {
           const a = g.arms[arm];
-          return `| ${[arm, a.model, a.effort, a.cards, percent(a.solveRate), percent(a.regressionRate), a.medianWallSeconds ?? 'n/a', usd(a.totalCostUsd)].join(' | ')} |`;
+          return `| ${[arm, a.model, a.effort, a.cards, percent(a.solveRate), percent(a.regressionRate), a.medianWallSeconds ?? 'n/a', costText(a)].join(' | ')} |`;
         }), '');
     }
     if (c.unpaired.length) lines.push('Left out of the pairs (one arm\'s card only):', '', ...c.unpaired.map((u) => `- ${u.task}: ${u.arms.join(', ')} card only`), '');

@@ -488,7 +488,7 @@ function split(table, panel, graph) {
 function graphSection(project, drawn, summary, ctx, id, { chips, note = '', page = null } = {}) {
   const links = { consoleUrl: ctx.consoleUrl, runId: id, stepHref: page?.stepHref ?? null };
   return panel('Step graph', `${howLink(project.key, 'workflows', 'the-step-graph')}${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}<div class="graph-body">${renderFlow(summary.graph, 'run', { ...links, chips, current: page?.step ?? null })}</div>
-${page ? renderStepPanel(summary.graph, { ...links, current: page.step }) : ''}
+${page ? renderStepPanel(summary.graph, { ...links, detail: page.detail, current: page.step }) : ''}
 ${!page ? lifecycle(drawn) : ''}`, 'graph-section');
 }
 const lifecycle = (drawn) => (drawn.run.status ? `<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p>` : '');
@@ -739,7 +739,8 @@ async function runView(project, ctx, id, q, query) {
     : `<p class="muted">Archon does not list this run for this checkout, so live step states are not shown.</p>`;
   // The header's wall time is the recorded run's elapsed time, else an active run's time since its start.
   const since = ACTIVE.has(found?.status) ? stamp(found.started_at) : null;
-  const page = { step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `#card-${encodeURIComponent(s)}`,
+  const page = { detail: runDetail(project, id, { row: verdictRow(journal, id), readRecord, q, full: query?.get('log') === 'full', now: ctx.now }),
+    step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `#card-${encodeURIComponent(s)}`,
     wallMs: first?.durationMs ?? (since !== null ? ctx.now - since : null) };
   const graph = graphSection(project, drawn, summary, ctx, id, { chips: roundChips(project, first, summary), note, page });
   const card = page.step && !summary.graph?.nodes?.some((n) => n.id === page.step) ? renderStepCard(summary.graph, page.step) : '';
@@ -756,7 +757,7 @@ ${outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, st
 <details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${lifecycle(drawn)}${stableLink(runHref(project, id))}</details>
 ${notes(live)}${card}${graph}
-${runDetail(project, id, { row: verdictRow(journal, id), readRecord, q, full: query?.get('log') === 'full', now: ctx.now })}`;
+${page.detail.html}`;
 }
 
 // The run's newest verdict row, with the Claude configuration its launch row names when the verdict row has none.

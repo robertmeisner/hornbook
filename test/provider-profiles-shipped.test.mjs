@@ -1,5 +1,5 @@
 // DH-1564: this repository's own hornbook.json names its provider profiles (the owner's own Claude subscription, the
-// builds and code reviews on Codex by default, Claude work subscription, Claude API key, Pi on the
+// task refinement, builds and code reviews on Codex by default, Claude work subscription, Claude API key, Pi on the
 // Anthropic API, and Codex since DH-1926). The policy is read and compiled as shipped; the run checks use a fixture project whose
 // roster is compiled from that policy, with the committed login folders swapped for a disposable one and only synthetic
 // credentials, so no real account, key or network is touched.
@@ -76,9 +76,11 @@ test('shipped profiles: codex runs the codex-sol set on the Codex login folder',
   for (const pick of codexPicks) assert.equal(`${pick.provider}/${pick.model}`, 'codex/gpt-6.2-sol');
 });
 
-test('shipped profiles: codex-builds builds and reviews code on GPT-6.3-Astra and runs every other step on Claude', () => {
+test('shipped profiles: codex-builds refines tasks, builds and reviews code on GPT-6.3-Astra and runs every other step on Claude', () => {
   const profile = compiled().profiles.find((p) => p.id === 'codex-builds');
   const astra = {
+    'hornbook-groom.draft': 'high', 'hornbook-groom.grill-structure': 'high',
+    'hornbook-groom.grill-risk': 'high', 'hornbook-groom.synthesize': 'high',
     'hornbook-task.implement': 'low', 'hornbook-task.implement-continue': 'low', 'hornbook-task.fix': 'low',
     'hornbook-task.review': 'high', 'hornbook-recheck.review': 'high',
   };

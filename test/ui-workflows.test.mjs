@@ -450,7 +450,8 @@ test('run page cards', async (t) => {
   const open = await page(s.url, href);
   const card = open.split('<aside class="step-card" data-card="review-r1"')[1]?.split('</aside>')[0] ?? '';
   assert.match(card, /^ id="card-review-r1" data-open>/, "the step's card is shown");
-  assert.ok(card.includes('href="#step-review-r1"'), 'it links the step on the run detail');
+  assert.ok(!card.includes('href="#step-review-r1"') && !open.includes('id="step-review-r1"'), 'no link without a detail section');
+  assert.match(card, /Run artifacts unavailable/);
   assert.match(barOf(open, 'review-r1'), /aria-current="step"/, 'the selected bar is marked');
   assert.equal((open.match(/class="flow-bar [^>]*aria-current="step"/g) ?? []).length, 1, 'one bar is marked');
 });

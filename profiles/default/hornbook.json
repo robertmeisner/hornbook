@@ -50,7 +50,7 @@
       "rationale": "The harness offers it for projects that want a pinned Pi CLI managed with Archon and RTK instead of a separate global install; it is separate from the Pi adapter Archon bundles.",
       "effect": "It is off unless a project sets components.pi.enabled to true in its hornbook.json; turned on, hb apply, hb sync and hb tools download about 50 to 60 MB for this platform.",
       "kind": "tool", "enabled": false,
-      "source": { "type": "github-release", "repo": "earendil-works/pi", "constraint": "1.9.0" },
+      "source": { "type": "github-release", "repo": "earendil-works/pi", "constraint": "1.10.0" },
       "checksums": "SHA256SUMS",
       "license": "MIT",
       "assets": {
@@ -65,7 +65,7 @@
       "rationale": "The harness uses it as the single source of those rules, so every agent and workflow step writes code the same lean way.",
       "effect": "Without it agents tend to write larger changes with extra options and abstractions, which take longer to review and carry more risk of defects.",
       "kind": "plugin",
-      "source": { "type": "git", "repo": "DietrichGebert/ponytail", "constraint": "5.3.3" },
+      "source": { "type": "git", "repo": "DietrichGebert/ponytail", "constraint": "5.4.0" },
       "include": [".claude-plugin/plugin.json", "LICENSE", "package.json", "hooks/claude-codex-hooks.json", "hooks/ponytail-activate.js", "hooks/ponytail-config.js", "hooks/ponytail-instructions.js", "hooks/ponytail-mode-tracker.js", "hooks/ponytail-runtime.js", "hooks/ponytail-subagent.js", "skills/ponytail", "skills/ponytail-review"],
       "overlay": { ".claude-plugin/plugin.json": { "hooks": ["./hooks/claude-codex-hooks.json"], "types": null, "userConfig": null } },
       "codexSkills": ["ponytail"]

@@ -210,6 +210,17 @@ test('a passed run files each item once, notes the task item and prints one summ
   assert.equal(stateOf(s).completed, true);
 });
 
+test('waiting with --json keeps the suggestion line off stdout', () => {
+  const s = stage({ improvement: { retrospective: 'off', file_to: 'project' }, suggestions: { implement: [TWO[0]] } });
+  const res = spawnSync(process.execPath, [HB, 'run', '--wait', RUN, '--as', 'claude:tester', '--project', s.p, '--json'], {
+    cwd: s.p, encoding: 'utf8', env: { ...process.env, ...archon(), HB_TEST_DETAIL: s.detail, HB_ACTOR: '' }, windowsHide: true,
+  });
+  assert.equal(res.status, 0, res.stderr);
+  const { suggestions } = JSON.parse(res.stdout);
+  assert.equal(suggestions.line, '1 suggestion(s) from 1 step(s): 0 filed, 0 already open, 0 noted, 0 failed');
+  assert.ok(res.stderr.split('\n').includes(`suggestions: ${suggestions.line}`), res.stderr);
+});
+
 test('a release that names no suggestions keeps each item and still notes the task item', () => {
   const s = stage({ improvement: { retrospective: 'off', file_to: 'project' }, suggestions: { implement: TWO } });
   const file = path.join(s.artifacts, 'suggestions/implement.json');

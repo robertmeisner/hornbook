@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { manifestName } from './names.mjs';
@@ -10,6 +11,15 @@ export const quietRouteTrace = { GIT_TRACE2: '0', GIT_TRACE2_EVENT: '0', GIT_TRA
 export const quietHostedTrace = { ...quietRouteTrace, GIT_TRACE: '0', GIT_TRACE_CURL: '0', GIT_CURL_VERBOSE: undefined };
 const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
 const gitContext = { GIT_DIR: undefined, GIT_COMMON_DIR: undefined, GIT_WORK_TREE: undefined };
+
+// On WSL, credential helpers can spend seconds searching Windows directories on each trip.
+export function remoteGitEnv(args, env) {
+  if (!['fetch', 'push', 'ls-remote'].includes(args[0]) || process.platform !== 'linux' || !/microsoft/i.test(os.release())) return env;
+  const source = env ?? process.env;
+  if (!source.PATH) return env;
+  const PATH = source.PATH.split(':').filter((dir) => !/^\/mnt\/[a-zA-Z]\//.test(dir)).join(':');
+  return { ...source, PATH };
+}
 
 export function guardWorkflowGitContext(env) {
   const override = Object.keys(gitContext).find((key) => env[key] !== undefined);

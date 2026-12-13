@@ -35,8 +35,11 @@ if (tier === 'quick' || tier === 'other') {
   if (mode === 'missing' || tier === 'other') plan.push('omitted');
   if (mode !== 'absent') fs.writeFileSync(results + '.expected', JSON.stringify(plan));
   if (mode === 'dirty') fs.writeFileSync('untracked', '');
-  if (mode === 'contract') fs.writeFileSync(${JSON.stringify(tiers)}, JSON.stringify({...require(${JSON.stringify(tiers)}), quick: {test:'different'}}));
-  if (mode === 'moved') require('node:child_process').execFileSync('git', ['checkout','-q','--detach','HEAD^']);
+  if (mode === 'contract') {
+    const config = ${JSON.stringify(tiers)};
+    fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(fs.readFileSync(config)), quick: { test: 'different' } }));
+  }
+  if (mode === 'moved') require('node:child_process').execFileSync('git', ['checkout','-q','--detach','HEAD^'], { windowsHide: true });
 }
 if (tier === 'changed' && proof !== ${JSON.stringify(tree)}) ids.unshift('quick');
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({tier, ids, proof, base, head}) + '\\n');

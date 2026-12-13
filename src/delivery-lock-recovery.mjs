@@ -53,8 +53,8 @@ function readRegular(file) {
 export function recoverDeliveryLock(project, actor, expected, confirm = false) {
   if ((expected !== undefined) !== confirm) throw new Error('apply requires both --expect-lock and --confirm-inactive-everywhere');
   if (confirm && workflowStep(project)) throw new Error('a workflow step cannot recover its protected project');
-  authorize(project, actor);
   const dir = directory(project);
+  authorize(project, actor);
   const lock = path.join(dir, 'delivery.lock');
   const marker = lock + '.recovery';
   let owner;
@@ -80,9 +80,13 @@ export function recoverDeliveryLock(project, actor, expected, confirm = false) {
   }
   if (!confirm) {
     try { return { lock, eligible: true, checks, token: inspect().token }; }
-    catch (error) { throw new Error(`${lock} is ineligible. ${error.message}. ${checks}`); }
+    catch (error) { return { lock, eligible: false, checks, reason: error.message }; }
   }
-  fs.mkdirSync(marker, { mode: 0o700 });
+  try { fs.mkdirSync(marker, { mode: 0o700 }); }
+  catch (error) {
+    if (error.code === 'EEXIST') throw new Error('conflicting recovery marker at ' + marker);
+    throw error;
+  }
   owner = identity(stat(marker));
   try {
     const { bytes, info } = inspect();
@@ -93,6 +97,7 @@ export function recoverDeliveryLock(project, actor, expected, confirm = false) {
     if (!copy.bytes.equals(bytes) || (copy.info.mode & 0o077n)) throw new Error('private lock backup verification failed');
     inspect();
     // Keep the retired inode so even an out-of-protocol replacement at rename cannot be destroyed.
+    if (version(stat(backup)) !== version(copy.info)) throw new Error('backup changed before retirement');
     const retired = path.join(folder, 'original');
     fs.renameSync(lock, retired);
     try {

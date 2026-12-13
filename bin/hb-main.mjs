@@ -912,7 +912,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (args.length !== 1 || args[0] !== 'delivery-lock' || Object.keys(opts).some(k => !['project', 'as', 'expect-lock', 'confirm-inactive-everywhere', 'json'].includes(k)))
         throw new Error(`usage: ${HELP.recover}`);
       const { recoverDeliveryLock } = await import('../src/delivery-lock-recovery.mjs');
-      show(recoverDeliveryLock(project, opts.as, opts['expect-lock'], opts['confirm-inactive-everywhere']));
+      const result = recoverDeliveryLock(project, opts.as, opts['expect-lock'], opts['confirm-inactive-everywhere']);
+      show(result);
+      if (result.eligible === false) throw new Error(`${result.lock} is ineligible. ${result.reason}. ${result.checks}`);
     },
     async deliver() {
       if (!opts.batch && args.length !== 1) throw new Error('usage: hb deliver <task> --as host:name');

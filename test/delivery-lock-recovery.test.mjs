@@ -8,6 +8,8 @@ import { surfaceFiles } from '../src/project.mjs';
 import { hashFile, treeHash, writeJson } from '../src/util.mjs';
 import { builderIdentity } from '../src/identity.mjs';
 import { importHost } from '../src/host.mjs';
+import { recoverDeliveryLock } from '../src/delivery-lock-recovery.mjs';
+import { acquireDeliveryLock } from '../src/task-launch.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const actor = 'claude:coord';
@@ -80,4 +82,104 @@ test('linked checkout previews the shared file and confirmed recovery preserves 
   assert.equal(fs.statSync(backup).mode & 0o077, 0);
   fs.writeFileSync(lock, 'new holder', { flag: 'wx' });
   assert.deepEqual(fs.readFileSync(backup), bytes);
+});
+
+test('unsafe recovery requests preserve the lock and explain the failed safeguard', () => {
+  const { project, home, remote, lock, dir, cli } = fixture();
+  fs.writeFileSync(lock, '');
+  const p = cli(preview);
+  assert.equal(p.status, 0, p.stderr);
+  const { token } = JSON.parse(p.stdout);
+  const refuse = (args, reason, env) => {
+    const before = fs.readFileSync(lock);
+    const r = cli(args, project, env);
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, reason);
+    assert.deepEqual(fs.readFileSync(lock), before);
+  };
+  refuse(preview.slice(0, 2), /explicit --as/, { HB_ACTOR: actor });
+  refuse([...preview, '--expect-lock', token], /requires both/);
+  refuse([...preview, '--confirm-inactive-everywhere'], /requires both/);
+  refuse(apply(token), /workflow step/, { HB_READONLY: remote });
+  refuse([...apply(token), '--force'], /usage/);
+  refuse(apply('wrong'), /changed since preview/);
+  for (const name of ['delivery.lock.42.takeover', 'delivery.lock.recovery', 'delivery-DH-1.lock', 'delivery-landing.lock',
+    'start-DH-2.lock', 'build-DH-3.lock', 'admission.lock', 'launch-DH-1.json']) {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, '');
+    refuse(apply(token), /conflicting|EEXIST/);
+    fs.unlinkSync(file);
+  }
+  const other = fixture();
+  const writer = clone(home, remote, 'writer');
+  task(writer, ['role-default', 'coordinator=claude:new', '--channel', 'fixture change'], { as: 'human:robert' });
+  const env = { HB_PROJECT: other.project, HB_FETCH_WINDOW: '3600' };
+  refuse(apply(token), /current project coordinator/, env);
+  refuse(preview, /current project coordinator/, env);
+});
+
+test('readable records, links and special files cannot qualify', () => {
+  const { lock, cli } = fixture();
+  const reject = reason => {
+    const before = fs.lstatSync(lock);
+    const r = cli(preview);
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, reason);
+    const result = JSON.parse(r.stdout);
+    assert.equal(result.eligible, false);
+    assert.equal(result.token, undefined);
+    assert.equal(fs.lstatSync(lock).ino, before.ino);
+  };
+  for (const data of ['pid 123\n', 'null', '42', '{}', '{"identityVersion":2}']) {
+    fs.writeFileSync(lock, data);
+    reject(/legacy PID|parseable/);
+    assert.equal(fs.readFileSync(lock, 'utf8'), data);
+  }
+  fs.writeFileSync(lock, '');
+  fs.linkSync(lock, lock + '.other');
+  reject(/single-link/);
+  fs.unlinkSync(lock);
+  fs.symlinkSync(lock + '.other', lock);
+  reject(/single-link/);
+  fs.unlinkSync(lock);
+  fs.mkdirSync(lock);
+  reject(/single-link/);
+});
+
+test('recovery rechecks identical replacements, byte changes and new activity after backup', t => {
+  const { lock, project, home, dir } = fixture();
+  const env = { HOME: home, HB_HOME: home, ARCHON_HOME: path.join(home, 'archon') };
+  for (const [key, value] of Object.entries(env)) {
+    const old = process.env[key];
+    process.env[key] = value;
+    t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+  }
+  const write = fs.writeFileSync;
+  let change;
+  t.mock.method(fs, 'writeFileSync', (file, ...args) => {
+    if (path.basename(file) !== 'delivery.lock' || file === lock) return write(file, ...args);
+    const probe = acquireDeliveryLock(lock, 'DH-1', actor, 'probe', {});
+    assert.match(probe.blocked.reason, /recovery in progress/);
+    change(file);
+    write(file, ...args);
+  });
+  const activity = path.join(dir, 'start-DH-1.lock');
+  for (const action of ['replace', 'modify', 'backup collision', 'new launch']) {
+    write(lock, 'broken');
+    const { token } = recoverDeliveryLock(project, actor);
+    let replacement;
+    change = file => {
+      if (action === 'replace') {
+        fs.renameSync(lock, path.join(home, 'prior'));
+        write(lock, 'broken');
+        replacement = fs.statSync(lock).ino;
+      } else if (action === 'modify') write(lock, 'changed');
+      else if (action === 'backup collision') write(file, 'existing');
+      else write(activity, '');
+    };
+    assert.throws(() => recoverDeliveryLock(project, actor, token, true), /changed|conflicting|EEXIST/);
+    if (replacement) assert.equal(fs.statSync(lock).ino, replacement);
+    assert.equal(fs.readFileSync(lock, 'utf8'), action === 'modify' ? 'changed' : 'broken');
+    assert.equal(fs.existsSync(lock + '.recovery'), false);
+  }
 });

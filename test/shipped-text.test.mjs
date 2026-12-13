@@ -125,6 +125,9 @@ test('the shipped policy and the hb-delivery SKILL.md name nothing of this repos
     'In a workflow step, put `hb-rtk` in front of the programs you run (`hb-rtk git status`), never in front of a shell builtin such as `cd`, and run commands as written where `hb-rtk` is not found.',
   ], POLICY);
   const rtkBullet = policy.split('\n').find((l) => l.startsWith('- RTK:'));
+  const example = '`rtk git status`';
+  present(rtkBullet, [example, '`rtk proxy <cmd>`'], 'interactive RTK commands');
+  present(read('docs/guide/getting-started.md'), [example], 'interactive RTK example');
   assert.ok(!/\$|\{\{/.test(rtkBullet), 'the RTK bullet holds no dollar sign or double brace');
   absent(read(DELIVERY), ['dev-harness', 'docs/costs.md', 'components/workflows/'], DELIVERY);
 });

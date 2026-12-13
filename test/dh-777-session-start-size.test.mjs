@@ -84,7 +84,7 @@ test('criterion 2: the policy has 14 core rules above the heading and 15 below i
   assert.equal(coreOf(release), `${above.trimEnd()}\n\n${CLOSING}\n`);
 });
 
-// The AC 1 policy: the shipped core and 13 appended lines totalling 7,201 bytes, 11,667 bytes with the core it ships beside.
+// The AC 1 policy: the shipped core and 13 appended lines totalling 7,201 bytes, 12,145 bytes with the core it ships beside.
 const appendedLines = () => {
   const lines = Array.from({ length: 13 }, (_, i) => `- Rule ${i + 1}: `);
   const spare = 7201 - lines.reduce((sum, line) => sum + Buffer.byteLength(line), 0);
@@ -154,13 +154,13 @@ test('the hook falls back to policy-core.md only, with no fallback to the whole 
 // The fixture's core in bytes with no appended line; a line of n bytes adds n + 2 (newline before and after it).
 const sizeOfBase = async () => Buffer.byteLength(coreOf(await build({ policyText: FIXTURE })));
 
-test('criterion 1: the shipped core and 13 appended lines of 7,201 bytes (11,667 in all) build a release', async () => {
+test('criterion 1: the shipped core and 13 appended lines of 7,201 bytes (12,145 in all) build a release', async () => {
   const append = appendedLines();
   assert.equal(append.length, 13);
   assert.equal(append.reduce((sum, line) => sum + Buffer.byteLength(line), 0), 7201);
   const policy = read(path.join(REAL_POLICY, 'policy.md'));
   const above = aboveOf(policy);
-  assert.equal(Buffer.byteLength(above) + Buffer.byteLength(`\n${CLOSING}\n`), 4639, 'the shipped core today, as the criterion records it');
+  assert.equal(Buffer.byteLength(above) + Buffer.byteLength(`\n${CLOSING}\n`), 4918, 'the shipped core today, as the criterion records it');
 
   const release = await build({ append });
   assert.ok(fs.existsSync(path.join(release.dir, 'release.json')), 'the release is written');

@@ -102,7 +102,7 @@ test('tokens stop launch at the full daily spend', () => {
 
 test('brief keeps the busy home separate from an older home', () => {
   limits(2000, 2000);
-  const output = execFileSync(process.execPath, ['bin/hb.mjs', 'brief', '--project', project, '--no-fetch', '--json'], { encoding: 'utf8' });
+  const output = execFileSync(process.execPath, ['bin/hb.mjs', 'brief', '--project', project, '--no-fetch', '--json'], { encoding: 'utf8', windowsHide: true });
   const { spend } = JSON.parse(output);
   console.log("Offline brief spend", JSON.stringify(spend));
   assert.equal(spend.today.chargedUsd, 1001);

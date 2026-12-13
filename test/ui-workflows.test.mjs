@@ -809,6 +809,8 @@ nodes:
     run: ID(201), workflow, status: 'completed', verdict: 'passed', nodes: { implement: 'completed' },
     bindings: { implement: { provider: 'codex', resolvedModel: 'gpt-6.3-astra', effort: 'low' } },
   } } });
+  rows.push(...recordedRun(s, ID(205), { steps: { 'review-r1': { state: 'completed' } },
+    files: { 'provenance.json': { run: ID(205), release: 'rel-1', profile: { id: 'codex-builds' } } } }));
   for (const [n, profile] of [[202, 'codex-builds'], [203, null], [204, 'missing']]) {
     s.add(runObject({ id: ID(n), status: 'running', origin: s.checkout, codebase: s.cb, nodeIds: ['implement', 'review-r1'] }));
     rows.push({ launch: 'l-' + n, run: ID(n), workflow });
@@ -816,7 +818,7 @@ nodes:
   }
   journalOf(s.dir, rows);
   for (const [n, step, expected] of [[201, 'implement', 'gpt-6.3-astra, effort low'], [202, 'review-r1', 'gpt-6.3-astra, effort high'],
-    [203, 'review-r1', 'opus, effort high'], [204, 'review-r1', null]]) {
+    [203, 'review-r1', 'opus, effort high'], [204, 'review-r1', null], [205, 'review-r1', 'gpt-6.3-astra, effort high']]) {
     const html = await page(s.url, '/p/shop/workflows/run/' + ID(n));
     const bar = barOf(html, step);
     assert.ok(bar, step);

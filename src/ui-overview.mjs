@@ -188,8 +188,8 @@ function reasonCell(reason) {
 const failedRows = (p, attempts, titles) => attempts.map((a) => `<tr class="ov-failed"${keyOf('failed', p.key, a.run)}><td class="run-lead">${a.task ? taskLink(p.key, a.task) : 'none recorded'}</td>${titleCell(titles, a.task)}<td>${workflowLink(p, a.run, a.workflow)} ${sign(a.verdict)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${startedCell(a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
 
 // DH-1470: a read in progress keeps the place of what it will show, so the page does not jump when it lands.
-const WAIT = '<span class="ov-value ov-wait" aria-busy="true"></span>';
-const TREND_WAIT = '<div class="ov-trend-wait ov-wait" aria-busy="true"></div>';
+const WAIT = '<span class="ov-value ov-wait" aria-busy="true">Loading…</span>';
+const TREND_WAIT = '<div class="ov-trend-wait ov-wait" aria-busy="true">Loading…</div>';
 
 // DH-1523: a figure whose value cannot be read, as the 7-day report's missing rate and cost draw it.
 const MISSING = '<span class="gap">missing</span>';
@@ -222,8 +222,12 @@ function quality(readable, open, how, metrics, ctx, signal, self) {
   if (!open) return `<section class="panel ov-quality" id="quality"><div class="ov-line">${title}<a class="ov-open" href="${self}?quality=1#quality">Show the 7-day rate and cost and the six-week trend</a></div></section>`;
   const rows = readable.map((p) => {
     const h = overviewHeadline(p, metrics, ctx.now, signal);
-    const value = (v) => `<td class="ov-num"><a href="/p/${encodeURIComponent(p.key)}/metrics">${h.pending ? WAIT : v}</a></td>`;
-    return `<tr><td>${esc(p.name)}</td>${value(h.rate)}${value(h.cost)}</tr>`;
+    const value = (v, name) => {
+      const content = h.pending ? WAIT : v === MISSING ? '<span class="gap">Cannot read</span>'
+        : `<a href="/p/${encodeURIComponent(p.key)}/metrics" aria-label="${esc(p.name)}, ${name}, last 7 days, ${esc(v)}">${v}</a>`;
+      return `<td class="ov-num">${content}</td>`;
+    };
+    return `<tr><td>${esc(p.name)}</td>${value(h.rate, 'First-pass build rate')}${value(h.cost, 'Cost per task')}</tr>`;
   }).join('');
   const rates = scroll(table('ov-table ov-quality-table', ['Project', 'First-pass, 7 days', 'Per task, 7 days'], rows));
   return `<section class="panel ov-quality" id="quality">${title}${rates}<h3>Trend, last six weeks</h3>${readable.map((p) => trendBlock(p, metrics, ctx, signal)).join('')}</section>`;
@@ -272,7 +276,7 @@ ${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, al
 const OVERVIEW_STYLE = `
 .ov-done h3,.ov-quality h3{font-size:var(--text-md);margin:18px 0 8px}
 .ov-wait{background:var(--chroma-soft),var(--glass-2);border-radius:var(--radius-sm);opacity:.8}
-.ov-value.ov-wait{display:inline-block;width:3em;height:1.1em;vertical-align:middle}
+.ov-value.ov-wait{display:inline-block;line-height:1.1;height:1.1em;vertical-align:middle}
 table.ov-table td.ov-num,table.ov-summary th:not(:first-child),table.ov-quality-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
 table.ov-table .ov-project{color:inherit;font-weight:var(--weight-strong);text-decoration:none}
 table.ov-table .ov-project:hover{color:var(--accent)}

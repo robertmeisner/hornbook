@@ -211,10 +211,11 @@ function stubTask(dir, { title = 'Long task', description = 'description', meta 
     sections: { description, scope: 'scope', excluded: 'excluded', acceptance: [{ text: 'Do a thing.' }], dod: [{ text: 'Everything passes.' }], plan: '1. step' },
   };
   fs.mkdirSync(path.join(dir, '.harness/bin'), { recursive: true });
-  fs.writeFileSync(path.join(dir, '.harness/bin/stub.json'), JSON.stringify({ show, status: derived }));
+  fs.writeFileSync(path.join(dir, '.harness/bin/stub.json'), JSON.stringify({ show, status: { ...derived, parallelMax: 3 } }));
   fs.writeFileSync(path.join(dir, '.harness/bin/task.mjs'), `import fs from 'node:fs';
 const data = JSON.parse(fs.readFileSync(new URL('./stub.json', import.meta.url), 'utf8'));
-const [cmd] = process.argv.slice(2);
+const [cmd, id, ...args] = process.argv.slice(2);
+if (Object.hasOwn(data, cmd) && (id !== data.show.id || !args.includes('--json'))) process.exit(1);
 process.stdout.write(JSON.stringify(data[cmd] ?? {}));
 `);
 }

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { answerRun, prepareRecovery, prepareRun, removeMessageFile } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { git, run, task, writeJsonFile } from './backlog-helpers.mjs';
-import { deliverProject, writeDeliveryArchonShim } from './deliver-fixture.mjs';
+import { deliverProject, supervisorEnded, writeDeliveryArchonShim } from './deliver-fixture.mjs';
 
 const id = 'DH-1', actor = 'codex:w1', workflow = 'hornbook-task', branch = 'hb/task/DH-1';
 const uuid = 'abcdef01-2345-4789-abcd-ef0123456789';
@@ -51,7 +51,7 @@ test('safe advice locates zero tails, interior damage and torn private input', a
   }
 });
 
-test('before refresh a torn launch blocks managed build, pump fallback and post-release refresh', (t) => {
+test('before refresh a torn launch blocks managed build, pump fallback and post-release refresh', async (t) => {
   const { p, file, launches } = fixture(t);
   const ledger = path.join(p, '.harness/ledger.json'), original = fs.readFileSync(ledger);
   writeJsonFile(p, '.harness/ledger.json', { release: 'old', files: {} });
@@ -63,7 +63,8 @@ test('before refresh a torn launch blocks managed build, pump fallback and post-
   const tips = () => [git(p, 'rev-parse', branch), git(p, 'ls-remote', 'origin', 'refs/heads/' + branch)];
   const before = tips();
   fs.writeFileSync(file, '{}\n{"deliveryLaunch":');
-  const build = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', workflow, '--task', id, '--as', actor, '--project', p, '--wait'], { encoding: 'utf8' });
+  const build = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', workflow, '--task', id, '--as', actor, '--project', p], { encoding: 'utf8' });
+  if (fs.existsSync(launches)) await supervisorEnded(p);
   assert.deepEqual(tips(), before);
   assert.match(build.stderr + build.stdout, damage);
   for (const as of [actor, 'claude:coord']) {
@@ -104,7 +105,7 @@ test('paused answer keeps files untouched after a recorded decision', async (t) 
   const { p, art, detail, file } = fixture(t);
   const { version, meta } = task(p, ['show', id, '--json']);
   const item = 'coordinator: confirm the choice';
-  writeJsonFile(art, 'provenance.json', { run: uuid, workflow, release: 'test', criteriaSnapshot: { id, version } });
+  writeJsonFile(art, 'provenance.json', { run: uuid, workflow, release: 'test', criteriaSnapshot: { id, version: version.slice(0, 12) } });
   writeJsonFile(art, 'task-context.json', { id, version });
   writeJsonFile(art, 'implement-stop.json', { coordinatorItems: [item], remaining: [item] });
   writeJsonFile(art, 'run-input.json', []);

@@ -134,6 +134,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   component remove|enable|disable <id>
   component set <id> <key> <json>
   host import [--path source] [--check run-id]  retain the recorded local host
+  recover delivery-lock --as host:name [--expect-lock <token> --confirm-inactive-everywhere]
+    preview a damaged shared delivery lock or preserve and retire it after coordinator checks
   deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>]  propose the fast lane or groom an unclaimed task,
     or resume or start delivery; confirms a weighing. Admission defaults to auto below parallel.max; the owner can
     require typed declarations with hb task set admission declared. --profile picks the allowed provider profile of the
@@ -344,6 +346,7 @@ const invocationStarted = Math.floor(performance.timeOrigin);
 let opts, positionals;
 try {
   const options = {
+    'expect-lock': { type: 'string' }, 'confirm-inactive-everywhere': { type: 'boolean' },
     version: { type: 'boolean' },
     days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, change: { type: 'string' }, 'window-days': { type: 'string' }, view: { type: 'string' }, step: { type: 'string' }, class: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'accept-replay': { type: 'string' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
@@ -369,6 +372,7 @@ try {
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' }, source: { type: 'string' } });
   if (benchCommand && argv.includes('bench-replay')) Object.assign(options, { arms: { type: 'string' }, 'cross-class': { type: 'boolean' }, plan: { type: 'boolean' } });
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
+  if (positionals[0] !== 'recover' && (opts['expect-lock'] !== undefined || opts['confirm-inactive-everywhere'])) throw new Error('delivery lock options require hb recover');
   const metricsOption = ['until', 'by', 'change', 'window-days', 'view', 'step', 'class'].find(key => Object.hasOwn(opts, key));
   if (metricsOption && positionals[0] !== 'metrics') throw new Error(`unknown option '--${metricsOption}'`);
   if (opts.batch === true && positionals[0] !== 'deliver') throw new Error("unknown option '--batch'");

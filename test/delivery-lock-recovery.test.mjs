@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { setup, git } from './backlog-helpers.mjs';
+import { setup, git, task, clone } from './backlog-helpers.mjs';
 import { surfaceFiles } from '../src/project.mjs';
 import { hashFile, treeHash, writeJson } from '../src/util.mjs';
 import { builderIdentity } from '../src/identity.mjs';
@@ -16,6 +16,7 @@ const apply = token => [...preview, '--expect-lock', token, '--confirm-inactive-
 
 function fixture() {
   const { project, root: home, remote } = setup(1);
+  task(project, ['role-default', 'coordinator=' + actor, '--channel', 'fixture'], { as: 'human:robert' });
   const builder = builderIdentity();
   importHost(root, builder, { HB_HOME: home });
   const files = Object.fromEntries(surfaceFiles(project).map(f => [f, hashFile(path.join(project, f))]));
@@ -55,4 +56,28 @@ test('two blocked requests distinguish the requested task from the unknown holde
       assert.equal(fs.readFileSync(lock, 'utf8'), data);
     }
   }
+});
+
+test('linked checkout previews the shared file and confirmed recovery preserves binary bytes', () => {
+  const { cli, project, home, lock } = fixture();
+  const linked = path.join(home, 'linked');
+  git(project, 'worktree', 'add', '-q', '--detach', linked);
+  const bytes = Buffer.from([255, 0, 123]);
+  fs.writeFileSync(lock, bytes);
+  const before = fs.statSync(lock);
+  const p = cli(preview, linked);
+  assert.equal(p.status, 0, p.stderr);
+  const result = JSON.parse(p.stdout);
+  assert.equal(result.lock, lock);
+  assert.equal(result.eligible, true);
+  assert.match(result.checks, /checkouts.*hosts.*containers/);
+  assert.equal(fs.statSync(lock).ino, before.ino);
+  assert.deepEqual(fs.readFileSync(lock), bytes);
+  const a = cli(apply(result.token));
+  assert.equal(a.status, 0, a.stderr);
+  const { backup } = JSON.parse(a.stdout);
+  assert.deepEqual(fs.readFileSync(backup), bytes);
+  assert.equal(fs.statSync(backup).mode & 0o077, 0);
+  fs.writeFileSync(lock, 'new holder', { flag: 'wx' });
+  assert.deepEqual(fs.readFileSync(backup), bytes);
 });

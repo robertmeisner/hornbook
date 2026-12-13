@@ -908,6 +908,12 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       else throw new Error(USAGE);
       console.log(`${manifestName(project)} updated; run hb build to produce a candidate`);
     },
+    async recover() {
+      if (args.length !== 1 || args[0] !== 'delivery-lock' || Object.keys(opts).some(k => !['project', 'as', 'expect-lock', 'confirm-inactive-everywhere', 'json'].includes(k)))
+        throw new Error(`usage: ${HELP.recover}`);
+      const { recoverDeliveryLock } = await import('../src/delivery-lock-recovery.mjs');
+      show(recoverDeliveryLock(project, opts.as, opts['expect-lock'], opts['confirm-inactive-everywhere']));
+    },
     async deliver() {
       if (!opts.batch && args.length !== 1) throw new Error('usage: hb deliver <task> --as host:name');
       // DH-1715: stdout holds only the result document; any line written on the way (an in-process integration's node

@@ -74,7 +74,12 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
     try {
       const temp = lock + '.' + randomUUID();
       fs.writeFileSync(temp, body, { flag: 'wx' });
-      try { fs.linkSync(temp, lock); } finally { fs.unlinkSync(temp); }
+      // A recovery scans for these temporary files after publishing its marker.
+      try {
+        if (fs.lstatSync(path.join(path.dirname(lock), 'delivery.lock.recovery'), { throwIfNoEntry: false }))
+          return { blocked: manual('delivery lock recovery in progress') };
+        fs.linkSync(temp, lock);
+      } finally { fs.unlinkSync(temp); }
       return { tookOver: pending };
     } catch (e) { if (e.code !== 'EEXIST') throw e; }
     pending = null;

@@ -716,7 +716,7 @@ test('a host check keeps its slot while its tree lives, after the host and super
     // own events, never on how busy the machine is.
     const procRoot = fs.mkdtempSync(path.join(TEST_TMP, 'hb-heavy-host-death-proc-'));
     fs.symlinkSync(`/proc/${check}`, path.join(procRoot, String(check)));
-    const contender = startGate(c.repo, c.out, heavyEnv(home, 'run-c', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1200', HB_TEST_PROC_ROOT: procRoot }));
+    const contender = startGate(c.repo, c.out, heavyEnv(home, 'run-c', { HB_TEST_ORPHAN_GRACE_MS: '300000', HB_TEST_HEAVY_CHECK_WAIT_MS: '1200', HB_TEST_PROC_ROOT: procRoot }));
     try {
       await waitFor(() => /still waiting after 1200 ms; .*waiting until a slot is free/.test(contender.output().stderr), 'the contender to report that it keeps waiting');
       assert.doesNotMatch(contender.output().stderr, /running without a slot|reclaimed slot 1/);
@@ -770,7 +770,7 @@ test('a host check is not started when its slot cannot record the supervisor', {
 });
 
 // DH-874: a bridge starts a separate-session grandchild with independent stdio. The leaf records its own identity.
-function custodyFixture(p, hold = false, failLeaf = false) {
+function custodyFixture(p, hold = false, failLeaf = false, stubborn = false) {
   const ready = path.join(p.dir, 'leaf.json');
   const stopFile = path.join(p.dir, 'stop');
   const records = ['leaf', 'bridge', 'main'].map((name) => path.join(p.dir, `${name}-pid.json`));
@@ -782,6 +782,10 @@ const stat = fs.readFileSync('/proc/self/stat', 'utf8').split(') ').pop().split(
 const identity = {pid: process.pid, start: stat[19], custody: process.env.HB_HEAVY_CUSTODY};
 fs.writeFileSync(${JSON.stringify(records[0])}, JSON.stringify(identity));
 ${failLeaf ? 'process.exit(19);' : ''}
+process.on('SIGTERM', () => {
+  fs.writeFileSync(${JSON.stringify(ready + '.term')}, '');
+  if (!${stubborn}) process.exit(0);
+});
 fs.writeFileSync(${JSON.stringify(ready)}, JSON.stringify(identity));
 const deadline = Date.now() + 120000;
 while (!fs.existsSync(${JSON.stringify(stopFile)}) && Date.now() < deadline) await new Promise(r => setTimeout(r, 25));
@@ -926,7 +930,7 @@ test('a killed gate cannot surrender the slot beside its detached descendant', l
     assert.equal(startTimeOf(identity.pid), identity.start);
     ga.child.kill('SIGKILL');
     assert.equal((await ga.done).signal, 'SIGKILL');
-    contender = startGate(b.repo, b.out, heavyEnv(home, 'contender', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1200' }));
+    contender = startGate(b.repo, b.out, heavyEnv(home, 'contender', { HB_TEST_ORPHAN_GRACE_MS: '300000', HB_TEST_HEAVY_CHECK_WAIT_MS: '1200' }));
     await waitFor(() => /still waiting after 1200 ms; .*waiting until a slot is free/.test(contender.output().stderr), 'the contender to report its wait');
     assert.doesNotMatch(contender.output().stderr, /running without a slot|reclaimed slot 1/);
     assert.ok(fs.existsSync(path.join(lockDir(home), slotName(1))));
@@ -936,6 +940,51 @@ test('a killed gate cannot surrender the slot beside its detached descendant', l
     assert.equal(rc.status, 0, rc.stderr);
     reclaimedAfter(rc.stderr, b.repo, b.out, home);
   } finally { if (contender) stop(contender.child); await cleanupCustody(fixture); await cleanupRecordedChild(ga.child, ga.record); }
+});
+
+for (const stubborn of [false, true]) test(`cancelled gate recovers when its helper ${stubborn ? 'ignores SIGTERM' : 'exits on SIGTERM'}`, linuxCustody, async (t) => {
+  const home = heavyHome('cancelled');
+  const a = gateProject('cancelled'), b = gateProject('waiting');
+  t.after(() => {
+    for (const dir of [home, a.dir, b.dir]) fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const fixture = custodyFixture(a, false, false, stubborn);
+  a.write('checks.json', { leaves: fixture.command, next: `"${process.execPath}" -e 0` });
+  b.write('checks.json', { quick: `"${process.execPath}" -e 0` });
+  const gate = startCustodyGate(a, heavyEnv(home, 'cancelled', { HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '200' }));
+  let waiter;
+  try {
+    await waitFor(() => gate.output().stderr.includes('waiting for a slot'), 'the supervisor to exit and the next check to wait');
+    const leaf = JSON.parse(fs.readFileSync(fixture.ready));
+    const lock = JSON.parse(fs.readFileSync(path.join(lockDir(home), slotName(1))));
+    assert.ok(identityGone(lock.supervisor));
+    assert.equal(lock.pid, gate.child.pid);
+    gate.child.kill('SIGKILL');
+    assert.equal((await gate.done).signal, 'SIGKILL');
+    assert.equal(startTimeOf(leaf.pid), leaf.start);
+    const proc = path.join(home, 'proc');
+    fs.mkdirSync(proc);
+    const link = path.join(proc, String(leaf.pid));
+    fs.symlinkSync(`/proc/${leaf.pid}`, link);
+    waiter = startCustodyGate(b, heavyEnv(home, 'waiting', { HB_TEST_PROC_ROOT: proc, HB_TEST_ORPHAN_GRACE_MS: '400' }));
+    await waitFor(() => fs.existsSync(fixture.ready + '.term'), 'SIGTERM to the detached helper', 15000);
+    await waitFor(() => startTimeOf(leaf.pid) !== leaf.start, 'helper to stop', 15000);
+    fs.unlinkSync(link);
+    await waitFor(() => waiter.child.exitCode !== null, 'waiting gate to finish', 15000);
+    const { status, stderr } = await waiter.done;
+    assert.equal(status, 0, stderr);
+    assert.match(stderr, /waiting for a slot/);
+    assert.match(stderr, /reclaimed slot 1 .*run cancelled/);
+    assert.match(stderr, /slot 1 admitted/);
+    assert.ok(!stderr.includes(leaf.custody));
+    const lines = stderr.split('\n').filter(line => line.includes('cleanup'));
+    assert.deepEqual(lines, [`heavy checks: cleanup for run cancelled stopped pid ${leaf.pid}`]);
+    t.diagnostic(lines[0]);
+  } finally {
+    if (waiter) await cleanupRecordedChild(waiter.child, waiter.record);
+    await cleanupRecordedChild(gate.child, gate.record);
+    await cleanupCustody(fixture);
+  }
 });
 
 test('host check retains custody for a detached descendant against a real gate', linuxCustody, async () => {
@@ -960,7 +1009,7 @@ process.exitCode = r.exitCode;`);
     const leaf = await waitFor(() => { try { return JSON.parse(fs.readFileSync(fixture.ready)); } catch { return null; } }, 'host leaf');
     assert.equal(await done, 0, stderr);
     assert.match(stderr, new RegExp(`slot 1 kept;.*live: pid ${leaf.pid}`));
-    contender = startGate(b.repo, b.out, heavyEnv(home, 'contender', { HB_TEST_HEAVY_CHECK_WAIT_MS: '1000' }));
+    contender = startGate(b.repo, b.out, heavyEnv(home, 'contender', { HB_TEST_ORPHAN_GRACE_MS: '300000', HB_TEST_HEAVY_CHECK_WAIT_MS: '1000' }));
     await waitFor(() => /still waiting after 1000 ms; .*waiting until a slot is free/.test(contender.output().stderr), 'the contender to report its wait');
     assert.match(contender.output().stderr, new RegExp(`custody held by pid ${leaf.pid}`));
     assert.doesNotMatch(contender.output().stderr, /running without a slot|reclaimed slot 1/);

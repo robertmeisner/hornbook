@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import cp, { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltins } from './runtime-fakes.cjs';
+import os from 'node:os';
+import { remoteGitEnv } from '../components/backlog/lib/remotes.mjs';
 import path from 'node:path';
 import test from 'node:test';
 import { archonTry, fetchBranch } from '../src/archon.mjs';
@@ -38,6 +40,15 @@ function gitCalls(fn, cwd = project) {
   syncBuiltins();
   try { return { result: fn(), calls }; } finally { cp.spawnSync = originalSpawn; syncBuiltins(); }
 }
+
+test('Git trip accounting ignores only the WSL helper lookup', (t) => {
+  t.mock.method(os, 'release', () => '5.15.0-microsoft-standard-WSL2');
+  const { calls } = gitCalls(() => {
+    remoteGitEnv(['fetch'], { PATH: '/usr/bin:/mnt/c/bin' }, project);
+    spawnSync('git', ['config', '--null', '--get-regexp', '^user'], { cwd: project, windowsHide: true });
+  });
+  assert.deepEqual(calls, ['config']);
+});
 
 test('a branch origin has takes one git fetch and no ls-remote, and gives its tracking ref', () => {
   const { result, calls } = gitCalls(() => fetchBranch(project, TASK));

@@ -33,6 +33,10 @@ const preload = `
   };
   window.rows = () => [...document.querySelectorAll('tr[data-run]')];
   window.pick = i => rows()[i].querySelector('button');
+  window.graphVisible = () => {
+    const rect = document.querySelector('.graph-section').getBoundingClientRect();
+    return rect.top >= document.querySelector('.topbar').getBoundingClientRect().bottom && rect.top < innerHeight;
+  };
   window.snapshot = () => [
     rows().filter(r => r.matches('.selected[aria-selected=true]') && r.querySelector('button[aria-pressed=true]')).map(r => r.dataset.run),
     document.querySelector('.run-panel')?.dataset.panel,
@@ -88,13 +92,16 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     assert.equal(await evaluate(`document.querySelector('.run-panel').getBoundingClientRect().left >=
       document.querySelector('.runs-main').getBoundingClientRect().right`), true);
     assert.deepEqual(reads, [id(1)], 'only the default needs detail');
-    await evaluate('window.original = document; rows()[1].querySelector(".run-step").click(); answer(0)');
+    await evaluate('window.original = document; scrollTo(0, 100); rows()[1].querySelector(".run-step").click(); answer(0)');
     assert.deepEqual(await evaluate('snapshot()'), expected(2, 'live-'));
+    assert.equal(await evaluate('scrollY'), 100);
     await evaluate('window.late = tick(); pick(2).click(); pick(3).focus()');
     await enter(browser, sessionId);
     await evaluate('answer(3)');
-    await evaluate('answer(2)');
+    assert.equal(await evaluate('graphVisible()'), true, 'keyboard Inspect reveals the graph');
+    await evaluate('scrollTo(0, 100); answer(2)');
     await evaluate('answer(1).then(() => late)');
+    assert.equal(await evaluate('scrollY'), 100, 'late replies leave the page alone');
     assert.equal(await evaluate('original === document'), true);
     assert.deepEqual(await evaluate('snapshot()'), expected(10, 'done-'));
     for (const [index, row] of [6, 4, 5, 7, 1].entries()) {
@@ -111,11 +118,11 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     assert.deepEqual(await evaluate('snapshot()'), expected(1, 'live-'));
   });
   const filtered = url + '?task=DH-1&page=2';
-  await withPage(browser, filtered, { width: 390, preload }, async ({ evaluate }) => {
+  await withPage(browser, filtered, { width: 390, preload, features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, async ({ evaluate }) => {
     assert.deepEqual(await evaluate('snapshot()'), [[], null, null, null]);
     await evaluate(`document.querySelector('.run-more').open = true;
       document.querySelector('.run-filter input').value = 'draft';
-      pick(9).focus(); scrollTo(0, 140); pick(9).click(); answer(0)`);
+      pick(9).focus(); scrollTo(0, 140); rows()[9].querySelector(".when").click(); answer(0)`);
     const changed = records[34].rowExtra.artifacts;
     fs.writeFileSync(path.join(changed, 'run-record.json'), JSON.stringify({
       run: id(48), nodes: { revised: 'completed' }, nodeTimes: { revised: { durationMs: MIN * 2 } },
@@ -127,6 +134,12 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
       document.querySelector('.runs-main').getBoundingClientRect().bottom && document.documentElement.scrollWidth <= innerWidth`), true);
     assert.deepEqual(await evaluate(`[location.href, document.querySelector('.run-filter input').value,
       document.querySelector('.run-more').open, document.activeElement === pick(9), scrollY]`), [filtered, 'draft', true, true, 140]);
+    await evaluate('pick(9).click(); answer(2)');
+    assert.equal(await evaluate('graphVisible()'), true, 'Inspect the selected run');
+    await evaluate('scrollTo(0, 140); pick(9).click(); answer(3)');
+    assert.equal(await evaluate('graphVisible()'), true, 'repeat Inspect');
+    await evaluate('scrollTo(0, 140); window.next = tick(); answer(4).then(() => next)');
+    assert.equal(await evaluate('scrollY'), 140, 'refresh does not repeat Inspect');
   });
   clock += MIN;
   await withPage(browser, url, { width: 1440, preload }, async ({ evaluate }) => {

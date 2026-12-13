@@ -224,6 +224,7 @@ export const byOrdinal = (model) => [...model.tasks.values()].sort((a, b) => (a.
 // receipt, or a migrated receipt carrying a legacy claim, can hold one (activeClaim), so no other task is derived (DH-1386).
 const mayHoldClaim = (model, id) => (model.receipts.get(id) ?? []).some((r) => r.type === 'claim' || (r.type === 'migrated' && r.claim));
 export const pathHolders = (model) => byOrdinal(model).flatMap((t) => {
+  if (t.meta.status === 'DONE' || t.meta.status === 'CLOSED') return [];
   if (!mayHoldClaim(model, t.id)) return [];
   const c = pathClaim(model, t.id);
   return c ? [{ id: t.id, paths: c.paths ?? [], by: `claimed by ${c.actor.id}` }] : [];

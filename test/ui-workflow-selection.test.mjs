@@ -45,12 +45,13 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
   setEnv(t, 'HB_HOME', path.join(b.root, 'home'));
   setEnv(t, 'ARCHON_HOME', b.root);
   const dir = install(setup(1));
+  let clock = T0;
   const reads = [];
   const active = [1, 2, 3].map(n => runObject({ id: id(n), status: 'running', origin: fs.realpathSync(dir), codebase: { id: 'cb1' }, startedAt: -n * MIN }));
   const runRead = async (_, key) => {
     reads.push(key);
     const run = active.find(r => r.id === key);
-    return { ...run, nodes: [{ nodeId: 'live-' + key, state: 'running', durationMs: MIN }] };
+    return { ...run, nodes: [{ nodeId: run.current_step_name ?? 'live-' + key, state: 'running', durationMs: MIN }] };
   };
   const records = Array.from({ length: 40 }, (_, i) => {
     const run = id(i + 10), step = 'done-' + run;
@@ -73,7 +74,7 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
   save();
   const signals = new EventEmitter(), out = output();
   const server = openUi([dir], optionsFor(b, out, { signals, version: null, extra: {
-    now: () => new Date(T0), runRead, runList: async () => ({ runs: active }),
+    now: () => new Date(clock), runRead, runList: async () => ({ runs: structuredClone(active) }),
   } }));
   t.after(() => { signals.emit('SIGTERM'); return server; });
   const url = new URL(route, await pageUrl(out)).href;
@@ -125,6 +126,32 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
       document.querySelector('.runs-main').getBoundingClientRect().bottom && document.documentElement.scrollWidth <= innerWidth`), true);
     assert.deepEqual(await evaluate(`[location.href, document.querySelector('.run-filter input').value,
       document.querySelector('.run-more').open, document.activeElement === pick(9), scrollY]`), [filtered, 'draft', true, true, 140]);
+  });
+  clock += MIN; // Start a new list read before the mid-interval selection.
+  await withPage(browser, url, { width: 1440, preload }, async ({ evaluate }) => {
+    clock += 10000;
+    await evaluate('pick(1).focus(); pick(1).click(); answer(0)');
+    assert.deepEqual(await evaluate('snapshot()'), expected(2, 'live-'));
+    active[1].current_step_name = 'review';
+    clock += 6000;
+    await evaluate('window.next = tick(); answer(1).then(() => next)');
+    const reviewing = await evaluate(`[rows()[1].querySelector('.run-step').textContent, snapshot()]`);
+
+    const [finished] = active.splice(1, 1);
+    const artifacts = path.join(b.root, 'artifacts', 'runs', finished.id);
+    fs.mkdirSync(artifacts, { recursive: true });
+    fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({
+      run: finished.id, nodes: { complete: 'completed' }, nodeTimes: { complete: { durationMs: MIN } },
+    }));
+    records.unshift({ run: finished.id, task: 'DH-1', verdict: 'passed', at: iso(MIN), record: false, rowExtra: { artifacts } });
+    save();
+    clock += 16000;
+    await evaluate('window.next = tick(); answer(2).then(() => next)');
+    const settled = await evaluate('[snapshot(), document.activeElement === pick(2)]');
+    assert.deepEqual({ reviewing, settled }, {
+      reviewing: ['review', [[id(2)], id(2), 'review', 'review']],
+      settled: [[[id(2)], id(2), 'complete', 'complete'], true],
+    });
   });
   const html = await page(url, route);
   for (const href of ['/p/shop/task/DH-1', route + '/run/' + id(1)]) {

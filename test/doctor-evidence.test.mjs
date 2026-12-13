@@ -174,6 +174,23 @@ test('T1: a resumed step counts only its own records, a copied block in a mixed 
   assert.deepEqual(step.counts.skills, []);
 });
 
+test('explicit hb-rtk ignores here-document bodies and resumes after exact terminators', () => {
+  const count = command => {
+    const result = countStep([A('row', [bash('a', command)])]);
+    assert.doesNotMatch(JSON.stringify(result), /hb-rtk|private-example/);
+    return result.explicitRtk;
+  };
+  assert.equal(count("cat <<'EOF'\nhb-rtk git status\nEOF"), 0);
+  assert.equal(count('cat << EOF\n EOF\nhb-rtk private-example\nEOF'), 0);
+  assert.equal(count('cat <<-"END"\n\thb-rtk git status\n\tEND'), 0);
+  assert.equal(count('cat <<END\nhb-rtk git status'), 0);
+  assert.equal(count('cat <<A <<B\nA\nhb-rtk git status\nB'), 0);
+  assert.equal(count('hb-rtk cat <<END\nexample\nEND'), 1);
+  assert.equal(count("cat <<-'END' # comment\n\t'unclosed\n\tEND\nhb-rtk git status"), 1);
+  assert.equal(count('cat <<EOF\nexample\nEOF\nhb-rtk cat; hb-rtk git status'), 1);
+  assert.equal(count('echo "<<EOF" # <<END\ncat <<<word\nhb-rtk git status'), 1);
+});
+
 test('explicit hb-rtk calls respect newlines, quotes and shell comments', () => {
   const count = command => countStep([A('row', [bash('a', command)])]).explicitRtk;
   assert.equal(count('cd src\nhb-rtk git status'), 1);

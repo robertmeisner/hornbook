@@ -47,6 +47,9 @@ write('components/workflows/demo/demo.yaml', 'name: demo\n');
 write('components/workflows/demo/notes.md', '# notes\n');
 write('test/workflow-about-shipped.test.mjs', '\n');
 write('test/workflow-about.test.mjs', '\n');
+write('components/backlog/task.mjs', '\n');
+write('components/backlog/lib/cache.mjs', '\n');
+write('test/backlog-overlap.test.mjs', '\n');
 // Two unrelated tests keep the three UI tests within the two-thirds cap.
 write('test/pad-a.test.mjs', '\n');
 write('test/pad-b.test.mjs', '\n');
@@ -107,6 +110,14 @@ for (const action of ['modify', 'move', 'remove']) {
     }
   });
 }
+
+test('only the task script change selects the backlog overlap test among these backlog files', () => {
+  const overlap = 'test/backlog-overlap.test.mjs';
+  change('components/backlog/task.mjs', '// changed\n', 'change the task script');
+  assert.ok(changedSelection(base, dir).files.includes(overlap));
+  change('components/backlog/lib/cache.mjs', '// changed\n', 'change the backlog cache');
+  assert.ok(!changedSelection(base, dir).files.includes(overlap));
+});
 
 test('a change to a shipped workflow file selects the workflow description tests', () => {
   change('components/workflows/demo/demo.yaml', 'name: demo\ndescription: changed\n', 'change a shipped workflow');

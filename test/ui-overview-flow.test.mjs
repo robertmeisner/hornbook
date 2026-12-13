@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { runObject } from './ui-workflow-helpers.mjs';
-import { NOW, OPEN, busy, even } from './flow-fixtures.mjs';
+import { NOW, OPEN, busy, even, rows } from './flow-fixtures.mjs';
 import { flowFacts, flowLines } from '../src/flow-pace.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 
@@ -38,6 +38,13 @@ const order = (html, marks) => {
   assert.ok(at.every((i) => i >= 0), `every part is drawn: ${at}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at, `in the order ${marks.join(', ')}`);
 };
+
+test('Flow row explains a one-day shortfall even when landings lead over three days', async () => {
+  const { html } = await render(rows([100, 91, 91], [90, 133, 134]));
+  const lines = flowRow(html);
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].includes('started 94/day, landed 119/day; VERIFY 70; last 24 hours: 90 landed, 100 started, landing is behind'));
+});
 
 test('Flow row: below the stage row, started and landed per day, VERIFY with the last 24 hours and the estimate, as flowLines says', async () => {
   const { html, reads } = await render(busy());

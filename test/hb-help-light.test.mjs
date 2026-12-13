@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import Module from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -24,6 +25,21 @@ fs.writeFileSync(hook, `
   }
 `);
 const preload = 'data:text/javascript,' + encodeURIComponent(`import { register } from 'node:module'; register('${pathToFileURL(hook).href}')`);
+
+// Catch use of the deprecated API even on runtimes that don't warn yet.
+if (Module.registerHooks) test('the tracer prefers synchronous hooks', async t => {
+  const hooks = t.mock.method(Module, 'registerHooks', () => {});
+  const legacy = t.mock.method(Module, 'register', () => {});
+  Module.syncBuiltinESMExports();
+  try {
+    await import(preload);
+    assert.equal(legacy.mock.callCount(), 0, 'tracer used module.register');
+    assert.equal(hooks.mock.callCount(), 1);
+  } finally {
+    t.mock.restoreAll();
+    Module.syncBuiltinESMExports();
+  }
+});
 
 function trace(cwd, args) {
   fs.writeFileSync(log, '');

@@ -75,20 +75,21 @@ test('shipped profiles: codex runs the codex-sol set on the Codex login folder',
   for (const pick of codexPicks) assert.equal(`${pick.provider}/${pick.model}`, 'codex/gpt-6.2-sol');
 });
 
-test('shipped profiles: codex-builds refines tasks, builds and reviews code on GPT-6.3-Astra and runs every other step on Claude', () => {
+test('shipped profiles: codex-builds refines tasks, builds, reviews code and resolves conflicts on GPT-6.3-Astra and runs every other step on Claude', () => {
   const profile = compiled().profiles.find((p) => p.id === 'codex-builds');
   const astra = {
+    'hornbook-conflict.resolve': 'high',
     'hornbook-groom.draft': 'high', 'hornbook-groom.grill-structure': 'high',
     'hornbook-groom.grill-risk': 'high', 'hornbook-groom.synthesize': 'high',
     'hornbook-task.implement': 'low', 'hornbook-task.implement-continue': 'low', 'hornbook-task.fix': 'low',
     'hornbook-task.review': 'high', 'hornbook-recheck.review': 'high',
   };
   const steps = Object.entries(profile.models).flatMap(([wf, nodes]) => Object.entries(nodes).map(([node, pick]) => [`${wf}.${node}`, pick]));
-  assert.deepEqual(steps.filter(([step]) => step in astra).map(([step]) => step).sort(), Object.keys(astra).sort());
+  const claude = ['hornbook-adjudicate.propose', 'hornbook-conflict.repair', 'hornbook-judge.judge', 'hornbook-maintain.report', 'hornbook-retro.report'];
+  assert.deepEqual(steps.map(([step]) => step).sort(), [...Object.keys(astra), ...claude].sort());
   for (const [step, pick] of steps) {
-    // Other steps keep the effort archon.effort or their workflow's effort hint gives them.
-    if (step in astra) assert.equal(`${pick.provider}/${pick.model} ${pick.effort}`, `codex/gpt-6.3-astra ${astra[step]}`, step);
-    else assert.equal(`${pick.provider}/${pick.model}`, 'claude/opus', step);
+    const expected = step in astra ? `codex/gpt-6.3-astra ${astra[step]}` : 'claude/opus high';
+    assert.equal(`${pick.provider}/${pick.model} ${pick.effort}`, expected, step);
   }
   // fix resumes the implement session, and the build keeps that only while both run on one provider, model and effort.
   assert.match(repoWorkflows()['hornbook-task'], /^ {10}context: \{ resume: implement \}$/m);

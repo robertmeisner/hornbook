@@ -226,10 +226,10 @@ function stateOf(file, slot, env) {
   }
   // The check tree must be stopped before the slot is free again, including after its supervisor was killed.
   const custody = meta.version === 2 ? custodyState(meta.custody, env) : null;
-  if (custody?.why) return { state: 'unverifiable', meta, why: custody.why };
+  if (custody?.why) return { state: 'unverifiable', meta, text, why: custody.why };
   const live = custody?.live.map((p) => p.pid);
-  if ((supervisor && (!identityGone(supervisor) || !groupGone(supervisor.pid))) || (custody && !custody.settled)) return { state: 'held', meta, live };
-  return { state: 'reclaimable', meta };
+  if ((supervisor && (!identityGone(supervisor) || !groupGone(supervisor.pid))) || (custody && !custody.settled)) return { state: 'held', meta, live, helpers: custody?.live, text };
+  return { state: 'reclaimable', meta, text };
 }
 
 function writeAtomic(file, meta) {
@@ -339,14 +339,63 @@ function aheadOf(dir, mine, env) {
 
 const place = (ahead) => (ahead ? `; ${ahead} waiter${ahead === 1 ? '' : 's'} ahead in line` : '');
 
+// A released slot can still have a live holder. Cleanup needs proof of both deaths.
+const gone = (owner) => Number.isSafeInteger(owner?.start) && owner.start >= 0
+  && Number.isInteger(owner.pid) && owner.pid > 0 && owner.pid <= 0x7fffffff && identityGone(owner);
+
+function cleanOrphans(file, slot, state, pending, env, log) {
+  const { meta, helpers, text } = state;
+  let current = pending.get(slot);
+  if (current?.text !== text) { pending.delete(slot); current = undefined; }
+  if (!helpers?.length || !gone(meta) || !gone(meta.supervisor)) {
+    if (current?.sent.size) {
+      current.since = null;
+      current.terms.clear();
+      if (state.state === 'reclaimable') {
+        log(`cleanup for run ${meta.run} stopped pid ${[...current.sent].join(', ')}`);
+        pending.delete(slot);
+      }
+    } else pending.delete(slot);
+    return;
+  }
+  const entry = current ?? { text, sent: new Set(), terms: new Map() };
+  entry.since ??= performance.now();
+  pending.set(slot, entry);
+  const grace = /^\d+$/.test(env.HB_TEST_ORPHAN_GRACE_MS ?? '') ? Number(env.HB_TEST_ORPHAN_GRACE_MS) : 10000;
+  if (performance.now() - entry.since < grace) return;
+  for (const { pid, start } of helpers) {
+    if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) continue;
+    const sent = entry.terms.get(pid);
+    const escalate = sent?.start === start;
+    if (escalate && performance.now() - sent.at < 5000) continue;
+    try {
+      const valid = withSlotGuard(file, () => {
+        if (fs.readFileSync(file, 'utf8') !== text || !gone(meta) || !gone(meta.supervisor)) return false;
+        try {
+          if (processStart(pid) !== start) return true;
+          const environment = fs.readFileSync(`/proc/${pid}/environ`).toString();
+          if (!environment.split('\0').includes(`${CUSTODY_ENV}=${meta.custody}`) || processStart(pid) !== start) return true;
+          process.kill(pid, escalate ? 'SIGKILL' : 'SIGTERM');
+          entry.sent.add(pid);
+          entry.terms.set(pid, { start, at: escalate ? Infinity : performance.now() });
+        } catch { /* An unreadable or unsignalled process stays subject to ordinary custody. */ }
+        return true;
+      });
+      if (!valid) return pending.delete(slot);
+    } catch { return pending.delete(slot); }
+  }
+}
+
 // Finds a free slot, reclaiming stale ones. Several passes let a contender retry a slot another contender took in the
 // same pass.
-function scan(dir, limit, me, log, env, from = 1) {
+function scan(dir, limit, me, { log, env, pending }, from = 1) {
+  for (const slot of pending.keys()) if (slot < from) pending.delete(slot);
   for (let pass = 0; pass < 4; pass++) {
     for (let n = from; n <= limit; n++) {
       const file = path.join(dir, slotName(n));
       if (create(file, n, me)) return { slot: n, file };
       const state = stateOf(file, n, env);
+      if (process.platform === 'linux') cleanOrphans(file, n, state, pending, env, log);
       if (state.state === 'reclaimable' && reclaim(file, n, log, env, state.meta.version) && create(file, n, me)) return { slot: n, file };
     }
   }
@@ -388,7 +437,7 @@ function settingsOf(options) {
   const log = options.log ?? defaultLog;
   const settings = heavyCheckSettings(env, options.project);
   for (const note of settings.notes) log(note);
-  return { env, log, settings, project: options.project ?? process.cwd(), waitLimitMs: waitLimitOf(options, env), stopWaitMs: stopWaitOf(env), pollMs: options.pollMs ?? POLL_MS };
+  return { env, log, settings, pending: new Map(), project: options.project ?? process.cwd(), waitLimitMs: waitLimitOf(options, env), stopWaitMs: stopWaitOf(env), pollMs: options.pollMs ?? POLL_MS };
 }
 
 const identityOf = (meta) => ({ pid: meta.pid, start: meta.start });
@@ -539,7 +588,7 @@ export async function acquireHeavyCheck(options = {}) {
         const line = aheadOf(dir, mine, context.env);
         ahead = line.ahead;
         // Only slots above every earlier waiter's limit are open while that waiter waits (DH-1673).
-        got = scan(dir, top, me, log, context.env, ahead ? line.above + 1 : 1);
+        got = scan(dir, top, me, context, ahead ? line.above + 1 : 1);
       } catch (e) {
         log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
         return idleHolder(Math.round(performance.now() - started), true, log);
@@ -586,7 +635,7 @@ export function acquireHeavyCheckSync(options = {}) {
         const line = aheadOf(dir, mine, context.env);
         ahead = line.ahead;
         // Only slots above every earlier waiter's limit are open while that waiter waits (DH-1673).
-        got = scan(dir, top, me, log, context.env, ahead ? line.above + 1 : 1);
+        got = scan(dir, top, me, context, ahead ? line.above + 1 : 1);
       } catch (e) {
         log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
         return idleHolder(Math.round(performance.now() - started), true, log);

@@ -31,6 +31,10 @@ function observe(change, at) {
     fs.mkdirSync(helper, { recursive: true });
     fs.writeFileSync(path.join(helper, 'stat'), stat(3));
     fs.writeFileSync(path.join(helper, 'environ'), marker);
+    // An unreadable child counts via its parent, but has no proof for a signal.
+    const child = path.join(env.HB_TEST_PROC_ROOT, '104');
+    fs.mkdirSync(path.join(child, 'environ'), { recursive: true });
+    fs.writeFileSync(path.join(child, 'stat'), stat(4).replace('103 (node) S 1 ', '104 (node) S 103 '));
     performance.now = () => now;
     Atomics.wait = () => {
       if (now >= 15000) throw new Error('end of observation');
@@ -38,11 +42,14 @@ function observe(change, at) {
     };
     process.kill = (pid, signal) => {
       if (signal !== 0) { signals.push([now, pid, signal]); return true; }
-      if (guarded() && ((change === 'holder' && pid === 101) || (change === 'supervisor' && pid === 102))) return true;
+      if (guarded() && ((change?.endsWith('holder') && pid === 101) || (change?.endsWith('supervisor') && pid === 102))) return true;
       throw Object.assign(new Error('gone'), { code: 'ESRCH' });
     };
     fs.readFileSync = (name, ...args) => {
       if (name === file && guarded() && change === 'lock') return JSON.stringify({ ...meta, run: 'new' });
+      if (name === '/proc/104/environ') throw new Error('unreadable');
+      if (name === '/proc/104/stat') return stat(4);
+      if (guarded() && change?.startsWith('uncertain') && ['/proc/101/stat', '/proc/102/stat'].includes(name)) throw new Error('unreadable');
       if (name === '/proc/101/stat' || name === '/proc/102/stat') return stat(name === '/proc/101/stat' ? 1 : 2);
       if (name === '/proc/103/stat') {
         if (guarded() && change === 'missing stat') throw new Error('unreadable');
@@ -69,7 +76,7 @@ test('host waits ten seconds then gives a survivor five more', linux, () => {
   assert.deepEqual(observe(), [term, kill]);
 });
 
-for (const change of ['lock', 'holder', 'supervisor', 'start', 'marker', 'missing stat', 'missing marker']) {
+for (const change of ['lock', 'holder', 'supervisor', 'uncertain holder', 'uncertain supervisor', 'start', 'marker', 'missing stat', 'missing marker']) {
   test(`host rechecks ${change} before each signal`, linux, () => {
     assert.deepEqual(observe(change, 10000), []);
     assert.deepEqual(observe(change, 15000), [term]);

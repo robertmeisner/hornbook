@@ -105,6 +105,8 @@ For an authorized task, agents choose the files, helpers, methods and proportion
 
 ## Owner rule: decisions in the chat
 
+**When only a person can decide or act.** Explain why you need their help and ask directly in chat for just their part. Handle delegated choices yourself. A decision needs no command from them. Record their words under your own name. If a separate action requires a command, give one safe command ready to copy for their environment, without secrets, placeholders, invented shortcuts or automatic consent. Name the terminal and working directory or application, describe any unavoidable interactive step and say what success looks like. Continue independent authorized work while you wait. Verify the result before resuming dependent work and handle the rest yourself.
+
 Ask for a person's decision in chat, including READY approval, acceptance or rejection, resume, and delegation. The task's coordinator handles command entry and records the decision under its own name with the person's exact words, using `--person human:<name> --words "<their exact words>" --source "<where and when they said them>" --as <coordinator>`. `human:robert` set this rule in the coordinator session on 2026-11-27. Tracked by DH-1114 and DH-1115.
 
 If hb still requires the person's own command, the agent must leave it pending without asking the person to run it. Record the gap with `hb task lesson <text> --task <id>` or in a new task so a words form can be added, tell the person in chat what is waiting, and wait. `human:robert` set this follow-up rule in the coordinator session on 2026-11-28. Tracked by DH-1116.

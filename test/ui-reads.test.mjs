@@ -2,12 +2,12 @@
 // workers start; the fixture project is a real ledger with the backlog component installed at <state>/bin.
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
-import { EventEmitter, once } from 'node:events';
+import { EventEmitter, getEventListeners, once } from 'node:events';
 import test from 'node:test';
 import { git, setup, snapshot } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi, until } from './ui-page-helpers.mjs';
 import { readProject } from '../src/ui-project.mjs';
-import { pageReader, runScript, spawnScript } from '../src/ui-reads.mjs';
+import { adoptAside, aside, endReaders, pageReader, runScript, spawnScript } from '../src/ui-reads.mjs';
 
 const fixture = () => snapshot('ui-reads', () => setup(2));
 
@@ -98,4 +98,51 @@ test('DH-1324: the page sends the Backlog list read to its reader while the star
   assert.match(await readAt(new URL('/p/reads/backlog', url).toString()), /DH-2/);
   await until(() => out.said.some((l) => l.startsWith('hb: ui start reads done')), 'the start reads', 30000);
   assert.equal(asked.filter(([args]) => args === list).length, 1, 'the Backlog answered from that one read');
+});
+
+async function handoffs(count, holdFirst = false) {
+  const project = { dir: process.cwd() };
+  const stop = new AbortController();
+  const exits = [];
+  const kills = [];
+  const countingFork = () => {
+    const index = kills.push(0) - 1;
+    const child = new EventEmitter();
+    child.send = ({ id, args }) => {
+      assert.deepEqual(args, ['report']);
+      child.emit('message', { id, stdout: '{}' });
+    };
+    child.kill = () => {
+      if (++kills[index] > 1) return;
+      const exit = () => {
+        exits.push(index);
+        child.emit('exit', null, 'SIGTERM');
+      };
+      if (holdFirst && index === 0) setImmediate(exit);
+      else exit();
+    };
+    return child;
+  };
+  for (let i = 0; i < count; i++) {
+    await runScript(aside(project), ['report'], { signal: stop.signal, fork: countingFork });
+    adoptAside(project);
+  }
+  return { project, stop, exits, kills };
+}
+
+test('DH-2020: shutdown waits for the replaced reader to exit', async () => {
+  const { project, exits } = await handoffs(2, true);
+  await endReaders([project]);
+  exits.push('shutdown');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(exits, [1, 0, 'shutdown']);
+});
+
+test('DH-2020: only the live reader listens and receives stop after 20 adoptions', async () => {
+  const { stop, exits, kills } = await handoffs(20);
+  assert.equal(exits.length, 19);
+  const listeners = getEventListeners(stop.signal, 'abort').length;
+  stop.abort();
+  assert.deepEqual({ listeners, repeats: kills.filter((n) => n > 1).length, survivor: kills[19] },
+    { listeners: 1, repeats: 0, survivor: 1 });
 });

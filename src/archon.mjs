@@ -470,6 +470,7 @@ export function startRunsListing(project, { limit = 1000, timeout = LIST_MS, hom
   return {
     async wait() { await Promise.all(children.filter(Boolean).map((c) => c.closed)); return finish(); },
     take() {
+      if (result) return finish();
       // shortcut: a child that dies without writing is waited for until the bound; a crash of node itself is that rare.
       const end = Date.now() + timeout + 15000;
       const pause = new Int32Array(new SharedArrayBuffer(4));

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { git } from './backlog-helpers.mjs';
 import { admitBuild } from '../src/launch-reservations.mjs';
 import { checkBuildCapacity, resolveTaskLaunch } from '../src/archon.mjs';
-import { beginTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
+import { beginTaskAttempt, handoffTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { fixture } from './launch-fixture.mjs';
 
 test('linked grooms overlap before listing and restore the public ref', async t => {
@@ -141,7 +141,10 @@ test('last place stays available when a build is named and confirmed during inve
   }));
   const run = rows[0];
   admitBuild(p, 'DH-2', actor, pending => {
-    beginTaskAttempt(p, 'DH-1', run.workflow_name, run.user_message, [], log);
+    const attempt = beginTaskAttempt(p, 'DH-1', run.workflow_name, run.user_message, [], log);
+    handoffTaskAttempt(attempt, process.pid, true);
+    run.metadata = { execution_owner: { host: attempt.owner.host, pid: process.pid } };
+    checkBuildCapacity(p, 'DH-2', { id: 'test' }, { rows }, pending);
     fs.writeFileSync(log, 'logs/' + run.id + '.jsonl\n');
     assert.ok(resolveTaskLaunch(p, 'DH-1', actor, () => rows).settled);
     first();

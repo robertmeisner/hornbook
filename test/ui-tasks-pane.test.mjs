@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
+import { shell } from '../src/ui-shell.mjs';
 import { criterionLine } from '../src/ui-components.mjs';
 import { PANE_SCRIPT, TASKS_VIEW, tasksBoard, tasksHref, tasksView } from '../src/ui-tasks.mjs';
 
@@ -575,6 +576,21 @@ test('DH-1841 waiting line: a decision keeps its question; only the task title i
   assert.ok(row.includes('waits on human:robert for a decision: Which layout should we pick?'), row);
 });
 
+test('Find leaves the pane and results clear of the sticky bar at 390 px', async () => {
+  const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('task=DH-5&find=title'),
+    ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => pageRead(args) });
+  const html = shell([project], project, 'tasks', body, { views: [TASKS_VIEW], pagePort: 4000, running: 0 });
+  const css = /<style>([\s\S]*?)<\/style>/.exec(html)[1];
+  const [, breakpoint, bar] = /@media \(max-width:(\d+)px\)\{\.app\{--bar:(\d+)px/.exec(css);
+  assert.ok(390 <= Number(breakpoint));
+  const padding = Number(/html\{[^}]*scroll-padding-top:(\d+)px/.exec(css)?.[1] ?? 0);
+  for (const target of ['task-pane', 'find-results']) {
+    assert.ok(body.includes('class="' + target + '"'));
+    const margin = Number(new RegExp('\\.' + target + '\\{[^}]*scroll-margin-top:(\\d+)px').exec(css)?.[1] ?? 0);
+    assert.ok(padding + margin >= Number(bar), target + ' needs clearance below the ' + bar + ' px bar');
+  }
+});
+
 test('Find keeps page two through opening, Back, Close and layout changes', async () => {
   const tasks = Array.from({ length: 21 }, (_, i) => ({ id: `DH-${i + 1}`, title: 'A & B', stage: 'READY' }));
   const render = (url) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URL(url, 'http://shop').searchParams,
@@ -603,12 +619,13 @@ test('Find keeps page two through opening, Back, Close and layout changes', asyn
     await settle();
     assert.equal(doc.querySelector('.pane-close'), null);
     assert.deepEqual(calls.pushed, [to]);
+    assert.equal(results.scrolled, 1, 'Back reveals the range');
     await open();
     assert.ok(fire(doc.querySelector('.pane-close'), 'click'));
     await settle();
     assert.equal(doc.querySelector('.pane-close'), null);
     assert.equal(doc.querySelector('.find-results'), results);
-    assert.equal(results.scrolled, 1);
+    assert.equal(results.scrolled, 2, 'Close reveals the range again');
     assert.deepEqual(calls.pushed, [to, to, bare]);
     assert.deepEqual(calls.assigned, []);
   }

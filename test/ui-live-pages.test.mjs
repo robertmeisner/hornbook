@@ -10,7 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
 import { openUi } from '../src/ui.mjs';
-import { EventEmitter, MIN, T0, box, install, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
+import { EventEmitter, MIN, T0, box, eventsFor, install, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
 const shop = () => snapshot('ui-wf-shop', () => { const p = setup(1); refine(p.project, 'DH-1', 'claude:coord', { description: 'Shop-Description-Marker' }); return p; });
@@ -47,7 +47,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   };
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: null, extra: { now: () => new Date(now), runRead, runList: async () => ({ runs: run.status === 'running' ? [run] : [] }) } }));
+  const promise = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: '0.17.1', extra: { now: () => new Date(now), runRead, runList: async () => ({ runs: run.status === 'running' ? [run] : [] }) } }));
   promise.catch(() => {});
   t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
   const url = await pageUrl(out);
@@ -147,4 +147,35 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
     assert.deepEqual(parts(body), [], `${address} has no live part`);
     assert.ok(!script(body) && !body.includes('id="live-status"'), `${address} carries no live script or status line`);
   }
+
+  await t.test('Workflows keeps the focused run link and graph mode through parallel review', { skip: binary ? false : reason }, async t => {
+    await openConsole(url);
+    const browser = await openBrowser(binary);
+    t.after(() => browser.close());
+    const preload = 'window.setInterval = (fn, ms) => { if (ms === 15000) window.refresh = fn; };';
+    const build = { ...run, id: ID.slice(0, -1) + '5', status: 'running', current_step_name: 'implement' };
+    const agent = { state: 'running', provider: 'codex', model: 'astra', effort: 'low', ms: MIN };
+    const review = { ...agent, effort: 'high' };
+    for (const width of [1440, 390]) {
+      stub.runs.set(build.id, { run: build, events: eventsFor({ implement: agent }) });
+      await withPage(browser, new URL('/p/shop/workflows', url).href, { width, preload }, async ({ evaluate }) => {
+        const link = `tr[data-run="${build.id}"] a[href$="/${build.id}"]`;
+        assert.equal(await evaluate(`(() => {
+          document.querySelector('.fm-time').click();
+          document.querySelector('${link}').focus();
+          return document.querySelector('.run-step').textContent.includes('assigned low');
+        })()`), true);
+        stub.runs.set(build.id, { run: build, events: eventsFor({ implement: { ...agent, state: 'completed' }, review, audit: { ...review, model: 'other' } }) });
+        const result = await evaluate(`(async () => {
+          await window.refresh();
+          return [document.activeElement === document.querySelector('${link}'), document.querySelector('.fm-time').checked,
+            document.querySelector('.run-panel').textContent, [...document.querySelectorAll('.step-pair:not(.timed-pair)')].map(el => el.textContent)];
+        })()`);
+        assert.equal(result[0], true, 'run link keeps focus');
+        assert.equal(result[1], true, 'Time stays selected');
+        assert.match(result[2], /review, audit/);
+        assert.match(result[3].join(' '), /review.*astra-resolved.*assigned high.*audit.*other-resolved.*assigned high/);
+      });
+    }
+  });
 });

@@ -145,6 +145,8 @@ test('last place stays available when a build is named and confirmed during inve
     handoffTaskAttempt(attempt, process.pid, true);
     run.metadata = { execution_owner: { host: attempt.owner.host, pid: process.pid } };
     checkBuildCapacity(p, 'DH-2', { id: 'test' }, { rows }, pending);
+    const failed = [{ ...run, status: 'failed' }, ...rows.slice(1), { ...rows[1], id: randomUUID(), user_message: 'DH-20' }];
+    checkBuildCapacity(p, 'DH-2', { id: 'test' }, { rows: failed }, pending);
     fs.writeFileSync(log, 'logs/' + run.id + '.jsonl\n');
     assert.ok(resolveTaskLaunch(p, 'DH-1', actor, () => rows).settled);
     first();

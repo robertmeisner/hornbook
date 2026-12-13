@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { takeActivationLock, takeTaskLaunchLock } from '../src/task-launch.mjs';
+import { beginTaskAttempt, handoffTaskAttempt, takeActivationLock, takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 // The launch is held by this test process itself, so acquireDeliveryLock sees a live launch of another task (busy: 'launch').
@@ -56,4 +56,38 @@ test('another activation or a quota successor is refused at once', (t) => {
     try { assert.throws(() => takeActivationLock(root, 'host:activate', opts), /activation refused, nothing written/); } finally { held(); }
   }
   assert.equal(pauses, 0);
+});
+
+test('activation waits for a verified handoff without a launcher and bounds each inventory read', t => {
+  const root = project(t);
+  const release = holdLaunch(root);
+  const attempt = beginTaskAttempt(root, 'DH-1', 'hornbook-task', 'DH-1', [], path.join(root, 'log'));
+  handoffTaskAttempt(attempt, process.pid);
+  release();
+  let pauses = 0;
+  const timeouts = [];
+  const options = {
+    waitMs: 3000, say() {},
+    read(dir, args, timeout) {
+      assert.equal(dir, root);
+      assert.deepEqual(args, ['workflow', 'runs', ...(args.includes('--all') ? ['--all'] : []), '--limit', '1000']);
+      timeouts.push(timeout);
+      const runs = pauses < 2 ? [] : [{ id: 'listed', workflow_name: attempt.workflow, status: 'running',
+        user_message: attempt.task, metadata: { execution_owner: { pid: process.pid, host: attempt.owner.host } } }];
+      return { runs, total: runs.length };
+    },
+    pause() {
+      assert.ok(fs.existsSync(path.join(root, '.git/hb/delivery.lock')));
+      if (++pauses === 1) handoffTaskAttempt(attempt, process.pid, true);
+    },
+  };
+  takeActivationLock(root, 'host:activate', options)();
+  assert.equal(pauses, 2);
+  assert.ok(timeouts.length && timeouts.every(ms => ms > 0 && ms <= 3000));
+  assert.ok(timeouts.at(-1) <= 1000);
+  assert.ok(!fs.existsSync(attempt.file));
+
+  fs.writeFileSync(attempt.file, JSON.stringify({ ...attempt, owner: { ...attempt.owner, host: 'unknown-host' } }));
+  assert.throws(() => takeActivationLock(root, 'host:activate', options), /may still register/);
+  assert.equal(pauses, 2);
 });

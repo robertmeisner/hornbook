@@ -17,6 +17,7 @@ test('a reservation counts once from before listing through naming, apart from o
   assert.match(count([old, row]), /active count 2$/);
   assert.match(count([{ ...row, user_message: 'DH-1 different' }]), /active count 2$/);
   assert.match(count([{ ...row, metadata: { execution_owner: { ...owner, pid: 124 } } }]), /active count 2$/);
+  assert.equal(count([{ ...row, status: 'failed' }]), null);
   slot.run = row.id;
   assert.match(count([old, row]), /active count 2$/);
 });

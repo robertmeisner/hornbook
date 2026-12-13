@@ -156,9 +156,10 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
     const build = { ...run, id: ID.slice(0, -1) + '5', status: 'running', current_step_name: 'implement' };
     const agent = { state: 'running', provider: 'codex', model: 'astra', effort: 'low', ms: MIN };
     const review = { ...agent, effort: 'high' };
-    for (const width of [1440, 390]) {
+    for (const width of [1440, 390]) for (const value of ['light', 'dark']) {
+      const features = [{ name: 'prefers-color-scheme', value }];
       stub.runs.set(build.id, { run: build, events: eventsFor({ implement: agent }) });
-      await withPage(browser, new URL('/p/shop/workflows', url).href, { width, preload }, async ({ evaluate }) => {
+      await withPage(browser, new URL('/p/shop/workflows', url).href, { width, features, preload }, async ({ evaluate }) => {
         const link = `tr[data-run="${build.id}"] a[href$="/${build.id}"]`;
         assert.equal(await evaluate(`(() => {
           document.querySelector('.fm-time').click();

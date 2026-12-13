@@ -735,11 +735,11 @@ async function workflowsView(project, ctx, query) {
   // DH-1687: today's strip and the run list update themselves; the filter form between them stays as the person set it.
   const table = `<div data-live="today">${todayStrip(journal, readRecord, ctx)}</div>${filterForm(project, list)}<div data-live="runs">${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length + active.length, matching.length)}${outOfRange ? '' : empty}</div>`;
   const archon = archonLink(ctx);
-  // Keep the selected graph in sync with its live row without replacing its controls every tick.
-  const selected = first ? `selected-${encodeURIComponent(first.run.id)}-${first.summary.liveKey}` : '';
+  const region = (key, body) => `<div data-live="${key}"><div data-key="${key}" style="display:contents">${body}</div></div>`;
   return `<h1>Workflows</h1>${howLink(project.key, 'workflows', 'the-run-list')}
 ${archon ? `<p class="archon-open">${archon}</p>\n` : ''}${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(ctx, live, own)}${drawn.filter((d) => drawnById.get(d.run.id) !== first).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
-${first ? split(table, `<div data-live="${selected}"><div data-key="run-panel" style="display:contents">${runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary })}</div></div>`, graphSection(project, first, first.summary, ctx, first.run.id)) : table}
+${first ? split(table, region('run-panel', runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary })),
+    region('run-graph', graphSection(project, first, first.summary, ctx, first.run.id))) : table}
 ${catalogue(project, defs, usualFigures(journal, readRecord, defs.map((d) => d.name), ctx))}`;
 }
 

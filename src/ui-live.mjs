@@ -70,7 +70,12 @@ export const LIVE_SCRIPT = `(() => {
     const focusKey = owner && owner.getAttribute('data-key'), focusAt = owner ? [owner, ...owner.querySelectorAll(FOCUS)].indexOf(f) : -1;
     // DH-1941: a resting page holds its highlights still, so an item lit during the rest stays lit until the page wakes.
     const lit = document.documentElement.hasAttribute('data-rest') ? [...part.querySelectorAll('.live-changed')].map((e) => e.getAttribute('data-key')) : [];
+    const mode = part.getAttribute('data-live') === 'run-graph' && part.querySelector('.flow-mode:checked');
     part.replaceChildren(...fresh(next));
+    if (mode) {
+      const radio = [...part.querySelectorAll('.flow-mode')].find(el => el.id === mode.id);
+      if (radio) radio.checked = true;
+    }
     const again = focusKey && [...part.querySelectorAll('[data-key]')].find((e) => e.getAttribute('data-key') === focusKey);
     const target = again && focusAt >= 0 && [again, ...again.querySelectorAll(FOCUS)][focusAt];
     if (target) target.focus({ preventScroll: true });

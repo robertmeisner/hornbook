@@ -281,7 +281,9 @@ test('DH-1989 criterion 1: an open page shows the newest reading in the top bar 
   await q.tick();
   const bar = q.doc.querySelector('.topbar .host-load'), side = q.doc.querySelector('.side-body .host-load');
   assert.equal(bar?.querySelector('.load-values').textContent, 'CPU 5% · 364 GB free', 'the first reading shows in the top bar');
-  assert.ok(nextElement(bar).classList.contains('counters'), 'beside the counters');
+  assert.ok(bar.parentNode.classList.contains('bar-leading'));
+  assert.equal(nextElement(bar), undefined, 'last in the space before the counters');
+  assert.ok(nextElement(bar.parentNode).classList.contains('counters'), 'beside the counters');
   assert.equal(side?.querySelector('.load-values').textContent, 'CPU 5% · 364 GB free', 'and in the menu');
   assert.ok(nextElement(side).classList.contains('side-foot'), 'above Help');
   q.reply.answer = answer(OVERVIEW(''), 1, null);

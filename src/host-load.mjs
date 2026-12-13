@@ -164,7 +164,10 @@ ${notes.join('')}
 // From 1200 px the top bar's copy shows; narrower, the left menu's copy above Help (DH-1989), in at most two even lines,
 // so the top bar keeps the project's name on one row. Below 760 px that menu opens behind its button (src/ui-shell.mjs).
 export const HOST_LOAD_STYLE = `.host-load{margin:0;color:var(--muted);font-size:var(--text-xs);font-variant-numeric:tabular-nums;white-space:nowrap}.host-load summary{cursor:pointer}.load-info{display:grid;gap:var(--space-1);margin-top:var(--space-2);white-space:normal;text-wrap:wrap;color:var(--text);font-size:var(--text-sm)}
+.bar-leading{display:contents}
+@media (min-width:1200px){.bar-leading{display:flex;align-items:center;justify-content:flex-end;gap:inherit;flex:1;container-type:inline-size}}
 .topbar .host-load{position:relative}
-.topbar .load-info{position:absolute;top:100%;right:0;width:min(22rem,30vw);padding:var(--space-3);background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);max-height:45vh;overflow:auto}
+/* Leave the 420px Tasks list, up to 8px extra main padding and a 12px gap inside the space before counters. */
+.topbar .load-info{position:absolute;top:100%;right:0;width:min(22rem,30vw);max-width:calc(100cqw - 440px);overflow-wrap:anywhere;padding:var(--space-3);background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);max-height:45vh;overflow:auto}
 .side-body .host-load summary{min-height:32px;align-content:center}
 .side-body .host-load{display:none;padding:0 10px;white-space:normal;text-wrap:balance}@media (max-width:1199px){.topbar .host-load{display:none}.side-body .host-load{display:block}}`;

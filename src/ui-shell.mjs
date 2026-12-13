@@ -534,7 +534,7 @@ ${stop ? `<span id="stop-status" class="stop-status" role="status"></span><scrip
 </div>
 </aside>
 <div class="content">
-<header class="topbar">${crumb === undefined ? `<p class="breadcrumb"><a href="${overview}">${place}</a></p>` : ''}${live ? LIVE_STATUS : ''}${load}${counters}</header>
+<header class="topbar"><div class="bar-leading">${crumb === undefined ? `<p class="breadcrumb"><a href="${overview}">${place}</a></p>` : ''}${live ? LIVE_STATUS : ''}${load}</div>${counters}</header>
 ${notice ? releaseBanner(notice) : ''}<main class="main">${viewPhoto(family)}${content}</main>
 </div>
 </div>

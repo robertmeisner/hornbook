@@ -74,8 +74,11 @@ test('a static page marks the sample old without another request', (t) => {
 test('the load overlay opens below the numbers without growing the top bar', () => {
   const style = /<style>([\s\S]*?)<\/style>/.exec(page({ cpu: 1, at: AT }))[1];
   assert.ok(style.includes('.topbar .host-load{position:relative}'), 'anchor to the reading');
+  const bar = topbar(page({ cpu: 1, at: AT }));
+  assert.match(bar, /<div class="bar-leading">.*?<details class="host-load">[\s\S]*?<\/details><\/div><div class="counters"/, 'measure only the space before counters');
+  assert.match(/\.bar-leading\{([^}]*container-type[^}]*)\}/.exec(style)?.[1] ?? '', /flex:1;container-type:inline-size/);
   const panel = /\.topbar \.load-info\{([^}]*)\}/.exec(style)?.[1] ?? '';
-  for (const rule of ['position:absolute', 'top:100%', 'right:0', 'width:min(22rem,30vw)']) {
+  for (const rule of ['position:absolute', 'top:100%', 'right:0', 'width:min(22rem,30vw)', 'max-width:calc(100cqw - 440px)']) {
     assert.ok(panel.split(';').includes(rule), rule);
   }
   assert.ok(style.includes('.side-body .host-load summary{min-height:32px'), 'menu tap target');

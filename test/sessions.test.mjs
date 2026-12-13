@@ -265,3 +265,17 @@ test('fast lane requires a recorded reviewer session distinct from the implement
   assert.match(fastLaneSessionProblems([node('implement', 'fresh', ['a']), node('review-r1', 'fresh', ['a'])]).join(), /session/);
   assert.match(fastLaneSessionProblems([node('implement', 'fresh', []), node('review-r1', 'fresh', ['b'])]).join(), /session/);
 });
+
+test('fast lane requires recorded repair review sessions independent of every builder', () => {
+  const builders = ['implement', 'implement-continue', 'fix-r1'];
+  const nodes = [...builders, 'review-r1', 'review-r2'].map((id) => node(id, 'fresh', [id]));
+  assert.deepEqual(fastLaneSessionProblems(nodes), []);
+  for (const id of builders) {
+    const shared = nodes.with(-1, node('review-r2', 'fresh', ['other', id]));
+    assert.match(fastLaneSessionProblems(shared).join(), /session/, id);
+  }
+  for (const id of [...builders, 'review-r2']) {
+    assert.match(fastLaneSessionProblems(nodes.map((n) => n.nodeId === id ? node(id) : n)).join(), /session/, id);
+  }
+  assert.deepEqual(fastLaneSessionProblems(nodes.with(1, node('implement-continue', null, [], 'skipped'))), []);
+});

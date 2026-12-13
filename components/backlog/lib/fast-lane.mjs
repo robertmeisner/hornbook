@@ -88,13 +88,16 @@ export function fastLaneProposal(task, limits, { project, stage, condition, clai
   return { eligible: reasons.length === 0, reasons, auto: limits.auto === true };
 }
 
-export function fastLaneDiff(repo, base, head, limits, run = (cwd, args) => git(cwd, args).out) {
+export function fastLaneDiff(repo, base, head, limits, run = (cwd, args) => git(cwd, args).out, facts = (_a, _b, read) => read()) {
   if (!/^[a-f0-9]{40,64}$/.test(base ?? '') || !/^[a-f0-9]{40,64}$/.test(head ?? '')) return { reason: 'cannot read diff: invalid revision' };
   if (!limits?.enabled) return { reason: limits?.reason ?? 'fast lane disabled' };
   try {
-    const args = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames'];
-    const stats = run(repo, [...args, '--numstat', '-z', base, head]);
-    const patch = run(repo, [...args, '--binary', base, head]);
+    const { stats, digest } = facts(base, head, () => {
+      const args = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames'];
+      const stats = run(repo, [...args, '--numstat', '-z', base, head]);
+      const patch = run(repo, [...args, '--binary', base, head]);
+      return { stats, digest: patch && createHash('sha256').update(JSON.stringify([base, head, patch])).digest('hex') };
+    });
     const entries = stats.split('\0').filter(Boolean);
     const source = { files: 0, lines: 0 }, support = { files: 0, lines: 0 };
     for (const entry of entries) {
@@ -106,12 +109,12 @@ export function fastLaneDiff(repo, base, head, limits, run = (cwd, args) => git(
       count.files += 1;
       count.lines += Number(m[1]) + Number(m[2]);
     }
-    if (!entries.length || !patch) return { reason: 'empty or unreadable diff' };
+    if (!entries.length || !digest) return { reason: 'empty or unreadable diff' };
     if (source.files > limits.maxFiles || source.lines > limits.maxLines) return { reason: `diff exceeds the fast lane source cap of ${limits.maxFiles} files and ${limits.maxLines} lines` };
     // A support overage is reviewed tests and docs: the coordinator or PO may attest it with a reason (DH-1534).
     const supportOver = support.files > limits.maxSupportFiles || support.lines > limits.maxSupportLines
       ? `diff exceeds the fast lane support cap of ${limits.maxSupportFiles} files and ${limits.maxSupportLines} lines` : undefined;
-    return { files: entries.length, lines: source.lines + support.lines, source, support, digest: createHash('sha256').update(JSON.stringify([base, head, patch])).digest('hex'), ...(supportOver && { supportOver }) };
+    return { files: entries.length, lines: source.lines + support.lines, source, support, digest, ...(supportOver && { supportOver }) };
   } catch {
     return { reason: 'cannot read diff' };
   }

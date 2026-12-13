@@ -213,6 +213,7 @@ export function buildModel(files, order, store = null, blobs = null) {
         // `commit` of an entry is the ledger commit that wrote the receipt, so the commit a landing names is kept as `landed`
         // (empty when it names none, so the ledger commit is never taken for it).
         list.push({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), file: name, order: pos.index, commit: pos.commit, hash: hit?.h ?? sha256(text) });
+        if (!hit) receiptValidity.set(list.at(-1), !problems.length);
         receipts.set(data.task, list);
         if (blob && !hit) store.put(blob, { h: list.at(-1).hash, p: problems });
       }
@@ -383,18 +384,25 @@ export const ownerWide = (delegations, actor, task, before = Infinity) => delega
 // An adjudication that rejects every finding it weighs, and weighs at least one.
 export const rejectsAll = (r) => Array.isArray(r.dispositions) && r.dispositions.length > 0 && r.dispositions.every((d) => d?.disposition === 'rejected');
 
+// Ledger receipts are immutable. Authority still depends on the task and the point in its history.
+const receiptValidity = new WeakMap();
+function validReceipt(r) {
+  if (!receiptValidity.has(r)) receiptValidity.set(r, !validateReceipt(r).length);
+  return receiptValidity.get(r);
+}
+
 // Only an earlier task-bound handover changes a role. The task contract itself stays intact.
-const handoverAt = (receipts, role, task, before = Infinity) => receipts.filter((r) => r.type === 'handover' && !validateReceipt(r).length
+const handoverAt = (receipts, role, task, before = Infinity) => receipts.filter((r) => r.type === 'handover' && validReceipt(r)
   && r.task === task.id && r.order < before && r.authorization.roles.includes(role)).sort((a, b) => a.order - b.order).at(-1);
 export const roleHolder = (receipts, role, task, before = Infinity) => handoverAt(receipts, role, task, before)?.authorization.delegate ?? task.meta[role] ?? '';
 
 // Legacy human delegations could authorize an earlier decision. Preserve the authority already established when
 // that role is handed over; a grant by the retired holder after that boundary cannot repair an old decision.
-const delegationLimit = (receipts, role, task, before) => receipts.filter((r) => r.type === 'handover' && !validateReceipt(r).length
+const delegationLimit = (receipts, role, task, before) => receipts.filter((r) => r.type === 'handover' && validReceipt(r)
   && r.task === task.id && r.order >= before && r.authorization.roles.includes(role)).reduce((limit, r) => Math.min(limit, r.order), Infinity);
 
 export function delegationHolds(delegations, r, role, actor, task, before = Infinity) {
-  if (validateReceipt(r).length) return false;
+  if (!validReceipt(r)) return false;
   const handover = handoverAt(delegations, role, task, before);
   if (handover && r.order <= handover.order) return false;
   const limit = r.type === 'appointment' ? before : delegationLimit(delegations, role, task, before);
@@ -410,7 +418,7 @@ export function delegationHolds(delegations, r, role, actor, task, before = Infi
   // An owner handover leaves an established coordinator appointment intact; only handing over coordinator retires it.
   if (role !== 'coordinator' || r.type !== 'appointment' || r.owner !== roleHolder(delegations, 'owner', task, r.order) || typeof r.channel !== 'string' || !r.channel.trim()) return false;
   if (r.actor.kind === 'human') return r.actor.id === r.owner;
-  return r.actor.id === r.delegate && delegations.some((d) => !validateReceipt(d).length && d.file === r.proof && d.order < r.order && d.type === 'delegation'
+  return r.actor.id === r.delegate && delegations.some((d) => validReceipt(d) && d.file === r.proof && d.order < r.order && d.type === 'delegation'
     && d.role === 'owner' && d.delegate === r.delegate && d.actor.kind === 'human' && d.actor.id === r.owner
     && (d.scope === '*' || d.scope === r.scope));
 }
@@ -428,7 +436,7 @@ export const holdsRole = (receipts, role, actor, task, before = Infinity) => !!a
 
 // A named human owner remains the authority even after appointing an agent as the task's owner.
 export function handoverAuthority(receipts, task, authorization, before = Infinity) {
-  const earlier = receipts.filter((r) => r.type === 'handover' && r.task === task.id && r.order < before && !validateReceipt(r).length).sort((a, b) => a.order - b.order).at(-1);
+  const earlier = receipts.filter((r) => r.type === 'handover' && r.task === task.id && r.order < before && validReceipt(r)).sort((a, b) => a.order - b.order).at(-1);
   const human = /^human:/.test(task.meta.owner ?? '') ? task.meta.owner : earlier?.authorization.owner;
   return !human || human === authorization.owner;
 }
@@ -560,7 +568,7 @@ export function validReceipts(list, task, globals = [], { finished = () => false
   const drop = (stage) => { if (legacy && STAGE[legacy.legacyStage] >= STAGE[stage]) legacy = { ...legacy, legacyStage: STATUSES[STAGE[stage] - 1] }; };
   const skip = (r, reason) => ignored.push({ receipt: r.file, reason });
   for (const r of list) {
-    if (validateReceipt(r).length) { skip(r, 'invalid receipt'); continue; }
+    if (!validReceipt(r)) { skip(r, 'invalid receipt'); continue; }
     if (r.type === 'handover') {
       if (!handoverSelection(r)) { skip(r, 'handover selection is not a verified earlier task snapshot'); continue; }
       const historical = { ...task, meta: { ...meta, owner: ownerAt(r) } };
@@ -1071,6 +1079,10 @@ export function asker(repo, store = memoryStore()) {
   };
   return {
     store,
+    diffFacts: (a, b, read) => ask('d', a, b, () => {
+      const value = read();
+      return { value, keep: !!value.digest && !!value.stats };
+    }),
     hasCommit: (a) => ask('e', a, a, () => {
       const res = git(repo, ['cat-file', '-e', `${a}^{commit}`], { allowFail: true });
       return { value: res.ok, keep: res.ok };
@@ -1680,7 +1692,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     const held = (b) => !!b && !!integrationTip && ask().isAncestor(b, reviewedHead) && ask().isAncestor(b, integrationTip);
     const kept = repo && reviewedHead ? last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.head === reviewedHead && r.attestation === 'eligible' && held(r.base))) : null;
     const base = kept?.base ?? (repo && reviewedHead && integrationTip ? ask().mergeBase(reviewedHead, integrationTip) : null) ?? batchBaseline;
-    const diff = repo ? fastLaneDiff(repo, base, reviewedHead, laneSettings) : { reason: 'diff unavailable' };
+    const diff = repo ? fastLaneDiff(repo, base, reviewedHead, laneSettings, undefined, ask().diffFacts) : { reason: 'diff unavailable' };
     // A support-cap overage counts as attested only with the attesting reason (DH-1534).
     const attestation = last(of('fast-lane-diff', (r) => r.taskVersion === V && r.selection === selected.file && r.base === base && r.head === reviewedHead && r.digest === diff.digest && r.attestation === 'eligible' && (!diff.supportOver || (typeof r.reason === 'string' && !!r.reason.trim()))));
     // The limits in force travel with the lane, so a build can name them to its builder before it starts (DH-2003).

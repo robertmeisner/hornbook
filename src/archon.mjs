@@ -6,6 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
 import { taskRuns } from '../components/backlog/lib/groom.mjs';
 import { fetchLedger, git as routeGit } from '../components/backlog/lib/ledger.mjs';
@@ -4252,7 +4253,27 @@ export function homeDay(project, listings, billingOf = () => 'charged', deepseek
     if (listing.unavailable) return { unavailable: listing.unavailable };
     if (!listing.scopeFallback) tagged.push({ runs: listing.runs.map((r) => ({ ...r, _home: entry.home })) });
   }
-  return daySpend(tagged, get ?? ((id, home) => runDetailAt(project, id, home)), now, billingOf, deepseekOf);
+  const common = commonDir(project);
+  const file = common && path.join(common, 'hb/cache/day-spend.json');
+  const date = now.toDateString();
+  const cache = { runs: new Map(), changed: false };
+  if (file) {
+    try {
+      const saved = readJson(file, null);
+      if (saved?.date === date) {
+        for (const [id, spend] of Object.entries(saved.runs)) {
+          if (Number.isFinite(spend?.usd) && spend.usd >= 0 && Number.isSafeInteger(spend.tokens) && spend.tokens >= 0)
+            cache.runs.set(id, spend);
+        }
+      }
+    } catch { /* Missing or damaged cache: read the engine. */ }
+  }
+  const day = daySpend(tagged, get ?? ((id, home) => runDetailAt(project, id, home)), now, billingOf, deepseekOf, cache);
+  if (file && cache.changed) {
+    try { writeJsonAtomic(file, { date, runs: Object.fromEntries(cache.runs) }); }
+    catch { /* The sum is complete even without a writable cache. */ }
+  }
+  return day;
 }
 
 // The brief retains each home's original answer independently of its merged display rows.

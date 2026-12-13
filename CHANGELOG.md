@@ -6,7 +6,7 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
-## [0.12.440] - 2026-12-12
+## [0.12.471] - 2026-12-13
 
 The first version listed here. It describes what Hornbook offers at this point rather than every change before it.
 

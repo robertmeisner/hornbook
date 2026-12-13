@@ -35,7 +35,7 @@ function engine(root) {
   if (!process.execPath.includes('/tools/archon/')) return;
   require('module').runMain = () => {};
   const [cmd, arg] = process.argv.slice(2);
-  const rows = fs.readdirSync(root).filter(n => n.startsWith('row-')).map(n => JSON.parse(fs.readFileSync(file(n))));
+  const rows = path.basename(process.env.ARCHON_HOME) === 'previous' ? JSON.parse(fs.readFileSync(file('previous'))) : fs.readdirSync(root).filter(n => n.startsWith('row-')).map(n => JSON.parse(fs.readFileSync(file(n))));
   const send = data => { fs.writeSync(1, JSON.stringify(data)); process.exit(); };
   if (cmd === 'runs') {
     if (process.env.STOP_BEFORE && !fs.existsSync(file('stop'))) {
@@ -105,7 +105,8 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
       fs.cpSync(host, source, { recursive: true });
       fs.chmodSync(path.join(source, 'bin/hb.mjs'), 0o600);
       fs.appendFileSync(path.join(source, 'bin/hb.mjs'), '\n// second verified fixture host\n');
-      builder = { ...builder, revision: null, hostFingerprint: treeHash(source),
+      const sourceContent = treeHash(source);
+      builder = { ...builder, revision: null, source: 'files:' + sourceContent, sourceContent, hostFingerprint: sourceContent,
         fingerprint: treeHash(source, walk(source).filter(name => !name.startsWith('components/'))) };
       host = importHost(source, builder, { HB_HOME: home });
     }

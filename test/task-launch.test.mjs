@@ -1,7 +1,10 @@
+import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { placeStandIn } from './stand-in-binary.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { git } from './backlog-helpers.mjs';
-import { takeTaskLaunchLock } from '../src/task-launch.mjs';
+import { beginTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { fixture } from './launch-fixture.mjs';
 
 test('linked grooms overlap before listing and restore the public ref', async t => {
@@ -92,4 +95,24 @@ test('automatic refresh takes exclusive admission without blocking on its own re
   assert.throws(() => takeTaskLaunchLock(p, 'DH-2', 'codex:w1', 'launch'), /held .*DH-1/);
   release();
   own();
+});
+
+test('completed abandoned attempts free capacity and previous engines count only toward parallel.max', async t => {
+  const { p, f, start, publish } = fixture(t, 2, { mode: 'refuse' });
+  const row = i => ({ id: randomUUID(), workflow_name: 'hornbook-task', status: 'running',
+    user_message: 'DH-' + i, metadata: { workflow_source: { origin: p } } });
+  const completed = { ...row(99), status: 'completed' };
+  fs.writeFileSync(f('row-DH-99'), JSON.stringify(completed));
+  fs.writeFileSync(f('done-DH-99'), '');
+  fs.writeFileSync(f('abandoned'), 'logs/' + completed.id + '.jsonl\n');
+  const attempt = beginTaskAttempt(p, 'DH-99', completed.workflow_name, completed.user_message, [], f('abandoned'));
+  fs.mkdirSync(f('archon/hornbook-engines/previous'), { recursive: true });
+  placeStandIn(f('home/.dev-harness/tools/archon/previous/archon-test'));
+  fs.writeFileSync(f('previous'), JSON.stringify(Array.from({ length: 9 }, (_, i) => row(i + 10))));
+  const first = start(1);
+  await first.reached();
+  assert.ok(!fs.existsSync(attempt.file));
+  publish(first.id);
+  assert.equal((await first.done).code, 0);
+  assert.match((await start(2).event()).out, /parallel\.max 10 reached/);
 });

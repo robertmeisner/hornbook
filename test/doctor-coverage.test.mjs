@@ -27,11 +27,12 @@ writeJson(hook, { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'comm
 writeJson(path.join(state, 'local.json'), { entries: [{ kind: 'codex-hook', command, file: hook }], skipped: [] });
 const identity = { event_name: 'pre_tool_use', hooks: [{ async: false, command, timeout: 600, type: 'command' }], matcher: 'Bash' };
 writeFile(path.join(env.CODEX_HOME, 'config.toml'), '[hooks.state.' + JSON.stringify(hook + ':pre_tool_use:0:0') + ']\ntrusted_hash = "sha256:' + sha256(JSON.stringify(identity)) + '"\n');
+const files = {};
 const profiles = ['mixed', 'other'].map(id => {
   const models = {}, variants = {};
   for (const [workflow, node] of [[task, 'implement'], [groom, 'grill-r1'], [review, 'review']]) {
     const provider = id === 'mixed' && workflow !== review ? 'codex' : 'claude';
-    models[workflow] = { [node]: { provider, model: 'demo' } };
+    models[workflow] = { [node.replace('-r1', '')]: { provider, model: 'demo' } };
     const file = variantFile(dir, id, workflow);
     const prompt = workflow === groom ? 'Read .shared/egm/structural.md' : '# Ponytail';
     const yaml = `name: ${workflow}
@@ -46,15 +47,20 @@ nodes:
 `;
     writeFile(file, yaml);
     variants[workflow] = hashFile(file);
-    if (id === 'other') writeFile(path.join(root, '.archon/workflows/hornbook', workflow, workflow + '.yaml'), yaml);
+    if (id === 'other') {
+      const rel = '.archon/workflows/hornbook/' + workflow + '/' + workflow + '.yaml';
+      writeFile(path.join(root, rel), yaml);
+      files[rel] = hashFile(path.join(root, rel));
+    }
   }
   return { id, models, variants, accounts: {}, providers: ['claude', 'codex'] };
 });
+writeJson(path.join(state, 'ledger.json'), { files, reused: {}, preexisting: {}, release: 'r1' });
 const providerProfiles = { runtime: 'profile-selection', profiles };
 writeJson(path.join(dir, 'provider-profiles.json'), providerProfiles);
 const components = Object.fromEntries(['ds', 'egm', 'ponytail', 'rtk'].map(id => [id, { kind: id === 'rtk' ? 'tool' : 'plugin', enabled: true, version: id === 'rtk' ? pin.version : '1' }]));
 const release = { id: 'r1', providerProfiles, components, plugins: [], skills: { ponytail: { component: 'ponytail' } },
-  agents: ['claude'], tools: { rtk: pin, archon: { version: '0.19.0' } }, archon: { provider: 'claude' }, gates: {}, jev: false, improvement: null, content: treeHash(dir, walk(dir)) };
+  agents: ['claude'], tools: { rtk: pin, archon: { version: '0.19.0', bin: {} } }, archon: { provider: 'claude' }, gates: {}, jev: false, improvement: null, content: treeHash(dir, walk(dir)) };
 writeJson(path.join(dir, 'release.json'), release);
 writeJson(path.join(state, 'active.json'), { release: 'r1' });
 const transcript = transcriptFolder(root, path.join(home, '.claude'));
@@ -65,11 +71,12 @@ const rewrite = { attachment: { type: 'hook_success', hookEvent: 'PreToolUse', t
 function runs(withRewrite = true) {
   const lines = [task, groom, review].map((workflow, i) => {
     const p = profiles[i ? 0 : 1];
-    const node = Object.keys(p.models[workflow])[0];
+    const [logical] = Object.keys(p.models[workflow]);
+    const node = i === 1 ? 'grill-r1' : logical;
     const artifacts = path.join(root, workflow);
     const line = { run: 'run-' + i, workflow, artifacts, release: 'r1', at: '2026-12-01T00:00:00Z', verdict: 'passed' };
     const session = 'private-session-' + i;
-    const steps = { [node]: { provider: p.models[workflow][node].provider, state: 'completed', origin: 'fresh', sessionIds: [session] } };
+    const steps = { [node]: { provider: p.models[workflow][logical].provider, state: 'completed', origin: 'fresh', sessionIds: [session] } };
     if (i === 1) steps['grill-r2'] = { provider: 'codex', state: 'skipped', sessionIds: [] };
     writeJson(path.join(artifacts, 'run-record.json'), { ...line, workingPath: root, profile: { id: p.id, workflow, variant: p.variants[workflow] }, steps });
     writeFile(path.join(transcript, session + '.jsonl'), [calls, ...(withRewrite ? [rewrite] : [])].map(x => JSON.stringify(x)).join('\n'));
@@ -90,11 +97,12 @@ for (const method of ['openSync', 'readFileSync']) {
 }`);
 function cli(json) {
   const r = spawnSync(process.execPath, ['--require', trace, path.resolve('bin/hb.mjs'), 'doctor', ...(json ? ['--json'] : [])], { cwd: root, env, encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.status, 0, r.stderr || r.stdout.slice(-500));
   assert.doesNotMatch(r.stdout, /private-(session|command|prompt|output)/);
   return json ? JSON.parse(r.stdout) : r.stdout;
 }
 const report = cli(true);
+assert.equal(report.profiles.status, 'ok', report.profiles.reason);
 const text = cli(false);
 test('privacy and metadata-only recheck', () => {
   const reads = fs.readFileSync(path.join(root, 'reads'), 'utf8');

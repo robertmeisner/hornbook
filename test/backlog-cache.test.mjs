@@ -121,10 +121,35 @@ describe('ledger cache', () => {
       assert.ok(Array.isArray(JSON.parse(fs.readFileSync(snapFile, 'utf8')).files));
       assert.deepEqual(JSON.parse(fs.readFileSync(answersFile, 'utf8')), answers);
     }
-    const full = Object.fromEntries(Array.from({ length: 50001 }, (_, i) => [`a:${i.toString(16).padStart(40, '0')}:${'f'.repeat(40)}`, true]));
+    const full = {};
+    for (let i = 0; i < 250001; i++) full[`a:${i}`] = true;
     fs.writeFileSync(answersFile, JSON.stringify(full));
     assert.equal(counted(project, args).out, want);
     assert.deepEqual(JSON.parse(fs.readFileSync(answersFile, 'utf8')), answers);
+  });
+
+  test('status reuses 60,000 answers and saves only the missing ancestry answer alongside them', () => {
+    const { project } = fixtures.at('DONE');
+    const args = ['status', 'DH-1', '--json', ...NOW];
+    const dir = cacheDir(project);
+    const file = path.join(dir, 'answers.json');
+    forget(dir);
+    const want = counted(project, args).out;
+    const answers = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const keys = Object.keys(answers).filter((k) => k !== 'format');
+    const missing = keys.find((k) => k.startsWith('a:'));
+    assert.ok(missing && keys.length > 1);
+    const expected = { ...answers };
+    delete answers[missing];
+    for (let i = keys.length - 1; i < 60000; i++) expected[`a:${i}`] = answers[`a:${i}`] = true;
+    fs.writeFileSync(file, JSON.stringify(answers));
+    const { out, gits } = counted(project, args);
+    assert.equal(out, want);
+    assert.deepEqual(gits.filter(({ args }) => GATES.includes(args[0])).map((g) => g.args),
+      [['merge-base', '--is-ancestor', ...missing.split(':').slice(1)]]);
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(Object.keys(saved).length, 60002);
+    assert.deepEqual(saved, expected);
   });
 
   test('after a force-push that rewrites the ledger, a read gives the rewritten commit', () => {

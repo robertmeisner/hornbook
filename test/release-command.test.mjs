@@ -110,8 +110,9 @@ function moveOrigin(bare, name) {
   git(other, 'push', '-q', 'origin', 'main');
 }
 
-for (const busy of [true, false]) {
-  test(busy ? 'release checks use the short slot ahead of a queued build' : 'a failed release check returns its slot', async (t) => {
+for (const queued of [false, true]) for (const success of [true, false]) {
+  const title = success ? 'release checks use the short slot ahead of a queued build' : 'a failed release check returns its slot';
+  test(title + (queued ? ' after queueing' : ''), async (t) => {
     const { p } = checkout('admission');
     const { go } = await load(p);
     const home = path.join(tmp, `slots-${count}`);
@@ -122,12 +123,25 @@ for (const busy of [true, false]) {
     t.after(() => { process.env = previous; });
     const dir = lockDirectory();
     const builds = [];
-    if (busy) {
+    if (success || queued) {
       for (const run of ['one', 'two']) {
         const holder = acquireHeavyCheckSync({ project: p, run });
         builds.push(holder);
       }
       writeJson(dir, 'wait-1-1-ab.json', { pid: process.pid, limit: 2 });
+    }
+    if (queued) {
+      const last = acquireHeavyCheckSync({ project: p, run: 'three', short: true });
+      let now = 0;
+      t.mock.method(performance, 'now', () => now);
+      t.mock.method(Atomics, 'wait', () => {
+        assert.equal(now, 0);
+        assert.equal(takenSlots(dir), 3);
+        now += 1000;
+        last.releaseSync();
+        return 'timed-out';
+      });
+    } else if (success) {
       const report = console.error;
       t.mock.method(console, 'error', (message, ...args) => {
         assert.doesNotMatch(message, /waiting for a slot/);
@@ -140,10 +154,15 @@ for (const busy of [true, false]) {
       fs.writeFileSync(process.argv[2], JSON.stringify([env.HB_HEAVY_ADMITTED, env.HB_HEAVY_CUSTODY]));
       process.exitCode = Number(process.argv[3]);`);
     const check = (name, code) => `node "${probe}" "${path.join(home, name)}" ${code}`;
-    configure(p, { checks: { first: check('first', 0), second: check('second', busy ? 0 : 1) } });
+    configure(p, { checks: { first: check('first', 0), second: check('second', success ? 0 : 1) } });
     const steps = await go({ acceptReleaseCommands: true });
-    assert.equal(steps.at(-1).step, busy ? 'push' : 'rollback');
+    assert.equal(steps.at(-1).step, success ? 'push' : 'rollback');
     assert.equal(steps.at(-1).status, 'ok');
+    const detail = steps[2].detail;
+    if (queued) {
+      assert.deepEqual(detail.match(/waited [\d.]+ s/g), ['waited 1.0 s'], detail);
+      assert.match(detail, success ? /first 0\.0 s, second 0\.0 s$/ : /second .* exited 1 after 0\.0 s/);
+    } else assert.doesNotMatch(detail, /waited/);
     const first = json(home, 'first');
     assert.equal(first[0], '1');
     if (process.platform === 'linux') assert.ok(first[1]);

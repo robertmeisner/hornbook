@@ -32,6 +32,7 @@ import { makeActor } from '../components/backlog/lib/state.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, releaseOrder, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
 import { agentSession, coordinatorOf, integrationBranch, lastMark, markOriented, readSession, releaseGate, upstreamReleases } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
+import { deferredLaunch } from '../src/task-launch.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
 import { conflictAnchor, protectedControl, protectedLaunchOf } from '../src/archon.mjs';
 import { recordLaunchFailure } from '../src/launch-failure.mjs';
@@ -1121,7 +1122,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const revalidate = async () => {
           const active = readActive(project);
           if (invocationGate?.active && invocationGate.active !== JSON.stringify(active))
-            throw new Error('active release changed during launch selection; retry after activation is committed');
+            throw deferredLaunch('active release changed during launch selection; retry after activation is committed');
           const host = await selectedHost();
           if (fs.realpathSync(builderRoot) !== fs.realpathSync(host)) throw new Error('active host changed; retry on the verified release');
           const me = invocationGate?.identity ?? thisHb();
@@ -1433,6 +1434,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     console.error(`hb: unknown command '${cmd}'${near ? `; did you mean ${near}?` : ''}; run: hb --help`);
     process.exitCode = 2;
   } else {
+    let freshRun = false;
     try {
       validateOptions();
       const dispatchRun = handler === commands.run;
@@ -1556,7 +1558,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
             if (differs.length) throw Object.assign(new Error(`historical recovery requires matching original task and project launch evidence: ${differs.join('; ')}`), { problems: differs.map((text) => `historical recovery: ${text}`) });
             recovery = { ...reader, workflow: detail.workflow_name, status: detail.status };
           }
-        } else snapshot = await selectedHost(opts.wait ?? opts.check);
+        } else {
+          freshRun = dispatchRun;
+          snapshot = await selectedHost(opts.wait ?? opts.check);
+        }
         // A lane command handed to the active release's hb says when this hb holds changes that release lacks (DH-1918).
         if (cmd === 'lane' && fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
           let line = null;
@@ -1602,7 +1607,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         console.error(`already recorded: run ${err.recordedResult.run} has no readable provenance; its recorded verdict is ${err.recordedResult.verdict}; this call added nothing`);
       } else {
         if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: err.problems ?? [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
-        console.error(`hb: ${err.message}`);
+        const deferred = freshRun && err.launchDeferred;
+        console.error(`hb: ${deferred ? 'launch deferred: ' : ''}${err.message}`);
         process.exitCode = err.exitCode ?? 1;
       }
     } finally {

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { archonJson, resolveTaskLaunch } from './archon.mjs';
 import { currentWorkflow } from './names.mjs';
-import { acquireDeliveryLock, deferredLaunch, lockProcess, lockRecord, taskLaunchInventory } from './task-launch.mjs';
+import { acquireDeliveryLock, deferredLaunch, knownAttemptRun, lockProcess, lockRecord, taskLaunchInventory } from './task-launch.mjs';
 
 const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const startFile = (dir, id) => path.join(dir, 'start-' + id.replace(/[^\w.-]/g, '_') + '.lock');
@@ -115,6 +115,7 @@ export function admitBuild(project, id, actor, check) {
         if (state.pending) pending.set(task, attempt.project);
       } finally { record.release(file); }
     }
+    for (const [task, project] of pending) pending.set(task, { project, run: knownAttemptRun(dir, task) });
     check(pending);
     const slot = lockRecord(place, id, actor, lockProcess, 'launch', path.resolve(project));
     if (slot.blocked) throw deferredLaunch(slot.blocked.reason);

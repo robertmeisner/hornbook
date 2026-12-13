@@ -308,7 +308,7 @@ const readAttempt = (file) => {
 export function printedRun(log) {
   try { return fs.readFileSync(log, 'utf8').match(RUN_ID)?.[1] ?? null; } catch { return null; }
 }
-function knownAttemptRun(dir, task) {
+export function knownAttemptRun(dir, task) {
   if (typeof task !== 'string') return null;
   try { return printedRun(readAttempt(attemptFile(dir, task))?.log); } catch { return null; }
 }

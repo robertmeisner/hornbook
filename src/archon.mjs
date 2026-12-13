@@ -2818,12 +2818,23 @@ const managedBuildBranch = (branch, workflow) => {
 
 export const branchName = (workflow, now = Date.now(), pid = process.pid) => `hb/${workflow}-${now}${pid}`;
 
+export function otherEngineTaskRows(project, task, release) {
+  const rows = [];
+  for (const entry of listingEntries(project, release)) {
+    if (entry.selected) continue;
+    rows.push(...taskLaunchInventory(project, task, (dir, args) =>
+      archonTry(entry.bin, dir, [...args, '--json'], LIST_MS, listEnv(entry))));
+  }
+  return rows;
+}
+
 function buildCount(rows, pending) {
   const unlisted = new Map(pending);
   let count = 0;
   for (const row of rows) {
     if (currentWorkflow(row.workflow_name) !== 'hornbook-task' || !ACTIVE.includes(row.status)) continue;
-    unlisted.delete(taskIdInRun(row.user_message));
+    const task = taskIdInRun(row.user_message);
+    if (row.id && unlisted.get(task)?.run === row.id) unlisted.delete(task);
     count++;
   }
   return count + unlisted.size;
@@ -2836,16 +2847,10 @@ export function checkBuildCapacity(project, task, release, guardedTaskLaunch, pe
   if (pending) {
     const { parallelMax } = taskScript(project, ['status', task, '--json']);
     if (!Number.isSafeInteger(parallelMax) || parallelMax < 1) throw deferredLaunch('cannot establish parallel.max; inspect task status and retry');
-    const rows = [...guardedTaskLaunch.rows];
-    for (const entry of listingEntries(project, release)) {
-      if (entry.selected) continue;
-      rows.push(...taskLaunchInventory(project, task, (dir, args) =>
-        archonTry(entry.bin, dir, [...args, '--json'], LIST_MS, listEnv(entry))));
-    }
-    const count = buildCount(rows.filter(row => !row.attributionUnknown), pending);
+    const count = buildCount(guardedTaskLaunch.rows.filter(row => !row.attributionUnknown), pending);
     if (count >= parallelMax) throw deferredLaunch(`parallel.max ${parallelMax} reached (${count} builds active or starting); retry when a place opens`);
   }
-  const scoped = [...pending ?? []].filter(([, dir]) => dir === path.resolve(project));
+  const scoped = [...pending ?? []].filter(([, slot]) => slot.project === path.resolve(project));
   const file = path.join(releasePath(project, release.id), 'task-run-limit.json');
   const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => answered(['workflow', 'runs', '--limit', String(limit)]) ?? archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release), scoped);
   if (warning) console.error(warning);

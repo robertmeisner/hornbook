@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, activeRelease, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, STATUS_READ_MS, unconfirmedCleanup, withRecordLock, withRunHome, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, STATUS_READ_MS, unconfirmedCleanup, withRecordLock, withRunHome, writeDeliveryLine } from './archon.mjs';
 import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
@@ -165,11 +165,12 @@ export async function launchDetached(project, workflow, message, opts = {}) {
       guard.listings = new Map();
       const state = resolveTaskLaunch(project, id, opts.actor, () => inventory(undefined, guard.listings));
       if (state.pending) throw deferredLaunch(state.pending);
-      const conflict = matchingTaskRun(state.rows, id, opts.actor);
+      const active = opts.reserved ? null : activeRelease(project);
+      guard.rows = active ? state.rows.concat(otherEngineTaskRows(project, id, active)) : state.rows;
+      const conflict = matchingTaskRun(guard.rows, id, opts.actor);
       if (conflict) throw deferredLaunch(conflict.reason);
-      guard.rows = state.rows;
       if (pending) {
-        checkBuildCapacity(project, id, activeRelease(project), guard, pending);
+        checkBuildCapacity(project, id, active, guard, pending);
         guard.capacityChecked = true;
       }
     };

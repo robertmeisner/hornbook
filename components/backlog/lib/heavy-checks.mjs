@@ -226,10 +226,10 @@ function stateOf(file, slot, env) {
   }
   // The check tree must be stopped before the slot is free again, including after its supervisor was killed.
   const custody = meta.version === 2 ? custodyState(meta.custody, env) : null;
-  if (custody?.why) return { state: 'unverifiable', meta, text, why: custody.why };
+  if (custody?.why) return { state: 'unverifiable', meta, why: custody.why };
   const live = custody?.live.map((p) => p.pid);
-  if ((supervisor && (!identityGone(supervisor) || !groupGone(supervisor.pid))) || (custody && !custody.settled)) return { state: 'held', meta, live, helpers: custody?.live, text };
-  return { state: 'reclaimable', meta, text };
+  if ((supervisor && (!identityGone(supervisor) || !groupGone(supervisor.pid))) || (custody && !custody.settled)) return { state: 'held', meta, live, text };
+  return { state: 'reclaimable', meta };
 }
 
 function writeAtomic(file, meta) {
@@ -343,26 +343,33 @@ const place = (ahead) => (ahead ? `; ${ahead} waiter${ahead === 1 ? '' : 's'} ah
 const gone = (owner) => Number.isSafeInteger(owner?.start) && owner.start >= 0
   && Number.isInteger(owner.pid) && owner.pid > 0 && owner.pid <= 0x7fffffff && identityGone(owner);
 
-function cleanOrphans(file, slot, state, pending, env, log) {
-  const { meta, helpers, text } = state;
-  let current = pending.get(slot);
-  if (current?.text !== text) { pending.delete(slot); current = undefined; }
-  if (!helpers?.length || !gone(meta) || !gone(meta.supervisor)) {
-    if (current?.sent.size) {
-      current.since = null;
-      current.terms.clear();
-      if (state.state === 'reclaimable') {
-        log(`cleanup for run ${meta.run} stopped pid ${[...current.sent].join(', ')}`);
-        pending.delete(slot);
-      }
-    } else pending.delete(slot);
-    return;
+function finishWait(mine, { reports, log }) {
+  if (mine) try { fs.rmSync(mine, { force: true }); } catch {}
+  for (const { run, targets } of reports.values()) {
+    const stopped = [], signalled = [];
+    for (const target of targets.values()) (gone(target) ? stopped : signalled).push(target.pid);
+    const result = [];
+    if (stopped.length) result.push(`stopped pid ${stopped.join(', ')}`);
+    if (signalled.length) result.push(`signalled pid ${signalled.join(', ')}`);
+    log(`cleanup for run ${run} ${result.join('; ')}`);
   }
-  const entry = current ?? { text, sent: new Set(), terms: new Map() };
-  entry.since ??= performance.now();
-  pending.set(slot, entry);
+}
+
+function cleanOrphans(file, slot, state, { pending, reports, env }, pass) {
+  const { meta, live, text } = state;
+  if (!live?.length || !gone(meta) || !gone(meta.supervisor)) return pending.delete(slot);
+  let entry = pending.get(slot);
+  if (entry?.text !== text) {
+    entry = { text, since: performance.now(), terms: new Map() };
+    pending.set(slot, entry);
+  }
+  if (pass > 0) return; // Check eligibility on every pass, enumerate helpers once per poll.
   const grace = /^\d+$/.test(env.HB_TEST_ORPHAN_GRACE_MS ?? '') ? Number(env.HB_TEST_ORPHAN_GRACE_MS) : 10000;
   if (performance.now() - entry.since < grace) return;
+  // The custody cache follows known PIDs and can miss helpers born during the grace period.
+  const root = env.HB_TEST_PROC_ROOT || '/proc';
+  const helpers = scanCustody(root, `${root}:${meta.custody}`, meta.custody).live;
+  if (!helpers.length) return pending.delete(slot);
   for (const { pid, start } of helpers) {
     if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) continue;
     const sent = entry.terms.get(pid);
@@ -376,7 +383,8 @@ function cleanOrphans(file, slot, state, pending, env, log) {
           const environment = fs.readFileSync(`/proc/${pid}/environ`).toString();
           if (!environment.split('\0').includes(`${CUSTODY_ENV}=${meta.custody}`) || processStart(pid) !== start) return true;
           process.kill(pid, escalate ? 'SIGKILL' : 'SIGTERM');
-          entry.sent.add(pid);
+          if (!reports.has(text)) reports.set(text, { run: meta.run, targets: new Map() });
+          reports.get(text).targets.set(pid, { pid, start });
           entry.terms.set(pid, { start, at: escalate ? Infinity : performance.now() });
         } catch { /* An unreadable or unsignalled process stays subject to ordinary custody. */ }
         return true;
@@ -388,14 +396,15 @@ function cleanOrphans(file, slot, state, pending, env, log) {
 
 // Finds a free slot, reclaiming stale ones. Several passes let a contender retry a slot another contender took in the
 // same pass.
-function scan(dir, limit, me, { log, env, pending }, from = 1) {
+function scan(dir, limit, me, context, from = 1) {
+  const { log, env, pending } = context;
   for (const slot of pending.keys()) if (slot < from) pending.delete(slot);
   for (let pass = 0; pass < 4; pass++) {
     for (let n = from; n <= limit; n++) {
       const file = path.join(dir, slotName(n));
       if (create(file, n, me)) return { slot: n, file };
       const state = stateOf(file, n, env);
-      if (process.platform === 'linux') cleanOrphans(file, n, state, pending, env, log);
+      if (process.platform === 'linux') cleanOrphans(file, n, state, context, pass);
       if (state.state === 'reclaimable' && reclaim(file, n, log, env, state.meta.version) && create(file, n, me)) return { slot: n, file };
     }
   }
@@ -437,7 +446,7 @@ function settingsOf(options) {
   const log = options.log ?? defaultLog;
   const settings = heavyCheckSettings(env, options.project);
   for (const note of settings.notes) log(note);
-  return { env, log, settings, pending: new Map(), project: options.project ?? process.cwd(), waitLimitMs: waitLimitOf(options, env), stopWaitMs: stopWaitOf(env), pollMs: options.pollMs ?? POLL_MS };
+  return { env, log, settings, pending: new Map(), reports: new Map(), project: options.project ?? process.cwd(), waitLimitMs: waitLimitOf(options, env), stopWaitMs: stopWaitOf(env), pollMs: options.pollMs ?? POLL_MS };
 }
 
 const identityOf = (meta) => ({ pid: meta.pid, start: meta.start });
@@ -614,7 +623,7 @@ export async function acquireHeavyCheck(options = {}) {
       }
       await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, nextReport - waited)));
     }
-  } finally { if (mine) try { fs.rmSync(mine, { force: true }); } catch {} }
+  } finally { finishWait(mine, context); }
 }
 
 export function acquireHeavyCheckSync(options = {}) {
@@ -661,5 +670,5 @@ export function acquireHeavyCheckSync(options = {}) {
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(pollMs, nextReport - waited));
     }
-  } finally { if (mine) try { fs.rmSync(mine, { force: true }); } catch {} }
+  } finally { finishWait(mine, context); }
 }

@@ -554,16 +554,21 @@ export function overviewTrend(project, read, now, signal) {
 }
 
 // DH-1470: the Overview's first-pass build rate and cost per task for the last 7 days, from the default report the trend
-// reads, for the cohort the dashboard opens on. Answers `{ pending: true }` while it is read, else flags noBuilds when the report
-// has no active cohort. Leave failed reads cached for the trend to explain.
+// reads, for the cohort the dashboard opens on. Leave failed reads cached for the trend to explain.
 const HEADLINE_TILES = ['First-pass build rate', 'Cost per task'].map((label) => TILES.find((t) => t.label === label));
 export function overviewHeadline(project, read, now, signal) {
   const entry = cached(project, read, [], signal, now);
   if (!entry.done) return { pending: true };
   const p = entry.error ? null : entry.value?.projects?.[0];
-  const key = p ? dashCohort(p) : null;
+  // Workflow counts include unknown models. Task rows can outlive the runs that created them.
+  const rows = p?.current?.rows;
+  const counts = rows?.filter((r) => r.measureId === 'runs.count') ?? [];
+  const noBuilds = rows?.length === 0 || (counts.some((r) => r.value === 0 || r.dimensions?.workflow)
+    && counts.every((r) => known(r.value) && (!r.sourceCoverage || r.sourceCoverage === 'complete')
+      && !(r.dimensions?.workflow === 'hornbook-task' && r.value > 0)));
+  const key = p && !noBuilds ? dashCohort(p) : null;
   const [rate, cost] = HEADLINE_TILES.map((t) => figure(key ? t.get(p.current, key)?.value : null, t.format));
-  return { rate, cost, noBuilds: !!p && !key };
+  return { rate, cost, noBuilds };
 }
 
 function lineChart(p, key, how = '') {

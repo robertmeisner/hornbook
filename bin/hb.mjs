@@ -155,6 +155,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     active.json, the release has soaked unless --urgent gives the reason, and the notes list the tasks delivered since
     the newest v<x.y.z> tag on origin or --since. It tags, pushes and publishes nothing; exits 1 with every cause.
     docs/guide/cut.md
+  startup status | enable | disable [--yes]
+    preview login after a restart, or confirm as a person with --yes
   pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--total N] [--land [--lane N]] [--continuous]  keep build and groom places full;
     --profile picks the allowed provider profile of every fresh run this pump starts (default: the first),
     the lane rechecks of --land included;

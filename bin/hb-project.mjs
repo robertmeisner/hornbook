@@ -26,7 +26,7 @@ const RELEASE_WAY_OUT = new Set(['apply', 'upgrade', 'install', 'activate', 'rol
 // branch's release made by this hb still refuses. Gate 2 advises on reads and refuses writes until an agent session
 // runs hb start on this hb and release. The command also updates the user store's project list (hb projects).
 export function orientationGate(projectDir, name, rest, flags, called = process.argv.slice(2), personOnly = false) {
-  return withLocalGit(() => localOrientationGate(projectDir, name, rest, flags, called, personOnly));
+  return withLocalGit(() => localOrientationGate(projectDir, name, rest, flags, called, personOnly), name === 'startup');
 }
 
 export function localOrientationGate(projectDir, name, rest, flags, called, personOnly, metricProject) {
@@ -36,7 +36,7 @@ export function localOrientationGate(projectDir, name, rest, flags, called, pers
   try { active = metricProject ? metricProject.active : readActive(projectDir); } catch { return; }
   if (!active?.release) return;
   const me = metricProject ? metricProject.identity() : thisHb();
-  if (!metricProject) {
+  if (!metricProject && name !== 'startup') {
     const listError = touchProject(projectDir, { me });
     if (listError) console.error(`hb: ${listError}; the command goes on`);
   }
@@ -55,7 +55,7 @@ export function localOrientationGate(projectDir, name, rest, flags, called, pers
     project: projectDir, active, cmd: name, args: rest, opts: flags, me: gateIdentity, as: flags.as,
     origin: () => hbOrigin(projectDir),
     agent: () => !!session && !session.unknown,
-    writeFree: !!metricProject,
+    writeFree: !!metricProject || name === 'startup',
   });
   for (const line of gate.lines) console.error(line);
   if (gate.refuse) process.exit(1);

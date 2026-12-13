@@ -978,6 +978,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       for (const line of r.lines) console.log(line);
     },
     // Keeps the places full between a coordinator's decisions; it starts runs through hb run and decides nothing itself.
+    async startup() {
+      const { startup } = await import('../src/startup.mjs');
+      return withLocalGit(() => startup(project, args, opts), true);
+    },
     async pump() {
       if (args.length) throw new Error(`usage: ${HELP.pump}`);
       const count = (flag, least) => {

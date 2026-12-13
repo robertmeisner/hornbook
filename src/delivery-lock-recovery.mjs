@@ -8,7 +8,10 @@ import { stateRel } from './names.mjs';
 import { readActive, readLedger, verify } from './project.mjs';
 import { git, run, sha256 } from './util.mjs';
 
-const checks = 'Independently check for deliveries and launches in all sharing checkouts, hosts and containers. Keep delivery stopped everywhere through recovery.';
+const checks = 'Independently check for deliveries and launches in all sharing checkouts, hosts and containers. '
+  + 'Stop all writers everywhere through recovery, including older tools and manual writes. '
+  + 'If another writer replaces the lock and restoration fails, the replacement may remain private and the shared path may be empty. '
+  + 'Keep delivery stopped until reconciliation.';
 const stat = file => fs.lstatSync(file, { bigint: true });
 const identity = s => `${s.dev}:${s.ino}:${s.birthtimeNs}`;
 const version = s => `${identity(s)}:${s.ctimeNs}:${s.size}:${s.nlink}`;
@@ -206,12 +209,12 @@ export function recoverDeliveryLock(project, actor, expected, confirm = false, r
       if (captured) {
         try { restoreReplacement(candidate, lock, runMove); }
         catch (failure) {
-          throw new Error(`could not restore delivery lock. Preserve ${marker} and ${folder}/${candidate}`, { cause: failure });
+          throw new Error(`could not restore delivery lock. Preserve ${marker} and ${path.join(folder, candidate)}. Keep delivery stopped until reconciliation.`, { cause: failure });
         }
       }
       try { fs.unlinkSync(retired); }
       catch (failure) {
-        throw new Error(`could not release private link (${failure.code}). Preserve ${marker} and ${folder}/${retired}`);
+        throw new Error(`could not release private link (${failure.code}). Preserve ${marker} and ${path.join(folder, retired)}. Keep delivery stopped until reconciliation.`);
       }
       release = true;
       throw error;

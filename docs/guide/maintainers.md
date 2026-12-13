@@ -91,8 +91,10 @@ hb recover delivery-lock --as claude:coordinator
 Use your own recorded coordinator name on both calls. Preview reports the shared path, eligibility and checks. Only an empty or malformed single-link regular file can get a token. Leave parseable records (even incomplete ones), legacy PID records, unsafe files and any uncertain evidence alone. A workflow step cannot apply recovery to its project.
 
 1. Use `git worktree list` and `git rev-parse --git-common-dir` to identify sharing checkouts. Ask operators on every sharing host and in every container to check their process lists, pumps, automated starts, run inventory and launch logs for deliveries, landings or launches still in progress. A quiet local machine cannot establish inactivity elsewhere.
-2. Keep delivery and new launches stopped everywhere through recovery. If anyone cannot confirm that, or a takeover marker, recovery, delivery or landing lock, start or build reservation or pending launch remains, preserve the evidence and resolve the conflict first.
-3. Only after those checks, substitute the preview token below. The confirmation attests to those checks and continued inactivity.
+2. Stop all writers everywhere through recovery, including deliveries, launches, older tools and manual writes. Older tools and manual writers can bypass the recovery marker. If anyone cannot confirm that, or a takeover marker, recovery, delivery or landing lock, admission, start or build reservation or pending launch remains, preserve the evidence and resolve the conflict first.
+3. If an outside writer replaces the lock during the final move and recovery cannot restore it safely, the replacement can remain in the private folder while the shared path is empty. A newer arrival stays in place. **Keep delivery stopped until reconciliation**, even if the shared path looks free. Preserve the reported marker and private entry for the coordinator.
+
+Only after those checks, substitute the preview token below. Confirmation attests that you checked every environment and will keep all writers stopped through recovery.
 
 ```sh
 hb recover delivery-lock --as claude:coordinator --expect-lock <preview-token> --confirm-inactive-everywhere
@@ -100,7 +102,7 @@ hb recover delivery-lock --as claude:coordinator --expect-lock <preview-token> -
 
 The command checks coordinator authority again, verifies the same file and bytes under exclusion, and saves an exact private copy under `<git common dir>/hb/recovered-*/delivery.lock`. Keep the reported `backup` path. On Windows, recovery uses Windows PowerShell to restrict the backup to the current account and refuses if it cannot verify access. On refusal, investigate changes before a new preview. Recovery checks the file through a private hard link while the shared name stays in place. It tests a non-overwriting move on that link before retirement. At retirement it moves the shared entry into the private folder and checks its identity again.
 
-Keep other writers stopped. The filesystem cannot guarantee that a name still identifies the checked file at the instant of the move. If a replacement arrives, recovery restores it by link or by a non-overwriting move. If both operations fail after capture, the replacement can remain in the private folder and the shared path can be empty. Recovery leaves a newer arrival alone. Failed restoration or private link cleanup keeps delivery blocked by the shared marker. Preserve the marker and the reported evidence for the coordinator. Retry the original delivery yourself only after successful recovery and resolution of all conflicts.
+Recovery tries to restore a replacement by link or by a non-overwriting move. Failed restoration or private link cleanup keeps delivery blocked by the shared marker. Retry the original delivery yourself only after successful recovery and resolution of all conflicts.
 
 **Readable records and normal takeover.**
 

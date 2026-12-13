@@ -97,7 +97,7 @@ export const EXAMPLE = {
   tools: 'hb tools',
   sync: 'hb sync',
   component: 'hb component add my-flows workflows --local components/my-flows',
-  recover: 'hb recover delivery-lock --as claude:coordinator (preview only. Check all sharing checkouts, hosts and containers and keep delivery stopped through recovery.)',
+  recover: 'hb recover delivery-lock --as claude:coordinator (preview only. Check all sharing checkouts, hosts and containers and stop all writers, including older tools and manual writes. Failed restoration can leave a replacement private and the shared path empty. Keep delivery stopped until reconciliation.)',
   deliver: 'hb deliver APP-3 --as claude:coordinator (admission defaults to auto below parallel.max; an authorized owner can require --admission for each launch with hb task set admission declared --channel "<why>" --as <owner>; with findings open delivery weighs them and prints the proposal and one command to confirm it: hb deliver APP-3 --as claude:coordinator --digest <sha256>; for an eligible unclaimed IDEA or REFINING task it returns fast-lane-proposed with the confirmation command; grooming or confirming the lane leads to approval-required when only PO approval is missing)',
   lane: 'hb lane prep APP-3 APP-4, then hb lane recheck --as claude:coordinator beside hb lane check, then hb lane land --as claude:coordinator; hb lane prep APP-5 --bootstrap-merge-suffix "[skip ci]" for the one task that adds integration.mergeMessageSuffix',
   promote: 'hb promote APP-3 APP-4 --to main',

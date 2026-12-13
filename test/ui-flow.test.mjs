@@ -483,3 +483,53 @@ test('active pair stays outside both scroll boxes and model length leaves Time g
   assert.ok(!barOf(html, 'short').replace(/<[^>]*>/g, '').includes(name));
   for (const key of ['tx', 'tw']) assert.equal(varOf(timeBarOf(html, 'short'), key), varOf(timeBarOf(draw('a'), 'short'), key));
 });
+
+const reviewRun = () => [
+  step('verify', [], { lane: 'Check' }),
+  ...[1, 2, 3].flatMap(r => [
+    step(`review-r${r}`, r === 1 ? ['verify'] : [`fix-r${r - 1}`, 'verify'], { lane: 'Review', model: 'astra' }),
+    step(`fix-r${r}`, [`review-r${r}`], { lane: 'Fix', state: r === 3 ? 'pending' : 'completed' }),
+  ]),
+  step('final-gate', ['fix-r1', 'fix-r2', 'fix-r3'], { lane: 'Finish', state: 'pending' }),
+];
+
+for (const mode of ['flow', 'time']) test(`${mode} routes three review rounds clear of bars and other branches`, () => {
+  const nodes = reviewRun();
+  const html = renderFlow({ nodes });
+  const chart = mode === 'flow' ? flowOf(html) : timeOf(html);
+  const unit = trackOf(chart, mode) / 100;
+  const boxes = nodes.map(n => {
+    const bar = mode === 'flow' ? barOf(chart, n.id) : timeBarOf(chart, n.id);
+    const left = varOf(bar, mode[0] + 'x') * unit;
+    return { left, right: left + varOf(bar, mode[0] + 'w') * unit, y: ['Check', 'Review', 'Fix', 'Finish'].indexOf(n.lane) + 0.5, id: n.id };
+  });
+  const paths = [...chart.matchAll(/<g class="edge" [^>]*from="([^"]+)" [^>]*to="([^"]+)"><path [^>]*? d="([^"]+)"([^>]*)/g)];
+  assert.deepEqual(paths.map(([, a, b]) => [a, b]), nodes.flatMap(n => n.deps.map(d => [d, n.id])));
+  const segments = [];
+  for (const [, from, to, path] of paths) {
+    const [, start, row] = path.match(/^M([\d.]+) ([\d.]+)/);
+    let x = start * unit, y = +row;
+    for (const [, axis, value] of path.matchAll(/([HV])([\d.]+)/g)) {
+      const horizontal = axis === 'H';
+      const next = horizontal ? value * unit : +value;
+      const at = horizontal ? y : x;
+      const [lo, hi] = [horizontal ? x : y, next].sort((a, b) => a - b);
+      for (const box of boxes) {
+        if ([from, to].includes(box.id)) continue;
+        const hit = horizontal ? Math.abs(at - box.y) < 0.3 && hi > box.left && lo < box.right
+          : at > box.left && at < box.right && lo < box.y + 0.3 && hi > box.y - 0.3;
+        assert.ok(!hit, `${from} to ${to} crosses ${box.id}`);
+      }
+      for (const s of segments) if (s.axis === axis && s.at === at) {
+        assert.ok(Math.min(hi, s.hi) - Math.max(lo, s.lo) <= (horizontal ? 14 : 0.1), `${from} to ${to} shares a track with ${s.link}`);
+      }
+      segments.push({ axis, at, lo, hi, link: from + ' to ' + to });
+      if (horizontal) x = next;
+      else y = next;
+    }
+    const target = boxes.find(b => b.id === to);
+    assert.ok(Math.abs(target.left - x) < 1 && y === target.y);
+  }
+  assert.equal(new Set(paths.filter(([, a]) => a === 'verify').map(m => m[4].match(/var\(--chroma-\d\)/)?.[0])).size, 3);
+  for (const [, a, b, , style] of paths) assert.equal(style.includes('stroke-dasharray'), ['fix-r3', 'final-gate'].includes(b), a + ' to ' + b);
+});

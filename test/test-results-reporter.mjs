@@ -1,15 +1,24 @@
 // Node test reporter for run-suite.mjs: writes one {id, status} per test file as a JSON array to its destination, which
-// run-suite.mjs sets to the HB_TEST_RESULTS file (the list the gate reads as baseline evidence). Node built-ins only; keep
+// run-suite.mjs publishes at HB_TEST_RESULTS after cleanup (the list the gate reads as baseline evidence). Node built-ins only; keep
 // it out of run-suite's imports.
+import fs from 'node:fs';
 import path from 'node:path';
 
 export default async function* testResults(source) {
-  const status = new Map();
+  const status = new Map(), live = new Map();
+  const index = process.execArgv.indexOf('--test-reporter=' + import.meta.url);
+  const destination = index < 0 ? null : process.execArgv[index + 1].slice('--test-reporter-destination='.length);
+  const encode = map => JSON.stringify([...map].map(([id, status]) => ({ id, status })));
   for await (const { type, data } of source) {
-    if (type !== 'test:pass' && type !== 'test:fail') continue;
     if (!data.file) continue;
     const id = path.relative(process.cwd(), data.file).replaceAll('\\', '/');
+    // File wrappers complete in execution order even when Node buffers the ordered pass/fail stream.
+    if (type === 'test:complete' && destination && !data.entryFile && data.nesting === 0 && path.resolve(data.name) === data.file) {
+      live.set(id, data.details.passed ? 'passed' : 'failed');
+      fs.writeFileSync(destination.replace(/\.pending$/, '') + '.live', encode(live));
+    }
+    if (type !== 'test:pass' && type !== 'test:fail') continue;
     status.set(id, type === 'test:fail' || status.get(id) === 'failed' ? 'failed' : 'passed');
   }
-  yield JSON.stringify([...status].map(([id, s]) => ({ id, status: s })));
+  yield encode(status);
 }

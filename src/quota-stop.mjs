@@ -10,7 +10,7 @@ export const MAX_QUOTA_STEPS = 32;
 const line = (value, limit) => (typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, limit) || null : null);
 // Archon validates a reset as a datetime with an offset; anything else is unknown, never a guess.
 const OFFSET_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
-const instant = (value) => {
+export const instant = (value) => {
   if (typeof value !== 'string' || !OFFSET_DATETIME.test(value)) return null;
   const at = Date.parse(value);
   return Number.isFinite(at) ? new Date(at).toISOString() : null;

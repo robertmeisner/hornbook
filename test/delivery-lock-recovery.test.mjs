@@ -86,6 +86,9 @@ test('linked checkout previews the shared file and confirmed recovery preserves 
   assert.equal(result.lock, lock);
   assert.equal(result.eligible, true);
   assert.match(result.checks, /checkouts.*hosts.*containers/);
+  assert.match(result.checks, /all writers.*older tools.*manual writes/i);
+  assert.match(result.checks, /replacement.*private.*shared path.*empty/i);
+  assert.match(result.checks, /keep delivery stopped until reconciliation/i);
   assert.equal(fs.statSync(lock).ino, before.ino);
   assert.deepEqual(fs.readFileSync(lock), bytes);
   const a = cli(apply(result.token));
@@ -101,7 +104,8 @@ test('linked checkout previews the shared file and confirmed recovery preserves 
     `], { windowsHide: true, encoding: 'utf8', env: { ...process.env, BACKUP: backup } });
     assert.equal(acl.status, 0, acl.stderr);
   } else assert.equal(fs.statSync(backup).mode & 0o077, 0);
-  fs.writeFileSync(lock, 'new holder', { flag: 'wx' });
+  assert.deepEqual(acquireDeliveryLock(lock, 'DH-1', actor, 'new holder', {}), { tookOver: null });
+  assert.equal(fs.readFileSync(lock, 'utf8'), 'new holder');
   assert.deepEqual(fs.readFileSync(backup), bytes);
 });
 
@@ -131,6 +135,11 @@ test('unsafe recovery requests preserve the lock and explain the failed safeguar
     refuse(apply(token), /conflicting|EEXIST/);
     fs.unlinkSync(file);
   }
+  fs.renameSync(lock, lock + '-prior');
+  fs.writeFileSync(lock, '');
+  const replacement = fs.statSync(lock).ino;
+  refuse(apply(token), /changed since preview/);
+  assert.equal(fs.statSync(lock).ino, replacement);
   const other = fixture();
   const writer = clone(home, remote, 'writer');
   task(writer, ['role-default', 'coordinator=claude:new', '--channel', 'fixture change'], { as: 'human:robert' });
@@ -299,24 +308,36 @@ test('the final retirement operation preserves identical and readable replacemen
   }
 });
 
+function checkStranded(message, lock, captured) {
+  assert.ok(fs.existsSync(lock + '.recovery'));
+  assert.match(acquireDeliveryLock(lock, 'DH-1', actor, 'probe', {}).blocked.reason, /recovery in progress/);
+  assert.ok(message.includes(lock + '.recovery') && message.includes(captured), message);
+  assert.match(message, /keep delivery stopped until reconciliation/i);
+}
+
 test('rollback preserves both a captured replacement and a newer arrival', t => {
   const { project, home, lock } = isolated(t);
   fs.writeFileSync(lock, 'broken');
   const { token } = recoverDeliveryLock(project, actor);
   const rename = fs.renameSync;
-  let saved;
+  let saved, replacement, message;
   t.mock.method(fs, 'renameSync', (from, to) => {
     if (from !== lock) return rename(from, to);
     rename(lock, path.join(home, 'prior'));
     fs.writeFileSync(lock, 'first');
+    replacement = fs.statSync(lock).ino;
     saved = path.resolve(to);
     rename(from, to);
     fs.writeFileSync(lock, 'second');
   });
-  assert.throws(() => recoverDeliveryLock(project, actor, token, true), /could not restore/);
+  assert.throws(() => recoverDeliveryLock(project, actor, token, true), error => {
+    message = error.message;
+    return message.includes('could not restore');
+  });
+  assert.equal(fs.statSync(saved).ino, replacement);
   assert.equal(fs.readFileSync(saved, 'utf8'), 'first');
   assert.equal(fs.readFileSync(lock, 'utf8'), 'second');
-  assert.ok(fs.existsSync(lock + '.recovery'));
+  checkStranded(message, lock, saved);
 });
 
 for (const late of [false, true]) test('unavailable restore operations ' + (late ? 'after capture retain evidence and exclusion' : 'before capture leave the lock in place'), t => {
@@ -349,12 +370,18 @@ for (const late of [false, true]) test('unavailable restore operations ' + (late
   });
   const recover = () => recoverDeliveryLock(project, actor, token, true, runMove);
   if (late) {
-    assert.throws(recover, error => error.message.includes('could not restore') && error.message.includes(captured) && error.cause.message === 'move unavailable');
+    let message;
+    assert.throws(recover, error => {
+      message = error.message;
+      return message.includes('could not restore') && error.cause.message === 'move unavailable';
+    });
     assert.equal(fs.statSync(captured).ino, replacement);
     assert.equal(fs.statSync(captured).nlink, 1);
     assert.equal(fs.readFileSync(captured, 'utf8'), 'broken');
     assert.equal(fs.readFileSync(path.join(path.dirname(captured), 'delivery.lock'), 'utf8'), 'broken');
-    assert.match(acquireDeliveryLock(lock, 'DH-1', actor, 'probe', {}).blocked.reason, /recovery in progress/);
+    assert.equal(fs.existsSync(lock), false);
+    checkStranded(message, lock, captured);
+    assert.equal(fs.existsSync(lock), false);
     return;
   }
   assert.throws(recover, /move unavailable|cannot verify/);

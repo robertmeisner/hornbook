@@ -53,7 +53,7 @@ function ledger(project, receipts) {
   git('update-ref', 'refs/remotes/origin/hb/backlog', git('commit-tree', git('write-tree'), '-m', 'ledger'));
 }
 // The kept ledger replay (DH-1925), the metrics run reads (DH-1924) and the folders their saves create are the read's only allowed writes.
-const kept = [path.join('.git', 'hb'), path.join('.git', 'hb', 'cache'), path.join('.git', 'hb', 'cache', 'history-replay-1.json'), path.join('.git', 'hb', 'cache', 'metrics-runs-1.json')];
+const kept = [path.join('.git', 'hb'), path.join('.git', 'hb', 'cache'), path.join('.git', 'hb', 'cache', 'history-replay-2.bin'), path.join('.git', 'hb', 'cache', 'metrics-runs-1.json')];
 const snapshot = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).map((e) => {
   const file = path.join(e.parentPath, e.name);
   return [path.relative(dir, file), e.isFile() ? fs.readFileSync(file).toString('hex') : null];

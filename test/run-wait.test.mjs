@@ -217,6 +217,7 @@ beforeEach(() => {
   }
 
   test('a terminal transcript wakes the default wait and only Archon decides the result', async (t) => {
+    t.mock.method(performance, 'now', () => 0);
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
     const file = path.join(root, 'logs', UUID + '.jsonl');
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -237,6 +238,7 @@ beforeEach(() => {
   });
 
   test('a growing or missing transcript keeps regular polls and a terminal line wakes only once', async (t) => {
+    t.mock.method(performance, 'now', () => 0);
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
     const file = path.join(root, 'logs', UUID + '.jsonl');
     fs.mkdirSync(path.dirname(file), { recursive: true });

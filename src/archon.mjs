@@ -4802,6 +4802,21 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
   let last = null;
   let lastAt = 0;
   let confirmingStale = false;
+  let lastTranscript;
+  let lastSize;
+  function logEnded(file) {
+    try {
+      const stat = fs.statSync(file);
+      if (!stat.isFile() || (file === lastTranscript && stat.size === lastSize)) return false;
+      const tail = logTail(file, 16384);
+      lastTranscript = file;
+      lastSize = stat.size;
+      if (!tail.endsWith('\n')) return false;
+      const line = tail.slice(tail.lastIndexOf('\n', tail.length - 2) + 1);
+      const { type } = JSON.parse(line);
+      return type === 'workflow_complete' || type === 'workflow_error';
+    } catch { return false; } // An unreadable or incomplete log leaves the regular poll in charge.
+  }
   for (;;) {
     const started = performance.now();
     const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], readMs, plain);
@@ -4824,7 +4839,15 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
     if (line !== last || clock() - lastAt >= repeatMs) { say(line); last = line; lastAt = clock(); }
     const pause = lineWait(took, lineMs);
     onPause(pause);
-    await new Promise((resolve) => { const t = setTimeout(resolve, pause); wake = () => { clearTimeout(t); resolve(); }; });
+    await new Promise((resolve) => {
+      const file = detail?.transcript_path;
+      let probe;
+      wake = () => { clearTimeout(timer); clearInterval(probe); resolve(); };
+      const timer = setTimeout(wake, pause);
+      if (pause > 1000 && typeof file === 'string' && path.isAbsolute(file)) {
+        probe = setInterval(() => { if (logEnded(file)) wake(); }, 1000);
+      }
+    });
     wake = () => {};
     if (stop) return interrupted(status);
   }

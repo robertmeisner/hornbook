@@ -640,3 +640,40 @@ test('journal: a missing journal is named, and only the latest 50 rows are read'
     assert.equal((await readAt(at('/p/shop/improvements/run/new-run'))).includes('New one'), true);
   });
 });
+
+test('delivery uses unique option and rule tasks, independently of evidence and decision', (t) => {
+  const tasks = ['DONE', 'READY', 'IMPLEMENTING', 'CLOSED', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'REFINING', 'IDEA']
+    .map((stage, i) => ({ id: 'DH-' + (i + 1), stage, condition: i === 4 ? 'PAUSED' : null }));
+  const entries = ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7', 'DH-8', 'DH-9',
+    'DH-1 DH-99', 'DH-1 DH-4', 'Example gpt-6.2', 'DH-1 DH-1', 'DH-1 DH-2']
+    .map((option, i) => ({ id: 'O' + (i + 1), option, status: 'unclear', evidence: [] }));
+  entries[11].evidence.push({ text: 'Example DH-1' });
+  entries[12].rule = 'Use DH-3 with DH-1';
+  entries[12].effect = '<faster> ' + 'x'.repeat(300);
+  const log = section(viewOf(entries, t, { tasks }), 'Optimisation log');
+  const all = rows(log);
+  assert.deepEqual(Object.keys(all), ['O14','O13','O7','O6','O3','O9','O8','O2','O1','O5','O11','O4','O12','O10']);
+  assert.match(all.O1.summary, /still measuring/);
+  assert.match(all.O5.summary, /REVIEW · PAUSED/);
+  assert.match(all.O10.summary, /DH-99 · Missing task/);
+  assert.doesNotMatch(all.O10.summary, /href="[^"]*DH-99/);
+  assert.match(all.O12.summary, /No linked task/);
+  assert.doesNotMatch(all.O12.summary, /task-link/);
+  assert.match(all.O12.body, /href="\/p\/shop\/task\/DH-1"/);
+  assert.match(all.O13.summary, /&lt;faster&gt; x{300}/);
+  assert.deepEqual([...all.O13.summary.matchAll(/href="\/p\/shop\/task\/(DH-\d+)">[^<]+<\/a> (\w+)/g)].map(m => m.slice(1)), [['DH-1','DONE'],['DH-3','IMPLEMENTING']]);
+  assert.match(all.O13.body, /Use DH-3 with DH-1/);
+  assert.match(log, /Done <strong>1<\/strong>/);
+  assert.match(log, /In progress <strong>5<\/strong>/);
+  assert.match(log, /All <strong>14<\/strong>/);
+});
+
+test('delivery distinguishes empty and unavailable task readings', (t) => {
+  const empty = viewOf([], t);
+  assert.match(empty, /All <strong>0<\/strong>/);
+  assert.match(empty, /No active entries/);
+  const read = args => args[0] === 'optimise' ? { entries: [{ id: 'O1', option: 'DH-1' }] } : {};
+  const log = section(improvementsView({ key: 'shop', dir: TEST_TMP, ledger: 'abc' }, { read }), 'Optimisation log');
+  assert.match(rows(log).O1.summary, /DH-1 · Task list unavailable/);
+  assert.doesNotMatch(log, /task-link/);
+});

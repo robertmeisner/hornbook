@@ -135,10 +135,11 @@ for (const queued of [false, true]) for (const success of [true, false]) {
       let now = 0;
       t.mock.method(performance, 'now', () => now);
       t.mock.method(Atomics, 'wait', () => {
-        assert.equal(now, 0);
+        if (now) { now += 100; return 'timed-out'; } // Linux custody needs two scans 100 ms apart.
         assert.equal(takenSlots(dir), 3);
-        now += 1000;
+        now = 900;
         last.releaseSync();
+        now = 1000;
         return 'timed-out';
       });
     } else if (success) {

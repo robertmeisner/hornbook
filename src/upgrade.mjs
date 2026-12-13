@@ -258,11 +258,12 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     const validation = await validate(built.dir);
     const failed = validation.results?.filter((r) => !r.ok) ?? [];
     if (!validation.ok) {
-      const diagnostics = failed.map((f) => `${f.name}: ${[f.detail, f.cause].filter((s, i, all) => s && all.indexOf(s) === i).join('; ') || 'failed'}`).join('; ');
-      restore(new Error(`${built.id} failed validation${diagnostics ? `: ${diagnostics}` : ''}`));
+      const diagnostics = failed.slice(0, 3).map((f) => `${f.name}: ${[f.detail, f.cause].filter((s, i, all) => s && all.indexOf(s) === i).join('; ') || 'failed'}`).join('; ');
+      const failure = `${built.id} failed validation${diagnostics ? `: ${diagnostics}` : ''}${failed.length > 3 ? `; ${failed.length - 3} more failed` : ''}`;
+      restore(new Error(failure));
       const ui = await observeUi(project, { health });
       return { release: built.id, lockDiff: diff, activated: false, failed, active: ui.active, pin: ui.pin, ui,
-        message: `${replaced}${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
+        message: `${replaced}${failure}; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
     }
     await checkLedger(project, active, built.dir);
     const candidate = readJson(path.join(built.dir, 'release.json'), null);

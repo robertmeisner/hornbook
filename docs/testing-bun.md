@@ -8,7 +8,7 @@ Node runs this repository's tests. To check whether a test file also passes unde
 node scripts/fetch-bun.mjs
 ```
 
-It fetches npm package `@oven/bun-linux-x64` 1.4.2 with `npm pack` into a new `hb-bun-` folder under the system temporary folder, with npm's and Bun's caches inside it, checks the tarball's sha512 against the registry's `dist.integrity` and that the extracted `bun --version` prints `1.4.2`, and prints the Bun binary's path alone on stdout; its other lines, the folder among them, go to stderr. The folder stays until you remove it; on a failure it is removed and the command exits 1. The same fetch serves `node scripts/build-hb-binary.mjs` ([Building a Bun-compiled hb](guide/maintainers.md#building-a-bun-compiled-hb)), which removes its folder itself.
+The script uses `npm pack` to fetch `@oven/bun-linux-x64@1.4.5` into a new `hb-bun-` folder under the system temporary folder, with npm's and Bun's caches inside it. It checks the tarball's SHA-512 against the registry's `dist.integrity` and verifies that the extracted `bun --version` prints `1.4.5`. Only the Bun executable's path goes to stdout. Other messages, including the folder name, go to stderr. The folder stays until you remove it. On failure the script removes it and exits 1. The same fetch serves `node scripts/build-hb-binary.mjs` ([Building a Bun-compiled hb](guide/maintainers.md#building-a-bun-compiled-hb)), which removes its folder itself.
 
 ## Run test files under Bun
 

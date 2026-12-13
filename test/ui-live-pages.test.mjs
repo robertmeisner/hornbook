@@ -7,6 +7,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
+import { withPage } from '../src/ui-inspect.mjs';
 import { openUi } from '../src/ui.mjs';
 import { EventEmitter, MIN, T0, box, install, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
 
@@ -57,6 +59,28 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   const header = running.split('data-live="run-implement">')[1].split('</section></section></div>');
   assert.match(header[0], /<h1>.*Running.*<\/h1>[\s\S]*Now and next/);
   assert.ok(header[1]?.includes('Step graph'), 'the graph follows the live header');
+  const { binary, reason } = findBrowser();
+  await t.test('same-step refresh keeps keyboard focus in the live header', { skip: binary ? false : reason }, async (t) => {
+    const browser = await openBrowser(binary);
+    t.after(() => browser.close());
+    const preload = `window.setInterval = (fn, ms) => { if (ms === 15000) window.refresh = fn; };`;
+    for (const width of [1440, 390]) for (const value of ['light', 'dark']) {
+      const features = [{ name: 'prefers-color-scheme', value }];
+      await withPage(browser, new URL(address, url).href, { width, features, preload }, async ({ evaluate }) => {
+        for (const selector of ['.how-link', '#now-next summary', '.now-copy']) {
+          assert.equal(await evaluate(`(async () => {
+            const control = () => document.querySelector('[data-live] ${selector}');
+            const before = control();
+            before.closest('details')?.setAttribute('open', '');
+            before.focus();
+            await window.refresh();
+            return before !== control() && document.activeElement === control();
+          })()`), true, selector);
+        }
+      });
+    }
+
+  });
   now += MIN;
   run.current_step_name = 'review-r1';
   assert.deepEqual(parts(await page(url, address)), ['run-review-r1']);

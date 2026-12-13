@@ -849,7 +849,7 @@ async function runView(project, ctx, id, q, query) {
   const header = `<h1>${esc(heading)}${badge ? ` ${badge}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
 ${outcomeBlock(project, ctx, { id, first, found, inProgress, sources, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now, items, quota })}`;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>
-${now ? `<div data-live="run-${encodeURIComponent(summary.activeStep?.id ?? '')}">${header}</div>` : header}
+${now ? `<div data-live="run-${encodeURIComponent(summary.activeStep?.id ?? '')}"><div data-key="run-header" style="display:contents">${header}</div></div>` : header}
 <details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${lifecycle(drawn)}${stableLink(runHref(project, id))}</details>
 ${notes(live)}${card}${graph}

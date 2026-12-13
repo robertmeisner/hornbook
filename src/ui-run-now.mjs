@@ -73,11 +73,28 @@ export function nowNext({ id, status, logTime = -Infinity, workflow, drawn, summ
     ['What to do', action]];
   return `<section class="run-now" id="now-next" aria-label="Now and next"><h2>Now and next</h2>
 <dl class="now-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
-${details('Commands', `<ul class="now-commands">${commands.map(([c, description]) => `<li>${description}<div><code class="now-cmd">${esc(c)}</code><button type="button" class="now-copy" aria-label="Copy the command">Copy</button></div></li>`).join('')}</ul>`)}
+<div data-key="run-commands">${details('Commands', `<ul class="now-commands">${commands.map(([c, description]) => `<li>${description}<div><code class="now-cmd">${esc(c)}</code><button type="button" class="now-copy" aria-label="Copy the command">Copy</button></div></li>`).join('')}</ul>`)}</div>
 <script>${COPY}</script><style>${STYLE}</style></section>`;
 }
 
-const COPY = `document.addEventListener('click', function(event){
+const COPY = `// The live swap tries to focus Copy before it reopens Commands. Retry once after the swap.
+document.addEventListener('focusin', (event) => {
+  const button = event.target.closest('.now-copy');
+  if (!button) return;
+  const part = button.closest('[data-live]');
+  const command = button.previousElementSibling.textContent;
+  const observer = new MutationObserver(() => {
+    observer.disconnect();
+    if (document.activeElement !== document.body) return;
+    const next = [...part.querySelectorAll('.now-copy')].find(b => b.previousElementSibling.textContent === command);
+    next?.focus({ preventScroll: true });
+  });
+  observer.observe(part, { childList: true });
+  button.addEventListener('blur', () => queueMicrotask(() => {
+    if (button.isConnected) observer.disconnect();
+  }), { once: true });
+});
+document.addEventListener('click', function(event){
   const b = event.target.closest('.now-copy');
   if (!b) return;
   const text = b.previousElementSibling.textContent;

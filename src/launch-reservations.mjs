@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { archonJson, resolveTaskLaunch } from './archon.mjs';
+import { archonJson, launchLine, resolveTaskLaunch } from './archon.mjs';
 import { currentWorkflow } from './names.mjs';
-import { acquireDeliveryLock, deferredLaunch, knownAttemptRun, printedRun, lockProcess, lockRecord, taskLaunchInventory } from './task-launch.mjs';
+import { acquireDeliveryLock, deferredLaunch, knownAttemptRun, pendingAttempt, printedRun, lockProcess, lockRecord, taskLaunchInventory } from './task-launch.mjs';
 
 const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const startFile = (dir, id) => path.join(dir, 'start-' + id.replace(/[^\w.-]/g, '_') + '.lock');
@@ -92,7 +92,13 @@ export function admitBuild(project, id, actor, check, log) {
     const pending = new Map();
     // Confirmation can remove both files during the inventory read. Keep the unique log and read its ID at count time.
     const remember = (task, { project, log }) => pending.set(task, {
-      project, get run() { return log ? printedRun(log) : knownAttemptRun(dir, task); },
+      project,
+      get attempt() { return pendingAttempt(dir, task, log); },
+      get run() {
+        if (!log) return knownAttemptRun(dir, task);
+        // The supervisor also records runs discovered from inventory without printed output.
+        return printedRun(log) ?? launchLine(project, line => line.log === log)?.run;
+      },
     });
     for (const name of fs.readdirSync(dir)) {
       if (!/^build-.*\.lock$/.test(name)) continue;

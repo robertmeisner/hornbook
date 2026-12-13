@@ -308,6 +308,11 @@ const readAttempt = (file) => {
 export function printedRun(log) {
   try { return fs.readFileSync(log, 'utf8').match(RUN_ID)?.[1] ?? null; } catch { return null; }
 }
+export function pendingAttempt(dir, task, log) {
+  const saved = readAttempt(attemptFile(dir, task));
+  if (saved?.task === task && saved.log === log) return saved;
+}
+
 export function knownAttemptRun(dir, task) {
   if (typeof task !== 'string') return null;
   try { return printedRun(readAttempt(attemptFile(dir, task))?.log); } catch { return null; }
@@ -374,6 +379,23 @@ export function spawnTaskArchon(attempt, bin, args, { cwd, env, detached, engine
   return child;
 }
 
+function ownedByAttempt(saved, row) {
+  return saved.owner?.archon && row.metadata?.execution_owner?.host === saved.owner.host &&
+    row.metadata.execution_owner.pid === saved.owner.pid;
+}
+
+function sameAttemptMessage(saved, row) {
+  return !saved.before.includes(row.id) && row.workflow_name === saved.workflow &&
+    typeof row.user_message === 'string' && sha256(row.user_message.trim()) === saved.messageHash;
+}
+
+export function listedBuild(slot, row) {
+  const saved = slot.attempt;
+  const run = slot.run;
+  if (run) return run === row.id;
+  return saved && ownedByAttempt(saved, row) && sameAttemptMessage(saved, row);
+}
+
 // A no-start read is ordered after the owner check. Recheck the attempt bytes after reading Archon so a handoff
 // from a launcher to a supervisor or to Archon cannot pass unnoticed.
 export function inspectTaskLaunch(project, task, actor, inventory, { named, settle, onlyPending = false } = {}) {
@@ -392,10 +414,8 @@ export function inspectTaskLaunch(project, task, actor, inventory, { named, sett
   const gone = !saved.handoff && registrationImpossible(saved.owner);
   let rows;
   try { rows = inventory(); } catch (error) { throw deferredLaunch(`${pending}; ${error.message}`); }
-  const candidates = rows.filter((row) => row.id === run || (!saved.before.includes(row.id) && saved.owner?.archon &&
-    row.metadata?.execution_owner?.host === saved.owner.host && row.metadata.execution_owner.pid === saved.owner.pid));
-  const sameMessage = (row) => !saved.before.includes(row.id) && row.workflow_name === saved.workflow &&
-    typeof row.user_message === 'string' && sha256(row.user_message.trim()) === saved.messageHash;
+  const candidates = rows.filter((row) => row.id === run || (!saved.before.includes(row.id) && ownedByAttempt(saved, row)));
+  const sameMessage = (row) => sameAttemptMessage(saved, row);
   const matching = candidates.filter(sameMessage);
   const matched = matching.length === 1 && candidates.length === 1;
   const noStart = gone && candidates.length === 0 && !rows.some((row) => sameMessage(row) || row.possibleConflict && !staleRun(row));

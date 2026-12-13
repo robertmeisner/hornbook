@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { git } from './backlog-helpers.mjs';
 import { admitBuild } from '../src/launch-reservations.mjs';
-import { checkBuildCapacity, resolveTaskLaunch } from '../src/archon.mjs';
+import { appendRunsLine, checkBuildCapacity, resolveTaskLaunch } from '../src/archon.mjs';
 import { beginTaskAttempt, handoffTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { fixture } from './launch-fixture.mjs';
 
@@ -148,6 +148,10 @@ test('last place stays available when a build is named and confirmed during inve
     fs.writeFileSync(log, 'logs/' + run.id + '.jsonl\n');
     assert.ok(resolveTaskLaunch(p, 'DH-1', actor, () => rows).settled);
     first();
+    checkBuildCapacity(p, 'DH-2', { id: 'test' }, { rows }, pending);
+    // Inventory discovery also survives confirmation without a printed ID.
+    fs.writeFileSync(log, '');
+    appendRunsLine(p, { launch: randomUUID(), log, run: run.id });
     checkBuildCapacity(p, 'DH-2', { id: 'test' }, { rows }, pending);
   })();
 });

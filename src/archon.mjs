@@ -40,7 +40,7 @@ import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, keepRunRecords, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
-import { ACTIVE, RUN_ID, beginTaskAttempt, deferredLaunch, taskLaunchInventory, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
+import { ACTIVE, RUN_ID, beginTaskAttempt, listedBuild, deferredLaunch, taskLaunchInventory, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
@@ -2842,7 +2842,8 @@ function buildCount(rows, pending) {
   for (const row of rows) {
     if (currentWorkflow(row.workflow_name) !== 'hornbook-task' || !ACTIVE.includes(row.status)) continue;
     const task = taskIdInRun(row.user_message);
-    if (row.id && unlisted.get(task)?.run === row.id) unlisted.delete(task);
+    const slot = unlisted.get(task);
+    if (row.id && slot && listedBuild(slot, row)) unlisted.delete(task);
     count++;
   }
   return count + unlisted.size;

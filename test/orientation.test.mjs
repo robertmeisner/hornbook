@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { compareHb, compareVersions, hbId, projectsList, releaseChanges, thisHb, touchProject, versionsOf } from '../src/changes.mjs';
+import { compareHb, compareVersions, hbId, projectsFile, projectsList, releaseChanges, thisHb, touchProject, versionsOf } from '../src/changes.mjs';
 import { unknownWhy } from '../src/identity.mjs';
 import { activate } from '../src/project.mjs';
 import { agentSession, clearSession, markOriented, orientation, readsOnly, releaseGate, workflowStep } from '../src/session.mjs';
@@ -743,7 +743,7 @@ test('hb changes reads the install ledger and its history: each surface, the ful
   assert.equal(unknown.previousMissing, true);
 });
 
-test('hb projects lists every project with behind or current; the list is updated, and an unwritable list fails no command', () => {
+test('hb projects lists existing folders with behind or current; the list is updated, and an unwritable list fails no command', () => {
   const home = tmp('home');
   const me = { version: '2.0.0', fingerprint: 'f'.repeat(64) };
   const mk = (name) => { const dir = tmp(name); fs.mkdirSync(path.join(dir, '.harness')); fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: `${name}-1` })); return dir; };
@@ -753,6 +753,13 @@ test('hb projects lists every project with behind or current; the list is update
   assert.deepEqual(projectsList({ env: { HB_HOME: home }, me }).map((p) => [p.release, p.state]).sort(), [['a-1', 'current'], ['b-1', 'behind']]);
   touchProject(b, { env: { HB_HOME: home }, me });
   assert.deepEqual(projectsList({ env: { HB_HOME: home }, me }).map((p) => p.state), ['current', 'current']);
+  const env = { HB_HOME: home };
+  const stored = fs.readFileSync(projectsFile(env), 'utf8');
+  fs.rmSync(b, { recursive: true });
+  assert.deepEqual(projectsList({ env, me }).map((p) => p.path), [a]);
+  assert.equal(fs.readFileSync(projectsFile(env), 'utf8'), stored);
+  fs.mkdirSync(b);
+  assert.deepEqual(projectsList({ env, me }).map((p) => p.path), [a, b].sort());
   const blocked = tmp('blocked');
   fs.writeFileSync(path.join(blocked, '.hornbook'), 'a file where the folder should be');
   assert.match(touchProject(a, { env: { HB_HOME: blocked }, me }), /^cannot record this project in /);

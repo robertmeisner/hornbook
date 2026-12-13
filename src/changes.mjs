@@ -405,11 +405,13 @@ export function forgetProject(project, { env = process.env } = {}) {
   });
 }
 
-// hb projects: every project the list holds, with its release against this hb: behind when an older hb built it.
+// hb projects: projects whose folders still exist, with its release against this hb: behind when an older hb built it.
 export function projectsList({ env = process.env, me = thisHb() } = {}) {
-  const list = readJson(projectsFile(env), { projects: [] });
+  const { entries } = listedEntries(env);
   const state = { same: 'current', newer: 'behind', older: 'ahead', unknown: 'unknown' };
-  return (Array.isArray(list.projects) ? list.projects : []).map((p) => ({
+  return entries.filter((p) => {
+    try { return fs.statSync(p.path).isDirectory(); } catch { return false; }
+  }).map((p) => ({
     path: p.path, identity: p.identity, release: p.release ?? null, hb: hbId(p.hb), state: state[releaseOrder(me, { builder: p.builder ?? p.hb, activatedBy: p.activatedBy })], at: p.at ?? null,
   })).sort((a, b) => (a.path < b.path ? -1 : 1));
 }

@@ -210,9 +210,13 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
     build.started_at = new Date(T0 - 120 * MIN).toISOString();
     build.user_message = 'Backlog task DH-2110 (version abc): Task';
     stub.runs.set(build.id, { run: build, events: eventsFor({ review, audit: { ...review, model: 'other' } }) });
-    for (const width of [1440, 390]) for (const value of ['light', 'dark']) {
+    for (const width of [1440, 1280, 390]) for (const value of ['light', 'dark']) {
       const features = [{ name: 'prefers-color-scheme', value }];
       await withPage(browser, new URL('/p/shop/workflows', url).href, { width, features, preload }, async ({ evaluate }) => {
+        const bars = await evaluate(`Array.from(document.querySelectorAll('tr.selected .ov-bar, tr.selected .ov-bar > span'),
+          el => [el.offsetWidth, el.offsetHeight])`);
+        assert.equal(bars.length, 2, 'selected row has an elapsed bar and fill');
+        for (const [w, h] of bars) assert.ok(w >= 48 && h === 4, JSON.stringify({ width, value, bars }));
         const layout = await evaluate(`(() => {
           const row = document.querySelector('tr.selected'), box = row.closest('.runs-scroll');
           return [row.querySelector('.ov-over').textContent, row.querySelector('.run-step').textContent,
@@ -221,7 +225,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
         assert.match(layout[0], /over usual/);
         assert.match(layout[1], /review.*assigned high.*audit.*assigned high/);
         assert.equal(layout[2], 0, JSON.stringify(layout));
-        if (width === 1440) assert.ok(layout[3] >= 150, JSON.stringify(layout));
+        if (width >= 1280) assert.ok(layout[3] >= (width === 1440 ? 150 : 120), JSON.stringify(layout));
       });
     }
   });

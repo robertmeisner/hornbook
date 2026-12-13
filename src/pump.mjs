@@ -195,6 +195,8 @@ export function launchOutcomes(project) {
 // pump() sets memo.handover while it waits to hand over (DH-1965): no landing or review starts then, and memo.olderHb
 // is set when a launch met a release built by a newer hb.
 export async function pumpCycle({ actor, builds, grooms, total, land = false, lane: laneSize, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
+  // A landing can finish during a start. Leave the next lane to the next cycle.
+  const landingAtEntry = memo.landing;
   const refused = (memo.refused ??= new Map());
   const deferred = (memo.deferred ??= new Map());
   // A journal deferral a fresh status shows against another claim is not that claim's attempt: dropping it for the
@@ -445,13 +447,29 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   const conflicts = new Set();
   // The reason the last start gave for a launcher deferral or an ordinary refusal, so its caller can record it.
   let deferredReason = null, startError = null;
+  // A landing can request a repair while another cycle is launching a job.
+  const launch = async (dispatch) => {
+    const previous = memo.launch;
+    const turn = Promise.withResolvers();
+    memo.launch = turn.promise;
+    try {
+      if (previous) await previous;
+      if (previous && placeTaken()) return FULL;
+      return await dispatch(!!previous);
+    } finally {
+      if (memo.launch === turn.promise) delete memo.launch;
+      turn.resolve();
+    }
+  };
   // A start that fails is tried once more when retry() says so; the other results are final. `quiet` suppresses the
   // generic NEEDS COORDINATOR line: a refused retry of a deferred build is recorded and named once, in a later cycle.
-  const started = async (what, workflow, task, retry, receipt, quiet = false, subject) => {
+  const started = (...args) => launch(waited => dispatch(waited, ...args));
+  const dispatch = async (waited, what, workflow, task, retry, receipt, quiet = false, subject) => {
     deferredReason = null;
     startError = null;
-    if (placeTaken()) return FULL;
+    if (!waited && placeTaken()) return FULL;
     if (quotaBlocked(workflow)) return QUOTA;
+    if (waited && held(task, what)) return HELD;
     const start = () => io.start(workflow, task, receipt, profile, subject);
     let s = await start();
     if (!s?.run && !s?.noWork) holdAnswer(task, `the ${what} of ${task} that answered without a run`);
@@ -580,7 +598,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // Under --land and pumpConfirm the PO approves a groom whose READY gate misses only that approval (DH-1291). True when
   // recorded; null when the task is READY or later at this fresh read (approved since the brief, DH-1382); otherwise why
   // not, or false when --land is off.
-  const approved = (id) => {
+  const approved = async (id) => {
     if (!land) return false;
     if (brief.settings?.pumpConfirm?.value !== true) return 'the ledger setting pumpConfirm is off';
     if (busy(id)) return 'a run of it is running';
@@ -597,14 +615,14 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (accepted.length) return `its counted adjudication accepted the blocker finding${accepted.length === 1 ? '' : 's'} ${accepted.map((f) => `${f.receipt}#${f.finding}`).join(', ')}, which no new version or groom has addressed; groom ${id} again (hb run hornbook-groom --task ${id} --as <coordinator>) or approve READY by hand`;
     if (!poOf(id, roles)) return `${actor} is neither the PO of ${id} (${roles?.po || 'none'}) nor a PO delegate it recorded`;
     const channel = `approved by hb pump --land under the ledger setting pumpConfirm: the READY gate of ${id} missed only the PO approval of version ${roles.version}; READY recorded by ${actor} as the PO of ${id} or a PO delegate it recorded`;
-    try { io.ready(id, roles.version, channel); } catch (e) { return `READY was refused: ${String(e.message).slice(0, 300)}`; }
+    try { await io.ready(id, roles.version, channel); } catch (e) { return `READY was refused: ${String(e.message).slice(0, 300)}`; }
     say(`recorded READY for ${id} under pumpConfirm: its groom left only the PO approval missing`);
     return true;
   };
   for (const d of brief.decisions ?? []) {
     // A waiting split is the coordinator's write (DH-1909); it is no wait, so a passed groom is adjudicated as before.
     if (d.kind === 'split') { ask(`split:${d.task}`, d.task, 'its split', `split:${d.task}:${d.run}`, `split ${d.task} into its ${d.count} children: hb task split ${d.task} --run ${d.run} --as <coordinator>`); continue; }
-    const why = d.kind === 'po-approval' ? approved(d.task) : false;
+    const why = d.kind === 'po-approval' ? await approved(d.task) : false;
     if (why === null) continue;
     if (d.kind !== 'acceptance') waits.add(d.task);
     if (why === true) continue;
@@ -691,7 +709,10 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       if (placeTaken()) break;
       memo.tried.add(`handoff:${src.run}`);
       let out;
-      try { out = await io.handoff(src.run); } catch (e) { holdAnswer(src.task, `the handoff of run ${src.run}`); need(`handoff:${src.run}:error`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and its handoff failed: ${String(e.message).slice(0, 300)}; inspect it with hb run --handoff ${src.run} --as ${actor}`); continue; }
+      try {
+        out = await launch(() => io.handoff(src.run));
+        if (out === FULL) { memo.tried.delete(`handoff:${src.run}`); break; }
+      } catch (e) { holdAnswer(src.task, `the handoff of run ${src.run}`); need(`handoff:${src.run}:error`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and its handoff failed: ${String(e.message).slice(0, 300)}; inspect it with hb run --handoff ${src.run} --as ${actor}`); continue; }
       if (out?.state === 'started' && out.successor) {
         say(`run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and was continued as run ${out.successor}${out.reason ? ` (${out.reason})` : ''}`);
         runs.push({ id: out.successor, workflow: wf, task: src.task ?? null, status: 'running', live: true, stale: false, started: now, ended: now });
@@ -813,7 +834,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       const claim = readStatus(n.id)?.claim;
       const receipt = claim?.actor?.id === actor && claim.at === claims.get(n.id)?.since ? claim.receipt : undefined;
       const result = await startBuild(n.id, { receipt });
-      if (result === WAITING || result === FULL) memo.tried.delete(`idle:${n.id}`);
+      if (result === WAITING || result === HELD || result === FULL) memo.tried.delete(`idle:${n.id}`);
       if (result !== false) continue;
     }
     const build = n.stage === 'IMPLEMENTING' || n.action?.startsWith('repair:') ? last('hornbook-task', n.id) : null;
@@ -843,7 +864,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (proposal.taskVersion !== roles.version) return `${id} changed since the adjudication weighed it`;
     try { await io.confirm(run.id, out.proposal.digest); } catch (e) { return `its confirmation was refused: ${e.message}`; }
     const channel = `confirmed by hb pump under the ledger setting pumpConfirm: adjudication run ${run.id} rejects all ${findings.length} findings and accepts or defers none (proposal sha256 ${out.proposal.digest}); READY recorded by ${actor} as the PO of ${id} or a PO delegate it recorded`;
-    try { io.ready(id, proposal.taskVersion, channel); } catch (e) { return `the adjudication is confirmed, but READY was refused: ${e.message}`; }
+    try { await io.ready(id, proposal.taskVersion, channel); } catch (e) { return `the adjudication is confirmed, but READY was refused: ${e.message}`; }
     say(`confirmed adjudication ${run.id.slice(0, 8)} of ${id} (${findings.length} findings rejected, none accepted or deferred) and recorded READY under pumpConfirm`);
     memo.tried.add(`confirmed:${run.id}`);
     return true;
@@ -879,7 +900,9 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       if (receipt) { need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} (run ${adjudication.id}) is already recorded in ${receipt}; ${again}`); continue; }
       const why = await confirmed(t.id, adjudication);
       if (why !== true) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
-    } else if (!placeTaken() && !quotaBlocked('hornbook-adjudicate') && !memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && !heldRoutes('hornbook-adjudicate').length && once(`adjudicate:${groom.id}`)) await started('adjudication', 'hornbook-adjudicate', t.id);
+    } else if (!placeTaken() && !quotaBlocked('hornbook-adjudicate') && !memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && !heldRoutes('hornbook-adjudicate').length && once(`adjudicate:${groom.id}`)) {
+      if (await started('adjudication', 'hornbook-adjudicate', t.id) === HELD) memo.tried.delete(`adjudicate:${groom.id}`);
+    }
   }
 
   // (c) Builds first: claim and start the READY tasks hb task next proposes while a build place is free. With no
@@ -967,38 +990,40 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     // A groom hold (DH-1627) is on the list row, so a held task costs no status read; the fresh read below catches a new one.
     const holdOf = (x) => x?.groomHold && tell(`groom-hold:${t.id}:${x.groomHold.reason}`, `${t.id} is held from grooming (${x.groomHold.reason}); this pump grooms it once hb task groom-hold ${t.id} --clear --reason <why> is recorded`);
     if (t.groomHold) { holdOf(t); continue; }
-    if (!mineToStart(t.id, 'its groom') || held(t.id, 'groom')) continue;
-    // The list was read at the start of the cycle, and starting the runs before this one can take minutes: a task the
-    // PO approved meanwhile is no longer REFINING, so its stage is read again here. An unreadable stage starts nothing.
-    let fresh;
-    try { fresh = io.status(t.id); } catch (e) { tell(`status:${t.id}`, `${t.id}'s stage could not be read again (${e.message.slice(0, 200)}); this pump starts no groom of it now`); continue; }
-    if (fresh?.stage !== 'REFINING' || fresh.condition) {
-      tell(`stage:${t.id}:${fresh?.stage}:${fresh?.condition ?? ''}`, `${t.id} is ${fresh?.stage ?? 'of no known stage'}${fresh?.condition ? ` and ${fresh.condition}` : ''} now, no longer REFINING with no condition as this cycle's list said; this pump skips its groom`);
-      continue;
-    }
-    if (fresh.groomHold) { holdOf(fresh); continue; }
-    // A confirmed lane skips grooming when only the PO's approval is missing.
-    const ready = fresh.gates?.find((gate) => gate.into === 'READY');
-    if (fresh.fastLane?.selected && ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') continue;
-    if (fresh.fastLaneProposal?.eligible) {
-      need(`fast-lane:${t.id}`, `inspect the fast-lane proposal for ${t.id}, then confirm with ${fresh.fastLaneProposal.command}`);
-      continue;
-    }
-    // A groom now would find the code a declared dependency adds missing (DH-1307); said once per task and list.
-    if (fresh.dependencyWaits?.length) {
-      const list = fresh.dependencyWaits.join(', ');
-      tell(`dependency-wait:${t.id}:${list}`, `${t.id} waits (${list}); this pump grooms it once each dependency is DONE or overridden with hb task override ${t.id} --dependency <id> --reason <why>`);
-      continue;
-    }
-    // The read takes seconds; a hand launch may have begun meanwhile.
-    if (held(t.id, 'groom')) continue;
-    once(key);
-    const prior = last('hornbook-groom', t.id);
-    if (prior && redraft(t, prior)) tell(`declined:${t.id}:${t.declined}`, `${t.id}: the PO declined the version its last groom (run ${prior.id}) produced, at ${t.declined}; grooming it again`);
-    else if (stopped.has(t.id)) say(`${t.id}'s last groom (run ${stopped.get(t.id)}) was stopped from outside and recorded as interrupted; this pump grooms ${t.id} again`);
-    const result = await started('groom', 'hornbook-groom', t.id);
+    const result = await launch(() => {
+      if (!mineToStart(t.id, 'its groom') || held(t.id, 'groom')) return HELD;
+      // The list was read at the start of the cycle, and starting the runs before this one can take minutes: a task the
+      // PO approved meanwhile is no longer REFINING, so its stage is read again here. An unreadable stage starts nothing.
+      let fresh;
+      try { fresh = io.status(t.id); } catch (e) { tell(`status:${t.id}`, `${t.id}'s stage could not be read again (${e.message.slice(0, 200)}); this pump starts no groom of it now`); return HELD; }
+      if (fresh?.stage !== 'REFINING' || fresh.condition) {
+        tell(`stage:${t.id}:${fresh?.stage}:${fresh?.condition ?? ''}`, `${t.id} is ${fresh?.stage ?? 'of no known stage'}${fresh?.condition ? ` and ${fresh.condition}` : ''} now, no longer REFINING with no condition as this cycle's list said; this pump skips its groom`);
+        return HELD;
+      }
+      if (fresh.groomHold) { holdOf(fresh); return HELD; }
+      // A confirmed lane skips grooming when only the PO's approval is missing.
+      const ready = fresh.gates?.find((gate) => gate.into === 'READY');
+      if (fresh.fastLane?.selected && ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') return HELD;
+      if (fresh.fastLaneProposal?.eligible) {
+        need(`fast-lane:${t.id}`, `inspect the fast-lane proposal for ${t.id}, then confirm with ${fresh.fastLaneProposal.command}`);
+        return HELD;
+      }
+      // A groom now would find the code a declared dependency adds missing (DH-1307); said once per task and list.
+      if (fresh.dependencyWaits?.length) {
+        const list = fresh.dependencyWaits.join(', ');
+        tell(`dependency-wait:${t.id}:${list}`, `${t.id} waits (${list}); this pump grooms it once each dependency is DONE or overridden with hb task override ${t.id} --dependency <id> --reason <why>`);
+        return HELD;
+      }
+      // The read takes seconds; a hand launch may have begun meanwhile.
+      if (held(t.id, 'groom')) return HELD;
+      once(key);
+      const prior = last('hornbook-groom', t.id);
+      if (prior && redraft(t, prior)) tell(`declined:${t.id}:${t.declined}`, `${t.id}: the PO declined the version its last groom (run ${prior.id}) produced, at ${t.declined}; grooming it again`);
+      else if (stopped.has(t.id)) say(`${t.id}'s last groom (run ${stopped.get(t.id)}) was stopped from outside and recorded as interrupted; this pump grooms ${t.id} again`);
+      return dispatch(false, 'groom', 'hornbook-groom', t.id);
+    });
     if (result === true) ng++;
-    if (result === WAITING || result === FULL) memo.tried.delete(key);
+    if (result === WAITING || result === HELD || result === FULL) memo.tried.delete(key);
   }
 
   // Under pumpConfirm a recheck whose passed proposal on code selects no finding and adds none but should, nit or advice
@@ -1031,9 +1056,10 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     let due = null;
     try { const f = io.retro(); due = retroDue(f.setting, { ...f, now }); } catch (e) { need(`retro:${e.message}`, `the delivery retrospective's cadence could not be read: ${String(e.message).slice(0, 300)}; this pump starts none until it can`); }
     if (due?.due && !quotaBlocked(RETRO) && !heldRoutes(RETRO).length && once(`retro:${due.since}`)) {
-      const s = await io.start(RETRO, undefined, undefined, profile);
+      const s = await launch(() => io.start(RETRO, undefined, undefined, profile));
       const { value, every } = due.progress[due.reached];
-      if (s?.run) {
+      if (s === FULL) memo.tried.delete(`retro:${due.since}`);
+      else if (s?.run) {
         say(`delivery retrospective started: run ${s.run} (${due.reached} ${value} of ${every} since ${due.since})`);
         runs.push({ id: s.run, workflow: RETRO, task: null, status: 'running', live: true, stale: false, started: now, ended: now });
       } else if (!s?.noWork) {
@@ -1084,7 +1110,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // ends. An error its own steps do not catch is said once and ends only that landing.
   let releaseOn, activation, waiting, limited;
   await repairConflicts();
-  if (land && !memo.landing && !memo.handover) {
+  if (land && !landingAtEntry && !memo.landing && !memo.handover) {
     memo.landing = landing().catch((e) => say(`landing stopped: ${e.message}`)).finally(() => { memo.landing = null; });
   }
   return memo.landing ? { builds: nb, grooms: ng, landing: memo.landing } : { builds: nb, grooms: ng };
@@ -1208,7 +1234,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       if (!receipt || held(n.id, 'adjudication') || heldRoutes('hornbook-adjudicate').length) return false;
       once(key);
       const result = await started('adjudication', 'hornbook-adjudicate', n.id, undefined, undefined, false, 'code');
-      if (result === WAITING || result === QUOTA || result === FULL) memo.tried.delete(key);
+      if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
       return true;
     }
     once(key);
@@ -1589,15 +1615,15 @@ export function projectIo(project, actor) {
   const rolesOf = (t) => {
     return { ...t.meta, po: t.roles?.po?.holder ?? t.meta.po, coordinator: t.roles?.coordinator?.holder ?? t.meta.coordinator, coordinators: t.coordinators, version: t.version, material: openQuestions(t).filter((q) => q.material).length };
   };
-  const hb = (args, timeout, env) => run(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, ...startEnv(env) });
+  const hb = (exec, args, timeout, env) => exec(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, ...startEnv(env) });
   return {
     project,
     runs: () => inventoryRuns(project),
     // Read afresh each cycle, and recorded in the project's state folder each cycle.
     quota: () => ({ readings: readQuota({ env: process.env }).rows, workflows: releaseWorkflowAccounts(project) }),
     handoffs: () => handoffSources(project),
-    handoff(run) {
-      const r = hb(['run', '--handoff', run, '--as', actor, '--json'], 30 * 60000);
+    async handoff(run) {
+      const r = await hb(runAsync, ['run', '--handoff', run, '--as', actor, '--json'], 30 * 60000);
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     saveQuota: (rows) => writeQuota(project, rows),
@@ -1620,8 +1646,8 @@ export function projectIo(project, actor) {
     },
     // A stale run's release after a restart (DH-1972): its work saved first, abandoned only when nothing is lost.
     releaseStale: (id) => releaseStaleRun(project, id, actor),
-    check(id) {
-      const r = hb(['run', '--check', id, '--as', actor, '--json'], 30 * 60000);
+    async check(id) {
+      const r = await hb(runAsync, ['run', '--check', id, '--as', actor, '--json'], 30 * 60000);
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     // A paused hornbook-task run at the decision wait: its items from the artifacts, and which of them already have the
@@ -1654,14 +1680,14 @@ export function projectIo(project, actor) {
         return artifacts ? readJson(path.join(artifacts, 'classification/results.json')) : null;
       } catch { return null; }
     },
-    answer(id) {
-      const r = hb(['run', '--answer', id, '--as', actor, '--json'], 10 * 60000);
+    async answer(id) {
+      const r = await hb(runAsync, ['run', '--answer', id, '--as', actor, '--json'], 10 * 60000);
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     // An explicit profile goes to every fresh run's own hb run; a run that exists keeps the one it started with.
-    start(workflow, task, receipt, profile, subject) {
+    async start(workflow, task, receipt, profile, subject) {
       const env = receipt ? { ...process.env, HB_PUMP_CLAIM_RECEIPT: receipt } : undefined;
-      const r = hb(startArgs(workflow, task, actor, profile, subject), 10 * 60000, env);
+      const r = await hb(runAsync, startArgs(workflow, task, actor, profile, subject), 10 * 60000, env);
       return pumpStartResult(r);
     },
     propose(n) {
@@ -1733,7 +1759,7 @@ export function projectIo(project, actor) {
     },
     // Confirms an adjudication by the digest of the proposal just read, through hb run --check as a coordinator would.
     confirm(id, digest) {
-      const r = hb(['run', '--check', id, '--as', actor, '--digest', digest, '--json'], 30 * 60000);
+      const r = hb(run, ['run', '--check', id, '--as', actor, '--digest', digest, '--json'], 30 * 60000);
       let out;
       try { out = JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
       if (!r.ok || !out?.recorded?.receipt) throw new Error(String(out?.problems?.[0] ?? reason(r)));
@@ -1749,7 +1775,7 @@ export function projectIo(project, actor) {
         return taskScript(project, ['refresh', id, '--as', actor, '--json'], { timeout: 5 * 60000 });
       } finally { release(); }
     },
-    ready: (id, version, channel) => taskScript(project, ['ready', id, '--channel', channel, '--expect-version', version, '--as', actor, '--json']),
+    ready: (id, version, channel) => taskScript(project, ['ready', id, '--channel', channel, '--expect-version', version, '--as', actor, '--json'], { exec: runAsync }),
     // The brief is the cycle's first read of the ledger and fetches it; the list then reads the same snapshot.
     brief: () => taskScript(project, ['brief', '--json']),
     refining: () => taskScript(project, ['list', '--status', 'REFINING', '--no-fetch', '--json']).tasks,

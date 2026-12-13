@@ -120,7 +120,7 @@ test('Help lists the view sentence after the sidebar views and before the Manual
 
 test('Help leaves 16px between the view heading and its cards', () => {
   const help = buildViews().find((view) => view.id === 'help');
-  assert.match(help.style, /\.help-inner>h2\{[^}]*margin-bottom:16px[;}]/);
+  assert.match(help.style, /\.help-inner>h2:has\(\+\.help-grid\)\{[^}]*margin-bottom:16px[;}]/);
 });
 
 // DH-1478: Help's "What each view shows" is a grid of one card per view; the other sections are `help-box` panels.

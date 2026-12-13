@@ -1138,9 +1138,14 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // awaited, so later cycles keep starting builds and grooms while the suite runs, and none starts a second lane until it
   // ends. An error its own steps do not catch is said once and ends only that landing.
   let releaseOn, activation, waiting, limited;
+  let prepared = false;
   await repairConflicts();
   if (land && !landingAtEntry && !memo.landing && !memo.handover) {
-    memo.landing = landing().catch((e) => say(`landing stopped: ${e.message}`)).finally(() => { memo.landing = null; });
+    memo.landing = landing().catch((e) => say(`landing stopped: ${e.message}`)).finally(() => {
+      memo.landing = null;
+      // An empty or refused lane probe must not turn a quiet pump into a busy loop.
+      if (prepared) memo.wake?.();
+    });
   }
   return memo.landing ? { builds: nb, grooms: ng, landing: memo.landing } : { builds: nb, grooms: ng };
 
@@ -1420,6 +1425,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       if (await drop('no task joined the lane')) { conflicted(null, prep); await repairConflicts(); }
       return;
     }
+    prepared = true;
     const reportRecheck = (r, why) => {
       need(`land:recheck:${r.task}:${r.run ?? r.reason}`, `the recheck${r.run ? ` ${r.run}` : ''} of ${r.task} is not confirmed by this pump: ${why}; the lane of ${ids.join(' ')} needs its confirmation before landing`);
     };
@@ -1910,12 +1916,19 @@ export async function reexecPump(project, { actor, builds, grooms, total, profil
   child.unref();
 }
 
+export function pumpSleep(ms, wake) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    wake?.then(() => { clearTimeout(timer); resolve(); });
+  });
+}
+
 // Runs the cycles. It ends after its cycle limit and says so; the runs it started keep going without it. Before each
 // cycle after the first it hands over to a new pump, with the cycles left, when the active release or the hb code changed,
 // and returns without waiting for it.
 export async function pump(project, actor, {
   builds, grooms = GROOMS, total, cycles = CYCLES, once = false, profile, land = false, lane, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
-  say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = pumpSleep,
   drift = () => hbState(project), reexec = (args) => reexecPump(project, args), now = Date.now,
 } = {}) {
   // A workflow node performs its own assignment; it starts no runs and claims nothing.
@@ -1960,7 +1973,15 @@ export async function pump(project, actor, {
       memo.olderHb = false;
       try { places = await pumpCycle({ actor, builds, grooms, total, land, lane, io, say, memo, profile, now: now() }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
       // A hand-over that is due waits for no interval.
-      if (c < limit && !(why && (memo.olderHb || !memo.landing))) await sleep(intervalMs);
+      if (c < limit && !(why && (memo.olderHb || !memo.landing))) {
+        if (!memo.landing) await sleep(intervalMs);
+        else {
+          const wake = Promise.withResolvers();
+          memo.wake = wake.resolve;
+          try { await Promise.race([sleep(intervalMs, wake.promise), wake.promise]); }
+          finally { delete memo.wake; }
+        }
+      }
     }
     await memo.landing;
     await memo.review;

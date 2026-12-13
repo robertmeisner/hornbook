@@ -4,10 +4,12 @@ import { randomUUID } from 'node:crypto';
 import { runRows } from '../components/backlog/lib/groom.mjs';
 import { journalIdentity, journalReview, reviewText, scanJournal } from '../components/backlog/lib/run-journal.mjs';
 import { workflowStep } from './agent-session.mjs';
-import { archonJson, operatorStops, otherEngineTaskRows } from './archon.mjs';
+import { archonJson, isOperatorStop, operatorStops, otherEngineTaskRows, stopOccurrence } from './archon.mjs';
 import { authorize, directory, readRegular, windowsPrivacy } from './delivery-lock-recovery.mjs';
+import { blocking, journalFiles, lockDir } from './integrate.mjs';
+import { launchesOf } from './quota-failover.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
-import { ACTIVE, lockProcess, lockRecord, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
+import { ACTIVE, RUN_ID, lockProcess, lockRecord, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, sha256 } from './util.mjs';
 
 const checks = 'Independently reconcile original host launches, Archon history, run and stop records and ledger decisions. '
@@ -23,21 +25,54 @@ function snapshot(project, actor) {
   const review = journalReview(project, bytes, ranges, actor);
   if (directory(project) !== path.dirname(path.dirname(review.acknowledgement))) conflict('Unsafe project directory');
   if (identity !== review.identity) conflict('Journal replaced while reading');
-  return { review, rows, bytes, token: sha256(JSON.stringify([review, String(info.ctimeNs)])) };
+  return { review, rows, token: sha256(JSON.stringify([review, String(info.ctimeNs)])) };
 }
 
 function checkWriters(project, review, held) {
   const dir = path.dirname(path.dirname(review.acknowledgement));
-  if (fs.readdirSync(dir).some(name => /^(start-|build-|launch-|admission|delivery\.lock\.)|\.takeover$/.test(name) || (!held && name === 'delivery.lock')))
+  if (fs.readdirSync(dir).some(name => /^(start-|build-|launch-|admission|delivery-|delivery\.lock\.)|\.takeover$/.test(name) || (!held && name === 'delivery.lock')))
     conflict('Outstanding launch or delivery reservation');
   const locks = git(project, 'for-each-ref', '--count=1', '--format=%(refname)', 'refs/hb/record/');
   if (!locks.ok || locks.stdout.trim()) conflict('Cannot rule out an active run recorder');
+  const folder = lockDir(project);
+  if (fs.lstatSync(folder, { throwIfNoEntry: false }) && fs.readdirSync(folder).some(name => /\.lock(?:\.recover)?$/.test(name)))
+    conflict('Outstanding integration reservation');
+  const integrations = new Map();
+  for (const { j, file } of journalFiles(project, file => JSON.parse(readRegular(file).bytes))) {
+    if (!j?.run || blocking(j) || path.basename(file) !== j.run + '.json' || currentWorkflow(j.workflow) !== 'hornbook-integrate')
+      conflict('Unresolved integration journal');
+    integrations.set(j.run, j);
+  }
+  return integrations;
 }
 
-function reconcile(project, { review, rows, bytes }, held) {
-  checkWriters(project, review, held);
-  if ([...operatorStops(project).values()].some(row => !row.operatorStopResolution)) conflict('Unresolved operator stop');
-  const { runs, intents } = runRows(bytes.toString());
+function checkHandoffs(rows, settled) {
+  for (const [index, row] of rows.entries()) {
+    const handoff = row.quotaHandoff;
+    if (handoff?.state !== 'intent') continue;
+    const { intent, occurrence } = handoff;
+    if (!row.run || !intent || !occurrence) conflict('Incomplete quota handoff');
+    const later = rows.slice(index + 1);
+    const attempts = later.filter(r => r.run === row.run && r.quotaHandoff?.intent === intent &&
+      r.quotaHandoff.occurrence === occurrence).map(r => r.quotaHandoff);
+    const successors = new Set(launchesOf(later, intent).map(r => {
+      const source = r.quotaSource ?? r.deliveryLaunch.quotaSource;
+      if (source.run !== row.run || source.occurrence !== occurrence) conflict('Conflicting quota handoff');
+      return r.run;
+    }));
+    for (const h of attempts) if (h.state === 'started') successors.add(h.successor);
+    if (attempts.some(h => h.state === 'held' && h.noStart === true)) {
+      if (successors.size) conflict('Conflicting quota handoff');
+    } else if (successors.size !== 1 || successors.has(row.run) || !settled.has([...successors][0]))
+      conflict('Unresolved quota handoff');
+  }
+}
+
+function reconcile(project, { review, rows }, held) {
+  const integrations = checkWriters(project, review, held);
+  const stops = operatorStops(project, rows);
+  if ([...stops.values()].some(row => !['abandoned', 'resumed'].includes(row.operatorStopResolution))) conflict('Unresolved operator stop');
+  const { runs, intents } = runRows(rows);
   if (intents.size || [...runs.values()].some(run => run.started && !run.ended))
     conflict('Unresolved journal launch');
   const settled = new Set(), launches = new Map(), logs = new Set(), results = new Map();
@@ -55,6 +90,7 @@ function reconcile(project, { review, rows, bytes }, held) {
     if (row.log && row.run) logs.add(row.log);
     if (row.run && (['passed', 'blocked', 'interrupted', 'failed'].includes(row.verdict) || row.retired)) settled.add(row.run);
   }
+  checkHandoffs(rows, settled);
   for (const [id, run] of runs) {
     if (run.paused || (run.started && !settled.has(id))) conflict('Unresolved run or stop');
   }
@@ -73,14 +109,6 @@ function reconcile(project, { review, rows, bytes }, held) {
         record.provenance?.criteriaSnapshot?.id !== launches.get(id) || (record.operatorStop && !record.operatorStopResolution))
       conflict('Conflicting local task result or stop');
   }
-  const state = statePath(project);
-  for (const name of fs.readdirSync(state).filter(name => /^last-run-.*\.log$/.test(name))) {
-    const log = path.join(state, name);
-    const text = readRegular(log).bytes.toString();
-    const pid = Number(text.match(/^supervisor-pid (\d+)$/m)?.[1]);
-    if (!logs.has(log) || !/^archon exited /m.test(text) || !Number.isSafeInteger(pid) || pid <= 0 || lockProcess(pid).state !== 'dead')
-      conflict('Unresolved host launch log');
-  }
   let inventory;
   try {
     inventory = taskLaunchInventory(project, null, (dir, args) => {
@@ -91,9 +119,33 @@ function reconcile(project, { review, rows, bytes }, held) {
   } catch { conflict('Cannot verify Archon inventory'); }
   for (const run of inventory) {
     if (ACTIVE.includes(run.status) || run.status === 'paused' || run.possibleConflict) conflict('Active or uncertain Archon run');
+    if (isOperatorStop(run)) {
+      const stop = stops.get(run.id);
+      if (!stop?.operatorStopResolution || stop.operatorStop.occurrence !== stopOccurrence(run) ||
+          currentWorkflow(stop.workflow) !== currentWorkflow(run.workflow_name)) conflict('Unresolved Archon operator stop');
+    }
     if (currentWorkflow(run.workflow_name) === 'hornbook-task' &&
         (!launches.has(run.id) || !settled.has(run.id) || taskIdInRun(run.user_message) !== launches.get(run.id)))
       conflict('Archon build lacks a matching host launch and result');
+  }
+  const state = statePath(project);
+  for (const name of fs.readdirSync(state).filter(name => /^last-run-.*\.log$/.test(name))) {
+    const log = path.join(state, name);
+    const text = readRegular(log).bytes.toString();
+    if (/^last-run-\d+(?:-[a-f0-9]{16})?\.log$/.test(name) && !logs.has(log)) {
+      const ids = new Set(Array.from(text.matchAll(new RegExp(RUN_ID, 'g')), match => match[1]));
+      if (ids.size !== 1) conflict('Unresolved foreground launch log');
+      const [id] = ids;
+      const journal = integrations.get(id);
+      const run = inventory.find(r => r.id === id);
+      if (!run || run.attributionUnknown || !settled.has(id) || currentWorkflow(results.get(id)?.workflow) !== currentWorkflow(run.workflow_name)
+          || (currentWorkflow(run.workflow_name) === 'hornbook-integrate' && (!journal?.message || journal.message !== run.user_message)))
+        conflict('Unresolved foreground launch log');
+      continue;
+    }
+    const pid = Number(text.match(/^supervisor-pid (\d+)$/m)?.[1]);
+    if (!logs.has(log) || !/^archon exited /m.test(text) || !Number.isSafeInteger(pid) || pid <= 0 || lockProcess(pid).state !== 'dead')
+      conflict('Unresolved host launch log');
   }
 }
 

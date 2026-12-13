@@ -156,7 +156,7 @@ test('Archon operator stops require resolution of the same occurrence', t => {
   cli(apply(token), /operator stop/i);
   const occurrence = JSON.stringify([run.completed_at, null]);
   appendRunsLine(p, { run: uuid, workflow: run.workflow_name, operatorStop: { reason: 'outcome_unknown', occurrence } });
-  appendRunsLine(p, { run: uuid, occurrence, operatorStopResolution: { action: 'cancelled' } });
+  appendRunsLine(p, { run: uuid, occurrence, operatorStopResolution: 'abandoned' });
   cli(preview);
   run.completed_at = '2026-01-03T00:00:00Z';
   writeJsonFile(root, 'listing', { total: 1, runs: [run] });
@@ -166,7 +166,7 @@ test('Archon operator stops require resolution of the same occurrence', t => {
 test('invalid UTF-8 cannot resolve an intact stop', t => {
   const { p, file, cli } = fixture(t);
   appendRunsLine(p, { run: uuid, operatorStop: { reason: 'outcome_unknown', occurrence: 'one' } });
-  fs.appendFileSync(file, Buffer.concat([Buffer.from(`{"run":"${uuid}","occurrence":"one","operatorStopResolution":"`),
+  fs.appendFileSync(file, Buffer.concat([Buffer.from(`{"run":"${uuid}","occurrence":"one","operatorStopResolution":"resumed","note":"`),
     Buffer.from([255]), Buffer.from('"}\n')]));
   cli(preview, /operator stop/i);
 });

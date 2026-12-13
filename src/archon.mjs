@@ -1466,9 +1466,9 @@ export const isOperatorStop = (detail) => detail?.status === 'failed' && detail.
   && OPERATOR_STOP_WORKFLOWS.includes(currentWorkflow(detail.workflow_name));
 
 // Only these host-written rows change the hold. Ordinary verdicts, attempts and inventory rows cannot replace them.
-export function operatorStops(project) {
+export function operatorStops(project, rows = journalLines(project)) {
   const stops = new Map();
-  for (const row of journalLines(project)) {
+  for (const row of rows) {
     if (row.operatorStop?.reason === 'outcome_unknown') stops.set(row.run, row);
     else if (row.operatorStopEvent && stops.get(row.run)?.operatorStop.occurrence === row.occurrence) {
       const hold = stops.get(row.run);
@@ -1525,7 +1525,7 @@ const sameCheckout = (one, two) => typeof one === 'string' && typeof two === 'st
 const stopDisplay = (value) => typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 1200) : '';
 const stopTask = (value) => String(value ?? '').match(/^Backlog task ([\w-]+) /)?.[1] ?? null;
 const failedWithUnknownOutcome = (event) => event.event_type === 'workflow_failed' && event.data?.exit_reason === 'outcome_unknown';
-const stopOccurrence = (detail) => JSON.stringify([detail.completed_at ?? null, detail.metadata?.execution_claim ?? null]);
+export const stopOccurrence = (detail) => JSON.stringify([detail.completed_at ?? null, detail.metadata?.execution_claim ?? null]);
 
 // Called with the record lock held. Verify the run independently of how far its steps got through Hornbook's gates.
 function recordOperatorStop(project, runId, detail, read, started, known) {

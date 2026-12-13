@@ -844,13 +844,19 @@ test('when Archon\'s run list cannot be read, Running and Paused show the unknow
   assert.ok(section(body, 'ov-running').includes('shop: Archon&#39;s run list is unavailable (archon: connection refused)'), 'the reason stays in the Running now note');
 });
 
-test('All projects counts an open landing in Running with no runs', async () => {
+test('All projects counts an open landing in Running and keeps each count with its word', async () => {
   const shop = inProcess('shop');
   shop.project.dir = fs.mkdtempSync(path.join(TEST_TMP, 'overview-lane-'));
   writeJson(statePath(shop.project.dir, 'integration/lane', 'current.json'), {
     id: 'lane-1', integration: 'main', at: iso(T0), steps: [{ task: 'DH-1', merge: 'a1' }],
   });
-  assert.deepEqual(summaryOf(await shop.render(true))[0][2], ['/p/shop/workflows', '0 runs · 1 landing']);
+  const runningCell = async () => summaryOf(await shop.render(true))[0][2];
+  const [href, empty] = await runningCell();
+  assert.deepEqual([href, text(empty)], ['/p/shop/workflows', '0 runs · 1 landing']);
+
+  RUNS.set(shop.project, [runObject({ id: 'run-1', workflow: 'hornbook-task', status: 'running', codebase: { id: 'cb1' } })]);
+  assert.equal((await runningCell())[1], '<span class="ov-nowrap">1 run</span> · <span class="ov-nowrap">1 landing</span>');
+  assert.match(OVERVIEW_VIEW.style, /\.ov-nowrap\{white-space:nowrap\}/);
 });
 
 test('All projects separates runs and landings in the header and each Running cell', async () => {
@@ -864,5 +870,5 @@ test('All projects separates runs and landings in the header and each Running ce
   const running = await runningCount(projects, async (p) => ({ runs: RUNS.get(p) }));
   const html = shell(projects, shop.project, 'overview', '', { views: [], pagePort: 1, all: true, running });
   assert.deepEqual([/<span class="counter running">(.*?)<\/span><\/a>/.exec(html)[1].replace(/<[^>]+>/g, ''),
-    ...summaryOf(await shop.render(true, [lab.project])).map((r) => r[2][1])], ['4 runs · 1 landing', '3 runs · 1 landing', '1 run']);
+    ...summaryOf(await shop.render(true, [lab.project])).map((r) => text(r[2][1]))], ['4 runs · 1 landing', '3 runs · 1 landing', '1 run']);
 });

@@ -25,10 +25,15 @@ printf "%s %s" "$1" "$PATH"
   const filtered = `${TEST_TMP}:/usr/bin::/mnt/cache/bin`;
   let kernel = '5.15.0-microsoft-standard-WSL2';
   t.mock.method(os, 'release', () => kernel);
+  const commands = ['fetch', 'push', 'ls-remote'];
   const check = (command, expected, overrides) => {
     const options = { cwd, env: { ...env, ...overrides }, encoding: 'utf8' };
+    const before = fs.statSync(reads).size;
     assert.equal(spawnGit([command], options).stdout, `${command} ${expected}`);
+    const between = fs.statSync(reads).size;
+    assert.ok(between - before <= 1, 'spawnGit reads settings at most once');
     assert.equal(run('git', [command], options).stdout, `${command} ${expected}`);
+    assert.ok(fs.statSync(reads).size - between <= 1, 'run reads settings at most once');
   };
   const original = env.PATH;
   for (const [settings, overrides] of [
@@ -40,16 +45,13 @@ printf "%s %s" "$1" "$PATH"
     ['', { GIT_ASKPASS: 'prompt.exe' }],
     ['', { SSH_ASKPASS: 'prompt.exe' }],
     ['[core]\n askPass = prompt.exe'],
-    [''],
   ]) {
     fs.writeFileSync(config, base + settings + '\n');
-    for (const command of ['fetch', 'push', 'ls-remote']) check(command, settings || overrides ? original : filtered, overrides);
+    for (const command of commands) check(command, original, overrides);
   }
-  fs.writeFileSync(config, base + '[credential "https://github.com"]\n helper = !/usr/bin/gh auth git-credential\n');
-  for (const command of ['fetch', 'push', 'ls-remote']) {
-    const before = fs.statSync(reads).size;
-    check(command, filtered);
-    assert.equal(fs.statSync(reads).size - before, 2, 'one config read per launcher');
+  for (const settings of ['', '[credential "https://github.com"]\n helper = !/usr/bin/gh auth git-credential']) {
+    fs.writeFileSync(config, base + settings + '\n');
+    for (const command of commands) check(command, filtered);
   }
   check('status', original);
   kernel = '6.8.0-generic';

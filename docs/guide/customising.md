@@ -19,7 +19,7 @@ A consumer customises `hornbook.json` fields, adds its own components and projec
 - **Jev for the two reading checks:** see [Jev mode](models.md#jev-mode).
 - **Planned in Hornbook itself:** adding other coding tools, such as Gemini CLI, through one adapter per tool.
 
-On WSL, hb speeds up Git credential lookups by leaving Windows drive folders such as `/mnt/c/Windows` out of `PATH` only for its own `git fetch`, `git push` and `git ls-remote` commands.
+On WSL, hb speeds up Git credential lookups by leaving Windows drive folders such as `/mnt/c/Windows` out of `PATH` only for its own `git fetch`, `git push` and `git ls-remote` commands, unless Git’s settings or environment name an `.exe` program for SSH or credentials.
 
 ### Your own version of a workflow skill
 

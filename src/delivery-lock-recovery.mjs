@@ -77,6 +77,26 @@ function windowsPrivacy(create) {
     throw new Error('cannot verify private recovery permissions on Windows');
 }
 
+// Restore without clobbering a later arrival. A filesystem may forbid linking another owner's file.
+function restoreReplacement(candidate, lock) {
+  const saved = identity(stat(candidate));
+  try {
+    fs.linkSync(candidate, lock);
+    fs.unlinkSync(candidate);
+  } catch (error) {
+    if (error.code !== 'EPERM' || fs.lstatSync(lock, { throwIfNoEntry: false })) throw error;
+    if (process.platform === 'win32') {
+      const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+      run(shell, ['-NoProfile', '-NonInteractive', '-Command', '[IO.File]::Move($env:HB_SAVED_LOCK, $env:HB_LOCK_PATH)'],
+        { env: { ...process.env, HB_SAVED_LOCK: candidate, HB_LOCK_PATH: lock } });
+    } else {
+      run('/bin/mv', [process.platform === 'linux' ? '-nT' : '-n', candidate, lock]);
+    }
+  }
+  if (identity(stat(lock)) !== saved || fs.lstatSync(candidate, { throwIfNoEntry: false }))
+    throw new Error('could not verify restored lock');
+}
+
 export function recoverDeliveryLock(project, actor, expected, confirm = false) {
   if ((expected !== undefined) !== confirm) throw new Error('apply requires both --expect-lock and --confirm-inactive-everywhere');
   if (confirm && workflowStep(project)) throw new Error('a workflow step cannot recover its protected project');
@@ -150,6 +170,8 @@ export function recoverDeliveryLock(project, actor, expected, confirm = false) {
     const retired = 'original-' + randomUUID();
     if (fs.readdirSync('.').some(name => name !== backup)) throw new Error('unexpected file in backup directory');
     // Pin without moving the shared name. A failed check only needs to undo our private link.
+    const candidate = 'candidate-' + randomUUID();
+    let captured = false;
     fs.linkSync(lock, retired);
     try {
       const pinnedLock = readRegular(retired, 2n);
@@ -159,9 +181,23 @@ export function recoverDeliveryLock(project, actor, expected, confirm = false) {
       checkActivity();
       if (identity(stat(dir)) !== parent || version(stat(lock)) !== version(pinnedLock.info))
         throw new Error('delivery lock replaced before retirement');
-      fs.unlinkSync(lock);
+      // Capture the actual directory entry atomically. Never unlink the shared name.
+      fs.renameSync(lock, candidate);
+      captured = true;
+      if (identity(stat(candidate)) !== identity(info)) throw new Error('delivery lock replaced at retirement');
+      if (!readRegular(candidate, 2n).bytes.equals(bytes)) throw new Error('delivery lock changed at retirement');
+      verifyBackup();
+      checkActivity();
+      if (fs.lstatSync(lock, { throwIfNoEntry: false })) throw new Error('another delivery lock appeared');
+      fs.unlinkSync(retired);
     } catch (error) {
       release = false;
+      if (captured) {
+        try { restoreReplacement(candidate, lock); }
+        catch (failure) {
+          throw new Error(`could not restore delivery lock. Preserve ${marker} and ${folder}/${candidate}`, { cause: failure });
+        }
+      }
       try { fs.unlinkSync(retired); }
       catch (failure) {
         throw new Error(`could not release private link (${failure.code}). Preserve ${marker} and ${folder}/${retired}`);

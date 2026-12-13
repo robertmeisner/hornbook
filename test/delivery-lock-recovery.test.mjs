@@ -272,3 +272,50 @@ test('a replaced recovery folder cannot redirect backup or overwrite another ori
   assert.deepEqual(fs.readdirSync(outside), ['original']);
   assert.equal(fs.readFileSync(path.join(outside, 'original'), 'utf8'), 'untouched');
 });
+
+test('the final retirement operation preserves identical and readable replacements', t => {
+  const { project, home, lock } = isolated(t);
+  const { renameSync, unlinkSync, linkSync } = fs;
+  let replacement, contents, denyLink;
+  const swap = file => {
+    if (file !== lock) return;
+    renameSync(lock, path.join(home, 'prior-' + replacement));
+    fs.writeFileSync(lock, contents, { flag: 'wx' });
+    replacement = fs.statSync(lock).ino;
+  };
+  t.mock.method(fs, 'unlinkSync', file => { swap(file); unlinkSync(file); });
+  t.mock.method(fs, 'renameSync', (from, to) => { swap(from); renameSync(from, to); });
+  t.mock.method(fs, 'linkSync', (from, to) => {
+    if (denyLink && to === lock) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    linkSync(from, to);
+  });
+  for (contents of ['broken', '{"host":"other","pid":123}']) {
+    denyLink = contents === 'broken';
+    fs.writeFileSync(lock, 'broken');
+    const { token } = recoverDeliveryLock(project, actor);
+    assert.throws(() => recoverDeliveryLock(project, actor, token, true), /replaced/);
+    assert.equal(fs.statSync(lock).ino, replacement);
+    assert.equal(fs.statSync(lock).nlink, 1);
+    assert.equal(fs.readFileSync(lock, 'utf8'), contents);
+  }
+});
+
+test('rollback preserves both a captured replacement and a newer arrival', t => {
+  const { project, home, lock } = isolated(t);
+  fs.writeFileSync(lock, 'broken');
+  const { token } = recoverDeliveryLock(project, actor);
+  const rename = fs.renameSync;
+  let saved;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (from !== lock) return rename(from, to);
+    rename(lock, path.join(home, 'prior'));
+    fs.writeFileSync(lock, 'first');
+    saved = path.resolve(to);
+    rename(from, to);
+    fs.writeFileSync(lock, 'second');
+  });
+  assert.throws(() => recoverDeliveryLock(project, actor, token, true), /could not restore/);
+  assert.equal(fs.readFileSync(saved, 'utf8'), 'first');
+  assert.equal(fs.readFileSync(lock, 'utf8'), 'second');
+  assert.ok(fs.existsSync(lock + '.recovery'));
+});

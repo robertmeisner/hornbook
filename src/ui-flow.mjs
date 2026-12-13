@@ -18,12 +18,11 @@ export const stateWord = (state) => WORD[state] ?? String(state);
 // DH-1765: a step's icon and its bar's class come from the shared sign (src/ui-components.mjs); waiting is paused's.
 export const stateIcon = (state) => signIcon(state, stateWord(state));
 
-// DH-1767: each kind of step has one face on a plan and on a run: its kind class, and an AI step's model and effort as
-// its definition gives them (`defined`, from buildGraph; else its own).
+// DH-1767: each kind of step has one face on a plan and on a run: its kind class, and the AI model and effort from buildGraph.
 const isAgent = (n) => n.kind === 'agent' || n.kind === 'loop';
 const isPerson = (n) => ['wait', 'approval'].includes(n.kind);
 const kindOf = (n) => (SCRIPT.has(n.kind) ? 'kind-script' : isAgent(n) ? 'kind-ai' : isPerson(n) ? 'kind-person' : 'kind-other');
-const modelOf = (n) => { const { model, effort } = n.defined ?? n; return isAgent(n) ? [model, effort && `effort ${effort}`].filter(Boolean).join(', ') : ''; };
+const modelOf = (n) => { const { model, effort } = n; return isAgent(n) ? [model, effort && `effort ${effort}`].filter(Boolean).join(', ') : ''; };
 
 // What kind of step a node is, in plain words, then why it was skipped, failed, stopped or waits (DH-1316).
 const KIND = (n) => (n.kind === 'agent' ? `AI step${n.model ? `, ${n.model}` : ''}` : SCRIPT.has(n.kind) ? 'script'

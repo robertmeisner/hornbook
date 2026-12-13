@@ -17,7 +17,9 @@ import { artifactView, DETAIL_STYLE, runDetail, runSources, runStop } from './ui
 import { FOLD_AT, RUN_HEADERS, RUN_LIST_STYLE, counts, runCells, runHref, runList, settledRow, workflowName } from './ui-run-row.mjs';
 import { roundResults } from './ui-round-results.mjs';
 import { nowNext } from './ui-run-now.mjs';
-import { readDefinition, readDefinitions } from './workflow-definitions.mjs';
+import { releasePath } from './project.mjs';
+import { variantText } from './provider-profiles.mjs';
+import { parseDefinition, readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { currentWorkflow } from './names.mjs';
 import { percent, tokens as tokenCount } from './ui-numbers.mjs';
 import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderStepCard, renderStepPanel, renderTimeBlock, stateIcon } from './ui-flow.mjs';
@@ -35,7 +37,7 @@ const stamp = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : null);
 // ---- the run journal and its records (recorded history, no console needed) ----
 
 export function readJournal(dir) {
-  const out = { verdicts: [], launches: new Map(), launched: new Set(), homes: new Set(), unreadable: 0, missing: false, error: null };
+  const out = { verdicts: [], profiles: new Map(), launches: new Map(), launched: new Set(), homes: new Set(), unreadable: 0, missing: false, error: null };
   let content;
   try { content = readRunJournal(dir); } catch (e) { out.error = e.message; return out; }
   if (content === null) { out.missing = true; return out; }
@@ -44,6 +46,8 @@ export function readJournal(dir) {
     if (invalid) { out.unreadable++; continue; }
     if (!isObject(row) || typeof row.run !== 'string') continue;
     out.launched.add(row.run);
+    // The host can write the profile separately from the launch receipt.
+    if (row.profile?.id) out.profiles.set(row.run, row.profile.id);
     // DH-1693: the Archon homes the project's runs ran under, read beside the default one.
     if (typeof row.archonHome === 'string' && row.archonHome) out.homes.add(row.archonHome);
     if (row.verdict) latest.set(`${row.run}#${row.attempt ?? 0}`, row);
@@ -288,6 +292,7 @@ export function buildGraph({ definition, events, run, record, now }) {
     const tokens = unknown(d.spend?.tokens) ?? (isObject(d.tokens) ? d.tokens : null);
     const cost = unknown(d.spend?.costUsd) ?? (typeof d.cost_usd === 'number' ? d.cost_usd : undefined);
     const model = d.binding?.model;
+    const recorded = unknown(model?.resolved) ?? model?.requested ?? (typeof model === 'string' ? model : null) ?? d.model ?? f.model;
     const t = isObject(times[id]) ? times[id] : {};
     const started = stamp(d.timing?.startedAt ?? d.attempt?.startedAt ?? d.invocation?.startedAt ?? t.startedAt);
     const duration = d.timing?.durationMs ?? d.duration_ms ?? (state === 'running' && started !== null && now ? Math.max(0, now - started) : t.durationMs ?? f.durationMs);
@@ -305,12 +310,10 @@ export function buildGraph({ definition, events, run, record, now }) {
       deps: (Array.isArray(def.depends_on) ? def.depends_on : []).filter((x) => typeof x === 'string'),
       trigger: def.trigger_rule ?? null, when: def.when ?? null, kind, gate, bookkeeping: SCRIPT.has(kind) && !gate && QUIET.has(state), pass: s.pass ?? null, passDone: s.passDone ?? null, max: s.max ?? def.loop?.max_iterations ?? null,
       provider: d.binding?.provider ?? d.provider ?? f.provider ?? null,
-      model: unknown(model?.resolved) ?? model?.requested ?? (typeof model === 'string' ? model : null) ?? d.model ?? f.model ?? null,
-      effort: d.binding?.effort ?? d.effort ?? f.effort ?? null, tokens: isObject(tokens) ? tokens : f.tokens ?? null,
+      model: recorded ?? def.model ?? null,
+      effort: d.binding?.effort ?? d.effort ?? f.effort ?? (recorded ? null : def.effort ?? null), tokens: isObject(tokens) ? tokens : f.tokens ?? null,
       cost: typeof cost === 'number' ? cost : f.cost ?? null, durationMs: Number.isFinite(duration) ? duration : null, startedAt: started,
       about: def.about ?? null, lane: def.lane ?? null,
-      // DH-1767: the model and effort the definition gives, which both pages show on the step.
-      defined: byId.has(id) ? { model: def.model ?? null, effort: def.effort ?? null } : null,
     };
   });
   return { nodes, differs: Boolean(planned && defined.length && defined.some((n) => !planned.includes(n.id))), fromEvents: !defined.length };
@@ -432,6 +435,28 @@ function runPanel(project, { title, row, summary }) {
     ['Elapsed', counts(row) ? ticking(row.started, row.elapsed) : row?.elapsed ? esc(row.elapsed) : dash(row?.elapsedWhy ?? 'no start or end time recorded')], ['Verdict', verdictChip(row?.verdict)], ['Task', TASK.test(row?.task ?? '') ? taskPart(project.key, row.task) : taskLink(project, row?.task)]];
   return panel(title, `${howLink(project.key, 'workflows', 'the-run-panel')}<dl class="panel-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
 <h3>Step timings</h3>${nodes.length ? `${bars ? `<ul class="timings">${bars}</ul>` : ''}${fold}` : '<p class="muted">No step timings: the step graph was not read.</p>'}`, 'run-panel', { 'data-panel': row?.run ?? '' });
+}
+
+function runProvenance(sources, id) {
+  if (!sources?.dir) return null;
+  try {
+    const file = path.join(sources.dir, 'provenance.json');
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > 1024 * 1024) return null;
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return data?.run === id ? data : null;
+  } catch { return null; }
+}
+
+function profileDefinition(project, workflow, release, profile, fallback) {
+  if (!profile) return fallback;
+  if ([release, profile, workflow].every((x) => typeof x === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(x))) {
+    try {
+      const definition = parseDefinition(variantText(releasePath(project.dir, release), profile, workflow), workflow);
+      if (definition.nodes.length) return definition;
+    } catch { /* Keep the graph structure without attributing another profile's models. */ }
+  }
+  return fallback && { ...fallback, nodes: fallback.nodes.map((n) => ({ ...n, model: null, effort: null })) };
 }
 
 // DH-1423: the project's installed definition is canonical; the console's is drawn only when that file cannot be read,
@@ -730,6 +755,10 @@ async function runView(project, ctx, id, q, query) {
   const errors = [...(sources?.refused ? [{ source: 'Run record', reason: sources.refused }] : []), ...(state?.error ? [{ source: "Archon's run state", reason: state.error }] : [])];
   const drawn = listed ?? withDefinition(project, { run: detail ? { ...detail, workflow_name: detail.workflow_name ?? workflow } : { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
     definition: null, errors }, workflow);
+  const provenance = record?.provenance?.profile ? record.provenance : runProvenance(sources, id);
+  const profile = provenance?.profile?.id ?? record?.profile?.id ?? journal.profiles.get(id);
+  const release = provenance?.release ?? record?.provenance?.release ?? verdictRow(journal, id)?.release ?? journal.launches.get(id)?.release ?? project.release;
+  drawn.definition = profileDefinition(project, workflow, release, profile, drawn.definition);
   const summary = summarize(drawn, ctx, detail ? { ...record, ...archonNodes(detail) } : record);
   // The run's own row: its active row, else its newest verdict row.
   const row = [...activeRows(project, ctx, active.filter((x) => x.id === id), drawnById, journal), ...settledRows(settled, liveById)][0];

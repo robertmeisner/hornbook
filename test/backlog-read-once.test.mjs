@@ -34,9 +34,9 @@ test('list reuses both delivered diffs after a ledger write', () => {
   function list() {
     let diffs = 0;
     const spawn = cp.spawnSync;
-    cp.spawnSync = (command, args, options) => {
+    cp.spawnSync = function spawnSync(command, args, options) {
       if (command === 'git' && args[0] === 'diff') diffs++;
-      return spawn(command, args, options);
+      return spawn.call(this, command, args, options);
     };
     syncBuiltins();
     try {

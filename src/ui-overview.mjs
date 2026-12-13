@@ -15,6 +15,7 @@ import { hasOpenLanding } from './ui-own-runs.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { stageStrip } from './ui-stage-strip.mjs';
 import { flowFacts, flowLines } from './flow-pace.mjs';
+import { taskIdInRun } from './task-launch.mjs';
 import { runRecordReader } from './runs.mjs';
 import { RUN_HEADERS, idTitle, runCells, runList, workflowLink as runLink } from './ui-run-row.mjs';
 import { NO_CODEBASE, activeRows, readActive, readJournal, runHref } from './ui-workflows.mjs';
@@ -161,15 +162,43 @@ function attemptReason(record, row, step, item) {
     ?? (error && error !== 'no diagnostic output' ? error : null) ?? problems.find((x) => !GATE_SUMMARY.test(x.trim())) ?? item ?? problems[0] ?? null;
   return reason && record?.status === 'cancelled' ? `${reason.trim()} (run cancelled)` : reason;
 }
-function failedAttempts(p, journal, now) {
+function failedAttempts(p, { journal, listed, active }, now) {
+  const inWindow = (at) => at > now - DAY && at <= now;
+  const failures = journal.verdicts.filter((v) => UNSUCCESSFUL.has(v.verdict) && inWindow(Date.parse(v.at)));
+  if (!failures.length) return [];
   const readRecord = runRecordReader(p.dir);
-  return journal.verdicts.filter((v) => UNSUCCESSFUL.has(v.verdict) && Date.parse(v.at) > now - DAY && Date.parse(v.at) <= now).map((v) => {
+  const launchTask = (launch) => launch?.task ?? launch?.deliveryLaunch?.task;
+  const recordedTask = (record) => record?.provenance?.criteriaSnapshot?.id ?? taskIdInRun(record?.provenance?.task);
+  const latest = new Map();
+  function remember(task, workflow, run, at, label) {
+    if (!task || !workflow || !inWindow(at)) return;
+    const key = `${task}:${workflow}`;
+    if (!latest.has(key) || latest.get(key).at < at) latest.set(key, { run, at, label });
+  }
+  for (const v of journal.verdicts) {
+    if (v.verdict !== 'passed' || !inWindow(Date.parse(v.at))) continue;
+    const launch = journal.launches.get(v.run);
+    const task = launchTask(launch), workflow = launch?.workflow ?? v.workflow;
+    const record = task && workflow ? null : readRecord(v.artifacts).record;
+    remember(task ?? recordedTask(record), workflow ?? record?.workflow, v.run, Date.parse(v.at), 'Passed later');
+  }
+  for (const [i, r] of listed.entries()) {
+    if (r.verdict !== 'running') continue;
+    const launch = journal.launches.get(r.run);
+    const task = launchTask(launch) ?? r.task ?? taskIdInRun(active[i].user_message);
+    remember(task, r.workflow ?? launch?.workflow, r.run, r.started, 'Running now');
+  }
+  return failures.map((v) => {
     const record = readRecord(v.artifacts).record;
     const nodes = record?.nodes && typeof record.nodes === 'object' ? Object.entries(record.nodes) : [];
     const step = (nodes.find(([, state]) => state === 'failed') ?? nodes.find(([, state]) => state === 'stopped'))?.[0] ?? null;
+    const launch = journal.launches.get(v.run);
+    const task = launchTask(launch) ?? recordedTask(record), workflow = launch?.workflow ?? record?.workflow ?? v.workflow ?? null;
+    const next = latest.get(`${task}:${workflow}`);
+    const later = next?.at > Date.parse(v.at) ? next : null;
+    const waiting = (p.needsYou ?? []).find((item) => item.id === task) ?? (p.agentQueue ?? []).find((item) => item.id === task);
     return {
-      run: v.run, verdict: v.verdict, task: journal.launches.get(v.run)?.task ?? null,
-      workflow: journal.launches.get(v.run)?.workflow ?? record?.workflow ?? v.workflow ?? null,
+      run: v.run, verdict: v.verdict, task, workflow, later, waitsOn: waiting?.waitsOn,
       step, started: Date.parse(record?.startedAt),
       reason: attemptReason(record, v, step, coordinatorItem(p.dir, v.artifacts)),
     };
@@ -179,13 +208,20 @@ function failedAttempts(p, journal, now) {
 // A reason as one line, cut at a word near 120 characters; a longer or multi-line one opens in full on a click.
 function reasonCell(reason) {
   if (!reason) return '<td class="ov-reason">no reason recorded</td>';
-  const text = reason.trim(), first = text.split('\n')[0];
+  const text = reason.trim(), line = text.split(/\r?\n|(?<=failed);\s/i, 1)[0];
+  const prefix = line.split(/\s+run: checks?\b/i, 1)[0];
+  const first = /^gate failed:$/i.test(prefix) ? text.match(/\bFAIL [^\r\n]+/)?.[0] ?? line : prefix;
   if (first === text && text.length <= 120) return `<td class="ov-reason">${esc(text)}</td>`;
   const cut = first.length <= 120 ? first : first.slice(0, 120).replace(/\s+\S*$/, '');
   return `<td class="ov-reason"><details><summary>${esc(cut)}…</summary><div class="ov-reason-full">${esc(text)}</div></details></td>`;
 }
 
-const failedRows = (p, attempts, titles) => attempts.map((a) => `<tr class="ov-failed"${keyOf('failed', p.key, a.run)}><td class="run-lead">${a.task ? taskLink(p.key, a.task) : 'none recorded'}</td>${titleCell(titles, a.task)}<td>${workflowLink(p, a.run, a.workflow)} ${sign(a.verdict)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${startedCell(a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
+function attemptState(p, a) {
+  if (a.later) return `<a href="${runHref(p, a.later.run)}">${a.later.label}</a>`;
+  return `<strong>Open</strong>${a.waitsOn ? ` · ${esc(a.waitsOn)}` : ''}`;
+}
+
+const failedRows = (p, attempts, titles) => attempts.map((a) => `<tr class="ov-failed"${a.later ? ' data-settled' : ''}${keyOf('failed', p.key, a.run)}><td class="run-lead">${a.task ? taskLink(p.key, a.task) : 'none recorded'}</td>${titleCell(titles, a.task)}<td>${workflowLink(p, a.run, a.workflow)} ${sign(a.verdict)} · ${attemptState(p, a)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${startedCell(a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
 
 // DH-1470: a read in progress keeps the place of what it will show, so the page does not jump when it lands.
 const WAIT = '<span class="ov-value ov-wait" aria-busy="true">Loading…</span>';
@@ -237,7 +273,7 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const readable = projects.filter((p) => !p.error);
   const unread = projects.filter((p) => p.error).map((p) => `${p.name} cannot be read (${p.error})`);
   const runs = await Promise.all(readable.map((p) => running(p, ctx)));
-  const attempts = readable.map((p, i) => failedAttempts(p, runs[i].journal, ctx.now));
+  const attempts = readable.map((p, i) => failedAttempts(p, runs[i], ctx.now));
   const lists = await Promise.all(readable.map((p, i) => tasksOf(p, read, [...runs[i].listed, ...attempts[i]], all)));
   const titles = lists.map((l) => new Map(l.tasks.map((t) => [t.id, t.title])));
   const flows = all ? [] : await Promise.all(readable.map((p, i) => flowOf(p, read, lists[i], ctx.now)));
@@ -250,6 +286,7 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   // DH-1653: a backlog an earlier checkout reads adds no cards or Done rows; the earlier checkout's stand.
   const once = (p) => !repeatsBacklog(p, readable);
   const done = readable.flatMap((p, i) => (once(p) ? doneRows(p, titles[i], runs[i].journal) : []));
+  const open = attempts.flat().filter((a) => !a.later).length;
   const failed = readable.flatMap((p, i) => failedRows(p, attempts[i], titles[i]));
   const needs = readable.flatMap((p, i) => (once(p) ? (p.needsYou ?? []).map((item) => needsCard(p, item, titles[i])) : []));
   // All projects links the manual through the first named project's address, as its idle line does.
@@ -270,7 +307,7 @@ ${problems(unread)}<section class="panel ov-needs" id="needs-you">${needsHtml}</
 ${all ? summary : readable.map((p, i) => stageRow(p, lists[i]) + flowRow(flows[i])).join('')}
 ${quiet ? '' : `<section class="panel ov-running" id="running-now">${rowsNow.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${age ? `<p class="ov-none">${age}</p>` : ''}${problems(notes)}${rowsNow.length ? runList('ov-table', RUNNING_COLUMNS, rowsNow, { box: 'ov-scroll', key: 'fold:running', limit: Infinity }) : ''}`
     : oneLine('Running now', how('running-now'), age ? `Nothing running. ${age}` : 'Nothing running.')}</section>`}
-<section class="panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}${failed.length ? `<span class="badge ov-failed-badge">${failed.length} failed</span>` : ''}</h2>${how('done-last-24-hours')}${done.length ? runList('ov-table', COLUMNS, done, { box: 'ov-scroll', key: 'fold:done' }) : '<p class="empty">Nothing done in the last 24 hours.</p>'}${failed.length ? `<h3>Failed attempts</h3>${runList('ov-table ov-failed-table', FAILED_COLUMNS, failed, { box: 'ov-scroll', key: 'fold:failed' })}` : ''}</section>
+<section class="panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}${failed.length ? `<span class="badge ov-failed-badge">${failed.length} failed · ${open} open</span>` : ''}</h2>${how('done-last-24-hours')}${done.length ? runList('ov-table', COLUMNS, done, { box: 'ov-scroll', key: 'fold:done' }) : '<p class="empty">Nothing done in the last 24 hours.</p>'}${failed.length ? `<h3>Failed attempts</h3>${runList('ov-table ov-failed-table', FAILED_COLUMNS, failed, { box: 'ov-scroll', key: 'fold:failed' })}` : ''}</section>
 ${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}</div><script id="ov-tips">${TRACK_SCRIPT}</script>`;
 }
 
@@ -318,6 +355,8 @@ table.ov-table td.ov-title{min-width:9em}
 .badge.ov-failed-badge{background:var(--trouble-bg);color:var(--trouble-text)}
 table.ov-table tr.ov-failed>td:first-child{box-shadow:inset 3px 0 0 var(--trouble)}
 @media (max-width:760px){table.ov-table tr.ov-failed{box-shadow:inset 3px 0 0 var(--trouble)}table.ov-table tr.ov-failed>td:first-child{box-shadow:none}}
+table.ov-table tr.ov-failed[data-settled],table.ov-table tr.ov-failed[data-settled]>td:first-child{box-shadow:none;color:var(--muted)}
+.ov-failed[data-settled] .sign{background:none;color:var(--muted)}
 table.ov-table td.ov-reason{min-width:14em;overflow-wrap:anywhere}
 .ov-reason summary{cursor:pointer}
 .ov-reason-full{margin-top:4px;white-space:pre-wrap;color:var(--muted)}
@@ -338,7 +377,7 @@ ${TRACK_STYLE}`;
 export const OVERVIEW_VIEW = {
   id: 'overview', label: 'Overview', manual: 'overview', keepOnSwitch: true, style: OVERVIEW_STYLE,
   icon: '<svg class="icon overview" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>',
-  help: '<strong>Overview</strong> opens on the decisions waiting on you, one card each with its project, task, title and action line. Below them, on All projects, one table summarises every project: tasks waiting on you, runs running and runs paused (missing when Archon\'s run list cannot be read, never 0) and tasks done in the last 24 hours, each value a link to its view. On a project\'s own Overview the stage strip, the same as on Pipeline, counts its tasks at each open stage, IDEA to ACCEPTANCE, marks where work piles up, and links each stage to its column on the Tasks board (missing when the task list cannot be read). Under it a Flow row gives hb brief\'s flow facts: tasks started and landed per day over 3 days, the VERIFY count, an estimate of the days the open work takes, and a bottleneck line when landing falls behind. The top bar\'s need you and running counters link the Needs you and Running now panels. Then come the runs in progress (from Archon\'s run list, with or without a console, a paused one marked) in the same row as the Workflows list: Task, Title, Workflow, State, Step, When (as \'9 min ago\'; hover it for the exact start time) and Elapsed, each panel one line when empty. A workflow shows without its leading hornbook-; hover it for the full name. On a phone each run row reads as two lines: the task and title first, then the other cells, muted and joined by \' · \', a dash-only cell left out. A running build\'s step has a pulsing dot, its Elapsed clock keeps counting, and a thin bar beneath it measures the time against the workflow\'s usual time (hover it for the usual time); past the usual time the bar is amber and says by how much, and a workflow with no usual time yet has no bar. Under each run a track shows its steps in order with their state signs, the line into the running step flowing. A click, tap or Enter on a step opens a bubble with its name, what it does and its state; Escape or a click elsewhere closes it. A faded step\'s state is not shown here (only the newest 5 runs a console draws have every step\'s state); the run\'s page shows it. A run with no task shows what its workflow is for as its Title. An open lane has its own row: its tasks in lane order, its stage, a clock since that stage and a link to the Pipeline page. The Needs you cards pulse once when the page opens. <strong>Done, last 24 hours</strong> lists the tasks accepted in that window in the same columns: the workflow of the task\'s last build run, how it ended, when that run started, and the time from its first build start to its acceptance (a dash when the run journal does not hold it), the first 8 shown. The rest fold behind Show N more in the same table, which opens without a reload and stays open as the page updates. Under them, marked red, come the <strong>failed attempts</strong> of the same 24 hours: every run that ended failed, blocked or interrupted, as Task, Title, Workflow (with how it ended), Step (where it stopped), Started and Reason, counted apart in the heading. The Reason is what stopped the run, not a gate summary: a problem it put first, else who stopped it from outside and why, the failed check, the failed step\'s own error, a later problem or its coordinator item, else "no reason recorded"; a cancelled run\'s ends with "(run cancelled)", and a long one shows one line and opens in full on a click. On a phone the reason comes last. A task that failed and later passed shows in both lists. <strong>Quality and cost</strong> stays closed and reads nothing until you open it: then it shows each project\'s first-pass build rate and cost per task of the last 7 days and its weekly Median lead time and First-pass build rate over six weeks. Each pending figure and trend says Loading… while the page refreshes. Measured figures, including 0% and $0.00, link to Metrics. Screen readers announce the project, measure, period and value. An unavailable figure says Cannot read. A failed weekly read leaves a gap and a note.',
+  help: '<strong>Overview</strong> opens on the decisions waiting on you, one card each with its project, task, title and action line. Below them, on All projects, one table summarises every project: tasks waiting on you, runs running and runs paused (missing when Archon\'s run list cannot be read, never 0) and tasks done in the last 24 hours, each value a link to its view. On a project\'s own Overview the stage strip, the same as on Pipeline, counts its tasks at each open stage, IDEA to ACCEPTANCE, marks where work piles up, and links each stage to its column on the Tasks board (missing when the task list cannot be read). Under it a Flow row gives hb brief\'s flow facts: tasks started and landed per day over 3 days, the VERIFY count, an estimate of the days the open work takes, and a bottleneck line when landing falls behind. The top bar\'s need you and running counters link the Needs you and Running now panels. Then come the runs in progress (from Archon\'s run list, with or without a console, a paused one marked) in the same row as the Workflows list: Task, Title, Workflow, State, Step, When (as \'9 min ago\'; hover it for the exact start time) and Elapsed, each panel one line when empty. A workflow shows without its leading hornbook-; hover it for the full name. On a phone each run row reads as two lines: the task and title first, then the other cells, muted and joined by \' · \', a dash-only cell left out. A running build\'s step has a pulsing dot, its Elapsed clock keeps counting, and a thin bar beneath it measures the time against the workflow\'s usual time (hover it for the usual time); past the usual time the bar is amber and says by how much, and a workflow with no usual time yet has no bar. Under each run a track shows its steps in order with their state signs, the line into the running step flowing. A click, tap or Enter on a step opens a bubble with its name, what it does and its state; Escape or a click elsewhere closes it. A faded step\'s state is not shown here (only the newest 5 runs a console draws have every step\'s state); the run\'s page shows it. A run with no task shows what its workflow is for as its Title. An open lane has its own row: its tasks in lane order, its stage, a clock since that stage and a link to the Pipeline page. The Needs you cards pulse once when the page opens. <strong>Done, last 24 hours</strong> lists the tasks accepted in that window in the same columns: the workflow of the task\'s last build run, how it ended, when that run started, and the time from its first build start to its acceptance (a dash when the run journal does not hold it), the first 8 shown. The rest fold behind Show N more in the same table, which opens without a reload and stays open as the page updates. Under them come the <strong>failed attempts</strong> of the same 24 hours: every run that ended failed, blocked or interrupted, as Task, Title, Workflow (with how it ended), Step (where it stopped), Started and Reason, with separate failed and open counts in the heading. Open rows name the person or agent listed in Needs you or With agents when known. Quieter rows link to the latest retry for the same known task and workflow in that project. Passed later means it passed after the failure. Running now means it started after the failure and is still running. Select the workflow for the original run. The Reason is what stopped the run, not a gate summary: a problem it put first, else who stopped it from outside and why, the failed check, the failed step\'s own error, a later problem or its coordinator item, else "no reason recorded"; a cancelled run\'s ends with "(run cancelled)", and a long one shows one line and opens in full on a click. On a phone the reason comes last. A task accepted in the same window appears in both lists if it had a failed attempt. <strong>Quality and cost</strong> stays closed and reads nothing until you open it: then it shows each project\'s first-pass build rate and cost per task of the last 7 days and its weekly Median lead time and First-pass build rate over six weeks. Each pending figure and trend says Loading… while the page refreshes. Measured figures, including 0% and $0.00, link to Metrics. Screen readers announce the project, measure, period and value. An unavailable figure says Cannot read. A failed weekly read leaves a gap and a note.',
   // `/overview` is All projects: the handler passes every named project; `/p/<key>/overview` is one project.
   route: ({ project, parts, query, ctx, projects, read, metrics, signal }) => {
     if (parts.length === 1 && parts[0] === 'overview') return overviewView(projects, ctx, true, read, metrics, signal, query);

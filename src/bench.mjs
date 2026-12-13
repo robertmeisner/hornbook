@@ -13,6 +13,8 @@ import { countStep } from './evidence.mjs';
 import { HB_VAR, claudeConfig, folderInForce, trustFolder } from './claude-config.mjs';
 import { builderIdentity, compiled, startEnv } from './identity.mjs';
 import { EFFORTS, MODELS_FILE, parseNodes } from './models.mjs';
+import { checkAccounts } from './manifest.mjs';
+import { profileFolder } from './provider-profiles.mjs';
 import { manifestPath, statePath, workflowLayout } from './names.mjs';
 import { readActive, releasePath, surfaceDrift } from './project.mjs';
 import { reconcileStream } from './trial.mjs';
@@ -392,8 +394,10 @@ export function deliverThrowaway({ dir, checkout, label, title, description, hb,
     // trusts its own throwaway project for as long as it runs (DH-1178).
     // shortcut: the folder follows the manifest's provider, not the built release's steps, so a DeepSeek arm with
     // HB_CLAUDE_CONFIG_DIR set trusts in that folder while its runs read the ambient or default one; upgrade if benched.
-    const profileFolder = armSetup?.profile?.definition.accounts?.claude?.claudeConfigDir;
-    untrust = trustFolder(profileFolder ? { dir: profileFolder, source: HB_VAR } : claudeConfig({ provider: choice.provider }, env) ?? folderInForce(env), env, dir);
+    const accounts = armSetup?.profile?.definition.accounts;
+    if (accounts !== undefined) checkAccounts(accounts, armSetup.profile.id, message => { throw new Error(message); });
+    const folder = accounts?.claude?.claudeConfigDir;
+    untrust = trustFolder(folder ? { dir: profileFolder(folder, env), source: HB_VAR } : claudeConfig({ provider: choice.provider }, env) ?? folderInForce(env), env, dir);
     // A local bare that an earlier attempt at this same path left behind still holds its last setup, so hb init's first
     // push would be refused as a non-fast-forward. Move its main to this attempt's base commit first, as a fresh bare
     // starts; the bare is keyed by this path, so it belongs to this throwaway project and no other.

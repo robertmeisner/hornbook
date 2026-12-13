@@ -51,11 +51,11 @@ test('shipped profiles: hornbook.json allows codex-builds, claude-personal, clau
   assert.deepEqual(policy.allowed, IDS);
   assert.equal(policy.failover, false);
   assert.deepEqual(Object.keys(policy.profiles).sort(), [...IDS].sort(), 'no profile beyond the six named');
-  // The committed login folders are this machine's; only their shape is checked here.
+  assert.deepEqual(policy.profiles['codex-builds'].accounts, { claude: { claudeConfigDir: '~/.claude' }, codex: { codexHome: '~/.codex' } });
   for (const id of ['claude-personal', 'claude-subscription']) {
     assert.equal(policy.profiles[id].modelSet, 'claude-only', id);
     assert.equal(policy.profiles[id].modelClass, 'frontier', id);
-    assert.ok(path.isAbsolute(policy.profiles[id].accounts.claude.claudeConfigDir), id);
+    assert.equal(policy.profiles[id].accounts.claude.claudeConfigDir, id === 'claude-personal' ? '~/.claude' : '~/.claude-work');
   }
   assert.notEqual(policy.profiles['claude-personal'].accounts.claude.claudeConfigDir, policy.profiles['claude-subscription'].accounts.claude.claudeConfigDir, 'the two subscriptions use different login folders');
   assert.equal(shipped.providers.pi.keys.anthropic, 'ANTHROPIC_API_KEY');
@@ -66,8 +66,7 @@ test('shipped profiles: codex runs the codex-sol set on the Codex login folder',
   const profile = shipped.providerProfiles.profiles.codex;
   assert.equal(profile.modelSet, 'codex-sol');
   assert.equal(profile.modelClass, 'frontier');
-  // The committed folder is this machine's; it is joined from parts so this file holds no home path (DH-1955).
-  const codexHome = ['', 'home', 'hb', '.codex'].join('/');
+  const codexHome = '~/.codex';
   assert.deepEqual(profile.accounts, { codex: { codexHome } });
   const codex = compiled().profiles.find((p) => p.id === 'codex');
   assert.deepEqual(codex.accounts, { codex: { codexHome } });
@@ -110,11 +109,11 @@ test('shipped profiles: each compiles with the repository workflows on its own r
   assert.deepEqual(api.accounts, { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: KEY } } } });
   assert.equal(api.modelClass, 'frontier');
   assert.deepEqual(Object.keys(sub.accounts), ['claude']);
-  assert.ok(path.isAbsolute(sub.accounts.claude.claudeConfigDir));
+  assert.equal(sub.accounts.claude.claudeConfigDir, '~/.claude-work');
   assert.equal('apiKeyEnv' in sub.accounts.claude, false);
   assert.equal(sub.modelClass, 'frontier');
   assert.deepEqual(Object.keys(personal.accounts), ['claude']);
-  assert.ok(path.isAbsolute(personal.accounts.claude.claudeConfigDir));
+  assert.equal(personal.accounts.claude.claudeConfigDir, '~/.claude');
   assert.equal('apiKeyEnv' in personal.accounts.claude, false);
   assert.equal(personal.modelClass, 'frontier');
   assert.deepEqual(personal.models, sub.models, 'both subscriptions run the same claude-only models');

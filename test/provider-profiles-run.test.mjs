@@ -9,7 +9,7 @@ import test, { afterEach } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { answerAccount, answerRun, preflightReport, prepareRun, verifyRun } from '../src/archon.mjs';
-import { continuationProfile, profileRecord, resolveAccounts, resolveRunProfile, variantFile } from '../src/provider-profiles.mjs';
+import { continuationProfile, profileEnv, profileRecord, resolveAccounts, resolveRunProfile, variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { hashFile, readJson, treeHash, writeFile, writeJson } from '../src/util.mjs';
 
@@ -292,4 +292,32 @@ test('profile recovery: --answer continues a profiled run as its selected accoun
     (e) => /run is held: the claude reference WORK_CLAUDE_KEY now resolves to a different account/.test(e.message) && /nothing recorded/.test(e.message) && !/another-key|synthetic-work-key/.test(e.message));
   assert.deepEqual(started, []);
   assert.equal(fs.existsSync(path.join(art, 'run-input.json')), false);
+});
+
+test('portable folders launch and continue on the same full paths and identities', () => {
+  const { root, rel, subFolder, sub, roster } = project();
+  const codexHome = path.join(root, 'codex-x');
+  writeJson(path.join(codexHome, 'auth.json'), { tokens: { account_id: 'fixture' } });
+  sub.accounts = { claude: { claudeConfigDir: '~/claude-sub' }, codex: { codexHome: '~/codex-x' } };
+  writeJson(path.join(rel, 'provider-profiles.json'), roster);
+  const release = { ...readJson(path.join(rel, 'release.json')), providerProfiles: roster };
+  const env = { HOME: root };
+  const selection = resolveRunProfile(release, rel, { workflow: 'demo', steps: ['plan'], env });
+  const record = profileRecord(selection);
+  assert.deepEqual(record.accounts, resolveAccounts('sub', { accounts: {
+    claude: { claudeConfigDir: subFolder }, codex: { codexHome },
+  } }, env));
+  const resumed = continuationProfile(release, rel, record, env);
+  for (const launch of [{ selection, ...profileEnv(selection, env) }, resumed]) {
+    assert.equal(launch.selection.configDir, subFolder);
+    assert.equal(launch.env.CLAUDE_CONFIG_DIR, subFolder);
+    assert.equal(launch.env.CODEX_HOME, codexHome);
+  }
+  const HOME = path.join(root, 'other');
+  const resume = () => continuationProfile(release, rel, record, { HOME });
+  assert.throws(resume, e => e.message.includes(path.join(HOME, 'claude-sub') + ' does not exist'));
+  for (const folder of [subFolder, codexHome]) fs.cpSync(folder, path.join(HOME, path.basename(folder)), { recursive: true });
+  assert.throws(resume, /run is held: .*different folder/);
+  writeJson(path.join(codexHome, 'auth.json'), { tokens: { account_id: 'changed' } });
+  assert.throws(() => continuationProfile(release, rel, record, env), /run is held: .*codex .*different account/);
 });

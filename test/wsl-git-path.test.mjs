@@ -25,20 +25,26 @@ printf "%s %s" "$1" "$PATH"
   fs.writeFileSync(system, '[credential]\n helper = manager.exe\n');
   const env = {
     GIT_CONFIG_SYSTEM: system,
+    GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
+    GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
     PATH: `${TEST_TMP}:/mnt/c/Program Files:/usr/bin::/mnt/D/bin:/mnt/cache/bin`,
   };
   const filtered = `${TEST_TMP}:/usr/bin::/mnt/cache/bin`;
   let kernel = '5.15.0-microsoft-standard-WSL2';
   t.mock.method(os, 'release', () => kernel);
   const commands = ['fetch', 'push', 'ls-remote'];
-  const check = (command, expected, overrides) => {
+  const check = (command, expected, overrides, requireRead = false) => {
+    const checkReads = (launcher, count) => {
+      if (requireRead) assert.equal(count, 1, `${launcher} reads settings once for ${command}`);
+      else assert.ok(count <= 1, `${launcher} reads settings at most once for ${command}`);
+    };
     const options = { cwd, env: { ...env, ...overrides }, encoding: 'utf8' };
     const before = fs.statSync(reads).size;
     assert.equal(spawnGit([command], options).stdout, `${command} ${expected}`);
     const between = fs.statSync(reads).size;
-    assert.ok(between - before <= 1, 'spawnGit reads settings at most once');
+    checkReads('spawnGit', between - before);
     assert.equal(run('git', [command], options).stdout, `${command} ${expected}`);
-    assert.ok(fs.statSync(reads).size - between <= 1, 'run reads settings at most once');
+    checkReads('run', fs.statSync(reads).size - between);
   };
   const original = env.PATH;
   for (const [settings, overrides] of [
@@ -56,7 +62,7 @@ printf "%s %s" "$1" "$PATH"
   }
   for (const settings of ['', '[credential "https://github.com"]\n helper = !/usr/bin/gh auth git-credential']) {
     fs.writeFileSync(config, base + settings + '\n');
-    for (const command of commands) check(command, filtered);
+    for (const command of commands) check(command, filtered, undefined, settings !== '');
   }
   check('status', original);
   kernel = '6.8.0-generic';

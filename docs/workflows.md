@@ -561,7 +561,7 @@ Estimates from the 6 adjudicate runs in `docs/costs.md` (omitted from the public
 
 ## `hornbook-recheck`: Recheck a repaired task version or a code head
 
-A host operator can require the boundary for a fresh Codex code recheck. In that route the host fetches and captures the ledger selection before launch. `load` and `final-gate` use the captured local view inside confinement. The host checks authoritative freshness before displaying a digest and again in the receipt transaction. [Protected code rechecks](guide/runs.md#protected-code-rechecks)
+A host operator can require the boundary for a fresh Codex or Claude code recheck. In that route the host fetches and captures the ledger selection before launch. `load` and `final-gate` use the captured local view inside confinement. The host checks authoritative freshness before displaying a digest and again in the receipt transaction. [Protected code rechecks](guide/runs.md#protected-code-rechecks)
 
 ### What it is for
 

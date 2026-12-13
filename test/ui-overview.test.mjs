@@ -427,6 +427,18 @@ test('a passing check before the failure stays in the full gate log without hidi
   assert.ok(panel.includes(`<div class="ov-reason-full">${reason}</div>`));
 });
 
+test('a supervisor cancellation settles the interrupted attempt and names the caller', async () => {
+  const dir = box('cancelled').root;
+  writeJournal(dir, box('cancelled-journal'), [{ run: 'abcdef01-2345-4789-abcd-ef0123456789', verdict: 'interrupted',
+    at: iso(-MIN), rowExtra: { signal: 'SIGTERM', by: 'claude:test', cancelledBy: 'human:pat' } }]);
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
+  const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 },
+    projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics });
+  const panel = section(body, 'ov-done');
+  assert.match(panel, /1 failed · 0 open/);
+  assert.match(panel, /data-settled[^]*Stopped on purpose · human:pat/);
+});
+
 // DH-1695: the attempts that ended failed, blocked or interrupted in the last 24 hours, under the finished tasks.
 test('Done, last 24 hours lists the failed attempts under the finished tasks: task, title, workflow, step, start and one-line reason, counted apart', async () => {
   const runId = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;

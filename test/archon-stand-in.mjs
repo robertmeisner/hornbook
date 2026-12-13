@@ -172,6 +172,13 @@ if (process.argv.includes('--supervise')) {
     // An adopted run is a new run, never a resume: it must not see a resume attempt.
     if (adopting) fs.writeFileSync(f('adopt.attempt'), process.env.HB_RESUME_ATTEMPT ?? '(none)');
     const runId = adopting ? ${JSON.stringify(ADOPTED)} : has('run.id') ? fs.readFileSync(f('run.id'), 'utf8') : ${JSON.stringify(UUID)};
+    if (has('run.interrupt')) process.on('SIGTERM', () => {
+      const s = state();
+      Object.assign(s.runs.find(r => r.id === runId), { status: 'failed',
+        metadata: { stop_reason: { reason: 'process_terminated', signal: 'SIGTERM' } } });
+      save(s);
+      process.exit(1);
+    });
     // detached: on Windows libuv's job object would otherwise end the descendant with this process. It runs the real node
     // outside the temporary folder, so it locks nothing there.
     // grandchild.tree: on Linux the descendant stays in this process's group, so a stop of the group reaches it; grandchild.resists

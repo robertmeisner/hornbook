@@ -569,7 +569,8 @@ function runningGroom() {
     record: { nodes: { provenance: 'completed', load: 'completed', 'baseline-check': 'completed', 'split-state': 'completed',
       'context-pack': 'completed', 'draft-r1': 'running' }, gates: { provenance: 'completed', 'baseline-check': 'completed', 'split-state': 'completed' } } });
   for (const n of graph.nodes) if (n.state !== 'pending') n.durationMs = 1000;
-  return renderFlow(graph);
+  // DH-2136: the full layout, later rounds drawn, which a live run folds (test/ui-flow-live.test.mjs); this routes its lines.
+  return renderFlow({ ...graph, live: false });
 }
 
 const grooming = runningGroom();

@@ -141,11 +141,18 @@ function roundsOf(nodes) {
 
 const reached = n => ['completed', 'running', 'waiting', 'failed', 'stopped'].includes(n.state);
 
-// A round that was not needed draws no step; with `fold` (a run's Time chart, DH-1584) neither does a small step. An edge
-// through them runs from their nearest drawn ancestors.
-function drawnOf(all, { fold = false } = {}) {
+// DH-2136: while a run is in progress (`live`), a round after the first in which no step has started is folded out of the
+// Flow chart, as a skipped one is, and listed in a disclosure; it is drawn once a step of it starts.
+const futureOf = (all, live) => {
   const rounds = roundsOf(all);
-  const hidden = new Map(rounds.filter((r) => r.skipped).flatMap((r) => r.steps.map((n) => [n.id, n])));
+  return new Map(live ? rounds.filter((r) => r.round > rounds[0].round && r.steps.every((n) => n.state === 'pending')).flatMap((r) => r.steps.map((n) => [n.id, n])) : []);
+};
+
+// A round that was not needed draws no step; with `fold` (a run's Time chart, DH-1584) neither does a small step, and
+// `future` steps (DH-2136) are not drawn. An edge through them runs from their nearest drawn ancestors.
+function drawnOf(all, { fold = false, future = new Map() } = {}) {
+  const rounds = roundsOf(all);
+  const hidden = new Map([...rounds.filter((r) => r.skipped).flatMap((r) => r.steps.map((n) => [n.id, n])), ...future]);
   if (fold) for (const n of all) if (small(n) && !hidden.has(n.id)) hidden.set(n.id, n);
   const drawnDeps = (deps, seen = new Set(), taken = false) => [...new Set(deps.flatMap((d) => {
     if (!hidden.has(d)) return [d];
@@ -262,7 +269,8 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   const all = graph?.nodes ?? [];
   if (!all.length) return '';
   // DH-1793: Flow draws every step of a round that ran, its small steps as marks; Time leaves them out (DH-1584).
-  const { rounds, nodes } = drawnOf(all);
+  const future = futureOf(all, graph.live === true);
+  const { rounds, nodes } = drawnOf(all, { future });
   const order = laneOrder(all);
   const quiet = drawnOf(all, { fold: true }).nodes;
   const links = { consoleUrl, runId, stepHref, current };
@@ -351,6 +359,12 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   const face = (n) => `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${modelSpan(n)}${wordOf(n)}${duration(n.durationMs ?? NaN) ? `<span class="dur">${duration(n.durationMs)}</span>` : ''}`;
   const item = (n) => linkTo(n, `class="fl-step ${kindOf(n)} sign-${signOf(n.state)}${n.hot ? ' hot' : ''}${n.bookkeeping ? ' fl-quiet' : ''}" data-phone="${esc(n.id)}" title="${esc(hoverOf(n))}"`, face(n), links);
   const phone = `<ol class="flow-list">${[...byLevel.entries()].sort((a, b) => a[0] - b[0]).map(([l, list]) => `<li class="fl-level${list.length > 1 ? ' fl-bracket' : ''}" data-level="${l}">${list.length > 1 ? '<span class="fl-note">side by side</span>' : ''}<div class="fl-beside">${list.map(item).join('')}</div></li>`).join('')}</ol>`;
+  // DH-2136: the folded later rounds, each step a link as in the list above, its state `not yet` (a skipped round says so above).
+  const later = [...new Set([...future.values()].map((n) => n.round))].map((r) => {
+    const steps = [...future.values()].filter((n) => n.round === r);
+    return `<div class="fl-level" data-round="${r}"><p class="muted">Round ${r}</p><div class="fl-beside">${steps.map(item).join('')}</div></div>`;
+  });
+  const ahead = later.length ? `<details class="flow-later"><summary>${future.size} step${future.size === 1 ? '' : 's'} in later rounds not started yet</summary>${later.join('')}</details>` : '';
   const id = (m) => `flow-${key}-${m}`;
   const wall = timeLayout.wall;
   const time = timed ? `<input type="radio" class="flow-mode fm-time" name="flow-${key}" id="${id('time')}"><label class="fm-label" for="${id('time')}">Time</label>` : '';
@@ -360,7 +374,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   return `<div class="flow">
 <input type="radio" class="flow-mode fm-flow" name="flow-${key}" id="${id('flow')}" checked><label class="fm-label" for="${id('flow')}">Flow</label>${time}
 ${note}${off}${pairs}${drawing}
-${phone}${skipped}</div>`;
+${phone}${skipped}${ahead}</div>`;
 }
 
 // DH-1688: a plan (a definition page) as one column of step cards in the order the steps run, an arrow to the next and
@@ -562,6 +576,7 @@ export const FLOW_STYLE = `
 .flow-edges path{fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .flow-edges .e-time{display:none}.time-chart .e-time{display:inline}
 .round-skip{margin:6px 0 0}
+.flow-later{margin:8px 0 0}.flow-later summary{cursor:pointer;color:var(--muted)}.flow-later p{margin:6px 0 2px}.fm-time:checked~.flow-later{display:none}
 :is(.flow-bar,.time-bar,.fl-step)[aria-current]{outline:2px solid var(--accent);outline-offset:1px}
 body:has(.step-panel :target) :is(.flow-bar,.time-bar,.fl-step)[aria-current]{outline:none}
 .st-word{color:var(--muted)}

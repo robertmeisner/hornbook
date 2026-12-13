@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { hashFile } from '../src/util.mjs';
+import { hashFile, sha256 } from '../src/util.mjs';
 import { validate } from '../src/manifest.mjs';
 import { compareReport, parseChange } from '../src/metrics-compare.mjs';
 import { cohortWindow, readCohorts } from '../src/metrics-cohorts.mjs';
@@ -339,19 +339,28 @@ test('profiled builds and launches use verified historical variants across both 
     fs.mkdirSync(folder, { recursive: true });
     const yaml = path.join(folder, workflow + '.yaml');
     fs.writeFileSync(yaml, 'nodes:\n' + Object.entries(steps).map(([name, b]) =>
-      `  - id: ${name}\n    provider: ${b.provider}\n    model: ${b.model}\n    effort: ${b.effort}\n    prompt: work\n`).join(''));
+      `  - id: ${name}\n    provider: ${b.provider}\n    model: ${b.model}\n    effort: ${b.effort}\n    prompt: café\n`).join(''));
     const variant = hashFile(yaml);
     profiles.push({ id, variants: { [workflow]: variant }, models: { [workflow]: steps } });
-    return { id, workflow, variant };
+    return { id, workflow, variant, source: sha256(fs.readFileSync(yaml, 'utf8')) };
   }
   const profile = retain('codex-builds', buildMapping('codex', 'gpt-6.3-astra', { work: 'low', review: 'high' }));
   const claude = retain('personal', defaults.archon.models[workflow]);
-  write(file, { ...defaults, providerProfiles: { profiles } });
+  const providerProfiles = { runtime: 'profile-selection', profiles };
+  write(file, { ...defaults, providerProfiles });
   const roster = path.join(dir, 'provider-profiles.json');
-  write(roster, { profiles });
+  write(roster, providerProfiles);
   const now = '2026-11-16T08:00:00Z';
-  const launch = (run) => fs.appendFileSync(path.join(f.state, 'runs.jsonl'), JSON.stringify({ run, launch: true, at: now, workflow, release, profile }) + '\n');
+  const launch = (run, selection = profile) => fs.appendFileSync(path.join(f.state, 'runs.jsonl'), JSON.stringify({ run, launch: true, at: now, workflow, release, profile: selection }) + '\n');
   launch('pending');
+  launch('no-proof', null);
+  f.run('no-proof-build', now);
+  const text = fs.readFileSync(path.join(dir, 'provider-profiles', profile.id, workflow + '.yaml'), 'utf8');
+  const override = { ...profile, source: sha256(text.replaceAll('effort: low', 'effort: medium')) };
+  launch('changed', override);
+  launch('changed-build', override);
+  f.run('changed-build', now, { verdict: 'blocked', record: { profile: { ...profile, source: undefined } } });
+  f.run('changed-record', now, { record: { profile: override } });
   launch('host');
   f.run('host', now);
   f.run('previous', '2026-11-10T08:00:00Z', { task: 'DH-2', record: { profile } });
@@ -375,11 +384,13 @@ test('profiled builds and launches use verified historical variants across both 
   assert.equal(sources.cohorts.ofRun('pending'), astra);
   assert.equal(sources.cohorts.taskCohort('DH-1'), astra);
   assert.equal(reads, 1);
+  assert.deepEqual(['no-proof', 'no-proof-build', 'changed', 'changed-build', 'changed-record']
+    .map(id => sources.cohorts.ofRun(id)), Array(5).fill('unknown'));
   const { current, previous } = metricsReport([{ project: f.project, sources }], metricWindows(range)).projects[0];
   assert.equal(total(previous, 'runs.count', astra).value, 1);
   assert.equal(total(current, 'runs.count', astra).value, 2);
   assert.equal(total(current, 'runs.count', FRONTIER).value, 1);
-  assert.equal(total(current, 'runs.count', 'unknown').value, 4);
+  assert.equal(total(current, 'runs.count', 'unknown').value, 7);
   const ledger = stubLedger([{ id: 'DH-2', criteria: 1, doneAt: ns('2026-11-17') }]);
   const completed = cohortWindow({ ...sources, ledger }, metricWindows(range).current);
   assert.equal(total(completed, 'flow.throughput', astra).value, 1);

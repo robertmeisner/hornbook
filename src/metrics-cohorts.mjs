@@ -10,9 +10,10 @@ import { LATER_FIX_MEASURES, repairLinks } from './metrics-later-fixes.mjs';
 import { qualityRows } from './metrics-quality.mjs';
 import { MODEL_CLASSES, modelClassOf, readProjectModelClasses } from './model-classes.mjs';
 import { parseNodes, providerProfileFacts } from './models.mjs';
+import { supportsSelection, variantText } from './provider-profiles.mjs';
 import { releasePath } from './project.mjs';
 import { firstTimeRound } from './runs.mjs';
-import { bareFileName } from './util.mjs';
+import { bareFileName, sha256 } from './util.mjs';
 
 export const SPECIAL_COHORTS = ['unknown', 'mixed', 'none'];
 export const VIEWS = ['effort-ladder', 'class-ladder', 'provider'];
@@ -53,9 +54,11 @@ export function recordedProfile(...records) {
   for (const p of records) {
     if (p == null) continue;
     if (!label(p.id) || !label(p.variant) || (p.workflow != null && !label(p.workflow))) return false;
+    if (p.source != null && !label(p.source)) return false;
     if (selected && (p.id !== selected.id || p.variant !== selected.variant
+      || (p.source && selected.source && p.source !== selected.source)
       || (p.workflow && selected.workflow && p.workflow !== selected.workflow))) return false;
-    selected = { id: p.id, variant: p.variant, workflow: p.workflow ?? selected?.workflow };
+    selected = { id: p.id, variant: p.variant, workflow: p.workflow ?? selected?.workflow, source: p.source ?? selected?.source };
   }
   return selected;
 }
@@ -76,6 +79,12 @@ function profileModels(mapping, release, names, profile) {
   const [pick] = matches;
   const name = names.find(n => Object.hasOwn(pick.variants ?? {}, n));
   if (!name || (profile.workflow && profile.workflow !== name) || pick.variants[name] !== profile.variant) return null;
+  // The launcher hashes UTF-8 text after effort overrides. The variant digest uses hashFile's byte encoding.
+  if (profile.source != null) {
+    try {
+      if (sha256(variantText(dir, pick.id, name)) !== profile.source) return null;
+    } catch { return null; }
+  }
   return { [name]: pick.models?.[name] };
 }
 
@@ -85,14 +94,15 @@ export function readCohorts(project, { runs, launches, launchWorkflows, ledger }
   const mappings = new Map(), entries = new Map(), perWorkflow = new Map();
   const mapped = (release, rawName, workflow, profile) => {
     if (profile === false) return 'unknown';
-    const id = JSON.stringify([release, rawName, workflow, profile?.id, profile?.variant, profile?.workflow]);
+    const id = JSON.stringify([release, rawName, workflow, profile?.id, profile?.variant, profile?.workflow, profile?.source]);
     if (perWorkflow.has(id)) return perWorkflow.get(id);
     const mapping = release && readMapping(project, release, mappings);
     const names = [rawName, workflow].filter(Boolean);
     const models = profile && mapping ? profileModels(mapping, release, names, profile) : mapping?.models;
     const found = object(models) && names.find(name => Object.hasOwn(models, name) && object(models[name]));
     let result = 'unknown';
-    if (found) {
+    const missingProof = !profile && supportsSelection(mapping?.retained?.providerProfiles);
+    if (found && !(missingProof && Object.keys(models[found]).length)) {
       const steps = [];
       let valid = true;
       for (const [step, binding] of Object.entries(models[found]).sort(([a], [b]) => (a < b ? -1 : 1))) {

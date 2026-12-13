@@ -74,8 +74,7 @@ test('the Overview, the Workflows list and a task page draw the same run with th
   const shared = (id, pressed) => {
     const cells = cellsOf(got.workflows, id);
     const control = `<button type="button" class="run-pick" aria-pressed="${pressed}" aria-label="Inspect run ${id}">Inspect</button>`;
-    assert.ok(cells[1].includes(control));
-    cells[1] = cells[1].replace(control, '');
+    assert.ok(cells.pop().includes(control));
     return cells;
   };
   const active = shared(ACTIVE, true).slice(0, 6);

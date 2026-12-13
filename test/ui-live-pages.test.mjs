@@ -226,6 +226,12 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
         assert.match(layout[1], /review.*assigned high.*audit.*assigned high/);
         assert.equal(layout[2], 0, JSON.stringify(layout));
         if (width >= 1280) {
+          assert.equal(await evaluate(`[...document.querySelectorAll('.runs-main tr[data-run]:not(.selected)')].every(row => {
+            const button = row.querySelector('.run-pick').getBoundingClientRect();
+            const link = row.querySelector('.run-link').getBoundingClientRect();
+            return button.left >= row.cells[7].getBoundingClientRect().right && link.bottom > button.top &&
+              link.top < button.bottom && row.getBoundingClientRect().height <= button.height + 22;
+          })`), true, 'finished rows have one line with Inspect after Cost');
           assert.ok(layout[3] >= (width === 1440 ? 150 : 120), JSON.stringify(layout));
           assert.equal(await evaluate(`document.querySelector('.run-panel').getBoundingClientRect().left >=
             document.querySelector('.runs-main').getBoundingClientRect().right`), true);

@@ -110,10 +110,10 @@ test('settled: recorded rows match the journal and records, name unknown cost, a
   assert.match(row(ID(1)), /class="run-link" href="[^"]*" title="hornbook-task · Run 00000001-0000-4000-8000-000000000001 · Archon status: completed">/, "Archon's status sits with the run id in the workflow link's tooltip");
   assert.match(row(ID(2)), /Blocked/);
   assert.match(row(ID(2)), /1 min 00 s/);
-  assert.match(row(ID(2)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>$/, 'a recorded zero is not a measured cost');
+  assert.match(row(ID(2)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>\s*<td><button [^>]+>Inspect<\/button><\/td>$/, 'a recorded zero is not a measured cost');
   assert.match(row(ID(3)), /Paused/);
   assert.match(row(ID(3)), /<td class="run-elapsed"><span class="dash" title="no run record \(missing\)">—<\/span><\/td>/, 'a missing record is named in the Elapsed cell, not filled in');
-  assert.match(row(ID(3)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>$/);
+  assert.match(row(ID(3)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>\s*<td><button [^>]+>Inspect<\/button><\/td>$/);
   assert.match(row(ID(4)), /hornbook-groom/);
   assert.match(row(ID(1)), /href="\/p\/shop\/task\/DH-1"/);
   const task = await page(s.url, '/p/shop/task/DH-1');
@@ -133,7 +133,7 @@ test('runs table: one row per active run and journal row, with the mockup column
   ]);
   const body = await page(s.url, '/p/shop/workflows');
   const head = body.slice(body.indexOf('<table class="runs run-list">')).split('</thead>')[0];
-  assert.deepEqual([...head.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed', 'Tokens', 'Cost']);
+  assert.deepEqual([...head.matchAll(/<th>([^<]*)<\/th>/g)].map((m) => m[1]), ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed', 'Tokens', 'Cost', 'Action']);
   const order = [ID(51), ID(52), ID(53), ID(54)].map((id) => body.indexOf(`data-run="${id}"`));
   assert.ok(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])), 'active rows first by start, then journal rows newest first');
   const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
@@ -141,8 +141,8 @@ test('runs table: one row per active run and journal row, with the mockup column
   assert.ok(row(ID(51)).includes(RUNNING));
   assert.ok(row(ID(52)).includes(SIGN('paused', 'Paused')));
   assert.ok(row(ID(53)).includes(SIGN('failed', 'Blocked')));
-  assert.deepEqual(cells(ID(53)).slice(6), ['<span title="1,500 tokens">1.5k</span>', '$0.50'], 'a record\'s input plus output and its cost');
-  assert.deepEqual(cells(ID(54)).slice(6), ['<span class="dash" title="no token count was recorded">—</span>', '<span class="dash" title="no cost was recorded">—</span>'], 'no tokens and a zero cost are dashes with their reason');
+  assert.deepEqual(cells(ID(53)).slice(6, 8), ['<span title="1,500 tokens">1.5k</span>', '$0.50'], 'a record\'s input plus output and its cost');
+  assert.deepEqual(cells(ID(54)).slice(6, 8), ['<span class="dash" title="no token count was recorded">—</span>', '<span class="dash" title="no cost was recorded">—</span>'], 'no tokens and a zero cost are dashes with their reason');
   assert.ok(!/Settled<|Hornbook verdict<|Reported USD|Archon status</.test(head), 'the old columns are gone');
 });
 
@@ -1260,11 +1260,11 @@ test('step: both tables keep the six shared columns, with or without a run in pr
   writeJournal(s.dir, s.b, [{ run: ID(51), task: 'DH-1' }, ...Array.from({ length: 10 }, (_, i) => ({ run: ID(800 + i), task: 'DH-1', verdict: 'passed', at: iso((10 - i) * MIN), cost: 1, usd: 1 }))]);
   const settled = tables(await page(s.url, '/p/shop/workflows'));
   assert.equal(settled.length, 1, 'one table holds the visible and the folded rows (DH-1837)');
-  for (const head of settled) assert.deepEqual(headers(head), ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed', 'Tokens', 'Cost']);
+  for (const head of settled) assert.deepEqual(headers(head), ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed', 'Tokens', 'Cost', 'Action']);
   s.add(runObject({ id: ID(51), status: 'running', origin: s.checkout, codebase: s.cb, startedAt: 2 * MIN, nodeIds: ['a'] }), eventsFor({ a: { state: 'running' } }), definition('hornbook-task', [['a']]));
   const active = tables(await page(s.url, '/p/shop/workflows'));
   assert.equal(active.length, 1);
-  for (const head of active) assert.deepEqual(headers(head), ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed', 'Tokens', 'Cost'], 'the folded rows share its columns, so they line up');
+  for (const head of active) assert.deepEqual(headers(head), ['Task', 'Workflow', 'State', 'Step', 'When', 'Elapsed', 'Tokens', 'Cost', 'Action'], 'the folded rows share its columns, so they line up');
 });
 
 test('today: runs settled today, pass rate and medians with their counts; earlier days change nothing; an empty day is one line', async (t) => {

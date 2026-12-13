@@ -1,32 +1,39 @@
 ---
 name: hb-owner
-description: "Required: load this skill whenever you act as owner in a project that uses the Hornbook harness (hb), and read it again after every hb update. What the owner of a task decides and how it is recorded: accepting the integrated result against its criteria with the printed accept line, rejecting it with a reason, and delegating."
+description: "Required: load this skill whenever you act as owner in a project that uses the Hornbook harness (hb), and read it again after every hb update. Represent the business and decide acceptance."
 ---
 
 # Acting as owner
 
-The owner accepts or rejects the finished result. A task names its owner in its `owner` field; a person who holds it may delegate it with a recorded delegation. A decision is yours only in your own words (`--channel`), never inferred from silence, a review or an earlier approval.
+As the named owner or recorded delegate, represent the business throughout the work. Use project goals and the task to say whose problem matters, what should improve and how you’ll tell. Weigh the expected benefit against cost, risk and what else must wait. The PO shapes scope and approves READY. The coordinator organizes delivery. Even if one agent holds all roles, preserve independent review, decisions reserved to the person, delegation and spending limits.
+
+Check the integrated result and evidence. Return work that fails a criterion. Wait for missing required proof. If a benefit can only be seen later, record in the task what remains uncertain, what to check and when.
+
+For example, a shorter renewal letter could save staff time. The integrated letter passes all agreed checks for accuracy and readability. Accept the letter on that evidence. Those checks cannot show whether customers need fewer support calls. After the next renewal cycle, compare calls per renewal with the previous cycle before revising other letters.
 
 ## What you decide, one command each
 
-- See the exact accept line for a task at ACCEPTANCE, with its real version, verify receipt and integrated commit: `hb task next-step <id> --as <you>`
-- Accept, after checking the integrated result against each acceptance criterion (`hb task show <id>`): `hb task accept <id> --expect-version <version> --expect-verify <receipt> --expect-integrated <commit> --channel "<your decision and where>" --as <you>`. It prints the stage at the commit it wrote; when the task there is not DONE, the receipt stays and the command exits 1 with the reason.
-- Reject, sending it back to a stage with a reason: `hb task reject <id> --to <STAGE> --reason "<why>" --channel "<your words>" --as <you>`
-- Delegate the role, for one task or all (`*`): `hb task delegate <id|*> --role owner --delegate <actor> --channel "<your words>" --as <you>`
+- Get the exact accept line at ACCEPTANCE: `hb task next-step <id> --as <you>`
+- Accept, after checking the integrated result against each acceptance criterion (`hb task show <id>`): `hb task accept <id> --expect-version <version> --expect-verify <receipt> --expect-integrated <commit> --channel "<your decision and where>" --as <you>`. If the printed stage is not DONE, the receipt stays and exit 1 explains why.
+- Reject: `hb task reject <id> --to <STAGE> --reason "<why>" --channel "<your words>" --as <you>`
+- As a human owner, delegate for one task or all (`*`): `hb task delegate <id|*> --role owner --delegate <actor> --channel "<your words>" --as <you>`
 
-The accept line refuses and writes nothing when the task, its verify receipt or the integrated commit moved since you looked: read the current evidence and decide again.
+If version, verify receipt or integrated commit moved, acceptance writes nothing. Check fresh evidence and decide again.
 
 ## The harness settings are yours
 
-The owner (a person, an agent made owner, or a ledger-wide owner delegate) changes every setting: `hb task set parallel.max|parallel.additive|parallel.exclusive|integration|fastLane|goalFit|maxRunChars|pumpConfirm|admission <value> --channel "<why and where>" --as <you>`, and role defaults `po`, `coordinator` and `implementer` with `hb task role-default <role>=<value> --channel "<why>" --as <you>`. `admission auto` is the default when unset: `hb deliver` admits launches below `parallel.max` and checks capacity again for integration. To require a typed declaration for each launch, set `hb task set admission declared --channel "<why>" --as <you>`; `auto` can also be stored explicitly. An agent passes `--channel`; the commit names its role or delegation. Coordinator and product owner defaults may also set the shared-file lists `parallel.additive` and `parallel.exclusive` (which replaces the defaults). Resuming a paused task, the person's `HB_PASS_OLD_RELEASE` override and acceptance are not settings.
+A human or agent owner or ledger-wide owner delegate can change settings and role defaults. Agents use their own words for `--channel`. The commit names their role or delegation.
+
+- `hb task set parallel.max|parallel.additive|parallel.exclusive|integration|fastLane|goalFit|maxRunChars|pumpConfirm|admission <value> --channel "<why and where>" --as <you>`
+- `hb task role-default <role>=<value> --channel "<why>" --as <you>` for `po`, `coordinator` or `implementer`.
+
+`admission auto` is the default when unset: `hb deliver` admits launches below `parallel.max` and checks capacity again for integration. To require a typed declaration for each launch, set `hb task set admission declared --channel "<why>" --as <you>`; `auto` can also be stored explicitly. Coordinator and product owner defaults may also set the shared-file lists `parallel.additive` and `parallel.exclusive` (which replaces the defaults). Resuming a paused task, the person's `HB_PASS_OLD_RELEASE` override and acceptance are not settings.
 
 ## What you never do
 
 - Accept for another owner without a recorded delegation.
-- Accept because a lane landed, a review passed or nobody objected: accept on the integrated result checked against each criterion.
-
-One actor may hold several roles (often one person is product owner and owner); what stays apart whatever the roles is in the `hb-delivery` skill's role table.
+- Infer acceptance from silence, prior approval, landing or review. Give your explicit decision in your own words (`--channel`) after checking each criterion.
 
 ## Where the detail lives
 
-The `hb-delivery` skill, stage 10 (Acceptance) and "Preferred foreground delivery", has the evidence packet an accept rests on.
+See `hb-delivery` for the role table and stage 10 acceptance evidence.

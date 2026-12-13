@@ -869,8 +869,12 @@ function goalsRows(goals) {
 }
 
 // More than three app worktrees behind fold into one line, the most recently changed first (DH-1771); hb doctor keeps one warning each.
-const appsLine = ({ ref, entries }) => `app worktrees behind ${ref}: ${entries.length}; the most recently changed: ${entries.slice(0, 3)
-  .map((e) => `${e.path} (${e.branch ?? 'detached'})${e.current ? ' (this checkout)' : ''}: ${updateCommand(e, ref)}`).join('; ')}; all ${entries.length} with their state and command: hb doctor`;
+function appsLine({ ref, entries }) {
+  const unknown = entries.slice(3).filter((e) => e.dirty === null).length;
+  const summary = unknown ? `changes unknown for ${unknown} other checkout(s); ` : '';
+  return `app worktrees behind ${ref}: ${entries.length}; ${summary}the most recently changed: ${entries.slice(0, 3)
+    .map((e) => `${e.path} (${e.branch ?? 'detached'})${e.current ? ' (this checkout)' : ''}: ${updateCommand(e, ref)}`).join('; ')}; all ${entries.length} with their state: hb doctor`;
+}
 
 // now: the time the brief was read at, from which every ` waiting <age>` is counted.
 export function briefText(result, now = new Date().toISOString()) {

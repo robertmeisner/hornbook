@@ -23,6 +23,7 @@ function engine(root) {
   }
   if (process.argv.includes('--supervise')) process.on('exit', () => mark('done-' + task));
   if (!process.execPath.includes('/tools/archon/')) return;
+  require('module').runMain = () => {};
   const [cmd, arg] = process.argv.slice(2);
   const rows = fs.readdirSync(root).filter(n => n.startsWith('row-')).map(n => JSON.parse(fs.readFileSync(file(n))));
   const send = data => { fs.writeSync(1, JSON.stringify(data)); process.exit(); };
@@ -135,10 +136,11 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
     const args = ['run', build ? 'hornbook-task' : 'hornbook-groom', ...(positional ? [id] : ['--task', id]), '--as', 'codex:w1', '--detach'];
     const child = spawn(process.execPath, [path.join(host, 'bin/hb.mjs'), ...args], { cwd,
       env: { ...process.env, HB_HOME: home, ARCHON_HOME: f('archon'), TEST_TASK: id, NODE_OPTIONS: '--require=' + shim, ...env } });
-    let out = '';
+    let out = '', stdout = '';
+    child.stdout.on('data', d => { stdout += d; });
     for (const stream of [child.stdout, child.stderr]) stream.on('data', d => { out += d; });
     const done = new Promise(resolve => child.on('close', code => {
-      console.log(id, code, code ? out.trim().slice(-500) : JSON.parse(out).run, out.match(/warning: task-run limit.*/)?.[0] ?? '');
+      console.log(id, code, code ? out.trim().slice(-500) : JSON.parse(stdout).run, out.match(/warning: task-run limit.*/)?.[0] ?? '');
       resolve({ code, out });
     }));
     runs.push(done);

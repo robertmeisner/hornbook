@@ -23,7 +23,16 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 
 ## How busy the computer is
 
-The top bar has one quiet line, for example `CPU 58% · GPU 65% · Disk 10% · 364 GB free`. CPU is the share of the processor in use across all cores, GPU is the busiest engine of the graphics card, Disk is the share of time the disks were busy, and the last number is the space left on the project's disk. On Windows, and when hb runs in its Linux subsystem (WSL), these are Windows' own numbers, the ones Task Manager shows; in WSL the free space is the smaller of the project's disk and the Windows system drive, because the Linux disk grows inside that drive. On Linux they come from the system's own counters and, for the graphics card, `nvidia-smi` where it is installed. hb ui reads them about once a minute, and only while a page is open: a page never waits for a reading, so it shows the last one, or nothing before the first. A number the computer cannot give is left out, never shown as zero. Hovering over the line names each number and the time it was read. A page that updates itself, such as Overview or Tasks, shows each new reading as it comes, and the first one on a page opened before it; Documents, Decisions and Help show the reading of the moment they were opened. The line sits in the top bar from 1200 px wide; in a narrower window it sits in the left menu above Help, in at most two lines, so the top bar keeps the project's name and the counters on one row. Below 760 px that menu opens behind its button.
+**Computer load** shows activity across the whole computer, for example `CPU 58% · GPU 65% · Disk 10% · 364 GB free`. Click or tap the numbers, or focus them and press Enter or Space. From 1200 px wide, the explanation opens below the numbers without making the top bar taller. In narrower windows it opens in the left menu above Help. On a phone, open **Menu** first and close it to return to the page.
+
+- **CPU** shows how much of the processor is in use across all cores. Windows can report more than 100% when the processor exceeds its rated speed. Hornbook shows at most 100%.
+- **GPU** shows the busiest graphics engine on Windows and Windows Subsystem for Linux (WSL). On Linux it shows the highest GPU use reported across devices by `nvidia-smi`, where installed.
+- **Disk** shows the share of time the disks were busy.
+- **Free** shows available space on the first project’s drive in every view. In WSL the Linux disk grows inside the Windows system drive, so the smaller of the two free-space readings applies.
+
+The explanation shows the sample time and age and stays open across updates. The age keeps ticking even on a static page. After three minutes the line says **Old**. Missing values are named in the explanation and omitted from the line. Without any readings the line stays hidden.
+
+`hb ui` samples about once a minute while a page is open. Pages show the last reading without waiting for a new one. Overview and Tasks pick up new readings as they refresh. Documents, Decisions and Help keep the reading from when the page opened.
 
 ## How it moves
 
@@ -31,6 +40,7 @@ The top bar has one quiet line, for example `CPU 58% · GPU 65% · Disk 10% · 3
 - While you work in the page, the colour fields and the streaks move in small steps once a second, too small to notice, instead of every frame, so the graphics card is not kept busy redrawing the backdrop under the glass.
 - The pulsing dots, the loading and waiting bars and the light that runs along a running step move in small steps four to eight times a second, not every frame. Each change redraws the frosted panels under them, and drawn 60 times a second these small signs kept the graphics card busy for as long as the window was in front.
 - The page rests after a minute without use, or at once when its window is not in front: the drift, the streaks, the pulses, the waiting bars and the scroll motion stand still where they are, so the graphics card goes quiet. The next mouse move, key, touch or wheel turn, or the window coming back in front, wakes the page and everything goes on from where it stopped. The counting clocks and the live updates keep going while it rests.
+- Links to sections leave room for the top bar so the heading stays visible as the section comes into focus, including on phones.
 - In a browser with scroll timelines, scrolling moves the page. A chroma line under the top bar fills, and the title photo sinks and blurs away. The title splits into colour fringes as it leaves, the colours travel the spectrum, and cards, every view's panels and the sections of a task's detail pane come into focus as they enter, finished 200 px in or once fully in.
 - A browser without scroll timelines shows the same look without the scroll motion.
 - A system set to reduced motion (`prefers-reduced-motion: reduce`) stops every animation: the drift, the streaks and the scroll motion stand still, as the [signs of work happening now](ui-signs.md) do.

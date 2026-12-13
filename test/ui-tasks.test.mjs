@@ -211,7 +211,7 @@ test('the Tasks list layout lists tasks by stage with links and cut waiting reas
   assert.deepEqual(marked(opened), [['IMPLEMENTING', 'DH-2']], "DH-2's card is marked current");
   // DH-1749 criterion 4: words list the tasks holding every word, each a link that selects it; no match is one line.
   const words = await at('/p/shop/tasks?find=task%202');
-  assert.deepEqual(findLinks(words), [['DH-2', '/p/shop/tasks?task=DH-2']], 'DH-2 alone, linked to its task address');
+  assert.deepEqual(findLinks(words), [['DH-2', '/p/shop/tasks?task=DH-2&find=task+2']], 'DH-2 alone, linked to its task address');
   assert.ok(!words.includes('class="task-pane"'), 'words select no task');
   const none = await at('/p/shop/tasks?find=zzzz');
   assert.deepEqual(none.match(/<p class="empty find-none">[^<]*<\/p>/g), ['<p class="empty find-none">No task matches “zzzz”.</p>'], 'one line says no task matches');
@@ -393,13 +393,13 @@ test('the Find form keeps layout, links and done, and words list the first 20 ma
   const body = await route(tasks, ['tasks'], 'layout=list&done=all&links=on&find=TASK');
   const hidden = [...findOf(body).matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g)].map(([, n, v]) => [n, v]);
   assert.deepEqual(hidden, [['layout', 'list'], ['links', 'on'], ['done', 'all']], 'the form keeps the layout, Links and Done choices');
-  assert.match(body, /<\/form><\/div>\n<section class="find-results" aria-label="Find results"><p class="find-count">The first 20 of 25 tasks that match “TASK”<\/p>[\s\S]*?<\/section>\n<h1>Tasks<\/h1>\n<div class="tasks-view">/, 'the results sit above the view with their count');
+  assert.match(body, /<\/form><\/div>\n<section class="find-results" aria-label="Find results"><p class="find-count">1 to 20 of 25 tasks match “TASK”<\/p>[\s\S]*?<\/section>\n<h1>Tasks<\/h1>\n<div class="tasks-view">/, 'the results sit above the view with their count');
   const idea = tasks.filter((t) => t.stage === 'IDEA').map((t) => t.id), ready = tasks.filter((t) => t.stage === 'READY').map((t) => t.id);
   assert.deepEqual(findLinks(body).map(([id]) => id), [...idea, ...ready].slice(0, 20), 'IDEA before READY, as the board orders them');
-  assert.equal(findLinks(body)[0][1], '/p/shop/tasks?task=DH-2&layout=list&links=on&done=all', 'a result keeps the choices too');
+  assert.equal(findLinks(body)[0][1], '/p/shop/tasks?task=DH-2&layout=list&links=on&done=all&find=TASK', 'a result keeps the choices too');
   const plain = await route(tasks, ['tasks'], '');
   assert.deepEqual([...findOf(plain).matchAll(/type="hidden"/g)], [], 'a plain board keeps no hidden choice');
-  assert.ok(!plain.includes('find-results') && !plain.includes('find-none'), 'and lists no results');
+  assert.ok(!plain.includes('class="find-results"') && !plain.includes('class="empty find-none"'), 'and lists no results');
   const linked = await route([{ id: 'DH-7', title: 'Closed one', stage: 'CLOSED' }], ['tasks'], 'links=1&find=dh-7');
   assert.match(paneOf(linked), /<h2 class="pane-title" title="DH-7 Shown DH-7">/, 'on Links an exact id opens its task');
   assert.match(findOf(linked), /<input type="hidden" name="links" value="1">/);
@@ -485,4 +485,29 @@ test('DH-1442: ?links=1 draws the tasks and their links in stage columns in plac
   assert.equal(diagramNodes(listed).length, 4, 'layout=list&links=1 draws the diagram');
   assert.ok(!listed.includes('class="task-list"'), 'and no list');
   for (const q of ['', 'layout=list', 'links=on']) assert.ok(!(await route(FOUR, ['tasks'], q)).includes('conn-graph'), `?${q}: no diagram`);
+});
+
+test('Find reaches every match once and bounds invalid pages', async () => {
+  for (const n of [0, 1, 20, 21, 68]) {
+    const tasks = Array.from({ length: n }, (_, i) => ({ id: `DH-${i + 1}`, title: 'Needle', stage: 'READY' }));
+    const render = (q) => route(tasks, ['tasks'], q);
+    const seen = [];
+    let q = 'find=Needle';
+    for (let start = 0; start < Math.max(n, 1); start += 20) {
+      const body = await render(q);
+      const links = findLinks(body);
+      assert.equal(links.length, Math.min(20, n - start));
+      seen.push(...links.map(([id]) => id));
+      if (n > 20) assert.ok(body.includes(`${start + 1} to ${start + links.length} of ${n}`), 'range and total');
+      const pages = Object.fromEntries([...body.matchAll(/href="([^"]+)">(Previous|Next)<\/a>/g)].map(([, url, label]) => [label, decode(url).split('?')[1]]));
+      assert.equal(Boolean(pages.Previous), start > 0);
+      assert.equal(Boolean(pages.Next), start + 20 < n);
+      if (start) assert.deepEqual(findLinks(await render(pages.Previous)).map(([id]) => id), seen.slice(start - 20, start));
+      q = pages.Next;
+    }
+    assert.deepEqual(seen, tasks.map((t) => t.id));
+    if (n === 68) for (const [page, start] of [['bad', 0], ['999', 60]]) {
+      assert.deepEqual(findLinks(await render('find=Needle&page=' + page)).map(([id]) => id), seen.slice(start, start + 20));
+    }
+  }
 });

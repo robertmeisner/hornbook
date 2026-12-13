@@ -260,24 +260,31 @@ const reading = (cpu, at) => ({ cpu, freeBytes: 364 * 2 ** 30, at: Date.parse(at
 const readout = (r) => markup(hostLoadHtml(r)).querySelector('.host-load');
 const nextElement = (el) => { const kids = el.parentNode.children; return kids[kids.indexOf(el) + 1]; };
 
-test('DH-1989 criterion 1: an open page shows the newest reading in the top bar and the menu, gets a first one and loses a gone one', async () => {
+test('DH-1989 criterion 1: an open page shows the newest reading in the top bar and the menu, gets a first one and loses a gone one', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-12T18:19:30Z') });
   const p = live(OVERVIEW(''), { hostLoad: reading(73, '2026-12-12T18:18:00.000Z'), answer: answer(OVERVIEW(''), 1, reading(98, '2026-12-12T18:19:00.000Z')) });
   const want = readout(reading(98, '2026-12-12T18:19:00.000Z'));
+  p.doc.querySelector('.side-body .host-load').open = true;
   await p.tick();
+  assert.deepEqual(p.calls.fetched, [p.win.location.href]);
+  assert.equal(p.doc.querySelector('.side-body .host-load').open, true);
+  assert.equal(p.doc.querySelector('.topbar .host-load').open, false);
   for (const box of ['.topbar', '.side-body']) {
     const shown = p.doc.querySelectorAll(`${box} .host-load`);
     assert.equal(shown.length, 1, `${box}: one readout`);
     assert.equal(shown[0].textContent, want.textContent, `${box}: the answer's numbers`);
-    assert.equal(shown[0].getAttribute('title'), want.getAttribute('title'), `${box}: the answer's hover text, with its time`);
+    assert.match(shown[0].textContent, /30 s ago/, 'the new sample age survives a page update');
   }
 
   const q = live(OVERVIEW(''), { answer: answer(OVERVIEW(''), 1, reading(5, '2026-12-12T18:20:00.000Z')) });
   assert.equal(q.doc.querySelector('.host-load'), null, 'a page opened before the first reading has no readout');
   await q.tick();
   const bar = q.doc.querySelector('.topbar .host-load'), side = q.doc.querySelector('.side-body .host-load');
-  assert.equal(bar?.textContent, 'CPU 5% · 364 GB free', 'the first reading shows in the top bar');
-  assert.ok(nextElement(bar).classList.contains('counters'), 'beside the counters');
-  assert.equal(side?.textContent, 'CPU 5% · 364 GB free', 'and in the menu');
+  assert.equal(bar?.querySelector('.load-values').textContent, 'CPU 5% · 364 GB free', 'the first reading shows in the top bar');
+  assert.ok(bar.parentNode.classList.contains('bar-leading'));
+  assert.equal(nextElement(bar), undefined, 'last in the space before the counters');
+  assert.ok(nextElement(bar.parentNode).classList.contains('counters'), 'beside the counters');
+  assert.equal(side?.querySelector('.load-values').textContent, 'CPU 5% · 364 GB free', 'and in the menu');
   assert.ok(nextElement(side).classList.contains('side-foot'), 'above Help');
   q.reply.answer = answer(OVERVIEW(''), 1, null);
   await q.tick();

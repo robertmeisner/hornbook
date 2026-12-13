@@ -83,6 +83,7 @@ const BASE_STYLE = `
 :root[data-theme=green]{${GREEN}}
 @media (prefers-color-scheme: dark){:root[data-theme=green]{${GREEN_DARK}}}
 *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 45%,transparent) transparent}
+html{scroll-padding-top:80px}
 html,body{margin:0;min-height:100%}
 body{background:var(--bg);color:var(--text);font:var(--text-md)/1.5 var(--font-text);-webkit-font-smoothing:antialiased}
 h1,h2{font-family:var(--font-title)}
@@ -137,7 +138,7 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 @keyframes hb-rise-1{to{transform:translate3d(0,-16vmax,0)}}
 @keyframes hb-rise-3{to{transform:translate3d(0,-34vmax,0)}}
 @keyframes hb-stretch{to{transform:scaleX(1.7)}}
-@keyframes hb-reveal{from{opacity:0;transform:translate3d(0,22px,0) scale(.985);filter:blur(6px)}}
+@keyframes hb-reveal{from,to{transform-origin:top}from{opacity:0;transform:translate3d(0,22px,0) scale(.985);filter:blur(6px)}}
 @media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){
 :where(:root:not([data-theme=green])) .topbar::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--chroma);transform-origin:0 50%;transform:scaleX(0);animation:hb-grow linear both;animation-timeline:scroll(root)}
 :where(:root:not([data-theme=green])) .view-photo{animation:hb-photo linear both;animation-timeline:scroll(root);animation-range:0 380px}
@@ -430,6 +431,7 @@ setInterval(function(){fetch('/hb-ui/release').then(function(r){return r.json()}
 // as its refresh tag does, and stops at 0s.
 const CLOCK_SCRIPT = `(function(){var duration=${duration},loaded=Date.now();
 function tick(){var t=document.querySelectorAll('time.ticking'),now=Date.now();for(var i=0;i<t.length;i++){var d=duration(now-Date.parse(t[i].getAttribute('datetime')));t[i].setAttribute('aria-live','off');if(d!==null)t[i].textContent=d}
+for(const flag of document.querySelectorAll('[data-old-at]')){if(now>Number(flag.getAttribute('data-old-at'))&&!flag.textContent)flag.textContent='Old · '}
 var c=document.querySelectorAll('time.countdown');for(var j=0;j<c.length;j++){var m=/^PT(\\d+)S$/.exec(c[j].getAttribute('datetime')||'');c[j].setAttribute('aria-live','off');if(m)c[j].textContent=duration(Math.max(0,m[1]*1000-(now-loaded)))}}
 tick();setInterval(tick,1000);})();`;
 // Only a page holding a ticking clock or a countdown carries the script, so the other pages keep no timer.
@@ -533,9 +535,9 @@ ${stop ? `<span id="stop-status" class="stop-status" role="status"></span><scrip
 </div>
 </aside>
 <div class="content">
-<header class="topbar">${crumb === undefined ? `<p class="breadcrumb"><a href="${overview}">${place}</a></p>` : ''}${live ? LIVE_STATUS : ''}${load}${counters}</header>
+<header class="topbar"><div class="bar-leading">${crumb === undefined ? `<p class="breadcrumb"><a href="${overview}">${place}</a></p>` : ''}${live ? LIVE_STATUS : ''}${load}</div>${counters}</header>
 ${notice ? releaseBanner(notice) : ''}<main class="main">${viewPhoto(family)}${content}</main>
 </div>
 </div>
-${TICKING.test(content) || live ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${live ? `<script id="live-update">${LIVE_SCRIPT}</script>\n` : ''}${boot ? `<script id="release-reload">${reloadScript(boot)}</script><script id="release-restart">${restartScript(boot)}</script>` : ''}</body></html>`;
+${TICKING.test(content) || live || load ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${live ? `<script id="live-update">${LIVE_SCRIPT}</script>\n` : ''}${boot ? `<script id="release-reload">${reloadScript(boot)}</script><script id="release-restart">${restartScript(boot)}</script>` : ''}</body></html>`;
 }

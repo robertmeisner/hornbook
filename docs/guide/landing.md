@@ -100,7 +100,7 @@ hb promote APP-3 APP-4 --to main
   - a lane already exists: the batch builds nothing and names `hb lane status`, because it never extends or lands a lane it did not start;
   - prep leaves a task out (a conflict): `hb lane status`, then `hb lane check` and `hb lane land` for the joined tasks;
   - a merge's patch differs from the reviewed one: `hb lane recheck --as <coordinator>` beside `hb lane check`, then `hb lane land` (the batch starts no recheck);
-  - the check fails, or a lane command is refused: the next step `hb lane status` prints.
+  - the check fails, or a lane command is refused: the next step `hb lane status` prints. See [early retries and failure advice](parallel.md#integrating-several-tasks-in-one-batch).
 
   The CLI exits 1 in each of these cases. No task reaching VERIFY also gives `blocked`, with no lane.
 

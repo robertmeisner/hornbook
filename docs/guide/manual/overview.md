@@ -58,11 +58,11 @@ Open a task to read what was delivered and the decisions in its history. The Met
 
 ### What it shows
 
-Closed, one line with a link that opens it (`?quality=1`). Open, each project's first-pass build rate and cost per task of the last 7 days, each linking Metrics, then Trend, last six weeks: one block per project with two weekly lines over six weeks, Median lead time and First-pass build rate, with their direction from the first week to the last.
+Closed, one line with a link that opens it (`?quality=1`). Open, each project's first-pass build rate and cost per task of the last 7 days, then Trend, last six weeks: one block per project with two weekly lines over six weeks, Median lead time and First-pass build rate, with their direction from the first week to the last.
 
 ### The rule
 
-The figures come from the same `hb metrics` reads as the Metrics view, for the [cohort](glossary.md#cohort) its dashboard opens on, so the lines never mix models and the rate and cost are never summed across projects. They are read only when the section is opened, one report at a time, and kept; the closed section and a page no one looks at read nothing. A read that is still running shows a grey placeholder of the block's size, and one that has failed leaves a gap and a note; neither holds the page.
+The figures come from the same `hb metrics` reads as the Metrics view, for the [cohort](glossary.md#cohort) its dashboard opens on, so the lines never mix models and the rate and cost are never summed across projects. They are read only when the section is opened, one report at a time, and kept; the closed section and a page no one looks at read nothing. Each pending figure and trend shows `Loading…` while the page refreshes automatically. Measured figures, including `0%` and `$0.00`, link to Metrics. Screen readers announce the project, measure, period and value. An unavailable figure says `Cannot read` without a link. A failed weekly read leaves a gap and a note.
 
 ### How to use it
 

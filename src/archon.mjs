@@ -5099,10 +5099,19 @@ export function sessionProblems(nodes, sessions) {
 }
 
 export function fastLaneSessionProblems(nodes) {
-  const implement = nodes.find((n) => n.nodeId === 'implement' && n.state === 'completed');
-  const review = nodes.find((n) => n.nodeId === 'review-r1' && n.state === 'completed');
-  const a = implement?.sessionIds ?? [], b = review?.sessionIds ?? [];
-  if (!a.length || !b.length || a.some((id) => b.includes(id))) return ['session mismatch: fast lane review must use a different recorded session from implementation'];
+  const completed = new Map(nodes.filter((n) => n.state === 'completed').map((n) => [n.nodeId, n.sessionIds ?? []]));
+  const independent = (review, builder) => {
+    const sessions = completed.get(review), ids = completed.get(builder);
+    return sessions?.length && ids?.length && !ids.some((id) => sessions.includes(id));
+  };
+  if (!independent('review-r1', 'implement')) return ['session mismatch: fast lane review must use a different recorded session from implementation'];
+  if (completed.has('review-r2')) {
+    const builders = ['implement', 'fix-r1'];
+    if (completed.has('implement-continue')) builders.push('implement-continue');
+    for (const builder of builders) {
+      if (!independent('review-r2', builder)) return [`session mismatch: fast lane review-r2 must use a different recorded session from ${builder}`];
+    }
+  }
   return [];
 }
 
@@ -5537,6 +5546,8 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
       return attempt > 0 && own.has(ref) ? { ...c, receipt: [`run:${record.run}@${attempt}:${ref.slice(`run:${record.run}:`.length)}`, ...finding].join('#') } : c;
     };
     reviews.forEach((r, i) => {
+      // Only a passing run proves both session independence and deferred checks for the repair.
+      if (i > 0 && status.fastLane?.selected && r.verdict === 'approve' && record.verdict !== 'passed') return;
       const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings, ...(r.policy === 'defects-only-v1' && { policy: r.policy, advice: r.advice }), ...(r.coverage !== undefined && { coverage: Array.isArray(r.coverage) ? r.coverage.map(mapped) : r.coverage }) };
       batch.receipts.push(i === 0 ? { ...common, type: 'review', base: status.batchBaseline } : { ...common, type: 'recheck', subject: 'code' });
     });

@@ -64,6 +64,8 @@ Compare the solid line with the dashed one to see whether builds got slower or f
 
 ### What it shows
 
+Open **Flow by completion cohort** under Measures to find tasks even when their builds ran earlier. Flow compares the two UTC periods by task size. It shows three separate medians in milliseconds from review to successful landing start, from start to verification and from verification to acceptance. The first wait can include other work or a failed attempt. Read the measured sample alongside eligible and missing counts. A missing or misordered record leaves the task out of all three medians. Unknown counts and missing times give no evidence of a zero wait.
+
 Under Measures, one closed fold holds the measure tables for the shown cohort: each measure with its scope, current and previous value and its source, grouped by kind, five rows each with a link to the whole table. The periods and the cohorts found in only one period are named above them.
 
 ### The rule

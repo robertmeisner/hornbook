@@ -10,7 +10,7 @@ export function medianMs(values) {
 }
 
 const landingMeasures = {
-  wait: ['Review to landing', 'Last independent branch review or code recheck to successful lane start. May include other work or a failed attempt'],
+  wait: ['Review to landing', 'Last independent branch review or code recheck to successful lane start. May include intervening work or a failed attempt'],
   verify: ['Landing to verification', 'Successful lane start to the verification receipt'],
   accept: ['Verification to acceptance', 'Verification receipt to the first acceptance receipt'],
 };
@@ -172,14 +172,16 @@ export function releaseAtTime(spans, at) {
 
 function cohortRow(measureId, dimensions, cohort, field, gaps) {
   const cohortSize = cohort.length;
-  const usable = cohort.map((c) => c[field]).filter((v) => v !== null);
+  const usable = cohort.map((c) => c[field]).filter((v) => v != null);
   const sampleSize = usable.length;
+  const missing = measureId.startsWith('flow.landing.') ? { missingCount: gaps ? null : cohortSize - sampleSize } : {};
   if (cohortSize === 0) {
     return {
       measureId,
       dimensions,
       value: null,
       sampleSize: 0,
+      ...missing,
       eligibleCount: gaps ? null : 0,
       sourceCoverage: gaps ? 'unavailable' : 'complete',
     };
@@ -192,6 +194,7 @@ function cohortRow(measureId, dimensions, cohort, field, gaps) {
     dimensions,
     value,
     sampleSize,
+    ...missing,
     eligibleCount: gaps ? null : cohortSize,
     sourceCoverage,
   };
@@ -252,24 +255,22 @@ export function computeFlowWindow(sources, [since, until], by, { DAY, floorDiv, 
 
   const rows = [];
 
-  const samples = inWindow.map(c => landingTimes(ledger.tipModel?.receipts.get(c.task) ?? [], sources.landings, timestamp));
-  for (const field of Object.keys(landingMeasures)) {
-    const row = cohortRow(`flow.landing.${field}`, {}, samples.map(s => ({ [field]: s?.[field] ?? null })), field, totalCohortGap);
-    rows.push({ ...row, missingCount: totalCohortGap ? null : samples.length - row.sampleSize });
-  }
-
-  // 1 & 2. Lead time and cycle time (completion cohort)
-  for (const [measureId, field] of [['flow.lead_time', 'leadMs'], ['flow.cycle_time', 'cycleMs']]) {
-    rows.push(cohortRow(measureId, {}, inWindow, field, totalCohortGap));
+  const completions = inWindow.map(c => ({
+    ...c, ...landingTimes(ledger.tipModel?.receipts.get(c.task) ?? [], sources.landings, timestamp),
+  }));
+  const measures = [['flow.lead_time', 'leadMs'], ['flow.cycle_time', 'cycleMs'],
+    ...Object.keys(landingMeasures).map(field => [`flow.landing.${field}`, field])];
+  for (const [measureId, field] of measures) {
+    rows.push(cohortRow(measureId, {}, completions, field, totalCohortGap));
     if (by === 'day' || by === 'week') {
       for (const b of buckets) {
-        const sub = inWindow.filter((c) => b.start <= c.at && c.at < b.end);
+        const sub = completions.filter((c) => b.start <= c.at && c.at < b.end);
         if (!sub.length) continue;
         rows.push(cohortRow(measureId, { since: iso(b.start), until: iso(b.end) }, sub, field, hasCohortGap(b.start, b.end, sub)));
       }
     } else if (by === 'release') {
       for (const rel of relKeys) {
-        const sub = inWindow.filter((c) => releaseAtTime(timeline.spans, c.at) === rel);
+        const sub = completions.filter((c) => releaseAtTime(timeline.spans, c.at) === rel);
         if (!sub.length) continue;
         rows.push(cohortRow(measureId, { release: rel }, sub, field, hasCohortGap(since, until, sub, timeline.activationGap)));
       }

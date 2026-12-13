@@ -1,5 +1,7 @@
 # Improvements
 
+What the harness tried, measured and suggested.
+
 Open `/p/<project>/improvements` to see which changes are underway, what each promises and whether it worked. Return to the [manual](index.md) or look up a term in the [glossary](glossary.md).
 
 Everything here is recorded text shown as data: the view changes nothing and runs nothing a suggestion names.

@@ -200,6 +200,7 @@ describe('hb brief reads the run list beside the task script', { skip: WINDOWS &
       process.env = env;
       t.after(() => { process.env = previous; });
       const listing = startRunsListing(project);
+      t.after(() => listing.wait());
       const first = listing.take();
       assert.deepEqual(first, list);
       t.mock.method(Atomics, 'wait', () => assert.fail('second take waited for a removed answer file'));

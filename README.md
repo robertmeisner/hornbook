@@ -17,7 +17,7 @@ Hornbook lets a team hand work to AI coding agents and land only the changes tha
 ## Why a team uses it
 
 - **Work you can trust.** A reviewer that did not build the change checks it, and your project's own checks decide whether it lands. source: `components/workflows/hornbook-task/hornbook-task.yaml`, 2026-12-04
-- **A person decides.** A person approves each task before it is built and accepts the result before it is done. source: `components/backlog/lib/state.mjs`, 2026-12-04
+- **A person decides.** You choose who may approve a task before work begins. You accept each result unless you name someone else to do so. source: `components/backlog/lib/state.mjs`, 2026-12-04
 - **Everything stays in your own Git.** Every task, approval, review and acceptance is recorded on the `hb/backlog` branch of your repository. source: `components/backlog/lib/ledger.mjs`, 2026-12-04
 - **Used on itself.** Hornbook is built with Hornbook: 1,003 of its own tasks have been accepted and closed as DONE. source: `hb task list --all`, 2026-12-04
 

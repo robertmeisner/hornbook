@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import cp, { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltins } from './runtime-fakes.cjs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
+import { remoteGitEnv } from '../components/backlog/lib/remotes.mjs';
 import { archonTry, fetchBranch } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { stillWorking, thresholdMs, withProgress } from '../src/progress.mjs';
@@ -27,17 +30,29 @@ git(project, 'push', '-q', 'origin', 'main');
 const TASK = 'hb/task/DH-1';
 git(project, 'push', '-q', 'origin', `main:refs/heads/${TASK}`);
 
+const keys = '^(core\\.(sshcommand|askpass)|credential(\\..*)?\\.helper)$';
+const wslHelperLookup = ['config', '--null', '--get-regexp', keys];
+
 // The git processes fetchBranch starts in this project, by subcommand.
 function gitCalls(fn, cwd = project) {
   const calls = [];
   const originalSpawn = cp.spawnSync;
   cp.spawnSync = function (command, args, options) {
-    if (command === 'git' && options?.cwd === cwd) calls.push(args[0]);
+    if (command === 'git' && options?.cwd === cwd && !isDeepStrictEqual(args, wslHelperLookup)) calls.push(args[0]);
     return originalSpawn.call(this, command, args, options);
   };
   syncBuiltins();
   try { return { result: fn(), calls }; } finally { cp.spawnSync = originalSpawn; syncBuiltins(); }
 }
+
+test('Git trip accounting ignores only the WSL helper lookup', (t) => {
+  t.mock.method(os, 'release', () => '5.15.0-microsoft-standard-WSL2');
+  const { calls } = gitCalls(() => {
+    remoteGitEnv(['fetch'], { PATH: '/usr/bin:/mnt/c/bin' }, project);
+    spawnSync('git', ['config', '--null', '--get-regexp', '^user'], { cwd: project, windowsHide: true });
+  });
+  assert.deepEqual(calls, ['config']);
+});
 
 test('a branch origin has takes one git fetch and no ls-remote, and gives its tracking ref', () => {
   const { result, calls } = gitCalls(() => fetchBranch(project, TASK));

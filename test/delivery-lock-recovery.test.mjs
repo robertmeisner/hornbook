@@ -33,7 +33,7 @@ function fixture() {
   const dir = path.join(project, '.git/hb');
   fs.mkdirSync(dir, { recursive: true });
   const cli = (args, cwd = project, env = {}) => spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), ...args], {
-    cwd, encoding: 'utf8', env: { ...process.env, HOME: home, HB_HOME: home, ARCHON_HOME: path.join(home, 'archon'), ...env },
+    cwd, windowsHide: true, encoding: 'utf8', env: { ...process.env, HOME: home, HB_HOME: home, ARCHON_HOME: path.join(home, 'archon'), ...env },
   });
   return { cli, project, home, remote, dir, lock: path.join(dir, 'delivery.lock') };
 }

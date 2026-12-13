@@ -5,6 +5,7 @@
 // folder, plus history and code findings for differing patches. Decisions are made in chat.
 import { age, listArgs, errorView } from './ui-backlog.mjs';
 import { dateText, escapeHtml as esc, howLink, panel as sharedPanel, taskLink } from './ui-components.mjs';
+import { duration } from './ui-numbers.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { stageStrip } from './ui-stage-strip.mjs';
 import { laneConflicts, laneState } from './lane.mjs';
@@ -45,8 +46,30 @@ function recheckState(project, step, read) {
   } catch { return unknown; }
 }
 
+function landingFacts({ stage, since, next, conflicts }, now) {
+  const split = next.startsWith('hb lane split');
+  // Keep the primary command without the CLI's process details or alternative recovery paths.
+  const primary = next.split(/ \(| once /, 1)[0];
+  const [label, action, command = primary] = {
+    checking: ['Checks running', 'Nothing to do.', ''],
+    'checks passed': ['Checks passed', 'The coordinator lands the tasks.'],
+    'checks failed': ['Checks failed', split ? 'The coordinator splits the lane to isolate the failure.' : 'The coordinator fixes the problem and reruns the checks.', split ? primary : 'hb lane check'],
+    'check interrupted': ['Checks stopped without a result', 'The coordinator reruns the checks.'],
+    prepared: ['Ready for checks', 'The coordinator starts the checks.'],
+    empty: ['Lane empty', conflicts.length ? 'The coordinator drops the lane before resolving conflicts.' : 'The coordinator adds tasks to the lane.', conflicts.length ? 'hb lane drop' : next],
+    pushed: ['Changes pushed', 'The coordinator records the landing.'],
+    'landed in part': ['Landing partly recorded', 'The coordinator resolves outstanding issues and finishes recording the landing.'],
+    landed: ['Landing recorded', 'The coordinator cleans up the lane.'],
+  }[stage];
+  const start = Date.parse(since);
+  const elapsed = Number.isFinite(start)
+    ? `<time class="ticking" datetime="${new Date(start).toISOString()}" title="${dateText(since)} UTC">${duration(Math.max(0, now - start))}</time>`
+    : 'time unknown';
+  return `<dl class="pl-facts"><dt>Landing</dt><dd>${label} · ${elapsed}</dd><dt>What to do</dt><dd>${action}${command ? `<br><code>${esc(command)}</code>` : ''}</dd></dl>`;
+}
+
 // The open lane's steps on one track in lane order, the tasks it left out beside it, its check and its next step.
-function lanePanel(project, state, read) {
+function lanePanel(project, state, read, now) {
   const { key } = project;
   if (state.problem) return oneLine(key, 'Open lane', 'open-lane', `The open lane's state cannot be read: ${esc(state.problem)}.`);
   if (!state.lane) return oneLine(key, 'Open lane', 'open-lane', 'No open lane.');
@@ -55,7 +78,7 @@ function lanePanel(project, state, read) {
   return panel(key, 'Open lane', 'open-lane', `<p class="pl-sub">Lane <code>${esc(state.lane)}</code> for <code>${esc(state.integration)}</code></p>
 ${nodes.length ? `<ol class="pl-track" aria-label="Tasks in lane order">${nodes.join('')}</ol>` : '<p class="pl-sub">No task joined the lane.</p>'}
 ${off.length ? `<ul class="pl-offs" aria-label="Tasks the lane left out">${off.join('')}</ul>` : ''}
-<dl class="pl-facts"><dt>Lane check</dt><dd>${esc(state.checks)}, ${esc(state.stage)} ${when(state.since)}</dd><dt>Next</dt><dd><code>${esc(state.next)}</code></dd></dl>`);
+${landingFacts(state, now)}`);
 }
 
 // Conflicting tasks joined into groups while their recorded files share one; each group's tasks by priority, then id.
@@ -123,7 +146,7 @@ export function pipelineView(project, { read, now, state = openLane(project) }) 
   const conflicts = laneConflicts(project.dir, { now });
   return `<h1>Pipeline</h1>${howLink(project.key, 'pipeline', 'pipeline')}
 ${stagesPanel(project.key, tasks)}
-${lanePanel(project, state, read)}
+${lanePanel(project, state, read, now)}
 ${verifyPanel(project.key, tasks, state, conflicts, now)}`;
 }
 

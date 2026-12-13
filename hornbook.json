@@ -134,7 +134,7 @@
         "modelClass": "frontier",
         "accounts": {
           "claude": {
-            "claudeConfigDir": "/home/user/.claude"
+            "claudeConfigDir": "~/.claude"
           }
         }
       },
@@ -154,10 +154,10 @@
         "modelClass": "frontier",
         "accounts": {
           "claude": {
-            "claudeConfigDir": "/home/user/.claude"
+            "claudeConfigDir": "~/.claude"
           },
           "codex": {
-            "codexHome": "/home/user/.codex"
+            "codexHome": "~/.codex"
           }
         }
       },
@@ -166,7 +166,7 @@
         "modelClass": "frontier",
         "accounts": {
           "claude": {
-            "claudeConfigDir": "/home/user/.claude-work"
+            "claudeConfigDir": "~/.claude-work"
           }
         }
       },
@@ -192,7 +192,7 @@
         "modelClass": "frontier",
         "accounts": {
           "codex": {
-            "codexHome": "/home/user/.codex"
+            "codexHome": "~/.codex"
           }
         }
       }

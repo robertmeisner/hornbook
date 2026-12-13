@@ -126,8 +126,7 @@ test('profile manifest: the roster compiles the allowed account references, and 
     for (const value of ['/fixture/$USER', 'relative/.claude', '.claude', './x', '~', '~name/x', '$HOME/x', '~/${USER}']) {
       const policy = withProfile({ modelSet: 'claude-only', accounts: { [provider]: { [field]: value } } });
       assert.throws(() => checkProviderProfiles(policy), (err) => {
-        assert.ok(err.message.includes(`accounts.${provider}.${field} must be an absolute folder path or start with ~/`), err.message);
-        assert.equal(err.message.endsWith('~/'), true);
+        assert.equal(err.message, `the manifest: providerProfiles.profiles.sub.accounts.${provider}.${field} must be an absolute folder path or start with ~/`);
         return true;
       }, value);
     }

@@ -6,6 +6,7 @@
 // output). A key variable that is set only shows configuration. No credential value is read into the result.
 import fs from 'node:fs';
 import path from 'node:path';
+import { profileFolder } from './provider-profiles.mjs';
 import { CLAUDE_STRIPPED } from './claude-config.mjs';
 import { PROFILES_FILE, deepseekRelease, parseNodes, providerProfileFacts, DEEPSEEK } from './models.mjs';
 import { readActive, readRelease, releasePath } from './project.mjs';
@@ -44,13 +45,13 @@ function quotaResets(project) {
 }
 
 // The routes one profile's recorded accounts name, with the provider a quota stop would record for each.
-function routesOf(profile) {
+function routesOf(profile, env) {
   const accounts = profile.accounts ?? {};
   const routes = [];
   const claude = accounts.claude;
-  if (claude?.claudeConfigDir) routes.push({ provider: 'claude', mode: 'config-dir', reference: claude.claudeConfigDir });
+  if (claude?.claudeConfigDir) routes.push({ provider: 'claude', mode: 'config-dir', reference: profileFolder(claude.claudeConfigDir, env) });
   if (claude?.apiKeyEnv?.anthropic?.source) routes.push({ provider: 'claude', mode: 'api-key', reference: claude.apiKeyEnv.anthropic.source });
-  if (accounts.codex?.codexHome) routes.push({ provider: 'codex', mode: 'config-dir', reference: accounts.codex.codexHome });
+  if (accounts.codex?.codexHome) routes.push({ provider: 'codex', mode: 'config-dir', reference: profileFolder(accounts.codex.codexHome, env) });
   const vendors = Object.entries(accounts.pi?.apiKeyEnv ?? {});
   // A quota stop records one Pi account whose reference joins every keyed vendor's variable.
   const joined = vendors.map(([, v]) => v.source).join(', ');
@@ -119,7 +120,7 @@ export function profileStatus(project, { env = process.env, timeoutMs = PROBE_TI
   const profiles = (roster.profiles ?? []).map((profile, i) => ({
     id: profile.id,
     default: i === 0,
-    routes: routesOf(profile).map(({ vendor, quotaReference, ...route }) => {
+    routes: routesOf(profile, env).map(({ vendor, quotaReference, ...route }) => {
       const key = `${route.provider}|${route.mode}|${route.reference}`;
       if (!cache.has(key)) cache.set(key, check(route, env, probe));
       const reset = [key, `${route.provider}|${route.mode}|${quotaReference}`].map((k) => resets.get(k)?.reset).filter(Boolean).sort().at(-1) ?? null;

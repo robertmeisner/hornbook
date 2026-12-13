@@ -161,7 +161,7 @@ function checkApiKeyEnv(value, provider, at, fail) {
     if (!(typeof source === 'string' && SOURCE_VAR.test(source))) fail(`${at}.${key} must name an environment variable, not a credential value`);
   }
 }
-function checkAccounts(accounts, id, fail) {
+export function checkAccounts(accounts, id, fail) {
   const at = `providerProfiles.profiles.${id}.accounts`;
   if (!object(accounts)) fail(`${at} must be an object of provider account references`);
   for (const [provider, entry] of Object.entries(accounts)) {
@@ -172,7 +172,9 @@ function checkAccounts(accounts, id, fail) {
       const where = `${at}.${provider}.${field}`;
       if (!fields.has(field)) fail(`${where} is not a supported ${provider} account reference; use ${[...fields].join(' or ')}`);
       if (field === 'claudeConfigDir' || field === 'codexHome') {
-        if (!(typeof value === 'string' && path.isAbsolute(value))) fail(`${where} must be an absolute folder path`);
+        if (typeof value !== 'string' || !(path.isAbsolute(value) || value.startsWith('~/')) || /\$[\w{]/.test(value)) {
+          fail(`${where} must be an absolute folder path or start with ~/`);
+        }
       } else checkApiKeyEnv(value, provider, where, fail);
     }
     if (provider === 'claude' && entry.claudeConfigDir !== undefined && entry.apiKeyEnv !== undefined) fail(`${at}.claude sets both claudeConfigDir and apiKeyEnv; the subscription folder and the API route are exclusive`);

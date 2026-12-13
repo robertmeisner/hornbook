@@ -11,6 +11,16 @@ import { exists, sha256, writeFile } from './util.mjs';
 import { workflowLayout } from './names.mjs';
 
 export { PROVIDER_SELECTION };
+
+export function profileFolder(value, env) {
+  if (!value.startsWith('~/')) return value;
+  const home = env.HOME || os.homedir();
+  if (!path.isAbsolute(home)) throw new Error('Cannot resolve provider profile folder without an absolute home directory');
+  return path.join(home, value.slice(2));
+}
+
+const claudeFolder = accounts => accounts.find(a => a.provider === 'claude' && a.mode === 'config-dir')?.reference ?? null;
+
 export const supportsSelection = (roster) => roster?.runtime === PROVIDER_SELECTION;
 // The prefix of the temporary workflow source a profiled launch is cut from; Archon records it as the run's source
 // origin, so a profiled launch is recognised from Archon's own evidence, not from the profile fields under test.
@@ -50,7 +60,7 @@ export function resolveAccounts(id, profile, env = process.env) {
   const accounts = [];
   const claude = profile.accounts?.claude;
   if (claude?.claudeConfigDir) {
-    const dir = claude.claudeConfigDir;
+    const dir = profileFolder(claude.claudeConfigDir, env);
     if (!isDir(dir)) throw unavailable(id, `its Claude account folder ${dir} does not exist`);
     const accountId = folderAccountId('claude', dir);
     if (!accountId) throw unavailable(id, `its Claude account folder ${dir} names no account in ${IDENTITY_SOURCE.claude}, so the account behind the folder cannot be established`);
@@ -63,7 +73,7 @@ export function resolveAccounts(id, profile, env = process.env) {
     accounts.push({ provider: 'claude', mode: 'api-key', reference: source, accountId: sha256(`claude-api-key\0${value}`) });
   }
   if (profile.accounts?.codex?.codexHome) {
-    const home = profile.accounts.codex.codexHome;
+    const home = profileFolder(profile.accounts.codex.codexHome, env);
     if (!isDir(home)) throw unavailable(id, `its Codex home ${home} does not exist`);
     const accountId = folderAccountId('codex', home);
     if (!accountId) throw unavailable(id, `its Codex home ${home} names no account in ${IDENTITY_SOURCE.codex}, so the account behind it cannot be established`);
@@ -109,7 +119,7 @@ export function resolveRunProfile(release, releaseDir, { workflow, requested, st
   const variant = profile.variants?.[workflow];
   if (typeof variant !== 'string') throw unavailable(id, `release ${release.id} rendered no ${workflow} variant for it`);
   const accounts = resolveAccounts(id, profile, env);
-  const configDir = profile.accounts?.claude?.claudeConfigDir ?? null;
+  const configDir = claudeFolder(accounts);
   return { id, workflow, profile, accounts, variant, configDir, models: profile.models?.[workflow] ?? {}, deepseek: deepseekRelease(profile.models) };
 }
 
@@ -182,9 +192,10 @@ export function continuationProfile(release, releaseDir, recorded, env = process
   for (const was of recorded.accounts ?? []) {
     const now = accounts.find((a) => a.provider === was.provider && a.mode === was.mode);
     if (!now) throw new Error(`run is held: provider profile ${recorded.id} no longer resolves its ${was.provider} ${was.mode} account ${was.reference}; restore that account reference, then continue, or start a fresh run`);
+    if (was.mode === 'config-dir' && now.reference !== was.reference) throw new Error(`run is held: the ${was.provider} profile resolves to a different folder. Restore ${was.reference} before continuing, or start a fresh run`);
     if (now.accountId !== was.accountId) throw new Error(`run is held: the ${was.provider} reference ${was.reference} now resolves to a different account (${now.accountId.slice(0, 12)}) than the one the run was admitted on (${was.accountId.slice(0, 12)}); restore the original account behind that reference, then continue, or start a fresh run`);
   }
-  const selection = { id: recorded.id, workflow: recorded.workflow, profile, accounts, configDir: profile.accounts?.claude?.claudeConfigDir ?? null, models: profile.models?.[recorded.workflow] ?? {}, deepseek: deepseekRelease(profile.models) };
+  const selection = { id: recorded.id, workflow: recorded.workflow, profile, accounts, configDir: claudeFolder(accounts), models: profile.models?.[recorded.workflow] ?? {}, deepseek: deepseekRelease(profile.models) };
   return { selection, ...profileEnv(selection, env) };
 }
 

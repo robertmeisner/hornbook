@@ -210,7 +210,7 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
 
 function installRuntime(root, metered) {
   const archonBase = path.join(root, 'archon');
-  // The pinned engine (0.18.0) keeps its providers in its own home, which both routes below resolve (DH-1152, DH-1144).
+  // The pinned engine (0.19.0) keeps its providers in its own home, which both routes below resolve (DH-1152, DH-1144).
   const archonHome = engineHome(tool.version, { ARCHON_HOME: archonBase });
   const hbHome = path.join(root, 'hb-home');
   const binary = path.join(hbHome, '.hornbook/tools/archon', tool.version, tool.assets['linux-x64'].name);
@@ -242,7 +242,7 @@ function installRuntime(root, metered) {
   const env = { ...process.env, HB_HOME: hbHome, HOME: home, ARCHON_HOME: archonHome, CODEX_HOME: ordinary,
     ARBITRARY_SENTINEL: 'synthetic', HB_STEP_BOUNDARY_CODEX_HOME: profile, HB_STEP_BOUNDARY_CODEX_BIN: codex,
     PATH: `${path.dirname(codex)}:${process.env.PATH}` };
-  // Archon (0.17.2 and 0.18.0) honours an inherited database URL and Docker home selectors ahead of the scratch home (DH-1144).
+  // Archon (0.17.2 and 0.19.0) honours an inherited database URL and Docker home selectors ahead of the scratch home (DH-1144).
   for (const name of ['DATABASE_URL', 'ARCHON_DOCKER', 'WORKSPACE_PATH']) delete env[name];
   return { env, binary, ordinary };
 }

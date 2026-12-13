@@ -209,3 +209,55 @@ test('the running counter adds one open landing and ignores unreadable lane stat
   fs.writeFileSync(file, '{');
   assert.equal(await count(runs), 2);
 });
+
+for (const seconds of [20, 180]) {
+  test(`Overview and its counter during a ten-second refresh of a ${seconds}-second-old list`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: T0 });
+    const p = project();
+    const listed = (n) => ({ runs: [at(p.dir, ID(n), 'running')] });
+    let calls = 0;
+    const ownRuns = ownRunsReader({ list: () => ++calls === 1 ? listed(1) : new Promise((resolve) => setTimeout(resolve, 10000, listed(2))) });
+    const load = async () => {
+      const [body, running] = await Promise.all([
+        OVERVIEW_VIEW.route({ project: p, parts: ['p', p.key, 'overview'], query: new URLSearchParams(), ctx: { now: Date.now(), ownRuns }, projects: [p], read: async () => ({ tasks: [] }) }),
+        own.runningCount([p], ownRuns),
+      ]);
+      return shell([p], p, 'overview', body, { views: [], pagePort: 1, running });
+    };
+    assert.ok((await load()).includes(runHref(p, ID(1))));
+    t.mock.timers.tick(seconds * 1000);
+    const pending = load();
+    t.mock.timers.tick(3000);
+    const page = await pending;
+    if (seconds === 20) {
+      assert.ok(page.includes(runHref(p, ID(1))), 'Running now keeps the previous row');
+      assert.match(page, /Run list read 23 s ago/);
+      assert.match(page, />1 running<\/span>/);
+    } else {
+      assert.ok(!page.includes(runHref(p, ID(1))));
+      assert.match(page, /Not shown.*run list is unavailable/);
+      assert.match(page, /—<\/span> running/);
+    }
+    t.mock.timers.tick(7000);
+    await new Promise(setImmediate);
+    const refreshed = await load();
+    assert.ok(refreshed.includes(runHref(p, ID(2))));
+    assert.doesNotMatch(refreshed, /Run list read/);
+    assert.equal(calls, 2);
+  });
+}
+
+test('failed refreshes preserve only this project’s last success through two minutes', async () => {
+  const p = project();
+  let clock = T0;
+  const read = ownRunsReader({ now: () => clock, list: () => {
+    if (clock === T0) return { runs: [] };
+    throw new Error('offline');
+  } });
+  await read(p);
+  clock += 120000;
+  assert.deepEqual(await read(project()), { error: 'offline' });
+  assert.deepEqual(await read(p), { runs: [], staleAt: T0, ageMs: 120000 });
+  clock++;
+  assert.deepEqual(await read(p), { error: 'offline' });
+});

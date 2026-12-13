@@ -14,6 +14,32 @@ import { COORD, fixture, originMain, checksRun, receipts, message, prepared, pus
 // No case here exercises heavy-slot admission, so the check runs without waiting for a slot (docs/testing.md).
 process.env.HB_HEAVY_CHECKS = '0';
 
+test('a missing lane worktree is recreated for check and land without repeating checks', () => {
+  const p = fixture();
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  const { worktree } = laneStatus(p.project);
+  fs.rmSync(worktree, { recursive: true });
+  const checked = laneCheck(p.project);
+  assert.equal(checked.ok, true, checked.lines.join('\n'));
+  assert.equal(git(worktree, 'rev-parse', 'HEAD'), prep.head);
+  fs.rmSync(worktree, { recursive: true });
+  const landed = laneLand(p.project, { actor: COORD });
+  assert.equal(originMain(p), prep.head);
+  assert.equal(checksRun(p), 1);
+  for (const result of [checked, landed]) {
+    assert.equal(result.lines.filter((line) => line.includes('recreated') && line.includes(worktree)).length, 1);
+  }
+});
+
+test('a missing lane worktree and missing head require dropping the lane before any push', () => {
+  const p = fixture();
+  const prep = prepared(p);
+  fs.rmSync(laneStatus(p.project).worktree, { recursive: true });
+  fs.rmSync(path.join(p.project, '.git/objects', prep.head.slice(0, 2), prep.head.slice(2)));
+  assert.match(message(() => laneLand(p.project, { actor: COORD })), /hb lane drop/);
+  assert.equal(originMain(p), prep.steps[0].base);
+});
+
 test('a land whose process died between the push and its record continues from origin; a land after the recording only cleans up', () => {
   const p = fixture();
   const prep = prepared(p);

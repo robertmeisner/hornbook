@@ -44,7 +44,7 @@ async function running(p, ctx) {
   // DH-1683, DH-1766: each row carries its start and its workflow's usual time (activeRows), as the Workflows list draws it.
   const listed = activeRows(p, ctx, active, drawnById, journal);
   const pausedCount = listed.filter((r) => r.verdict === 'paused').length;
-  return { listed, active, drawnById, journal, notes, unknown: Boolean(own.error), running: listed.length - pausedCount, paused: pausedCount };
+  return { listed, active, drawnById, journal, notes, ageMs: own.ageMs, unknown: Boolean(own.error), running: listed.length - pausedCount, paused: pausedCount };
 }
 
 // DH-1679: Done, last 24 hours lists its tasks in these columns; a title wraps in its cell, and DH-1836: an Elapsed
@@ -276,16 +276,20 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const how = (anchor) => howLink(projects[0].key, 'overview', anchor);
   const summary = `<section class="panel ov-projects">${scroll(table('ov-table ov-summary', ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h'], readable.map((p, i) => summaryRow(p, runs[i])).join('')))}</section>`;
   const notes = [...runs.flatMap((r) => r.notes), ...lanes.flatMap((l) => (l.note ? [l.note] : []))];
+  const ages = runs.flatMap((r, i) => r.ageMs == null ? [] : [
+    `${all ? esc(readable[i].name) + ': ' : ''}Run list read ${Math.floor(r.ageMs / 1000)} s ago`,
+  ]);
+  const age = ages.join(' · ');
   // DH-1887: with nothing waiting and nothing running, one line in Needs you's place says both, holding both anchors.
-  const quiet = !needs.length && !rowsNow.length && !notes.length;
+  const quiet = !needs.length && !rowsNow.length && !notes.length && !age;
   const needsHtml = quiet ? `<div class="ov-line" id="running-now"><h2>Nothing needs you and nothing is running.</h2>${how('needs-you')}</div>`
     : needs.length ? `<h2>Needs you</h2>${how('needs-you')}<ul class="ov-cards">${needs.join('')}</ul>` : oneLine('Needs you', how('needs-you'), 'Nothing needs you.');
   // DH-1687: the whole Overview is its live part.
   return `<div data-live="overview"><h1>Overview</h1>${how('overview')}
 ${problems(unread)}<section class="panel ov-needs" id="needs-you">${needsHtml}</section>
 ${all ? summary : readable.map((p, i) => stageRow(p, lists[i]) + flowRow(flows[i])).join('')}
-${quiet ? '' : `<section class="panel ov-running" id="running-now">${rowsNow.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${problems(notes)}${rowsNow.length ? runList('ov-table', RUNNING_COLUMNS, rowsNow, { box: 'ov-scroll', key: 'fold:running', limit: Infinity }) : ''}`
-    : oneLine('Running now', how('running-now'), 'Nothing running.')}</section>`}
+${quiet ? '' : `<section class="panel ov-running" id="running-now">${rowsNow.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${age ? `<p class="ov-none">${age}</p>` : ''}${problems(notes)}${rowsNow.length ? runList('ov-table', RUNNING_COLUMNS, rowsNow, { box: 'ov-scroll', key: 'fold:running', limit: Infinity }) : ''}`
+    : oneLine('Running now', how('running-now'), age ? `Nothing running. ${age}` : 'Nothing running.')}</section>`}
 <section class="panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}${failed.length ? `<span class="badge ov-failed-badge">${failed.length} failed · ${open} open</span>` : ''}</h2>${how('done-last-24-hours')}${done.length ? runList('ov-table', COLUMNS, done, { box: 'ov-scroll', key: 'fold:done' }) : '<p class="empty">Nothing done in the last 24 hours.</p>'}${failed.length ? `<h3>Failed attempts</h3>${runList('ov-table ov-failed-table', FAILED_COLUMNS, failed, { box: 'ov-scroll', key: 'fold:failed' })}` : ''}</section>
 ${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}</div><script id="ov-tips">${TRACK_SCRIPT}</script>`;
 }

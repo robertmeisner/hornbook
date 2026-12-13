@@ -19,6 +19,8 @@ A consumer customises `hornbook.json` fields, adds its own components and projec
 - **Jev for the two reading checks:** see [Jev mode](models.md#jev-mode).
 - **Planned in Hornbook itself:** adding other coding tools, such as Gemini CLI, through one adapter per tool.
 
+On WSL, hb speeds up Git credential lookups by leaving Windows drive folders such as `/mnt/c/Windows` out of `PATH` only for its own `git fetch`, `git push` and `git ls-remote` commands.
+
 ### Your own version of a workflow skill
 
 Workflows need the skills named in `archon.workflowSkills`, such as `ponytail`: their prompts inline the skill's rules, so a build fails when the skill is missing. A component that supplies one cannot be switched off. `hb component disable <id>` and `hb component set <id> enabled false` refuse before writing anything and name the component and each workflow skill; a disable is refused when a release record maps the skill to the component, either the active release or the candidate left by a failed `hb apply`. `component enable`, `component remove` and `component set` for other keys behave as before.
@@ -88,7 +90,7 @@ A component in `hornbook.json` may carry three optional one-sentence texts, `des
 
 ### Archon projects and probes
 
-Archon lists every folder it has registered as a project in its Web UI, and each Archon home keeps its own list. A project on 0.18.0 uses `<base>/hornbook-engines/0.18.0` beside the legacy base, so switching engines does not share a project registry or provider list; the same probe rules apply in each home. A probe, scratch or test run that starts Archon with your own home leaves its folder there, where it has to be removed by hand. So the harness works in three places:
+Archon lists every folder it has registered as a project in its Web UI, and each Archon home keeps its own list. A project on 0.19.0 uses `<base>/hornbook-engines/0.19.0` beside the legacy base, so switching engines does not share a project registry or provider list; the same probe rules apply in each home. A probe, scratch or test run that starts Archon with your own home leaves its folder there, where it has to be removed by hand. So the harness works in three places:
 
 - Every probe, scratch or test run sets `ARCHON_HOME` to a folder of its own. The `hb-testing` skill says how, and the test suite does it for its own processes.
 - `hb run` and `hb run --check` do not read the shared project list when they decide a run's verdict. A project another job registers while a run goes cannot be shown to be that run's, so it never blocks the run and is not attributed to it. [Archon projects left by runs](../workflows.md#archon-projects-left-by-runs) describes this.

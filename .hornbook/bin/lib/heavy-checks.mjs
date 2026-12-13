@@ -228,7 +228,7 @@ function stateOf(file, slot, env) {
   const custody = meta.version === 2 ? custodyState(meta.custody, env) : null;
   if (custody?.why) return { state: 'unverifiable', meta, why: custody.why };
   const live = custody?.live.map((p) => p.pid);
-  if ((supervisor && (!identityGone(supervisor) || !groupGone(supervisor.pid))) || (custody && !custody.settled)) return { state: 'held', meta, live };
+  if ((supervisor && (!identityGone(supervisor) || !groupGone(supervisor.pid))) || (custody && !custody.settled)) return { state: 'held', meta, live, text };
   return { state: 'reclaimable', meta };
 }
 
@@ -339,14 +339,72 @@ function aheadOf(dir, mine, env) {
 
 const place = (ahead) => (ahead ? `; ${ahead} waiter${ahead === 1 ? '' : 's'} ahead in line` : '');
 
+// A released slot can still have a live holder. Cleanup needs proof of both deaths.
+const gone = (owner) => Number.isSafeInteger(owner?.start) && owner.start >= 0
+  && Number.isInteger(owner.pid) && owner.pid > 0 && owner.pid <= 0x7fffffff && identityGone(owner);
+
+function finishWait(mine, { reports, log }) {
+  if (mine) try { fs.rmSync(mine, { force: true }); } catch {}
+  for (const { run, targets } of reports.values()) {
+    const stopped = [], signalled = [];
+    for (const target of targets.values()) (gone(target) ? stopped : signalled).push(target.pid);
+    const result = [];
+    if (stopped.length) result.push(`stopped pid ${stopped.join(', ')}`);
+    if (signalled.length) result.push(`signalled pid ${signalled.join(', ')}`);
+    log(`cleanup for run ${run} ${result.join('; ')}`);
+  }
+}
+
+function cleanOrphans(file, slot, state, { pending, reports, env }, pass) {
+  const { meta, live, text } = state;
+  if (!live?.length || !gone(meta) || !gone(meta.supervisor)) return pending.delete(slot);
+  let entry = pending.get(slot);
+  if (entry?.text !== text) {
+    entry = { text, since: performance.now(), terms: new Map() };
+    pending.set(slot, entry);
+  }
+  if (pass > 0) return; // Check eligibility on every pass, enumerate helpers once per poll.
+  const grace = /^\d+$/.test(env.HB_TEST_ORPHAN_GRACE_MS ?? '') ? Number(env.HB_TEST_ORPHAN_GRACE_MS) : 10000;
+  if (performance.now() - entry.since < grace) return;
+  // The custody cache follows known PIDs and can miss helpers born during the grace period.
+  const root = env.HB_TEST_PROC_ROOT || '/proc';
+  const helpers = scanCustody(root, `${root}:${meta.custody}`, meta.custody).live;
+  if (!helpers.length) return pending.delete(slot);
+  for (const { pid, start } of helpers) {
+    if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) continue;
+    const sent = entry.terms.get(pid);
+    const escalate = sent?.start === start;
+    if (escalate && performance.now() - sent.at < 5000) continue;
+    try {
+      const valid = withSlotGuard(file, () => {
+        if (fs.readFileSync(file, 'utf8') !== text || !gone(meta) || !gone(meta.supervisor)) return false;
+        try {
+          if (processStart(pid) !== start) return true;
+          const environment = fs.readFileSync(`/proc/${pid}/environ`).toString();
+          if (!environment.split('\0').includes(`${CUSTODY_ENV}=${meta.custody}`) || processStart(pid) !== start) return true;
+          process.kill(pid, escalate ? 'SIGKILL' : 'SIGTERM');
+          if (!reports.has(text)) reports.set(text, { run: meta.run, targets: new Map() });
+          reports.get(text).targets.set(pid, { pid, start });
+          entry.terms.set(pid, { start, at: escalate ? Infinity : performance.now() });
+        } catch { /* An unreadable or unsignalled process stays subject to ordinary custody. */ }
+        return true;
+      });
+      if (!valid) return pending.delete(slot);
+    } catch { return pending.delete(slot); }
+  }
+}
+
 // Finds a free slot, reclaiming stale ones. Several passes let a contender retry a slot another contender took in the
 // same pass.
-function scan(dir, limit, me, log, env, from = 1) {
+function scan(dir, limit, me, context, from = 1) {
+  const { log, env, pending } = context;
+  for (const slot of pending.keys()) if (slot < from) pending.delete(slot);
   for (let pass = 0; pass < 4; pass++) {
     for (let n = from; n <= limit; n++) {
       const file = path.join(dir, slotName(n));
       if (create(file, n, me)) return { slot: n, file };
       const state = stateOf(file, n, env);
+      if (process.platform === 'linux') cleanOrphans(file, n, state, context, pass);
       if (state.state === 'reclaimable' && reclaim(file, n, log, env, state.meta.version) && create(file, n, me)) return { slot: n, file };
     }
   }
@@ -388,7 +446,7 @@ function settingsOf(options) {
   const log = options.log ?? defaultLog;
   const settings = heavyCheckSettings(env, options.project);
   for (const note of settings.notes) log(note);
-  return { env, log, settings, project: options.project ?? process.cwd(), waitLimitMs: waitLimitOf(options, env), stopWaitMs: stopWaitOf(env), pollMs: options.pollMs ?? POLL_MS };
+  return { env, log, settings, pending: new Map(), reports: new Map(), project: options.project ?? process.cwd(), waitLimitMs: waitLimitOf(options, env), stopWaitMs: stopWaitOf(env), pollMs: options.pollMs ?? POLL_MS };
 }
 
 const identityOf = (meta) => ({ pid: meta.pid, start: meta.start });
@@ -539,7 +597,7 @@ export async function acquireHeavyCheck(options = {}) {
         const line = aheadOf(dir, mine, context.env);
         ahead = line.ahead;
         // Only slots above every earlier waiter's limit are open while that waiter waits (DH-1673).
-        got = scan(dir, top, me, log, context.env, ahead ? line.above + 1 : 1);
+        got = scan(dir, top, me, context, ahead ? line.above + 1 : 1);
       } catch (e) {
         log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
         return idleHolder(Math.round(performance.now() - started), true, log);
@@ -565,7 +623,7 @@ export async function acquireHeavyCheck(options = {}) {
       }
       await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, nextReport - waited)));
     }
-  } finally { if (mine) try { fs.rmSync(mine, { force: true }); } catch {} }
+  } finally { finishWait(mine, context); }
 }
 
 export function acquireHeavyCheckSync(options = {}) {
@@ -586,7 +644,7 @@ export function acquireHeavyCheckSync(options = {}) {
         const line = aheadOf(dir, mine, context.env);
         ahead = line.ahead;
         // Only slots above every earlier waiter's limit are open while that waiter waits (DH-1673).
-        got = scan(dir, top, me, log, context.env, ahead ? line.above + 1 : 1);
+        got = scan(dir, top, me, context, ahead ? line.above + 1 : 1);
       } catch (e) {
         log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
         return idleHolder(Math.round(performance.now() - started), true, log);
@@ -612,5 +670,5 @@ export function acquireHeavyCheckSync(options = {}) {
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(pollMs, nextReport - waited));
     }
-  } finally { if (mine) try { fs.rmSync(mine, { force: true }); } catch {} }
+  } finally { finishWait(mine, context); }
 }

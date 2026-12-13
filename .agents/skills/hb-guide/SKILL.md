@@ -48,7 +48,7 @@ A write prints `next:` commands; `hb task next-step <id> --as <you>` repeats the
 
 **Extending.** Through a task, add your own skill, plugin, check or token-saving component (`hb component add <id> <kind> --local <path>`, `hb component enable <id>`, `checks`), or build on a domain harness with `extends`, then `hb upgrade`. Never change shipped workflows: add your own and propose changes upstream. A base moves only on purpose: `hb outdated` shows a newer tag, `hb update` re-pins bases, range and unpinned git components and prints the moves, `hb upgrade --locked` takes exactly those reviewed pins; plain `hb upgrade` resolves again and may take a newer tag. `hb rollback` reactivates the previous release; the new pin stays for the next upgrade unless moved back. See "Making it yours" and "Building a domain harness" in `guide.md`.
 
-**Upstream route.** Report what happened, builder version, `release.json` fingerprint and revision, release and run id, receipts, root cause and minimal reproduction. The public repository is not published yet; stop at the report. Once public, make a small issue or pull request following its `CONTRIBUTING` file; omit project workarounds. Show the project's owner the exact text and patch before anything is published; publication needs owner authorization. Record temporary workarounds; remove them once the fix is active.
+**Upstream route.** Report what happened, builder version, `release.json` fingerprint and revision, release and run id, receipts, root cause and minimal reproduction. If you cannot open the public repository (e.g. not published yet), stop at the report. Otherwise, file a small issue or pull request following its `CONTRIBUTING` file. Omit project workarounds. Show the project's owner the exact text and patch before anything is published. Get owner approval first. Log temporary workarounds. Remove them once fixed.
 
 ## When something refuses or blocks
 
@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.474`.
+- Release: `hornbook-0.12.475`.
 - Lock fingerprint: `2f3166900b163a7fc1ab8c97fe1344a3a57e4ef05850574e81103dc7ee29b946`.
-- Builder version: `0.12.474`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Builder version: `0.12.475`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 

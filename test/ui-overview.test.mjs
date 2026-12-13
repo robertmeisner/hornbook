@@ -427,6 +427,19 @@ test('a passing check before the failure stays in the full gate log without hidi
   assert.ok(panel.includes(`<div class="ov-reason-full">${reason}</div>`));
 });
 
+for (const verdict of ['interrupted', 'blocked']) test(`a supervisor cancellation settles the ${verdict} attempt and names the caller`, async () => {
+  const dir = box('cancelled-' + verdict).root;
+  writeJournal(dir, box('cancelled-journal-' + verdict), [{ run: 'abcdef01-2345-4789-abcd-ef0123456789', verdict,
+    recordExtra: { status: verdict === 'blocked' ? 'cancelled' : 'failed' },
+    at: iso(-MIN), rowExtra: { signal: verdict === 'interrupted' ? 'SIGTERM' : undefined, by: 'claude:test', cancelledBy: 'human:pat' } }]);
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
+  const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 },
+    projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics });
+  const panel = section(body, 'ov-done');
+  assert.match(panel, /1 failed · 0 open/);
+  assert.match(panel, /data-settled[^]*Stopped on purpose · human:pat/);
+});
+
 // DH-1695: the attempts that ended failed, blocked or interrupted in the last 24 hours, under the finished tasks.
 test('Done, last 24 hours lists the failed attempts under the finished tasks: task, title, workflow, step, start and one-line reason, counted apart', async () => {
   const runId = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -831,13 +844,19 @@ test('when Archon\'s run list cannot be read, Running and Paused show the unknow
   assert.ok(section(body, 'ov-running').includes('shop: Archon&#39;s run list is unavailable (archon: connection refused)'), 'the reason stays in the Running now note');
 });
 
-test('All projects counts an open landing in Running with no runs', async () => {
+test('All projects counts an open landing in Running and keeps each count with its word', async () => {
   const shop = inProcess('shop');
   shop.project.dir = fs.mkdtempSync(path.join(TEST_TMP, 'overview-lane-'));
   writeJson(statePath(shop.project.dir, 'integration/lane', 'current.json'), {
     id: 'lane-1', integration: 'main', at: iso(T0), steps: [{ task: 'DH-1', merge: 'a1' }],
   });
-  assert.deepEqual(summaryOf(await shop.render(true))[0][2], ['/p/shop/workflows', '0 runs · 1 landing']);
+  const runningCell = async () => summaryOf(await shop.render(true))[0][2];
+  const [href, empty] = await runningCell();
+  assert.deepEqual([href, text(empty)], ['/p/shop/workflows', '0 runs · 1 landing']);
+
+  RUNS.set(shop.project, [runObject({ id: 'run-1', workflow: 'hornbook-task', status: 'running', codebase: { id: 'cb1' } })]);
+  assert.equal((await runningCell())[1], '<span class="ov-nowrap">1 run</span> · <span class="ov-nowrap">1 landing</span>');
+  assert.match(OVERVIEW_VIEW.style, /\.ov-nowrap\{white-space:nowrap\}/);
 });
 
 test('All projects separates runs and landings in the header and each Running cell', async () => {
@@ -851,5 +870,5 @@ test('All projects separates runs and landings in the header and each Running ce
   const running = await runningCount(projects, async (p) => ({ runs: RUNS.get(p) }));
   const html = shell(projects, shop.project, 'overview', '', { views: [], pagePort: 1, all: true, running });
   assert.deepEqual([/<span class="counter running">(.*?)<\/span><\/a>/.exec(html)[1].replace(/<[^>]+>/g, ''),
-    ...summaryOf(await shop.render(true, [lab.project])).map((r) => r[2][1])], ['4 runs · 1 landing', '3 runs · 1 landing', '1 run']);
+    ...summaryOf(await shop.render(true, [lab.project])).map((r) => text(r[2][1]))], ['4 runs · 1 landing', '3 runs · 1 landing', '1 run']);
 });

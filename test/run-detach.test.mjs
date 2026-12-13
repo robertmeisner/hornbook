@@ -959,10 +959,33 @@ describe('the cleanup line after a stop', { skip: process.platform !== 'linux' }
     const r = await launch();
     assert.ok(r.started, JSON.stringify(r));
     await peer('run');
-    const result = await cancelDetached(p, UUID);
+    const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+    Object.assign(state.runs.find(row => row.id === UUID), recordable(path.join(root, 'confirmed/logs', UUID + '.jsonl'), dir));
+    publishStandInState(fs, STATE, state);
+    const result = await cancelDetached(p, UUID, { actor: 'human:pat' });
     assert.deepEqual([result.status, result.cleanup], ['cancelled', `process cleanup confirmed: no process hb can read has ${dir} as its working folder`]);
+    const row = await until(() => verdictLines()[0], 'confirmed cancellation verdict');
+    assert.equal(row.verdict, 'blocked');
+    assert.equal(row.cancelledBy, 'human:pat');
   });
 });
+
+for (const cancel of [true, false]) {
+  test(`interrupted journal distinguishes ${cancel ? 'supervisor cancellation' : 'outside SIGTERM'}`, { skip: process.platform === 'win32' }, async (t) => {
+    t.after(cleanup);
+    flag('run.interrupt', 'cancel.keep');
+    const r = await launch();
+    assert.ok(r.started, JSON.stringify(r));
+    const run = await peer('run');
+    if (cancel) await assert.rejects(cancelDetached(p, UUID, { actor: 'human:pat' }), /already ended as failed/);
+    else process.kill(run.pid, 'SIGTERM');
+    const row = await until(() => verdictLines()[0], 'interrupted verdict');
+    assert.equal(row.verdict, 'interrupted');
+    assert.equal(row.signal, 'SIGTERM');
+    assert.equal(row.by, 'claude:test');
+    assert.equal(row.cancelledBy, cancel ? 'human:pat' : undefined);
+  });
+}
 
 // DH-741 AC3, the fallback: when hb's own check cannot say, the line stays "unconfirmed" and names the one command that
 // looks for leftovers; the test runs exactly the command the line names, as the line prints it.

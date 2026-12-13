@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { fixturesRoot, sharedSnapshot } from './backlog-helpers.mjs';
+import { fixturesRoot, git, makeProject, setup, sharedSnapshot, task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const cache = fixturesRoot();
@@ -42,4 +42,54 @@ test('building a template removes expired ones no running test uses, and keeps t
   assert.ok(fs.existsSync(used), 'a template a live process marked stays');
   assert.equal(fs.existsSync(unused), false, 'an expired template with no user is removed');
   assert.equal(fs.existsSync(abandoned), false, 'an expired template whose only user exited is removed');
+});
+
+function state({ project, remote }, backlog) {
+  return {
+    local: git(project, 'show-ref'),
+    remote: git(remote, 'show-ref'),
+    tasks: backlog ? task(project, ['list', '--json', '--no-fetch']).tasks.map(({ id, title, stage }) => [id, title, stage]) : [],
+  };
+}
+
+for (const [name, build, backlog] of [['setup', () => setup(2), true], ['makeProject', makeProject, false]]) {
+  test(`${name} repeats the same project without starting git`, () => {
+    const first = build();
+    const trace = path.join(TEST_TMP, name + '.trace');
+    const saved = process.env.GIT_TRACE;
+    process.env.GIT_TRACE = trace;
+    let second;
+    try { second = build(); } finally {
+      if (saved === undefined) delete process.env.GIT_TRACE;
+      else process.env.GIT_TRACE = saved;
+    }
+    assert.equal(fs.existsSync(trace), false, 'copy started git');
+    assert.notEqual(first.root, second.root);
+    assert.deepEqual(state(second, backlog), state(first, backlog));
+  });
+}
+
+test('each setup copy owns its worktrees, commits, backlog and remote', () => {
+  const a = setup(2);
+  const b = setup(2);
+  for (const { project, remote, root } of [a, b]) {
+    assert.equal(path.resolve(git(project, 'remote', 'get-url', 'origin')), path.join(root, 'remote.git'));
+    assert.equal(remote, path.join(root, 'remote.git'));
+    const worktrees = git(project, 'worktree', 'list', '--porcelain').split('\n')
+      .filter((line) => line.startsWith('worktree ')).map((line) => path.resolve(line.slice(9)));
+    const backlog = path.join(project, 'backlog');
+    assert.deepEqual(worktrees, [project, backlog]);
+    const pointer = path.join(backlog, '.git');
+    const admin = path.join(project, '.git/worktrees/backlog');
+    assert.equal(fs.readFileSync(pointer, 'utf8').trim(), 'gitdir: ' + admin.replaceAll('\\', '/'));
+    assert.equal(path.resolve(fs.readFileSync(path.join(admin, 'gitdir'), 'utf8').trim()), pointer);
+  }
+  const before = state(b, true);
+  fs.appendFileSync(path.join(a.project, 'app.txt'), 'change\n');
+  git(a.project, 'commit', '-qam', 'change');
+  git(a.project, 'push', '-q', 'origin', 'main');
+  task(a.project, ['new', 'Third'], { as: 'claude:coord' });
+  assert.equal(state(a, true).tasks.length, 3);
+  assert.notEqual(git(a.remote, 'rev-parse', 'main'), git(b.remote, 'rev-parse', 'main'));
+  assert.deepEqual(state(b, true), before);
 });

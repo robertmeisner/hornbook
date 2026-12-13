@@ -184,16 +184,26 @@ export function engineOf(project, dir) {
   return found ? { ...found, bin: engineBinFor(project, found.version) } : null;
 }
 
-// The home and binary that own a run, or null when neither known home has it. A run found in two homes is refused as
-// ambiguous before any evidence is recorded. A bound route answers immediately, so nested reads never re-discover.
+// A confirmed launch home settles the route. Otherwise check every known home for ambiguity.
 export function runHomeFor(project, runId, { timeout = STATUS_READ_MS } = {}) {
   if (boundBin() && boundHome()) return { home: boundHome(), bin: boundBin(), version: null };
+  const homes = engineHomes();
+  let recorded;
+  if (homes.length > 1) {
+    try { recorded = launchLine(project, row => row.run === runId && row.archonHome)?.archonHome; }
+    catch { /* An unreadable journal leaves discovery to the engines. */ }
+    const index = homes.findIndex(h => h.home === recorded);
+    if (index > 0) homes.unshift(...homes.splice(index, 1));
+  }
   const matches = [];
-  for (const { home, version } of engineHomes()) {
+  for (const { home, version } of homes) {
     const bin = engineBinFor(project, version);
     if (!bin) continue;
     const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], timeout, { ...archonEnv(version), ARCHON_HOME: home });
-    if (detail?.id === runId) matches.push({ home, bin, version, detail });
+    if (detail?.id !== runId) continue;
+    const match = { home, bin, version, detail };
+    if (home === recorded) return match;
+    matches.push(match);
   }
   if (matches.length > 1) {
     throw new Error(`run ${runId} is recorded in more than one Archon home (${matches.map((m) => m.home).join(', ')}); the owning route is ambiguous, so nothing was read`);

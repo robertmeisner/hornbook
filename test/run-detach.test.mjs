@@ -959,8 +959,14 @@ describe('the cleanup line after a stop', { skip: process.platform !== 'linux' }
     const r = await launch();
     assert.ok(r.started, JSON.stringify(r));
     await peer('run');
-    const result = await cancelDetached(p, UUID);
+    const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+    Object.assign(state.runs.find(row => row.id === UUID), recordable(path.join(root, 'confirmed/logs', UUID + '.jsonl'), dir));
+    publishStandInState(fs, STATE, state);
+    const result = await cancelDetached(p, UUID, { actor: 'human:pat' });
     assert.deepEqual([result.status, result.cleanup], ['cancelled', `process cleanup confirmed: no process hb can read has ${dir} as its working folder`]);
+    const row = await until(() => verdictLines()[0], 'confirmed cancellation verdict');
+    assert.equal(row.verdict, 'blocked');
+    assert.equal(row.cancelledBy, 'human:pat');
   });
 });
 

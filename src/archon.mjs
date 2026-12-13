@@ -1308,6 +1308,10 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   if (exists(artifacts)) writeJsonAtomic(path.join(artifacts, 'run-record.json'), record);
   recovery?.verify();
   const verdictRow = { run: runId, workflow, verdict: record.verdict, ...(repaired && { outcome: record.outcome }), release: started.id, ...(claudeConfig && { claudeConfig }), ...(continuation && { attempt: continuation.attempt }), ...(modelSource && { modelSource }), ...(deepseek && { deepseek: true }), ...(quotaDomain && { quotaDomain }), artifacts: record.artifacts, at: detail.completed_at, usd: spend.usd, tokens: spend.tokens, stopped: record.stopped };
+  if (detail.status === 'cancelled' && !record.stopped) {
+    const cancelledBy = cancellationCaller(journalLines(project).filter(row => row.run === runId));
+    if (cancelledBy) verdictRow.cancelledBy = cancelledBy;
+  }
   // A caller that writes the receipts after this read hands the line back and writes it once they are in, so a recording
   // killed partway leaves no verdict line that makes the run look recorded.
   if (deferVerdict) { deferVerdict.row = verdictRow; deferVerdict.unfinishedBefore = unfinishedBefore; } else appendRunsLine(project, verdictRow);
@@ -1482,6 +1486,11 @@ export function operatorStops(project) {
   return stops;
 }
 
+function cancellationCaller(rows) {
+  const launch = rows.findLast(row => row.launch)?.launch;
+  return launch && rows.find(row => row.cancelLaunch === launch)?.cancelledBy;
+}
+
 // A run stopped from outside is recorded once as `interrupted`, with its signal and Archon's error text, instead of
 // being verified as a blocked build (DH-1191). Called with the run's record lock held by checkRun.
 function recordInterrupted(project, runId, detail, actor, { cause, signal }) {
@@ -1506,8 +1515,7 @@ function recordInterrupted(project, runId, detail, actor, { cause, signal }) {
   }
   const rows = journalLines(project).filter(row => row.run === runId);
   if (!rows.some(row => row.verdict === 'interrupted')) {
-    const launch = rows.findLast(row => row.launch)?.launch;
-    const cancelledBy = launch && rows.find(row => row.cancelLaunch === launch)?.cancelledBy;
+    const cancelledBy = cancellationCaller(rows);
     appendRunsLine(project, { run: runId, workflow, verdict: 'interrupted', ...(release && { release }), cause, ...(signal && { signal }), by: actor,
       ...(cancelledBy && { cancelledBy }),
       at: detail.completed_at ?? new Date().toISOString(), ...(artifacts && { artifacts }) });

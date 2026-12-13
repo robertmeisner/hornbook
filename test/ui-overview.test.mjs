@@ -427,10 +427,11 @@ test('a passing check before the failure stays in the full gate log without hidi
   assert.ok(panel.includes(`<div class="ov-reason-full">${reason}</div>`));
 });
 
-test('a supervisor cancellation settles the interrupted attempt and names the caller', async () => {
-  const dir = box('cancelled').root;
-  writeJournal(dir, box('cancelled-journal'), [{ run: 'abcdef01-2345-4789-abcd-ef0123456789', verdict: 'interrupted',
-    at: iso(-MIN), rowExtra: { signal: 'SIGTERM', by: 'claude:test', cancelledBy: 'human:pat' } }]);
+for (const verdict of ['interrupted', 'blocked']) test(`a supervisor cancellation settles the ${verdict} attempt and names the caller`, async () => {
+  const dir = box('cancelled-' + verdict).root;
+  writeJournal(dir, box('cancelled-journal-' + verdict), [{ run: 'abcdef01-2345-4789-abcd-ef0123456789', verdict,
+    recordExtra: { status: verdict === 'blocked' ? 'cancelled' : 'failed' },
+    at: iso(-MIN), rowExtra: { signal: verdict === 'interrupted' ? 'SIGTERM' : undefined, by: 'claude:test', cancelledBy: 'human:pat' } }]);
   const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
   const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 },
     projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics });

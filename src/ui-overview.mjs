@@ -234,7 +234,7 @@ function failedAttempts(p, { journal, listed, active }, now) {
     const next = latest.get(`${task}:${workflow}`);
     const failedAt = Date.parse(v.at);
     const done = task && p.done?.some(d => d.id === task && Date.parse(d.at) > failedAt);
-    const cancelledBy = v.verdict === 'interrupted' && typeof v.cancelledBy === 'string' && v.cancelledBy.trim();
+    const cancelledBy = !v.stopped && typeof v.cancelledBy === 'string' && v.cancelledBy.trim();
     const later = cancelledBy ? { cancelledBy } : next?.at > failedAt ? next : done ? { done: true } : null;
     const waiting = (p.needsYou ?? []).find((item) => item.id === task) ?? (p.agentQueue ?? []).find((item) => item.id === task);
     return {

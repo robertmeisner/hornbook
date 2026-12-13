@@ -53,7 +53,9 @@ function check(mode) {
     const watcher = fs.watch(events, () => {
       if (!['repeat', 'unconfirmed'].includes(mode) && fs.readFileSync(events, 'utf8').includes('retry')) finish();
     });
+    const retryPending = () => fs.readdirSync(require('node:path').dirname(result)).some(name => name.endsWith('.json.log'));
     function finish() {
+      if (process.platform === 'linux' && mode === 'interrupt' && retryPending()) log('retry still pending');
       fs.writeFileSync(clock, '60');
       log('60');
       if (mode === 'interrupt') process.kill(process.pid, 'SIGTERM');

@@ -30,8 +30,11 @@ test('release switch waits for all three listings and verifies the checkout befo
   for (const run of runs) assert.equal((await run.done).code, 0);
   await waiting.reached('selected-DH-4');
   try { activate('next'); } finally { unlock(); }
-  assert.match((await waiting.done).out, /retry/i);
-  assert.match((await start(5).done).out, /active release differs from the project baseline/);
+  const changed = await waiting.done;
+  const uncommitted = await start(5).done;
+  assert.deepEqual([changed.code, uncommitted.code], [1, 1]);
+  assert.match(changed.out, /^hb: launch deferred: active release changed during launch selection; retry/m);
+  assert.match(uncommitted.out, /^hb: launch deferred: active release differs from the project baseline/m);
   for (const i of [4, 5]) assert.ok(!fs.existsSync(f('pending-DH-' + i)));
   const finish = takeActivationLock(p);
   const behind = start(7, side, { cli: priorHost });
@@ -39,7 +42,9 @@ test('release switch waits for all three listings and verifies the checkout befo
     await behind.reached('selected-DH-7');
     commit(false);
   } finally { finish(); }
-  assert.match((await behind.event()).out, /older|behind|up to date/);
+  const refused = await behind.event();
+  assert.match(refused.out, /older|behind|up to date/);
+  assert.doesNotMatch(refused.out, /launch deferred: /);
   assert.match((await start(8).event()).out, /lacks the active release/);
   const missing = await start(1, p, { positional: false }).done;
   assert.match(missing.out, /lacks the active release/);

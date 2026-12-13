@@ -917,3 +917,33 @@ test('with pump.release on, the release of a landed lane comes before the confli
     assert.ok(release >= 0 && repair > release, p.calls.join('\n'));
   }
 });
+
+test('only a landing that finishes during the rest starts the next cycle before the interval', async () => {
+  for (const mode of ['off', 'empty', 'slow', 'early']) {
+    const verify = mode === 'empty' ? [] : ['DH-1'];
+    const p = project({ verify, held: true });
+    const interval = Promise.withResolvers();
+    const waits = [], starts = [];
+    let elapsed = 0;
+    const running = pump('unused', PO, {
+      io: p.io, builds: 0, grooms: 0, cycles: 2, land: mode !== 'off', env: {},
+      lock: async () => async () => {}, say: () => {}, drift: () => ({ release: null, fingerprint: null }),
+      now: () => { starts.push(elapsed); return NOW + elapsed; },
+      sleep: (ms) => { waits.push(ms); return interval.promise; },
+    });
+    await new Promise(setImmediate);
+    assert.deepEqual(waits, [60000], mode);
+    assert.deepEqual(starts, [0], mode);
+    verify.length = 0;
+    if (mode === 'early') {
+      p.release();
+      await new Promise(setImmediate);
+    }
+    elapsed = 60000;
+    interval.resolve();
+    await new Promise(setImmediate);
+    p.release();
+    await running;
+    assert.deepEqual(starts, [0, mode === 'early' ? 0 : 60000], mode);
+  }
+});

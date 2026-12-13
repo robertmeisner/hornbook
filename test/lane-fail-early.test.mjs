@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { TEST_TMP } from './temp-root.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -9,6 +12,8 @@ import { lockDirectory } from '../components/backlog/lib/heavy-checks.mjs';
 import { COORD, fixture } from './lane-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
+const linux = process.platform === 'linux';
+const liveOnly = { skip: !linux && 'live lane monitoring requires Linux' };
 
 function check(mode) {
   const p = fixture();
@@ -24,7 +29,7 @@ function check(mode) {
     const advance = seconds => fs.writeFileSync(clock, String(Number(fs.readFileSync(clock)) + seconds));
     if (process.argv[2]) {
       if (process.argv[2] !== id) process.exit(2);
-      const fail = ['repeat', 'unconfirmed'].includes(mode) && fs.existsSync('src/dh-2/DH-2.txt');
+      const fail = ['repeat', 'unconfirmed', 'end-only'].includes(mode) && fs.existsSync('src/dh-2/DH-2.txt');
       if (mode !== 'missing') fs.writeFileSync(result, report(fail ? 'failed' : 'passed'));
       advance(1);
       log('retry');
@@ -40,6 +45,11 @@ function check(mode) {
     });
     if (mode === 'unconfirmed') fs.writeFileSync(result + '.running', 'registry still pending');
     log('failure');
+    if (mode === 'end-only') {
+      fs.writeFileSync(result, report('failed'));
+      process.exit(2);
+    }
+    if (process.platform !== 'linux') finish();
     const watcher = fs.watch(events, () => {
       if (!['repeat', 'unconfirmed'].includes(mode) && fs.readFileSync(events, 'utf8').includes('retry')) finish();
     });
@@ -62,7 +72,7 @@ function check(mode) {
   return { p, r, lines: r.lines.join('\n'), events: fs.existsSync(events) ? fs.readFileSync(events, 'utf8').trim().split('\n') : [] };
 }
 
-test('repeat failure stops before the slow file finishes and bisects', () => {
+test('repeat failure stops before the slow file finishes and bisects', liveOnly, () => {
   const { p, r, lines, events } = check('repeat');
   assert.equal(r.ok, false, lines);
   assert.match(lines, /bisected: app.mjs .*DH-2/);
@@ -70,24 +80,24 @@ test('repeat failure stops before the slow file finishes and bisects', () => {
   assert.deepEqual(events, ['failure', 'retry', 'stopped', 'retry', 'retry', 'retry']);
 });
 
-test('recovery retries once before completion', () => {
+test('recovery retries once, early where supported', () => {
   const { r, lines, events } = check('recover');
   assert.ok(r.ok, lines);
   assert.match(lines, /load-sensitive: app.mjs/);
-  assert.deepEqual(events, ['failure', 'retry', '60']);
+  assert.deepEqual(events, linux ? ['failure', 'retry', '60'] : ['failure', '60', 'retry']);
 });
 
 test('interruption cannot land or reuse a pass', () => {
   const { p, r, lines, events } = check('interrupt');
-  assert.deepEqual(events, ['failure', 'retry', '60']);
-  assert.deepEqual(r.checks[0].reruns.map(x => x.outcome), ['passed']);
+  assert.deepEqual(events, linux ? ['failure', 'retry', '60'] : ['failure', '60']);
+  assert.deepEqual((r.checks[0].reruns ?? []).map(x => x.outcome), linux ? ['passed'] : []);
   assert.equal(r.ok, false, lines);
   assert.ok(r.checks.every(c => c.exitCode !== 0));
   assert.throws(() => laneLand(p.project, { actor: COORD }), /the checks did not pass/);
   assert.equal(laneCheck(p.project).ok, false);
 });
 
-test('missing retry evidence neither cancels the command nor confirms a suspect', () => {
+test('missing retry evidence neither cancels the command nor confirms a suspect', liveOnly, () => {
   const { r, lines, events } = check('missing');
   assert.equal(r.ok, false, lines);
   assert.deepEqual(events, ['failure', 'retry', '60']);
@@ -101,7 +111,7 @@ test('no-list failure keeps split advice', () => {
   assert.deepEqual(events, []);
 });
 
-test('the real runner drains a registered detached child before the first bisect checkout', () => {
+test('the real runner drains a registered detached child before the first bisect checkout', liveOnly, () => {
   const p = fixture();
   const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
   const pid = path.join(p.root, 'pid');
@@ -114,7 +124,10 @@ test('the real runner drains a registered detached child before the first bisect
       setTimeout(resolve, 20000);
     }));`);
   fs.writeFileSync(path.join(p.project, 'broken.test.mjs'), `
-    import fs from 'node:fs';
+    import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { TEST_TMP } from './temp-root.mjs';
+import fs from 'node:fs';
     import test from 'node:test';
     test('broken', async () => {
       if (!fs.existsSync('src/dh-2/DH-2.txt')) return;
@@ -150,7 +163,7 @@ fi
   assert.match(fs.readFileSync(path.join(p.project, result.checks[0].output), 'utf8'), /leaked Node process .*stopped\)/);
 });
 
-test('unconfirmed cleanup keeps custody and survives a later sweep without bisect', t => {
+test('unconfirmed cleanup keeps custody and survives a later sweep without bisect', liveOnly, t => {
   const prior = process.env.HB_HEAVY_CHECKS;
   process.env.HB_HEAVY_CHECKS = '1';
   t.after(() => { process.env.HB_HEAVY_CHECKS = prior; });
@@ -164,4 +177,50 @@ test('unconfirmed cleanup keeps custody and survives a later sweep without bisec
   fs.writeFileSync(path.join(dir, 'owner.json'), JSON.stringify({ pid: 2147483647, host: 'gone' }));
   sweepLaneCheckTemps(path.dirname(dir));
   assert.ok(fs.existsSync(wt));
+});
+
+test('end-only failure keeps the completed suite exit code', () => {
+  const { r, lines } = check('end-only');
+  assert.match(lines, /bisected: app.mjs .*DH-2/);
+  assert.equal(r.checks[0].exitCode, 2);
+});
+
+test('SIGTERM stops the suite and the held live retry before its deadline', liveOnly, async () => {
+  const cwd = fs.mkdtempSync(path.join(TEST_TMP, 'cancel-'));
+  const handoff = path.join(cwd, 'handoff');
+  fs.writeFileSync(path.join(cwd, 'check.cjs'), `
+    const fs = require('fs');
+    if (process.argv[2] === 'app.mjs') {
+      fs.writeFileSync('ready', String(process.pid));
+    } else {
+      fs.writeFileSync('suite', String(process.pid));
+      fs.writeFileSync(process.env.HB_TEST_RESULTS + '.live', JSON.stringify([{id:'app.mjs',status:'failed'}]));
+    }
+    setTimeout(() => { fs.writeFileSync('expired', ''); process.exit(2); }, 5000);
+  `);
+  const options = { project: cwd, run: 'cancel', module: new URL('../src/lane-failure-watch.mjs', import.meta.url).href,
+    singleTest: [process.execPath, 'check.cjs', '{test}'], execution: { limitSeconds: 30 } };
+  const child = spawn(process.execPath, [path.resolve('components/backlog/lib/heavy-check-run.mjs'), '', '', handoff,
+    `"${process.execPath}" check.cjs`, JSON.stringify(options)], {
+    cwd, detached: true, env: { ...process.env, HB_TEST_RESULTS: path.join(cwd, 'results.json') }, windowsHide: true,
+  });
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  const watcher = fs.watch(cwd, checkReady);
+  function checkReady() {
+    if (!fs.statSync(path.join(cwd, 'ready'), { throwIfNoEntry: false })?.size) return;
+    watcher.close();
+    child.kill('SIGTERM');
+  }
+  checkReady();
+  const [code] = await once(child, 'close');
+  watcher.close();
+  assert.equal(fs.existsSync(path.join(cwd, 'expired')), false, 'retry or suite had to expire before cancellation');
+  assert.equal(code, 143, stderr);
+  const state = JSON.parse(fs.readFileSync(handoff));
+  assert.ok(state.interrupted && state.cleanupConfirmed);
+  for (const name of ['suite', 'ready']) {
+    const pid = Number(fs.readFileSync(path.join(cwd, name)));
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  }
 });

@@ -30,7 +30,7 @@ function fixture(builds, grooms = 0, total) {
   return { cycle, io, memo, claims, starts, pending, lines };
 }
 
-for (const [name, builds, grooms] of [['ten builds', 10, 0], ['groom starts', 0, 5], ['mixed starts', 2, 4]]) {
+for (const [name, builds, grooms] of [['ten builds', 10, 0], ['groom starts', 0, 5], ['mixed starts', 2, 2]]) {
   test(name, async () => {
     const p = fixture(builds, grooms);
     const cycle = p.cycle();

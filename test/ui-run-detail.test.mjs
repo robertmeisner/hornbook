@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import test from 'node:test';
 import path from 'node:path';
+import vm from 'node:vm';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { openUi } from '../src/ui.mjs';
 import { ID, KEY_LINE, LONG_CALL, detailFixture } from './ui-run-detail-helpers.mjs';
@@ -369,4 +370,36 @@ test('live run: a bar of 5 of 28 steps done, the running step pulses, the clock 
   const still = outcome(settled);
   assert.ok(still.includes('<p class="run-summary">'), 'the passed run\'s page has its header card');
   assert.ok(!/sign-running|ticking|run-steps|run-usual/.test(still), 'a finished run\'s page stays still');
+});
+
+const cardsOf = (body) => new Map([...body.matchAll(/<aside class="step-card" data-card="([^"]+)"[\s\S]*?<\/aside>/g)].map(([card, id]) => [id, card]));
+
+test('live cards explain why step details are missing before artifacts arrive', async (t) => {
+  const { live } = await liveRunPage(t);
+  const cards = cardsOf(live);
+  assert.equal(cards.size, STEPS.length);
+  for (const id of STEPS) {
+    assert.doesNotMatch(cards.get(id), /href="#step-/);
+    assert.match(cards.get(id), /No artifacts yet/);
+  }
+});
+
+test('only cards with a detail section link to it and following the link opens the fold', async () => {
+  const body = await runPage(6);
+  const cards = cardsOf(body);
+  assert.match(cards.get('implement'), /href="#step-implement"/);
+  assert.doesNotMatch(cards.get('prepare'), /href="#step-/);
+  assert.match(cards.get('prepare'), /No details for this step/);
+  for (const [, id] of body.matchAll(/href="#(step-[^"]+)"/g)) assert.ok(body.includes('id="' + id + '"'), id);
+
+  const fold = { open: false };
+  const handlers = {};
+  const location = { hash: '#card-implement' };
+  const document = { getElementById: id => id === 'step-implement' ? fold : null };
+  const script = body.match(/<script id="step-links">([\s\S]*?)<\/script>/)[1];
+  vm.runInNewContext(script, { document, location, window: { addEventListener: (name, fn) => { handlers[name] = fn; } } });
+  assert.equal(fold.open, false);
+  location.hash = '#step-implement';
+  handlers.hashchange();
+  assert.equal(fold.open, true);
 });

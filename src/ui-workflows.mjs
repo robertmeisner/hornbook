@@ -757,8 +757,6 @@ async function inspectRun(project, ctx, data, row) {
     events: [], errors: [], definition: null }, workflow);
   drawn.definition = launchPlan(project, journal, id, workflow, evidence, new Map(), verdict?.release) ?? drawn.definition;
   drawn.summary = summarize(drawn, ctx, detail ? { ...record, ...archonNodes(detail) } : record);
-  // A visibility refresh can reuse the list after the selected run has moved on.
-  if (detail?.nodes?.length) row.step = drawn.summary.roundStep;
   return drawn;
 }
 
@@ -785,6 +783,11 @@ async function workflowsView(project, ctx, query) {
   const row = rows.find(r => rowKey(r) === query?.get('inspect')) ?? rows.find(r => r.active);
   const chosen = row && await inspectRun(project, ctx, data, row);
   const summary = chosen?.summary;
+  // The selected run can move on while the list is cached.
+  if (row?.active && chosen && !summary.unread) {
+    if (chosen.run.status) row.status = row.verdict = chosen.run.status;
+    if (chosen.events.length || chosen.run.nodes?.length) row.step = summary.roundStep;
+  }
   const title = row && (row.task ?? row.workflow ?? 'Run') + (row.attempt ? ` · attempt ${row.attempt}` : '');
   const facts = !row ? '' : !row.active && !chosen
     ? `<p class="unavailable">Details unavailable for run ${esc(row.run)}.</p>`

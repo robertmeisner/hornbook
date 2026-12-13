@@ -108,6 +108,7 @@ test('pump releases a tool wait once the tool is installed', async () => {
   const PO = 'claude:po', lines = [], preps = [];
   // The pump's facts are fakes; the lane commands are the real ones on the fixture, and the check stops the cycle.
   const io = {
+    project: p.project,
     runs: () => [], recorded: () => new Map(), refining: () => [], propose: () => ({ ids: [], free: 0 }), launches: () => ({ tasks: [], unnamed: [] }),
     brief: () => ({ claims: [], next: [], delegations: [], settings: { pumpConfirm: { value: false, source: 'default' } }, decisions: [] }),
     claim() { throw new Error('nothing is claimed here'); }, start() { throw new Error('nothing starts here'); },

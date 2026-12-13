@@ -98,14 +98,6 @@ test('AC 2: a clean replay activates; the up-to-date path, --no-activate and a f
   assert.deepEqual(never.calls, []);
 });
 
-test('validation failure reports three reasons and counts the remaining failures', async () => {
-  const results = [1, 2, 3, 4, 5].map((i) => ({ name: 'check' + i, ok: false, detail: 'reason' + i }));
-  const r = await up.upgrade(project(), { validate: () => ({ ok: false, results }) });
-  assert.deepEqual(r.failed, results);
-  assert.match(r.message, /check1: reason1.*check2: reason2.*check3: reason3.*2 more failed/);
-  assert.doesNotMatch(r.message, /check[45]|reason[45]/);
-});
-
 // A real recorded run on the active release that its own gates passed; the candidate requires one more gate.
 function journal(dir) {
   const active = readActive(dir).release;
@@ -193,7 +185,7 @@ test('AC 6: upgradeExitCode is 1 for a replay refusal or a failed validation and
   assert.equal(up.upgradeExitCode({ activated: false, planned: {} }), 0, '--no-activate');
 });
 
-test('AC 6: hb release abandons its upgrade step on a replay refusal and runs no check, commit or push', async () => {
+test('AC 6: hb release abandons its upgrade step on a replay refusal and runs no check, commit or push', async (t) => {
   // A disposable source checkout, level with its bare origin, so the release preflight passes; its own release module runs.
   const p = path.join(TEST_TMP, 'source');
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
@@ -230,4 +222,24 @@ test('AC 6: hb release abandons its upgrade step on a replay refusal and runs no
   assert.equal(git(p, 'rev-parse', 'HEAD'), head, 'no commit');
   assert.equal(git(`${p}.git`, 'rev-parse', 'main'), head, 'no push');
   assert.match(formatRelease(steps), /^upgrade: failed/m);
+
+  for (const shared of [false, true]) {
+    await t.test(shared ? 'shared cause appears once' : 'three distinct reasons appear once', async () => {
+      const results = Array.from({ length: shared ? 4 : 5 }, (_, i) => ({
+        name: 'check' + (i + 1), ok: false, ...(shared ? { cause: 'common reason', detail: 'common reason' } : { detail: 'reason' + (i + 1) }),
+      }));
+      const result = await up.upgrade(project(), { validate: () => ({ ok: false, results }) });
+      assert.deepEqual(result.failed, results);
+      const stopped = await release(p, { actor: 'claude:tester', io: { ...io, upgrade: async () => result } });
+      assert.deepEqual(ran, []);
+      for (const text of [up.formatUpgrade(result), formatRelease(stopped)]) {
+        assert.match(text, /check1[^]*check2[^]*check3/);
+        assert.doesNotMatch(text, /check[45]|reason[45]/);
+        for (const word of ['check1', 'check2', 'check3', (results.length - 3) + ' more failed',
+          ...(shared ? ['common reason'] : ['reason1', 'reason2', 'reason3'])]) {
+          assert.equal(text.split(word).length, 2, text);
+        }
+      }
+    });
+  }
 });

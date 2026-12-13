@@ -68,11 +68,13 @@ test('formatUpgrade prints a shared cause once with its steps, and other failure
     { name: 'claude session loads plugins and hooks', ok: false, detail: 'C', cause: 'C' },
     { name: 'lonely', ok: false, detail: 'L', cause: 'L' },
   ];
-  assert.deepEqual(formatUpgrade({ failed }).split('\n').slice(0, 4), [
-    '  FAIL install and verify: drift',
-    '  FAIL lonely: L',
+  const text = formatUpgrade({ failed });
+  assert.doesNotMatch(text, /lonely/);
+  assert.deepEqual(text.split('\n').slice(0, 4), [
     '  FAIL C',
     '    steps: claude plugin validate a, claude session loads plugins and hooks',
+    '  FAIL install and verify: drift',
+    '  1 more failed',
   ]);
 });
 

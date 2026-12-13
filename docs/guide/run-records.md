@@ -52,6 +52,14 @@ To restore a run, unpack its archive into an empty folder with `tar -xzf <run-id
 
 `hb profile`, `hb runs report`, `hb metrics` and `hb ui` read an archived run as a missing record, as they read any run whose files are gone.
 
+## When the journal blocks work
+
+A damaged entry anywhere in `.hornbook/runs.jsonl` (legacy `.harness/runs.jsonl`) can hide a launch. The refusal gives the path, line number counting from one and byte count. A valid entry appended later leaves the damaged line in place. A complete final object needs no trailing newline.
+
+Leave the journal and branch untouched. Give the coordinator only the location and size. Keep raw lines, parser messages and launch logs out of chat and tickets. The coordinator should wait for writers to finish, check file access and compare the original host’s launch records privately with Workflows in `hb ui`. The tail check below covers only the last line. A clean tail cannot clear an earlier refusal.
+
+If a task launch still lacks a run ID, check for the original run before retrying. Keep work on hold while its identity or the history remains uncertain. A new build, branch refresh or answer cannot resolve that uncertainty.
+
 ## Inspect the last journal line
 
 An interruption can leave a complete entry without its final line feed or a fragment of an entry. Hornbook keeps every old byte and adds the missing line feed with the next record. A fragment still counts as unreadable. This cannot recover missing bytes or separate entries already joined together. If another writer fails partway between inspection and append, the new entry can still be hidden.

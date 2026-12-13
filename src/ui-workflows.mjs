@@ -4,6 +4,7 @@
 // /api/health, /api/codebases, /api/dashboard/runs (scoped to the checkout's codebase) and /api/workflows/runs/<id>, plus
 // /api/workflows?cwd=<codebase path> for the definition. A run is drawn only when its workflow source origin proves it
 // belongs to this checkout (src/report.mjs's rule); every request is bounded and stays on the console's own origin.
+import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isLegacyEngine } from './archon-home.mjs';
@@ -380,7 +381,6 @@ export async function taskRunStates(project, ctx) {
   return { states, unavailable };
 }
 
-const listedStep = (run) => (typeof run.current_step_name === 'string' && run.current_step_name ? run.current_step_name : 'not read');
 
 // The table rows (src/ui-run-row.mjs): active runs first (newest start first), then the journal's verdict rows (newest
 // settled first). DH-1683: an active row carries its workflow's usual time (Available workflows' figure) for its bar.
@@ -393,7 +393,7 @@ export function activeRows(project, ctx, active, drawnById, journal) {
     return {
       run: run.id, attempt: null, task: runTask(run, journal), status: run.status, at: run.started_at ?? null,
       // DH-1469: a run the console does not draw shows the step Archon's run list names.
-      workflow: run.workflow_name ?? null, step: drawn?.summary.roundStep ?? listedStep(run), elapsed: started !== null ? duration(ctx.now - started) : null,
+      workflow: run.workflow_name ?? null, step: drawn?.summary.roundStep ?? runStep(run) ?? 'not read', elapsed: started !== null ? duration(ctx.now - started) : null,
       elapsedWhy: 'Archon names no start time',
       unread: drawn ? 'not read: its Archon run detail could not be read' : run.codebase ? `not read: only the newest ${limits(ctx).drawn} active runs are read` : "not read: Archon's run list names no step",
       verdict: run.status, tokens: drawn ? drawn.summary.tokens : 'not read', usd: drawn ? drawn.summary.usd : 'not read',

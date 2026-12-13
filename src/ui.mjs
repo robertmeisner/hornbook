@@ -361,7 +361,7 @@ export async function openUi(named = [], options = {}) {
   const reads = new AbortController();
   // Stopping the page ends the task-script reads still running and waits for them.
   const inflight = new Set();
-  const tracked = (project, args, opts) => {
+  const tracked = (project, args, opts = { signal: reads.signal }) => {
     const read = taskRead(project, args, opts);
     inflight.add(read);
     read.then(() => inflight.delete(read), () => inflight.delete(read));
@@ -384,7 +384,7 @@ export async function openUi(named = [], options = {}) {
   const startRelease = activeFacts(projects[0].dir).release;
   const release = { at: now().getTime(), id: startRelease };
   // DH-1600: the Updates on GitHub check, started only by its own timer below, with its own run-list reader bounded at 30 s.
-  const updates = updateChecker({ runs: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: LIST_MS }), now: () => now().getTime(), signal: reads.signal, ...updateCheck });
+  const updates = updateChecker({ runs: ownRunsReader({ fallback: false, list: runList, now: () => now().getTime(), timeoutMs: LIST_MS }), now: () => now().getTime(), signal: reads.signal, ...updateCheck });
   const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, startRelease, release, projects, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: countMs }), runState: runStateReader({ read: runRead, now: () => now().getTime() }), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf, startWaitMs };
   // DH-1980: `hostLoad` reads how busy the computer is (src/host-load.mjs's readHostLoad, which hb ui passes); none
   // given, the top bar shows no readout, so a test starts no PowerShell. Its free space is the first project's disk's.
@@ -446,8 +446,9 @@ export async function openUi(named = [], options = {}) {
     clearInterval(updateTicker);
     off();
     reads.abort();
-    await Promise.allSettled([...inflight]);
+    // A pending report may settle only when its worker exits.
     await endReaders(projects);
+    await Promise.allSettled([...inflight]);
     // Only a record this process wrote is removed: a later page for the same project has replaced it with its own pid.
     for (const file of pageRecords.splice(0)) {
       try { if (readJson(file, null)?.pid === process.pid) fs.rmSync(file, { force: true }); } catch { /* leave an unreadable record */ }

@@ -1,3 +1,4 @@
+import { runStep } from './run-step.mjs';
 import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_LEGACY_COMMANDS } from './groom-proof-command.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
@@ -33,7 +34,7 @@ import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, runGitEnv, settleLaunch } from './integrate.mjs';
 import { announceDownloads, enabledTools, installTool, pinnedRtk, toolInstalled, toolPath, toolSize } from './tools.mjs';
-import { agentCliProblem, stepEnv, stepPath } from './node-env.mjs';
+import { agentCliProblem, claudeConfigFiles, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
 import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, keepRunRecords, planProviderRegistration, withArchonHome } from './archon-home.mjs';
@@ -184,16 +185,26 @@ export function engineOf(project, dir) {
   return found ? { ...found, bin: engineBinFor(project, found.version) } : null;
 }
 
-// The home and binary that own a run, or null when neither known home has it. A run found in two homes is refused as
-// ambiguous before any evidence is recorded. A bound route answers immediately, so nested reads never re-discover.
+// A confirmed launch home settles the route. Otherwise check every known home for ambiguity.
 export function runHomeFor(project, runId, { timeout = STATUS_READ_MS } = {}) {
   if (boundBin() && boundHome()) return { home: boundHome(), bin: boundBin(), version: null };
+  const homes = engineHomes();
+  let recorded;
+  if (homes.length > 1) {
+    try { recorded = launchLine(project, row => row.run === runId && row.archonHome)?.archonHome; }
+    catch { /* An unreadable journal leaves discovery to the engines. */ }
+    const index = homes.findIndex(h => h.home === recorded);
+    if (index > 0) homes.unshift(...homes.splice(index, 1));
+  }
   const matches = [];
-  for (const { home, version } of engineHomes()) {
+  for (const { home, version } of homes) {
     const bin = engineBinFor(project, version);
     if (!bin) continue;
     const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], timeout, { ...archonEnv(version), ARCHON_HOME: home });
-    if (detail?.id === runId) matches.push({ home, bin, version, detail });
+    if (detail?.id !== runId) continue;
+    const match = { home, bin, version, detail };
+    if (home === recorded) return match;
+    matches.push(match);
   }
   if (matches.length > 1) {
     throw new Error(`run ${runId} is recorded in more than one Archon home (${matches.map((m) => m.home).join(', ')}); the owning route is ambiguous, so nothing was read`);
@@ -1541,7 +1552,7 @@ function recordOperatorStop(project, runId, detail, read, started, known) {
   const steps = (Array.isArray(terminal?.nodes) ? terminal.nodes : []).filter((node) => node?.failure_kind === 'outcome_unknown')
     .map((node) => stopDisplay(node.node_id)).filter(Boolean);
   if (!steps.length) {
-    const step = stopDisplay(terminal?.first_failed_node ?? detail.current_step_name);
+    const step = stopDisplay(terminal?.first_failed_node ?? runStep(detail));
     if (step) steps.push(step);
   }
   let row = { run: runId, workflow, task, release: release.id, baseline, artifacts, workingPath,
@@ -3086,7 +3097,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // The run's own environment, the files where Archon may name the Claude Code executable (DH-1626) and the pinned
   // Archon version, whose order the check follows (DH-1806).
   const archonHomeDir = env.ARCHON_HOME || archonBase(env);
-  const brokenCli = agentCliProblem(aiSteps, { env, engine: release.tools?.archon?.version, configFiles: [path.join(archonHomeDir, 'config.yaml'), path.join(archonHomeDir, '.env'), path.join(project, '.archon', 'config.yaml'), path.join(project, '.archon', 'config.yml')] });
+  const brokenCli = agentCliProblem(aiSteps, { env, engine: release.tools?.archon?.version, configFiles: claudeConfigFiles(project, archonHomeDir) });
   if (brokenCli) throw new Error(brokenCli);
   // A task launch's guard has just read the selected home's run lists; a read with the same arguments takes that answer
   // instead of asking Archon again (DH-1493).
@@ -3169,7 +3180,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // The view numbers its GIT_CONFIG entry after those of the run environment it is merged into (DH-1551).
   const runEnv = runGitEnv(project, release.id, stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath));
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip, runEnv) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target, runEnv) : null;
-  const prep = { message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runEnv, gitConfig,
+  const prep = { engine: release.tools?.archon?.version, message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runEnv, gitConfig,
     route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
     warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...(disk ? [disk.line] : []), ...estimateLines],
     ...(runProfile && { profile: runProfile }), claudeConfig: claude.config, sessions: release?.sessions?.[workflow] ?? {} };
@@ -3306,7 +3317,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   try {
     code = await new Promise((resolve, reject) => {
       const child = spawnTaskArchon(attempt, bin, ['workflow', 'run', workflow, ...where, prep.message],
-        { cwd: project, env: { ...env, ...prep.view?.env, GIT_CONFIG_GLOBAL: gitConfig, ...memory?.env }, detached: DETACHED });
+        { cwd: project, engine: prep.engine, env: { ...env, ...prep.view?.env, GIT_CONFIG_GLOBAL: gitConfig, ...memory?.env }, detached: DETACHED });
       const out = fs.createWriteStream(log, attempt ? { flags: 'a' } : undefined);
       const carry = { stdout: '', stderr: '' };
       const tail = (name) => (d) => {
@@ -3636,7 +3647,7 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   } : null;
   const integration = show.liveIntegration || show.meta?.integration || 'main';
   return {
-    mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
+    engine: current.tools?.archon?.version, mode, runId, actor, originalActor: proof.actor, task, message, messageText, workingPath, branch,
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, billing, ...(deepseek && { deepseek: true }), claudeConfig: claude.config, claudeLine: claude.line,
     sessions: release?.sessions?.[detail.workflow_name] ?? {},
     ...(recordedProfile && { profile: recordedProfile }),
@@ -3668,7 +3679,7 @@ export function taskOf(run) {
 export const NEVER_STARTED_MS = 30 * 60 * 1000;
 export function neverStarted(r, now = Date.now()) {
   const at = Date.parse(r?.started_at);
-  return r?.status === 'pending' && !r.metadata?.execution_owner && !r.current_step_name
+  return r?.status === 'pending' && !r.metadata?.execution_owner && !runStep(r)
     && Number.isFinite(at) && new Date(now).getTime() - at > NEVER_STARTED_MS;
 }
 
@@ -5098,10 +5109,19 @@ export function sessionProblems(nodes, sessions) {
 }
 
 export function fastLaneSessionProblems(nodes) {
-  const implement = nodes.find((n) => n.nodeId === 'implement' && n.state === 'completed');
-  const review = nodes.find((n) => n.nodeId === 'review-r1' && n.state === 'completed');
-  const a = implement?.sessionIds ?? [], b = review?.sessionIds ?? [];
-  if (!a.length || !b.length || a.some((id) => b.includes(id))) return ['session mismatch: fast lane review must use a different recorded session from implementation'];
+  const completed = new Map(nodes.filter((n) => n.state === 'completed').map((n) => [n.nodeId, n.sessionIds ?? []]));
+  const independent = (review, builder) => {
+    const sessions = completed.get(review), ids = completed.get(builder);
+    return sessions?.length && ids?.length && !ids.some((id) => sessions.includes(id));
+  };
+  if (!independent('review-r1', 'implement')) return ['session mismatch: fast lane review must use a different recorded session from implementation'];
+  if (completed.has('review-r2')) {
+    const builders = ['implement', 'fix-r1'];
+    if (completed.has('implement-continue')) builders.push('implement-continue');
+    for (const builder of builders) {
+      if (!independent('review-r2', builder)) return [`session mismatch: fast lane review-r2 must use a different recorded session from ${builder}`];
+    }
+  }
   return [];
 }
 
@@ -5536,7 +5556,13 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
       return attempt > 0 && own.has(ref) ? { ...c, receipt: [`run:${record.run}@${attempt}:${ref.slice(`run:${record.run}:`.length)}`, ...finding].join('#') } : c;
     };
     reviews.forEach((r, i) => {
+      // Only a passing run proves both session independence and deferred checks for the repair.
+      if (i > 0 && status.fastLane?.selected && r.verdict === 'approve' && record.verdict !== 'passed') return;
       const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings, ...(r.policy === 'defects-only-v1' && { policy: r.policy, advice: r.advice }), ...(r.coverage !== undefined && { coverage: Array.isArray(r.coverage) ? r.coverage.map(mapped) : r.coverage }) };
+      // Keep new blockers, but a reviewer sharing a builder's session cannot resolve earlier ones.
+      if (i > 0 && status.fastLane?.selected && record.problems?.some((p) => p.startsWith('session mismatch:')) && Array.isArray(common.coverage)) {
+        common.coverage = common.coverage.filter((c) => c?.result !== 'resolved');
+      }
       batch.receipts.push(i === 0 ? { ...common, type: 'review', base: status.batchBaseline } : { ...common, type: 'recheck', subject: 'code' });
     });
     return { id, batch };

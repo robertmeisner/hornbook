@@ -90,17 +90,27 @@ function inProgress(listed, dir, { launched }) {
     .sort((a, b) => time(b.started_at) - time(a.started_at));
 }
 
-// A reader `(project) => Promise<{ runs } | { error }>`: one list read per project, kept while it runs and for 15 seconds
-// after it answered, so a load past the bound (`timeoutMs`) gets an error and the late answer serves the next load. A
-// read still in flight `timeoutMs` after it started answers its error at once (DH-1579). A failed read is never kept.
+// Keep the last successful list separately so a failed or late refresh can serve it without delaying retries.
+// Only display readers use this fallback. The update checker needs a fresh idle signal.
 // `childScript`, `childMs` and `childReady` name the default list's child, its bound and its ready file, for tests.
 // `list(dir, homes)` is given the homes the project's run journal names.
-export function ownRunsReader({ childScript = CHILD, childMs = CHILD_MS, childReady = '', list = (dir, homes) => listInChild(dir, { script: childScript, ms: childMs, ready: childReady, homes }), now = () => Date.now(), timeoutMs = 3000, reuseMs = OWN_REUSE_MS } = {}) {
+export function ownRunsReader({ fallback = true, childScript = CHILD, childMs = CHILD_MS, childReady = '', list = (dir, homes) => listInChild(dir, { script: childScript, ms: childMs, ready: childReady, homes }), now = () => Date.now(), timeoutMs = 3000, reuseMs = OWN_REUSE_MS } = {}) {
   const read = keptAnswers({ now, timeoutMs, reuseMs, late: `Archon's run list gave no answer within ${timeoutMs / 1000} seconds` });
-  return ({ dir }) => read(dir, () => {
-    const journal = readJournal(dir);
-    return Promise.resolve(list(dir, [...journal.homes])).then((listed) => ({ runs: inProgress(listed, dir, journal) }));
-  });
+  const last = new Map();
+  return async ({ dir }) => {
+    const answer = await read(dir, async () => {
+      const journal = readJournal(dir);
+      const runs = inProgress(await list(dir, [...journal.homes]), dir, journal);
+      if (fallback) last.set(dir, { runs, staleAt: now() });
+      return { runs };
+    });
+    const previous = last.get(dir);
+    if (!answer.error || !previous) return answer;
+    const ageMs = now() - previous.staleAt;
+    if (ageMs >= 0 && ageMs <= 120000) return { ...previous, ageMs };
+    last.delete(dir);
+    return answer;
+  };
 }
 
 export function hasOpenLanding(project) {

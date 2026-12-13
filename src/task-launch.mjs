@@ -1,3 +1,4 @@
+import { compareVersions } from './identity.mjs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -334,7 +335,9 @@ export function handoffTaskAttempt(attempt, pid, archon = false) {
 // The POSIX child waits on a pipe before exec, preserving the PID recorded for Archon. Losing the spawning process
 // before the handoff closes the pipe without authorizing the exec. Windows has no exec handoff, so a crash in its
 // spawn/identity window leaves explicit uncertainty until the exact run can be established.
-export function spawnTaskArchon(attempt, bin, args, { cwd, env, detached }) {
+export function spawnTaskArchon(attempt, bin, args, { cwd, env, detached, engine }) {
+  // From 0.19 a held checkout queues by default. Keep the immediate refusal for every ordinary start.
+  if (args[0] === 'workflow' && args[1] === 'run' && compareVersions(engine, '0.19.0') >= 0) args = [...args, '--no-wait'];
   const gated = attempt && process.platform !== 'win32';
   if (attempt && !gated) writeJsonAtomic(attempt.file, { ...attempt, owner: ownerOf(process.pid), handoff: true });
   const child = spawn(gated ? '/bin/sh' : bin,

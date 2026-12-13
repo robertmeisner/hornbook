@@ -191,13 +191,19 @@ test('diff evidence refuses unreadable, binary and over-limit changes', () => {
 });
 
 // A reviewed fast-lane task at VERIFY whose branch changes `files`, one commit each.
-function selectedAtVerify(files = ['docs/change.md']) {
+function claimedFastLane() {
   const p = fixtures.tasks(1);
   const { project } = p;
   task(project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:robert' });
   task(project, ['fast-lane', 'DH-1', '--attest', 'observable'], { as: 'claude:coord' });
   task(project, ['ready', 'DH-1', '--channel', 'approved'], { as: 'human:robert' });
   task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  return p;
+}
+
+function selectedAtVerify(files = ['docs/change.md']) {
+  const p = claimedFastLane();
+  const { project } = p;
   let head;
   for (const file of files) head = commitOnTaskBranch(project, 'DH-1', file);
   task(project, ['record', 'DH-1', 'run', '--file', writeJsonFile(tmp(), 'run.json', { run: 'example', head, verdict: 'pass', claimant: 'codex:w1', role: 'implementer' })], { as: 'codex:w1' });
@@ -457,3 +463,57 @@ test('fast lane leaves review advice and nit findings for the notes, not adjudic
   task(project, ['record', 'DH-1', 'verify', '--file', writeJsonFile(tmp(), 'verify.json', { integrated, integration: 'main', range: { base: integrationBase, head: integrated }, reviewedHead: head, checks: [] })], { as: 'claude:coord' });
   assert.equal(task(project, ['status', 'DH-1', '--json']).stage, 'ACCEPTANCE');
 });
+
+import { buildBatch, fastLaneSessionProblems, recordedVerdict } from '../src/archon.mjs';
+
+for (const [scenario, refusal] of [
+  ['independent'], ['missing'], ['shared'], ['shared with new blocker'], ['failed checks'],
+  ['source', /exceeds the fast lane source cap/], ['harness', /harness-managed path/],
+]) {
+  test(`delivered fast lane repair: ${scenario}`, () => {
+    const { project } = claimedFastLane();
+    const status = task(project, ['status', 'DH-1', '--json']);
+    const artifacts = tmp();
+    const reviews = path.join(artifacts, 'reviews');
+    fs.mkdirSync(reviews);
+    const first = commitOnTaskBranch(project, 'DH-1', 'src/a');
+    const review = { policy: 'defects-only-v1', advice: [] };
+    writeJsonFile(reviews, '01.json', { ...review, n: 1, head: first, verdict: 'changes',
+      findings: [{ id: 'B', severity: 'blocker', text: 'Wrong result' }] });
+    if (scenario === 'source') {
+      commitOnTaskBranch(project, 'DH-1', 'src/b');
+      commitOnTaskBranch(project, 'DH-1', 'src/c');
+    }
+    const head = commitOnTaskBranch(project, 'DH-1', scenario === 'harness' ? '.claude/repair.md' : 'src/d');
+    const newBlocker = scenario === 'shared with new blocker';
+    writeJsonFile(reviews, '02.json', { ...review, n: 2, head, verdict: newBlocker ? 'changes' : 'approve',
+      findings: newBlocker ? [{ id: 'C', severity: 'blocker', text: 'Another defect' }] : [],
+      coverage: [{ receipt: 'run:r1:review-r1', finding: 'B', result: 'resolved' }] });
+    const nodes = ['implement', 'review-r1', 'fix-r1', 'review-r2'].map((nodeId) => ({ nodeId, state: 'completed', sessionIds: [nodeId] }));
+    if (scenario === 'missing') nodes.at(-1).sessionIds = [];
+    if (scenario === 'shared' || newBlocker) nodes.at(-1).sessionIds = ['fix-r1'];
+    const problems = fastLaneSessionProblems(nodes);
+    const verdict = recordedVerdict({ start: [], status: scenario === 'failed checks' ? 'failed' : 'completed', problems });
+    const { batch } = buildBatch({ workflow: 'hornbook-task', run: 'r1', provenance: { task: 'DH-1' },
+      baseline: status.batchBaseline, problems, verdict, nodes: Object.fromEntries(nodes.map((n) => [n.nodeId, n.state])) },
+    { actor: 'claude:coord', artifacts, status, head, tree: git(project, 'rev-parse', 'HEAD^{tree}') });
+    task(project, ['record-batch', '--file', writeJsonFile(artifacts, 'batch.json', batch)], { as: 'claude:coord' });
+    const d = task(project, ['show', 'DH-1', '--json']).derived;
+    const diff = ['fast-lane-diff', 'DH-1'];
+    if (newBlocker || ['missing', 'shared', 'failed checks'].includes(scenario)) {
+      assert.deepEqual(d.open.code.map((f) => f.finding).sort(), newBlocker ? ['B', 'C'] : ['B']);
+      const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
+      const run = history.find((r) => r.type === 'run');
+      assert.equal(JSON.parse(git(project, 'show', `origin/hb/backlog:${run.receipt}`)).run, 'r1');
+      assert.match(task(project, diff, { fail: true }), /needs independent review/);
+    } else {
+      assert.deepEqual(d.open.code, []);
+      assert.equal(d.reviewedHead, head);
+      if (refusal) assert.match(task(project, diff, { fail: true }), refusal);
+      else {
+        const { digest } = task(project, [...diff, '--json']);
+        task(project, [...diff, '--attest', 'eligible', '--digest', digest], { as: 'claude:coord' });
+      }
+    }
+  });
+}

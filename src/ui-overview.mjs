@@ -162,9 +162,9 @@ function reviewDefect(dir, artifacts) {
   } catch { return undefined; }
 }
 
-// A step log can start halfway through the timing of the preceding passed test.
+// The flattened log can start inside a passed test name or its duration.
 function passedOnly(text) {
-  const lines = text.trim().replace(/^[\d.]+ms\)\s*/, '').split(/\r?\n/);
+  const lines = text.trim().replace(/^[^✔\r\n]*?\dms\)\s*(?=✔)/, '').split(/\r?\n/);
   return lines.every(line => /^\s*✔/.test(line)) && !/[✖✗]|\bFAIL\b/.test(text);
 }
 
@@ -247,7 +247,8 @@ function failedAttempts(p, { journal, listed, active }, now) {
 function reasonCell(reason) {
   if (!reason) return '<td class="ov-reason">no reason recorded</td>';
   const { text, summary = text } = reason;
-  const compact = summary.replace(/(^|[\s("'=])(?:[A-Za-z]:)?[\\/]?(?:[\w.@-]+[\\/])+([^\s/\\]+)/g, '$1$2');
+  const compact = summary.replace(/(^|[\s("'=])((?:[A-Za-z]:)?[\\/]?(?:[\w.@~-]+[\\/])+)([^\s/\\]+)/g,
+    (match, space, dir, name) => /^(?:[A-Za-z]:|\.{1,2}|~)?[\\/]/.test(dir) || /\.\w+/.test(name) ? space + name : match);
   const lead = text.length <= 120 ? compact : compact.replace(/^check .+? failed \(log: .+?\): (?=failing test:)/i, '');
   const line = lead.split(/\r?\n|(?<=failed);\s/i, 1)[0];
   const prefix = line.split(/\s+run: checks?\b/i, 1)[0];

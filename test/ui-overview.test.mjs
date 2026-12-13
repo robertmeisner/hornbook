@@ -369,18 +369,28 @@ test('only acceptance after a blocked conflict repair settles it without a retry
   }
 });
 
+test('a short I/O error stays visible unchanged', async () => {
+  const panel = await failedPanel('I/O error');
+  assert.ok(panel.includes('<td class="ov-reason">I/O error</td>'));
+});
+
 const folder = '/home/' + 'long-folder/'.repeat(12);
 const goneTree = `worktree ${folder}build is gone; surfaces not verified`;
 const testName = 'raw HTML is escaped and no external address becomes a fetched resource or a link';
 const failedCheck = `check test failed (log: ${folder}test.log): failing test: ${testName}`;
 const problem = 'review not started: fast lane check failed; run: checks gate';
 const passed = '.183805ms) ✔ notPlain catches each kind (2ms)\n✔ another test (1ms)';
+const truncated = 'ession, divided, with the option (0.170837ms) ✔ the scan passes (1ms) ✔ another test';
+const scaleTitle = 'a chain too tall for the box at 11/12 is drawn at 11/12 with the selected task centred';
 const review = 'review 1: changes, 1 finding(s) GATE FAILED: fast lane stopped by review';
 for (const [name, recordExtra, visible, full, files] of [
   ['cancellation', { status: 'cancelled', problems: [goneTree] }, /^Run cancelled/, goneTree],
   ['failed test', { failedChecks: [failedCheck] }, new RegExp(testName), failedCheck],
   ['problem after passed checks', { problems: ['gate verify is failed', problem], nodes: { implement: 'failed' },
     nodeErrors: { implement: passed } }, /^review not started: fast lane check failed/, problem],
+  ['problem after a truncated test name', { problems: ['gate verify is failed', problem], nodes: { implement: 'failed' },
+    nodeErrors: { implement: truncated } }, /^review not started: fast lane check failed/, truncated],
+  ['scale in a test title', { failedChecks: [failedCheck.replace(testName, scaleTitle)] }, new RegExp(scaleTitle), scaleTitle],
   ['review defect', { problems: [review] }, /^Review found a defect: Missing validation/, review, {
     'reviews/01.json': { findings: [{ severity: 'blocker', text: 'Old defect' }] },
     'reviews/02.json': { findings: [{ severity: 'should', text: 'Advice' }, { severity: 'blocker', text: 'Missing validation' }] },

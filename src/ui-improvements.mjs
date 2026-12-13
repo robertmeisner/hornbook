@@ -1,6 +1,5 @@
-// DH-1232: the read-only Improvements view of hb ui; DH-1265 lays it out as the owner's mockup: the active optimisation log
-// entries as one compact row each, grouped by decision with each group's 5 newest shown and the rest folded (DH-1476, DH-1504), opening to its card in plain words (DH-1313, DH-1392), under a summary row of the page's counts; then two cards, the suggestions recent runs left (run-read failures as one muted folded line) and the newest lesson on each open improvement and
-// intake task, all as escaped data. It reads the project's verified task script at the page's pinned ledger revision
+// Read-only Improvements: delivery comes from the pinned task list, decisions from the optimisation log.
+// It reads the project's verified task script at the page's pinned ledger revision
 // (`optimise list`, `list --all` and at most 4 `show` reads, kept per revision), and from the project's runs.jsonl only the
 // latest 50 rows and, inside a run's recorded artifacts folder, only suggestions/<node-id>.json, retrospective.json and
 // provenance.json. It writes nothing, sends nothing and runs nothing a suggestion, lesson or retrospective names.
@@ -213,8 +212,24 @@ function rowCheck(e, halfLifeDays) {
   return due ? `Next check ${due}` : `Next check ${dash(when)}`;
 }
 
-const GROUPS = ['Overdue for a re-check', 'Still measuring', 'Keep', 'Drop', 'Other'];
-const groupOf = (e) => (e.flagged ? GROUPS[0] : { unclear: GROUPS[1], works: GROUPS[2], fails: GROUPS[3] }[e.status] ?? GROUPS[4]);
+const GROUPS = ['In progress', 'Planned', 'Done', 'Paused', 'Closed', 'Unmapped'];
+const planned = ['IDEA', 'REFINING', 'READY'];
+const active = ['IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE'];
+const paused = (t) => t.condition === 'PAUSED';
+
+function delivery(tasks) {
+  if (!tasks.length || tasks.some(t => !t || !(planned.includes(t.stage) || active.includes(t.stage) || ENDED.has(t.stage)))) return 'Unmapped';
+  if (tasks.some(t => active.includes(t.stage) && !paused(t))) return 'In progress';
+  if (tasks.some(paused)) return 'Paused';
+  if (tasks.every(t => t.stage === 'DONE')) return 'Done';
+  if (tasks.every(t => ENDED.has(t.stage))) return 'Closed';
+  return tasks.some(t => t.stage === 'DONE') ? 'In progress' : 'Planned';
+}
+
+function filters(rows, total) {
+  const choice = (name, count) => `<label><input type="radio" name="delivery" value="${name}"${name === 'All' ? ' checked' : count ? '' : ' disabled'}>${name} <strong>${count}</strong></label>`;
+  return `<div class="opt-filter" role="radiogroup" aria-label="Filter by delivery">${choice('All', total)}${[...rows].map(([name, list]) => choice(name, list.length)).join('')}</div>`;
+}
 
 // DH-1476: the page's summary row: the log's counts (an overdue entry is also counted under its decision), the suggestions
 // the runs left and every open improvement and intake task; a source that cannot be read is a dash naming it.
@@ -236,25 +251,37 @@ function summaryRow({ log, list, j, runs }) {
 const newestFirst = (entries) => entries.map((e, i) => [e, i]).sort(([a, i], [b, k]) => String(b.lastConfirmed ?? '').localeCompare(String(a.lastConfirmed ?? '')) || k - i).map(([e]) => e);
 
 
-function logSection(ctx, log, known) {
+function logSection(ctx, { log, known, list }) {
   if (log.problem) return `<section class="entries"><h2>Optimisation log</h2>${ctx.how('the-optimisation-log')}${problems([log.problem])}</section>`;
   const { entries, halfLifeDays } = log.value;
   const rows = new Map(GROUPS.map((g) => [g, []]));
-  for (const e of newestFirst(entries)) {
+  const ordered = newestFirst(entries);
+  for (const e of ordered) {
+    const ids = [...new Set([e.option, e.rule].flatMap(value => String(value ?? '').match(/(?<![\w.-])[A-Za-z][A-Za-z0-9]*-\d+(?![\w-]|\.\d)/g) ?? []))];
+    const group = delivery(ids.map(id => known.get(id)));
+    const links = ids.map(id => {
+      const task = known.get(id);
+      if (!task) return `${esc(id)} · ${list.problem ? 'Task list unavailable' : 'Missing task'}`;
+      return `<span>${ctx.link(id)} ${ctx.text(task.stage) || 'Unknown stage'}${paused(task) ? ' · PAUSED' : ''}</span>`;
+    }).join('') || 'No linked task';
     const evidence = Array.isArray(e.evidence) ? e.evidence : [];
     const status = Object.hasOwn(DECISIONS, e.status) ? e.status : '';
-    const decision = chip(status ? DECISIONS[status] : e.status, `opt-status${status ? ` ${status}` : ''}`);
+    const decision = chip(status ? DECISIONS[status] : e.status || 'No decision', `opt-status${status ? ` ${status}` : ''}`);
     const title = e.option === undefined || e.option === null || e.option === '' ? dash('No option recorded') : esc(shortTitle(e.option));
     const card = `<article class="opt-entry" id="${esc(`entry-${e.id}`)}"><header><h3 class="opt-title">${ctx.cell(e.option, 'No option recorded')}</h3> <small class="opt-id">${ctx.text(e.id)}</small></header>
-<dl class="opt-facts"><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${decision}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, halfLifeDays)}</dd></dl>
+<dl class="opt-facts"><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd>${e.rule ? `<dt>Rule</dt><dd>${ctx.text(e.rule)}</dd>` : ''}<dt>Latest</dt><dd><span class="imp-why opt-pairs">${rowLatest(evidence)}</span></dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${decision}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, halfLifeDays)}</dd></dl>
 ${evidence.length ? details('Evidence', `<ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul>`) : `<p class="opt-evidence">Evidence ${dash('No evidence recorded')}</p>`}</article>`;
-    // DH-1832: the group heading names the decision, so only an Overdue or Other row shows its chip.
-    const group = groupOf(e);
-    const chipped = group === GROUPS[0] || group === GROUPS[4] ? `${decision} ` : '';
-    rows.get(group).push(`<details class="opt-row">${row('summary', `<strong class="opt-short">${title}</strong>`, `${chipped}<span class="opt-next">${rowCheck(e, halfLifeDays)}</span>`, `<span class="imp-why opt-pairs">${rowLatest(evidence)}</span>`)}${card}</details>`);
+    const facts = `<span class="opt-values"><span><small>Expected</small>${ctx.cell(e.effect, 'No effect recorded')}</span>
+<span><small>Tasks</small><span class="opt-links">${links}</span></span><span><small>Result</small>${decision}</span></span>`;
+    const summary = row('summary', `<strong class="opt-short">${title}</strong>`, `<span class="opt-next${e.flagged ? ' overdue' : ''}">${rowCheck(e, halfLifeDays)}</span>`, facts);
+    rows.get(group).push({ flagged: e.flagged, html: `<details class="opt-row">${summary}${card}</details>` });
   }
-  const groups = [...rows].filter(([, list]) => list.length).map(([name, list]) => `<h3 class="opt-group">${name}</h3>${fold(list, (r) => r, LOG_SHOWN)}`).join('');
-  return `<section class="entries"><h2>Optimisation log</h2>${ctx.how('the-optimisation-log')}${entries.length ? groups : '<p class="empty">No active entries.</p>'}</section>`;
+  const groups = [...rows].filter(([, items]) => items.length).map(([name, items]) => {
+    const overdue = items.filter(item => item.flagged);
+    const rest = items.filter(item => !item.flagged);
+    return `<div data-delivery="${name}"><h3 class="opt-group">${name}</h3>${fold([...overdue, ...rest], item => item.html, Math.max(LOG_SHOWN, overdue.length))}</div>`;
+  }).join('');
+  return `<section class="entries"><h2>Optimisation log</h2>${ctx.how('the-optimisation-log')}${filters(rows, entries.length)}${groups || '<p class="empty">No active entries.</p>'}</section>`;
 }
 
 // DH-1832: every entry's one row (a log row's summary, a card item, a retrospective proposal in ui-retro.mjs): its title,
@@ -333,26 +360,31 @@ function lessonsCard(project, ctx, list) {
   return panel('Lessons on tasks', `${ctx.how('lessons-on-tasks')}${items ? `<ul class="imp-items">${items}</ul>` : '<p class="empty">No open improvement or intake tasks.</p>'}${more}`, 'imp-card');
 }
 
-// DH-1832: every entry is one .imp-row grid: its title wraps to at most two lines, ending with '…' (DH-1476 cut it to one),
-// its links or next check sit on the right and its detail line under it takes the full width; a suggestion's evidence and a
-// row's latest evidence keep to one line, cut with '…', the full text on the card or run page. On a phone the right-hand
-// part moves under the title and a row's latest evidence is left out when there is none (the card says so).
-// DH-1857: Chromatic Motion. The counts sit on a glass strip with a soft chroma edge and large tabular figures; each
-// decision group opens with a chroma dash, an opened entry and every card carry a soft chroma edge, and decisions keep
-// their status colours. Group headings sweep in and the cards come into focus as they scroll in.
 const IMPROVEMENTS_STYLE = `
-.imp-summary{margin:0;padding:10px 18px 10px 20px;background:linear-gradient(180deg,transparent,var(--chroma-1) 22%,var(--chroma-2) 50%,var(--chroma-3) 78%,transparent) 0 0/3px 100% no-repeat,var(--glass);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--shadow),var(--glass-hi);font-size:var(--text-md);line-height:1.85;color:var(--muted)}.imp-summary strong{font-family:var(--font-title);font-size:var(--text-xl);font-weight:700;line-height:1;color:var(--text);font-variant-numeric:tabular-nums}
+.opt-filter{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.opt-filter label{display:flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass);cursor:pointer;font-size:var(--text-sm)}
+.opt-filter strong{font-variant-numeric:tabular-nums}
+.opt-filter label:has(:checked){background:var(--glass-2);border-color:currentColor;font-weight:600}
+.opt-filter label:has(:disabled){color:var(--muted);cursor:default}
+${GROUPS.map(name => `.opt-filter:has(input[value="${name}"]:checked)~[data-delivery]:not([data-delivery="${name}"]){display:none}`).join('\n')}
+.imp-summary{color:var(--muted);font-size:var(--text-sm)}
+.opt-values{display:grid;grid-template-columns: minmax(0,5fr) minmax(0,4fr) minmax(0,2fr);gap:8px 16px;margin:6px 0;font-size:var(--text-sm)}
+.opt-values small{display:block;color:var(--muted);font-size:var(--text-xs)}
+.opt-links{display:flex;flex-wrap:wrap;gap:4px 12px}
+.opt-links a.task-link{text-decoration:underline;white-space:normal}
+.opt-row,.opt-short{overflow-wrap:anywhere;min-width:0}
+.opt-next.overdue{color:var(--warn);font-weight:600}
 .imp-card details.more{margin:4px 0}.imp-card details.more ul{margin:4px 0 0;padding-left:18px}
 .imp-lesson>summary{cursor:pointer}.imp-lesson p{margin:4px 0 0;font-size:var(--text-xs);overflow-wrap:anywhere}
 .opt-group{display:flex;align-items:center;gap:10px;margin:14px 0 4px;font-size:var(--text-xs);font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}.opt-group::before{content:"";flex:none;width:18px;height:2px;border-radius:var(--radius-sm);background:var(--chroma)}.opt-group::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--glass-line),transparent)}
 .opt-row{border-bottom:1px solid var(--glass-line)}.opt-row>.imp-row{margin:0 -10px;padding:5px 10px;border-radius:var(--radius-sm);cursor:pointer;transition:background-color .2s}.opt-row>.imp-row:hover{background:var(--glass-2)}
-.opt-short,.imp-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}.opt-pairs{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.opt-next{white-space:nowrap}.opt-pair{font-variant-numeric:tabular-nums}.opt-pair+.opt-pair::before{content:"· ";color:var(--muted)}
+.imp-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}.opt-pair{font-variant-numeric:tabular-nums}.opt-pair+.opt-pair::before{content:"· ";color:var(--muted)}
 .opt-pairs .none,.opt-next,.opt-when{color:var(--muted);font-size:var(--text-sm)}.opt-when{font-variant-numeric:tabular-nums}.opt-row[open]>summary{border-bottom:1px dashed var(--glass-line)}.opt-row>.opt-entry{margin:10px 0 14px}
 .opt-entry{padding:16px 18px 16px 20px;background:linear-gradient(180deg,transparent,var(--chroma-1) 22%,var(--chroma-2) 50%,var(--chroma-3) 78%,transparent) 0 0/3px 100% no-repeat,var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--glow)}
 .opt-title{display:inline;margin:0;font-size:var(--text-lg)}.opt-id{color:var(--muted);font-size:var(--text-xs)}
 .opt-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:12px 0 8px;font-size:var(--text-md)}.opt-facts dt{color:var(--muted);font-size:var(--text-sm);white-space:nowrap}.opt-facts dd{margin:0}
 .opt-entry .evidence{font-size:var(--text-sm)}
-.opt-status{display:inline-block;white-space:nowrap;padding:2px 10px;border-radius:var(--radius-pill);font-size:var(--text-xs);font-weight:600;background:var(--panel-2);color:var(--muted)}
+.opt-status{display:inline-block;max-width:100%;padding:2px 10px;border-radius:var(--radius-pill);font-size:var(--text-xs);font-weight:600;background:var(--panel-2);color:var(--muted)}
 .opt-status.works{background:var(--ok-bg);color:var(--ok)}.opt-status.unclear{background:var(--warn-bg);color:var(--warn)}.opt-status.fails{background:var(--bad-bg);color:var(--bad)}
 .ba{list-style:none;margin:0;padding:0}.opt-entry .none{color:var(--muted);cursor:help}
 .opt-evidence{margin:0;color:var(--muted);font-size:var(--text-sm)}
@@ -370,33 +402,33 @@ const IMPROVEMENTS_STYLE = `
 .imp-cards>.imp-card+.imp-card{animation-range:entry min(50px,25%) entry min(210px,100%)}
 }}
 @media (max-width:900px){.imp-cards{grid-template-columns:1fr}}
-@media (max-width:600px){.opt-row>.imp-row{margin:0 -8px;padding:5px 8px}.opt-pairs:has(>.none){display:none}.imp-row{grid-template-columns:minmax(0,1fr)}.imp-row>.imp-ref{grid-column:1;grid-row:auto}}
+@media (max-width:600px){.opt-row>.imp-row{margin:0 -8px;padding:5px 8px}.opt-values{grid-template-columns:minmax(0,1fr)}.opt-values>span{display:grid;grid-template-columns:5em minmax(0,1fr);align-items:baseline;justify-items:start;gap:8px}.imp-row{grid-template-columns:minmax(0,1fr)}.imp-row>.imp-ref{grid-column:1;grid-row:auto}}
 `;
 
 // One read of everything the view and the run detail share.
 function load(project, ctx) {
   const log = attempt('the optimisation log cannot be read', () => {
     const out = ctx.read(logArgs(project));
-    if (!Array.isArray(out?.entries)) throw new Error('it answered no entries list');
+    if (!Array.isArray(out?.entries) || out.entries.some(e => !e?.id)) throw new Error('it answered no entries list');
     return { entries: out.entries, halfLifeDays: out.halfLifeDays };
   });
   const list = attempt('the task list cannot be read', () => {
     const out = ctx.read(allArgs(project));
-    if (!Array.isArray(out?.tasks)) throw new Error('it answered no tasks list');
+    if (!Array.isArray(out?.tasks) || out.tasks.some(t => !t?.id || (t.labels != null && !Array.isArray(t.labels)))) throw new Error('it answered no tasks list');
     return out.tasks;
   });
   const j = journal(project);
   const runs = j.runs ? j.runs.map((r) => readRun(project, r)) : [];
-  return { log, list, j, runs, known: new Set((list.value ?? []).map((t) => t.id)) };
+  return { log, list, j, runs, known: new Map((list.value ?? []).map((t) => [t.id, t])) };
 }
 
 export function improvementsView(project, deps) {
   const ctx = context(project, deps);
   const loaded = load(project, ctx);
-  const { log, list, j, runs, known } = loaded;
+  const { list, j, runs } = loaded;
   return `<h1>Improvements</h1>${ctx.how('improvements')}
 ${stableLink(`/p/${ctx.key}/improvements`)}
-<div class="detail wide">${summaryRow(loaded)}${logSection(ctx, log, known)}<div class="imp-cards">${suggestionsCard(ctx, j, runs)}${lessonsCard(project, ctx, list)}</div>${retroSection(project, deps)}</div>`;
+<div class="detail wide">${logSection(ctx, loaded)}${details('Log and run totals', summaryRow(loaded))}<div class="imp-cards">${suggestionsCard(ctx, j, runs)}${lessonsCard(project, ctx, list)}</div>${retroSection(project, deps)}</div>`;
 }
 
 // null when the run is not among the latest 50 journal rows.
@@ -429,7 +461,9 @@ export const IMPROVEMENTS_VIEW = {
   icon: '<svg class="icon improvements" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5 6 8.5l2.4 2.4 5.1-6"/><path d="M10 4.9h3.5v3.5"/></svg>',
   // DH-1738: the decision words and the next-check day are explained here, not in a legend on the page.
   help: '<strong>Improvements</strong> shows the optimisation log, run suggestions and lessons on open improvement tasks, read-only. '
-    + 'Each experiment is a change tried to make delivery faster or cheaper. '
+    + 'Select a delivery count to filter changes or All to reset. Only tasks named in the option or rule count. Evidence links are examples. '
+    + 'Planned tasks await implementation. In progress includes partial delivery. Done requires every linked task to be done. Paused and closed tasks keep their labels. Missing links appear under Unmapped. '
+    + 'Expected shows the intended effect. Result shows the decision, which can still be pending after delivery. Open the change for measurements and evidence. '
     + '<strong>Decision</strong>: keep means the measurements show it works, drop means it made things worse, and still measuring means the evidence is not clear yet. '
     + "<strong>Next check</strong> is the day the experiment is due for a re-test: twice the log's half-life after it was last confirmed. "
     + 'After that day it is overdue, to be measured again or archived. '

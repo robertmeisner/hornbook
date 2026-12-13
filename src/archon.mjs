@@ -1504,8 +1504,12 @@ function recordInterrupted(project, runId, detail, actor, { cause, signal }) {
         ...(quotaStops.length && { quotaStops }) });
     } catch { /* the journal line still records the interrupted verdict */ }
   }
-  if (!journalLines(project).some((row) => row.run === runId && row.verdict === 'interrupted')) {
+  const rows = journalLines(project).filter(row => row.run === runId);
+  if (!rows.some(row => row.verdict === 'interrupted')) {
+    const launch = rows.findLast(row => row.launch)?.launch;
+    const cancelledBy = launch && rows.find(row => row.cancelLaunch === launch)?.cancelledBy;
     appendRunsLine(project, { run: runId, workflow, verdict: 'interrupted', ...(release && { release }), cause, ...(signal && { signal }), by: actor,
+      ...(cancelledBy && { cancelledBy }),
       at: detail.completed_at ?? new Date().toISOString(), ...(artifacts && { artifacts }) });
   }
   const reason = `run ${runId} was stopped from outside${signal ? ` (${signal})` : ''}: ${cause}`;

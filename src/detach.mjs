@@ -58,7 +58,7 @@ export async function cancelDetached(project, run, { actor = '<you>' } = {}) {
     const socket = net.createConnection(endpoint(token));
     let response = '';
     const timer = setTimeout(() => socket.destroy(new Error('supervisor acknowledgement timed out')), 120000);
-    socket.on('connect', () => socket.write(JSON.stringify({ run, challenge }) + '\n'));
+    socket.on('connect', () => socket.write(JSON.stringify({ run, challenge, actor }) + '\n'));
     socket.on('data', (data) => { response += data; if (response.length > 65536) socket.destroy(new Error('invalid supervisor acknowledgement')); });
     socket.on('error', (err) => { clearTimeout(timer); reject(noSupervisor(project, run, actor, `cannot confirm supervisor cancellation: ${err.message}`)); });
     socket.on('end', () => {
@@ -609,6 +609,11 @@ export async function supervise() {
         if (finishing || child.exitCode !== null || child.signalCode !== null || !runId || request.run !== runId || !/^[a-f0-9]{48}$/.test(request.challenge)) return socket.destroy();
         socket.removeAllListeners('data');
         socket.setTimeout(0);
+        // A concurrent --wait or --check can record the interruption before this supervisor does.
+        if (!ending && !boundary) {
+          const by = typeof request.actor === 'string' && request.actor !== '<you>' && request.actor.trim();
+          appendRunsLine(project, { run: runId, cancelLaunch: launch, cancelledBy: by || 'name not supplied', at: new Date().toISOString() });
+        }
         clients.push({ socket, challenge: request.challenge });
         ending ??= end();
       } catch { socket.destroy(); }

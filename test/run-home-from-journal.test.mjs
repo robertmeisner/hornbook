@@ -18,8 +18,8 @@ test('a known launch home answers alone, otherwise every home is checked for amb
   const calls = [];
   const owners = new Set([homes[2]]);
   const original = cp.spawnSync;
-  cp.spawnSync = (program, args, options) => {
-    if (program !== bin) return original(program, args, options);
+  cp.spawnSync = function spawnSync(program, args, options) {
+    if (program !== bin) return original.call(this, program, args, options);
     const home = options.env.ARCHON_HOME;
     calls.push(home);
     assert.deepEqual(args, ['workflow', 'get', detail.id, '--verbose', '--json']);

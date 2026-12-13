@@ -2682,14 +2682,14 @@ export function preflightReport(project, workflow, options) {
   return withProgress(() => preflightReportBody(project, workflow, options));
 }
 
-function preflightReportBody(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}), requireStepBoundary, profile } = {}) {
+function preflightReportBody(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}), requireStepBoundary, profile, admission } = {}) {
   if (requireStepBoundary) {
     const lines = [`preflight ${workflow}${task ? ` for ${task}` : ''}`];
     // A protected recheck keeps its dedicated account: an explicit profile is refused rather than silently ignored.
     if (profile !== undefined) return { ok: false, lines: [...lines, `unmet: ${PROTECTED_PROFILE_REFUSAL}`] };
     try {
       validateProtectedForm(workflow, { task, subject, head, branch, claimed, message, noWorktree });
-      const decision = protectedAdmission(project, env);
+      const decision = protectedAdmission(project, env, admission);
       lines.push(boundaryLine(decision));
       if (!decision.available) return { ok: false, lines };
       selectRecheckTarget(project, task, subject, head);
@@ -2957,7 +2957,9 @@ function validateProtectedForm(workflow, { task, subject, head, branch, claimed,
   validateRunTargetOptions(workflow, { task, subject, head });
 }
 
-export function protectedAdmission(project, env = process.env) {
+// `seam` replaces the pinned-input and boundary checks of boundaryAdmission, for offline tests only; no command line or
+// environment reaches it.
+export function protectedAdmission(project, env = process.env, seam = {}) {
   const unavailable = (reason, providers = {}, provider = 'codex') => {
     const off = { available: false, reason };
     return { ...off, provider, providers: { pi: { available: false, reason: 'only Codex and Claude are supported' }, codex: off, claude: off, ...providers, [provider]: off } };
@@ -2967,7 +2969,7 @@ export function protectedAdmission(project, env = process.env) {
     const { release, dir } = readRelease(project, id);
     if (!release) return unavailable('the installed release could not be verified');
     const steps = workflowSteps(dir, RECHECK, release, 'release');
-    const decision = boundaryAdmission({ release, releaseDir: dir, steps, env });
+    const decision = boundaryAdmission({ release, releaseDir: dir, steps, env, ...seam });
     if (!decision.available) return decision;
     refuseUnsaved(project, 'HEAD');
     const status = git(project, 'status', '--porcelain');

@@ -236,7 +236,7 @@ for (const seconds of [20, 180]) {
     } else {
       assert.ok(!page.includes(runHref(p, ID(1))));
       assert.match(page, /Not shown.*run list is unavailable/);
-      assert.match(page, /—<\/span> running/);
+      assert.match(page, /—<\/span> runs/);
     }
     t.mock.timers.tick(7000);
     await new Promise(setImmediate);

@@ -3,7 +3,7 @@
 // The facts, the lane and the review are fakes, and the clock is the cycle's `now`.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { pumpCycle } from '../src/pump.mjs';
+import { pump, pumpCycle } from '../src/pump.mjs';
 
 const PO = 'claude:po';
 const DAY1 = Date.parse('2026-12-01T08:00:00Z');
@@ -139,4 +139,28 @@ test('no second review while one runs', async () => {
   await p.cycle(at('2026-12-02T00:02:00Z'));
   assert.equal(p.reviews(), 2, 'the next due cycle after the review ended did not review');
   assert.deepEqual(p.summaries(), [SUMMARY, SUMMARY]);
+});
+
+test('handover stops an unanswered review before restarting in the same cycle', async () => {
+  const p = project();
+  let release = 'r1';
+  const events = [];
+  p.io.optimiseReview = (signal) => new Promise((resolve, reject) => {
+    signal?.addEventListener('abort', () => {
+      events.push('stop');
+      reject(signal.reason);
+    });
+  });
+  const running = pump('.', PO, {
+    io: p.io, env: {}, builds: 0, grooms: 0, cycles: 3, lock: () => () => {},
+    now: () => DAY1, say: (line) => p.lines.push(line),
+    drift: () => ({ release, fingerprint: release }),
+    sleep: () => { release = 'r2'; },
+    reexec: ({ cycles }) => events.push(`restart with ${cycles} left`),
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(events, ['stop', 'restart with 2 left']);
+  await running;
+  assert.deepEqual(p.needs(), []);
+  assert.deepEqual(p.summaries(), []);
 });

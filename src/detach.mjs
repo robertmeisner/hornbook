@@ -188,7 +188,7 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
   const log = statePath(project, `last-run-${launch}.log`);
   const spec = {
     // The task the launch was given goes into the run's launch line, so hb's records say which task a run works on.
-    launch, token, host: os.hostname(), project, bin: prep.bin, workflow, task: opts.task, actor: opts.actor,
+    launch, token, host: os.hostname(), project, bin: prep.bin, engine: prep.engine, workflow, task: opts.task, actor: opts.actor,
     ...(prep.boundary ? { boundary: prep.boundary } : { args: [...prep.where, prep.message] }),
     limits: prep.limits, dayBefore: prep.dayBefore, ledgerBefore: prep.ledgerBefore, deliveryLaunch: prep.deliveryLaunch, claudeConfig: prep.claudeConfig, sessions: prep.sessions, billing: prep.billing, quotaDomain: prep.quotaDomain ?? null, ...(opts.quotaSource && { quotaSource: opts.quotaSource }),
     // The profile selection is non-secret evidence: id, variant digest, source digest and account references only.
@@ -393,7 +393,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
     }
   } catch (error) { removeMessageFile(messageFile?.dir); throw error; }
   const spec = {
-    launch, token, host: os.hostname(), project, bin: prep.bin, workflow, actor: prep.actor,
+    launch, token, host: os.hostname(), project, bin: prep.bin, engine: prep.engine, workflow, actor: prep.actor,
     // --resume works the same run id, so the supervisor learns it up front; --adopt names a new run and the supervisor
     // reads its id from Archon's output.
     argv: adopt ? ['workflow', 'run', workflow, argvMessage, '--adopt', prep.runId] : ['workflow', 'resume', prep.runId],
@@ -612,7 +612,7 @@ export async function supervise() {
   const beatTimer = setInterval(beat, timing.heartbeatMs);
   const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', '--workflow-source', '/input', boundary.message], boundary.state)
     : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env: { ...env, ...view?.env, ...memory?.env } };
-  const child = spawnTaskArchon(attempt, command.bin, command.args, { cwd: project, env: command.env, detached: DETACHED });
+  const child = spawnTaskArchon(attempt, command.bin, command.args, { cwd: project, env: command.env, engine: spec.engine, detached: DETACHED });
   const end = () => {
     if (!boundary) return endTree(child);
     // unshare relays its death to namespace PID 1, whose death ends every member.

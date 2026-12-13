@@ -4,6 +4,7 @@
 // /api/health, /api/codebases, /api/dashboard/runs (scoped to the checkout's codebase) and /api/workflows/runs/<id>, plus
 // /api/workflows?cwd=<codebase path> for the definition. A run is drawn only when its workflow source origin proves it
 // belongs to this checkout (src/report.mjs's rule); every request is bounded and stays on the console's own origin.
+import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isLegacyEngine } from './archon-home.mjs';
@@ -377,7 +378,6 @@ export async function taskRunStates(project, ctx) {
   return { states, unavailable };
 }
 
-const listedStep = (run) => (typeof run.current_step_name === 'string' && run.current_step_name ? run.current_step_name : 'not read');
 
 // The table rows (src/ui-run-row.mjs): active runs first (newest start first), then the journal's verdict rows (newest
 // settled first). DH-1683: an active row carries its workflow's usual time (Available workflows' figure) for its bar.
@@ -390,7 +390,7 @@ export function activeRows(project, ctx, active, drawnById, journal) {
     return {
       run: run.id, attempt: null, task: runTask(run, journal), status: run.status, at: run.started_at ?? null,
       // DH-1469: a run the console does not draw shows the step Archon's run list names.
-      workflow: run.workflow_name ?? null, step: drawn?.summary.roundStep ?? listedStep(run), elapsed: started !== null ? duration(ctx.now - started) : null,
+      workflow: run.workflow_name ?? null, step: drawn?.summary.roundStep ?? runStep(run) ?? 'not read', elapsed: started !== null ? duration(ctx.now - started) : null,
       elapsedWhy: 'Archon names no start time',
       unread: drawn ? 'not read: its Archon run detail could not be read' : run.codebase ? `not read: only the newest ${limits(ctx).drawn} active runs are read` : "not read: Archon's run list names no step",
       verdict: run.status, tokens: drawn ? drawn.summary.tokens : 'not read', usd: drawn ? drawn.summary.usd : 'not read',
@@ -488,7 +488,7 @@ function split(table, panel, graph) {
 function graphSection(project, drawn, summary, ctx, id, { chips, note = '', page = null } = {}) {
   const links = { consoleUrl: ctx.consoleUrl, runId: id, stepHref: page?.stepHref ?? null };
   return panel('Step graph', `${howLink(project.key, 'workflows', 'the-step-graph')}${drawn.errors.map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}${note}<div class="graph-body">${renderFlow(summary.graph, 'run', { ...links, chips, current: page?.step ?? null })}</div>
-${page ? renderStepPanel(summary.graph, { ...links, current: page.step }) : ''}
+${page ? renderStepPanel(summary.graph, { ...links, detail: page.detail, current: page.step }) : ''}
 ${!page ? lifecycle(drawn) : ''}`, 'graph-section');
 }
 const lifecycle = (drawn) => (drawn.run.status ? `<p class="muted">Archon lifecycle status: ${esc(drawn.run.status)}</p>` : '');
@@ -738,7 +738,8 @@ async function runView(project, ctx, id, q, query) {
     : `<p class="muted">Archon does not list this run for this checkout, so live step states are not shown.</p>`;
   // The header's wall time is the recorded run's elapsed time, else an active run's time since its start.
   const since = ACTIVE.has(found?.status) ? stamp(found.started_at) : null;
-  const page = { step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `#card-${encodeURIComponent(s)}`,
+  const page = { detail: runDetail(project, id, { row: verdictRow(journal, id), readRecord, q, full: query?.get('log') === 'full', now: ctx.now }),
+    step: String(query?.get('step') ?? '').slice(0, 200) || null, stepHref: (s) => `#card-${encodeURIComponent(s)}`,
     wallMs: first?.durationMs ?? (since !== null ? ctx.now - since : null) };
   const graph = graphSection(project, drawn, summary, ctx, id, { chips: roundChips(project, first, summary), note, page });
   const card = page.step && !summary.graph?.nodes?.some((n) => n.id === page.step) ? renderStepCard(summary.graph, page.step) : '';
@@ -756,7 +757,7 @@ ${outcomeBlock(project, ctx, { id, first, found, inProgress, sources, state: run
 <details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${lifecycle(drawn)}${stableLink(runHref(project, id))}</details>
 ${notes(live)}${card}${graph}
-${runDetail(project, id, { row: verdictRow(journal, id), readRecord, q, full: query?.get('log') === 'full', now: ctx.now })}`;
+${page.detail.html}`;
 }
 
 // The run's newest verdict row, with the Claude configuration its launch row names when the verdict row has none.

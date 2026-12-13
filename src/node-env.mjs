@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
+import { parseEnv } from 'node:util';
 import path from 'node:path';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { sha256, storeDir } from './util.mjs';
@@ -75,13 +76,39 @@ export function stepEnv(env, opts, preparedPath = stepPath(env, opts)) {
   // A step cannot leave its agent CLI half updated if the step's process tree ends.
   // A Claude step compacts its context at 20 percent of the ~1,000,000-token window Claude Code assumes for Opus 5.5
   // and an unrecognized model ID such as deepseek-flash, about 200,000 tokens, instead of re-reading 300,000-480,000.
-  // The percentage, not CLAUDE_CODE_AUTO_COMPACT_WINDOW, because the pinned Archon 0.18.0 deletes every CLAUDE_CODE_*
+  // The percentage, not CLAUDE_CODE_AUTO_COMPACT_WINDOW, because the pinned Archon 0.19.0 deletes every CLAUDE_CODE_*
   // variable except CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_BEDROCK and CLAUDE_CODE_USE_VERTEX at startup.
   const pct = env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE;
   return {
     ...env, ...preparedPath, DISABLE_AUTOUPDATER: '1',
     ...(!String(pct ?? '').trim() ? { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: '20' } : {}),
   };
+}
+
+export const claudeConfigFiles = (project, archonHomeDir) => [path.join(archonHomeDir, 'config.yaml'), path.join(archonHomeDir, '.env'), path.join(project, '.archon', 'config.yaml'), path.join(project, '.archon', 'config.yml')];
+
+// Doctor may probe the user's engine settings, never a command supplied by a checkout.
+export function configuredClaudeBinary([yaml, dotenv, ...projectFiles]) {
+  const read = (file) => {
+    try { return fs.readFileSync(file, 'utf8'); } catch { return ''; }
+  };
+  const override = parseEnv(read(dotenv)).CLAUDE_BIN_PATH;
+  if (override) return path.isAbsolute(override) ? override : null;
+  if (projectFiles.some((file) => read(file).includes('claudeBinaryPath'))) return null;
+  // shortcut: read block mappings and literal paths only, use a YAML parser if Archon emits flow mappings.
+  const parents = [];
+  for (const line of read(yaml).split(/\r?\n/)) {
+    if (/^\s*(#|$)/.test(line)) continue;
+    const indent = line.length - line.trimStart().length;
+    while (parents.at(-1)?.indent >= indent) parents.pop();
+    const mapping = line.trim().match(/^(\w+):\s*(?:#.*)?$/);
+    if (mapping) parents.push({ indent, key: mapping[1] });
+    if (parents.map((p) => p.key).join('.') !== 'assistants.claude') continue;
+    const value = line.trim().match(/^claudeBinaryPath:\s+(?:"([^"]+)"|'([^']+)'|([^#'"]+?))(?:\s+#.*)?$/);
+    const file = value?.[1] ?? value?.[2] ?? value?.[3];
+    if (file && path.isAbsolute(file)) return file;
+  }
+  return null;
 }
 
 // The Claude Code executable Archon's provider starts before its PATH step: a non-empty CLAUDE_BIN_PATH, then

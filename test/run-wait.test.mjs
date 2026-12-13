@@ -334,6 +334,20 @@ beforeEach(() => {
     fs.rmSync(path.join(artifacts, 'implement-stop.json'), { force: true });
   });
 
+  test('wait returns the completed result when the owner exits during the first read', async (t) => {
+    runs([run('running', { metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID } } })]);
+    const kill = process.kill;
+    t.mock.method(process, 'kill', (pid, signal) => {
+      if (pid !== DEAD_PID) return kill(pid, signal);
+      assert.equal(signal, 0);
+      runs([run('completed')]);
+      throw Object.assign(new Error('owner exited'), { code: 'ESRCH' });
+    });
+    const r = await waitRun(p, UUID, 'claude:wait', { ...FAST, ...quiet, onPause: () => assert.fail('unexpected poll delay') });
+    assert.equal(r.verdict, 'blocked'); // The completed fixture lacks the required gate.
+    assert.equal(r.status, 'completed');
+  });
+
   test('a run whose owner process on this machine has gone is reported stale, with the abandon command', async () => {
     runs([run('running', { metadata: { execution_owner: { host: os.hostname(), pid: deadPid() } } })]);
     const r = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet });

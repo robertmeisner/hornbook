@@ -335,11 +335,11 @@ function toolCell(ev, usage) {
   return `${count}${ev.sourceCoverage === 'partial' ? ' <span class="muted">partial</span>' : ''}${note}`;
 }
 
-function stepsTable(detail) {
+function stepsTable(detail, stepLink) {
   const rows = detail.steps.filter((s) => detail.bindings[s] || detail.reported[s]?.provider || detail.evidence.has(s)).map((s) => {
     const b = detail.bindings[s], r = detail.reported[s], ev = detail.evidence.get(s);
     const ok = ev && ev.sourceCoverage !== 'unavailable';
-    return `<tr data-step="${esc(s)}"><td><a href="#step-${esc(s)}">${esc(s)}</a></td><td>${pair(label(b?.provider), label(r?.provider))}</td><td>${modelCell(b, r)}</td><td>${pair(label(b?.effort), label(r?.effort))}</td>
+    return `<tr data-step="${esc(s)}"><td>${stepLink(s)}</td><td>${pair(label(b?.provider), label(r?.provider))}</td><td>${modelCell(b, r)}</td><td>${pair(label(b?.effort), label(r?.effort))}</td>
 <td class="num">${toolCell(ev, detail.usage[s])}</td><td class="num">${ok ? ev.calls.filter((c) => c.failed).length : '—'}</td><td class="num">${ok ? esc(took(sumOf(ev.calls.filter((c) => c.durationMs !== null).map((c) => c.durationMs)))) : '—'}</td></tr>`;
   }).join('');
   return rows ? table('detail-steps', ['Step', 'Provider', 'Model', 'Effort', 'Tool calls', 'Failed', 'Tool time'], rows) : '<p class="muted">The run record names no model step.</p>';
@@ -395,13 +395,14 @@ const callLine = (e) => `<li data-call="${esc(e.tool)}"${e.failed ? ' class="fai
 // A command longer than a phone line, or over several lines, repeats in full inside its log entry.
 const LONG_CALL = 40;
 
-function stepSections(project, id, detail, attached) {
+function stepSections(project, id, detail, attached, steps) {
   return detail.steps.map((s) => {
     const ev = detail.evidence.get(s);
     const own = detail.entries.filter((e) => e.step === s);
     const calls = own.filter((e) => e.kind === 'tool');
     const files = attached.filter(([, step]) => step === s);
     if (!ev && !calls.length && !files.length) return '';
+    steps.add(s);
     const source = ev ? `${ev.sourceKind === 'claude-transcript' ? 'Claude transcript' : 'Archon log'}, ${ev.sourceCoverage}${ev.skippedLines ? `, ${ev.skippedLines} unreadable lines` : ''}${ev.missingSessions ? `, ${ev.missingSessions} sessions missing` : ''}` : 'no tool evidence';
     return `<details class="step-detail" id="step-${esc(s)}" data-step="${esc(s)}"><summary>${esc(s)} <span class="muted">${esc(source)}</span></summary>
 ${toolRows(ev)}${calls.length ? `<ol class="calls">${calls.map(callLine).join('')}</ol>` : ''}${componentRows(ev)}
@@ -448,12 +449,12 @@ function logSection(detail, q, full) {
 
 // DH-1473: the files sit in a closed fold; transcript and summary files lead, the rest keep their name order.
 const lead = (f) => (/transcript|summary/i.test(path.basename(f.rel)) ? 0 : 1);
-function artifactsSection(project, id, listing, named, now) {
+function artifactsSection(project, id, listing, named, now, stepLink) {
   const rows = [...listing.files.values()].sort((a, b) => lead(a) - lead(b)).map((f) => {
     const step = named.get(f.rel);
-    return `<tr data-file="${esc(f.rel)}"><td>${f.problem ? esc(f.rel) : `<a href="${esc(artifactHref(project, id, f.rel))}">${esc(f.rel)}</a>`}</td><td class="num">${f.problem ? esc(f.problem) : esc(size(f.size))}</td><td>${f.problem ? '' : ago(f.mtime, now, 'Modified')}</td><td>${step ? `<a href="#step-${esc(step)}">${esc(step)}</a>` : '<span class="muted">unattached</span>'}</td></tr>`;
+    return `<tr data-file="${esc(f.rel)}"><td>${f.problem ? esc(f.rel) : `<a href="${esc(artifactHref(project, id, f.rel))}">${esc(f.rel)}</a>`}</td><td class="num">${f.problem ? esc(f.problem) : esc(size(f.size))}</td><td>${f.problem ? '' : ago(f.mtime, now, 'Modified')}</td><td>${step ? stepLink(step) : '<span class="muted">unattached</span>'}</td></tr>`;
   });
-  for (const [rel, step] of named) if (!listing.files.has(rel)) rows.push(`<tr data-file="${esc(rel)}" class="missing"><td>${esc(rel)}</td><td class="num">missing</td><td></td><td><a href="#step-${esc(step)}">${esc(step)}</a></td></tr>`);
+  for (const [rel, step] of named) if (!listing.files.has(rel)) rows.push(`<tr data-file="${esc(rel)}" class="missing"><td>${esc(rel)}</td><td class="num">missing</td><td></td><td>${stepLink(step)}</td></tr>`);
   const list = rows.length ? `<details class="artifacts-fold"><summary>${many(rows.length)} file${rows.length === 1 ? '' : 's'}</summary>${table('detail-artifacts', ['File', 'Size', 'Modified', 'Step'], rows.join(''))}</details>` : '<p class="muted">The artifacts folder is empty.</p>';
   return panel('Artifacts', `${list}${listing.cut ? `<p class="unavailable">More than ${DETAIL_LIMITS.files} files: the first ${DETAIL_LIMITS.files} are listed.</p>` : ''}`, 'run-detail', { id: 'artifacts' });
 }
@@ -461,14 +462,33 @@ function artifactsSection(project, id, listing, named, now) {
 // The detail sections under a run's page. `row` is the run's verdict row; `q` the log search; `full` asks for the full log.
 export function runDetail(project, id, { row, readRecord, q = '', full = false, now = Date.now() }) {
   const sources = runSources(project, id, row, readRecord);
-  if (sources.refused) return panel('Run detail', `<p class="unavailable">Recorded sources are not read: ${esc(sources.refused)}.</p>`, 'run-detail');
+  if (sources.refused) return {
+    reason: typeof row?.artifacts === 'string' ? 'Run artifacts unavailable' : 'No artifacts yet',
+    html: panel('Run detail', `<p class="unavailable">Recorded sources are not read: ${esc(sources.refused)}.</p>`, 'run-detail'),
+  };
   const detail = readDetail(sources, id);
   const listing = listArtifacts(sources.dir);
   const named = namedArtifacts(detail, sources);
   const attached = [...named].filter(([rel]) => listing.files.has(rel));
   const record = sources.record ? '' : `<p class="unavailable">The run record is ${esc(sources.recordStatus)}: it holds no steps, bindings or tool totals.</p>`;
-  return `${panel('Steps', `${howLink(project.key, 'workflows', 'a-runs-steps')}${record}${stepsTable(detail)}${totals(detail)}${stepSections(project, id, detail, attached)}`, 'run-detail', { id: 'steps' })}
-${logSection(detail, q, full)}${artifactsSection(project, id, listing, named, now)}`;
+  const steps = new Set();
+  const sections = stepSections(project, id, detail, attached, steps);
+  const stepLink = (s) => steps.has(s) ? `<a href="#step-${esc(s)}">${esc(s)}</a>` : esc(s);
+  const html = `${panel('Steps', `${howLink(project.key, 'workflows', 'a-runs-steps')}${record}${stepsTable(detail, stepLink)}${totals(detail)}${sections}`, 'run-detail', { id: 'steps' })}
+${logSection(detail, q, full)}${artifactsSection(project, id, listing, named, now, stepLink)}
+<script id="step-links">(() => {
+  function reveal(hash) {
+    if (!hash.startsWith('#step-')) return;
+    let id;
+    try { id = decodeURIComponent(hash.slice(1)); } catch { return; }
+    const target = document.getElementById(id);
+    for (let fold = target; fold; fold = fold.parentElement?.closest('details')) fold.open = true;
+  }
+  window.addEventListener('click', event => reveal(event.target.closest('a')?.hash || ''));
+  window.addEventListener('hashchange', () => reveal(location.hash));
+  reveal(location.hash);
+})();</script>`;
+  return { html, steps };
 }
 
 // ---- the artifact viewer ----

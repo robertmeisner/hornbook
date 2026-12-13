@@ -501,7 +501,8 @@ function replayLedger(project, answers, kept) {
       }
     }
   };
-  let links = linkTasks(tasks);
+  // Ordinal-only edits leave the existing sibling order intact until links change.
+  let links = saved?.model ?? linkTasks(tasks);
   let reverseDeps = new Map();
 
   const rebuildReverseDeps = () => {

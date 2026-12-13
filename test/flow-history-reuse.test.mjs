@@ -166,6 +166,25 @@ test('AC #2 continued stages, waits, links, configuration and gaps match a fresh
   assert.ok(!history.stageIntervals.some((s) => s.task === 'APP-1' && s.end === null));
 });
 
+test('AC #2 continuing after an ordinal-only edit preserves sibling order', () => {
+  const f = makeLedgerFixture('reuse-ordinal');
+  const { init, taskSpec, commit } = f.ledger;
+  const parent = taskSpec('APP-1');
+  const child = (id, ordinal) => {
+    const t = taskSpec(id, { parent_task_id: parent.id });
+    return [t.file, t.raw.replace('ordinal: 1', `ordinal: ${ordinal}`)];
+  };
+  init('2026-11-01T00:00:00Z');
+  commit('2026-11-02T01:00:00Z', [[parent.file, parent.raw], child('APP-2', 2), child('APP-3', 3)]);
+  commit('2026-11-02T02:00:00Z', [child('APP-2', 4)]);
+  const saved = read(f).history.tipModel;
+  assert.equal(saved.tasks.get('APP-2').meta.ordinal, 4);
+  const sha = commit('2026-11-02T03:00:00Z', [['hb.json', '{"integration":"other"}']]);
+  const next = read(f);
+  assert.deepEqual(next.logs, [[sha]]);
+  assertSame(next.history, fresh(f));
+});
+
 test('AC #2 a rewritten ledger discards the saved prefix', () => {
   const f = ledger('reuse-rewrite');
   const before = read(f).history;

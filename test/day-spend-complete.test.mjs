@@ -27,7 +27,7 @@ const state = path.join(project, '.harness');
 const dir = path.join(state, 'releases', release);
 const proof = { task: 'DH-1', actor, version, branch, baseline, claimBaseline: claim.baseline, claimReceipt: claim.receipt, release };
 const workflow = 'hornbook-task';
-writeJson(path.join(state, 'runs.jsonl'), { run: runId, workflow, deliveryLaunch: proof });
+writeFile(path.join(state, 'runs.jsonl'), JSON.stringify({ run: runId, workflow, deliveryLaunch: proof }) + '\n');
 writeJson(path.join(TEST_TMP, 'artifacts/runs', runId, 'provenance.json'), {
   ...proof, run: runId, workflow, criteriaSnapshot: { id: 'DH-1', version },
 });
@@ -53,7 +53,7 @@ const lockFingerprint = writeLock(dir, tools);
 function limits(dayUsd, dayTokens) {
   writeJson(path.join(dir, LIMITS_FILE), { dayUsd, dayTokens });
   const content = releaseContent(dir);
-  writeJson(path.join(dir, 'release.json'), { id: release, tools, gates, sessions, lockFingerprint, content, skills: {} });
+  writeJson(path.join(dir, 'release.json'), { id: release, tools, gates, sessions, lockFingerprint, content, components: {}, skills: {} });
   writeJson(path.join(state, 'active.json'), { release, content, lockFingerprint });
   installWorkflows(project, dir);
   writeJson(path.join(state, 'ledger.json'), { release, files: ledgerFiles(dir), preexisting: {}, reused: {} });
@@ -104,6 +104,7 @@ test('brief keeps the busy home separate from an older home', () => {
   limits(2000, 2000);
   const output = execFileSync(process.execPath, ['bin/hb.mjs', 'brief', '--project', project, '--no-fetch', '--json'], { encoding: 'utf8' });
   const { spend } = JSON.parse(output);
+  console.log("Offline brief spend", JSON.stringify(spend));
   assert.equal(spend.today.chargedUsd, 1001);
   assert.equal(brief(project, { fetch: false }).spend.today.chargedUsd, 1001);
 });

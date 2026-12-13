@@ -258,11 +258,11 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     const validation = await validate(built.dir);
     const failed = validation.results?.filter((r) => !r.ok) ?? [];
     if (!validation.ok) {
-      const diagnostics = failed.map((f) => `${f.name}: ${[f.detail, f.cause].filter((s, i, all) => s && all.indexOf(s) === i).join('; ') || 'failed'}`).join('; ');
-      restore(new Error(`${built.id} failed validation${diagnostics ? `: ${diagnostics}` : ''}`));
+      const failure = `${built.id} failed validation`;
+      restore(new Error([failure, ...validationLines(failed)].join('; ')));
       const ui = await observeUi(project, { health });
       return { release: built.id, lockDiff: diff, activated: false, failed, active: ui.active, pin: ui.pin, ui,
-        message: `${replaced}${built.id} failed validation; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
+        message: `${replaced}${failure}; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
     }
     await checkLedger(project, active, built.dir);
     const candidate = readJson(path.join(built.dir, 'release.json'), null);
@@ -320,14 +320,28 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
 // 1 when the upgrade stopped before activating: a failed validation or a replay difference.
 export const upgradeExitCode = (result) => (result?.activated === false && (result.failed?.length || result.replay) ? 1 : 0);
 
+export function validationLines(failed = []) {
+  const lines = [];
+  const groups = Map.groupBy(failed.slice(0, 3), (step) => step.cause || step);
+  for (const steps of groups.values()) {
+    const [first] = steps;
+    if (steps.length === 1) {
+      const reasons = new Set([first.detail, first.cause].filter(Boolean));
+      lines.push(`  FAIL ${first.name}: ${[...reasons].join('; ') || 'failed'}`);
+    } else {
+      const names = steps.map(({ name, detail, cause }) => detail && detail !== cause ? `${name}: ${detail}` : name);
+      lines.push(`  FAIL ${first.cause}`, `    steps: ${names.join(', ')}`);
+    }
+  }
+  if (failed.length > 3) lines.push(`  ${failed.length - 3} more failed`);
+  return lines;
+}
+
 export function formatUpgrade(result) {
   const lines = [];
   for (const line of result.lockDiff ?? []) lines.push(`  ${line}`);
   if (result.replay) lines.push(...replayText(result.replay).split('\n').map((line) => `  ${line}`));
-  const failed = result.failed ?? [];
-  const shared = new Set(failed.map((f) => f.cause).filter((c, i, all) => c && all.indexOf(c) !== i));
-  for (const f of failed) if (!shared.has(f.cause)) lines.push(`  FAIL ${f.name}: ${f.detail}`);
-  for (const cause of shared) lines.push(`  FAIL ${cause}`, `    steps: ${failed.filter((f) => f.cause === cause).map((f) => f.name).join(', ')}`);
+  lines.push(...validationLines(result.failed));
   lines.push(...planLines(result.plan));
   lines.push(`active release: ${result.active ?? 'none'}`);
   lines.push(`pinned Archon CLI: ${result.pin ?? 'none'}`);

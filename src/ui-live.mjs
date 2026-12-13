@@ -103,11 +103,19 @@ export const LIVE_SCRIPT = `(() => {
       const bar = document.querySelector('.counters'), nextBar = next.querySelector('.counters');
       if (bar && nextBar) bar.replaceChildren(...fresh(nextBar));
       // DH-1989: the computer readout takes the answer's, before the top bar's counters and before the menu's footer.
-      for (const [box, anchor] of [['.topbar', '.counters'], ['.side-body', '.side-foot']]) {
+      for (const [box, anchor] of [['.topbar', '.bar-leading'], ['.side-body', '.side-foot']]) {
         const old = document.querySelector(box + ' .host-load'), got = next.querySelector(box + ' .host-load'), at = document.querySelector(box + ' ' + anchor);
-        if (old && got && old.textContent === got.textContent && old.getAttribute('title') === got.getAttribute('title')) continue;
+        if (old && got) {
+          // Keep the native disclosure and its focused summary in place.
+          for (const part of ['summary', '.load-info']) old.querySelector(part).replaceChildren(...fresh(got.querySelector(part)));
+          continue;
+        }
         if (old) old.remove();
-        if (got && at) at.before(document.importNode(got, true));
+        if (got && at) {
+          const copy = document.importNode(got, true);
+          if (box === '.topbar') at.append(copy);
+          else at.before(copy);
+        }
       }
       // DH-1929: each menu entry takes its cue from the answer's entry of the same address; the links stay, so focus stays.
       const links = [...next.querySelectorAll('nav.sections a.section-link')];

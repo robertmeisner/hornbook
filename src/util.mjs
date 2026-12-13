@@ -84,7 +84,7 @@ const DEFAULTS = { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 };
 
 export function run(cmd, args, opts = {}) {
   const { allowFail, ...spawnOpts } = opts;
-  if (cmd === 'git') spawnOpts.env = remoteGitEnv(args, spawnOpts.env);
+  if (cmd === 'git') spawnOpts.env = remoteGitEnv(args, spawnOpts.env, spawnOpts.cwd);
   // A console child opens a window on Windows unless the start hides it; the caller's option cannot turn that off (DH-152).
   const options = { ...DEFAULTS, ...spawnOpts, windowsHide: true };
   // A timed call ends the process tree at its timeout (DH-154).

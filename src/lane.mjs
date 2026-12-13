@@ -599,15 +599,19 @@ export function laneCheck(project) {
           const r = keptHostCheck(project, lane.id, {
             name, command, cwd: wt, candidate, execution, setup, env: { ...cmdEnv, HB_TEST_RESULTS: results }, source: 'lane', release, results, tier,
             // The first record alone carries the admission's wait, so metrics count one admission per lane check.
-            slot, wait: !waitKept,
-            settle: (rec, admitted) => {
+            slot, wait: !waitKept, watch: singleTest && { singleTest, execution },
+            settle: (rec, admitted, progress) => {
+              if (progress?.cleanupConfirmed === false) {
+                cleanupConfirmed = false;
+                fs.writeFileSync(path.join(dir, 'setup-check.json'), JSON.stringify({ cleanupConfirmed, results }));
+              }
               try {
                 log = fs.readFileSync(path.join(project, rec.output), 'utf8');
               } catch {
                 notes.push(`  cannot read retained check log ${rec.output}`);
                 return rec;
               }
-              const out = rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, keepOutput, env: { ...cmdEnv, ...admitted } });
+              const out = rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, keepOutput, progress, env: { ...cmdEnv, ...admitted } });
               // A failed check ends the checks, so at most one settle bisects.
               if (out.failedAlone && singleTest && !k && steps.length > 1) bisectOf(out.failedAlone, admitted);
               return out;
@@ -676,7 +680,7 @@ export function laneCheck(project) {
         if (slot && !slot.kept) slot.releaseSync();
         const removed = added && cleanupConfirmed ? git(project, 'worktree', 'remove', '--force', wt) : { ok: !added };
         if (removed.ok) fs.rmSync(dir, { recursive: true, force: true });
-        if (!cleanupConfirmed) lines.push(`setup process cleanup unconfirmed; worktree retained at ${wt}`);
+        if (!cleanupConfirmed) lines.push(`${slot ? 'check' : 'setup'} process cleanup unconfirmed; worktree retained at ${wt}`);
         else if (!removed.ok) lines.push(`the check worktree ${wt} could not be removed (${removed.stderr.trim()}); git worktree prune clears its record`);
       }
       // onOrigin: the checked commit is on origin, so a failure there cannot be split away (laneStatus reads it without a fetch).

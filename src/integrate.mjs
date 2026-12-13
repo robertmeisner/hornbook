@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { acquireHeavyCheckSync, ADMITTED_ENV, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { configEnv, git as routeGit } from '../components/backlog/lib/ledger.mjs';
@@ -558,12 +559,15 @@ export const admittedEnv = (holder, note = null) => holds(holder) ? { [ADMITTED_
 // DH-1797: with `slot`, a holder the caller already took, the check runs under it and neither takes nor gives back a
 // slot; `wait` says whether this check's result carries that admission's wait. A failed version-2 registration under it
 // marks the holder `kept`, so the caller leaves the slot for a contender as this function does with its own.
-export function runHostCheck(command, { cwd, project, run, env = process.env, slot = null, wait: withWait = true, then = (result) => result }) {
+export function runHostCheck(command, { cwd, project, run, env = process.env, slot = null, wait: withWait = true, watch, then = (result) => result }) {
   const holder = slot ?? acquireHeavyCheckSync({ project, run, env });
   const wait = withWait ? admissionOf(holder) : null;
   const releaseOwn = () => { if (!slot) holder.releaseSync(); };
   const file = path.join(os.tmpdir(), `hb-heavy-${process.pid}-${randomBytes(6).toString('hex')}`);
   const handoff = `${file}.json`;
+  const monitor = watch && process.platform === 'linux' ? JSON.stringify({
+    ...watch, project, run, module: pathToFileURL(path.join(builderRoot, 'src/lane-failure-watch.mjs')).href,
+  }) : '';
   const t = performance.now();
   let status = 1;
   try {
@@ -576,7 +580,7 @@ export function runHostCheck(command, { cwd, project, run, env = process.env, sl
       const held = holder.file ? JSON.stringify({ pid: holder.pid, start: holder.start, slot: holder.slot, custody: holder.custody }) : '';
       // The supervisor leads the check's process group, so the identity the slot records names the whole tree even
       // after this host is killed (DH-636).
-      const res = spawnSync(process.execPath, [HEAVY_RUN, holder.file ?? '', held, handoff, command], { cwd, stdio: ['ignore', fd, fd], env, ...startEnv(env), windowsHide: true, detached: process.platform !== 'win32' });
+      const res = spawnSync(process.execPath, [HEAVY_RUN, holder.file ?? '', held, handoff, command, monitor], { cwd, stdio: ['ignore', fd, fd], env, ...startEnv(env), windowsHide: true, detached: process.platform !== 'win32' });
       status = res.status ?? 1;
     } finally {
       fs.closeSync(fd);
@@ -587,10 +591,12 @@ export function runHostCheck(command, { cwd, project, run, env = process.env, sl
   const durationMs = Math.round(performance.now() - t);
   let bytes;
   try { bytes = fs.readFileSync(file); } catch (error) { releaseOwn(); throw error; }
+  let progress;
   let loadAverage = null;
   let note = null;
   try {
     const sample = JSON.parse(fs.readFileSync(handoff, 'utf8'));
+    if (monitor) progress = sample;
     if (Number.isFinite(sample?.loadAverage)) loadAverage = sample.loadAverage;
     if (typeof sample?.note === 'string' && sample.note) note = sample.note;
   } catch { /* no sample: null, as when the platform reports none */ }
@@ -599,7 +605,12 @@ export function runHostCheck(command, { cwd, project, run, env = process.env, sl
   if (note) console.error(`heavy checks: ${note}`);
   const admitted = admittedEnv(holder, note);
   try {
-    return then({ exitCode: status, durationMs, loadAverage, wait, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes }, admitted);
+    if (monitor && !note && !progress?.cleanupConfirmed) {
+      status = 1;
+      progress = { ...progress, cleanupConfirmed: false };
+      if (slot) slot.kept = true;
+    }
+    return then({ ...(monitor && { progress }), exitCode: status, durationMs, loadAverage, wait, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes }, admitted);
   } finally {
     // A failed version-2 registration ran unmarked; leave any retained slot for a contender to verify.
     if (!note || !holder.custody) releaseOwn();
@@ -661,12 +672,12 @@ export function singleTestOf(project, release) {
 // DH-1167: `timing` keeps the check's own identity, finish time, source, pinned release, tier and slot wait (and the results file
 // of a lane suite) with the record. It is diagnostic, except that keptPass reads `tier` and `wholeSuite` (DH-1455).
 // DH-1797: `slot` and `wait` pass through to runHostCheck, for checks run under a slot their caller holds.
-export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle, source = 'integration', release = null, tier = 'full', results = null, slot = null, wait = true }) {
-  return runHostCheck(command, { cwd, project, run, env, slot, wait, then: ({ exitCode, durationMs, loadAverage, wait, outputSha256, outputBytes }, admitted) => {
+export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle, source = 'integration', release = null, tier = 'full', results = null, slot = null, watch, wait = true }) {
+  return runHostCheck(command, { cwd, project, run, env, slot, watch, wait, then: ({ progress, exitCode, durationMs, loadAverage, wait, outputSha256, outputBytes }, admitted) => {
     const { folder, id, output } = keepOutput(project, run, outputBytes);
     const timing = { id: randomBytes(16).toString('hex'), at: now(), source, release, tier, ...(wait && { wait }), ...(results && { results: path.basename(results) }) };
     let record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output, setup, timing });
-    if (exitCode !== 0 && settle) record = settle(record, admitted);
+    if (exitCode !== 0 && settle) record = settle(record, admitted, progress);
     fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
     return record;
   } });

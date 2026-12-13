@@ -3,7 +3,7 @@
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, operatorStopResult, operatorStops, ownerGone, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, waitCommand } from './archon.mjs';
+import { activeRelease, engineListings, mergeListings, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, operatorStopResult, operatorStops, ownerGone, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, waitCommand } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -176,7 +176,10 @@ function implementGuidance(project) {
 // --- Archon runs ---
 
 export function runList(client) {
-  const raw = client.runs();
+  return runRows(client.runs());
+}
+
+function runRows(raw) {
   // Archon answers for another scope when the folder is not one of its projects; the brief names the fix once.
   if (raw && raw.scopeFallback === true) throw Object.assign(new Error("Archon's run list fell back to another scope"), { unregistered: true });
   const rows = Array.isArray(raw) ? raw : raw?.runs;
@@ -392,11 +395,15 @@ function spendOf(project) {
 // The cost record from docs/costs.md, plus today's charged spend and list-price estimate beside the day limits from
 // the same helper hb doctor reads (DH-1180). The record's own USD stays the costs figure; the today part may be
 // unavailable without hiding it.
-function spendParts(project, { listing, listErr, get }) {
+function spendParts(project, { listing, listErr, client }) {
   const record = spendOf(project);
   const today = part(() => {
-    if (listErr) throw new Error(listErr);
-    return todaySpend(project, { listing: { runs: listing ?? [] }, get });
+    if (listErr) {
+      const failed = client.listings?.find((e) => !Array.isArray(e.listing?.runs));
+      throw new Error(failed ? `an Archon home could not be read (${failed.home})` : listErr);
+    }
+    return todaySpend(project, { listings: client.listings, limit: client.limit, listing,
+      get: (id) => client.get(id, { verbose: true }) });
   });
   return { ...record, today };
 }
@@ -536,8 +543,7 @@ const reviewLine = (r) => (r.unavailable ? `goal review: unavailable: ${r.unavai
 
 // --- the default Archon client ---
 
-// `list` reads the run list; the default reads both known homes now (allRunsJson).
-export function defaultArchon(project, limit = 100, list = () => allRunsJson(project, ['workflow', 'runs', '--json', '--limit', String(limit)])) {
+export function defaultArchon(project, limit = 100, list = () => engineListings(project, { limit })) {
   const cache = { runRows: null, details: new Map() };
   // A project without an active release still gets a brief: the run list reports itself unavailable below.
   let release = null;
@@ -545,10 +551,13 @@ export function defaultArchon(project, limit = 100, list = () => allRunsJson(pro
   const env = archonEnv(release);
   const call = (bin, args, at = env) => run(bin, args, { env: at, cwd: project, timeout: 60000, killSignal: 'SIGKILL' });
   return {
+    limit,
+    get listings() { return cache.listings; },
     runs() {
       if (cache.runRows) return cache.runRows;
       // Both known homes: work started on either engine is part of the project's state.
-      const data = list();
+      cache.listings = list();
+      const data = mergeListings(cache.listings);
       if (!data) throw new Error("Archon's run list is unreadable");
       cache.runRows = data;
       return data;
@@ -568,7 +577,7 @@ export function defaultArchon(project, limit = 100, list = () => allRunsJson(pro
 
 // The default client, with its run list already being read beside whatever runs until brief() first needs it (DH-1386).
 export function prefetchedArchon(project, limit = 1000) {
-  const listing = startRunsListing(project, { limit });
+  const listing = startRunsListing(project, { limit, separate: true });
   return defaultArchon(project, limit, () => listing.take());
 }
 
@@ -646,8 +655,8 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     backlog.text = backlog.text?.replace(prefix + next.action, () => prefix + action);
     next.action = action;
   }
-  let listing = null, listErr = null, listFix = null;
-  try { listing = runList(client); } catch (e) { listErr = firstLine(e.message); if (e.unregistered) listFix = REGISTER_FIX; }
+  let listing = null, raw = null, listErr = null, listFix = null;
+  try { raw = client.runs(); listing = runRows(raw); } catch (e) { listErr = firstLine(e.message); if (e.unregistered) listFix = REGISTER_FIX; }
   const release = part(() => releaseOf(project, route));
   const active = release.unavailable ? null : release.id;
   if (fetchErr && !release.unavailable) release.fetchUnavailable = fetchErr;
@@ -690,7 +699,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     nextMoves: moves,
     release, runs, lane, staleBranches, backlog, flow, changed,
     implementGuidance: part(() => implementGuidance(project)),
-    spend: part(() => spendParts(project, { listing, listErr, get: (id) => client.get(id, { verbose: true }) })),
+    spend: part(() => spendParts(project, { listing: Array.isArray(raw) ? { runs: raw } : raw, listErr, client })),
     quota: part(() => {
       const { rows } = readQuota({ env, now: Date.parse(now) || Date.now() });
       return { rows, warnings: quotaWarnings(rows) };

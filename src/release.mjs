@@ -17,7 +17,7 @@ import { lockName, manifestName, statePath, stateRel } from './names.mjs';
 import { readActive, releasePath, rollback } from './project.mjs';
 import { listRuns } from './pump.mjs';
 import { ownCheckout, restoreReleaseFiles, saveReleaseFiles, sourceCheckout, sourceVersionRecords } from './source-release.mjs';
-import { goalReviewRefusal, readGoals, upgrade } from './upgrade.mjs';
+import { goalReviewRefusal, readGoals, upgrade, validationLines } from './upgrade.mjs';
 import { git, readJson, run } from './util.mjs';
 
 const tail = (text, lines = 20, chars = 2000) => String(text ?? '').trimEnd().split('\n').slice(-lines).join('\n').slice(-chars);
@@ -275,7 +275,10 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
   // The release stages and commits once in commit(); a staged setup here would break its rollback paths.
   try { result = await x.upgrade(project, { bump, locked: true, stageSetup: false }); } catch (e) { abandon('upgrade', e.message); return steps; }
   if (result?.upToDate) { step('upgrade', 'unchanged', `nothing was released: ${result.message}`); return steps; }
-  if (result?.activated !== true) { abandon('upgrade', result?.message ?? 'the upgrade activated no release'); return steps; }
+  if (result?.activated !== true) {
+    abandon('upgrade', [result?.message ?? 'the upgrade activated no release', ...validationLines(result?.failed)].join('\n'));
+    return steps;
+  }
   step('upgrade', 'ok', `${result.release} is active; ${p.previous} was active`);
 
   const timings = [];

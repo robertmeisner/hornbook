@@ -24,7 +24,7 @@ import { ACTIVE, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, c
 import { taskReads } from './task-reads.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
-import { toolInstalled, toolWaitLine } from './tools.mjs';
+import { toolReady, toolWaitLine } from './tools.mjs';
 import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
@@ -1329,9 +1329,13 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       if (set.length >= size || busy(id) || condition === 'PAUSED') continue;
       if (holds.has(id)) {
         const held = holds.get(id), s = readStatus(id);
-        // A tool wait (DH-1901) also ends once every tool version it names is installed.
-        const installed = held.tools?.every((w) => toolInstalled(w.tool, w.entry));
-        if (s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast) && !installed) continue;
+        if (s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast)) {
+          const ready = held.tools?.every(({ tool, entry }) => {
+            const release = tool === 'archon' ? readJson(path.join(releasePath(io.project, readActive(io.project).release), 'release.json')) : null;
+            return toolReady(io.project, release, tool, entry);
+          });
+          if (!ready) continue;
+        }
         holds.delete(id);
       }
       if (mine(id, 'its landing')) set.push(id);
@@ -1587,6 +1591,7 @@ export function projectIo(project, actor) {
   };
   const hb = (args, timeout, env) => run(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, ...startEnv(env) });
   return {
+    project,
     runs: () => inventoryRuns(project),
     // Read afresh each cycle, and recorded in the project's state folder each cycle.
     quota: () => ({ readings: readQuota({ env: process.env }).rows, workflows: releaseWorkflowAccounts(project) }),

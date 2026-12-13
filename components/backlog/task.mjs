@@ -4222,18 +4222,21 @@ const commands = {
     const known = knownScripts(model.hb?.integration || 'main');
     if (!known.scripts.size) warnings.push('no release history with script hashes is available; script hashes were not checked');
     const dates = new Map();
-    for (const block of git(call.project, ['log', '--format=%H%x01%cI%x01%B%x02', commit]).out.split('\x02').filter((b) => b.trim())) {
-      const [sha, date, body] = block.trim().split('\x01');
+    const format = '--format=%H%x00%T%x00%cI%x00%an%x00%ae%x00%cn%x00%ce%x00%P%x00%s%x00%B';
+    const fields = git(call.project, ['log', '-z', format, commit]).out.split('\0');
+    // Parents can follow their children in the log.
+    const commits = [];
+    for (let i = 0; i < fields.length - 1; i += 10) commits.push(fields.slice(i, i + 10));
+    const trees = new Map(commits.map(([sha, tree]) => [sha, tree]));
+    for (const [sha, tree, date, author, email, committer, committerEmail, parents, subject, body] of commits) {
       dates.set(sha, date);
       const script = body.match(/^Hb-Script: (\S+)/m)?.[1];
       const release = body.match(/^Hb-Release: (\S+)/m)?.[1];
-      let fence = false;
-      if (!script && /^Integration fence [0-9a-f]{16}$/.test(body.split('\n')[0])) {
-        const [author, email, committer, committerEmail, parents, tree, subject] = git(call.project, ['show', '-s', '--format=%an%x01%ae%x01%cn%x01%ce%x01%P%x01%T%x01%s', sha]).out.split('\x01');
-        if (/^Integration fence [0-9a-f]{16}$/.test(subject) && author === 'Hornbook' && email === 'hornbook@localhost' && committer === 'Hornbook' && committerEmail === 'hornbook@localhost' && /^[0-9a-f]+$/.test(parents)) {
-          fence = tree === git(call.project, ['rev-parse', `${parents}^{tree}`]).out;
-        }
-      }
+      const fence = !script && /^Integration fence [0-9a-f]{16}$/.test(body.split('\n')[0])
+        && /^Integration fence [0-9a-f]{16}$/.test(subject)
+        && author === 'Hornbook' && email === 'hornbook@localhost'
+        && committer === 'Hornbook' && committerEmail === 'hornbook@localhost'
+        && /^[0-9a-f]+$/.test(parents) && tree === trees.get(parents);
       if (!script && !fence) problems.push(`${sha.slice(0, 12)}: not written by the task script`);
       else if (script && known.scripts.size && !known.scripts.has(script)) {
         if (newerRelease(release, known.newest)) warnings.push(`${sha.slice(0, 12)}: written by ${release}, newer than this checkout's ${known.newest}`);

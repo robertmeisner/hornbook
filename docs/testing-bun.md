@@ -35,7 +35,7 @@ Bun reads no `NODE_OPTIONS`, ignores Node's `--import` flag, and its `syncBuilti
 - `preloadArgs(file)` for the arguments before a script: `--import` or `--require` under Node, `--preload` under Bun.
 - `nodeProgram()` for a process only a `NODE_OPTIONS` preload reaches, such as a stand-in tool: this Node, or under Bun the `node` on `PATH`, since a copy of Bun takes the tool's first argument as a script name before any preload runs.
 
-Two cases skip under Bun with the Bun behaviour that causes them: `test/metrics-cli.test.mjs` "a long read reports progress" (Bun drops stdout still queued for a pipe when hb exits, so the long JSON report arrives cut) and `test/dh-787-cli-first-run.test.mjs` "a stdout write error" (Bun's `console.log` raises no stdout `error` event on a write error).
+The Metrics long-read case runs under Bun. It checks a slow pipe against a complete Node report. The separate [compiled comparison](guide/maintainers.md#building-a-bun-compiled-hb) runs the tests under Node with the executable standing in for direct hb starts. The “a stdout write error” case in `test/dh-787-cli-first-run.test.mjs` still skips under Bun because Bun’s `console.log` raises no stdout `error` event on a write error.
 
 The six files that test Node's own test runner (`node --test`) skip under Bun with that reason, since that runner stays on Node; the checks gate never runs `test:bun`.
 

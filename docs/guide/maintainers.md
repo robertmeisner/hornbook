@@ -194,6 +194,20 @@ HB_TEST_BIN="$PWD/hb-linux-x64" npm run test:bin -- "${files[@]}"
 
 Record the revision, both probe outputs and exit codes, and the pass and fail counts for each run. List remaining failures by test and diagnostic so independent defects can be tracked separately.
 
+To check Metrics offline on Linux x64, use an existing executable built from this revision with Bun 1.4.2. Run the Node suite once and the executable comparison twice. The stand-in runs under Node and redirects direct CLI calls to the executable. The reference report still comes from Node.
+
+```bash
+git rev-parse HEAD
+npm test -- test/metrics-cli.test.mjs
+export HB_TEST_BIN_LOG="$(mktemp)"
+HB_TEST_BIN="$PWD/hb-linux-x64" npm run test:bin -- test/metrics-cli.test.mjs
+HB_TEST_BIN="$PWD/hb-linux-x64" npm run test:bin -- test/metrics-cli.test.mjs
+cat "$HB_TEST_BIN_LOG"
+unset HB_TEST_BIN_LOG
+```
+
+Record the revision and results. Check for zero skips and successful Metrics starts in the log from both `spawn` (slow reader) and `spawnSync` (offline reads). The slow reader must get one complete JSON document matching every row of the fixed-window Node report for 120 runs, with progress only on stderr. The offline fixture starts empty, checks the saved run entry and verifies that a second request preserves a whitespace marker in the cache and returns the same report as Node. Check that the release and override refusals still leave stdout empty.
+
 ## Contributing and reporting
 
 People outside the team read three files at the repository root, and two forms open issues:

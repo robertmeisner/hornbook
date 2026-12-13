@@ -3515,6 +3515,7 @@ function continuedEnv(project, release, env, route, integration, bin) {
 // Everything a continuation needs, read before anything is written or started. Every refusal names the route that
 // remains. The caller runs this again under the run lock, so a state that moved while it waited is refused there.
 export function prepareRecovery(project, { mode, runId, actor } = {}) {
+  try { readRunJournal(project); } catch (error) { throw recoveryRefused(error.message); }
   if (protectedLaunchOf(project, runId)) throw recoveryRefused('protected rechecks cannot be resumed or adopted; start a fresh recheck with --require-step-boundary');
   if (!RECOVERY_MODES.includes(mode)) throw new Error(`recovery mode must be resume or adopt, not ${mode}`);
   { const held = RUN_UUID.test(String(runId ?? '')) ? quotaCustodyRefusal(project, runId) : null; if (held) throw recoveryRefused(held); }
@@ -3532,9 +3533,9 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   if (!provenance || typeof provenance !== 'object' || Array.isArray(provenance)) {
     throw recoveryRefused(`run ${runId} has no readable provenance.json at ${artifacts}; its recorded artifacts are needed for recovery`);
   }
-  const taskId = provenance.criteriaSnapshot?.id;
-  try { readRunJournal(project, taskId); } catch (error) { throw recoveryRefused(error.message); }
-  const proof = deliveryLaunchOf(project, runId);
+  let rows;
+  try { rows = readRunJournal(project, provenance.criteriaSnapshot?.id); } catch (error) { throw recoveryRefused(error.message); }
+  const proof = rows.findLast(row => row.run === runId && currentWorkflow(row.workflow) === 'hornbook-task' && row.deliveryLaunch)?.deliveryLaunch;
   if (!proof) {
     throw recoveryRefused(`run ${runId} has no host launch proof in ${stateRel(project, 'runs.jsonl')}; only a managed run started with hb run hornbook-task --task <ID> --as <actor> can be continued; start over with that command`);
   }
@@ -4900,6 +4901,7 @@ export function answerAccount(project, runId, release, provenance) {
 export async function answerRun(project, runId, actor, options) {
   if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('--answer <run-id> needs --as host:name: the actor recording the answer');
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(runId ?? '')) throw new Error('--answer needs the full run id; nothing recorded');
+  readRunJournal(project);
   // The run may live in an engine home other than the selected one, so its first read, the answer launch and the poll all
   // go through the home that owns it (withRunHome), as --check and --wait do (DH-1215).
   return withRunHome(project, runId, () => answerRunInHome(project, runId, actor, options));

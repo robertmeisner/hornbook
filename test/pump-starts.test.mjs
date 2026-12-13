@@ -55,21 +55,24 @@ for (const [name, builds, grooms] of [['ten builds', 10, 0], ['groom starts', 0,
 test('two places hold two hb children and prevent a third claim', async t => {
   const p = fixture(5, 0, 2);
   p.io.start = projectIo(TEST_TMP, actor).start;
+  const firstPid = 10000000; // Outside the Linux pid range, even if cleanup runs after a failed assertion.
   p.io.launches = () => ({
     tasks: [...p.pending.keys()],
-    unnamed: [...p.pending.keys()].map((_, i) => ({ name: 'last-run-' + (100 + i) + '-abc.log', pid: 200 + i })),
+    unnamed: [...p.pending.keys()].map((_, i) => ({ name: 'last-run-' + (firstPid + i) + '-abc.log', pid: 200 + i })),
   });
   t.mock.method(ChildProcess.prototype, 'spawn', function ({ args }) {
     const id = args[5];
     assert.deepEqual(args.slice(2), ['run', 'hornbook-task', '--task', id, '--as', actor, '--project', TEST_TMP]);
     this.stdout = new PassThrough();
     this.stderr = new PassThrough();
-    this.pid = 100 + p.pending.size;
+    this.pid = firstPid + p.pending.size;
     p.pending.set(id, () => {
       p.pending.delete(id);
       this.stdout.end(JSON.stringify({ run: 'run-' + id }));
       this.stderr.end();
-      this.emit('close', 0);
+      this.exitCode = 0;
+      this.emit('exit', 0, null);
+      this.emit('close', 0, null);
     });
     return 0;
   });

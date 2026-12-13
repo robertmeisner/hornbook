@@ -128,6 +128,16 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     assert.deepEqual(await evaluate(`[location.href, document.querySelector('.run-filter input').value,
       document.querySelector('.run-more').open, document.activeElement === pick(9), scrollY]`), [filtered, 'draft', true, true, 140]);
   });
+  clock += MIN;
+  await withPage(browser, url, { width: 1440, preload }, async ({ evaluate }) => {
+    active[1].status = 'paused';
+    clock += 5000;
+    await evaluate('pick(1).click(); answer(0)');
+    assert.deepEqual(await evaluate(`[!!rows()[1].querySelector('.sign-paused'), !!rows()[1].querySelector('.live-dot'),
+      !!document.querySelector('.panel-facts .sign-paused'), rows()[1].querySelector('.run-step').textContent,
+      !!document.querySelector('.graph-section .sign-paused')]`), [true, false, true, 'live-' + id(2) + ' (waiting)', true]);
+    active[1].status = 'running';
+  });
   clock += MIN; // Start a new list read before the mid-interval selection.
   await withPage(browser, url, { width: 1440, preload }, async ({ evaluate }) => {
     clock += 10000;

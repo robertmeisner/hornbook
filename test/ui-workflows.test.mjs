@@ -609,6 +609,15 @@ test('many active runs: every run is a row, five are read, each with its own det
   assert.match(body, /the other 3 show a dash/);
   assert.equal(s.stub.requests.filter((r) => /^\/api\/workflows\/runs\//.test(r.path)).length, 5);
   assert.equal(s.stub.requests.filter((r) => r.path === '/api/workflows').length, 1, 'the definition is read once for the page');
+  const sixth = s.stub.runs.get(ID(22));
+  sixth.run.current_step_name = 'implement';
+  sixth.events = eventsFor({ review: { state: 'running' }, audit: { state: 'running' } });
+  const inspected = await page(s.url, '/p/shop/workflows?inspect=run:' + ID(22) + ':0');
+  const selected = inspected.split('data-run="' + ID(22) + '"')[1].split('</tr>')[0];
+  assert.match(selected, /aria-selected="true"/);
+  assert.match(selected, /class="run-step">.*review.*audit/);
+  assert.doesNotMatch(selected, /implement/);
+  assert.equal(s.stub.requests.filter(r => r.path === '/api/workflows/runs/' + ID(22)).length, 1);
 });
 
 // DH-1373: no console started is not a fault. DH-1469: the list page then needs no console line, as its runs in progress

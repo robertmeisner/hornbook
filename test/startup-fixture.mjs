@@ -21,6 +21,11 @@ export function fixture() {
       if (cmd !== 'systemctl') return original.call(this, cmd, args, options);
       if (args[1] === 'show') {
         assert.deepEqual(args, ['--user','show','--property=Version','--value']);
+        if (process.env.REPLACE === 'unit') fs.writeFileSync(process.env.UNIT, 'unrelated');
+        if (process.env.REPLACE === 'link') {
+          fs.unlinkSync(process.env.LINK);
+          fs.symlinkSync('unrelated', process.env.LINK);
+        }
         return { status: process.env.FAIL ? 1 : 0, stdout: '255' };
       }
       assert.deepEqual(args, ['--user','daemon-reload']);

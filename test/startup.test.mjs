@@ -54,3 +54,22 @@ test('registration lifecycle across linked checkouts', { skip: process.platform 
   run(project, 'disable', true, {}, 1);
   assert.equal(fs.readFileSync(unit, 'utf8'), 'unrelated');
 });
+
+for (const replacement of ['unit', 'link']) {
+  test(`disable preserves a replaced ${replacement} during manager discovery`, { skip: process.platform !== 'linux' }, () => {
+    const { project, env, history } = fixture();
+    const call = (action, extra = {}) => spawnSync(process.execPath, ['bin/hb.mjs', 'startup', action, '--yes', '--project', project],
+      { windowsHide: true, timeout: 120000, env: { ...env, ...extra }, encoding: 'utf8' });
+    const enabled = call('enable');
+    assert.equal(enabled.status, 0, enabled.stderr);
+    const unit = JSON.parse(enabled.stdout.match(/^Entry (.+)$/m)[1]);
+    const link = JSON.parse(enabled.stdout.match(/^Link (.+)$/m)[1]);
+    const original = fs.readFileSync(unit, 'utf8');
+    const result = call('disable', { REPLACE: replacement, UNIT: unit, LINK: link });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /changed systemd entry/);
+    assert.equal(fs.readFileSync(unit, 'utf8'), replacement === 'unit' ? 'unrelated' : original);
+    assert.equal(fs.readlinkSync(link), replacement === 'link' ? 'unrelated' : unit);
+    assert.equal(history(), 'enable\n');
+  });
+}

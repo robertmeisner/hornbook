@@ -18,13 +18,18 @@ const hook = path.join(TEST_TMP, 'trace.mjs');
 const log = path.join(TEST_TMP, 'modules');
 fs.writeFileSync(hook, `
   import fs from 'node:fs';
-  export async function load(url, context, next) {
-    const result = await next(url, context);
+  export function load(url, context, next) {
+    const result = next(url, context);
     if (url.startsWith('file:')) fs.appendFileSync(${JSON.stringify(log)}, url + '\\n');
     return result;
   }
 `);
-const preload = 'data:text/javascript,' + encodeURIComponent(`import { register } from 'node:module'; register('${pathToFileURL(hook).href}')`);
+const preload = 'data:text/javascript,' + encodeURIComponent(`
+  import Module from 'node:module';
+  const hook = ${JSON.stringify(pathToFileURL(hook).href)};
+  if (Module.registerHooks) Module.registerHooks(await import(hook));
+  else Module.register(hook); // Early Node 22 only supports asynchronous hooks.
+`);
 
 // Catch use of the deprecated API even on runtimes that don't warn yet.
 if (Module.registerHooks) test('the tracer prefers synchronous hooks', async t => {

@@ -51,13 +51,13 @@ nodes:
 
         Maintain $ARTIFACTS_DIR/progress.md across tries with completed work, next action and blockers. External, historical and operator-only verification belongs to delivery; report it as pending verification, not unfinished source. Do not assume an unknown source requirement is complete.
 
-        If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision.
+        If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision. For code and tests only, even small fixes, always keep one current secret-free example there with any evidence. Name a file or helper, the simpler option taken or rejected and why. Update in place.
 
         Declare a file the project keeps after the run (a mockup, a report) in `$ARTIFACTS_DIR/deliverables.json`: `{"files": [<path under $ARTIFACTS_DIR>], "project": [<path committed here>]}`; hb copies it to `hb-deliverables/`.
 
         Previous iteration: $LOOP_PREV_OUTPUT
 
-        Failure evidence: setup evidence is in `$ARTIFACTS_DIR/check-setup.json` and `$ARTIFACTS_DIR/check-setup.log`. If an earlier try's checks failed, `$ARTIFACTS_DIR/checks.json` lists each check's result. An entry failed when its exitCode is other than 0, null included. Its log is the entry's `log` path (`$ARTIFACTS_DIR/check-<name>.log`; a post-fix result's log is under `$ARTIFACTS_DIR/post-fix/<round>/`), and that output is not passed to you, so read each failing log in full. An entry is evidence about the current code only when its key is not null and its head is the current HEAD. Otherwise it describes uncommitted content or an earlier commit, so rerun that failing test file or focused check on its own.
+        Failure evidence: setup evidence is in `$ARTIFACTS_DIR/check-setup.json` and `$ARTIFACTS_DIR/check-setup.log`. In `$ARTIFACTS_DIR/checks.json`, any exitCode other than 0, null included, means failure. Follow each failed entry's `log` path (`$ARTIFACTS_DIR/check-<name>.log`; a post-fix result's log is under `$ARTIFACTS_DIR/post-fix/<round>/`). Read each failing log in full. An entry is current evidence only when its key is not null and its head matches HEAD. Otherwise rerun that failing test file or focused check alone.
 
         `$ARTIFACTS_DIR/implement-diagnostic.json` records what the stop check did: `checks` is `passed`, `failed`, `not-run` or `not-applicable`. When it is `not-run`, no configured check ran, because the report was incomplete or malformed, the commits gate refused the branch, or the worktree was not clean. Finish and commit the work, leave the worktree clean, then report complete; the stop check runs the configured checks for a complete report on a clean committed candidate (the whole suite, or, with an `afterFix` tier, that tier in its place, marked `wholeSuiteOwed`: the whole suite is then owed to the lane check), and verify reuses a passing result from this run. When it is `not-applicable`, the release declares `checks: none`: no check ran, `$ARTIFACTS_DIR/checks-not-applicable.json` names the declaring manifest line, and that is not a missing result.
 
@@ -119,6 +119,8 @@ nodes:
     context: { resume: implement }
     #hb-claude plugins: {{workflowPlugins}}
     prompt: |
+      If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision. For code and tests only, even small fixes, always keep one current secret-free example there with any evidence. Name a file or helper, the simpler option taken or rejected and why. Update in place.
+
       The run paused at a coordinator decision and the answer to every item was recorded. Continue the same session and finish the work.
 
       Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
@@ -309,6 +311,8 @@ nodes:
             Put leanness findings (code that need not exist, a helper the project already has, a smaller way to the same result) in advice only; a leanness point that is also a defect under the blocker rule above stays a blocker for that defect. The rules below are the standard the change was written to; their reply-format and session lines do not apply, because your reply is the structured output.
             {{end-lean-only}}
 
+            For code and tests only, compare this round's in-scope diff with any rationale in `$ARTIFACTS_DIR/task-record.md`. Use the Ponytail rules below to check for needless code, duplicate helpers or avoidable dependencies. A simpler solution must meet the task and preserve validation, error handling, security and tests. Within this round's limits, give only specific improvements in advice, or none if nothing qualifies. A missing example alone is no finding.
+
             {{skill-rules:ponytail}}
 
             Read $ARTIFACTS_DIR/reproduction.json every round. For a defect fix in code, in a project with automated checks, the following failures qualify as blockers. In each case cite the fixed code's file:line and the record:
@@ -388,7 +392,7 @@ nodes:
 
             Read `$ARTIFACTS_DIR/findings-ledger.json` when it exists: it lists every finding of this run's review rounds with its state now. Do not undo the repair of a finding it shows resolved in order to satisfy a new one. When a finding asks for the opposite of a repair an earlier round asked for, change no code for it and decline it with that reason, naming both ids, so that the coordinator decides instead of another round.
 
-            If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision.
+            If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision. For code and tests only, even small fixes, always keep one current secret-free example there with any evidence. Name a file or helper, the simpler option taken or rejected and why. Update in place.
 
             Declare a file the project keeps after the run (a mockup, a report) in `$ARTIFACTS_DIR/deliverables.json`: `{"files": [<path under $ARTIFACTS_DIR>], "project": [<path committed here>]}`; hb copies it to `hb-deliverables/`.
 

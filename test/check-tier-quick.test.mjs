@@ -465,7 +465,11 @@ test('--changed selects each reviewed reader from its input alone (DH-1070)', ()
     ['components/workflows/hornbook-task/hornbook-task.yaml', 'check-tiers implement-complete run-suggestions'],
     ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'check-tiers groom-baseline groom-facts'],
     ['components/policy/policy.md', 'dh-776-node-policy'],
-    ['bin/hb.mjs', 'delivery-entry dh-455-cli-identity'],
+    ...['bin/hb', 'bin/hb-main', 'bin/hb-project', 'bin/hb-gates', 'src/help-text', 'src/agent-session']
+      .map(file => [`${file}.mjs`, 'delivery-entry dh-455-cli-identity hb-help-light']),
+    ['src/identity.mjs', 'hb-help-light'],
+    ['src/dashboard-status.mjs', 'hb-help-light'],
+    ['test/fixtures/hb-help-light.json', 'hb-help-light'],
     ['docs/guide/runs.md', 'step-cap'],
     ['AGENTS.md', 'dh-837-integration-main groom-facts'],
     ['docs/designs/DH-2-backlog.md', 'guide-links', 'delete'],

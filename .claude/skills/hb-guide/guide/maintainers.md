@@ -175,6 +175,25 @@ Under Bun the execution contract recorded with each host check names, as `node`,
 
 To run the tests with the binary in place of `node bin/hb.mjs`, see [The suite under a compiled hb](../testing.md#the-suite-under-a-compiled-hb). docs/evidence.md, section DH-1112, records the sizes and the runs, and section DH-1119 the runs after the stand-in and the contract changed.
 
+### Check compiled command dispatch
+
+After building both targets above, run these probes from the same checkout on the corresponding host. Each must exit zero and print only the same version line as `node bin/hb.mjs --version`. A message about the Git common directory means the pump monitor started during import.
+
+```sh
+node bin/hb.mjs run hornbook-task APP-7 --version
+./hb-linux-x64 run hornbook-task APP-7 --version
+```
+
+On Windows use `.\hb-windows-x64.exe run hornbook-task APP-7 --version`. Keep the builds and binary checks separate from the offline suite. Compare the same files on Linux in Bash with Node and then the compiled stand-in.
+
+```bash
+files=(test/{cli-help,hb-help-light,ui-page,ui-open-board,metrics-cli,backlog-ancestry,run-wait}.test.mjs)
+npm test -- "${files[@]}"
+HB_TEST_BIN="$PWD/hb-linux-x64" npm run test:bin -- "${files[@]}"
+```
+
+Record the revision, both probe outputs and exit codes, and the pass and fail counts for each run. List remaining failures by test and diagnostic so independent defects can be tracked separately.
+
 ## Contributing and reporting
 
 People outside the team read three files at the repository root, and two forms open issues:

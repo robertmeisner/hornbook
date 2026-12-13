@@ -7,6 +7,7 @@ import { duration } from './ui-flow.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 import { HOST_LOAD_STYLE, hostLoadHtml } from './host-load.mjs';
 import { LIVE_SCRIPT, LIVE_STATUS, LIVE_STYLE, isLive } from './ui-live.mjs';
+import { landingSuffix, runLabel } from './ui-own-runs.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
 import { SCENES, viewPhoto } from './ui-photos.mjs';
 import { REST_SCRIPT, REST_STYLE } from './ui-rest.mjs';
@@ -344,6 +345,7 @@ h3{font-size:var(--text-md)}
    opens over the page. The sidebar's glass is on ::before, as a backdrop-filter or overflow on the sidebar itself would
    hold the fixed menu inside it. */
 @media (max-width:760px){.app{--bar:52px;grid-template-columns:auto minmax(0,1fr);align-content:start}.content{display:contents}.release-banner,.main{grid-column:1/-1}.sidebar{z-index:3;height:var(--bar);overflow:visible;border-right:0;border-bottom:1px solid var(--glass-line);padding:0 0 0 14px;flex-direction:row;align-items:center;background:none;-webkit-backdrop-filter:none;backdrop-filter:none}.sidebar::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--glass);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5)}.menu-button{display:inline-flex}.project-switcher{padding:0}.side-body{display:none;position:fixed;top:var(--bar);right:0;bottom:0;left:0;overflow:auto;flex-direction:column;gap:14px;padding:14px;background:linear-gradient(var(--glass),var(--glass)),var(--bg)}.sidebar.open .side-body{display:flex}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{height:var(--bar);flex-wrap:nowrap;padding:0 14px 0 10px}.breadcrumb{display:none}.counters{flex:none;flex-wrap:nowrap;gap:6px}.counter::before{content:none}.main{padding:20px 18px}.view-photo{left:0;width:auto;height:210px;-webkit-mask-image:linear-gradient(to bottom,#000 30%,transparent);mask-image:linear-gradient(to bottom,#000 30%,transparent)}.view-photo img{opacity:calc(var(--photo-opacity) * .55)}.view-photo::after{background:var(--photo-veil-phone)}.help-inner{padding:16px}.doc{padding:16px}}
+@media (max-width:480px){.sidebar{padding-left:6px}.menu-button{padding:4px 6px;gap:3px}.topbar{padding:0 6px}.counters{gap:3px}.counter{padding:2px 4px;gap:3px}}
 /* DH-1859: Green stays as it was. Each shared rule the Chromatic look restyled gets its earlier values back under Green;
    :where() keeps the specificity of the rule it restores, so a view's own style still wins as before. */
 :where(:root[data-theme=green]) h1{font-size:22px;line-height:1.25;letter-spacing:-.015em;font-weight:650;margin:0 0 var(--space-3);text-shadow:none}
@@ -458,10 +460,10 @@ const partly = (list) => `Not counted: ${list.map((u) => `${u.name}, whose Archo
 // DH-1737: each counter links `to`, the Overview's Running now panel, which lists the paused runs and names an unread list.
 function runningCounter(running, to) {
   const link = (html) => `<a class="counter-link" href="${to}">${html}</a>`;
-  const { count, paused = 0, unread: some, error } = typeof running === 'number' ? { count: running } : running ?? {};
-  if (!Number.isInteger(count)) return link(`<span class="counter running unread">${dash(unread(error ?? 'no answer'))} running</span>`);
+  const { count, landings, paused = 0, unread: some, error } = typeof running === 'number' ? { count: running } : running ?? {};
+  if (!Number.isInteger(count)) return link(`<span class="counter running unread">${dash(unread(error ?? 'no answer'))} runs${landingSuffix(landings)}</span>`);
   const mark = Array.isArray(some) ? ` <span class="dash" title="${escape(partly(some))}">?</span>` : '';
-  return link(`<span class="counter running">${count > 0 ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${count} running${mark}</span>`) + (paused ? link(`<span class="counter paused">${paused} paused</span>`) : '');
+  return link(`<span class="counter running">${count > 0 ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${runLabel(count)}${mark}${landingSuffix(landings)}</span>`) + (paused ? link(`<span class="counter paused">${paused} paused</span>`) : '');
 }
 
 // DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the

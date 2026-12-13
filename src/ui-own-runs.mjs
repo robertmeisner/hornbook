@@ -118,17 +118,17 @@ export function hasOpenLanding(project) {
   catch { return false; }
 }
 
-// DH-1259: the top bar's running counter over `projects` (the page's project, or every named one on All projects,
-// DH-1604): `{ count, paused }` (active runs and open landings, paused runs apart), `{ error }` when no list could
-// be read, and `{ count, paused, unread: [{ name, error }] }` when some answered (DH-1579), so one unreadable project
-// hides no others.
+export const runLabel = (count) => `${count} ${count === 1 ? 'run' : 'runs'}`;
+export const landingSuffix = (n) => n > 0 ? ` · ${n} ${n === 1 ? 'landing' : 'landings'}` : '';
+
 export async function runningCount(projects, ownRuns) {
   const lists = await Promise.all(projects.map((p) => ownRuns(p)));
   const unread = projects.flatMap((p, i) => (lists[i].error ? [{ name: p.name, error: lists[i].error }] : []));
   const runs = lists.flatMap((l) => l.runs ?? []);
   const paused = runs.filter((x) => x.status === 'paused').length;
-  const landings = projects.filter((p, i) => !lists[i].error && hasOpenLanding(p)).length;
-  const count = runs.length - paused + landings;
-  if (!unread.length) return { count, paused };
-  return unread.length === projects.length ? { error: unread[0].error } : { count, paused, unread };
+  // A project's lane remains known even if its run list is unavailable.
+  const landings = projects.filter(hasOpenLanding).length;
+  const activity = landings ? { landings } : {};
+  if (unread.length && unread.length === projects.length) return { error: unread[0].error, ...activity };
+  return { count: runs.length - paused, paused, ...activity, ...(unread.length && { unread }) };
 }

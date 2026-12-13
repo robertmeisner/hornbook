@@ -11,7 +11,7 @@ import { errorView, listArgs } from './ui-backlog.mjs';
 import { MONTHS, badge, chip, dash, escapeHtml as esc, howLink, label, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
-import { hasOpenLanding } from './ui-own-runs.mjs';
+import { hasOpenLanding, landingSuffix, runLabel } from './ui-own-runs.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { stageStrip } from './ui-stage-strip.mjs';
 import { flowFacts, flowLines } from './flow-pace.mjs';
@@ -199,7 +199,7 @@ function summaryRow(p, run) {
   const view = (name) => `/p/${encodeURIComponent(p.key)}/${name}`;
   const cell = (href, value) => `<td class="ov-num"><a href="${href}">${value}</a></td>`;
   const runs = (n) => (run.unknown ? MISSING : n);
-  return `<tr${keyOf('project', p.key)}><td><a class="ov-project" href="${view('overview')}">${esc(p.name)}</a></td>${cell(view('tasks'), new Set((p.needsYou ?? []).map((i) => i.id)).size)}${cell(view('workflows'), runs(run.running + (hasOpenLanding(p) ? 1 : 0)))}${cell(view('workflows'), runs(run.paused))}${cell('#done', p.done?.length ?? 0)}</tr>`;
+  return `<tr${keyOf('project', p.key)}><td><a class="ov-project" href="${view('overview')}">${esc(p.name)}</a></td>${cell(view('tasks'), new Set((p.needsYou ?? []).map((i) => i.id)).size)}${cell(view('workflows'), runLabel(runs(run.running)) + landingSuffix(hasOpenLanding(p) ? 1 : 0))}${cell(view('workflows'), runs(run.paused))}${cell('#done', p.done?.length ?? 0)}</tr>`;
 }
 
 // DH-1470: an empty panel is its heading and one line beside it.
@@ -314,7 +314,7 @@ table.ov-table tbody tr{transition:background-color .2s}
 table.ov-table tbody tr:hover{background:var(--glass-2)}
 table.ov-table tbody tr:last-child>td{border-bottom:0}
 table.ov-table td.ov-title{min-width:9em}
-@media (max-width:600px){table.ov-summary,table.ov-summary thead,table.ov-summary tbody{display:block}table.ov-summary tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}table.ov-summary th,table.ov-summary td{padding:6px 4px}table.ov-summary th{font-size:var(--text-xs)}table.ov-summary tr>:first-child{grid-column:1/-1;border-bottom:0;padding-bottom:0}}
+@media (max-width:600px){table.ov-summary,table.ov-summary thead,table.ov-summary tbody{display:block}table.ov-summary tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}table.ov-summary th,table.ov-summary td{padding:6px 4px}table.ov-summary th,table.ov-summary td.ov-num:nth-child(3) a{font-size:var(--text-xs)}table.ov-summary td:nth-child(3){white-space:normal;overflow-wrap:anywhere}table.ov-summary tr>:first-child{grid-column:1/-1;border-bottom:0;padding-bottom:0}}
 .badge.ov-failed-badge{background:var(--trouble-bg);color:var(--trouble-text)}
 table.ov-table tr.ov-failed>td:first-child{box-shadow:inset 3px 0 0 var(--trouble)}
 @media (max-width:760px){table.ov-table tr.ov-failed{box-shadow:inset 3px 0 0 var(--trouble)}table.ov-table tr.ov-failed>td:first-child{box-shadow:none}}

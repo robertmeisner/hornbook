@@ -7,7 +7,7 @@
 // all at the page's ledger revision. A task newer than that revision answers a notice that reloads itself while the page
 // reads the newer one (DH-1399). DH-1442: `?links=1` draws the tasks with their links (src/ui-connections.mjs) in place
 // of the board, from the kept `list --all` read and the Workflows run states.
-import { BOARD_STYLE, LOADING_WAITING, PICK_SCRIPT, allDoneLink, boardView, byOrdinalDesc, liveLine, readCreated, runningNow, runsByTask } from './ui-board.mjs';
+import { BOARD_STYLE, LOADING_WAITING, PICK_SCRIPT, allDoneLink, boardView, byOrdinalDesc, liveLine, readCreated, runningNow, stageCount, runsByTask } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { MONTHS, badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, tabs, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
@@ -379,7 +379,7 @@ export function tasksView(project, { read, selected, ctx, find, allDone = false,
   const runRow = ({ id: task, line }) => `<li class="task-row">${idLink(href, task)}<span class="row-title">${esc(titles.get(task) ?? '')}</span><span class="row-reason">${line}</span></li>`;
   const running = loading ? [] : runningNow(project, live, lane, ctx?.now);
   const waits = loading ? '' : [['needs-you', 'Needs you', needs.map(waitRow)], ['running-now', 'Running now', running.map(runRow)], ['with-agents', 'With agents', (project.agentQueue ?? []).map(waitRow)]].filter(([, , items]) => items.length)
-    .map(([key, label, items]) => `<details class="stage-group" data-stage="${key}" open><summary>${label} ${badge(items.length)}</summary>${fold(items, (html) => `<ul class="task-rows">${html}</ul>`)}</details>`).join('');
+    .map(([key, label, items]) => `<details class="stage-group" data-stage="${key}" open><summary>${label} ${badge(stageCount(key, items.length))}</summary>${fold(items, (html) => `<ul class="task-rows">${html}</ul>`)}</details>`).join('');
   // Done is folded unless it holds the selected task, so a long history does not push the open work away; inside a
   // group the rows past the first FOLD_AT fold too, open when they hold the selected task.
   const list = waits + [...groups].filter(([, items]) => items.length).map(([stage, all]) => {

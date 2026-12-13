@@ -12,8 +12,20 @@ export function workflowSelection(update) {
     note.setAttribute('role', 'status');
     note.textContent = text + ' for run ' + selected().dataset.run;
     note.classList.add('run-panel');
+    // Keep the document tall enough for the current scroll position until the live swap.
+    const space = document.createElement('div');
+    if (text === 'Loading details') {
+      const facts = panel.querySelector('.run-panel');
+      const chart = graph.querySelector('.graph-section, .unavailable, [inert]');
+      if (facts) note.style.minHeight = facts.getBoundingClientRect().height + 'px';
+      if (chart) {
+        space.inert = true;
+        space.style.height = chart.getBoundingClientRect().height + 'px';
+        space.style.marginBottom = getComputedStyle(chart).marginBottom;
+      }
+    }
     panel.replaceChildren(note);
-    graph.replaceChildren();
+    graph.replaceChildren(space);
   }
   runs.addEventListener('click', event => {
     const row = event.target.closest('tr[data-run]');

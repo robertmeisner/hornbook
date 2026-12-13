@@ -75,7 +75,7 @@ export function ownRows(rows, source) {
 }
 
 // Splits text where one of the separators stands outside quotes. A backslash outside single quotes escapes the next character.
-export function splitOutside(text, separators) {
+export function splitOutside(text, separators, { comments = false } = {}) {
   const parts = [];
   let cur = '';
   let quote = null;
@@ -89,6 +89,12 @@ export function splitOutside(text, separators) {
     }
     if (c === '\\') { cur += c + (text[++i] ?? ''); continue; }
     if (c === '"' || c === "'") { quote = c; cur += c; continue; }
+    if (comments && c === '#' && (!cur || /\s$/.test(cur))) {
+      const end = text.indexOf('\n', i);
+      if (end < 0) break;
+      i = end - 1;
+      continue;
+    }
     const sep = separators.find((s) => text.startsWith(s, i));
     if (sep) { parts.push(cur.trim()); cur = ''; i += sep.length - 1; continue; }
     cur += c;
@@ -146,7 +152,7 @@ export function countStep(rows) {
   }
   for (const [id, original] of bash) {
     counts.shell++;
-    if (pipelineShape(original).some(segment => segment.some(cmd => /^hb-rtk(?:\s|$)/.test(cmd)))) counts.explicitRtk++;
+    if (splitOutside(original, ['\n', ';', '|', '&'], { comments: true }).some(cmd => /^hb-rtk(?:\s|$)/.test(cmd))) counts.explicitRtk++;
     const updated = rewrite.get(id) ?? original;
     if (updated !== original) counts.rewritten++;
     if (!isPiped(original)) continue;
@@ -341,12 +347,15 @@ export function workflowEvidence({ workflow, release, lines, malformed, home, co
   const line = latestPassed(lines, release, workflow);
   if (!line) return { workflow, problem: NO_PASSED };
   const record = readRunRecord(line.artifacts);
-  if (!record) return { workflow, run: line.run, problem: 'run record missing' };
+  const records = lines.filter(l => l.run === line.run).flatMap(l => [l.profile, l.deliveryLaunch?.profile]);
+  records.push(record?.profile, record?.provenance?.profile);
+  const ids = new Set(records.map(r => r?.id).filter(id => typeof id === 'string' && /^[\w.-]+$/.test(id)));
+  const profile = ids.size === 1 ? [...ids][0] : null;
+  if (!record) return { workflow, run: line.run, problem: 'run record missing', ...(profile && { profile }) };
   if (record.run !== line.run || (record.provenance?.run != null && record.provenance.run !== line.run) || record.verdict !== 'passed' ||
       [record.release, record.provenance?.release].some(id => id != null && id !== release) ||
       [record.workflow, record.provenance?.workflow].some(w => w != null && currentWorkflow(w) !== workflow)) return { workflow, run: line.run, problem: 'run record disagrees' };
-  const profiles = lines.filter(l => l.run === line.run).flatMap(l => [l.profile, l.deliveryLaunch?.profile]);
-  const { profile, nodes, reason } = coverageFor?.(workflow, [...profiles, record.profile, record.provenance?.profile]) ?? {};
+  const { nodes, reason } = coverageFor?.(workflow, records) ?? {};
   const base = { workflow, run: line.run, at: line.at, profile };
   if (!record.steps || typeof record.steps !== 'object' || !Object.keys(record.steps).length) return { ...base, problem: 'no step records (verified before this change)' };
   // The folder the record names, else the default folder under `home` as before.
@@ -366,6 +375,11 @@ export function workflowEvidence({ workflow, release, lines, malformed, home, co
     const expected = nodes?.find(n => n.id === node);
     const provider = step?.provider ?? null;
     const metadata = { node, provider, warnings: [] };
+    const state = record.nodes?.[node];
+    const binding = record.bindings?.[node]?.provider;
+    if ((state && step?.state && state !== step.state) || (binding && binding !== provider)) {
+      return { ...metadata, boundary: 'not-measured', reason: 'conflicting step records', guidanceProblem: 'conflicting step records' };
+    }
     if (step?.state === 'skipped') return { ...metadata, boundary: 'not-run', reason: 'skipped' };
     const conflict = expected && expected.provider !== provider;
     const read = metadataOnly || !step || conflict

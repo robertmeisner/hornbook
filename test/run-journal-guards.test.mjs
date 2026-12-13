@@ -64,7 +64,7 @@ test('before refresh a torn launch blocks managed build, pump fallback and post-
   const tips = () => [git(p, 'rev-parse', branch), git(p, 'ls-remote', 'origin', 'refs/heads/' + branch)];
   const before = tips();
   fs.writeFileSync(file, '{}\n{"deliveryLaunch":');
-  const build = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', workflow, '--task', id, '--as', actor, '--project', p], { encoding: 'utf8' });
+  const build = spawnSync(process.execPath, [path.resolve(import.meta.dirname, '../bin/hb.mjs'), 'run', workflow, '--task', id, '--as', actor, '--project', p], { encoding: 'utf8', windowsHide: true });
   if (fs.existsSync(launches)) await supervisorEnded(p);
   assert.deepEqual(tips(), before);
   assert.match(build.stderr + build.stdout, damage);

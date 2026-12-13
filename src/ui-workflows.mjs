@@ -1006,9 +1006,15 @@ details.fold{margin:8px 0 0}
 .chip{display:inline-block;padding:1px 10px;border-radius:var(--radius-pill);font-size:var(--text-xs);font-weight:600;background:var(--glass-2);color:var(--muted);white-space:nowrap;box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 18%,transparent)}
 .run-panel{flex:1 1 260px;max-width:380px;min-width:0;overflow-wrap:anywhere;margin:0}
 .runs-main tr[data-run]{cursor:pointer}
+@media (min-width:761px){
+.runs-main table.runs :is(th,td){padding-inline:6px}
+.runs-main .run-pick{display:block;margin:4px 0 0}
+.runs-main .ov-over{max-width:12ch;white-space:normal}
+.runs-main .ov-usual{flex-direction:column;align-items:flex-start}
+}
 .run-pick{margin-left:8px;padding:3px 8px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);font:inherit;font-size:var(--text-xs);background:var(--glass-2);color:var(--text);cursor:pointer}
 .run-pick[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent)}
-@media (scripting:none){.run-pick{display:none}.runs-main tr[data-run]{cursor:auto}}
+@media (scripting:none){.runs-main .run-pick{display:none}.runs-main tr[data-run]{cursor:auto}}
 @media (max-width:760px){.run-panel{max-width:100%;flex-basis:100%}}
 .run-panel h3{margin:16px 0 10px;padding-top:14px;border-top:1px solid var(--glass-line)}
 .panel-facts{display:grid;gap:6px;margin:0;font-size:var(--text-md)}.panel-facts div{display:grid;grid-template-columns:110px minmax(0,1fr)}.panel-facts dt{color:var(--muted)}.panel-facts dd{margin:0}

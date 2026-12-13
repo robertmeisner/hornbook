@@ -75,13 +75,14 @@ const template = build();
 
 // DH-1494 (issue #120): origin where main moves most of a block of a.txt into new moved.txt while hb/task/DH-3 fixes
 // the block's BROKEN line in a.txt. git reports only a.txt as conflicted; moved.txt merges cleanly with the old line.
-function buildMoved() {
+function buildMoved(indent) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-moved-'));
   const seed = path.join(dir, 'seed');
   fs.mkdirSync(seed);
   const write = (f, t) => fs.writeFileSync(path.join(seed, f), t);
   const commit = (m) => { gitIn(seed, 'add', '-A'); gitIn(seed, 'commit', '-qm', m); };
-  const block = (fourth) => [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `block line ${i}${i === 4 ? ` ${fourth}` : ''}\n`).join('');
+  const braces = indent ? ' {\n\n}\n];\n'.repeat(2) : '';
+  const block = (fourth) => braces + [1, 2, 3, 4, 5, 6, 7, 8].map((i) => `block line ${i}${i === 4 ? ` ${fourth}` : ''}\n`).join('');
   gitIn(seed, 'init', '-q', '-b', 'main');
   write('a.txt', `head one\nhead two\n${block('BROKEN')}tail one\n`);
   fs.mkdirSync(path.join(seed, '.hornbook'));
@@ -92,14 +93,13 @@ function buildMoved() {
   commit('DH-3 work');
   gitIn(seed, 'checkout', '-q', 'main');
   write('a.txt', 'head one\nhead two\nsee moved.txt\ntail one\n');
-  write('moved.txt', `moved header\n${block('BROKEN')}`);
+  write('moved.txt', `moved header\n${block('BROKEN').replace(/^./gm, indent + '$&')}`);
+  if (indent) write('other.txt', `unrelated text\n${braces}`);
   commit('main moves the block');
   const origin = path.join(dir, 'origin.git');
   gitIn(dir, 'clone', '-q', '--bare', seed, origin);
   return { origin };
 }
-
-const movedTemplate = buildMoved();
 
 // DH-1508 (DH-1488 causes B and C): origin where main fixes block line 4 of a.txt in place and changes out.txt, while
 // hb/task/DH-4 moves the block into its new moved.txt and hb/task/DH-5 rewrites line 4 and adds out.test.txt pinning the
@@ -458,23 +458,27 @@ test('a clean merge whose check fails is committed for a build by the check step
 
 // DH-1494 (issue #120): the integration side moved the conflicted block into moved.txt; the resolver carries the task's
 // fix into it, and the finish gate accepts the carried file while the check sees no old text.
-test('carried: a conflicted block main moved into a new file is listed as carried, and a resolution editing it is committed', () => {
-  const r = run('DH-3', movedTemplate.origin);
-  assert.equal(r.prepare().stdout.trim(), 'conflict');
-  const c = JSON.parse(fs.readFileSync(path.join(r.out, 'conflict.json'), 'utf8'));
-  assert.deepEqual(c.conflicted, ['a.txt']);
-  assert.deepEqual(c.carried, ['moved.txt']);
-  assert.match(r.git('show', 'HEAD:a.txt'), /line 4 fixed/);
-  r.write('a.txt', 'head one\nhead two\nsee moved.txt\ntail one\n');
-  r.write('moved.txt', fs.readFileSync(path.join(r.repo, 'moved.txt'), 'utf8').replace('line 4 BROKEN', 'line 4 fixed'));
-  const fin = r.finish();
-  assert.equal(fin.status, 0, fin.stderr + fin.stdout);
-  assert.match(fin.stdout, /pass changed/);
-  assert.deepEqual(parents(r), [r.head, r.main]);
-  assert.match(r.git('show', 'HEAD:moved.txt'), /block line 4 fixed/);
-  assert.doesNotMatch(r.git('show', 'HEAD:moved.txt'), /BROKEN/);
-  assert.equal(r.git('status', '--porcelain'), '');
-});
+for (const indent of ['', '  ']) {
+  const movedTemplate = buildMoved(indent);
+  test(`carried: a block moved${indent ? ' with new indentation' : ''} is listed and its repair committed`, () => {
+    const r = run('DH-3', movedTemplate.origin);
+    assert.equal(r.prepare().stdout.trim(), 'conflict');
+    const c = JSON.parse(fs.readFileSync(path.join(r.out, 'conflict.json'), 'utf8'));
+    assert.deepEqual(c.conflicted, ['a.txt']);
+    assert.ok(!c.carried.includes('other.txt'));
+    assert.deepEqual(c.carried, ['moved.txt']);
+    assert.match(r.git('show', 'HEAD:a.txt'), /line 4 fixed/);
+    r.write('a.txt', 'head one\nhead two\nsee moved.txt\ntail one\n');
+    r.write('moved.txt', fs.readFileSync(path.join(r.repo, 'moved.txt'), 'utf8').replace('line 4 BROKEN', 'line 4 fixed'));
+    const fin = r.finish();
+    assert.equal(fin.status, 0, fin.stderr + fin.stdout);
+    assert.match(fin.stdout, /pass changed/);
+    assert.deepEqual(parents(r), [r.head, r.main]);
+    assert.match(r.git('show', 'HEAD:moved.txt'), /block line 4 fixed/);
+    assert.doesNotMatch(r.git('show', 'HEAD:moved.txt'), /BROKEN/);
+    assert.equal(r.git('status', '--porcelain'), '');
+  });
+}
 
 // DH-1508 cause B: the task moved the block into moved.txt and main fixed it in place; the resolver carries main's fix
 // into the task's moved text, and the finish gate accepts the file the task changed.

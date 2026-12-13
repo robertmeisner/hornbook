@@ -30,7 +30,11 @@ test('a release ships hb-coordinator byte-identical on the Claude and Codex surf
   });
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
   for (const surface of ['claude/hb-delivery/skills/hb-coordinator', 'skills/hb-coordinator']) {
-    assert.equal(fs.readFileSync(path.join(built.dir, surface, 'SKILL.md'), 'utf8'), read(SOURCE), surface);
+    const rendered = fs.readFileSync(path.join(built.dir, surface, 'SKILL.md'), 'utf8');
+    assert.equal(rendered, read(SOURCE), surface);
+    const rule = rendered.split('\n').find(line => line.includes('one safe command'));
+    assert.ok(rule, 'missing guidance for a person who must run a command');
+    for (const file of ['docs/guide/roles.md', 'AGENTS.md']) assert.ok(read(file).includes(rule), file);
   }
   assert.deepEqual(readJson(path.join(built.dir, 'release.json')).skills['hb-coordinator'], { surfaces: ['codex'], component: 'delivery', reuse: false });
 });

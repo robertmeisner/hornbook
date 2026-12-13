@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { answerRun, prepareRecovery, prepareRun, removeMessageFile } from '../src/archon.mjs';
 import { recoverRun } from '../src/detach.mjs';
+import { quotaProject } from './quota-failover-fixture.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { git, run, task, writeJsonFile } from './backlog-helpers.mjs';
 import { deliverProject, supervisorEnded, writeDeliveryArchonShim } from './deliver-fixture.mjs';
@@ -128,4 +129,42 @@ test('paused answer keeps files untouched after a recorded decision', async (t) 
     exec: () => { called = true; throw Error('unexpected answer'); } }), damage);
   assert.equal(called, false);
   assert.deepEqual(snapshot(), before);
+});
+
+test('quota handoff refuses damage before custody or settlement changes the stopped build', () => {
+  const q = quotaProject();
+  q.env.ARCHON_HOME = path.join(q.root, 'archon');
+  const source = q.failedBuild();
+  const file = path.join(q.p, '.harness/runs.jsonl');
+  const { claim, version } = task(q.p, ['status', id, '--json']);
+  const [row] = q.journal();
+  Object.assign(row.deliveryLaunch, { actor, version, claimBaseline: claim.baseline, claimReceipt: claim.receipt, taskBranch: branch, baseline: q.origin() });
+  fs.writeFileSync(file, JSON.stringify(row) + '\n');
+  const check = q.hb('run', '--check', source.run, '--as', actor, '--json');
+  assert.match(check.out?.recorded?.held ?? '', /held in hb custody/, check.stderr + check.stdout);
+  fs.appendFileSync(file, '{"torn":');
+  const bytes = fs.readFileSync(file), before = q.snapshot(source);
+  const result = q.hb('run', '--handoff', source.run, '--as', actor);
+  assert.deepEqual(q.snapshot(source), before);
+  assert.deepEqual(fs.readFileSync(file), bytes);
+  assert.match(result.stderr + result.stdout, /runs\.jsonl.*line \d+.*coordinator/i);
+});
+
+test('READY delivery waits for a launch ID before claiming or moving the branch', async (t) => {
+  const { p, start } = fixture(t);
+  start();
+  task(p, ['release', id, '--reason', 'reapprove'], { as: actor });
+  task(p, ['ready', id, '--channel', 'approved'], { as: 'human:robert' });
+  git(p, 'commit', '--allow-empty', '-qm', 'advance integration');
+  git(p, 'push', '-q', 'origin', 'main');
+  const state = () => {
+    const { stage, claim } = task(p, ['status', id, '--json']);
+    return { stage, claim, tip: git(p, 'ls-remote', 'origin', 'refs/heads/' + branch) };
+  };
+  const before = state(), waits = [];
+  assert.equal(before.stage, 'READY');
+  const result = await deliver(p, id, 'claude:coord', { bindingMs: 1, pause: async ms => waits.push(ms) });
+  assert.match(result.reason, /no run id/i);
+  assert.deepEqual(state(), before);
+  assert.deepEqual(waits, [1]);
 });

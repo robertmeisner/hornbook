@@ -759,16 +759,18 @@ function usualLine(spent, usualMs) {
 // and what to do next, from its own records (runStop); then for a settled run where the time went (`wallMs`; DH-1885: a run
 // in progress has only partial step times, so it leaves it out), and for a run in progress Now and next (`now`) as its lower part. DH-1684: a run in progress that is not paused shows its steps done, a counting clock
 // and its time against the usual time (`usual`).
-function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, state, summary, row, heading, usual, wallMs, now, items, quota }) {
+function outcomeBlock(project, ctx, { id, first, found, inProgress, run, sources, state, summary, row, heading, usual, wallMs, now, items, quota }) {
   const nodes = summary?.graph.nodes ?? [];
-  const start = stamp(first?.record?.startedAt) ?? stamp(found?.started_at) ?? stamp(inProgress?.started_at);
+  const start = stamp(first?.record?.startedAt) ?? stamp(found?.started_at) ?? stamp(inProgress?.started_at) ?? stamp(run?.started_at);
+  const end = stamp(run?.completed_at) ?? stamp(found?.completed_at);
   const paused = state === 'paused';
   const going = inProgressState(state);
   const stopped = Boolean(state) && !SETTLED_OK.has(state) && !going;
   const live = !first && !paused && going && start !== null;
+  const elapsed = first ? first.durationMs : start !== null && end !== null && end >= start ? end - start : null;
   const lead = [state ? null : 'Hornbook has recorded no verdict for this run', `started ${at(start)}`,
-    paused ? null : first ? `took ${first.durationMs === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(first.durationMs))}`
-      : start !== null ? `running for ${live ? ticking(start, duration(ctx.now - start)) : esc(duration(ctx.now - start))}` : null,
+    paused ? null : first || stopped ? `took ${elapsed === null ? dash(row?.elapsedWhy ?? 'no start or end time recorded') : esc(duration(elapsed))}`
+      : live ? `running for ${ticking(start, duration(ctx.now - start))}` : null,
     first ? `cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}` : null].filter(Boolean).join(', ');
   const task = row?.task ?? first?.task ?? null;
   const waiting = nodes.find((n) => n.state === 'waiting');
@@ -809,7 +811,10 @@ async function runView(project, ctx, id, q, query) {
   const listed = drawnById.get(id) ?? (found && !live.legacy ? withDefinition(project, await drawRun(live, found, cache), workflow) : null);
   // A launch can leave Archon's active list before Hornbook records its verdict.
   const awaitingVerdict = !first && journal.launched.has(id);
-  const state = !listed && (inProgress || awaitingVerdict) && ctx.runState ? await ctx.runState(project, id) : null;
+  let state = !listed && (inProgress || awaitingVerdict) && ctx.runState ? await ctx.runState(project, id) : null;
+  if (!inProgress && state?.detail && runOwner(state.detail, checkoutOf(project.dir), journal.launched) !== 'own') {
+    state = { error: 'the run source does not identify this checkout' };
+  }
   const detail = state?.detail;
   const errors = [...(sources?.refused ? [{ source: 'Run record', reason: sources.refused }] : []), ...(state?.error ? [{ source: "Archon's run state", reason: state.error }] : [])];
   const drawn = listed ?? withDefinition(project, { run: detail ? { ...detail, workflow_name: detail.workflow_name ?? workflow } : inProgress?.status === 'paused' ? inProgress : { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
@@ -848,7 +853,7 @@ async function runView(project, ctx, id, q, query) {
   // A finishing run is still in motion, so its badge takes the running sign.
   const badge = runState === 'finishing' ? sign('running', 'Finishing') : runState ? sign(runState) : '';
   const header = `<h1>${esc(heading)}${badge ? ` ${badge}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
-${outcomeBlock(project, ctx, { id, first, found, inProgress: inProgress ?? detail, sources, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now, items, quota })}`;
+${outcomeBlock(project, ctx, { id, first, found, inProgress, run: drawn.run, sources, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now, items, quota })}`;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>
 ${now || awaitingVerdict ? `<div data-live="run-${encodeURIComponent(summary.activeStep?.id ?? '')}"><div data-key="run-header" style="display:contents">${header}</div></div>` : header}
 <details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>

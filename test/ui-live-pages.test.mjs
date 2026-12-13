@@ -25,13 +25,18 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   const checkout = fs.realpathSync(dir);
   const settled = ID.slice(0, -1) + '2';
   const failed = ID.slice(0, -1) + '3';
-  writeJournal(dir, b, [{ run: failed, task: 'DH-1' }, { run: ID, task: 'DH-1' }, { run: settled, verdict: 'passed' }]);
+  const other = ID.slice(0, -1) + '4';
+  writeJournal(dir, b, [{ run: other }, { run: failed, task: 'DH-1' }, { run: ID, task: 'DH-1' }, { run: settled, verdict: 'passed' }]);
   const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }] });
   t.after(() => stub.close());
   const run = { ...runObject({ id: ID, status: 'running', origin: checkout, codebase: stub.codebases[0], startedAt: 0 }), current_step_name: 'implement' };
   let now = T0 + 12 * MIN;
   const runRead = async (_, id) => {
-    if (id === failed) return { ...run, id, status: 'failed', nodes: [{ nodeId: 'implement', state: 'failed' }] };
+    if (id === other || id === failed) {
+      const origin = id === other ? '/other' : '/tmp/hb-workflow-source-test';
+      return { ...runObject({ id, origin, codebase: stub.codebases[0], status: 'failed', endedAt: 10 * MIN }),
+        nodes: [{ nodeId: 'implement', state: 'failed' }] };
+    }
     assert.equal(id, ID);
     return { ...run, nodes: [{ nodeId: run.current_step_name, state: run.status }] };
   };
@@ -95,8 +100,13 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   assert.equal(parts(finishing).length, 1);
   assert.notEqual(parts(finishing)[0], 'run-review-r1');
   assert.ok(script(finishing));
+  await t.test('a launch cannot expose another checkout’s run detail', async () => {
+    const foreign = await page(url, `/p/shop/workflows/run/${other}`);
+    assert.ok(!foreign.includes('failed at implement') && !/<h1>.*Failed/.test(foreign));
+  });
   const stopped = await page(url, `/p/shop/workflows/run/${failed}`);
   assert.ok(/<h1>.*Failed/.test(stopped) && script(stopped), 'a failure also waits for its verdict');
+  assert.ok(stopped.includes('took 10 min 00 s') && !stopped.includes('running for'));
   writeJournal(dir, b, [{ run: ID, task: 'DH-1', verdict: 'passed' }, { run: settled, verdict: 'passed' }]);
   const finished = await page(url, address);
   assert.ok(/<h1>.*Passed/.test(finished));

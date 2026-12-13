@@ -1,7 +1,3 @@
-// DH-1929: hb ui's menu shows small cues where something waits or runs: a count beside Tasks and Decisions, the live dot
-// beside Workflows. DH-1979: a number counts only what waits for you; the live dot also stands beside Pipeline while a
-// landing is open. The page frame is rendered in-process with the registered views; the live-update script runs in
-// node:vm against the stub document (test/ui-live-dom.mjs), a stub fetch and captured timers.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,13 +43,21 @@ test('DH-1979 #1: what waits only for agents shows no number', () => {
   assert.equal(entry(html, 'decisions').includes('nav-cue'), false, 'no number beside Decisions');
 });
 
-test('DH-1979 #2: Pipeline shows the live dot while a landing of two tasks is open, and nothing without one', () => {
-  const cue = cueOf(entry(page(project(), 0, { landing: ['DH-1', 'DH-2'] }), 'pipeline'));
-  assert.ok(cue, 'the Pipeline entry ends with a cue');
-  assert.equal(cue[3], '<span class="live-dot"></span>', 'the shared live dot');
-  assert.equal(cue[4], '2 tasks are landing');
-  assert.equal(cue[2], cue[4]);
-  assert.equal(entry(page(project(), 0), 'pipeline').includes('nav-cue'), false, 'no landing, no cue');
+function liveCue(html, id, count, description) {
+  const cue = cueOf(entry(html, id));
+  assert.ok(cue, `${id} ends with a cue`);
+  assert.doesNotMatch(cue[1], /amber/);
+  assert.equal(cue[3], `<span class="live-dot"></span>${count}`);
+  assert.equal(cue[4], description);
+  assert.equal(cue[2], description);
+}
+
+test('DH-2099 #2: Pipeline counts distinct landing tasks and keeps the dot alone while IDs are unknown', () => {
+  const pipeline = (landing) => page(project(), 0, { landing });
+  liveCue(pipeline(['DH-1', 'DH-2']), 'pipeline', 2, '2 tasks are landing');
+  liveCue(pipeline(['DH-1', 'DH-1']), 'pipeline', 1, '1 task is landing');
+  liveCue(pipeline([]), 'pipeline', '', 'A landing is open');
+  assert.equal(entry(pipeline(null), 'pipeline').includes('nav-cue'), false, 'no landing, no cue');
 });
 
 test('DH-1979 #2: the server reads the open landing\'s tasks from the lane state the Pipeline view reads', (t) => {
@@ -71,11 +75,12 @@ test('DH-1979 #2: the server reads the open landing\'s tasks from the lane state
   assert.equal(landingOf({ dir }), null, 'an unreadable lane state: nothing');
 });
 
-test('criterion 3: Workflows shows the pulsing dot while a run is in progress', () => {
-  const cue = cueOf(entry(page(project(), 1), 'workflows'));
-  assert.ok(cue, 'the Workflows entry ends with a cue');
-  assert.equal(cue[3], '<span class="live-dot"></span>', 'the shared live dot, hidden from screen readers with its holder');
-  assert.equal(cue[4], 'Runs in progress');
+test('DH-2099 #1: Workflows counts active runs and the shared dot respects reduced motion', () => {
+  const html = page(project(), 1);
+  liveCue(html, 'workflows', 1, '1 run in progress');
+  liveCue(page(project(), { count: 5, paused: 2 }), 'workflows', 5, '5 runs in progress');
+  assert.match(html, /\.live-dot\{[^}]*animation:hb-pulse/);
+  assert.match(html, /@media \(prefers-reduced-motion: reduce\)\{[^{]*\.live-dot[^{]*\{animation:none/);
 });
 
 test('criterion 4: no cue where nothing waits or runs, none on All projects, and the top bar stays as it was', () => {
@@ -99,10 +104,12 @@ test('criterion 5: a cue appears with the live update, and the focused menu link
   const html = page(project(), 0, { content });
   const doc = markup(html);
   const timers = [];
+  const busy = project([item('DH-3', 'Decision')]);
+  let next = page(busy, 1, { content, landing: ['DH-1'] });
   const win = {
     document: doc, scrollX: 0, scrollY: 0,
     location: { href: 'http://127.0.0.1:4000/p/shop/overview', reload: () => assert.fail('the page is not reloaded') },
-    fetch: async () => ({ ok: true, status: 200, text: async () => page(project([item('DH-3', 'Decision')]), 0, { content }) }),
+    fetch: async () => ({ ok: true, status: 200, text: async () => next }),
     DOMParser: class { parseFromString(h) { return markup(h); } },
     setInterval: (fn, ms) => timers.push({ fn, ms }), clearInterval: () => {},
     Date: { now: () => 0, parse: Date.parse }, scrollTo: () => {}, getSelection: () => ({ toString: () => '' }),
@@ -112,10 +119,28 @@ test('criterion 5: a cue appears with the live update, and the focused menu link
   const tasks = link('tasks');
   tasks.focus();
   assert.equal(link('decisions').querySelector('.nav-cue'), null, 'no cue before the update');
-  await timers.find((t) => t.ms === 15000).fn();
+  const refresh = timers.find((t) => t.ms === 15000).fn;
+  await refresh();
   const cue = link('decisions').querySelector('.nav-cue');
   assert.ok(cue, "the Decisions entry shows the answer's cue");
   assert.equal(cue.querySelector('.sr-only').textContent, '1 task waits for your decision');
   assert.equal(doc.activeElement, tasks, 'the same Tasks link still has focus');
   assert.equal(link('tasks'), tasks, 'the menu links stay in place');
+  const visible = (id) => link(id).querySelector('.nav-cue')?.children[0].textContent;
+  assert.equal(visible('workflows'), '1');
+  assert.equal(visible('pipeline'), '1');
+  const workflows = link('workflows');
+  workflows.focus();
+  next = page(busy, 5, { content, landing: ['DH-1', 'DH-2'] });
+  await refresh();
+  assert.equal(visible('workflows'), '5');
+  assert.equal(visible('pipeline'), '2');
+  assert.equal(doc.activeElement, workflows);
+  next = page(busy, 0, { content });
+  await refresh();
+  for (const id of ['workflows', 'pipeline']) assert.equal(link(id).querySelector('.nav-cue'), null);
+  assert.equal(link('workflows'), workflows);
+  assert.equal(doc.activeElement, workflows);
+  assert.equal(visible('decisions'), '1');
+  assert.ok(link('decisions').querySelector('.amber'));
 });

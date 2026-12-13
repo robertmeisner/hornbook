@@ -70,27 +70,26 @@ describe('ancestry questions about a new tip of main', () => {
     assert.ok(kept.length <= 5, `${kept.length} ancestry answers kept for the new tip`);
   });
 
-  test('once the history is read, a commit on another branch and a commit the repository lacks still answer false, and the missing one is not kept', () => {
+  test('once the history is read, ten side commits and a missing commit answer false without saving any of them', () => {
     const { project } = finished();
     git(project, 'fetch', '-q', 'origin');
     const tip = git(project, 'rev-parse', 'origin/main');
     const reachable = git(project, 'rev-list', tip).split('\n').filter(Boolean);
     assert.ok(reachable.length > 6);
-    git(project, 'checkout', '-q', '-B', 'side', 'origin/main~3');
-    fs.writeFileSync(path.join(project, 'side.txt'), 'side\n');
-    git(project, 'add', 'side.txt');
-    git(project, 'commit', '-qm', 'side');
-    const side = git(project, 'rev-parse', 'HEAD');
+    const side = Array.from({ length: 10 }, (_, i) =>
+      git(project, 'commit-tree', `${tip}^{tree}`, '-p', `${tip}~3`, '-m', `side ${i}`));
     const missing = 'f'.repeat(40);
     const kept = new Map();
     const ask = asker(project, { answer: (k) => kept.get(k), remember: (k, v) => kept.set(k, v) });
     const { calls } = gitCalls(() => {
       for (const c of reachable) assert.equal(ask.isAncestor(c, tip), true, c);
-      assert.equal(ask.isAncestor(side, tip), false);
+      for (const c of side) assert.equal(ask.isAncestor(c, tip), false, c);
       assert.equal(ask.isAncestor(missing, tip), false);
     });
     assert.equal(calls.filter((c) => c.args[0] === 'rev-list').length, 1);
-    assert.equal(kept.get(`a:${side}:${tip}`), false);
+    const single = calls.filter((c) => c.args[0] === 'merge-base' && c.args.includes(tip));
+    assert.ok(single.length <= 5, `${single.length} merge-base calls`);
+    for (const c of side) assert.equal(kept.has(`a:${c}:${tip}`), false);
     assert.equal(kept.has(`a:${missing}:${tip}`), false);
     assert.ok([...kept.keys()].filter((k) => k.startsWith('a:')).length <= 5, [...kept.keys()].join(' '));
   });

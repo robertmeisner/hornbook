@@ -9,7 +9,7 @@ const KEEP_VERSIONS = 4;
 const KEEP_SNAPSHOTS = 4;
 // Snapshots one command keeps in memory: each holds the whole ledger text (about 50 MB on a large ledger).
 const MEMORY_SNAPSHOTS = 3;
-const MAX_ANSWERS = 50000;
+const MAX_ANSWERS = 250000;
 const KEEP_RESULTS = 20;
 const ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const isId = (s) => typeof s === 'string' && ID.test(s);
@@ -315,7 +315,7 @@ export function openCache(common, scriptHash, route, { readOnly = false } = {}) 
       // The first save of a version keeps the answers it took from another version (storedAnswers), also with none new.
       if (!added.size && (own || !answers?.size)) return;
       const disk = own ? readJson(file) : Object.fromEntries(answers);
-      const base = answerObject(disk) && Object.keys(disk).length <= MAX_ANSWERS ? disk : {};
+      const base = answerObject(disk) && Object.keys(disk).length <= MAX_ANSWERS + Number(Object.hasOwn(disk, MARK)) ? disk : {};
       writeFile(file, JSON.stringify({ ...base, ...Object.fromEntries(added), [MARK]: HISTORY_FORMAT }));
       added.clear();
     },

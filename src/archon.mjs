@@ -40,7 +40,7 @@ import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, keepRunRecords, planProviderRegistration, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
-import { ACTIVE, RUN_ID, beginTaskAttempt, deferredLaunch, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
+import { ACTIVE, RUN_ID, beginTaskAttempt, deferredLaunch, taskLaunchInventory, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
@@ -2836,7 +2836,13 @@ export function checkBuildCapacity(project, task, release, guardedTaskLaunch, pe
   if (pending) {
     const { parallelMax } = taskScript(project, ['status', task, '--json']);
     if (!Number.isSafeInteger(parallelMax) || parallelMax < 1) throw deferredLaunch('cannot establish parallel.max; inspect task status and retry');
-    const count = buildCount(guardedTaskLaunch.rows.filter(row => !row.attributionUnknown), pending);
+    const rows = [...guardedTaskLaunch.rows];
+    for (const entry of listingEntries(project, release)) {
+      if (entry.selected) continue;
+      rows.push(...taskLaunchInventory(project, task, (dir, args) =>
+        archonTry(entry.bin, dir, [...args, '--json'], LIST_MS, listEnv(entry))));
+    }
+    const count = buildCount(rows.filter(row => !row.attributionUnknown), pending);
     if (count >= parallelMax) throw deferredLaunch(`parallel.max ${parallelMax} reached (${count} builds active or starting); retry when a place opens`);
   }
   const scoped = [...pending ?? []].filter(([, dir]) => dir === path.resolve(project));

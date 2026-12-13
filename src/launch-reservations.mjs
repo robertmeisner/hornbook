@@ -52,17 +52,20 @@ export function acquireExclusive(project, lock, id, actor, record, options = {})
   const dir = path.dirname(lock);
   let keep = false;
   try {
-    const starts = fs.readdirSync(dir).filter(name => /^start-.*\.lock$/.test(name));
-    let waiting;
-    for (const name of starts) {
-      const file = path.join(dir, name);
-      if (options.ownStart && file === startFile(dir, id) && fs.readFileSync(file, 'utf8') === options.ownStart) continue;
-      const probe = acquireDeliveryLock(file, id, actor, record.body, { current: record.current, readProcess: options.readProcess ?? lockProcess });
-      if (!probe.blocked) record.release(file);
-      else if (probe.busy === 'launch') waiting ??= probe;
-      else return probe;
+    for (;;) {
+      const starts = fs.readdirSync(dir).filter(name => /^start-.*\.lock$/.test(name));
+      let waiting;
+      for (const name of starts) {
+        const file = path.join(dir, name);
+        if (options.ownStart && file === startFile(dir, id) && fs.readFileSync(file, 'utf8') === options.ownStart) continue;
+        const probe = acquireDeliveryLock(file, id, actor, record.body, { current: record.current, readProcess: options.readProcess ?? lockProcess });
+        if (!probe.blocked) record.release(file);
+        else if (probe.busy === 'launch') waiting ??= probe;
+        else return probe;
+      }
+      if (!waiting) break;
+      if (!options.waitForLaunch?.(waiting.blocked.reason)) return waiting;
     }
-    if (waiting) return waiting;
     for (const name of fs.readdirSync(dir)) {
       const task = /^launch-(.+)\.json$/.exec(name)?.[1];
       if (!task || task === id) continue; // Delivery and quota recover their own attempt with their own proof.
@@ -100,7 +103,17 @@ export function admitBuild(project, id, actor, check) {
       let attempt;
       try { attempt = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')); }
       catch (e) { if (e.code === 'ENOENT') continue; throw e; }
-      if (attempt?.task !== id && currentWorkflow(attempt?.workflow) === 'hornbook-task') pending.set(attempt.task, attempt.project);
+      const task = attempt.task;
+      if (task === id || pending.has(task) || currentWorkflow(attempt.workflow) !== 'hornbook-task') continue;
+      // A dead launcher can leave a live supervisor. Serialize settlement with a retry of that task.
+      const file = startFile(dir, task);
+      const probe = acquireDeliveryLock(file, id, actor, record.body, { current: record.current, readProcess: lockProcess });
+      if (probe.busy === 'launch') { pending.set(task, attempt.project); continue; }
+      requireLock(probe);
+      try {
+        const state = resolveTaskLaunch(project, task, actor, () => taskLaunchInventory(project, task, archonJson));
+        if (state.pending) pending.set(task, attempt.project);
+      } finally { record.release(file); }
     }
     check(pending);
     const slot = lockRecord(place, id, actor, lockProcess, 'launch', path.resolve(project));

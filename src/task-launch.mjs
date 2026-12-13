@@ -192,7 +192,7 @@ export async function acquireWaiting(acquire, { waitMs, pollMs = 2000, pause }) 
   return result;
 }
 
-export function takeTaskLaunchLock(project, id, actor, kind = null) {
+export function takeTaskLaunchLock(project, id, actor, kind = null, options) {
   const common = commonDir(project);
   if (!common) throw new Error('cannot identify the project Git common directory; nothing launched');
   const lock = path.join(common, 'hb', 'delivery.lock');
@@ -200,7 +200,7 @@ export function takeTaskLaunchLock(project, id, actor, kind = null) {
   const record = lockRecord(lock, id, actor, lockProcess, kind);
   if (record.blocked) throw deferredLaunch(record.blocked.reason);
   if (kind === 'launch') return reserveStart(project, path.dirname(lock), id, actor, record);
-  const acquired = acquireExclusive(project, lock, id, actor, record);
+  const acquired = acquireExclusive(project, lock, id, actor, record, options);
   if (acquired.blocked) throw Object.assign(deferredLaunch(acquired.blocked.reason), acquired.busy ? { busy: acquired.busy } : {});
   return () => record.release(lock);
 }
@@ -218,18 +218,22 @@ export function takeActivationLock(project, actor = 'activation', { waitMs = 300
   if (!commonDir(project)) return () => {};
   let waited = 0;
   const began = performance.now();
+  const waitForLaunch = message => {
+    const remaining = waitMs - Math.max(waited, performance.now() - began);
+    if (remaining <= 0) return false;
+    if (!waited) {
+      const [, pid = 'unknown', task = 'unknown'] = /process (\d+) on .*? for task ([^;\s]+)/.exec(message) ?? [];
+      say(`activation: waiting up to ${Math.round(waitMs / 1000)} s for the launch of task ${task} (process ${pid}) to be named`);
+    }
+    const delay = Math.min(pollMs, remaining);
+    pause(delay);
+    waited += delay;
+    return true;
+  };
   for (;;) {
-    try { return takeTaskLaunchLock(project, 'activation', actor, 'activation'); } catch (e) {
+    try { return takeTaskLaunchLock(project, 'activation', actor, 'activation', { waitForLaunch }); } catch (e) {
       if (!e.launchDeferred) throw e;
-      const remaining = waitMs - Math.max(waited, performance.now() - began);
-      if (e.busy !== 'launch' || remaining <= 0) throw new Error(`activation refused, nothing written: a task launch or another activation holds the project launch reservation (${e.message}); ${waited ? `waited ${Math.round(waited / 1000)} s; ` : ''}retry when it ends`);
-      if (!waited) {
-        const [, pid = 'unknown', task = 'unknown'] = /process (\d+) on .*? for task ([^;\s]+)/.exec(e.message) ?? [];
-        say(`activation: waiting up to ${Math.round(waitMs / 1000)} s for the launch of task ${task} (process ${pid}) to be named`);
-      }
-      const delay = Math.min(pollMs, remaining);
-      pause(delay);
-      waited += delay;
+      if (e.busy !== 'launch' || !waitForLaunch(e.message)) throw new Error(`activation refused, nothing written: a task launch or another activation holds the project launch reservation (${e.message}); ${waited ? `waited ${Math.round(waited / 1000)} s; ` : ''}retry when it ends`);
     }
   }
 }

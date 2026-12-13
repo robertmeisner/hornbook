@@ -513,6 +513,18 @@ test('afterFix: the final gate accepts a passing afterFix result for the exact c
   assert.equal(integrationReuse({ ...record, outputs: { 'final-gate': `checks key ${r.key('full')} reused from post-fix` }, checks: [full] }, options)?.length, 1);
 });
 
+test('afterFix: the final gate accepts an empty post-fix results list without running the full tier', () => {
+  const r = tieredRepo();
+  r.commit();
+  const file = postFixAt(r, 1);
+  const [entry] = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(entry.testResults, '[]');
+  const res = r.gate('final-gate', '--reuse');
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /accepted from post-fix \(afterFix tier\)/);
+  assert.equal(r.letters(), 'A');
+});
+
 test('afterFix: another commit, a dirty tree, or a failed or partial result runs the full tier at the final gate (DH-931)', () => {
   const ranFull = (label, { prepare, extra } = {}) => {
     const r = tieredRepo({ extra });
@@ -526,6 +538,7 @@ test('afterFix: another commit, a dirty tree, or a failed or partial result runs
     assert.doesNotMatch(res.stdout, /owed to the lane check/, label);
     assert.ok(r.entries().every((e) => e.wholeSuiteOwed === undefined && e.reused === false && e.step === 'final-gate'), label);
   };
+  ranFull('missing results file', { prepare: (r, file) => fs.rmSync(JSON.parse(fs.readFileSync(file, 'utf8'))[0].testResults) });
   ranFull('another HEAD, same tree', { prepare: (r) => r.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'same tree') });
   ranFull('another tree', { prepare: (r) => r.commit('later.txt') });
   ranFull('dirty tree', { prepare: (r) => fs.writeFileSync(path.join(r.repo, 'scratch.txt'), 'x') });

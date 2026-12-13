@@ -161,12 +161,12 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     if ((launched && observation.at === null) || (hasStatus && statusAt === null)) journal.unknownTimes++;
     if (final.has(row.verdict)) latest.set(row.run, row);
   }
-  const receipts = receiptLinks(project);
   const readRecord = runRecordReader(project);
   const finals = [...latest.values()].filter(entry => entry.verdict !== 'launch-failed');
   const tasksOf = entry => (launchTasksByRun.get(entry.run) ?? []).map(launch => launch.task);
   const ended = entry => { const at = since === undefined ? null : timestamp(entry.at); return at !== null && at < since; };
   const ledger = readLedgerHistory(project);
+  const receipts = receiptLinks(project, ledger);
   const keptTasks = new Set(finals.filter(entry => !ended(entry)).flatMap(tasksOf));
   const olderBuilds = [];
   const completed = new Set(until === undefined ? [] : ledger.completions.filter(c => since <= c.at && c.at < until).map(c => c.task));

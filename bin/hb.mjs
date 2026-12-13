@@ -352,7 +352,7 @@ try {
     preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, total: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' },
     // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
-    'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
+    startup: { type: 'string' }, 'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
     'work-fault': { type: 'string' }, urgent: { type: 'string' }, 'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, 'by-pump': { type: 'boolean' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
     limit: { type: 'string' }, domain: { type: 'boolean' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' }, records: { type: 'boolean' }, 'older-than': { type: 'string' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
@@ -424,6 +424,15 @@ function validateOptions() {
 // `hb help <command>` asks the same as `hb <command> --help`; `hb help task <command>` asks the task script.
 const asked = opts.help || cmd === 'help';
 const main = cmd && !asked ? await import('./hb-main.mjs') : null;
+if (main && opts.startup !== undefined) {
+  try {
+    if (cmd !== 'pump' || !opts.continuous || !opts.startup || Object.keys(opts).some(k => !['continuous', 'project', 'startup'].includes(k)))
+      throw new Error('invalid startup invocation');
+    const { loginSettings } = await import('../src/startup.mjs');
+    Object.assign(opts, loginSettings(project, opts.startup));
+    process.argv.push('--as', opts.as);
+  } catch (e) { console.error('hb: ' + e.message); process.exit(1); }
+}
 if (main) await main.beforeProject(cmd, args, opts);
 if (!plainHelp && !metricsRead) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
 let invocationGate;

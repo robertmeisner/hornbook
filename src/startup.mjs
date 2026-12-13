@@ -65,3 +65,64 @@ Command ${JSON.stringify(entry.argv)}`);
   entry.apply(action === 'enable');
   console.log(`Startup ${action}d`);
 }
+
+export function loginSettings(project, key, { boot = bootId, resolve = selection } = {}) {
+  const entry = registration(project);
+  if (entry.key !== key || entry.project !== fs.realpathSync(project)) throw new Error('startup project or user changed');
+  const why = reason(entry, resolve);
+  if (why) throw new Error(`Startup ${why}`);
+  const s = entry.state;
+  if (!boot() || s.boot === boot()) throw new Error('startup needs a new boot');
+  const { actor, builds, grooms, total, land, lane, profile } = s;
+  return { as: actor, builds, grooms, total, land, lane, profile };
+}
+
+// Resolve before admission so even a default profile follows the ordinary explicit-profile path.
+// Recheck the launch after acquiring the project lock, when the effective build count is known.
+export function continuousStartup(project, actor, options, successor, {
+  boot = bootId, preparing = shutdown, resolve = selection,
+} = {}) {
+  const entry = registration(project);
+  if (!entry.enabled) {
+    if (options.startup) throw new Error('startup disabled');
+    return options;
+  }
+  let chosen;
+  try { chosen = resolve(project, options.profile); } catch { /* a manual start may have no verifiable account */ }
+  const profile = chosen?.id ?? options.profile;
+  return { ...options, profile, onStart(builds) {
+    const current = registration(project);
+    const automatic = options.startup !== undefined;
+    if (!current.enabled || current.intent !== entry.intent) {
+      if (automatic) throw new Error('startup consent changed');
+      return;
+    }
+    const { grooms, land, total, lane } = options;
+    const settings = { actor, builds, grooms, total, land, lane, continuous: true, profile, accounts: chosen?.accounts };
+    const prior = current.state;
+    const id = boot();
+    if (automatic || successor) {
+      if (automatic) loginSettings(project, options.startup, { boot, resolve });
+      if (prior?.stopped) throw new Error('startup stopped manually');
+      if (valid(prior)) {
+        const why = reason(current, resolve);
+        if (why || Object.keys(settings).some(k => JSON.stringify(settings[k]) !== JSON.stringify(prior[k])))
+          throw new Error(why ?? 'startup settings changed');
+      } else if (successor) return;
+    }
+    const state = valid(settings) && id ? { ...settings, boot: id, stopped: false } : { waiting: true };
+    writeJsonAtomic(entry.intent, state);
+    const stop = signal => {
+      let restarting = false;
+      try { restarting = signal === 'SIGTERM' && boot() === id && preparing() === 'b true'; } catch { /* ambiguous means stop */ }
+      if (!restarting) writeJsonAtomic(entry.intent, { ...state, stopped: true });
+      process.exit(signal === 'SIGINT' ? 130 : 143);
+    };
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
+    return () => {
+      process.off('SIGINT', stop);
+      process.off('SIGTERM', stop);
+    };
+  } };
+}

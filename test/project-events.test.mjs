@@ -228,3 +228,53 @@ test('a long unread range is walked in chunks: 50 a page, the rest counted, noth
   }
   assert.deepEqual(seen, range(1, 600));
 });
+
+for (const mode of ['read', 'wait']) {
+  test(`a slow ${mode} cannot undo two delivered pages or move another consumer`, async () => {
+    const dir = project();
+    await readEvents(dir, 'chat:a');
+    await readEvents(dir, 'chat:b');
+    append(dir, 100);
+    const catchUp = async () => {
+      assert.deepEqual(seqs(await readEvents(dir, 'chat:a')), range(1, 50));
+      assert.deepEqual(seqs(await readEvents(dir, 'chat:a')), range(51, 100));
+    };
+    const slow = mode === 'read'
+      ? await readEvents(dir, 'chat:a', { emit: catchUp })
+      : await waitEvents(dir, 'chat:a', { say: (line) => line.startsWith('RESULT:') ? catchUp() : undefined });
+    assert.deepEqual(seqs(slow), range(1, 50));
+    append(dir, 1);
+    assert.deepEqual(seqs(await readEvents(dir, 'chat:a')), [101]);
+    assert.deepEqual(seqs(await readEvents(dir, 'chat:b')), range(1, 50));
+    fs.writeFileSync(feed(dir), '{"seq":1}\n');
+    assert.deepEqual(seqs(await readEvents(dir, 'chat:a')), [1]);
+    assert.deepEqual(seqs(await readEvents(dir, 'chat:a')), []);
+  });
+}
+
+test('catching up from a legacy bookmark reads at most three feed lengths with exact counts', async () => {
+  const dir = project();
+  await readEvents(dir, 'chat:a');
+  fs.writeFileSync(cursor(dir, 'chat%3Aa'), '{"seq":0,"offset":0}');
+  const lines = range(1, 8000).map((seq) => JSON.stringify({ seq, kind: 'run-state' }));
+  lines.splice(4001, 0, 'broken');
+  fs.writeFileSync(feed(dir), lines.join('\n') + '\n{"seq":8001}');
+  const size = fs.statSync(feed(dir)).size;
+  let bytes = 0;
+  const read = fs.readSync;
+  fs.readSync = (...args) => {
+    const n = read(...args);
+    bytes += n;
+    return n;
+  };
+  try {
+    for (let i = 0; i < 8000; i += 50) {
+      const page = await readEvents(dir, 'chat:a');
+      assert.deepEqual(seqs(page), range(i + 1, i + 50));
+      assert.equal(page.more, 8000 - i - 50);
+    }
+  } finally { fs.readSync = read; }
+  assert.ok(bytes <= 3 * size, `read ${bytes} bytes for a ${size} byte feed`);
+  fs.appendFileSync(feed(dir), '\n');
+  assert.deepEqual(seqs(await readEvents(dir, 'chat:a')), [8001]);
+});

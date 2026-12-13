@@ -665,6 +665,14 @@ test('with ?quality=1, while the 7-day report or the weekly reads are pending, t
   assert.match(OVERVIEW_VIEW.style, /^\.ov-trend-wait\{(?:[^}]*;)?height:\d+px[;}]/m, 'the placeholder has the chart block\'s height');
 });
 
+test('Quality and cost shows No builds without links for a quiet week', async () => {
+  const shop = inProcess('shop', { metrics: stubReader({}, { cohort: () => false }).read });
+  const body = await settleView(() => shop.render(false, [], 'quality=1'));
+  const cells = rows(section(body, 'ov-quality'))[0].slice(1);
+  assert.deepEqual(cells.map(text), ['No builds', 'No builds']);
+  assert.doesNotMatch(cells.join(''), /<a\b/);
+});
+
 test('Quality and cost reads only on opening and names measured zeros separately from failed reads', async () => {
   let reads = 0;
   const shop = inProcess('shop', { metrics: headlineReader(0, 0, () => { reads++; }) });

@@ -163,7 +163,7 @@ export function dailyListing({ home, listing }, now, read, limit = 1000) {
 // `billingOf` gives each run's charge mode from its launch line; a run with no such record counts as charged. `deepseekOf`
 // gives a DeepSeek run's priced USD and tokens from its run log, or a running DeepSeek run as `{ running: true }`, which
 // is read from Archon instead of its CLI-valued Archon total. The day counts raw tokens: its limit is not weighed.
-export function daySpend(listings, getDetail, now = new Date(), billingOf = () => 'charged', deepseekOf = () => null) {
+export function daySpend(listings, getDetail, now = new Date(), billingOf = () => 'charged', deepseekOf = () => null, cache) {
   const day = { usd: 0, chargedUsd: 0, estimateUsd: 0, tokens: 0, runs: 0 };
   const add = (value, billing) => { if (billing === 'estimate') day.estimateUsd += value; else day.chargedUsd += value; };
   const today = midnight(now);
@@ -179,6 +179,9 @@ export function daySpend(listings, getDetail, now = new Date(), billingOf = () =
         if (seen.has(r.id)) continue;
         seen.add(r.id);
       }
+      const ended = ['completed', 'failed', 'cancelled'].includes(r.status);
+      // A resumed run can end again with different totals.
+      if (!ended && cache?.runs.delete(r.id)) cache.changed = true;
       day.runs += 1;
       const billing = billingOf(r.id);
       const recorded = deepseekOf(r.id);
@@ -195,7 +198,17 @@ export function daySpend(listings, getDetail, now = new Date(), billingOf = () =
         add(Number(m.total_cost_usd) || 0, billing);
         day.tokens += m.total_tokens_in + (Number(m.total_tokens_out) || 0);
       } else {
-        const s = runSpend(getDetail(r.id, r._home), billing);
+        // Recovery can finish again before any reader sees the run active.
+        const occurrence = ended && r.completed_at && cache?.occurrence(r);
+        let s = cache?.runs.get(r.id);
+        if (!occurrence || s?.occurrence !== occurrence || s.status !== r.status) {
+          const detail = getDetail(r.id, r._home);
+          s = runSpend(detail, billing);
+          if (occurrence && typeof r.id === 'string' && Array.isArray(detail?.nodes)) {
+            cache.runs.set(r.id, { occurrence, status: r.status, usd: s.usd, tokens: s.tokens });
+            cache.changed = true;
+          }
+        }
         add(s.usd, billing);
         day.tokens += s.tokens;
       }

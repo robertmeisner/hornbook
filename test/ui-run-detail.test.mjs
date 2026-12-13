@@ -392,7 +392,8 @@ test('only cards with a detail section link to it and following the link opens t
   assert.match(cards.get('prepare'), /No details for this step/);
   for (const [, id] of body.matchAll(/href="#(step-[^"]+)"/g)) assert.ok(body.includes('id="' + id + '"'), id);
 
-  const fold = { open: false };
+  const outer = { open: false };
+  const fold = { open: false, parentElement: { closest: selector => selector === 'details' ? outer : null } };
   const handlers = {};
   const location = { hash: '#card-implement' };
   const document = { getElementById: id => id === 'step-implement' ? fold : null };
@@ -402,4 +403,8 @@ test('only cards with a detail section link to it and following the link opens t
   location.hash = '#step-implement';
   handlers.hashchange();
   assert.equal(fold.open, true);
+  assert.equal(outer.open, true);
+  fold.open = false;
+  handlers.click({ target: { closest: selector => selector === 'a' ? { hash: location.hash } : null } });
+  assert.equal(fold.open, true, 'following the same fragment again reopens the step');
 });

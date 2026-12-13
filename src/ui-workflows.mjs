@@ -4,6 +4,7 @@
 // /api/health, /api/codebases, /api/dashboard/runs (scoped to the checkout's codebase) and /api/workflows/runs/<id>, plus
 // /api/workflows?cwd=<codebase path> for the definition. A run is drawn only when its workflow source origin proves it
 // belongs to this checkout (src/report.mjs's rule); every request is bounded and stays on the console's own origin.
+import { completedBinding, runModel, stepName } from './ui-run-model.mjs';
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,13 +39,14 @@ export const NO_CODEBASE = 'no codebase is registered for this checkout';
 const ID = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;
 const TASK = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ROUND = /^(.*)-r(\d+)$/;
+const VERIFIED = Symbol('verified launch');
 const isObject = (x) => x && typeof x === 'object' && !Array.isArray(x);
 const stamp = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : null);
 
 // ---- the run journal and its records (recorded history, no console needed) ----
 
 export function readJournal(dir) {
-  const out = { verdicts: [], profiles: new Map(), launches: new Map(), launched: new Set(), homes: new Set(), unreadable: 0, missing: false, error: null };
+  const out = { verdicts: [], resumes: new Map(), profiles: new Map(), launches: new Map(), launched: new Set(), homes: new Set(), unreadable: 0, missing: false, error: null };
   let content;
   try { content = readRunJournal(dir); } catch (e) { out.error = e.message; return out; }
   if (content === null) { out.missing = true; return out; }
@@ -53,6 +55,9 @@ export function readJournal(dir) {
     if (invalid) { out.unreadable++; continue; }
     if (!isObject(row) || typeof row.run !== 'string') continue;
     out.launched.add(row.run);
+    if (row.recovery === 'resume' && Number.isSafeInteger(row.attempt) && row.attempt > (out.resumes.get(row.run) ?? 0)) {
+      out.resumes.set(row.run, row.attempt);
+    }
     // The host can write the profile separately from the launch receipt.
     if (row.profile?.id && !out.profiles.has(row.run)) out.profiles.set(row.run, row.profile);
     // DH-1693: the Archon homes the project's runs ran under, read beside the default one.
@@ -232,12 +237,16 @@ function recordFacts(record) {
     if (u.input !== null || u.output !== null) at(u.node).tokens = { input: u.input ?? 0, output: u.output ?? 0, cacheRead: u.cacheRead ?? 0 };
     if (u.usd !== null) at(u.node).cost = u.usd;
   }
+  for (const timing of Array.isArray(record.stepTimings) ? record.stepTimings : []) {
+    if (typeof timing?.node === 'string') at(timing.node).attempt = timing.attempt;
+  }
   const steps = isObject(record.steps) ? record.steps : {};
   const bindings = isObject(record.bindings) ? record.bindings : {};
   for (const id of new Set([...Object.keys(steps), ...Object.keys(bindings)])) {
     const b = isObject(bindings[id]) ? bindings[id] : {}, s = isObject(steps[id]) ? steps[id] : {};
+    // stepRecords copies the request even on releases without a bindings table.
     Object.assign(at(id), { provider: b.provider ?? s.provider ?? null,
-      resolvedModel: b.resolvedModel, requestedModel: b.requestedModel, model: s.model, effort: b.effort ?? null });
+      resolvedModel: b.resolvedModel, requestedModel: b.requestedModel ?? s.model, model: s.model, reportedEffort: s.effort, attempt: b.attempt ?? s.attempt ?? at(id).attempt, effort: b.effort ?? null });
   }
   return facts;
 }
@@ -260,7 +269,7 @@ export function buildGraph({ definition, events, run, record, now }) {
     if (typeof id !== 'string') continue;
     const s = at(id);
     switch (e.event_type) {
-      case 'node_started': Object.assign(s, { state: 'running', d }); break;
+      case 'node_started': Object.assign(s, { state: 'running', d, start: d, prior: false }); break;
       case 'node_completed': Object.assign(s, { state: 'completed', d, prior: false }); break;
       case 'node_failed': Object.assign(s, { state: 'failed', d }); break;
       case 'node_skipped': Object.assign(s, { state: 'skipped', d }); break;
@@ -285,7 +294,9 @@ export function buildGraph({ definition, events, run, record, now }) {
   }
   // DH-1763: Archon's run state (`workflow get`) gives each step's start time and duration where no console event does.
   const times = isObject(record?.nodeTimes) ? record.nodeTimes : {};
-  const facts = recordFacts(record);
+  const sameRun = (!record?.run || !run?.id || record.run === run.id)
+    && (!record?.run || run?.attempt == null || run.attempt === (record.attempt ?? 0));
+  const facts = recordFacts(sameRun ? record : null);
   const errors = isObject(record?.nodeErrors) ? record.nodeErrors : {};
   const settled = !ACTIVE.has(run?.status);
   const planned = Array.isArray(meta.terminal_graph?.node_ids) ? meta.terminal_graph.node_ids.filter((x) => typeof x === 'string') : null;
@@ -295,7 +306,9 @@ export function buildGraph({ definition, events, run, record, now }) {
     const def = byId.get(id) ?? {};
     const s = steps.get(id) ?? { state: 'pending' };
     const d = s.d ?? {};
-    const binding = d.binding ?? record?.nodeBindings?.[id];
+    const attempt = d.attempt?.id ?? s.start?.attempt?.id ?? record?.nodeAttempts?.[id];
+    const start = s.start?.attempt?.id === attempt ? s.start?.binding : null;
+    const binding = completedBinding(start, d.binding) ?? (sameRun ? record?.nodeBindings?.[id] : null);
     const f = facts.get(id) ?? {};
     let state = s.state;
     if (state === 'running' && settled) state = 'stopped';
@@ -303,14 +316,15 @@ export function buildGraph({ definition, events, run, record, now }) {
     else if (state === 'running' && run?.status === 'paused') state = 'waiting';
     const tokens = unknown(d.spend?.tokens) ?? (isObject(d.tokens) ? d.tokens : null);
     const cost = unknown(d.spend?.costUsd) ?? (typeof d.cost_usd === 'number' ? d.cost_usd : undefined);
-    const model = binding?.model;
-    const recorded = [unknown(model?.resolved), f.resolvedModel, model?.requested, model, d.model, f.requestedModel, f.model]
-      .find((name) => typeof name === 'string' && name.trim());
+    const evidence = runModel(binding, d, f, definition?.[VERIFIED] ? def : null, attempt);
     const t = isObject(times[id]) ? times[id] : {};
     const started = stamp(d.timing?.startedAt ?? d.attempt?.startedAt ?? d.invocation?.startedAt ?? t.startedAt);
     const duration = d.timing?.durationMs ?? d.duration_ms ?? (state === 'running' && started !== null && now ? Math.max(0, now - started) : t.durationMs ?? f.durationMs);
     const hot = ['failed', 'stopped', 'waiting'].includes(state);
-    const kind = d.node?.kind ?? def.kind ?? (binding?.provider || f.provider || recorded ? 'agent' : null);
+    const kind = d.node?.kind ?? def.kind ?? (binding?.provider || f.provider || evidence.model || evidence.effort ? 'agent' : null);
+    const ai = kind === 'agent' || kind === 'loop';
+    const runner = !run && !record && !ordered.length ? { model: def.model ?? null, effort: def.effort ?? null }
+      : ai && state !== 'skipped' && !s.prior ? evidence : { model: null, effort: null, label: '' };
     // DH-1839: the definition's `# hb:gate` makes a gate from the run's first second; the record's `gates` still count.
     const gate = gates.has(id) || def.gate === true || def.kind === 'approval';
     const reason = state === 'failed' ? String(d.error ?? errors[id] ?? 'failed, with no error reported')
@@ -323,8 +337,7 @@ export function buildGraph({ definition, events, run, record, now }) {
       deps: (Array.isArray(def.depends_on) ? def.depends_on : []).filter((x) => typeof x === 'string'),
       trigger: def.trigger_rule ?? null, when: def.when ?? null, kind, gate, bookkeeping: SCRIPT.has(kind) && !gate && QUIET.has(state), pass: s.pass ?? null, passDone: s.passDone ?? null, max: s.max ?? def.loop?.max_iterations ?? null,
       provider: binding?.provider ?? d.provider ?? f.provider ?? null,
-      model: recorded ?? def.model ?? null,
-      effort: binding?.effort ?? d.effort ?? f.effort ?? (recorded ? null : def.effort ?? null), tokens: isObject(tokens) ? tokens : f.tokens ?? null,
+      ...runner, tokens: isObject(tokens) ? tokens : f.tokens ?? null,
       cost: typeof cost === 'number' ? cost : f.cost ?? null, durationMs: Number.isFinite(duration) ? duration : null, startedAt: started,
       about: def.about ?? null, lane: def.lane ?? null,
     };
@@ -366,8 +379,9 @@ function summarize(drawn, ctx, record = null) {
   const unread = drawn.errors.some((e) => e.source.startsWith('Archon run detail'));
   // DH-1763: a step that waits says so, so a paused run never reads as running it.
   const step = unread ? 'not read' : current.length ? current.map((n) => (n.state === 'waiting' ? `${n.id} (waiting)` : n.id)).join(', ') : 'none running';
+  const labelled = !unread && busy.length ? busy.map(n => n.state === 'running' ? stepName(n) : n.id + ' (waiting)').join(', ') : step;
   return {
-    graph, step, activeStep: busy[0], unread, roundStep: round && !unread ? `Round ${round} · ${step}` : step,
+    graph, step, activeStep: busy[0], liveKey: encodeURIComponent(busy.map(stepName).join('|')), unread, roundStep: round && !unread ? `Round ${round} · ${labelled}` : labelled,
     tokens: sum(graph.nodes.map((n) => (n.tokens ? (n.tokens.input ?? 0) + (n.tokens.output ?? 0) : null))), usd: sum(graph.nodes.map((n) => n.cost)),
   };
 }
@@ -405,7 +419,7 @@ export function activeRows(project, ctx, active, drawnById, journal) {
     return {
       run: run.id, attempt: null, task: runTask(run, journal), status: run.status, at: run.started_at ?? null,
       // DH-1469: a run the console does not draw shows the step Archon's run list names.
-      workflow: run.workflow_name ?? null, step: drawn?.summary.roundStep ?? runStep(run) ?? 'not read', elapsed: started !== null ? duration(ctx.now - started) : null,
+      workflow: run.workflow_name ?? null, step: run.liveStep ?? drawn?.summary.roundStep ?? runStep(run) ?? 'not read', elapsed: started !== null ? duration(ctx.now - started) : null,
       elapsedWhy: 'Archon names no start time',
       unread: drawn ? 'not read: its Archon run detail could not be read' : run.codebase ? `not read: only the newest ${limits(ctx).drawn} active runs are read` : "not read: Archon's run list names no step",
       verdict: run.status, tokens: drawn ? drawn.summary.tokens : 'not read', usd: drawn ? drawn.summary.usd : 'not read',
@@ -460,22 +474,48 @@ function runProvenance(sources, id) {
   } catch { return null; }
 }
 
-function profileDefinition(project, workflow, release, profile, fallback) {
-  if (!profile) return fallback;
+// A resume reuses the artifacts directory until its own record replaces the previous attempt.
+function currentSources(sources, journal, run) {
+  if (!ACTIVE.has(run.status)) return sources;
+  const attempt = run.attempt ?? journal.resumes.get(run.id);
+  return sources?.record && attempt != null && (sources.record.attempt ?? 0) !== attempt
+    ? { ...sources, record: null } : sources;
+}
+
+function launchPlan(project, journal, id, workflow, evidence, cache, verdictRelease) {
+  const record = evidence?.record;
+  const provenance = record?.provenance?.profile ? record.provenance : runProvenance(evidence, id);
+  const launch = journal.profiles.get(id);
+  const pinned = provenance?.profile ?? record?.profile ?? launch;
+  const profile = pinned && { ...(launch?.id === pinned.id && launch), ...(record?.profile?.id === pinned.id && record.profile), ...pinned };
+  const release = provenance?.release ?? record?.provenance?.release ?? verdictRelease ?? journal.launches.get(id)?.release;
+  if (!profile || (profile.workflow && profile.workflow !== workflow)) return null;
+  const key = JSON.stringify([workflow, release, profile.id, profile.variant, profile.source]);
+  if (!cache.has(key)) cache.set(key, profileDefinition(project, workflow, release, profile, cache));
+  return cache.get(key);
+}
+
+function profileDefinition(project, workflow, release, profile, cache) {
   const safe = (x) => typeof x === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(x);
   const { id, variant, source } = profile;
   if (safe(id) && safe(workflow) && (safe(release) || variant)) {
     let releases = [release];
     if (!release) {
       try {
-        releases = fs.readdirSync(releasePath(project.dir, '.'), { withFileTypes: true })
+        releases = cache.releases ??= fs.readdirSync(releasePath(project.dir, '.'), { withFileTypes: true })
           .filter((entry) => entry.isDirectory()).map((entry) => entry.name);
-      } catch { releases = []; }
+      } catch { releases = cache.releases = []; }
     }
     for (const name of releases.filter(safe)) {
       try {
         const dir = releasePath(project.dir, name);
-        if (variant && hashFile(variantFile(dir, id, workflow)) !== variant) continue;
+        if (variant) {
+          const file = variantFile(dir, id, workflow);
+          if (!cache.has(file)) {
+            try { cache.set(file, hashFile(file)); } catch { cache.set(file, null); }
+          }
+          if (cache.get(file) !== variant) continue;
+        }
         const text = variantText(dir, id, workflow);
         // The variant predates any task override. Only the launched source proves effort.
         let verified = source === sha256(text) ? text : null;
@@ -488,11 +528,11 @@ function profileDefinition(project, workflow, release, profile, fallback) {
         }
         const definition = parseDefinition(verified ?? text, workflow);
         if (!verified) for (const node of definition.nodes) node.effort = null;
-        if (definition.nodes.length) return definition;
+        if (definition.nodes.length && (variant || verified)) return { ...definition, [VERIFIED]: true };
       } catch { /* Missing or unreadable variant. */ }
     }
   }
-  return fallback && { ...fallback, nodes: fallback.nodes.map((n) => ({ ...n, model: null, effort: null })) };
+  return null;
 }
 
 // DH-1423: the project's installed definition is canonical; the console's is drawn only when that file cannot be read,
@@ -510,14 +550,40 @@ function withDefinition(project, drawn, workflow) {
 export async function readActive(project, ctx, journal) {
   const [live, own] = await Promise.all([liveRuns(project, ctx, journal), ctx.ownRuns ? ctx.ownRuns(project) : { runs: [] }]);
   const listed = new Map(live.runs.map((x) => [x.id, x]));
-  const byId = new Map((own.runs ?? []).filter((x) => !listed.has(x.id)).map((x) => [x.id, x]));
-  for (const x of live.runs) if (ACTIVE.has(x.status)) byId.set(x.id, x);
+  const byId = new Map((own.runs ?? []).map(x => [x.id, x]));
+  for (const x of live.runs) {
+    if (ACTIVE.has(x.status)) byId.set(x.id, { ...byId.get(x.id), ...x });
+    else byId.delete(x.id);
+  }
   const active = [...byId.values()].sort((a, b) => (stamp(b.started_at) ?? 0) - (stamp(a.started_at) ?? 0));
   const cache = new Map();
   const drawable = active.filter((x) => listed.has(x.id)).slice(0, limits(ctx).drawn);
   const drawn = live.reader ? await Promise.all(drawable.map(async (x) => withDefinition(project, await drawRun(live, x, cache), x.workflow_name))) : [];
-  const drawnById = new Map(drawn.map((d) => [d.run.id, { ...d, summary: summarize(d, ctx) }]));
-  return { live, own, active, cache, drawn, drawnById };
+  const installed = new Map(), plans = new Map();
+  const drawnById = new Map(drawn.map(d => [d.run.id, d]));
+  const readRecord = runRecordReader(project.dir);
+  const labelled = active.map((run, index) => {
+    const d = drawnById.get(run.id);
+    const workflow = run.workflow_name;
+    const artifacts = (d || index < limits(ctx).drawn) && (runArtifactsOf(d?.run, run.id) ?? runArtifactsOf(run, run.id));
+    const sources = artifacts ? currentSources(runSources(project, run.id, { artifacts }, readRecord), journal, run) : null;
+    const plan = launchPlan(project, journal, run.id, workflow, sources, plans);
+    if (d) {
+      d.definition = plan ?? d.definition;
+      d.summary = summarize(d, ctx, sources?.record);
+      if (d.summary.activeStep) return { ...run, liveStep: d.summary.roundStep };
+    }
+    const ids = Array.isArray(run.active_nodes) && run.active_nodes.length ? run.active_nodes : [run.current_step_name].filter(Boolean);
+    if (!ids.length || run.status === 'paused') return run;
+    if (project.dir && !plan && !d?.definition && !installed.has(workflow)) installed.set(workflow, readDefinition(project.dir, workflow).definition);
+    const definition = plan ?? d?.definition ?? installed.get(workflow);
+    const nodes = archonNodes(run);
+    const graph = buildGraph({ definition, run, events: [], now: ctx.now, record: { ...sources?.record, ...nodes,
+      nodes: Object.fromEntries(ids.map(id => [id, 'running'])) } });
+    const byId = new Map(graph.nodes.map(n => [n.id, n]));
+    return { ...run, liveStep: ids.map(id => stepName(byId.get(id) ?? { id })).join(', ') };
+  });
+  return { live, own, active: labelled, cache, drawn, drawnById };
 }
 
 // The live reads both pages share: the journal rows, the console list, and the newest active runs drawn. `pick` chooses
@@ -681,9 +747,11 @@ async function workflowsView(project, ctx, query) {
   // DH-1687: today's strip and the run list update themselves; the filter form between them stays as the person set it.
   const table = `<div data-live="today">${todayStrip(journal, readRecord, ctx)}</div>${filterForm(project, list)}<div data-live="runs">${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length + active.length, matching.length)}${outOfRange ? '' : empty}</div>`;
   const archon = archonLink(ctx);
+  const region = (key, body) => `<div data-live="${key}"><div data-key="${key}" style="display:contents">${body}</div></div>`;
   return `<h1>Workflows</h1>${howLink(project.key, 'workflows', 'the-run-list')}
 ${archon ? `<p class="archon-open">${archon}</p>\n` : ''}${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(ctx, live, own)}${drawn.filter((d) => drawnById.get(d.run.id) !== first).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
-${first ? split(table, runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary }), graphSection(project, first, first.summary, ctx, first.run.id)) : table}
+${first ? split(table, region('run-panel', runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary })),
+    region('run-graph', graphSection(project, first, first.summary, ctx, first.run.id))) : table}
 ${catalogue(project, defs, usualFigures(journal, readRecord, defs.map((d) => d.name), ctx))}`;
 }
 
@@ -791,6 +859,7 @@ function archonNodes(detail) {
   return {
     nodes: Object.fromEntries(nodes.map((n) => [n.nodeId, n.state])),
     nodeTimes: Object.fromEntries(nodes.map((n) => [n.nodeId, { startedAt: n.startedAt, durationMs: n.durationMs }])),
+    nodeAttempts: Object.fromEntries(nodes.map(n => [n.nodeId, n.execution?.attempt?.id])),
     nodeBindings: Object.fromEntries(nodes.map((n) => [n.nodeId, n.execution?.binding])),
   };
 }
@@ -820,14 +889,10 @@ async function runView(project, ctx, id, q, query) {
   const drawn = listed ?? withDefinition(project, { run: detail ? { ...detail, workflow_name: detail.workflow_name ?? workflow } : inProgress?.status === 'paused' ? inProgress : { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
     definition: null, errors }, workflow);
   const artifacts = !first && (runArtifactsOf(drawn.run, id) ?? runArtifactsOf(found ?? inProgress, id));
-  const evidence = artifacts ? runSources(project, id, { artifacts }, readRecord) : sources;
-  const provenance = record?.provenance?.profile ? record.provenance : runProvenance(evidence, id);
-  const launch = journal.profiles.get(id);
-  const pinned = provenance?.profile ?? record?.profile ?? launch;
-  const profile = pinned && { ...(launch?.id === pinned.id && launch), ...(record?.profile?.id === pinned.id && record.profile), ...pinned };
-  const release = provenance?.release ?? record?.provenance?.release ?? verdictRow(journal, id)?.release ?? journal.launches.get(id)?.release;
-  drawn.definition = profileDefinition(project, workflow, release, profile, drawn.definition);
-  const summary = summarize(drawn, ctx, detail ? { ...record, ...archonNodes(detail) } : record);
+  const evidence = currentSources(artifacts ? runSources(project, id, { artifacts }, readRecord) : sources, journal, inProgress ?? drawn.run);
+  drawn.definition = launchPlan(project, journal, id, workflow, evidence, new Map(), first && verdictRow(journal, id)?.release) ?? drawn.definition;
+  const facts = evidence?.record ?? (sources?.refused ? record : null);
+  const summary = summarize(drawn, ctx, detail ? { ...facts, ...archonNodes(detail) } : facts);
   // Between the active row and the first verdict, the launch still names the task.
   const row = [...activeRows(project, ctx, active.filter((x) => x.id === id), drawnById, journal), ...settledRows(settled, liveById)][0] ?? journal.launches.get(id);
   if (row && summary && row.step === 'not read' && ACTIVE.has(found?.status)) Object.assign(row, { step: summary.roundStep, tokens: summary.tokens, usd: summary.usd });
@@ -855,7 +920,7 @@ async function runView(project, ctx, id, q, query) {
   const header = `<h1>${esc(heading)}${badge ? ` ${badge}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
 ${outcomeBlock(project, ctx, { id, first, found, inProgress, run: drawn.run, sources, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now, items, quota })}`;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>
-${now || awaitingVerdict ? `<div data-live="run-${encodeURIComponent(summary.activeStep?.id ?? '')}"><div data-key="run-header" style="display:contents">${header}</div></div>` : header}
+${now || awaitingVerdict ? `<div data-live="run-${summary.liveKey}"><div data-key="run-header" style="display:contents">${header}</div></div>` : header}
 <details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${lifecycle(drawn)}${stableLink(runHref(project, id))}</details>
 ${notes(live)}${card}${graph}

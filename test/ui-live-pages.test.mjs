@@ -10,7 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
 import { openUi } from '../src/ui.mjs';
-import { EventEmitter, MIN, T0, box, install, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
+import { EventEmitter, MIN, T0, box, eventsFor, install, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
 const shop = () => snapshot('ui-wf-shop', () => { const p = setup(1); refine(p.project, 'DH-1', 'claude:coord', { description: 'Shop-Description-Marker' }); return p; });
@@ -30,6 +30,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }] });
   t.after(() => stub.close());
   const run = { ...runObject({ id: ID, status: 'running', origin: checkout, codebase: stub.codebases[0], startedAt: 0 }), current_step_name: 'implement' };
+  const longModel = 'astra-' + 'long'.repeat(30);
   let now = T0 + 12 * MIN;
   const runRead = async (_, id) => {
     if (id === other || id === failed) {
@@ -38,11 +39,15 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
         nodes: [{ nodeId: 'implement', state: 'failed' }] };
     }
     assert.equal(id, ID);
-    return { ...run, nodes: [{ nodeId: run.current_step_name, state: run.status }] };
+    const nodes = [run.current_step_name, ...(run.active_nodes ?? []).slice(1)].map((nodeId, index) => ({
+      nodeId, state: run.status, durationMs: index ? 1 : MIN,
+      execution: run.active_nodes ? { binding: { provider: 'codex', effort: 'high', model: { requested: index ? longModel : 'astra' } } } : undefined,
+    }));
+    return { ...run, nodes };
   };
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: null, extra: { now: () => new Date(now), runRead, runList: async () => ({ runs: run.status === 'running' ? [run] : [] }) } }));
+  const promise = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: '0.17.1', extra: { now: () => new Date(now), runRead, runList: async () => ({ runs: run.status === 'running' ? [run] : [] }) } }));
   promise.catch(() => {});
   t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
   const url = await pageUrl(out);
@@ -92,6 +97,32 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   run.current_step_name = 'review-r1';
   assert.deepEqual(parts(await page(url, address)), ['run-review-r1']);
   now += MIN;
+  run.active_nodes = ['review-r1', 'audit'];
+  const parallel = parts(await page(url, address));
+  await t.test('both charts and the phone list keep the parallel labels in view', { skip: binary ? false : reason }, async t => {
+    const browser = await openBrowser(binary);
+    t.after(() => browser.close());
+    for (const width of [1440, 390]) for (const value of ['light', 'dark']) {
+      const features = [{ name: 'prefers-color-scheme', value }];
+      await withPage(browser, new URL(address, url).href, { width, features }, async ({ evaluate }) => {
+        for (const mode of width === 390 ? ['phone'] : ['flow', 'time']) {
+          const pairs = await evaluate(`(() => {
+            if ('${mode}' !== 'phone') document.querySelector('.fm-${mode}').click();
+            return [...document.querySelectorAll('.flow .model')].filter(el => el.offsetWidth).map(el => {
+              const box = el.getBoundingClientRect();
+              return [el.textContent, box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1];
+            });
+          })()`);
+          assert.deepEqual(pairs, [['requested astra, assigned high', true], ['requested ' + longModel + ', assigned high', true]], mode);
+        }
+      });
+    }
+  });
+  run.active_nodes = ['review-r1', 'security'];
+  now += MIN;
+  assert.notDeepEqual(parts(await page(url, address)), parallel);
+  now += MIN;
+  delete run.active_nodes;
   run.status = 'completed';
   const finishing = await page(url, address);
   assert.ok(/<h1>.*Finishing/.test(finishing), 'the page shows Finishing until the verdict arrives');
@@ -116,4 +147,60 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
     assert.deepEqual(parts(body), [], `${address} has no live part`);
     assert.ok(!script(body) && !body.includes('id="live-status"'), `${address} carries no live script or status line`);
   }
+
+  await t.test('Workflows keeps the focused run link and graph mode through parallel review', { skip: binary ? false : reason }, async t => {
+    await openConsole(url);
+    const browser = await openBrowser(binary);
+    t.after(() => browser.close());
+    const preload = 'window.setInterval = (fn, ms) => { if (ms === 15000) window.refresh = fn; };';
+    const build = { ...run, id: ID.slice(0, -1) + '5', status: 'running', current_step_name: 'implement' };
+    const agent = { state: 'running', provider: 'codex', model: 'astra', effort: 'low', ms: MIN };
+    const review = { ...agent, effort: 'high' };
+    for (const width of [1440, 390]) for (const value of ['light', 'dark']) {
+      const features = [{ name: 'prefers-color-scheme', value }];
+      stub.runs.set(build.id, { run: build, events: eventsFor({ implement: agent }) });
+      await withPage(browser, new URL('/p/shop/workflows', url).href, { width, features, preload }, async ({ evaluate }) => {
+        const link = `tr[data-run="${build.id}"] a[href$="/${build.id}"]`;
+        assert.equal(await evaluate(`(() => {
+          document.querySelector('.fm-time').click();
+          document.querySelector('${link}').focus();
+          return document.querySelector('.run-step').textContent.includes('assigned low');
+        })()`), true);
+        stub.runs.set(build.id, { run: build, events: eventsFor({ implement: { ...agent, state: 'completed' }, review, audit: { ...review, model: 'other' } }) });
+        const result = await evaluate(`(async () => {
+          await window.refresh();
+          return [document.activeElement === document.querySelector('${link}'), document.querySelector('.fm-time').checked,
+            document.querySelector('.run-panel').textContent, [...document.querySelectorAll('.step-pair:not(.timed-pair)')].map(el => el.textContent)];
+        })()`);
+        assert.equal(result[0], true, 'run link keeps focus');
+        assert.equal(result[1], true, 'Time stays selected');
+        assert.match(result[2], /review, audit/);
+        assert.match(result[3].join(' '), /review.*astra-resolved.*assigned high.*audit.*other-resolved.*assigned high/);
+        if (width === 390) return;
+        const fits = await evaluate(`(() => {
+          const cell = document.querySelector('.run-step'), box = cell.closest('.runs-scroll').getBoundingClientRect();
+          return cell.getBoundingClientRect().right <= box.right && cell.scrollWidth <= cell.clientWidth;
+        })()`);
+        const wide = 'step-' + 'long'.repeat(60);
+        stub.runs.set(build.id, { run: build, events: eventsFor({ [wide]: review }) });
+        const modes = await evaluate(`(async () => {
+          await window.refresh();
+          const checks = [];
+          for (const mode of ['flow', 'time']) {
+            const radio = () => document.querySelector('.fm-' + mode);
+            const track = () => document.querySelector('.' + mode + '-scroll');
+            radio().click();
+            radio().focus();
+            const before = radio();
+            track().scrollLeft = 450;
+            const left = track().scrollLeft;
+            await window.refresh();
+            checks.push([before !== radio(), document.activeElement === radio(), radio().checked, left > 0 && track().scrollLeft === left]);
+          }
+          return checks;
+        })()`);
+        assert.deepEqual({ fits, modes }, { fits: true, modes: [[true, true, true, true], [true, true, true, true]] });
+      });
+    }
+  });
 });

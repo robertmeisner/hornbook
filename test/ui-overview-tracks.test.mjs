@@ -221,3 +221,12 @@ test('an open bubble closes on Escape, on a click outside it and when another op
   assert.equal(t.a.open, true, 'a click inside keeps it open');
   assert.equal(t.inside.style.translate, '-38px 0', 'a bubble past the window\'s right edge moves back inside a 390 px window');
 });
+
+test('the active model belongs to the row once, leaving the track free of labels', async () => {
+  const dir = fixture({ definitions: {} });
+  const run = runObject({ id: ID(1), workflow: 'hornbook-task', status: 'running', origin: dir, codebase: { id: 'cb1' }, startedAt: 0 });
+  const events = eventsFor({ implement: { state: 'running', provider: 'codex', model: 'astra', effort: 'low' } });
+  const body = running(await render(dir, { fetchImpl: console_(dir, [{ run, events }], []) }));
+  assert.match(rowOf(body, `run:shop:${ID(1)}`), /implement · astra-resolved, requested astra, assigned low/);
+  assert.doesNotMatch(rowOf(body, `track:shop:${ID(1)}`), /astra|assigned/);
+});

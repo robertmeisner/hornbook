@@ -77,7 +77,7 @@ test('active: a running run shows its status, round, step and elapsed time on re
   const row = (id) => body.slice(body.indexOf(`data-run="${id}"`)).split('</tr>')[0];
   assert.match(row(ID(1)), /hornbook-task[\s\S]*<td class="when"><time datetime="2026-12-01T10:00:00\.000Z" title="Started 1 Dec 2026, 10:00 UTC">12 min ago<\/time><\/td>/);
   assert.ok(row(ID(1)).includes(`<td class="run-elapsed"><time class="ticking" datetime="${iso(0)}">12 min 00 s</time></td>`), 'elapsed time is read from the start and the page clock, and counts on');
-  assert.match(row(ID(1)), /<td class="run-step"><span class="live-dot" aria-hidden="true"><\/span>Round 2 · review-r2<\/td>/, 'the row names its round and current step');
+  assert.match(row(ID(1)), /<td class="run-step"><span class="live-dot" aria-hidden="true"><\/span>Round 2 · review-r2 · opus-resolved, requested opus, assigned high<\/td>/, 'the row names its round and current step');
   assert.ok(row(ID(1)).includes(RUNNING));
   assert.match(row(ID(1)), /href="\/p\/shop\/task\/DH-1">DH-1<\/a>/, 'the run links to its task');
   assert.match(row(ID(1)), new RegExp(`href="/p/shop/workflows/run/${ID(1)}" title="hornbook-task · Run ${ID(1)} · Archon status: running">task<`), 'the Workflow cell links the run page, its full name, id and status on hover');
@@ -802,10 +802,10 @@ test('run bars and cards prefer a recorded resolution to partial engine reports'
   journalOf(s.dir, rows);
   for (const [n, name] of cases) await t.test(name, async () => {
     const html = await page(s.url, '/p/shop/workflows/run/' + ID(n));
-    const bar = barOf(html, 'implement');
+    const bar = html.split('<strong>implement</strong> · ')[1]?.split('</div>')[0] ?? barOf(html, 'implement');
     const card = html.split('data-card="implement"')[1]?.split('</aside>')[0];
     assert.deepEqual([bar.match(/<span class="model">([^<]+)</)?.[1], card?.match(/Runner<\/dt><dd>([^<]+)/)?.[1]],
-      ['claude-sonnet-5-5', 'claude-sonnet-5-5']);
+      ['claude-sonnet-5-5, requested sonnet, effort unknown', 'claude-sonnet-5-5, requested sonnet, effort unknown']);
     assert.doesNotMatch(html, /\[object Object\]/);
   });
 });
@@ -843,8 +843,8 @@ nodes:
     if (profile) rows.push({ run: ID(n), workflow, profile: { id: profile, ...profileFacts } });
   }
   journalOf(s.dir, rows);
-  for (const [n, step, expected] of [[201, 'implement', 'gpt-6.3-astra, effort low'], [202, 'review-r1', 'gpt-6.3-astra, effort high'],
-    [203, 'review-r1', 'opus, effort high'], [204, 'review-r1', null], [205, 'review-r1', 'gpt-6.3-astra, effort high']]) {
+  for (const [n, step, expected] of [[201, 'implement', 'gpt-6.3-astra, assigned low'], [202, 'review-r1', 'planned gpt-6.3-astra, assigned high'],
+    [203, 'review-r1', 'model unknown, effort unknown'], [204, 'review-r1', 'model unknown, effort unknown'], [205, 'review-r1', 'planned gpt-6.3-astra, assigned high']]) {
     const html = await page(s.url, '/p/shop/workflows/run/' + ID(n));
     const bar = barOf(html, step);
     assert.ok(bar, step);
@@ -888,13 +888,13 @@ nodes:
   fs.symlinkSync(s.checkout, path.join(ws, 'source'));
   const binding = { provider: 'codex', model: { requested: 'alias', resolved: { value: 'live-model' } }, effort: 'xhigh' };
   const cases = [
-    [206, 'override', 'gpt-6.3-astra, effort medium'],
-    [207, 'provenance', 'gpt-6.3-astra, effort medium'],
-    [208, 'journal', 'gpt-6.3-astra, effort medium'],
-    [209, 'binding', 'live-model, effort xhigh'],
-    [210, 'binding without file', 'live-model, effort xhigh'],
-    [211, 'unknown effort', 'gpt-6.3-astra'],
-    [212, 'effort alone without file', 'effort xhigh'],
+    [206, 'override', 'planned gpt-6.3-astra, assigned medium'],
+    [207, 'provenance', 'planned gpt-6.3-astra, assigned medium'],
+    [208, 'journal', 'planned gpt-6.3-astra, assigned medium'],
+    [209, 'binding', 'live-model, requested alias, assigned xhigh'],
+    [210, 'binding without file', 'live-model, requested alias, assigned xhigh'],
+    [211, 'unknown effort', 'planned gpt-6.3-astra, effort unknown'],
+    [212, 'effort alone without file', 'model unknown, assigned xhigh'],
   ];
   for (const [n, name] of cases) {
     const id = ID(n);
@@ -912,10 +912,10 @@ nodes:
   journalOf(s.dir, rows);
   for (const [n, name, expected] of cases) await t.test(name, async () => {
     const html = await page(s.url, '/p/shop/workflows/run/' + ID(n));
-    const bar = barOf(html, 'implement');
+    const bar = html.split('<strong>implement</strong> · ')[1]?.split('</div>')[0] ?? barOf(html, 'implement');
     const card = html.split('data-card="implement"')[1]?.split('</aside>')[0];
     assert.deepEqual([bar.match(/<span class="model">([^<]+)</)?.[1], card?.match(/Runner<\/dt><dd>([^<]+)/)?.[1]], [expected, expected]);
-    if (n === 206) assert.ok(barOf(html, 'review-r1').includes('gpt-6.3-astra, effort high'));
+    if (n === 206) assert.ok(barOf(html, 'review-r1').includes('planned gpt-6.3-astra, assigned high'));
   });
 });
 

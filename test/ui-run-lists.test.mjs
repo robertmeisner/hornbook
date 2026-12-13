@@ -101,9 +101,9 @@ test('every run list is a run-list table whose Task and Title cells lead, and on
   assert.match(declarations(phone, 'table.run-list td:not(.run-lead):has(>.dash:only-child)'), /display:none/, 'a dash-only cell is left out');
 });
 
-test('on a wide window every run-list cell but Title and Reason stays on one line', async (t) => {
+test('on a wide window every run-list cell but Title, Step and Reason stays on one line', async (t) => {
   const wide = media('(min-width:761px)');
-  assert.match(declarations(wide, 'table.run-list td:not(.ov-title):not(.ov-reason)'), /white-space:nowrap/);
+  assert.match(declarations(wide, 'table.run-list td:not(.ov-title):not(.ov-reason):not(.run-step)'), /white-space:nowrap/);
   const lists = await FIVE(t);
   assert.match(lists['Failed attempts'], /<td class="ov-reason">/, 'the Reason cell is the one Failed attempts wraps');
   assert.match(lists.Done, /<td class="ov-title run-lead">Title DH-7<\/td>/, 'the Title cell is the one Done wraps');

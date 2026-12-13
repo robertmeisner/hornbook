@@ -517,6 +517,10 @@ test('DH-1841 live run: a task with a run in progress shows its live line in the
     assert.match(head, /<a class="card-live" href="\/p\/shop\/workflows\/run\/run-dh5-review" title="Run run-dh5-review"><span class="live-dot" aria-hidden="true"><\/span>building · review-r1 <time class="ticking" datetime="2026-12-10T10:00:00.000Z">10 min 32 s<\/time><\/a>/, `${name}: the live line in the header: ${head}`);
     assert.ok(head.indexOf('card-live') > head.indexOf('pane-chips'), `${name}: under the chips`);
   }
+  run.nodes = [{ nodeId: 'review-r1', state: 'running', execution: { binding: { provider: 'codex', model: { requested: 'astra' }, effort: 'high' } } }];
+  for (const q of ['task=DH-5', 'task=DH-5&layout=list']) {
+    assert.match(header(await route(q)), /data-live="pane-run".*building · review-r1 · requested astra, assigned high <time/);
+  }
   assert.ok(!header(pane(showOf())).includes('card-live'), 'no run in progress: no live line');
 });
 

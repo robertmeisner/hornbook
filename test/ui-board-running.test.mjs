@@ -1,3 +1,4 @@
+import { launch } from './ui-model-fixture.mjs';
 // DH-1982: the Tasks page leads with what is being worked on right now: a Running now column on the board, after Needs
 // you and before With agents, with one card per task with a run in progress or in the open landing, and the same group
 // at the top of the list layout; a waiting card's question shows at most three lines. Pure renders with a fake task read
@@ -113,4 +114,18 @@ test('Running now labels five distinct tasks across three runs and four landing 
   const heading = (html) => /Running now <span class="badge">([^<]+)/.exec(html)[1];
   assert.deepEqual([heading(body), chips(body)[0].text, heading(list({}, { live, lane }))], ['5 tasks', 'Running now 5 tasks', '5 tasks']);
   assert.equal(columns(body)[0].cards.length, 5);
+});
+
+test('the board and list follow the launched step without a console', async t => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-live-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  launch(dir, 'build-run-1');
+  for (const [step, effort] of [['implement', 'low'], ['review', 'high']]) {
+    const ownRuns = async () => ({ runs: [run('build-run-1', 'hornbook-task', step)] });
+    for (const q of ['', 'layout=list']) {
+      const html = await TASKS_VIEW.route({ project: project({ dir }), parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(q),
+        ctx: { now: NOW, ownRuns }, read: async () => ({ tasks: TASKS }) });
+      assert.ok(html.includes('building · ' + step + ' · planned gpt-6.3-astra, assigned ' + effort + ' <time'));
+    }
+  }
 });

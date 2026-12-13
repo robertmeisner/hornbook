@@ -1,3 +1,4 @@
+import { launch } from './ui-model-fixture.mjs';
 // DH-1766: one run row on the Overview's Running now, the Workflows list and a task page's Workflow runs, with one time
 // form. In-process over a bare project folder holding a run journal and one run record; Archon's run list is a stub
 // function and the page clock is injected. No network, console, browser or real Archon.
@@ -151,6 +152,27 @@ test('on a phone the Elapsed cell lets its usual-time note wrap under the time, 
   assert.equal(wide.trim(), [
     '.run-fold:has(>details.run-more:not([open])) tbody.run-rest{display:none}',
     'details.run-more>summary{margin:8px 0 0}',
-    '@media (min-width:761px){table.run-list td:not(.ov-title):not(.ov-reason){white-space:nowrap}}',
+    'table.run-list td.run-step{white-space:normal;overflow-wrap:anywhere}',
+    '@media (min-width:761px){table.run-list td:not(.ov-title):not(.ov-reason):not(.run-step){white-space:nowrap}}',
   ].join('\n'), 'the rules outside the phone block are unchanged, the Elapsed cell kept on one line on a wide window');
+});
+
+test('both lists follow the verified launch across parallel steps without detail reads', async t => {
+  const f = fixture(t);
+  const { dir } = f.project;
+  launch(dir, ACTIVE);
+  const run = (await f.ctx.ownRuns()).runs[0];
+  f.ctx.ownRuns = async () => ({ runs: [run] });
+  let reads = 0;
+  f.ctx.runState = () => { reads++; };
+  for (const ids of [null, ['review', 'audit']]) {
+    run.active_nodes = ids;
+    const { overview, workflows } = await pages(f);
+    for (const page of [overview, workflows]) {
+      const row = text(cellsOf(page, ACTIVE).join(''));
+      if (!ids) assert.match(row, /implement · planned gpt-6.3-astra, assigned low/);
+      else assert.match(row, /review · planned gpt-6.3-astra, assigned high.*audit · planned other, assigned low/);
+    }
+  }
+  assert.equal(reads, 0);
 });

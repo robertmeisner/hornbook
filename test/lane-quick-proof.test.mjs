@@ -41,7 +41,7 @@ if (tier === 'quick' || tier === 'other') {
 if (tier === 'changed' && proof !== ${JSON.stringify(tree)}) ids.unshift('quick');
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({tier, ids, proof, base, head}) + '\\n');
 const fail = (mode === 'retry' && tier === 'changed') || (mode === 'recovered' && tier === 'quick');
-fs.writeFileSync(results, JSON.stringify(ids.map(id => ({id, status: fail ? 'failed' : 'passed'}))));
+if (mode !== 'no-report' || tier !== 'quick') fs.writeFileSync(results, JSON.stringify(ids.map(id => ({id, status: fail ? 'failed' : 'passed'}))));
 if (fail) process.exitCode = 1;
 `);
   const saved = process.env;
@@ -52,6 +52,7 @@ if (fail) process.exitCode = 1;
   assert.ok(result.ok, result.lines.join('\n'));
   const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
   const decision = result.lines.find(line => line.includes('quick proof'));
+  console.log(`${mode} - ${decision ?? 'no decision'}`);
   return { calls, decision, tree, base: steps[0].base };
 }
 
@@ -66,7 +67,7 @@ for (const mode of ['direct', 'retry']) test(`two merges supply quick proof only
   assert.match(decision, /test.*quick proof supplied/);
 });
 
-for (const mode of ['missing', 'absent', 'duplicate', 'partial', 'skipped', 'recovered', 'dirty', 'contract', 'moved']) {
+for (const mode of ['missing', 'absent', 'no-report', 'duplicate', 'partial', 'skipped', 'recovered', 'dirty', 'contract', 'moved']) {
   test(`ignore inherited quick proof when evidence is ${mode}`, () => {
     const { calls, decision, base } = trace(mode);
     assert.deepEqual(calls.find(c => c.tier === 'changed'), { tier: 'changed', ids: ['quick', 'changed'], base });

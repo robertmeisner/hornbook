@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import Module from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -17,17 +18,37 @@ const hook = path.join(TEST_TMP, 'trace.mjs');
 const log = path.join(TEST_TMP, 'modules');
 fs.writeFileSync(hook, `
   import fs from 'node:fs';
-  export async function load(url, context, next) {
-    const result = await next(url, context);
+  export function load(url, context, next) {
+    const result = next(url, context);
     if (url.startsWith('file:')) fs.appendFileSync(${JSON.stringify(log)}, url + '\\n');
     return result;
   }
 `);
-const preload = 'data:text/javascript,' + encodeURIComponent(`import { register } from 'node:module'; register('${pathToFileURL(hook).href}')`);
+const preload = encodeURIComponent(`
+  import Module from 'node:module';
+  const hook = ${JSON.stringify(pathToFileURL(hook).href)};
+  if (Module.registerHooks) Module.registerHooks(await import(hook));
+  else Module.register(hook); // Early Node 22 only supports asynchronous hooks.
+`);
+
+// Catch use of the deprecated API even on runtimes that don't warn yet.
+if (Module.registerHooks) test('the tracer prefers synchronous hooks', async t => {
+  const hooks = t.mock.method(Module, 'registerHooks', () => {});
+  const legacy = t.mock.method(Module, 'register', () => {});
+  Module.syncBuiltinESMExports();
+  try {
+    await import('data:text/javascript,' + preload);
+    assert.equal(legacy.mock.callCount(), 0, 'tracer used module.register');
+    assert.equal(hooks.mock.callCount(), 1);
+  } finally {
+    t.mock.restoreAll();
+    Module.syncBuiltinESMExports();
+  }
+});
 
 function trace(cwd, args) {
   fs.writeFileSync(log, '');
-  const { stdout, stderr, status, error } = spawnSync(process.execPath, ['--import', preload, 'bin/hb.mjs', ...args], { windowsHide: true, cwd, encoding: 'utf8' });
+  const { stdout, stderr, status, error } = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + preload, 'bin/hb.mjs', ...args], { windowsHide: true, cwd, encoding: 'utf8' });
   assert.ifError(error);
   const modules = new Set(fs.readFileSync(log, 'utf8').trim().split('\n').map(url => path.relative(cwd, fileURLToPath(url)).split(path.sep).join('/')).filter(p => !p.startsWith('..')));
   assert.ok(modules.has('bin/hb.mjs'));

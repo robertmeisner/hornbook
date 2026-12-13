@@ -1,5 +1,6 @@
 // hb brief: the current state of a project and the next steps, read only, for a session taking over the work.
 // The backlog part comes from the release's own task script; this module adds release, Archon, git and cost facts.
+import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { activeRelease, allRunsJson, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, operatorStopResult, operatorStops, ownerGone, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, waitCommand } from './archon.mjs';
@@ -217,7 +218,7 @@ const staleRunOf = (r, finished, now) => (r.status === 'running' && ownerGone(r)
 
 export const activeRow = (r, now, client, finished = null) => ({
   id: String(r.id).slice(0, 8), workflow: r.workflow_name ?? null, task: taskOf(r), status: r.status,
-  currentStep: r.current_step_name ?? null, elapsed: elapsed(r.started_at, now),
+  currentStep: runStep(r), elapsed: elapsed(r.started_at, now),
   ...(staleRunOf(r, finished, now) ?? decisionOf(r, client)),
 });
 

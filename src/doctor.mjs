@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { activeRelease, archonBin, archonEnv, archonProjects, protectedAdmission, runRoute, todaySpend } from './archon.mjs';
-import { providerReceipts } from './archon-home.mjs';
+import { claudeBinary, claudeConfigFiles, configuredClaudeBinary } from './node-env.mjs';
+import { engineHome, providerReceipts } from './archon-home.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
 import { boundaryLine } from './step-boundary.mjs';
@@ -38,6 +39,7 @@ import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
+import { supportsSelection } from './provider-profiles.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, providerTable, readModelSet, readModels } from './models.mjs';
 import { RTK_SKIP, isConfigBlockSkip, lineEndingCopies, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, readPending, releasePath, shellArg, trackedCodexHook, verify } from './project.mjs';
 import { sourceAgrees, sourceCheckout } from './source-release.mjs';
@@ -424,7 +426,7 @@ export function projectWarnings(projects, { roots, exists: present, skip = new S
   });
 }
 
-// A remote as Archon compares remotes (0.17.2, unchanged in the pinned 0.18.0): no scheme, no user part, `host:path`
+// A remote as Archon compares remotes (0.17.2, unchanged in the pinned 0.19.0): no scheme, no user part, `host:path`
 // read as `host/path`, no trailing slashes or `.git`, in lower case. Host aliases and insteadOf rewrites are not resolved.
 export function remoteKey(url) {
   if (typeof url !== 'string' || !url.trim()) return null;
@@ -672,13 +674,33 @@ function releaseProviders(archon = {}) {
   return mapped.length ? [...new Set([...listed.filter((p) => p !== archon.provider || mapped.includes(p)), ...mapped])] : listed;
 }
 
+function claudeVersionStep(project, engine, env) {
+  if (compareVersions(engine, '0.19.0') < 0) return null;
+  const minimum = '2.1.334';
+  const files = claudeConfigFiles(project, engineHome(engine, env));
+  const binary = claudeBinary(env, files);
+  const target = binary === 'configured' ? configuredClaudeBinary(files)
+    : env.CLAUDE_BIN_PATH || fs.statSync(binary, { throwIfNoEntry: false })?.isFile() ? binary : 'claude';
+  if (!target) return null;
+  const result = run(target, ['--version'], { env: { ...env, DISABLE_AUTOUPDATER: '1' }, timeout: 5000, allowFail: true });
+  const version = result.ok && result.stdout.match(/\d+\.\d+\.\d+/)?.[0];
+  if (!version || compareVersions(version, minimum) >= 0) return null;
+  return nextStep('claude-version', `Claude Code ${version} is older than ${minimum}`,
+    `Archon ${engine} cannot retry a missing session with this version`, 'person',
+    `update Claude Code at ${target} to ${minimum} or newer`, 'hb doctor shows no Claude version warning');
+}
+
 function releaseNextSteps(project, id, release, probe, env) {
   const archon = release.archon ?? {};
   const providers = releaseProviders(archon);
+  const roster = release.providerProfiles;
+  const usesClaude = providers.includes('claude') || (supportsSelection(roster)
+    && roster.profiles?.some((profile) => releaseProviders(profile).includes('claude')));
+  const warning = usesClaude && claudeVersionStep(project, release.tools?.archon?.version, env);
   const tools = Object.entries(release.tools ?? {}).filter(([tid]) => release.components?.[tid]?.enabled !== false);
   const extras = { tools, codex: providers.includes('codex'), agents: release.agents ?? [], plugins: release.plugins ?? [], jev: exists(sharedWorkflowFile(releasePath(project, id), 'jev.json')), probe, env };
   return {
-    items: [...providerSteps({ providers, deepseek: deepseekRelease(archon.models), keys: vendorKeys(Object.values(archon.models ?? {}).flatMap((w) => Object.values(w)).map((p) => [p.model, p.key])), probe, env }), ...releaseSteps(release, extras)],
+    items: [...(warning ? [warning] : []), ...providerSteps({ providers, deepseek: deepseekRelease(archon.models), keys: vendorKeys(Object.values(archon.models ?? {}).flatMap((w) => Object.values(w)).map((p) => [p.model, p.key])), probe, env }), ...releaseSteps(release, extras)],
     note: noteFor(providers, probe),
   };
 }

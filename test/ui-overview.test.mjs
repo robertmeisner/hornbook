@@ -841,7 +841,7 @@ test('All projects counts an open landing in Running and keeps each count with i
   const [href, empty] = await runningCell();
   assert.deepEqual([href, text(empty)], ['/p/shop/workflows', '0 runs · 1 landing']);
 
-  RUNS.set(shop.project, [runObject({ id: ID(1), workflow: 'hornbook-task', status: 'running' })]);
+  RUNS.set(shop.project, [runObject({ id: 'run-1', workflow: 'hornbook-task', status: 'running' })]);
   assert.equal((await runningCell())[1], '<span class="ov-nowrap">1 run</span> · <span class="ov-nowrap">1 landing</span>');
   assert.match(OVERVIEW_VIEW.style, /\.ov-nowrap\{white-space:nowrap\}/);
 });

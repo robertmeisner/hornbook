@@ -110,10 +110,10 @@ test('settled: recorded rows match the journal and records, name unknown cost, a
   assert.match(row(ID(1)), /class="run-link" href="[^"]*" title="hornbook-task · Run 00000001-0000-4000-8000-000000000001 · Archon status: completed">/, "Archon's status sits with the run id in the workflow link's tooltip");
   assert.match(row(ID(2)), /Blocked/);
   assert.match(row(ID(2)), /1 min 00 s/);
-  assert.match(row(ID(2)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>$/, 'a recorded zero is not a measured cost');
+  assert.match(row(ID(2)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>\s*<td><button [^>]+>Inspect<\/button><\/td>$/, 'a recorded zero is not a measured cost');
   assert.match(row(ID(3)), /Paused/);
   assert.match(row(ID(3)), /<td class="run-elapsed"><span class="dash" title="no run record \(missing\)">—<\/span><\/td>/, 'a missing record is named in the Elapsed cell, not filled in');
-  assert.match(row(ID(3)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>$/);
+  assert.match(row(ID(3)), /<td class="num"><span class="dash" title="no cost was recorded">—<\/span><\/td>\s*<td><button [^>]+>Inspect<\/button><\/td>$/);
   assert.match(row(ID(4)), /hornbook-groom/);
   assert.match(row(ID(1)), /href="\/p\/shop\/task\/DH-1"/);
   const task = await page(s.url, '/p/shop/task/DH-1');

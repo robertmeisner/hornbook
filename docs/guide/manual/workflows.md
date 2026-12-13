@@ -14,7 +14,7 @@ A settled run's verdict, time, tokens and cost come from the project's run journ
 
 ### How to use it
 
-Click a row outside its links or use Tab to reach Inspect and press Enter or Space. The highlighted row controls both panels. The task number opens the task and the workflow name opens the full run, even with scripting off.
+Click a row outside its links and button to update the details while keeping your place. To jump to the step graph, click Inspect at the end of the row or use Tab to reach it and press Enter or Space. Inspect works again on the highlighted run. The highlighted row controls both panels. The task number opens the task and the workflow name opens the full run, even with scripting off.
 
 Filter by task to see every [build](glossary.md#build), [groom](glossary.md#groom) or [landing](glossary.md#landing) run of one task, and open a run for its steps. A Blocked or Failed verdict is where to look first; a run's page says at which step and why. Controls such as resume or cancel stay in Archon.
 

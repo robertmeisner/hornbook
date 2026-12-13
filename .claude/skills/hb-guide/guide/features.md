@@ -9,6 +9,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 ## What you get
 
 - A backlog in your own repository, on the `hb/backlog` Git branch, with every approval, review and acceptance recorded.
+- [Delivery lock recovery](maintainers.md#delivery-lock-recovery) lets the project coordinator preview and preserve a damaged shared lock before reopening delivery.
 - `hb ui` opens one read-only page for your named projects (each view has its own guide page, linked below; the page as a whole: [Seeing what is going on](runs.md#seeing-what-is-going-on)):
   - land on the [Overview](ui-overview.md) (`/p/<project>/overview` or `/overview` for All projects) for Needs you, stages and flow, run and landing counts, tasks accepted in the last 24 h, open failures with retries and Quality and cost on demand
   - see every task as a card in its stage column in the Tasks view at `/p/<project>/tasks`, after Needs you and With agents; stage chips reach a column in one click, headers stay in view; Done shows its newest 8; live runs ([Tasks guide page](ui-tasks.md))
@@ -17,7 +18,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - find a task in the Tasks view by its id or words of its title with the Find field beside the switch: an id opens the task, words list matches 20 per page
   - on a phone, open the menu over the page from its one header row and see the Tasks board one stage at a time, opening on a stage tile's stage, else the selected task's, else Needs you, With agents or VERIFY; on a wider window stages scroll in their own box
   - see how tasks connect with the Tasks view's Links switch (`?links=1`): parent, dependency and related links; pan, zoom, a click highlights the whole path and the finished tasks on its path, labelled Done or Closed ([Tasks guide page](ui-tasks.md#links))
-  - filter Workflows by task, workflow or verdict. Inspect timings and graphs in place or open a task or run for models, effort, pause guidance, commands, tools, logs and artifacts ([Workflows guide page](ui-workflows.md))
+  - filter Workflows by task, workflow or verdict. Inspect timings and trace solid and dashed branches in Flow and Time or open a task or run for models, effort, pause guidance, commands, tools, logs and artifacts ([Workflows guide page](ui-workflows.md))
   - read the project's committed Markdown in a searchable, read-only Documents view at `/p/<project>/docs` ([Documents guide page](ui-documents.md))
   - see the pipeline in one picture in the Pipeline view at `/p/<project>/pipeline`: tasks per stage, the open lane's track and the VERIFY tasks ready or in conflict groups ([Pipeline guide page](ui-pipeline.md))
   - filter Improvements by delivery, compare expected effects with results, follow task links and explore evidence, suggestions, lessons and retrospective cadence ([Improvements guide page](ui-improvements.md))

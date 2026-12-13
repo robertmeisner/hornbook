@@ -135,16 +135,16 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   assert.equal(cons.calls.length, 0, 'the page starts no Archon console by itself');
   const foot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(shopBody)?.[1] ?? '';
   assert.ok(foot.includes('href="/p/shop/open/console"'), 'the Archon console link is the open route');
-  // DH-1396: the console link opens in a new tab and says so; the Backlog board link stays in this tab.
+  // Both outward links keep Hornbook open.
   const consoleTag = /<a [^>]*href="\/p\/shop\/open\/console"[^>]*>/.exec(foot)?.[0] ?? '';
   assert.ok(consoleTag.includes('target="_blank"') && consoleTag.includes('rel="noopener noreferrer"'), consoleTag);
   assert.ok(!consoleTag.includes('aria-label'), `the visible text names the link, the new tab included (DH-1737): ${consoleTag}`);
   const boardTag = /<a [^>]*href="\/p\/shop\/open\/board"[^>]*>/.exec(foot)?.[0] ?? '';
-  assert.ok(boardTag && !boardTag.includes('target='), `the Backlog board link opens in this tab: ${boardTag}`);
+  assert.ok(boardTag.includes('target="_blank"') && boardTag.includes('rel="noopener noreferrer"'), `the Backlog.md link opens in a new tab: ${boardTag}`);
   assert.ok(!/unavailable/i.test(foot), 'the footer says nothing is unavailable');
-  // DH-1336: the Backlog board link sits beside the console link, on every page including Help.
+  // DH-1336: the Backlog.md link sits beside the console link, on every page including Help.
   const helpFoot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(await readAt(new URL('/p/shop/help', url).toString()))?.[1] ?? '';
-  for (const footer of [foot, helpFoot]) assert.match(footer, /href="\/p\/shop\/open\/console"[\s\S]*href="\/p\/shop\/open\/board"[^>]*>[\s\S]*Backlog board\b[\s\S]*?<\/a>/, footer);
+  for (const footer of [foot, helpFoot]) assert.match(footer, /href="\/p\/shop\/open\/console"[\s\S]*href="\/p\/shop\/open\/board"[^>]*>[\s\S]*Backlog\.md\b[\s\S]*?<\/a>/, footer);
   assert.ok(!body.includes('<iframe'), 'the console and the backlog are not embedded');
   assert.match(body, /design adapted from[\s\S]*Backlog\.md/i, 'the reused design carries its notice in the page source');
   assert.match(body, /MIT License/i);
@@ -259,10 +259,10 @@ test('the Help view keeps its named sections, rerun command and checkout command
   assert.match(pane, /Every minute it checks each project's local ledger tip and, when the ledger has moved, reads the newer revision in the background while the old one keeps answering; a task newer than the page's revision says so and reloads itself\./, 'Help says the page follows the ledger (DH-1399)');
   assert.match(pane, /<strong>Metrics<\/strong> shows what <code>hb metrics<\/code> reports, by model cohort[^.]*previous period[^.]*separate, labelled views\. It is read-only and computes nothing\./, 'the Help view describes the Metrics view, its cohorts and its read-only limit');
   assert.ok(!pane.includes('<iframe') && !pane.includes('class="status"'), 'the Help pane has neither a frame nor a loading layer');
-  // DH-1440: Board and Backlog folded into Tasks, so Help names no such view; the Backlog board footer link stays.
+  // DH-1440: Board and Backlog folded into Tasks, so Help names no such view; the Backlog.md footer link stays.
   assert.ok(!/<strong>(?:Board|Backlog)<\/strong>/.test(pane), 'Help names no Board or Backlog view');
   assert.match(pane, /<strong>Tasks<\/strong> opens as the stage board/, 'Help describes the Tasks board');
-  assert.match(pane, /<strong>Backlog board<\/strong>/, 'Help still names the Backlog board link');
+  assert.match(pane, /<strong>Backlog\.md<\/strong>[^.]*new tab/, 'Help still names the Backlog.md link');
   // DH-1462: Help leads to the manual and names it among the views; the manual sits in the footer beside Help, not in the nav.
   assert.ok(pane.includes('href="/p/shop/manual"'), 'the Help pane links the manual');
   assert.match(pane, /<strong>Manual<\/strong> explains what each part of this page means/, "Help's What each view shows has the manual's sentence");
@@ -962,8 +962,8 @@ test('with one project the switcher lists All projects first, selected only on /
   assert.match(cons, /^Archon console\b/, cons);
   assert.ok(cons.includes('Starts') && cons.includes('new tab'), `the console link says it starts the console and opens a new tab: ${cons}`);
   const board = visible('/p/shop/open/board');
-  assert.match(board, /^Backlog board\b/, board);
-  assert.ok(board.includes('Starts') && board.includes('this tab'), `the board link says it starts the board and opens in this tab: ${board}`);
+  assert.match(board, /^Backlog\.md\b/, board);
+  assert.ok(board.includes('Starts') && board.includes('new tab'), `the board link says it starts the board and opens in a new tab: ${board}`);
 });
 
 test('the sidebar brand reads Hornbook with the embedded logo, and the labelled Project switcher names All projects and each project', async (t) => {

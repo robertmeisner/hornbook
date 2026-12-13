@@ -43,7 +43,8 @@ test('the sidebar footer is quiet: its last row holds the address and a text Tur
   const rest = foot.slice(at + row[0].length).replace(/<span id="stop-status"[^>]*><\/span>/, '').replace(/<script id="stop-page">[\s\S]*?<\/script>/, '').trim();
   assert.equal(rest, '', 'nothing shows after the last row but the empty status line and the button script');
   // The hint stays the link's words, visually hidden, and its hover title; the link shows a ↗ mark.
-  for (const [href, hint] of [['/p/shop/open/console', 'Starts it if needed, opens a new tab'], ['/p/shop/open/board', 'Starts it if needed, opens in this tab']]) {
+  const hint = 'Starts it if needed, opens a new tab';
+  for (const href of ['/p/shop/open/console', '/p/shop/open/board']) {
     const link = new RegExp(`<a [^>]*href="${href}"[^>]*>([\\s\\S]*?)</a>`).exec(foot);
     assert.ok(link && link[0].includes(`title="${hint}"`), `${href} has the hint as its hover title`);
     assert.ok(!link[0].includes('aria-label'), `${href} needs no aria-label`);
@@ -53,6 +54,8 @@ test('the sidebar footer is quiet: its last row holds the address and a text Tur
 
 test('on a phone the menu opens over the page and its button reads Close, then Menu, keeping its icon', () => {
   const html = render('tasks');
+  const menu = /<div class="side-body" id="side-body">([\s\S]*?)<\/footer>/.exec(html)[1];
+  assert.match(menu, /href="\/p\/shop\/open\/board"[^>]*>.*glyph-board.* Backlog\.md <span class="ext" aria-hidden="true">↗<\/span>/);
   const fixed = rules(narrow(styleOf(html))).filter(([sels, decl]) => sels.some((s) => /(?:^|\s)\.side-body$/.test(s)) && /(?:^|;)position:fixed(?:;|$)/.test(decl));
   assert.ok(fixed.length, 'below 760px the menu content is position:fixed, so it opens over the page');
   const tag = /<button class="menu-button"[^>]*>([\s\S]*?)<\/button>/.exec(html);

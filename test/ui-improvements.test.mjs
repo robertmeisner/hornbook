@@ -317,7 +317,7 @@ function rows(log) {
     .map((m) => [m[2].match(/id="entry-(\w+)"/)[1], { summary: m[1], body: m[2] }]));
 }
 
-test('rows: each active entry is one closed row whose summary shows the short title, the decision in words and the next check, with no task link', (t) => {
+test('rows: each active entry is one closed row whose summary shows the short title, the decision in words and the next check, with delivery links', (t) => {
   const log = section(rowView(t), 'Optimisation log');
   assert.ok(!/<details class="opt-row" open/.test(log), 'every row is closed');
   const all = rows(log);
@@ -329,34 +329,33 @@ test('rows: each active entry is one closed row whose summary shows the short ti
   assert.equal(title('O4'), 'Compress context', 'cut at the first " ("');
   assert.equal(title('O5'), 'lanes hold at most 5 tasks', 'an id goes with its possessive');
   for (const [id, row] of Object.entries(all)) {
-    // DH-1729: the latest evidence sentence may name a task id, as plain text; the title never does.
-    assert.ok(!row.summary.includes('task-link') && !title(id).includes('DH-12'), `${id}: no task link in the row and no task id in its title`);
+    assert.equal(row.summary.includes('task-link'), ['O1', 'O4', 'O5'].includes(id));
+    assert.ok(!title(id).includes('DH-12'));
+    assert.match(row.summary, /opt-status/);
   }
-  // DH-1832: a Keep, Still measuring or Drop row leaves its decision to the group heading; Overdue and Other rows keep the chip.
-  for (const id of ['O1', 'O2', 'O3', 'O7']) assert.ok(!all[id].summary.includes('opt-status'), `${id}: no decision chip under its decision's heading`);
   assert.match(all.O4.summary, /<span class="opt-status unclear">still measuring<\/span>/);
   assert.match(all.O5.summary, /<span class="opt-status works">keep<\/span>/);
   assert.match(all.O6.summary, /<span class="opt-status">retired<\/span>/);
   assert.match(plain(all.O1.summary), /Next check 2026-12-14/);
   assert.match(plain(all.O4.summary), /Overdue since 2026-10-15/);
-  assert.ok(!/<details|<a /.test(all.O1.summary), 'the summary holds no fold and no link');
+  assert.match(all.O1.summary, /href="\/p\/shop\/task\/DH-12">DH-12<\/a> DONE/);
 });
 
-test('groups: rows sit under Overdue, Still measuring, Keep, Drop and Other in that order, an empty group is left out, and a flagged entry is only in Overdue', (t) => {
+test('groups: rows sit under delivery headings in that order, an empty group is left out, and a flagged entry is first in its group', (t) => {
   const groups = (log) => [...log.matchAll(/<h3 class="opt-group">([^<]+)<\/h3>([\s\S]*?)(?=<h3 class="opt-group">|$)/g)]
     .map((m) => [m[1], Object.keys(rows(m[2]))]);
   assert.deepEqual(groups(section(rowView(t), 'Optimisation log')), [
-    ['Overdue for a re-check', ['O5', 'O4']], ['Still measuring', ['O2']], ['Keep', ['O1', 'O7']], ['Drop', ['O3']], ['Other', ['O6']],
+    ['Done', ['O5', 'O4', 'O1']], ['Unmapped', ['O2', 'O3', 'O6', 'O7']],
   ]);
   const some = ROW_ENTRIES.filter((e) => ['O2', 'O7', 'O1'].includes(e.id));
-  assert.deepEqual(groups(section(rowView(t, some), 'Optimisation log')), [['Still measuring', ['O2']], ['Keep', ['O1', 'O7']]], 'empty groups are left out');
+  assert.deepEqual(groups(section(rowView(t, some), 'Optimisation log')), [['Done', ['O1']], ['Unmapped', ['O2', 'O7']]], 'empty groups are left out');
 });
 
 // DH-1729: the row's latest evidence is the newest line only: its day and its pairs, or its first sentence when it states none.
-test('pairs: the row shows the newest evidence line\'s day and up to two of its before-after pairs, or its first sentence, or that no evidence is recorded', (t) => {
+test('pairs: the expanded row shows the newest evidence line\'s day and up to two of its before-after pairs, or its first sentence, or that no evidence is recorded', (t) => {
   const all = rows(section(rowView(t), 'Optimisation log'));
-  const pairs = (id) => [...all[id].summary.matchAll(/<span class="opt-pair">([^<]*)<\/span>/g)].map((m) => m[1]);
-  const latest = (id) => all[id].summary.match(/<span class="imp-why opt-pairs">([\s\S]*)<\/span>$/)?.[1];
+  const pairs = (id) => [...all[id].body.matchAll(/<span class="opt-pair">([^<]*)<\/span>/g)].map((m) => m[1]);
+  const latest = (id) => all[id].body.match(/<span class="imp-why opt-pairs">([\s\S]*?)<\/span><\/dd>/)?.[1];
   assert.deepEqual(pairs('O1'), ['first-time pass 82% → 97%'], 'the newest line, with "to"');
   assert.match(latest('O1'), /^<span class="opt-when">2026-11-30<\/span> /, 'with its day');
   assert.deepEqual(pairs('O4'), ['grill time 5 min → 7 min'], 'the from before the numbers is dropped and the first unit taken from the second');
@@ -375,9 +374,9 @@ test('latest evidence: a row shows the newest line\'s day and its first sentence
   ];
   const body = viewOf(entries, t, { halfLifeDays: 7 });
   const all = rows(section(body, 'Optimisation log'));
-  const latest = (id) => all[id].summary.match(/<span class="imp-why opt-pairs">([\s\S]*)<\/span>$/)?.[1];
+  const latest = (id) => all[id].body.match(/<span class="imp-why opt-pairs">([\s\S]*?)<\/span><\/dd>/)?.[1];
   assert.equal(latest('O1'), '<span class="opt-when">2026-12-09</span> <span class="opt-said">Confirmed on the runs report of the day. …</span>', 'the day and the first sentence, the rest folded');
-  assert.ok(!all.O1.summary.includes('No before/after numbers recorded') && !all.O1.summary.includes('opt-pair"'), 'no no-numbers note and no older pair');
+  assert.ok(!all.O1.summary.includes('No before/after numbers recorded') && !all.O1.body.includes('opt-pair"'), 'no no-numbers note and no older pair');
   assert.ok(all.O1.body.includes('Pass rate held at 80 percent over 12 builds.'), 'the full line stays in the opened card');
   assert.equal(latest('O2'), '<span class="opt-when">2026-12-05</span> <span class="opt-pair">pass rate 80% → 90%</span>', 'a pair on the newest line still shows');
   assert.equal(latest('O3'), '<span class="opt-when">2026-11-02</span> <span class="opt-said">Held on &lt;b&gt;every&lt;/b&gt; lane</span>', 'a one-sentence line, escaped, with nothing folded');
@@ -391,7 +390,7 @@ test('open: a row opens to the full card with its option, id, facts and evidence
   const all = rows(section(rowView(t), 'Optimisation log'));
   const card = all.O1.body;
   assert.match(card, /^<article class="opt-entry" id="entry-O1"><header><h3 class="opt-title">DH-12: Cache the suite between builds<\/h3> <small class="opt-id">O1<\/small><\/header>/, 'the full option stays the card title');
-  assert.match(card, /<dl class="opt-facts"><dt>Why<\/dt><dd>Faster<\/dd><dt>Measured<\/dt><dd><ul class="ba"><li>Pass rate 10% → 20%<\/li>/, 'the card keeps its own Measured output');
+  assert.match(card, /<dl class="opt-facts"><dt>Why<\/dt><dd>Faster<\/dd>[\s\S]*?<dt>Measured<\/dt><dd><ul class="ba"><li>Pass rate 10% → 20%<\/li>/, 'the card keeps its own Measured output');
   assert.match(card, /<details class="more"><summary>Evidence<\/summary>[\s\S]*<a class="task-link" href="\/p\/shop\/task\/DH-12">DH-12<\/a>/, 'the evidence fold keeps its task links');
 });
 
@@ -404,22 +403,20 @@ function journalDir(t) {
   return { dir, box: { root } };
 }
 
-test('folds: each group shows its 5 newest entries by last confirmed day and folds the rest behind one closed Show N more, under the Overdue group', (t) => {
+test('folds: each group shows its 5 newest entries by last confirmed day and folds the rest behind one closed Show N more, with overdue entries first', (t) => {
   // Log order is not day order: entry i is last confirmed on day (7 i mod 40), so the sort is what puts the newest first.
   const keep = Array.from({ length: 40 }, (_, i) => ({ id: `O${i + 1}`, option: `Option ${i + 1}`, status: 'works', flagged: false, lastConfirmed: addDays('2026-10-01', (7 * i) % 40), evidence: [] }));
   const overdue = { id: 'O99', option: 'Overdue one', status: 'works', flagged: true, lastConfirmed: '2026-09-01', evidence: [] };
   const log = section(viewOf([...keep, overdue], t, { halfLifeDays: 7 }), 'Optimisation log');
-  const at = log.indexOf('<h3 class="opt-group">Keep</h3>');
-  assert.ok(log.indexOf('<h3 class="opt-group">Overdue for a re-check</h3>') < at, 'the Overdue group sits above Keep');
-  assert.deepEqual(Object.keys(rows(log.slice(0, at))), ['O99'], 'the overdue entry is under Overdue');
-  const group = log.slice(at);
+  assert.deepEqual(Object.keys(rows(log)).slice(0, 1), ['O99'], 'overdue first');
+  const group = log.slice(log.indexOf('</article></details>') + '</article></details>'.length);
   const newest = [...keep].sort((a, b) => b.lastConfirmed.localeCompare(a.lastConfirmed)).map((e) => e.id);
   const shown = outsideDetails(group.replace(/<details class="opt-row">[\s\S]*?<\/article><\/details>/g, (row) => `<i>${row.match(/id="entry-(\w+)"/)[1]}</i>`));
-  assert.deepEqual([...shown.matchAll(/<i>(\w+)<\/i>/g)].map((m) => m[1]), newest.slice(0, 5), 'the 5 newest are the visible rows, newest first');
+  assert.deepEqual([...shown.matchAll(/<i>(\w+)<\/i>/g)].map((m) => m[1]), newest.slice(0, 4), 'four newest follow the overdue row, newest first');
   const folds = [...group.matchAll(/<details class="more"( open)?><summary>Show (\d+) more<\/summary>/g)];
   assert.equal(folds.length, 1, 'one fold');
-  assert.deepEqual([folds[0][1], folds[0][2]], [undefined, '35'], 'closed, holding 35');
-  assert.deepEqual(Object.keys(rows(group.slice(group.indexOf('<details class="more"><summary>Show ')))), newest.slice(5), 'the fold holds the other 35, newest first');
+  assert.deepEqual([folds[0][1], folds[0][2]], [undefined, '36'], 'closed, holding 36');
+  assert.deepEqual(Object.keys(rows(group.slice(group.indexOf('<details class="more"><summary>Show ')))), newest.slice(4), 'the fold holds the other 36, newest first');
 });
 
 // DH-1504: the log's local cap is 5 per group, below the shared fold's 8.
@@ -481,7 +478,7 @@ test('lessons: a lesson over 160 characters is cut on a word with its task link 
   assert.match(items[1], new RegExp(`^<strong class="imp-title">Short</strong><span class="imp-ref"><a class="task-link" href="/p/shop/task/DH-2">DH-2</a></span><p class="imp-why">2026-11-05: ${LESSON}</p></li>`), 'a short lesson renders as one row, its link beside its title');
 });
 
-test('summary: the page opens above the log with one row of the four log counts, the log\'s last update, the suggestions and the open improvement and intake tasks', (t) => {
+test('summary: a fold after the log holds the four log counts, the log\'s last update, the suggestions and the open improvement and intake tasks', (t) => {
   const { dir, box } = journalDir(t);
   recordRun(dir, box, 'run-1', { suggestions: { implement: [1, 2, 3].map((i) => ({ kind: 'task', change: `C${i}`, evidence: 'e' })) }, provenance: 'none' });
   const tasks = Array.from({ length: 10 }, (_, i) => ({ id: `DH-${i + 1}`, title: `T${i + 1}`, stage: 'IDEA', labels: ['improvement'] }))
@@ -489,9 +486,9 @@ test('summary: the page opens above the log with one row of the four log counts,
   const read = (args) => (args[0] === 'optimise' ? { entries: ROW_ENTRIES, halfLifeDays: 7 } : args[0] === 'list' ? { tasks } : { sections: { notes: '' } });
   const body = improvementsView({ key: 'shop', dir, ledger: 'summary' }, { read });
   const first = body.slice(body.indexOf('<div class="detail wide">') + '<div class="detail wide">'.length);
-  const line = first.match(/^<p class="imp-summary">([\s\S]*?)<\/p>/)?.[1];
-  assert.ok(line, 'the first block above the log is the summary row');
-  assert.ok(body.indexOf('<p class="imp-summary">') < body.indexOf('<h2>Optimisation log'));
+  const line = first.match(/<summary>Log and run totals<\/summary><p class="imp-summary">([\s\S]*?)<\/p>/)?.[1];
+  assert.ok(line, 'the totals are folded');
+  assert.ok(body.indexOf('<p class="imp-summary">') > body.indexOf('<h2>Optimisation log'));
   // An overdue entry also counts under its decision; the unknown status counts under none of the three; all 10 open tasks count, not the 8 listed.
   assert.equal(plain(line), '3 kept · 2 still measuring · 1 dropped · 2 overdue for a re-check · log last updated 2026-11-30 · 3 suggestions from runs · 10 open improvement and intake tasks');
   assert.ok(!section(body, 'Optimisation log').includes('opt-summary'), 'the log has no summary line of its own');

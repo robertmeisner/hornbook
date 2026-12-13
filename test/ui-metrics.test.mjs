@@ -19,6 +19,7 @@ const SONNET = 'hornbook-task.review=claude/claude-sonnet-5-5 medium';
 const CATALOGUE = {
   'quality.first_pass_builds': { name: 'First-pass build rate', definition: 'Builds that passed review first time', unit: 'rate', source: 'runs.jsonl and referenced run-record.json files', observed: 'run' },
   'timing.suite.ms': { name: 'Check execution time', definition: 'Time the checks ran', unit: 'ms', source: 'timing.jsonl and checks.json', observed: 'run' },
+  'step.tokens': { name: 'Step tokens', unit: 'tokens', source: 'run-record.json', definition: 'Tokens per step' },
   'step.usd': { name: 'USD by workflow step', definition: 'Cost of a step', unit: 'USD', source: 'run-record.json tokens.nodes', observed: 'step' },
   'flow.throughput': { name: 'Throughput', definition: 'Tasks finished', unit: 'tasks', source: 'pinned local ledger history', observed: 'task' },
   'reliability.incidents': { name: 'Run interruptions', definition: 'Interrupted runs', unit: 'incidents', source: 'runs.jsonl', observed: 'run' },
@@ -110,7 +111,7 @@ const rowOf = (html, name) => {
 
 test('cohort case: each measure is shown per model cohort and no pooled total is presented as a cohort', async (t) => {
   const reader = fakeReader(() => reportOf({
-    current: [row('quality.first_pass_builds', OPUS, 0.5), row('quality.first_pass_builds', SONNET, 0.25), row('step.usd', OPUS, 12.5, { dimensions: { workflow: 'hornbook-task', node: 'review' } }), row('timing.suite.ms', 'none', 61000), row('tools.calls', OPUS, 99)],
+    current: [row('quality.first_pass_builds', OPUS, 0.5), row('quality.first_pass_builds', SONNET, 0.25), row('step.usd', OPUS, 1.25, { dimensions: { workflow: 'hornbook-task', node: 'review' } }), row('timing.suite.ms', 'none', 61000), row('tools.calls', OPUS, 99), row('step.tokens', OPUS, 1000)],
     previous: [row('quality.first_pass_builds', OPUS, 0.75), row('quality.first_pass_builds', SONNET, 0.4)],
   }));
   await withPage(t, reader, async ({ at }) => {
@@ -125,16 +126,18 @@ test('cohort case: each measure is shown per model cohort and no pooled total is
     assert.match(opus, />frontier</);
     assert.match(sonnet, /claude\/claude-sonnet-5-5/);
     assert.match(sonnet, />mid</);
-    assert.match(rowOf(opus, 'First-pass build rate'), /<strong>0\.5<\/strong>/);
-    assert.match(rowOf(sonnet, 'First-pass build rate'), /<strong>0\.25<\/strong>/);
-    assert.ok(!rowOf(sonnet, 'First-pass build rate').includes('<strong>0.5</strong>'), 'a cohort row never carries another cohort value');
-    assert.ok(!body.includes('<strong>0.375</strong>'), 'no value pooled across the two cohorts is shown');
+    assert.match(rowOf(opus, 'First-pass build rate'), /<strong title="0\.5 rate">50%<\/strong>/);
+    assert.match(rowOf(sonnet, 'First-pass build rate'), /<strong title="0\.25 rate">25%<\/strong>/);
+    assert.ok(!rowOf(sonnet, 'First-pass build rate').includes('title="0.5 rate"'), 'a cohort row never carries another cohort value');
+    assert.ok(!body.includes('title="0.375 rate"'), 'no value pooled across the two cohorts is shown');
     const noneBody = (await fetchPage(at('/p/shop/metrics?cohort=none'))).body;
     const none = section(noneBody, 'none');
     assert.match(none, /No model cohort/);
     assert.match(none, /not a total of the cohorts/);
-    assert.match(rowOf(none, 'Check execution time'), /<strong>61000<\/strong> <span class="unit">ms<\/span>/);
+    assert.match(rowOf(none, 'Check execution time'), /<strong title="61000 ms">1 min 01 s<\/strong> <span class="meta">/);
     assert.ok(!/<h2>(Total|All cohorts|Pooled)/i.test(body), 'no heading presents a total as a cohort');
+    assert.match(rowOf(opus, 'USD by workflow step'), /<strong title="1\.25 USD">\$1\.25<\/strong>/);
+    assert.match(rowOf(opus, 'Step tokens'), /<strong title="1000 tokens">1\.0k<\/strong>/);
     assert.match(rowOf(opus, 'USD by workflow step'), /workflow hornbook-task, node review/);
     assert.ok(!body.includes('Tool calls'), 'tool-call measures stay in hb metrics');
     assert.match(body, /runs\.jsonl and referenced run-record\.json files/, 'each measure names its source');
@@ -156,9 +159,12 @@ test('period case: the current and previous windows sit side by side, named by t
     assert.match(body, /Current period<\/span><span class="period-range">2026-11-24T00:00:00\.000Z to 2026-12-01T00:00:00\.000Z</);
     assert.match(body, /Previous period<\/span><span class="period-range">2026-11-17T00:00:00\.000Z to 2026-11-24T00:00:00\.000Z</);
     const first = rowOf(section(body, OPUS), 'First-pass build rate');
-    const cells = [...first.matchAll(/<td>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
-    assert.match(cells[1], /<strong>0\.5<\/strong>/, 'the current window value matches the fixture');
-    assert.match(cells[2], /<strong>0\.75<\/strong>/, 'the previous window value matches the fixture');
+    assert.match(first, /<td data-label="Current">.*<td data-label="Previous">/);
+    assert.match(body, /@media \(max-width:760px\)\{\s*\.cohort table\.metrics\{display:block;min-width:0\}[^@]*?\.cohort table\.metrics tbody tr\{display:grid;grid-template-columns:minmax\(0,1fr\)/);
+    assert.match(body, /\.cohort table\.metrics td\[data-label\]::before\{content:attr\(data-label\)/);
+    const cells = [...first.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
+    assert.match(cells[1], /<strong title="0\.5 rate">50%<\/strong>/, 'the current window value matches the fixture');
+    assert.match(cells[2], /<strong title="0\.75 rate">75%<\/strong>/, 'the previous window value matches the fixture');
     assert.match(body, /<th>Current<\/th><th>Previous<\/th>/);
     const bad = await fetchPage(at('/p/shop/metrics?since=yesterday'));
     assert.match(bad.body, /<strong>Not shown:<\/strong> since must be a UTC date/);
@@ -226,14 +232,14 @@ test('missing case: a measure absent or null in one window is named missing with
   await withPage(t, reader, async ({ at }) => {
     const { body } = await ready(at('/p/shop/metrics'));
     const opus = section(body, OPUS);
-    const cells = (name) => [...rowOf(opus, name).matchAll(/<td>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
+    const cells = (name) => [...rowOf(opus, name).matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1]);
     const [, nullNow, thereBefore] = cells('First-pass build rate');
     assert.match(nullNow, /<span class="gap">missing<\/span> <span class="meta">coverage partial, sample 0 of 6<\/span>/, 'a null value is named missing with its coverage and sample');
-    assert.ok(!/<strong>/.test(nullNow), 'a missing value is not shown as a number');
-    assert.match(thereBefore, /<strong>0\.75<\/strong>/);
+    assert.ok(!/<strong\b/.test(nullNow), 'a missing value is not shown as a number');
+    assert.match(thereBefore, /<strong title="0\.75 rate">75%<\/strong>/);
     const [, absentNow, throughputBefore] = cells('Throughput');
     assert.match(absentNow, /<span class="gap">missing<\/span> <span class="meta">this window reports no row for it<\/span>/, 'a row absent from one window is named missing');
-    assert.match(throughputBefore, /<strong>3<\/strong>/);
+    assert.match(throughputBefore, /<strong>3<\/strong> <span class="unit">tasks<\/span>/);
     assert.match(cells('Run interruptions')[1], /<strong>0<\/strong>/, 'a zero the report gives is shown as the zero it is');
     assert.match(cells('Run interruptions')[2], /<span class="gap">missing<\/span>/);
   });
@@ -299,7 +305,7 @@ test('a long table shows five rows, whole-cohort first, says how many it holds a
     const opus = section(body, OPUS);
     const rows = [...opus.matchAll(/<tr><th scope="row">[\s\S]*?<\/tr>/g)].map((m) => m[0]);
     assert.equal(rows.length, 5, 'the table shows five of its rows');
-    assert.match(rows[0], /<td>whole cohort<\/td><td><strong>77\.5<\/strong>/, 'the whole-cohort row comes first');
+    assert.match(rows[0], /<td data-label="Scope">whole cohort<\/td><td data-label="Current"><strong title="77\.5 USD">\$77\.50<\/strong>/, 'the whole-cohort row comes first');
     assert.match(rows[1], /node node-0000/, 'the rest follow in report order');
     assert.match(opus, /showing 5 of 2000/);
     assert.match(opus, /<a href="\/p\/shop\/metrics\?cohort=[^"]+&amp;group=Cost">/);
@@ -332,7 +338,7 @@ test('starting the page reads nothing; the first request reads the default repor
   await withPage(t, reader, async ({ at }) => {
     assert.deepEqual(reader.calls, [], 'the page started no Metrics read');
     const { body } = await ready(at('/p/shop/metrics'));
-    assert.match(rowOf(section(body, OPUS), 'First-pass build rate'), /<strong>0\.5<\/strong>/);
+    assert.match(rowOf(section(body, OPUS), 'First-pass build rate'), /<strong title="0\.5 rate">50%<\/strong>/);
     await fetchPage(at('/p/shop/metrics'));
     assert.deepEqual(reader.calls, [[], COMPARE, ...TREND], 'the first request read the default address, the comparison and the trend, once');
   }, FIXED);
@@ -350,7 +356,7 @@ test('a request while the read is pending answers at once with a notice that fil
     assert.ok(!waiting.body.includes('data-cohort='), 'no report is shown yet');
     reader.release();
     const { body } = await ready(at('/p/shop/metrics'));
-    assert.match(rowOf(section(body, OPUS), 'First-pass build rate'), /<strong>0\.5<\/strong>/);
+    assert.match(rowOf(section(body, OPUS), 'First-pass build rate'), /<strong title="0\.5 rate">50%<\/strong>/);
     assert.deepEqual(reader.calls.map((c) => c.args), [[], COMPARE, ...TREND], 'one default read, the comparison read and the trend reads, all from the first request');
   }, FIXED);
 });

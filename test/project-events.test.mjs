@@ -258,8 +258,10 @@ test('catching up from a legacy bookmark reads at most three feed lengths with e
   fs.writeFileSync(cursor(dir, 'chat%3Aa'), '{"seq":0,"offset":0}');
   const lines = range(1, 8000).map((seq) => JSON.stringify({ seq, kind: 'run-state' }));
   lines.splice(4001, 0, 'broken');
-  fs.writeFileSync(feed(dir), lines.join('\n') + '\n{"seq":8001}');
-  const size = fs.statSync(feed(dir)).size;
+  const data = lines.join('\n') + '\n{"seq":8001}';
+  const split = data.indexOf('{"seq":7901') + 7;
+  fs.writeFileSync(feed(dir), data.slice(0, split));
+  const size = Buffer.byteLength(data);
   let bytes = 0;
   const read = fs.readSync;
   fs.readSync = (...args) => {
@@ -269,9 +271,10 @@ test('catching up from a legacy bookmark reads at most three feed lengths with e
   };
   try {
     for (let i = 0; i < 8000; i += 50) {
+      if (i === 50) fs.appendFileSync(feed(dir), data.slice(split));
       const page = await readEvents(dir, 'chat:a');
       assert.deepEqual(seqs(page), range(i + 1, i + 50));
-      assert.equal(page.more, 8000 - i - 50);
+      assert.equal(page.more, (i === 0 ? 7900 : 8000) - i - 50);
     }
   } finally { fs.readSync = read; }
   assert.ok(bytes <= 3 * size, `read ${bytes} bytes for a ${size} byte feed`);

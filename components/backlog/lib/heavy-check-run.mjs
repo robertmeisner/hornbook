@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { ADMITTED_ENV, CUSTODY_ENV, heavyCheckSettings, heavyWorkers, loadAverage, processIdentity, withSlotGuard, WORKERS_ENV } from './heavy-checks.mjs';
 
-const [lockFile, heldJson, handoff, command] = process.argv.slice(2);
+const [lockFile, heldJson, handoff, command, watchJson] = process.argv.slice(2);
 if (typeof command !== 'string' || !handoff) process.exit(1);
 
 const held = (() => {
@@ -93,6 +93,13 @@ if (slot) {
   const workers = heavyWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env, slot.project).limit, taken: 1 });
   if (workers !== null) env[WORKERS_ENV] = String(workers);
 }
+let watch;
+if (watchJson && !note && process.platform === 'linux') {
+  const options = JSON.parse(watchJson);
+  const { watchFailures } = await import(options.module);
+  env.HB_LANE_WATCH = '1';
+  watch = watchFailures(options, env, () => finish(1));
+}
 const child = spawn(command, { shell: true, cwd: process.cwd(), stdio: 'inherit', windowsHide: true, env });
 let finishing = false;
 
@@ -131,6 +138,31 @@ function groupMembers() {
 function finish(code) {
   if (finishing) return;
   finishing = true;
+  if (watch) {
+    watch.close();
+    const start = performance.now();
+    const draining = env.HB_TEST_RESULTS + '.running';
+    const done = (cleanupConfirmed) => {
+      const sample = JSON.parse(fs.readFileSync(handoff, 'utf8'));
+      fs.writeFileSync(handoff, JSON.stringify({ ...sample, ...watch.state, cleanupConfirmed }));
+      process.exit(cleanupConfirmed ? code ?? 1 : 1);
+    };
+    const wait = () => {
+      const left = groupMembers();
+      const elapsed = performance.now() - start;
+      if (!left?.length) return done(!!left && !fs.existsSync(draining));
+      if (elapsed >= 10000) return done(false);
+      if (elapsed >= 1000 && !fs.existsSync(draining)) {
+        for (const pid of left) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+      }
+      setTimeout(wait, 25);
+    };
+    if (groupMembers()?.length) {
+      try { process.kill(-process.pid, 'SIGTERM'); } catch {}
+    }
+    wait();
+    return;
+  }
   if (process.platform === 'win32') process.exit(code ?? 1);
   const members = groupMembers();
   if (members && members.length === 0) process.exit(code ?? 1);
@@ -147,8 +179,12 @@ function finish(code) {
 }
 // The stop is named once in the check's log (the host records this stderr): finish() signals this process's own group too.
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
+  if (!finishing && watch) watch.state.interrupted = true;
   if (!finishing) process.stderr.write(`heavy checks: received ${signal}; stopping the check: ${command}\n`);
   finish(128 + (os.constants.signals[signal] ?? 0));
 });
 child.on('error', () => finish(1));
-child.on('exit', (code, signal) => finish(code ?? (signal ? 128 + (os.constants.signals[signal] ?? 0) : 1)));
+child.on('exit', (code, signal) => {
+  if (!finishing && watch && (signal || code >= 128)) watch.state.interrupted = true;
+  finish(code ?? (signal ? 128 + (os.constants.signals[signal] ?? 0) : 1));
+});

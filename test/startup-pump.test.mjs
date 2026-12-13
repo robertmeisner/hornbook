@@ -16,7 +16,20 @@ test('restart, release handover, manual stop and account change', { skip: proces
     fs.writeFileSync(path.join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: id } }));
     fs.writeFileSync(path.join(dir + '-codex', 'auth.json'), JSON.stringify({ tokens: { account_id: id, access_token: env.ANTHROPIC_API_KEY } }));
   }
-  const cli = path.resolve('test/startup-child.mjs');
+  const cli = path.resolve('bin/hb.mjs');
+  env.PROJECT = project;
+  const loader = path.join(home, 'idle.mjs');
+  fs.writeFileSync(loader, `
+    export function resolve(specifier, context, next) {
+      if (context.parentURL?.includes('/bin/hb') && ['../src/pump-continuous.mjs', '../src/startup.mjs'].includes(specifier))
+        return { url: ${JSON.stringify(new URL('./startup-child.mjs', import.meta.url).href)}, shortCircuit: true };
+      return next(specifier, context);
+    }
+  `);
+  fs.appendFileSync(path.join(home, 'manager.mjs'), `
+    import { register } from 'node:module';
+    register('./idle.mjs', import.meta.url);
+  `);
   const command = (...args) => [process.execPath, cli, ...args, '--project', project];
   const manual = command('pump', '--continuous', '--as', 'codex:owner', '--builds', '3', '--grooms', '1', '--land', '--lane', '2');
   const run = ([exe, ...args], status = 0) => {

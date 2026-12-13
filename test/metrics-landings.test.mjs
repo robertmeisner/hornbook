@@ -14,7 +14,7 @@ function write(file, data) {
   fs.writeFileSync(file, JSON.stringify(data));
 }
 function report(project, ...extra) {
-  const result = spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'metrics', '--since', '2026-11-02', '--until', '2026-11-03', ...extra], { cwd: project, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'metrics', '--since', '2026-11-02', '--until', '2026-11-03', ...extra], { cwd: project, encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
 }

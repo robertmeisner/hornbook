@@ -787,6 +787,29 @@ const BUILD_GATES = { verify: 'completed', 'final-gate': 'completed' };
 // DH-1424: a fact the bar's title names, as `duration 1 min 00 s · cost $0.25 · ...`.
 const fact = (bar, key) => hover(bar)?.split(' · ').find((p) => p.startsWith(`${key} `))?.slice(key.length + 1) ?? null;
 
+test('run bars and cards prefer a recorded resolution to partial engine reports', async (t) => {
+  const s = await start(t);
+  const rows = [];
+  const steps = { implement: { state: 'completed', ms: MIN, model: 'sonnet', provider: 'claude' } };
+  const cases = [[213, 'requested only', { requested: 'sonnet' }], [214, 'empty resolution', { resolved: {} }]];
+  for (const [n, , model] of cases) {
+    const id = ID(n);
+    rows.push(...recordedRun(s, id, { steps }));
+    const events = eventsFor(steps);
+    for (const event of events) if (event.data?.binding) event.data.binding.model = model;
+    s.add(runObject({ id, status: 'completed', origin: s.checkout, codebase: s.cb, nodeIds: ['implement'] }), events);
+  }
+  journalOf(s.dir, rows);
+  for (const [n, name] of cases) await t.test(name, async () => {
+    const html = await page(s.url, '/p/shop/workflows/run/' + ID(n));
+    const bar = barOf(html, 'implement');
+    const card = html.split('data-card="implement"')[1]?.split('</aside>')[0];
+    assert.deepEqual([bar.match(/<span class="model">([^<]+)</)?.[1], card?.match(/Runner<\/dt><dd>([^<]+)/)?.[1]],
+      ['claude-sonnet-5-5', 'claude-sonnet-5-5']);
+    assert.doesNotMatch(html, /\[object Object\]/);
+  });
+});
+
 test('run bars and cards use recorded models, then the launch profile, and never guess a missing profile', async (t) => {
   const s = await start(t);
   const workflow = 'hornbook-task';

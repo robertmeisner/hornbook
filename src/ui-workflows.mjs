@@ -235,7 +235,8 @@ function recordFacts(record) {
   const bindings = isObject(record.bindings) ? record.bindings : {};
   for (const id of new Set([...Object.keys(steps), ...Object.keys(bindings)])) {
     const b = isObject(bindings[id]) ? bindings[id] : {}, s = isObject(steps[id]) ? steps[id] : {};
-    Object.assign(at(id), { provider: b.provider ?? s.provider ?? null, model: b.resolvedModel ?? b.requestedModel ?? s.model ?? null, effort: b.effort ?? null });
+    Object.assign(at(id), { provider: b.provider ?? s.provider ?? null,
+      resolvedModel: b.resolvedModel, requestedModel: b.requestedModel, model: s.model, effort: b.effort ?? null });
   }
   return facts;
 }
@@ -302,7 +303,8 @@ export function buildGraph({ definition, events, run, record, now }) {
     const tokens = unknown(d.spend?.tokens) ?? (isObject(d.tokens) ? d.tokens : null);
     const cost = unknown(d.spend?.costUsd) ?? (typeof d.cost_usd === 'number' ? d.cost_usd : undefined);
     const model = binding?.model;
-    const recorded = unknown(model?.resolved) ?? model?.requested ?? (typeof model === 'string' ? model : null) ?? d.model ?? f.model;
+    const recorded = [unknown(model?.resolved), f.resolvedModel, model?.requested, model, d.model, f.requestedModel, f.model]
+      .find((name) => typeof name === 'string' && name.trim());
     const t = isObject(times[id]) ? times[id] : {};
     const started = stamp(d.timing?.startedAt ?? d.attempt?.startedAt ?? d.invocation?.startedAt ?? t.startedAt);
     const duration = d.timing?.durationMs ?? d.duration_ms ?? (state === 'running' && started !== null && now ? Math.max(0, now - started) : t.durationMs ?? f.durationMs);

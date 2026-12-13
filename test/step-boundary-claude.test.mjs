@@ -6,11 +6,17 @@ import net from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { writeJsonFile } from './backlog-helpers.mjs';
-import { protectedControl } from '../src/archon.mjs';
+import { fixtures, git, writeJsonFile } from './backlog-helpers.mjs';
+import { installWorkflows, ledgerFiles, releaseContent, writeWorkflows } from './release-fixture.mjs';
+import { builderIdentity } from '../src/build.mjs';
+import { prepareRun, preflightReport, protectedControl } from '../src/archon.mjs';
+import { doctor, printDoctor } from '../src/doctor.mjs';
+import { engineHome } from '../src/archon-home.mjs';
+import { importHost } from '../src/host.mjs';
+import { lockFingerprint } from '../src/resolve.mjs';
 import { boundaryAdmission, boundaryCommand, boundaryLine, boundaryRunEnv, finishBoundary, probeBoundary, stageBoundary } from '../src/step-boundary.mjs';
 import { CLAUDE_BIN_VAR, KEY_VAR, keyHelperCount, startKeyHelper } from '../src/step-boundary-claude.mjs';
-import { sha256 } from '../src/util.mjs';
+import { hashFile, sha256, walk } from '../src/util.mjs';
 
 // Synthetic only: no real credential, no provider session and no network beyond loopback.
 const KEY = 'sk-ant-api03-SYNTHETICKEYONLYFORTHEOFFLINETEST0123456789';
@@ -164,7 +170,7 @@ let confined = false;
 let why = 'the host cannot confine a protected review';
 try { confined = process.platform === 'linux' && probeBoundary(); } catch (e) { why = e.message; }
 
-function stageFixture() {
+function stageFixture(over = {}) {
   const project = scratch('project');
   const git = (...args) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-C', project, ...args], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   git('init', '-q', '-b', 'main');
@@ -178,8 +184,8 @@ function stageFixture() {
   const head = git('rev-parse', 'HEAD');
   const stand = file(bin, 'client', client);
   const files = pinned();
-  const approved = { route: 'claude', key: { digest: sha256(KEY) }, claude: stand, ...files, workflowFile: file(bin, 'workflow.yaml', 'name: fixture\n') };
-  const pins = { archon: sha256('archon'), codex: 'unused', claude: sha256('plugin') };
+  const approved = { route: 'claude', key: { digest: sha256(KEY) }, claude: stand, ...files, workflowFile: file(bin, 'workflow.yaml', 'name: fixture\n'), ...over.approved };
+  const pins = 'pins' in over ? over.pins : { archon: sha256('archon'), codex: 'unused', claude: sha256('plugin') };
   const boundary = stageBoundary(project, `launch-${path.basename(project)}`, approved, { batchBaseline: head, head, ledger: head }, head, pins);
   writeJsonFile(boundary.dir, 'launch.json', { ...boundary, provider: 'claude', route: 'claude', workflow: 'hornbook-recheck', model: 'opus' });
   return boundary;
@@ -279,4 +285,142 @@ test('protected control accepts the staged provider and rejects another provider
   for (const over of [{ provider: 'pi', route: 'pi' }, { provider: 'claude', route: 'codex' }, { provider: 'codex', route: 'claude' }, { selection: { ledger: 'other' } }, { workflow: 'hornbook-task' }]) {
     assert.throws(() => control(over), /host launch evidence does not match/);
   }
+});
+
+// A project whose installed release maps the recheck's only review step to Claude, built like test/step-boundary.test.mjs
+// builds its Codex release but without Archon: the admission seam stands in for the pinned inputs and the host boundary.
+const ROOT = path.resolve(import.meta.dirname, '..');
+const SOURCE = path.join(ROOT, 'components/workflows');
+const WORKFLOW = 'hornbook-recheck';
+const tool = JSON.parse(fs.readFileSync(path.join(ROOT, 'hornbook.lock.json'))).components.archon;
+
+function claudeProject() {
+  const { root, project } = fixtures.claimed();
+  const env = { ...process.env, HB_HOME: path.join(root, 'hb-home'), HOME: path.join(root, 'home') };
+  const id = 'claude-boundary-fixture';
+  const state = path.join(project, '.harness');
+  const dir = path.join(state, 'releases', id);
+  const shared = path.join(dir, 'archon/hornbook/.shared');
+  fs.mkdirSync(shared, { recursive: true });
+  fs.cpSync(path.join(SOURCE, '.shared'), shared, { recursive: true });
+  fs.cpSync(path.join(state, 'bin'), path.join(dir, 'bin'), { recursive: true });
+  const components = { archon: tool };
+  const fingerprint = lockFingerprint(components);
+  writeJsonFile(dir, 'harness.lock.json', { lockVersion: 1, name: 'fixture', components, fingerprint });
+  writeJsonFile(shared, 'identity.json', { release: id, lockFingerprint: fingerprint, provider: 'claude', model: 'opus', effort: 'medium' });
+  const entries = [
+    ...walk(shared).map((p) => [`.archon/workflows/hornbook/.shared/${p}`, path.join(shared, p)]),
+    ...walk(path.join(state, 'bin')).map((p) => [`.harness/bin/${p}`, path.join(state, 'bin', p)]),
+  ].sort(([a], [b]) => a < b ? -1 : 1);
+  const coreDigest = sha256(entries.map(([p, f]) => `${p}\0${hashFile(f)}\n`).join(''));
+  const text = fs.readFileSync(path.join(SOURCE, WORKFLOW, `${WORKFLOW}.yaml`), 'utf8')
+    .replace('  - id: review\n', '  - id: review\n    provider: claude\n    model: opus\n    effort: medium\n')
+    .replaceAll('{{provider}}', 'claude').replaceAll('{{model}}', 'opus').replaceAll('{{effort}}', 'medium')
+    .replaceAll('{{policy}}', 'Review the fixture.').replaceAll('{{releaseId}}', id).replaceAll('{{coreDigest}}', coreDigest);
+  const facts = writeWorkflows(dir, { [WORKFLOW]: ['provenance', 'final-gate'] }, { [WORKFLOW]: text });
+  const builder = builderIdentity();
+  const content = releaseContent(dir);
+  const files = { ...ledgerFiles(dir), ...Object.fromEntries(walk(path.join(state, 'bin')).map((p) => [`.harness/bin/${p}`, hashFile(path.join(state, 'bin', p))])) };
+  writeJsonFile(dir, 'release.json', { id, content, lockFingerprint: fingerprint, builder, skills: {},
+    components: { archon: { ...tool, enabled: true } }, ...facts, tools: { archon: { ...tool, bin: { 'linux-x64': tool.assets['linux-x64'].name } } },
+    archon: { provider: 'claude', model: 'opus', models: { [WORKFLOW]: { review: { provider: 'claude', model: 'opus' } } } } });
+  writeJsonFile(state, 'active.json', { release: id, content, lockFingerprint: fingerprint, builder });
+  writeJsonFile(state, 'ledger.json', { release: id, files, preexisting: {}, reused: {} });
+  fs.writeFileSync(path.join(state, '.gitignore'), 'releases/\nruns.jsonl\nlast-run*.log\n');
+  installWorkflows(project, dir);
+  git(project, 'add', '-f', '.harness/.gitignore', '.harness/active.json', '.harness/ledger.json', ...Object.keys(files));
+  importHost(ROOT, builder, env);
+  git(project, 'commit', '-qm', 'activate the Claude boundary fixture');
+  return { project, env };
+}
+
+test('doctor, preflight and a launch give one reason for a ready setup, a missing key and an invalid executable', (t) => {
+  const { project, env } = claudeProject();
+  const ready = { ...env, ...baseEnv };
+  const seam = { pinned, enforce: () => true, platform: 'linux-x64' };
+  const probe = { onPath: () => false, auth: () => ({ claude: false, codex: false }), plugins: () => [], claude: () => ({}), codexTrusted: () => false, jevLauncher: () => null, toolInstalled: () => false, local: () => ({ entries: [], skipped: [] }) };
+  const external = { spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 0, dayTokens: 0 }), projects: () => [], admission: seam };
+  const lines = (e) => {
+    const report = doctor(project, { env: e, probe, external });
+    const shown = [];
+    const log = t.mock.method(console, 'log', (line) => shown.push(line));
+    try { printDoctor(report); } finally { log.mock.restore(); }
+    const preflight = preflightReport(project, WORKFLOW, { task: 'DH-1', subject: 'code', requireStepBoundary: true, env: e, admission: seam }).lines;
+    return { report: report.stepBoundary, doctor: shown.find((l) => l.startsWith('step boundary:')), preflight: preflight.find((l) => l.startsWith('step boundary:')) };
+  };
+  const launch = (e) => {
+    const saved = { ...process.env };
+    Object.assign(process.env, e);
+    for (const name of Object.keys(process.env)) if (!(name in e)) delete process.env[name];
+    try { return prepareRun(project, WORKFLOW, '', { task: 'DH-1', subject: 'code', requireStepBoundary: true, launchId: 'agree' }); }
+    catch (error) { return error.message; }
+    finally {
+      for (const name of Object.keys(process.env)) if (!(name in saved)) delete process.env[name];
+      Object.assign(process.env, saved);
+    }
+  };
+
+  const ok = lines(ready);
+  assert.equal(ok.report.available, true, JSON.stringify(ok.report));
+  assert.equal(ok.report.provider, 'claude');
+  assert.equal(ok.doctor, 'step boundary: available for a fresh Claude code recheck');
+  assert.equal(ok.preflight, ok.doctor);
+
+  // Admission fails before any pinned input is read for these two, so the launch (which has no seam) answers the same.
+  for (const [name, bad, reason] of [['a missing key', { ...ready, [KEY_VAR]: undefined }, /set HB_STEP_BOUNDARY_ANTHROPIC_API_KEY/],
+    ['an invalid executable', { ...ready, [CLAUDE_BIN_VAR]: 'claude' }, /absolute Claude executable/]]) {
+    const refused = lines(bad);
+    assert.equal(refused.report.available, false, name);
+    assert.match(refused.report.reason, reason, name);
+    assert.equal(refused.doctor, `step boundary: unavailable (${refused.report.reason})`, name);
+    assert.equal(refused.preflight, refused.doctor, name);
+    assert.equal(launch(Object.fromEntries(Object.entries(bad).filter(([, v]) => v !== undefined))), refused.doctor, name);
+    assert.ok(!JSON.stringify(refused).includes(KEY), name);
+  }
+});
+
+// The pinned Archon executable and the Claude provider plugin, checked by the real admission. This needs the offline
+// fixture folder HB_STEP_BOUNDARY_TEST_PIN_DIR holding the pinned Archon asset, archon-provider-claude and its receipt
+// saved as receipt-claude.json (the same folder serves test/step-boundary.test.mjs, which adds archon-provider-codex and
+// receipt.json); without it these cases print a skip.
+const PIN_DIR = process.env.HB_STEP_BOUNDARY_TEST_PIN_DIR;
+
+test('the pinned Archon and Claude provider plugin are verified, and a tampered copy is refused', { skip: !PIN_DIR && 'HB_STEP_BOUNDARY_TEST_PIN_DIR is not set' }, () => {
+  assert.ok(path.isAbsolute(PIN_DIR), 'HB_STEP_BOUNDARY_TEST_PIN_DIR must name an absolute offline fixture path');
+  const { project, env: base } = claudeProject();
+  const releaseDir = path.join(project, '.harness/releases/claude-boundary-fixture');
+  const release = JSON.parse(fs.readFileSync(path.join(releaseDir, 'release.json')));
+  const home = engineHome(tool.version, { ARCHON_HOME: path.join(path.dirname(project), 'archon') });
+  const env = { ...base, ...baseEnv, ARCHON_HOME: home };
+  const binary = path.join(env.HB_HOME, '.hornbook/tools/archon', tool.version, tool.assets['linux-x64'].name);
+  const plugin = path.join(home, 'plugins/archon-provider-claude');
+  const receipt = path.join(home, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
+  const place = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(path.join(PIN_DIR, from), to); fs.chmodSync(to, 0o700); };
+  const install = () => { place(path.basename(binary), binary); place('archon-provider-claude', plugin); place('receipt-claude.json', receipt); };
+  const admit = () => boundaryAdmission({ release, releaseDir, steps, env, platform: 'linux-x64', enforce: () => true });
+  const tamper = (target) => { const bytes = fs.readFileSync(target); fs.writeFileSync(target, Buffer.concat([bytes, Buffer.from('x')])); };
+
+  install();
+  const ready = admit();
+  assert.equal(ready.available, true, ready.reason);
+  assert.deepEqual([ready.approved.bin, ready.approved.pluginBin, ready.approved.receipt], [binary, plugin, receipt]);
+  for (const [name, target, reason] of [['plugin', plugin, /Claude provider is required/], ['Archon', binary, /pinned Archon 0.19.0 executable is required/]]) {
+    tamper(target);
+    const refused = admit();
+    assert.equal(refused.available, false, name);
+    assert.match(refused.reason, reason, name);
+    install();
+  }
+  const forged = JSON.parse(fs.readFileSync(receipt));
+  forged.files.find((f) => f.path === 'archon-provider-claude').sha256 = sha256('another plugin');
+  fs.writeFileSync(receipt, JSON.stringify(forged));
+  assert.match(admit().reason, /Claude provider is required/);
+  install();
+  fs.rmSync(plugin);
+  assert.match(admit().reason, /Claude provider is required/);
+  install();
+  // The real pins also gate staging: files that match the pins stage, and the Claude route stages no Codex file.
+  const staged = stageFixture({ approved: ready.approved, pins: undefined });
+  assert.ok(fs.existsSync(path.join(staged.root, 'archon/plugins/archon-provider-claude')));
+  assert.equal(fs.existsSync(path.join(staged.root, 'archon/plugins/archon-provider-codex')), false);
 });

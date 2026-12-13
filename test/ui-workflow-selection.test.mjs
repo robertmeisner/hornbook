@@ -46,7 +46,7 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     const run = active.find(r => r.id === key);
     return { ...run, nodes: [{ nodeId: 'live-' + key, state: 'running', durationMs: MIN }] };
   };
-  const records = Array.from({ length: 36 }, (_, i) => {
+  const records = Array.from({ length: 40 }, (_, i) => {
     const run = id(i + 10), step = 'done-' + run;
     const artifacts = path.join(b.root, 'artifacts', 'runs', run);
     fs.mkdirSync(artifacts, { recursive: true });
@@ -75,7 +75,7 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     await evaluate('window.original = document; rows()[1].querySelector(".run-step").click(); answer(0)');
     assert.deepEqual(await evaluate('snapshot()'), expected(2, 'live-'));
     await evaluate('window.late = tick(); pick(2).click(); pick(3).focus()');
-    for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, sessionId);
+    for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? String.fromCharCode(13) : '' }, sessionId);
     await evaluate('answer(3)');
     await evaluate('answer(2)');
     await evaluate('answer(1).then(() => late)');
@@ -100,7 +100,7 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
       document.querySelector('.run-filter input').value = 'draft';
       pick(9).focus(); scrollTo(0, 140); pick(9).click(); answer(0)`);
     await evaluate('window.next = tick(); answer(1).then(() => next)');
-    assert.deepEqual(await evaluate('snapshot()'), expected(44, 'done-'));
+    assert.deepEqual(await evaluate('snapshot()'), expected(48, 'done-'));
     assert.deepEqual(await evaluate(`[location.href, document.querySelector('.run-filter input').value,
       document.querySelector('.run-more').open, document.activeElement === pick(9), scrollY]`), [filtered, 'draft', true, true, 140]);
   });

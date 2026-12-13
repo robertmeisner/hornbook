@@ -432,15 +432,17 @@ const settledRows = (rows, liveById) => rows.map((r) => settledRow(r, liveById.g
 // The first 8 rows, the rest hidden in the same table behind a "Show N more" toggle that is open when it holds the selected
 // run (DH-1837, src/ui-run-row.mjs runList). DH-1472: one line per run. DH-1766: the shared run row's six cells, then
 // Tokens and Cost.
+const rowKey = r => `run:${r.run}:${r.active ? 'active' : r.attempt ?? 0}`;
 function runsTable(project, rows, selected, now) {
   if (!rows.length) return '<p class="empty">No recorded runs and no active runs.</p>';
   // `html` answers the cell's markup (DH-1836: the token form carries its exact count on hover).
   const cell = (v, r, why, html) => (v === null || v === undefined ? dash(why) : v === 'not read' ? dash(r.unread) : html(v));
   const headers = [...RUN_HEADERS, 'Tokens', 'Cost'];
-  const tr = (r) => `<tr data-run="${esc(r.run)}" data-key="run:${esc(r.run)}"${r.run === selected ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, r, now).join('')}
+  const tr = (r) => `<tr data-run="${esc(r.run)}" data-key="${esc(rowKey(r))}"${r === selected ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, r, now,
+    `<button type="button" class="run-pick" aria-pressed="${r === selected}" aria-label="Inspect run ${esc(r.run)}${r.attempt ? ` attempt ${esc(r.attempt)}` : ''}">Inspect</button>`).join('')}
 <td class="num">${cell(r.tokens, r, 'no token count was recorded', tokenCount)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', (v) => esc(money(v)))}</td></tr>`;
   // DH-1372: the table scrolls sideways in its own box on a wide window; on a phone its rows are two lines (DH-1837).
-  return runList('runs', headers, rows.map(tr), { box: 'runs-scroll', key: 'fold:runs', open: rows.findIndex((r) => r.run === selected) >= FOLD_AT });
+  return runList('runs', headers, rows.map(tr), { box: 'runs-scroll', key: 'fold:runs', open: rows.indexOf(selected) >= FOLD_AT });
 }
 
 // The panel beside the table for the selected run, with one timing bar per step (width proportional to its duration).
@@ -547,7 +549,7 @@ function withDefinition(project, drawn, workflow) {
 // DH-1469: the runs come from Archon's run list (ctx.ownRuns, src/ui-own-runs.mjs), which needs no console; a console
 // adds the runs it lists in progress and their live step detail, and a run it lists as settled is not active. `own` is
 // that list's answer ({ runs } or { error }).
-export async function readActive(project, ctx, journal) {
+export async function readActive(project, ctx, journal, visible = () => true) {
   const [live, own] = await Promise.all([liveRuns(project, ctx, journal), ctx.ownRuns ? ctx.ownRuns(project) : { runs: [] }]);
   const listed = new Map(live.runs.map((x) => [x.id, x]));
   const byId = new Map((own.runs ?? []).map(x => [x.id, x]));
@@ -557,7 +559,7 @@ export async function readActive(project, ctx, journal) {
   }
   const active = [...byId.values()].sort((a, b) => (stamp(b.started_at) ?? 0) - (stamp(a.started_at) ?? 0));
   const cache = new Map();
-  const drawable = active.filter((x) => listed.has(x.id)).slice(0, limits(ctx).drawn);
+  const drawable = active.filter((x) => listed.has(x.id) && visible(x, journal)).slice(0, limits(ctx).drawn);
   const drawn = live.reader ? await Promise.all(drawable.map(async (x) => withDefinition(project, await drawRun(live, x, cache), x.workflow_name))) : [];
   const installed = new Map(), plans = new Map();
   const drawnById = new Map(drawn.map(d => [d.run.id, d]));
@@ -588,11 +590,11 @@ export async function readActive(project, ctx, journal) {
 
 // The live reads both pages share: the journal rows, the console list, and the newest active runs drawn. `pick` chooses
 // the verdict rows whose run records are read (the run page: the newest LIMITS.recent).
-async function readRuns(project, ctx, pick = (journal) => journal.verdicts.slice(0, limits(ctx).recent)) {
+async function readRuns(project, ctx, pick = (journal) => journal.verdicts.slice(0, limits(ctx).recent), visible) {
   const journal = readJournal(project.dir);
   const readRecord = runRecordReader(project.dir);
   const recorded = pick(journal).map((v) => recordedRow(v, journal, readRecord));
-  const { live, own, active, cache, drawn, drawnById } = await readActive(project, ctx, journal);
+  const { live, own, active, cache, drawn, drawnById } = await readActive(project, ctx, journal, visible);
   const liveById = new Map(live.runs.map((x) => [x.id, x]));
   return { journal, readRecord, recorded, live, own, active, cache, drawn, drawnById, liveById };
 }
@@ -728,30 +730,64 @@ export function catalogue(project, defs, figures) {
   return `<section class="catalogue"><h2>Available workflows</h2>${howLink(project.key, 'workflows', 'available-workflows')}${body}</section>`;
 }
 
+// A recorded attempt can share its directory with a later resume. Never substitute the latest run for it.
+async function inspectRun(project, ctx, data, row) {
+  const { journal, readRecord, active, drawnById, liveById, live, cache } = data;
+  const { run: id, workflow } = row;
+  if (!ID.test(id)) return null;
+  const run = row.active && active.find(r => r.id === id);
+  const verdict = !run && journal.verdicts.find(v => v.run === id && (v.attempt ?? 0) === (row.attempt ?? 0));
+  let drawn = run && drawnById.get(id);
+  if (drawn) return drawn;
+  if (run && liveById.has(id) && live.reader) drawn = withDefinition(project, await drawRun(live, liveById.get(id), cache), workflow);
+  const state = run && !drawn ? await ctx.runState?.(project, id) : null;
+  const detail = state?.detail;
+  if (detail && (detail.id !== id || runOwner(detail, checkoutOf(project.dir), journal.launched) === 'other')) return null;
+  const artifacts = run && (runArtifactsOf(drawn?.run ?? detail, id) ?? runArtifactsOf(run, id));
+  const sources = runSources(project, id, verdict || { artifacts }, readRecord);
+  const evidence = run ? currentSources(sources, journal, run) : sources;
+  const record = evidence.record;
+  if (!run && (!record || (record.attempt ?? 0) !== (row.attempt ?? 0))) return null;
+  if (!drawn && !detail && !record) return null;
+  drawn ||= withDefinition(project, { run: detail ?? (run || { id, workflow_name: workflow, status: record.status }),
+    events: [], errors: [], definition: null }, workflow);
+  drawn.definition = launchPlan(project, journal, id, workflow, evidence, new Map(), verdict?.release) ?? drawn.definition;
+  drawn.summary = summarize(drawn, ctx, detail ? { ...record, ...archonNodes(detail) } : record);
+  return drawn;
+}
+
 async function workflowsView(project, ctx, query) {
   let list;
-  const { journal, readRecord, recorded, live, own, active, drawn, drawnById, liveById } = await readRuns(project, ctx, (j) => (list = listPage(j, query, limits(ctx).recent)).shown);
+  const visible = (run, journal) => matches(list.f, { task: runTask(run, journal), workflow: run.workflow_name, verdict: run.status });
+  const data = await readRuns(project, ctx, j => (list = listPage(j, query, limits(ctx).recent)).shown,
+    (run, journal) => list.f.page === 1 && visible(run, journal));
+  const { journal, readRecord, recorded, live, own, active, drawn, drawnById, liveById } = data;
   const defs = readDefinitions(project.dir);
-  // Active runs sit above the recorded rows on page 1 only, under the same filters (the verdict is Archon's status).
-  const matching = active.filter((run) => matches(list.f, { task: runTask(run, journal), workflow: run.workflow_name, verdict: run.status }));
+  const matching = active.filter(run => visible(run, journal));
   const shownActive = list.f.page === 1 ? matching : [];
   const rows = [...activeRows(project, ctx, shownActive, drawnById, journal), ...settledRows(recorded, liveById)];
   const sources = [journal.error ? `The run journal cannot be read: ${journal.error}` : journal.missing ? 'This project has no run journal yet.' : null,
     journal.unreadable ? `${journal.unreadable} unreadable journal line${journal.unreadable === 1 ? ' was' : 's were'} skipped.` : null].filter(Boolean);
-  // The panel and graph follow the shown active rows: the newest drawn one among them, none on later pages.
-  const first = shownActive.map((x) => drawnById.get(x.id)).find(Boolean);
-  const row = first && rows.find((r) => r.run === first.run.id);
-  const counts = [live.reader && shownActive.length && active.length > drawn.length ? `Round, step, tokens and cost are read for the newest ${drawn.length} active runs; the other ${active.length - drawn.length} show a dash, open them in Archon.` : null].filter(Boolean);
+  const row = rows.find(r => rowKey(r) === query?.get('inspect')) ?? rows.find(r => r.active);
+  const chosen = row && await inspectRun(project, ctx, data, row);
+  const summary = chosen?.summary;
+  const title = row && (row.task ?? row.workflow ?? 'Run') + (row.attempt ? ` · attempt ${row.attempt}` : '');
+  const facts = !row ? '' : !row.active && !chosen
+    ? `<p class="unavailable">Details unavailable for run ${esc(row.run)}.</p>`
+    : runPanel(project, { title, row, summary: summary?.unread ? null : summary });
+  const graph = !row ? '' : summary?.graph.nodes.length && !summary.unread
+    ? graphSection(project, chosen, summary, ctx, row.run)
+    : `<p class="unavailable">Step graph unavailable for run ${esc(row.run)}. ${(chosen?.errors ?? []).map(e => `${esc(e.source)} is unavailable: ${esc(e.reason)}.`).join(' ')}</p>`;
+  const counts = [live.reader && shownActive.length > drawn.length ? `Round, step, tokens and cost are read for the newest ${drawn.length} active runs; the other ${shownActive.length - drawn.length} show a dash, open them in Archon.` : null].filter(Boolean);
   const outOfRange = list.f.page > 1 && !list.shown.length;
-  const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, rows, first?.run.id, ctx.now);
+  const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, rows, row, ctx.now);
   // DH-1687: today's strip and the run list update themselves; the filter form between them stays as the person set it.
   const table = `<div data-live="today">${todayStrip(journal, readRecord, ctx)}</div>${filterForm(project, list)}<div data-live="runs">${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length + active.length, matching.length)}${outOfRange ? '' : empty}</div>`;
   const archon = archonLink(ctx);
   const region = (key, body) => `<div data-live="${key}"><div data-key="${key}" style="display:contents">${body}</div></div>`;
   return `<h1>Workflows</h1>${howLink(project.key, 'workflows', 'the-run-list')}
-${archon ? `<p class="archon-open">${archon}</p>\n` : ''}${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(ctx, live, own)}${drawn.filter((d) => drawnById.get(d.run.id) !== first).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
-${first ? split(table, region('run-panel', runPanel(project, { title: row.task ?? row.workflow ?? 'Active run', row, summary: first.summary })),
-    region('run-graph', graphSection(project, first, first.summary, ctx, first.run.id))) : table}
+${archon ? `<p class="archon-open">${archon}</p>\n` : ''}${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(ctx, live, own)}${drawn.filter((d) => d !== chosen).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
+${split(table, region('run-panel', facts), region('run-graph', graph))}
 ${catalogue(project, defs, usualFigures(journal, readRecord, defs.map((d) => d.name), ctx))}`;
 }
 
@@ -968,7 +1004,12 @@ details.fold{margin:8px 0 0}
 .when time[title],.dash{cursor:help}.dash{color:var(--muted)}
 .run-step .live-dot{margin-right:6px;vertical-align:middle;color:var(--accent)}
 .chip{display:inline-block;padding:1px 10px;border-radius:var(--radius-pill);font-size:var(--text-xs);font-weight:600;background:var(--glass-2);color:var(--muted);white-space:nowrap;box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 18%,transparent)}
-.run-panel{flex:1 1 260px;max-width:380px;margin:0}
+.run-panel{flex:1 1 260px;max-width:380px;min-width:0;overflow-wrap:anywhere;margin:0}
+.runs-main tr[data-run]{cursor:pointer}
+.run-pick{margin-left:8px;padding:3px 8px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);font:inherit;font-size:var(--text-xs);background:var(--glass-2);color:var(--text);cursor:pointer}
+.run-pick[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent)}
+@media (scripting:none){.run-pick{display:none}.runs-main tr[data-run]{cursor:auto}}
+@media (max-width:760px){.run-panel{max-width:100%;flex-basis:100%}}
 .run-panel h3{margin:16px 0 10px;padding-top:14px;border-top:1px solid var(--glass-line)}
 .panel-facts{display:grid;gap:6px;margin:0;font-size:var(--text-md)}.panel-facts div{display:grid;grid-template-columns:110px minmax(0,1fr)}.panel-facts dt{color:var(--muted)}.panel-facts dd{margin:0}
 .timings{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:var(--text-sm)}
@@ -1027,7 +1068,7 @@ table.runs tbody tr:has(.sign-running)::after{content:"";position:absolute;inset
 export const WORKFLOWS_VIEW = {
   id: 'workflows', label: 'Workflows', manual: 'workflows', keepOnSwitch: true, style: WORKFLOW_STYLE + FLOW_STYLE + DETAIL_STYLE + RUN_LIST_STYLE,
   icon: '<svg class="icon workflows" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2" width="4.5" height="4" rx="1"/><rect x="9.75" y="2" width="4.5" height="4" rx="1"/><rect x="5.75" y="10" width="4.5" height="4" rx="1"/><path d="M4 6v1.5c0 .8.6 1.5 1.5 1.5H8m4-3v1.5c0 .8-.6 1.5-1.5 1.5H8m0 0v1"/></svg>',
-  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn. The run list and the strip above it update every 15 seconds while you look at the page, a changed or new run briefly highlighted. The title and header card of a run in progress update every 15 seconds too. The page reloads when the step changes or Hornbook records the verdict. The strip above the runs sums up today\'s recorded runs whatever the filters; hover a run\'s workflow for its run id. Each run is the same row here, on the Overview\'s Running now and on a task\'s page: Task, Workflow, State, Step, When and Elapsed. A workflow shows without its leading hornbook-, as task; hover it for the full name. On a phone each row reads as two lines: the task first, then the other cells, muted and joined by \' · \', a dash-only cell left out. The first 8 rows show and the rest fold behind Show N more in the same table; it opens itself when it holds the selected run and stays open across the update. The range line counts the runs in progress as the first rows of page 1. When reads as \'9 min ago\', the start of a run in progress or the end of a settled one; hover it for the exact time. Durations read as \'9 min 35 s\'. A settled run\'s verdict, time, tokens and cost come from the project\'s run journal and run records; an active run\'s from Archon. A running run has a pulsing dot beside Running and a clock that keeps counting; on its page a bar shows its steps done, the running step pulses, and its time is set against the workflow\'s usual time, amber and saying by how much past it. Finished runs stay still. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon.',
+  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn. Click a row outside its links or use Inspect to see the run and its timings beside the list and its graph below. Task opens the task and Workflow opens the full run. The list, today’s strip and both panels update every 15 seconds. Your choice stays while its row is on this page. Otherwise the newest matching active run is selected, or none if there are no active runs. The title and header card of a run in progress update every 15 seconds too. The full run page reloads when the step changes or Hornbook records the verdict. The strip above the runs sums up today\'s recorded runs whatever the filters; hover a run\'s workflow for its run id. Each run is the same row here, on the Overview\'s Running now and on a task\'s page: Task, Workflow, State, Step, When and Elapsed. A workflow shows without its leading hornbook-, as task; hover it for the full name. On a phone each row reads as two lines: the task first, then the other cells, muted and joined by \' · \', a dash-only cell left out. The first 8 rows show and the rest fold behind Show N more in the same table; it opens itself when it holds the selected run and stays open across the update. The range line counts the runs in progress as the first rows of page 1. When reads as \'9 min ago\', the start of a run in progress or the end of a settled one; hover it for the exact time. Durations read as \'9 min 35 s\'. A settled run\'s verdict, time, tokens and cost come from the project\'s run journal and run records; an active run\'s from Archon. A running run has a pulsing dot beside Running and a clock that keeps counting; on its page a bar shows its steps done, the running step pulses, and its time is set against the workflow\'s usual time, amber and saying by how much past it. Finished runs stay still. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon.',
   route: async ({ project, parts, query, ctx }) => {
     const artifact = parts.length >= 7 && parts[3] === 'run' && parts[5] === 'artifact';
     const def = parts.length === 5 && parts[3] === 'def';

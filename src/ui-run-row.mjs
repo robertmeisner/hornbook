@@ -43,7 +43,7 @@ export const settledRow = (r, status) => ({
 
 // The six cells of one run as <td> markup. r: { run, attempt, task, workflow, verdict, status, active, started (ms), at
 // (ISO: the start of an active run, the end of a settled one), step, unread, elapsed, elapsedWhy, usualMs }; now: ms.
-export function runCells(project, r, now) {
+export function runCells(project, r, now, control = '') {
   // DH-1683: a paused run has no dot, but its clock and bar stay.
   const live = counts(r), timed = Boolean(r.active) && Number.isFinite(r.started);
   const step = r.step === null || r.step === undefined ? dash('no step recorded') : r.step === 'not read' ? dash(r.unread ?? 'not read') : `${live ? LIVE : ''}${esc(r.step)}`;
@@ -51,7 +51,7 @@ export function runCells(project, r, now) {
     : r.elapsed ? esc(r.elapsed) : dash(r.elapsedWhy ?? 'no start or end time recorded');
   return [
     `<td class="run-lead">${typeof r.task === 'string' && TASK.test(r.task) ? taskLink(project.key, r.task) : dash('no task recorded')}</td>`,
-    `<td>${workflowLink(runHref(project, r.run), r.workflow, idTitle(r.run, r.attempt, r.status))}</td>`,
+    `<td>${workflowLink(runHref(project, r.run), r.workflow, idTitle(r.run, r.attempt, r.status))}${control}</td>`,
     `<td>${r.verdict ? sign(r.verdict) : dash('no verdict recorded yet')}</td>`,
     `<td class="run-step">${step}</td>`,
     `<td class="when">${ago(r.at, now, r.active ? 'Started' : 'Ended')}</td>`,

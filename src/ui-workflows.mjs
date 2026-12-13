@@ -46,7 +46,7 @@ const stamp = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : null);
 // ---- the run journal and its records (recorded history, no console needed) ----
 
 export function readJournal(dir) {
-  const out = { verdicts: [], profiles: new Map(), launches: new Map(), launched: new Set(), homes: new Set(), unreadable: 0, missing: false, error: null };
+  const out = { verdicts: [], resumes: new Map(), profiles: new Map(), launches: new Map(), launched: new Set(), homes: new Set(), unreadable: 0, missing: false, error: null };
   let content;
   try { content = readRunJournal(dir); } catch (e) { out.error = e.message; return out; }
   if (content === null) { out.missing = true; return out; }
@@ -55,6 +55,9 @@ export function readJournal(dir) {
     if (invalid) { out.unreadable++; continue; }
     if (!isObject(row) || typeof row.run !== 'string') continue;
     out.launched.add(row.run);
+    if (row.recovery === 'resume' && Number.isSafeInteger(row.attempt) && row.attempt > (out.resumes.get(row.run) ?? 0)) {
+      out.resumes.set(row.run, row.attempt);
+    }
     // The host can write the profile separately from the launch receipt.
     if (row.profile?.id && !out.profiles.has(row.run)) out.profiles.set(row.run, row.profile);
     // DH-1693: the Archon homes the project's runs ran under, read beside the default one.
@@ -241,8 +244,9 @@ function recordFacts(record) {
   const bindings = isObject(record.bindings) ? record.bindings : {};
   for (const id of new Set([...Object.keys(steps), ...Object.keys(bindings)])) {
     const b = isObject(bindings[id]) ? bindings[id] : {}, s = isObject(steps[id]) ? steps[id] : {};
+    // stepRecords copies the request even on releases without a bindings table.
     Object.assign(at(id), { provider: b.provider ?? s.provider ?? null,
-      resolvedModel: b.resolvedModel, requestedModel: b.requestedModel, model: s.model, reportedEffort: s.effort, attempt: b.attempt ?? s.attempt ?? at(id).attempt, effort: b.effort ?? null });
+      resolvedModel: b.resolvedModel, requestedModel: b.requestedModel ?? s.model, model: s.model, reportedEffort: s.effort, attempt: b.attempt ?? s.attempt ?? at(id).attempt, effort: b.effort ?? null });
   }
   return facts;
 }
@@ -470,6 +474,14 @@ function runProvenance(sources, id) {
   } catch { return null; }
 }
 
+// A resume reuses the artifacts directory until its own record replaces the previous attempt.
+function currentSources(sources, journal, run) {
+  if (!ACTIVE.has(run.status)) return sources;
+  const attempt = run.attempt ?? journal.resumes.get(run.id);
+  return sources?.record && attempt != null && (sources.record.attempt ?? 0) !== attempt
+    ? { ...sources, record: null } : sources;
+}
+
 function launchPlan(project, journal, id, workflow, evidence, cache, verdictRelease) {
   const record = evidence?.record;
   const provenance = record?.provenance?.profile ? record.provenance : runProvenance(evidence, id);
@@ -554,7 +566,7 @@ export async function readActive(project, ctx, journal) {
     const d = drawnById.get(run.id);
     const workflow = run.workflow_name;
     const artifacts = (d || index < limits(ctx).drawn) && (runArtifactsOf(d?.run, run.id) ?? runArtifactsOf(run, run.id));
-    const sources = artifacts ? runSources(project, run.id, { artifacts }, readRecord) : null;
+    const sources = artifacts ? currentSources(runSources(project, run.id, { artifacts }, readRecord), journal, run) : null;
     const plan = launchPlan(project, journal, run.id, workflow, sources, plans);
     if (d) {
       d.definition = plan ?? d.definition;
@@ -877,9 +889,9 @@ async function runView(project, ctx, id, q, query) {
   const drawn = listed ?? withDefinition(project, { run: detail ? { ...detail, workflow_name: detail.workflow_name ?? workflow } : inProgress?.status === 'paused' ? inProgress : { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
     definition: null, errors }, workflow);
   const artifacts = !first && (runArtifactsOf(drawn.run, id) ?? runArtifactsOf(found ?? inProgress, id));
-  const evidence = artifacts ? runSources(project, id, { artifacts }, readRecord) : sources;
+  const evidence = currentSources(artifacts ? runSources(project, id, { artifacts }, readRecord) : sources, journal, inProgress ?? drawn.run);
   drawn.definition = launchPlan(project, journal, id, workflow, evidence, new Map(), first && verdictRow(journal, id)?.release) ?? drawn.definition;
-  const facts = record ?? evidence?.record;
+  const facts = evidence?.record ?? (sources?.refused ? record : null);
   const summary = summarize(drawn, ctx, detail ? { ...facts, ...archonNodes(detail) } : facts);
   // Between the active row and the first verdict, the launch still names the task.
   const row = [...activeRows(project, ctx, active.filter((x) => x.id === id), drawnById, journal), ...settledRows(settled, liveById)][0] ?? journal.launches.get(id);

@@ -1,6 +1,10 @@
 import test from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { TEST_TMP } from './temp-root.mjs';
+import { stepRecords } from '../src/archon.mjs';
 import assert from 'node:assert/strict';
-import { buildGraph } from '../src/ui-workflows.mjs';
+import { buildGraph, readActive, readJournal } from '../src/ui-workflows.mjs';
 import { renderFlow } from '../src/ui-flow.mjs';
 
 test('mixed run keeps requests, resolutions, assignments and reports separate across restarts', () => {
@@ -39,4 +43,40 @@ test('a partial completion keeps only the current start binding', () => {
   ];
   const graph = buildGraph({ events, run: { status: 'completed' }, now: 1000 });
   assert.equal(graph.nodes[0].label, 'actual, requested new, assigned high');
+});
+
+test('step records retain the request even without a bindings table', () => {
+  const steps = stepRecords([{ nodeId: 'work', state: 'completed', execution: { binding: { provider: 'claude', model: { requested: 'opus' } } } }]);
+  const graph = buildGraph({ record: { steps, nodes: { work: 'completed' } }, now: 1000 });
+  assert.equal(graph.nodes[0].label, 'requested opus, effort unknown');
+});
+
+test('missing completion resolution leaves the provider resolution intact', () => {
+  for (const resolved of [{ source: 'unavailable' }, {}, { value: ' ' }]) {
+    const events = [
+      { event_type: 'node_started', step_name: 'work', data: { binding: { model: { requested: 'opus', resolved: { value: 'opus-v2' } }, effort: 'low' } } },
+      { event_type: 'node_completed', step_name: 'work', data: { binding: { model: { resolved } } } },
+    ];
+    assert.equal(buildGraph({ events, run: { status: 'completed' }, now: 1000 }).nodes[0].label, 'opus-v2, requested opus, assigned low');
+  }
+});
+
+test('a list-only resume uses its current attempt even when Archon omits the attempt', async () => {
+  const dir = path.join(TEST_TMP, 'project');
+  const id = 'build-run-1', workflow = 'hornbook-task';
+  const artifacts = path.join(process.env.ARCHON_HOME, 'artifacts', 'runs', id);
+  fs.mkdirSync(artifacts, { recursive: true });
+  fs.mkdirSync(path.join(dir, '.hornbook'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.hornbook', 'runs.jsonl'), [
+    { run: id, workflow, verdict: 'blocked', attempt: 1, artifacts },
+    { run: id, workflow, launch: 'second', recovery: 'resume', attempt: 2 },
+  ].map(row => JSON.stringify(row)).join('\n'));
+  const run = { id, workflow_name: workflow, status: 'running', active_nodes: ['review'], transcript_path: path.join(process.env.ARCHON_HOME, 'logs', id + '.jsonl') };
+  const ctx = { now: 1000, ownRuns: async () => ({ runs: [run] }) };
+  for (const attempt of [2, 1]) {
+    fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({ run: id, workflow, attempt,
+      bindings: { review: { requestedModel: 'opus', resolvedModel: 'model-' + attempt, effort: 'low' } } }));
+    const { active } = await readActive({ dir }, ctx, readJournal(dir));
+    assert.equal(active[0].liveStep, attempt === 2 ? 'review · model-2, requested opus, assigned low' : 'review');
+  }
 });

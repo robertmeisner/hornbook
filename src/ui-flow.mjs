@@ -363,7 +363,7 @@ const unknown = (why = 'not recorded') => `<span class="dash" title="${esc(why)}
 // DH-1425: a step's card: what it is, who ran it, when and for how long, its cost and tokens, the steps it waited for,
 // ran beside (its Flow level) and led to, and its transcript and run-detail links. DH-1794: it is `card-<id>`, the link
 // target of its bar, with a close link; `open` shows it while no element on the page is targeted (an old `?step=` address).
-export function renderStepCard(graph, id, { consoleUrl = null, runId = null, stepHref = null, open = false } = {}) {
+export function renderStepCard(graph, id, { consoleUrl = null, runId = null, stepHref = null, detail, open = false } = {}) {
   const all = graph?.nodes ?? [];
   const n = all.find((x) => x.id === id);
   if (!n) return `<p class="muted step-missing">No step named ${esc(id)} in this run.</p>`;
@@ -384,7 +384,7 @@ export function renderStepCard(graph, id, { consoleUrl = null, runId = null, ste
     ['Waited for', list('waited', n.deps)], ['Ran beside', list('beside', pool.filter((x) => x.id !== id && level.get(x.id) === level.get(id)).map((x) => x.id))],
     ['Led to', list('led', all.filter((x) => x.deps.includes(id)).map((x) => x.id))],
   ], 'card-facts')}
-<p class="card-links">${transcript ? `<a href="${esc(transcript)}" ${newTab(`${id}: transcript`)}>Transcript in Archon</a>` : `Transcript ${unknown('no console address is known, so no transcript link')}`} <a href="#step-${esc(id)}">Step detail below</a></p></aside>`;
+<p class="card-links">${transcript ? `<a href="${esc(transcript)}" ${newTab(`${id}: transcript`)}>Transcript in Archon</a>` : `Transcript ${unknown('no console address is known, so no transcript link')}`} ${detail?.steps?.has(id) ? `<a href="#step-${esc(id)}">Step detail below</a>` : `<span class="muted">${esc(detail?.reason ?? 'No details for this step')}</span>`}</p></aside>`;
 }
 
 // DH-1794: every step's card on a run's page, hidden until its bar's `#card-<id>` link targets it, then pinned to the

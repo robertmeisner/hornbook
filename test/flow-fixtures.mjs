@@ -22,5 +22,5 @@ export const busy = () => {
   const landed = r.find((x) => x.type === 'verify');
   return [...r, { ...landed, at: at(0.5) }, { task: 'OLD', type: 'claim', at: at(80) }, { task: 'OLD', type: 'verify', at: at(73) }];
 };
-// Landing keeps up in the newest window: no `landing behind starts` and no bottleneck.
+// Landing keeps up in the newest window: no warning and no bottleneck.
 export const even = () => rows([20, 50, 50], [20, 20, 20]);

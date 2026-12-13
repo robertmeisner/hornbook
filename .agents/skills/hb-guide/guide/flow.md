@@ -15,11 +15,11 @@ A coordinator sees at a glance when builds start faster than landing can finish 
 
 ```
 flow
-  flow (last 3 days): started 50/day, landed 20/day; VERIFY 70, landing behind starts; estimate: about 5 days for 100 open tasks at 20/day
+  flow (last 3 days): started 50/day, landed 20/day; VERIFY 70; last 24 hours: 20 landed, 50 started, landing is behind; estimate: about 5 days for 100 open tasks at 20/day
   bottleneck: landing (fewer landed than started 2 days running, VERIFY 70); land bigger batches (pump.lane in hornbook.json) or start fewer builds (hb pump --builds)
 ```
 
-- `landing behind starts` is added when fewer tasks landed than started in the newest window.
+- When fewer tasks landed than started in the last 24 hours, the warning shows both counts for that period. This can happen even when landings outpace starts over three days.
 - The estimate is an estimate: open work divided by the slower of the two rates, rounded up to whole days. An estimate under a day is given in whole hours, rounded up, for example `estimate: about 1 hour for 3 open tasks at 95/day`. When that rate is 0 there is none, and the line says which rate, for example `estimate: none (nothing landed in 3 days)`.
 - The `bottleneck: landing` line appears only when fewer landed than started in each of the two newest windows and VERIFY holds more tasks than the landed rate per day. It names the two levers: land more tasks per lane (`pump.lane`) or start fewer builds (`hb pump --builds`).
 

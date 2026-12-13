@@ -34,6 +34,10 @@ write('test/ui-entry.test.mjs', "import { openUi } from '../src/ui.mjs';\nopenUi
 write('test/ui-start.test.mjs', "import { startUi } from './ui-page-helpers.mjs';\nstartUi(null, [], {});\n");
 write('test/ui-decisions.test.mjs', "import { decisions } from '../src/ui-decisions.mjs';\n");
 write('test/other.test.mjs', "import { other } from '../src/other.mjs';\n");
+const counter = 'components/workflows/.shared/test-writes.cjs';
+const counterTest = 'test/dh-1244-check-writes.test.mjs';
+write(counter, 'module.exports = 1;\n');
+write(counterTest, `import writes from '../${counter}';\n`);
 // Documents the copied-documents rule reads, one it does not, and the rule's test.
 for (const doc of ['README.md', 'docs/guide.md', 'docs/guide/local-remote.md', 'docs/costs.md']) write(doc, '# doc\n');
 write('test/backlog-documents.test.mjs', '\n');
@@ -88,6 +92,21 @@ test('a change to a guide page or the guide index selects the opening-summary ru
 });
 
 const ABOUT_TESTS = ['test/workflow-about-shipped.test.mjs', 'test/workflow-about.test.mjs'];
+
+for (const action of ['modify', 'move', 'remove']) {
+  test(`${action} the disk-write counter selects its test with or without a quick pass`, () => {
+    git(dir, 'checkout', '-q', base);
+    if (action === 'modify') write(counter, 'module.exports = 2;\n');
+    if (action === 'move') git(dir, 'mv', counter, 'moved.cjs');
+    if (action === 'remove') git(dir, 'rm', '-q', counter);
+    git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', action);
+    for (const proof of [null, git(dir, 'rev-parse', 'HEAD^{tree}')]) {
+      const selection = changedSelection(base, dir, proof);
+      assert.equal(selection.skippedQuick, Boolean(proof));
+      assert.ok(selection.files.includes(counterTest), counterTest);
+    }
+  });
+}
 
 test('a change to a shipped workflow file selects the workflow description tests', () => {
   change('components/workflows/demo/demo.yaml', 'name: demo\ndescription: changed\n', 'change a shipped workflow');

@@ -720,6 +720,39 @@ test('with ?quality=1, while the 7-day report or the weekly reads are pending, t
   assert.match(OVERVIEW_VIEW.style, /^\.ov-trend-wait\{(?:[^}]*;)?height:\d+px[;}]/m, 'the placeholder has the chart block\'s height');
 });
 
+test('Quality and cost shows No builds without links for a quiet week', async () => {
+  const shop = inProcess('shop', { metrics: stubReader({}, { cohort: () => false }).read });
+  const body = await settleView(() => shop.render(false, [], 'quality=1'));
+  const cells = rows(section(body, 'ov-quality'))[0].slice(1);
+  assert.deepEqual(cells.map(text), ['No builds', 'No builds']);
+  assert.doesNotMatch(cells.join(''), /<a\b/);
+});
+
+for (const [scenario, value, workflow, cohort, expected] of [
+  ['only prior builds left task rows', 0, null, 'none', 'No builds'],
+  ['only grooming ran', 1, 'hornbook-groom', 'hornbook-groom.draft=claude/claude-opus-5-5 high', 'No builds'],
+  ['a build ran with an unknown model', 1, 'hornbook-task', 'unknown', 'Cannot read'],
+  ['run coverage is unavailable', null, null, 'none', 'Cannot read'],
+]) {
+  test(`Quality and cost when ${scenario}`, async () => {
+    const data = report(null, { pass: 1 });
+    const p = data.projects[0];
+    const count = { ...metricRow('runs.count', value), cohort, sampleSize: value ?? 0, sourceCoverage: value === null ? 'unavailable' : 'complete' };
+    p.current.rows.push(count);
+    if (workflow) p.current.rows.push({ ...count, dimensions: { workflow } });
+    if (workflow === 'hornbook-groom') {
+      p.cohorts.push({ key: cohort, workflow, steps: [] });
+      p.current.headline[cohort] = { usdPerTask: { value: 2, sampleSize: 1 } };
+    }
+    if (count.value === 0) p.current.rows.push({ ...metricRow('flow.lead_time', null), size: 'S' });
+    const shop = inProcess('shop', { metrics: async (_, args) => args.length ? report(null) : data });
+    const body = await settleView(() => shop.render(false, [], 'quality=1'));
+    const cells = rows(section(body, 'ov-quality'))[0].slice(1);
+    assert.deepEqual(cells.map(text), [expected, expected]);
+    assert.doesNotMatch(cells.join(''), /<a\b/);
+  });
+}
+
 test('Quality and cost reads only on opening and names measured zeros separately from failed reads', async () => {
   let reads = 0;
   const shop = inProcess('shop', { metrics: headlineReader(0, 0, () => { reads++; }) });

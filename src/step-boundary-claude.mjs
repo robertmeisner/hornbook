@@ -69,8 +69,8 @@ export async function startKeyHelper({ dir, key, upstream = UPSTREAM }) {
   const want = Buffer.from(token);
   const target = new URL(upstream);
   const transport = target.protocol === 'https:' ? https : http;
-  let reject;
-  const rejected = new Promise((resolve) => { reject = resolve; });
+  let markRejected;
+  const rejected = new Promise((resolve) => { markRejected = resolve; });
   const server = http.createServer((req, res) => {
     const sent = Buffer.from(req.headers['x-api-key'] ?? req.headers.authorization?.replace(/^Bearer /, '') ?? '');
     const fail = (code, text) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify({ type: 'error', error: { type: 'hb_helper', message: text } })); };
@@ -82,7 +82,7 @@ export async function startKeyHelper({ dir, key, upstream = UPSTREAM }) {
         reply.resume();
         res.writeHead(reply.statusCode, { 'content-type': 'application/json' });
         res.end(rejection);
-        reject();
+        markRejected();
         return;
       }
       res.writeHead(reply.statusCode, reply.headers);
@@ -91,7 +91,7 @@ export async function startKeyHelper({ dir, key, upstream = UPSTREAM }) {
     out.on('error', () => { if (!res.headersSent) fail(502, 'hb: the Anthropic API could not be reached'); else res.destroy(); });
     req.pipe(out);
   });
-  await new Promise((resolve, reject2) => { server.once('error', reject2); server.listen(0, '127.0.0.1', resolve); });
+  await new Promise((resolve, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', resolve); });
   const helper = { port: server.address().port, token, rejected, close: () => { helpers.delete(dir); server.close(); server.closeAllConnections(); } };
   helpers.set(dir, helper);
   return { ...helper, env: claudeClientEnv(helper) };

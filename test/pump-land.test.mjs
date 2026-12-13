@@ -117,7 +117,7 @@ function project({ priorities = {}, verify = ['DH-1'], lane = null, roles = {}, 
     if (wait) await result.landing;
     return result;
   };
-  return { io, memo, calls, lines, cycle, fastLanes, release: () => { for (const settle of pending.splice(0)) settle(); }, lanes: () => calls.filter((c) => c.startsWith('lane ') && c !== 'lane status'), needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')),
+  return { io, memo, calls, lines, cycle, confirmed, fastLanes, release: () => { for (const settle of pending.splice(0)) settle(); }, lanes: () => calls.filter((c) => c.startsWith('lane ') && c !== 'lane status'), needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')),
     flow: () => calls.filter((c) => /^(lane|confirm )/.test(c) && c !== 'lane status'), confirmedLines: () => lines.filter((l) => l.startsWith('confirmed recheck ')),
     followUps: () => lines.filter((l) => l.startsWith('follow-up: ')) };
 }
@@ -315,6 +315,39 @@ test('a clean recheck is confirmed by the digest of its read, after the check an
   assert.match(p.confirmedLines()[0], /run-DH-2-1 of DH-2/);
   assert.equal(p.lines.filter((l) => l.startsWith('landed')).length, 1, p.lines.join('\n'));
   assert.deepEqual(p.needs(), []);
+});
+
+const blocker = { 'DH-1': { newFindings: [{ id: 'N1', severity: 'blocker' }] } };
+
+test('a blocker is announced once while the check is held, and an older receipt cannot clear it', async () => {
+  const p = project({ held: true, differs: ['DH-1'], proposals: blocker });
+  p.io.history = (task) => [{ type: 'recheck', actor: { id: `archon:run-${task}-0:review` } }];
+  const { landing } = await p.cycle(true, PO, { wait: false });
+  await new Promise((resolve) => setImmediate(resolve));
+  const early = p.needs();
+  p.release();
+  await landing;
+  assert.equal(early.length, 1);
+  assert.match(early[0], /run-DH-1-1 of DH-1.*1 new finding/);
+  assert.deepEqual(p.needs(), early);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane check']);
+});
+
+test('a recheck recorded during the check lets land decide whether findings still block it', async () => {
+  for (const refused of [false, true]) {
+    const p = project({ held: true, differs: ['DH-1'], proposals: blocker, lands: refused ? [new Error('open finding')] : [] });
+    p.io.history = (task) => [...p.confirmed].filter((run) => run.startsWith(`run-${task}-`))
+      .map((run) => ({ type: 'recheck', actor: { id: `archon:${run}:review` } }));
+    const { landing } = await p.cycle(true, PO, { wait: false });
+    await new Promise((resolve) => setImmediate(resolve));
+    p.confirmed.add('run-DH-1-1');
+    p.release();
+    await landing;
+    assert.deepEqual(p.flow(), ['lane prep DH-1', 'laneAsync recheck', 'lane check', 'lane land']);
+    assert.equal(p.needs().length, refused ? 2 : 1);
+    if (refused) assert.match(p.needs()[1], /lane land.*refused.*open finding/);
+    else assert.match(p.lines.at(-1), /^landed DH-1/);
+  }
 });
 
 test('a recheck the pump may not confirm is left with one NEEDS COORDINATOR line and the lane is not landed', async () => {

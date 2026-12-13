@@ -92,3 +92,9 @@ test('a countdown of 5 seconds shows 5 s at load, 3 s two seconds later and 0 s 
   assert.equal(time.textContent, '0 s', 'it stops at zero');
   assert.equal(attrs.get('aria-live'), 'off', 'the countdown is not announced each second');
 });
+
+test('section links clear the top bar and the reveal offset on wide screens and phones', () => {
+  const padding = Number(/scroll-padding-top:(\d+)px/.exec(rule('html'))?.[1]);
+  for (const height of [49, 52]) assert.ok(padding >= height + 22, 'allow for the bar and 22px of travel');
+  assert.match(rule('@keyframes hb-reveal'), /from,to\{transform-origin:top\b/);
+});

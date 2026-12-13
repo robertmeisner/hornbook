@@ -1,6 +1,8 @@
 # Improvements
 
-The Improvements view shows how delivery is made faster or cheaper: what the harness tried, measured and suggested. It opens at `/p/<project>/improvements`, with a summary row of its counts first. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+What the harness tried, measured and suggested.
+
+Open `/p/<project>/improvements` to see which changes are underway, what each promises and whether it worked. Return to the [manual](index.md) or look up a term in the [glossary](glossary.md).
 
 Everything here is recorded text shown as data: the view changes nothing and runs nothing a suggestion names.
 
@@ -8,15 +10,26 @@ Everything here is recorded text shown as data: the view changes nothing and run
 
 ### What it shows
 
-One row per active [optimisation entry](glossary.md#optimisation-entry), grouped under Overdue for a re-check, Still measuring, Keep, Drop and Other, five per group with the rest folded. A row gives the experiment's short title, wrapped to at most two lines, its next check on the right and, under the title, its latest evidence with up to two before and after numbers. The group heading names the decision, so only a row under Overdue for a re-check or Other shows its decision too, and an evidence line that starts with its own day shows that day once. Opening a row shows its card: Why, Measured, Decision, Next check and the evidence lines.
+Select a delivery count to filter the log. Choose **All** to see every group again. Each active [optimisation entry](glossary.md#optimisation-entry) appears once. Overdue checks come first in each group and stay visible even when the group has more than five entries.
+
+**Expected** shows the intended benefit. **Tasks** links to each known task and shows its stage. **Result** shows the decision. A change can be **Done** and still show **still measuring** while the team gathers evidence.
 
 ### The rule
 
-The entries come from the project's optimisation log on the backlog ledger (`hb task optimise list`). The decision is keep for an entry that works, drop for one that fails and still measuring for one that is unclear. An entry's weight halves every half-life since it was last confirmed; once it falls below 0.25, two half-lives after its last confirmation, the entry is flagged and shows Overdue with a re-test or archive mark. Measured shows a pass rate or median wall time only when an evidence line states it as `pass rate a% -> b%` or `median wall time a min -> b min`; nothing is computed.
+The view matches task IDs in the option or rule against the task list at the same ledger revision as the log. Repeated IDs count once. Tasks mentioned only in evidence stay linked there and do not determine delivery.
+
+- **In progress** includes active implementation, review, verification and acceptance, plus changes with some tasks done and others planned.
+- **Planned** covers ideas, refinement and ready work awaiting implementation.
+- **Done** requires every linked task to be done.
+- **Paused** means at least one task is paused and none is actively advancing.
+- **Closed** means all tasks have ended and at least one closed without delivery.
+- **Unmapped** means there is no task ID, a task or its stage is missing or unknown, or the task list is unavailable.
+
+The optimisation log (`hb task optimise list`) records whether the change works (**keep**), fails (**drop**) or remains unclear (**still measuring**). An entry’s weight halves each half-life after confirmation. Below 0.25 it becomes overdue for a re-test or archiving.
 
 ### How to use it
 
-Start with Overdue for a re-check: each entry there needs a new measurement or archiving, which the coordinator records with `hb task optimise`. Read Still measuring for experiments whose evidence is not clear yet, and Keep and Drop for what has been settled.
+Follow a task link to check its progress. Open the row for the full change, latest evidence, measurements, decision and next check. **Measured** shows only comparisons recorded as `pass rate a% -> b%` or `median wall time a min -> b min`. Open **Evidence** for the complete history. The coordinator records re-tests and archives entries with `hb task optimise`.
 
 ## Suggestions from runs
 

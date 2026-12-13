@@ -12,7 +12,7 @@ import { computeTiming, formatTiming, readBuildTiming, readHostTiming, readStepT
 import { qualityCatalogue, qualityRows, readLaneEvidence } from './metrics-quality.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
 import { costMeasures, costRows, receiptLinks, runUsage, taskId } from './metrics-costs.mjs';
-import { cohortSummary, cohortWindow, observedKind, readCohorts, sliceWindow } from './metrics-cohorts.mjs';
+import { cohortSummary, cohortWindow, observedKind, readCohorts, recordedProfile, sliceWindow } from './metrics-cohorts.mjs';
 import { LATER_FIX_MEASURES } from './metrics-later-fixes.mjs';
 import { headline, releasesIn } from './metrics-headline.mjs';
 import { readRunJournal, rounds, runJournalRows, runRecordReader } from './runs.mjs';
@@ -115,6 +115,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     content = readRunJournal(project);
     if (content === null) journal.status = 'missing';
   } catch { journal.status = 'invalid'; }
+  const profiles = new Map();
   const launches = [], statuses = [], runs = [], launchWorkflows = new Map();
   const latest = new Map(), launchesByRun = new Map(), launchTasksByRun = new Map(), claudeConfigByRun = new Map(), launchTasks = new Map();
   for (const { row } of runJournalRows(content)) {
@@ -129,11 +130,14 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       if (!(row.deliveryLaunch || row.launchPending) || row.verdict !== undefined) journal.invalid++;
       continue;
     }
+    if (row.profile != null || row.deliveryLaunch?.profile != null) {
+      profiles.set(row.run, recordedProfile(profiles.get(row.run), row.profile, row.deliveryLaunch?.profile));
+    }
     const observation = { run: row.run, workflow: workflowOf(row.workflow), at: timestamp(row.at), attempt: row.attempt ?? null };
     const status = label(row.status) ?? label(row.state) ?? (row.stopped ? 'stopped' : null);
     const hasStatus = status || row.verdict || row.retired === true;
     const statusAt = row.retired === true ? timestamp(row.retiredAt) : observation.at;
-    const launched = row.launch || row.deliveryLaunch || (!hasStatus && (row.task || row.claudeConfig));
+    const launched = row.launch || row.deliveryLaunch || (!hasStatus && (row.task || row.claudeConfig || (row.profile && row.release)));
     if (object(row.claudeConfig) && label(row.claudeConfig.dir)) {
       claudeConfigByRun.set(row.run, row.claudeConfig);
     }
@@ -161,6 +165,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     if ((launched && observation.at === null) || (hasStatus && statusAt === null)) journal.unknownTimes++;
     if (final.has(row.verdict)) latest.set(row.run, row);
   }
+  for (const launch of launches) if (profiles.has(launch.run)) launch.profile = profiles.get(launch.run);
   const readRecord = runRecordReader(project);
   const finals = [...latest.values()].filter(entry => entry.verdict !== 'launch-failed');
   const tasksOf = entry => (launchTasksByRun.get(entry.run) ?? []).map(launch => launch.task);
@@ -230,8 +235,9 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     const release = startingReleases.size === 1 ? startingReleases.values().next().value : null;
     const linked = launchTasksByRun.get(entry.run) ?? [];
     const task = extractRunTask(workflow, record, [...linked, ...(buildLinks.get(entry.run) ?? [])]);
+    const profile = recordedProfile(profiles.get(entry.run), record.profile, record.provenance?.profile);
     if (metadataOnly(entry)) {
-      if (completed.has(task) && workflow === 'hornbook-task') olderBuilds.push({ run: entry.run, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: record.bindings, release, task });
+      if (completed.has(task) && workflow === 'hornbook-task') olderBuilds.push({ run: entry.run, profile, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: record.bindings, release, task });
       continue;
     }
     const artifactsDir = label(entry.artifacts) ? path.resolve(project, label(entry.artifacts)) : null;
@@ -251,7 +257,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     const provenanceTask = typeof record.provenance?.task === 'string' ? record.provenance.task.match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] : null;
     const usage = runUsage(record, [...launchTasks.get(entry.run) ?? [], ...receipts.links.get(entry.run) ?? [], provenanceTask]);
     const wallMs = completedAt !== null && completedAt > startedAt ? activeWallMs(record) : null;
-    runs.push({ run: entry.run, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: object(record.bindings) ? record.bindings : null, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, usage, wallMs,
+    runs.push({ run: entry.run, profile, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: object(record.bindings) ? record.bindings : null, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, usage, wallMs,
       timing: readBuildTiming(artifactsDir, entry.run), steps: readStepTiming(record, usage.nodes),
       // Review rounds and the check-inapplicability declaration are read here, so the build measures share runs report's rule.
       rounds: rounds(workflow, record), checkApplicable: record.checksNotApplicable?.state !== 'not-applicable' });

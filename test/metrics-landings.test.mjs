@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { landingTimes } from '../src/metrics-landings.mjs';
 import { readMetricSources, timestamp } from '../src/metrics.mjs';
+import { hashFile } from '../src/util.mjs';
 import { releasePath } from '../src/project.mjs';
 import { makeLedgerFixture } from './ledger-history-fixture.mjs';
 
@@ -100,6 +101,25 @@ test('older builds retain distinct completion groups in text and JSON', () => {
   const wider = JSON.parse(report(project, '--json', '2026-11-01')).projects[0].current;
   const landingRows = w => w.rows.filter(r => r.measureId.startsWith('flow.landing.') && r.eligibleCount);
   assert.deepEqual(landingRows(wider), landingRows(current));
+
+  // The bounded read needs only build-3's metadata for this period's completion.
+  const dir = releasePath(project, 'B'), id = 'codex-builds';
+  const yaml = path.join(dir, 'provider-profiles', id, workflow + '.yaml');
+  fs.mkdirSync(path.dirname(yaml), { recursive: true });
+  fs.writeFileSync(yaml, 'nodes:\n  - id: implement\n    provider: codex\n    model: Astra\n    effort: low\n    prompt: work\n');
+  const variant = hashFile(yaml);
+  const models = { [workflow]: { implement: { provider: 'codex', model: 'Astra', effort: 'low' } } };
+  const providerProfiles = { runtime: 'profile-selection', profiles: [{ id, variants: { [workflow]: variant }, models }] };
+  write(path.join(dir, 'provider-profiles.json'), providerProfiles);
+  write(path.join(dir, 'release.json'), { id: 'B', providerProfiles, archon: { models: { [workflow]: { implement: { provider: 'claude', model: 'opus' } } } } });
+  const record = path.join(project, 'build-3', 'run-record.json');
+  write(record, { ...JSON.parse(fs.readFileSync(record)), profile: { id, workflow, variant } });
+  const readBounded = () => readMetricSources(project, undefined, { since: timestamp(at(-1440)), until: timestamp(at(1440)) });
+  const bounded = readBounded();
+  assert.equal(bounded.runs.some(r => r.run === 'build-3'), false);
+  assert.equal(bounded.cohorts.taskCohort('APP-3'), 'hornbook-task.implement=codex/Astra low');
+  write(record, { ...JSON.parse(fs.readFileSync(record)), profile: { id, workflow, variant, source: 'a'.repeat(64) } });
+  assert.equal(readBounded().cohorts.taskCohort('APP-3'), 'unknown');
 });
 
 test('four tasks share one landing and one suite execution', () => {

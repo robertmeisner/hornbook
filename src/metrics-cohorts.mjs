@@ -9,9 +9,11 @@ import { DAY, countWindow, floorDiv, iso, timestamp } from './metrics.mjs';
 import { LATER_FIX_MEASURES, repairLinks } from './metrics-later-fixes.mjs';
 import { qualityRows } from './metrics-quality.mjs';
 import { MODEL_CLASSES, modelClassOf, readProjectModelClasses } from './model-classes.mjs';
+import { parseNodes, providerProfileFacts } from './models.mjs';
+import { supportsSelection, variantText } from './provider-profiles.mjs';
 import { releasePath } from './project.mjs';
 import { firstTimeRound } from './runs.mjs';
-import { bareFileName } from './util.mjs';
+import { bareFileName, sha256 } from './util.mjs';
 
 export const SPECIAL_COHORTS = ['unknown', 'mixed', 'none'];
 export const VIEWS = ['effort-ladder', 'class-ladder', 'provider'];
@@ -30,35 +32,80 @@ export function observedKind(id) {
   return id.startsWith('step.') || id.startsWith('model.') || id === 'timing.step.ms' ? 'step' : 'run';
 }
 
-// The mapping a retained release records, or null when it is not retained, unreadable or maps no steps.
+// Read each retained release once. Verify its roster only if a run selected a profile.
 function readMapping(project, release, cache) {
   if (cache.has(release)) return cache.get(release);
   let mapping = null;
   try {
     if (bareFileName(release)) {
-      const archon = JSON.parse(fs.readFileSync(path.join(releasePath(project, release), 'release.json'), 'utf8')).archon;
-      if (object(archon?.models)) mapping = { models: archon.models, effort: label(archon.effort) };
+      const dir = releasePath(project, release);
+      const retained = JSON.parse(fs.readFileSync(path.join(dir, 'release.json'), 'utf8'));
+      const { archon } = retained;
+      mapping = { models: archon?.models, effort: label(archon?.effort), retained, dir };
     }
   } catch { /* not retained or unreadable */ }
   cache.set(release, mapping);
   return mapping;
 }
 
+// Conflicting or partial selections must never fall back to the release default.
+export function recordedProfile(...records) {
+  let selected = null;
+  for (const p of records) {
+    if (p == null) continue;
+    if (!label(p.id) || !label(p.variant) || (p.workflow != null && !label(p.workflow))) return false;
+    if (p.source != null && !label(p.source)) return false;
+    if (selected && (p.id !== selected.id || p.variant !== selected.variant
+      || (p.source && selected.source && p.source !== selected.source)
+      || (p.workflow && selected.workflow && p.workflow !== selected.workflow))) return false;
+    selected = { id: p.id, variant: p.variant, workflow: p.workflow ?? selected?.workflow, source: p.source ?? selected?.source };
+  }
+  return selected;
+}
+
+function profileModels(mapping, release, names, profile) {
+  const { retained, dir } = mapping;
+  if (retained.id !== release || !label(profile.variant)) return null;
+  if (!Object.hasOwn(mapping, 'profiles')) {
+    mapping.profiles = [];
+    try {
+      const safe = retained.providerProfiles?.profiles?.every(p => bareFileName(p.id)
+        && Object.keys(p.variants ?? {}).every(bareFileName));
+      if (safe) mapping.profiles = providerProfileFacts(retained, dir, { parseNodes }).profiles;
+    } catch { /* an unverifiable roster affects only profiled runs */ }
+  }
+  const matches = mapping.profiles.filter(p => p.id === profile.id);
+  if (matches.length !== 1) return null;
+  const [pick] = matches;
+  const name = names.find(n => Object.hasOwn(pick.variants ?? {}, n));
+  if (!name || (profile.workflow && profile.workflow !== name) || pick.variants[name] !== profile.variant) return null;
+  // The launcher hashes UTF-8 text after effort overrides. The variant digest uses hashFile's byte encoding.
+  if (profile.source != null) {
+    try {
+      if (sha256(variantText(dir, pick.id, name)) !== profile.source) return null;
+    } catch { return null; }
+  }
+  return { [name]: pick.models?.[name] };
+}
+
 // The cohorts of a project's runs and tasks: attached to the sources by readMetricSources.
 export function readCohorts(project, { runs, launches, launchWorkflows, ledger }) {
   const classes = readProjectModelClasses(project);
   const mappings = new Map(), entries = new Map(), perWorkflow = new Map();
-  const mapped = (release, rawName, workflow) => {
-    const id = JSON.stringify([release, rawName, workflow]);
+  const mapped = (release, rawName, workflow, profile) => {
+    if (profile === false) return 'unknown';
+    const id = JSON.stringify([release, rawName, workflow, profile?.id, profile?.variant, profile?.workflow, profile?.source]);
     if (perWorkflow.has(id)) return perWorkflow.get(id);
     const mapping = release && readMapping(project, release, mappings);
     const names = [rawName, workflow].filter(Boolean);
-    const found = mapping && names.find((name) => Object.hasOwn(mapping.models, name) && object(mapping.models[name]));
+    const models = profile && mapping ? profileModels(mapping, release, names, profile) : mapping?.models;
+    const found = object(models) && names.find(name => Object.hasOwn(models, name) && object(models[name]));
     let result = 'unknown';
-    if (found) {
+    const missingProof = !profile && supportsSelection(mapping?.retained?.providerProfiles);
+    if (found && !(missingProof && Object.keys(models[found]).length)) {
       const steps = [];
       let valid = true;
-      for (const [step, binding] of Object.entries(mapping.models[found]).sort(([a], [b]) => (a < b ? -1 : 1))) {
+      for (const [step, binding] of Object.entries(models[found]).sort(([a], [b]) => (a < b ? -1 : 1))) {
         if (!object(binding) || !label(binding.provider) || !label(binding.model)) { valid = false; break; }
         steps.push({ step, provider: binding.provider, model: binding.model, class: modelClassOf(binding.model, classes), effort: label(binding.effort) ?? mapping.effort });
       }
@@ -82,9 +129,13 @@ export function readCohorts(project, { runs, launches, launchWorkflows, ledger }
     });
   };
   const ofRun = new Map();
-  for (const l of launches) if (l.release && !ofRun.has(l.run)) ofRun.set(l.run, mapped(l.release, launchWorkflows?.get(l) ?? l.workflow, l.workflow));
+  for (const l of launches) {
+    if (!l.release || (ofRun.has(l.run) && l.profile == null)) continue;
+    const key = mapped(l.release, launchWorkflows?.get(l) ?? l.workflow, l.workflow, l.profile);
+    ofRun.set(l.run, ofRun.has(l.run) && ofRun.get(l.run) !== key ? 'unknown' : key);
+  }
   for (const run of runs) {
-    const key = mapped(run.release, run.workflowRaw, run.workflow);
+    const key = mapped(run.release, run.workflowRaw, run.workflow, run.profile);
     run.cohort = key !== 'unknown' && key !== 'none' && contradicted(key, run.bindings) ? 'unknown' : key;
     ofRun.set(run.run, run.cohort);
   }

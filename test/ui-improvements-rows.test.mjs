@@ -78,29 +78,40 @@ test('one row layout: log rows, suggestions, lessons and retrospective proposals
 test('a date shows once: a leading day equal to the line\'s day is left out of the row and the Evidence line', () => {
   const rows = logRows();
   for (const id of ['O1', 'O2']) {
-    assert.equal(count(rows[id].summary, DAY), 1, `${id}: the day once in its row`);
+    assert.equal(count(rows[id].summary, DAY), 0, `${id}: the evidence day is folded`);
     const line = rows[id].card.match(/<details class="more">[\s\S]*?<li>([\s\S]*?)<\/li>/)[1];
     assert.equal(count(line, DAY), 1, `${id}: the day once in its Evidence line`);
   }
   assert.ok(rows.O1.card.includes('lane 12 took 40 min.') && rows.O2.card.includes('held on the next batch.'), 'the rest of each line stays');
 });
 
-test('a decision shows once: only Overdue and Other rows hold a decision chip, and every card keeps its Decision fact', () => {
+test('each delivery group has a radio filter and All restores every group', () => {
+  const log = section('Optimisation log');
+  assert.match(log, /type="radio" name="delivery" value="All" checked>All <strong>5/);
+  for (const name of ['In progress', 'Planned', 'Done', 'Paused', 'Closed', 'Unmapped']) {
+    assert.ok(log.includes(`type="radio" name="delivery" value="${name}"${name === 'Unmapped' ? '>' : ' disabled>'}`));
+    assert.ok(IMPROVEMENTS_VIEW.style.includes(`input[value="${name}"]:checked)~[data-delivery]:not([data-delivery="${name}"]){display:none}`));
+  }
+  assert.ok(log.includes('<div data-delivery="Unmapped">'));
+  assert.ok(!IMPROVEMENTS_VIEW.style.includes('input[value="All"]'));
+});
+
+test('each row carries its decision independently of task delivery', () => {
   const rows = logRows();
-  const expect = { O1: ['Keep', false], O2: ['Still measuring', false], O3: ['Drop', false], O4: ['Overdue for a re-check', true], O5: ['Other', true] };
-  for (const [id, [group, chip]] of Object.entries(expect)) {
-    assert.equal(rows[id].group, group, `${id} sits under ${group}`);
-    assert.equal(rows[id].summary.includes('opt-status'), chip, `${id}: ${chip ? 'a' : 'no'} decision chip`);
+  for (const [id, decision] of Object.entries({ O1: 'keep', O2: 'still measuring', O3: 'drop', O4: 'keep', O5: 'retired' })) {
+    assert.equal(rows[id].group, 'Unmapped');
+    assert.ok(rows[id].summary.includes(`>${decision}</span>`));
     assert.match(rows[id].card, /<dt>Decision<\/dt><dd><span class="opt-status[^"]*">[^<]+<\/span><\/dd>/, `${id}: the card's Decision fact`);
   }
 });
 
-test('titles wrap to two lines instead of being cut to one, and no link is capped at 12 characters', () => {
+test('titles wrap instead of being cut to one, and no link is capped at 12 characters', () => {
   for (const name of ['opt-short', 'imp-title']) {
     const rules = rulesFor(name);
     assert.ok(rules.length, `.${name} is styled`);
     assert.ok(rules.every((r) => !r.rule.includes('white-space:nowrap')), `.${name} never keeps to one line`);
-    assert.ok(rules.some((r) => r.rule.includes('-webkit-line-clamp:2')), `.${name} clamps at two lines`);
+    assert.ok(rules.some(r => r.rule.includes('overflow-wrap:anywhere')));
+    if (name === 'imp-title') assert.ok(rules.some(r => r.rule.includes('-webkit-line-clamp:2')));
   }
   assert.ok(!IMPROVEMENTS_VIEW.style.includes('12ch'), 'no rule caps a link at 12 characters');
 });

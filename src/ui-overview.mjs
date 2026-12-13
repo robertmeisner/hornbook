@@ -210,7 +210,7 @@ function reasonCell(reason) {
   if (!reason) return '<td class="ov-reason">no reason recorded</td>';
   const text = reason.trim(), line = text.split(/\r?\n|(?<=failed);\s/i, 1)[0];
   const prefix = line.split(/\s+run: checks?\b/i, 1)[0];
-  const first = /^gate failed:$/i.test(prefix) ? line : prefix;
+  const first = /^gate failed:$/i.test(prefix) ? text.match(/\bFAIL [^\r\n]+/)?.[0] ?? line : prefix;
   if (first === text && text.length <= 120) return `<td class="ov-reason">${esc(text)}</td>`;
   const cut = first.length <= 120 ? first : first.slice(0, 120).replace(/\s+\S*$/, '');
   return `<td class="ov-reason"><details><summary>${esc(cut)}…</summary><div class="ov-reason-full">${esc(text)}</div></details></td>`;

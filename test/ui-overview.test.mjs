@@ -367,6 +367,13 @@ test('the collapsed gate warning identifies the failed check', async () => {
   assert.match(visible, /FAIL test/);
 });
 
+test('a passing check before the failure stays in the full gate log without hiding the failed check', async () => {
+  const reason = 'GATE FAILED: run: checks gate: checks key 66eb1234567890123456789012345678 check limit 9000 s pass lint (npm run lint) FAIL test (npm run test:quick)';
+  const panel = await failedPanel(reason);
+  assert.match(panel.match(/<summary>([^<]*)<\/summary>/)[1], /FAIL test/);
+  assert.ok(panel.includes(`<div class="ov-reason-full">${reason}</div>`));
+});
+
 // DH-1695: the attempts that ended failed, blocked or interrupted in the last 24 hours, under the finished tasks.
 test('Done, last 24 hours lists the failed attempts under the finished tasks: task, title, workflow, step, start and one-line reason, counted apart', async () => {
   const runId = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;

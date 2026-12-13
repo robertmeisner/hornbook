@@ -141,3 +141,20 @@ test('hb help optimise names the review command', () => {
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /^usage: hb optimise review --as host:name \[--json\]$/m);
 });
+
+test('an interrupted review retries the entry without filing a second improvement', () => {
+  const p = fresh();
+  add(p, 'Run the suite twice', ['--date', '2026-11-01']);
+  const opts = { now: at('2026-11-15T12:00:00Z'), compare: report(row('quality.first_pass_builds', 0.8, 0.4)) };
+  assert.throws(() => review(p, { ...opts, task(project, args) {
+    const result = runTask(project, args);
+    if (args[0] === 'improvement') throw new Error('interrupted after filing');
+    return result;
+  } }), /interrupted after filing/);
+  const [filed] = improvements(p);
+  const retry = review(p, opts);
+  assert.deepEqual(retry.entries.map((e) => [e.before, e.status]), [['unclear', 'fails']]);
+  assert.equal(retry.counts.improvementsFiled, 0);
+  assert.deepEqual(improvements(p).map((t) => t.id), [filed.id]);
+  assert.equal(review(p, opts).counts.measured, 0);
+});

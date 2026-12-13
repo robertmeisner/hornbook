@@ -841,3 +841,9 @@ test('stop case: stopping the page aborts the doctor, start and brief reads it g
   clearTimeout(timer);
   for (const [name, read] of Object.entries({ doctor, start, brief })) assert.equal(read.signal?.aborted, true, `the ${name} read's signal is aborted`);
 });
+
+test('Setup sections rely on the shared scroll padding alone', () => {
+  const parts = styleRules().filter(({ sel }) => sel.includes('.setup-part'));
+  assert.ok(parts.length);
+  for (const { decl } of parts) assert.doesNotMatch(decl, /scroll-margin-top\s*:/);
+});

@@ -18,6 +18,9 @@ describe('candidate rechecks before verify', () => {
     task(project, ['record', 'DH-1', 'recheck', '--file', writeJsonFile(t, 'c.json', { subject: 'code', head: candidate, findings: [{ id: 'F1', severity: 'blocker', text: 'the merge drops a guard' }] })], { as: 'claude:reviewer' });
     const open = task(project, ['findings', 'DH-1', '--subject', 'code', '--json']).findings;
     assert.deepEqual(open.map((f) => f.finding), ['F1']);
+    const row = task(project, ['history', 'DH-1', '--json']).history.find((r) => r.receipt === open[0].receipt);
+    assert.equal(row.subject, 'code');
+    assert.equal(row.head, candidate);
     const s = task(project, ['status', 'DH-1', '--json']);
     assert.equal(s.stage, 'VERIFY');
     assert.match(s.gates.find((g) => g.into === 'ACCEPTANCE').reasons.join(' '), /unadjudicated material findings in integration rechecks: .*#F1/);

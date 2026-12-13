@@ -2,6 +2,7 @@
 // each the shared step-state sign: from the step graph the page drew (the newest active runs a console draws), else
 // from the workflow's installed definition with only the step Archon's run list names given a state. A run with no task
 // is titled by the first sentence of its workflow's about, and the open lane gets its own row from laneState.
+import { runStep } from './run-step.mjs';
 import { SIGNS, chip, dash, escapeHtml as esc, signOf, taskLink } from './ui-components.mjs';
 import { duration, stateWord } from './ui-flow.mjs';
 import { laneState } from './lane.mjs';
@@ -25,8 +26,8 @@ function stepsOf(run, drawn, definition) {
   const about = new Map((definition?.nodes ?? []).map((n) => [n.id, n.about ?? null]));
   if (drawn && !drawn.summary.unread && drawn.summary.graph.nodes.length) return drawn.summary.graph.nodes.map((n) => ({ id: n.id, state: n.state, about: n.about ?? about.get(n.id) ?? null }));
   if (!definition?.nodes?.length) return null;
-  const named = typeof run.current_step_name === 'string' ? run.current_step_name : null;
-  return definition.nodes.map((n) => ({ id: n.id, state: n.id === named ? (run.status === 'paused' ? 'waiting' : 'running') : null, about: n.about ?? null }));
+  const named = runStep(run)?.split(', ');
+  return definition.nodes.map((n) => ({ id: n.id, state: named?.includes(n.id) ? (run.status === 'paused' ? 'waiting' : 'running') : null, about: n.about ?? null }));
 }
 
 // One step: the shared sign icon, the step id its accessible name; the step on the move names itself.

@@ -112,8 +112,20 @@ function load(project) {
   return lane;
 }
 
+// A stale worktree registration pointing at a lost commit can break even the ledger fetch.
+function requireLaneHead(project, lane) {
+  if (!exists(lane.worktree) && git(project, 'cat-file', '-e', `${head(lane)}^{commit}`).status !== 0) {
+    throw new Error(`the lane commit ${short(head(lane))} is gone; remove the lane with hb lane drop and build it again`);
+  }
+}
+
 // The lane worktree holds exactly the lane: its head is the last merge and nothing is uncommitted.
-function sound(lane) {
+function sound(lane, project, lines) {
+  if (project && !exists(lane.worktree)) {
+    // A restart can empty the temporary folder while Git still has the worktree registered.
+    outIn(runGitEnv(project, readActive(project).release), project, 'worktree', 'add', '-q', '-f', '--detach', lane.worktree, head(lane));
+    lines.push(`recreated the lane worktree ${lane.worktree} at ${short(head(lane))}`);
+  }
   if (!exists(lane.worktree)) throw new Error(`the lane worktree ${lane.worktree} is gone; remove the lane with hb lane drop and build it again`);
   const at = out(lane.worktree, 'rev-parse', 'HEAD');
   if (at !== head(lane)) throw new Error(`the lane worktree is at ${short(at)}, not the lane head ${short(head(lane))}; remove the lane with hb lane drop and build it again`);
@@ -516,7 +528,10 @@ export function laneCheck(project) {
       const tip = originTip(project, lane);
       const k = tip ? heldOf(project, lane, tip) : 0;
       if (tip) note(project, lane, tip, k, lines);
-      if (!k) sound(lane);
+      if (!k) {
+        requireLaneHead(project, lane);
+        sound(lane, project, lines);
+      }
       const steps = k ? lane.steps.slice(0, k) : lane.steps;
       const release = readActive(project).release;
       const checks = checksOf(project, release);
@@ -793,6 +808,7 @@ export function laneLand(project, { actor }) {
         if (!(show.roles ? [...show.roles.coordinator.actors, ...show.roles.po.actors] : [show.meta.coordinator, show.meta.po, ...(show.coordinators ?? [])]).includes(actor)) throw new Error(`${actor} is not the coordinator (${show.meta.coordinator || 'none'}) or PO (${show.meta.po || 'none'}) of ${s.task}; nothing is pushed or recorded`);
         return show;
       };
+      if (!pushed && !lane.recorded) requireLaneHead(project, lane);
       const shows = steps.map(readShow);
       if (lane.recorded) return landed(project, lane, [`lane ${lane.id} was landed and recorded before; only its cleanup was left`], actor);
       // Only the steps being landed are read: a later merge origin does not hold may have been pruned.
@@ -806,7 +822,7 @@ export function laneLand(project, { actor }) {
       // A push is checked as a first landing is: the lane worktree is the lane, and the pass is valid now. Nothing of the
       // lane is on origin before it, so what an earlier landing left unrecorded or gave up no longer applies.
       if (!pushed) {
-        sound(lane);
+        sound(lane, project, lines);
         if (lane.partial || lane.givenUp?.length) { Object.assign(lane, { partial: null, givenUp: [] }); save(project, lane); }
       }
       const at = T === H ? `the lane head ${short(H)}` : `${short(T)}, the last lane commit ${on(lane)} holds`;

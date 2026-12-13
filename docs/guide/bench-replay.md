@@ -292,9 +292,13 @@ model. It compares every arm with the reference arm: the first arm of the `--arm
 - **Groups.** For each arm other than the reference, in declared order, each cohort is reported overall, per size class
   (S, M, L, XL as present) and per kind of work (`code` or `docs`), headed `<arm> minus <reference>`. For the arm and the
   reference a group gives the solve rate, the regression rate (both over the cards graded yes or no), the median wall
-  time and the total cost. For the pairs it gives the arm's solve rate minus the reference's (without `--arms`, the
+  time and the cost. For the pairs it gives the arm's solve rate minus the reference's (without `--arms`, the
   harness solve rate minus the direct solve rate), with its 95% bootstrap interval, as `hb bench` computes it; a pair
   with an ungraded card is excluded from that difference. Each group names its `arm` and `reference`.
+- **Cost.** Each arm shows the total when every card has a cost, including `$0.00` for zero. If some costs are missing,
+  it shows the known sum and how many cards lack a cost, such as `$2.00 known, 1 of 2 unknown`. If none has a cost,
+  it shows `unknown`. In JSON, `totalCostUsd` is the known sum or `null` when none is known, and `unknownCosts` counts
+  the cards without a cost in that arm and group.
 - **Evidence.** A group with fewer than 5 compared pairs is labelled `not enough evidence`, whatever its numbers say.
 - `--json` prints the work folder, the two file paths and the cohorts. Without it the command prints the report.
 

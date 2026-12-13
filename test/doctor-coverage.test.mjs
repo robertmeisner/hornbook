@@ -96,7 +96,7 @@ for (const method of ['openSync', 'readFileSync']) {
   };
 }`);
 function cli(json) {
-  const r = spawnSync(process.execPath, ['--require', trace, path.resolve('bin/hb.mjs'), 'doctor', ...(json ? ['--json'] : [])], { cwd: root, env, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['--require', trace, path.resolve('bin/hb.mjs'), 'doctor', ...(json ? ['--json'] : [])], { cwd: root, env, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stderr || r.stdout.slice(-500));
   assert.doesNotMatch(r.stdout, /private-(session|command|prompt|output)/);
   return json ? JSON.parse(r.stdout) : r.stdout;
@@ -107,6 +107,8 @@ const text = cli(false);
 test('privacy and metadata-only recheck', () => {
   const reads = fs.readFileSync(path.join(root, 'reads'), 'utf8');
   assert.match(reads, /other0.jsonl/);
+  assert.match(reads, /quota1.jsonl/);
+  assert.match(reads, /quota2.jsonl/);
   assert.doesNotMatch(reads, /other[12].jsonl/);
   const e = report.evidence.find(x => x.workflow === review);
   assert.equal(e?.profile, 'mixed');
@@ -137,6 +139,16 @@ test('recorded-profile rewrite stays with the build', () => {
   assert.equal(report.contexts.find(x => x.rule === 'rtk').claudeStep.state, 'advisory');
   assert.equal(report.evidence[0].profile, 'other');
   assert.match(text, /hornbook-task: run .*profile other\nimplement .*rewritten 1/);
+});
+test('a passed build alone supplies instructions without crediting a skill call', () => {
+  const journal = path.join(state, 'runs.jsonl');
+  writeFile(journal, fs.readFileSync(journal, 'utf8').split('\n')[0]);
+  writeFile(path.join(transcript, 'private-session-0.jsonl'), JSON.stringify({ message: { content: [] } }));
+  const result = cli(true);
+  for (const id of ['ponytail', 'egm', 'ds']) assert.equal(result.components.find(c => c.id === id).exercised, 'unknown');
+  assert.equal(result.evidence[0].steps[0].guidance.ponytail, 'inlined');
+  assert.equal(result.evidence[0].steps[0].guidance.egm, 'absent');
+  runs();
 });
 test('RTK approval, pin and explicit call without rewrite', () => {
   runs(false);

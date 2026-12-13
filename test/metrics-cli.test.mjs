@@ -39,7 +39,7 @@ function invoke(project, args, env = {}) {
 // A source-only reference even when test:bin redirects direct CLI starts to the executable.
 function source(project, setup = '', env = {}) {
   const script = path.join(TEST_TMP, 'metrics-source.mjs');
-  fs.writeFileSync(script, \`\${setup}\nawait import(\${JSON.stringify(pathToFileURL(CLI).href)});\`);
+  fs.writeFileSync(script, `${setup}\nawait import(${JSON.stringify(pathToFileURL(CLI).href)});`);
   return spawnSync(process.execPath, [script, 'metrics', ...current, '--json'], {
     cwd: project, encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true,
   });
@@ -390,16 +390,16 @@ const manyRuns = () => {
 };
 test('a pending Metrics write completes before dispatch returns', () => {
   const f = fixture('pending');
-  const result = source(f.project, \`
+  const result = source(f.project, `
     let pending = false;
     process.stdout.write = (data, done) => {
       pending = true;
       setImmediate(() => { pending = false; done?.(); });
       return true;
     };
-    await import(\${JSON.stringify(pathToFileURL(CLI).href)});
+    await import(${JSON.stringify(pathToFileURL(CLI).href)});
     if (pending) throw Error('Metrics returned before stdout completed');
-  \`);
+  `);
   success(result);
 });
 
@@ -413,15 +413,15 @@ test('compiled evidence uses the matching digest even without source files', () 
   const digest = JSON.parse(JSON.parse(saved).runs.one.key)[0];
   fs.unlinkSync(cache);
   const simulate = hash => {
-    const result = source(f.project, \`
+    const result = source(f.project, `
       import fs from 'node:fs';
-      globalThis.HB_METRICS_HASH = \${JSON.stringify(hash)};
+      globalThis.HB_METRICS_HASH = ${JSON.stringify(hash)};
       const read = fs.readFileSync;
       fs.readFileSync = (file, ...args) => {
         if (file instanceof URL && file.pathname.endsWith('/metrics-tools.mjs')) throw Error('no source');
         return read(file, ...args);
       };
-    \`);
+    `);
     assert.deepEqual(JSON.parse(success(result)), expected);
   };
   simulate(digest);

@@ -141,6 +141,10 @@
       "codex-builds": {
         "mapping": {
           "default": "claude/opus",
+          "hornbook-groom.draft": "codex/gpt-6.3-astra high",
+          "hornbook-groom.grill-structure": "codex/gpt-6.3-astra high",
+          "hornbook-groom.grill-risk": "codex/gpt-6.3-astra high",
+          "hornbook-groom.synthesize": "codex/gpt-6.3-astra high",
           "hornbook-task.implement": "codex/gpt-6.3-astra low",
           "hornbook-task.implement-continue": "codex/gpt-6.3-astra low",
           "hornbook-task.fix": "codex/gpt-6.3-astra low",

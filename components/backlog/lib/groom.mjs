@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NORMATIVE_SECTIONS, RUN_TEXT_WARN, SECTIONS, openQuestions, taskSize, taskCheckFinding } from './format.mjs';
-import { CLOSED, STAGE, activeClaim, countedReceipts, effectiveRoles, holdsRole, withOwner, ended, lastActivity, versionContinues } from './state.mjs';
+import { CLOSED, STAGE, activeClaim, countedReceipts, effectiveRoles, holdsRole, withOwner, ended, lastActivity, liveBranch, versionContinues } from './state.mjs';
+import { git } from './ledger.mjs';
 import { workflowRef } from './remotes.mjs';
 import { SETTINGS_FILES, prospectiveRealpath, statePath, within } from './names.mjs';
 
@@ -224,19 +225,38 @@ export const byOrdinal = (model) => [...model.tasks.values()].sort((a, b) => (a.
 // The claims that hold paths (the tasks in flight), as overlap holders, in ordinal order. Only a task with a claim
 // receipt, or a migrated receipt carrying a legacy claim, can hold one (activeClaim), so no other task is derived (DH-1386).
 const mayHoldClaim = (model, id) => (model.receipts.get(id) ?? []).some((r) => r.type === 'claim' || (r.type === 'migrated' && r.claim));
-export const pathHolders = (model) => byOrdinal(model).flatMap((t) => {
-  if (t.meta.status === CLOSED || !mayHoldClaim(model, t.id)) return [];
-  if (t.meta.status === 'DONE') {
-    // A push after acceptance can put the task back in REVIEW before the next ledger write.
-    const head = model.refs?.get(workflowRef(model, `hb/task/${t.id}`));
-    if (!head) return [];
-    const receipts = model.receipts.get(t.id);
-    const accepted = receipts.findLast((r) => r.type === 'owner-decision' && r.outcome === 'accept');
-    if (accepted && receipts.some((r) => r.type === 'verify' && r.file === accepted.verify && r.reviewedHead === head)) return [];
+function mergedTaskRefs(model, target) {
+  const merged = new Map();
+  const tip = model.refs.get(workflowRef(model, target))
+    ?? (model.route?.key ? null : model.refs.get(`refs/heads/${target}`));
+  if (!tip) return merged;
+  const result = git(model.root, ['for-each-ref', '--merged', tip, '--format=%(objectname) %(refname)', workflowRef(model, 'hb/task')], { allowFail: true });
+  if (result.ok) {
+    for (const line of result.out.split('\n')) {
+      const [sha, ref] = line.split(' ');
+      if (ref) merged.set(ref, sha);
+    }
   }
-  const c = pathClaim(model, t.id);
-  return c ? [{ id: t.id, paths: c.paths ?? [], by: `claimed by ${c.actor.id}` }] : [];
-});
+  return merged;
+}
+
+export function pathHolders(model) {
+  const merged = new Map();
+  return byOrdinal(model).flatMap((t) => {
+    if (t.meta.status === CLOSED || !mayHoldClaim(model, t.id)) return [];
+    if (t.meta.status === 'DONE') {
+      // A reopened dependency alone cannot reserve merged files. A new task tip can.
+      const ref = workflowRef(model, `hb/task/${t.id}`);
+      const head = model.refs?.get(ref);
+      if (!head) return [];
+      const target = liveBranch(model.hb, t.meta.integration) || model.hb?.integration || 'main';
+      if (!merged.has(target)) merged.set(target, mergedTaskRefs(model, target));
+      if (merged.get(target).get(ref) === head) return [];
+    }
+    const c = pathClaim(model, t.id);
+    return c ? [{ id: t.id, paths: c.paths ?? [], by: `claimed by ${c.actor.id}` }] : [];
+  });
+}
 
 // A split parent names the tasks it is to be delivered as in its front matter field `expected_children` (DH-269). While
 // that list is not empty the task is a container, also before its first child exists: it is not approved READY and not

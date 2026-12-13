@@ -99,6 +99,24 @@ describe('backlog flow', () => {
   });
 
 
+  test('verify uses the same number of git processes for one and six integration fences', () => {
+    const { project } = fixtures.tasks(1);
+    const count = (ref) => {
+      const log = path.join(tmp(), 'git.log');
+      const result = run(project, ['verify', '--ref', ref, '--json'], {
+        nodeArgs: ['--import', new URL('./count-git.mjs', import.meta.url).href], env: { HB_TEST_GIT_LOG: log },
+      });
+      assert.equal(result.status, 0, result.stderr + result.stdout);
+      return fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length;
+    };
+    let base = git(project, 'rev-parse', 'origin/hb/backlog');
+    const addFence = () => task(project, ['integration-fence', '--base', base, '--attempt', '0123456789abcdef', '--json']).fence;
+    base = addFence();
+    const one = count(base);
+    for (let i = 1; i < 6; i++) base = addFence();
+    assert.equal(count(base), one);
+  });
+
   test('verify recognises only integration fence shapes and doctor accepts existing fences', () => {
     const { project } = fixtures.tasks(1);
     const base = git(project, 'rev-parse', 'origin/hb/backlog');

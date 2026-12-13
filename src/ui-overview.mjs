@@ -15,6 +15,7 @@ import { hasOpenLanding } from './ui-own-runs.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { stageStrip } from './ui-stage-strip.mjs';
 import { flowFacts, flowLines } from './flow-pace.mjs';
+import { taskIdInRun } from './task-launch.mjs';
 import { runRecordReader } from './runs.mjs';
 import { RUN_HEADERS, idTitle, runCells, runList, workflowLink as runLink } from './ui-run-row.mjs';
 import { NO_CODEBASE, activeRows, readActive, readJournal, runHref } from './ui-workflows.mjs';
@@ -161,28 +162,38 @@ function attemptReason(record, row, step, item) {
     ?? (error && error !== 'no diagnostic output' ? error : null) ?? problems.find((x) => !GATE_SUMMARY.test(x.trim())) ?? item ?? problems[0] ?? null;
   return reason && record?.status === 'cancelled' ? `${reason.trim()} (run cancelled)` : reason;
 }
-function failedAttempts(p, { journal, listed }, now) {
+function failedAttempts(p, { journal, listed, active }, now) {
+  const inWindow = (at) => at > now - DAY && at <= now;
+  const failures = journal.verdicts.filter((v) => UNSUCCESSFUL.has(v.verdict) && inWindow(Date.parse(v.at)));
+  if (!failures.length) return [];
+  const readRecord = runRecordReader(p.dir);
+  const launchTask = (launch) => launch?.task ?? launch?.deliveryLaunch?.task;
+  const recordedTask = (record) => record?.provenance?.criteriaSnapshot?.id ?? taskIdInRun(record?.provenance?.task);
   const latest = new Map();
   function remember(task, workflow, run, at, label) {
-    if (!task || !workflow || !(at > now - DAY && at <= now)) return;
+    if (!task || !workflow || !inWindow(at)) return;
     const key = `${task}:${workflow}`;
     if (!latest.has(key) || latest.get(key).at < at) latest.set(key, { run, at, label });
   }
   for (const v of journal.verdicts) {
-    if (v.verdict !== 'passed') continue;
+    if (v.verdict !== 'passed' || !inWindow(Date.parse(v.at))) continue;
     const launch = journal.launches.get(v.run);
-    remember(launch?.task, launch?.workflow ?? v.workflow, v.run, Date.parse(v.at), 'Passed later');
+    const task = launchTask(launch), workflow = launch?.workflow ?? v.workflow;
+    const record = task && workflow ? null : readRecord(v.artifacts).record;
+    remember(task ?? recordedTask(record), workflow ?? record?.workflow, v.run, Date.parse(v.at), 'Passed later');
   }
-  for (const r of listed) {
-    if (r.verdict === 'running') remember(r.task, r.workflow ?? journal.launches.get(r.run)?.workflow, r.run, r.started, 'Running now');
+  for (const [i, r] of listed.entries()) {
+    if (r.verdict !== 'running') continue;
+    const launch = journal.launches.get(r.run);
+    const task = launchTask(launch) ?? r.task ?? taskIdInRun(active[i].user_message);
+    remember(task, r.workflow ?? launch?.workflow, r.run, r.started, 'Running now');
   }
-  const readRecord = runRecordReader(p.dir);
-  return journal.verdicts.filter((v) => UNSUCCESSFUL.has(v.verdict) && Date.parse(v.at) > now - DAY && Date.parse(v.at) <= now).map((v) => {
+  return failures.map((v) => {
     const record = readRecord(v.artifacts).record;
     const nodes = record?.nodes && typeof record.nodes === 'object' ? Object.entries(record.nodes) : [];
     const step = (nodes.find(([, state]) => state === 'failed') ?? nodes.find(([, state]) => state === 'stopped'))?.[0] ?? null;
     const launch = journal.launches.get(v.run);
-    const task = launch?.task ?? null, workflow = launch?.workflow ?? record?.workflow ?? v.workflow ?? null;
+    const task = launchTask(launch) ?? recordedTask(record), workflow = launch?.workflow ?? record?.workflow ?? v.workflow ?? null;
     const next = latest.get(`${task}:${workflow}`);
     const later = next?.at > Date.parse(v.at) ? next : null;
     const waiting = (p.needsYou ?? []).find((item) => item.id === task) ?? (p.agentQueue ?? []).find((item) => item.id === task);
@@ -197,7 +208,9 @@ function failedAttempts(p, { journal, listed }, now) {
 // A reason as one line, cut at a word near 120 characters; a longer or multi-line one opens in full on a click.
 function reasonCell(reason) {
   if (!reason) return '<td class="ov-reason">no reason recorded</td>';
-  const text = reason.trim(), first = text.split(/\r?\n|(?<=failed);\s|\s+run: checks?\b/i, 1)[0];
+  const text = reason.trim(), line = text.split(/\r?\n|(?<=failed);\s/i, 1)[0];
+  const prefix = line.split(/\s+run: checks?\b/i, 1)[0];
+  const first = /^gate failed:$/i.test(prefix) ? line : prefix;
   if (first === text && text.length <= 120) return `<td class="ov-reason">${esc(text)}</td>`;
   const cut = first.length <= 120 ? first : first.slice(0, 120).replace(/\s+\S*$/, '');
   return `<td class="ov-reason"><details><summary>${esc(cut)}…</summary><div class="ov-reason-full">${esc(text)}</div></details></td>`;

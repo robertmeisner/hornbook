@@ -619,6 +619,26 @@ test('with a run listed and nothing waiting, Needs you is its own one line and R
   assert.ok(!body.includes('nothing is running'), 'no quiet line');
 });
 
+test('Quality and cost keeps the measured line box while loading and on failure', async () => {
+  const shop = inProcess('shop', { metrics: headlineReader(0, 0) });
+  const render = () => shop.render(false, [], 'quality=1');
+  const pending = await render();
+  const measured = await settleView(render);
+  const lab = inProcess('lab', { metrics: async () => { throw new Error('read failed'); } });
+  const failed = await settleView(() => lab.render(false, [], 'quality=1'));
+
+  // Apply the measured font directly to both elements so the shared .gap size cannot win.
+  const rule = /^table\.ov-quality-table td\.ov-num>:is\(a,span\)\{([^}]*)\}/m.exec(OVERVIEW_VIEW.style)?.[1] ?? '';
+  assert.match(rule, /(?:^|;)font-size:var\(--text-lg\)(?:;|$)/);
+  assert.match(rule, /(?:^|;)line-height:inherit(?:;|$)/);
+  assert.doesNotMatch(OVERVIEW_VIEW.style, /^\.ov-value\.ov-wait\{[^}]*(?:height|vertical-align):/m);
+  for (const [body, element] of [[pending, 'span class="ov-value ov-wait"'], [failed, 'span class="gap"'], [measured, 'a href="/p/shop/metrics"']]) {
+    const table = section(body, 'ov-quality').split('</table>')[0];
+    assert.ok(table.includes('<table class="ov-table ov-quality-table">'));
+    assert.equal(table.split(`<td class="ov-num"><${element}`).length - 1, 2, element);
+  }
+});
+
 test('with ?quality=1, while the 7-day report or the weekly reads are pending, the trend and the rate and cost show a placeholder, then the chart', async () => {
   let releaseDefault, releaseWeeks;
   const defaultHeld = new Promise((r) => { releaseDefault = r; });
@@ -652,9 +672,11 @@ test('Quality and cost reads only on opening and names measured zeros separately
   assert.equal(reads, 0);
   const open = async (view) => section(await settleView(() => view.render(false, [], 'quality=1')), 'ov-quality');
   const zero = await open(shop);
+  assert.deepEqual(valueRows(zero), [['shop', ['/p/shop/metrics', '0%'], ['/p/shop/metrics', '$0.00']]]);
   assert.match(zero, /aria-label="[^"]*First-pass build rate[^"]*0%">0%<\/a>/);
   assert.match(zero, /aria-label="[^"]*Cost per task[^"]*\$0.00">\$0.00<\/a>/);
   const failed = await open(inProcess('lab', { metrics: async () => { throw new Error('read failed'); } }));
+  assert.doesNotMatch(rows(failed)[0].slice(1).join(''), /<a\b/);
   assert.deepEqual(rows(failed)[0].slice(1).map(text), ['Cannot read', 'Cannot read']);
 });
 

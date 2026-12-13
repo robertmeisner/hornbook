@@ -1,8 +1,16 @@
 // A binding assigns effort. Only a separate step report can say what was reported.
 const value = (...values) => values.find(x => typeof x === 'string' && x.trim() && x !== 'unknown') ?? null;
 
-export function runModel(binding, data, facts, plan, nodeAttempt) {
-  const attempt = data.attempt?.id ?? nodeAttempt;
+export function completedBinding(start, end) {
+  if (!start || !end || start === end) return end ?? start;
+  const requested = value(end.model?.requested, end.model);
+  const prior = value(start.model?.requested, start.model);
+  if (requested && prior && requested !== prior) return end;
+  return { ...start, ...end, effort: end.effort ?? start.effort,
+    model: { requested: requested ?? prior, resolved: end.model?.resolved ?? start.model?.resolved } };
+}
+
+export function runModel(binding, data, facts, plan, attempt) {
   const live = binding?.model;
   const request = value(live?.requested, live);
   const resolved = live?.resolved;

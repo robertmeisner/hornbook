@@ -30,3 +30,13 @@ test('a later attempt with the same request cannot inherit a resolution or effor
     assert.equal(graph.nodes[0].label, 'requested alias, effort unknown');
   }
 });
+
+test('a partial completion keeps only the current start binding', () => {
+  const events = [
+    { event_type: 'node_started', step_name: 'work', data: { binding: { model: { requested: 'old' }, effort: 'low' } } },
+    { event_type: 'node_started', step_name: 'work', data: { binding: { model: { requested: 'new' }, effort: 'high' } } },
+    { event_type: 'node_completed', step_name: 'work', data: { binding: { model: { resolved: { value: 'actual' } } } } },
+  ];
+  const graph = buildGraph({ events, run: { status: 'completed' }, now: 1000 });
+  assert.equal(graph.nodes[0].label, 'actual, requested new, assigned high');
+});

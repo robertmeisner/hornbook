@@ -112,6 +112,7 @@ export const HELP_VIEW = {
     + '.help-grid>:nth-child(3n+1){--tint:var(--chroma-1)}.help-grid>:nth-child(3n){--tint:var(--chroma-3)}'
     + '.help-card>:last-child,.help-box>:last-child{margin-bottom:0}.help-card h3{margin:0 0 6px}'
     + '.help-card h3>a{color:var(--text);text-decoration:none}.help-card h3 .icon{display:inline;color:var(--accent)}.help-wide{grid-column:1/-1}'
+    + '.help-inner>h2:has(+.help-grid){margin-bottom:16px}'
     + '.help-inner>h2::after,.help-box>h2::after{content:"";display:block;width:32px;height:2px;margin-top:6px;border-radius:var(--radius-sm);background:var(--chroma)}'
     + '.help-points{margin:0;padding-left:18px;font-size:var(--text-md)}.help-points li{margin:4px 0}.help-grid code{overflow-wrap:anywhere}'
     + '.photo-credits{margin:18px 0 0}.photo-credits ul{margin:6px 0 0;padding-left:18px;columns:2 300px;column-gap:28px;font-size:var(--text-sm)}.photo-credits li{margin:0 0 4px;break-inside:avoid}'

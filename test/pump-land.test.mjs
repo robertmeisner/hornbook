@@ -972,3 +972,51 @@ test('only a landing that finishes during the rest starts the next cycle before 
     assert.deepEqual(starts, [0, mode === 'early' ? 0 : 60000], mode);
   }
 });
+
+test('three backlog wakes leave both scheduled cycles intact, including beside a landing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'pump-rest-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const init = git(dir, 'init', '-q');
+  assert.ok(init.ok, init.stderr);
+  const ref = path.join(dir, '.git/refs/remotes/origin/hb/backlog');
+  fs.mkdirSync(path.dirname(ref), { recursive: true });
+  const { ledgerMoved } = pumpModule.projectIo(dir, PO);
+  for (const land of [false, true]) {
+    const p = project({ held: true });
+    const starts = [];
+    let elapsed = 0;
+    p.io.ledgerMoved = ledgerMoved;
+    const run = pump('unused', PO, {
+      ...quiet, land, io: p.io, cycles: 2, sleep: pumpModule.pumpSleep, say: line => p.lines.push(line),
+      now: () => {
+        starts.push(elapsed);
+        fs.writeFileSync(ref, String(starts.length).repeat(40));
+        return NOW + elapsed;
+      },
+    });
+    const tick = async ms => {
+      elapsed += ms;
+      t.mock.timers.tick(ms);
+      await new Promise(setImmediate);
+    };
+    await tick(0);
+    for (let i = 1; i <= 3; i++) {
+      if (i === 3) await tick(12000); // A later change waits only for the next poll.
+      fs.writeFileSync(ref, 'a'.repeat(40));
+      await tick(i === 3 ? 1999 : 9999);
+      assert.equal(starts.length, i);
+      await tick(1);
+      assert.equal(starts.length, i + 1);
+    }
+    await tick(12000);
+    fs.unlinkSync(ref);
+    await tick(47999);
+    assert.equal(starts.length, 4);
+    await tick(1);
+    p.release();
+    await run;
+    assert.deepEqual(starts, [0, 10000, 20000, 34000, 94000]);
+    assert.match(p.lines.at(-1), /^pump ended after its limit of 2 cycles/);
+  }
+});

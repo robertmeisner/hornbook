@@ -15,13 +15,14 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { BRANCH } from '../components/backlog/lib/ledger.mjs';
+import { commonDir, isId } from '../components/backlog/lib/cache.mjs';
 import { openQuestions } from '../components/backlog/lib/format.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
 import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
-import { ACTIVE, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, releaseStaleRun, resolveTaskLaunch, runArtifactsOf, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
+import { ACTIVE, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, releaseStaleRun, resolveTaskLaunch, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
 import { taskReads } from './task-reads.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
@@ -1671,7 +1672,23 @@ export const startArgs = (workflow, task, actor, profile, subject) => ['run', wo
 // The arguments of the real io's hb lane <sub>: land names the actor, and prep marks the lane as this pump's (DH-1973).
 export const laneArgs = (sub, tasks, actor, project) => ['lane', sub, ...tasks, ...(sub === 'prep' ? ['--by-pump'] : []), '--json', ...(sub === 'land' ? ['--as', actor] : []), '--project', project];
 
+// Resolve the route once at connection time. During a rest only the loose ref is read.
+function backlogReader(project) {
+  const common = commonDir(project);
+  if (!common) return;
+  let file;
+  try { file = path.join(common, runRoute(project).ref(BRANCH)); }
+  catch { return; }
+  return () => {
+    try {
+      const id = fs.readFileSync(file, 'utf8').trim();
+      if (isId(id)) return id;
+    } catch { /* Missing or packed refs leave the ordinary interval in charge. */ }
+  };
+}
+
 export function projectIo(project, actor) {
+  const readBacklog = backlogReader(project);
   const show = (id) => ['show', id, '--no-fetch', '--json'];
   // Use effective holders after handover, falling back to file fields for older scripts.
   const rolesOf = (t) => {
@@ -1680,6 +1697,17 @@ export function projectIo(project, actor) {
   const hb = (exec, args, timeout, env, onSpawn) => exec(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, onSpawn, ...startEnv(env) });
   return {
     project,
+    ledgerMoved(wake) {
+      const before = readBacklog?.();
+      if (!before) return;
+      let ticks = 0;
+      const timer = setInterval(() => {
+        if (++ticks < 5) return; // Give every cycle at least ten seconds of rest.
+        const current = readBacklog();
+        if (current && current !== before) wake();
+      }, 2000);
+      return () => clearInterval(timer);
+    },
     runs: () => inventoryRuns(project),
     // Read afresh each cycle, and recorded in the project's state folder each cycle.
     quota: () => ({ readings: readQuota({ env: process.env }).rows, workflows: releaseWorkflowAccounts(project) }),
@@ -1959,18 +1987,19 @@ export async function pump(project, actor, {
     say(`pump started for ${limit} cycle${limit === 1 ? '' : 's'} (builds ${builds}, grooms ${grooms}${total === undefined ? '' : `, total ${total}`}${land ? ', approving clean grooms under pumpConfirm and landing the tasks at VERIFY' : ''})`);
     const seen = drift();
     let places = { builds: null, grooms: null }, why = null;
-    for (let c = 1; c <= limit; c++) {
+    let scheduled = limit;
+    for (let c = 1; c <= scheduled; c++) {
       // An activation leaves this process on the old hb, whose every launch is refused: hand over to the current hb.
       why ||= c > 1 && hbDrift(seen, drift());
       // While a landing with its release is in flight the cycles go on (DH-1965), starting no second landing; the pump
       // hands over once it has ended, on its last cycle, or right after a launch the activated release refused.
-      if (why && (!memo.landing || c === limit || memo.olderHb)) {
+      if (why && (!memo.landing || c === scheduled || memo.olderHb)) {
         // A landing in flight ends before the hand-over, so the new pump never meets this pump's lane; a review in flight
         // ends too, so the new pump's first review never runs beside it.
         memo.reviewController?.abort();
         await memo.landing;
         await memo.review;
-        const left = limit - c + 1;
+        const left = scheduled - c + 1;
         say(`${why}; the pump re-executes on the current hb for the ${left} cycle${left === 1 ? '' : 's'} left`);
         held = false;
         await release();
@@ -1982,13 +2011,16 @@ export async function pump(project, actor, {
       memo.olderHb = false;
       try { places = await pumpCycle({ actor, builds, grooms, total, land, lane, io, say, memo, profile, now: now() }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
       // A hand-over that is due waits for no interval.
-      if (c < limit && !(why && (memo.olderHb || !memo.landing))) {
-        if (!memo.landing) await sleep(intervalMs);
-        else {
-          const wake = Promise.withResolvers();
-          memo.wake = wake.resolve;
-          try { await Promise.race([sleep(intervalMs, wake.promise), wake.promise]); }
-          finally { delete memo.wake; }
+      if (c < scheduled && !(why && (memo.olderHb || !memo.landing))) {
+        const wake = Promise.withResolvers();
+        if (memo.landing) memo.wake = wake.resolve;
+        const stop = io.ledgerMoved?.(() => wake.resolve('backlog'));
+        try {
+          const reason = await Promise.race([sleep(intervalMs, wake.promise), wake.promise]);
+          if (reason === 'backlog') scheduled++;
+        } finally {
+          stop?.();
+          delete memo.wake;
         }
       }
     }

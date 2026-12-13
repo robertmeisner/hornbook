@@ -4,7 +4,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BUILTIN, PARALLEL_DEFAULTS, claimChecks, parallelSettings, pathOverlap, proposeSet, withAdditive } from '../components/backlog/lib/groom.mjs';
+import { BUILTIN, PARALLEL_DEFAULTS, claimChecks, parallelSettings, pathHolders, pathOverlap, proposeSet, withAdditive } from '../components/backlog/lib/groom.mjs';
 import { taskSize } from '../components/backlog/lib/format.mjs';
 import { git, ledgerTip, makeReady, refine, run, setup, task } from './backlog-helpers.mjs';
 
@@ -35,6 +35,29 @@ function model(specs) {
   // has its claim receipt, since pathHolders derives only a task with one (DH-1386).
   return { tasks, derived, children: new Map(), parents: new Map(), receipts: new Map(specs.filter((s) => s.by).map((s) => [s.id, [{ type: 'claim' }]])) };
 }
+
+test('pathHolders derives only running tasks among tasks with claim receipts', () => {
+  const specs = ['DONE', 'IMPLEMENTING', 'CLOSED', 'REVIEW'].map((stage, i) => ({
+    id: `DH-${i + 1}`, stage, paths: [`src/${i}`], by: `codex:w${i}`,
+  }));
+  const backlog = model(specs);
+  for (const { id, stage } of specs) backlog.tasks.get(id).meta.status = stage;
+  // The closed task retains its claim receipt after release.
+  backlog.receipts.get('DH-3').push({ type: 'release' });
+  const calls = [];
+  const derive = backlog.derived;
+  backlog.derived = (id) => {
+    calls.push(id);
+    const state = derive(id);
+    if (state.stage === 'CLOSED') state.claim = null;
+    return state;
+  };
+  assert.deepEqual(pathHolders(backlog), [
+    { id: 'DH-2', paths: ['src/1'], by: 'claimed by codex:w1' },
+    { id: 'DH-4', paths: ['src/3'], by: 'claimed by codex:w3' },
+  ]);
+  assert.deepEqual(calls, ['DH-2', 'DH-4']);
+});
 
 // The AC 8 fixture.
 const AC8 = [

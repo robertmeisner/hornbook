@@ -53,7 +53,7 @@ function aiNodes(workflow, text) {
   return nodes.filter((n) => n.ai).map((node) => {
     const own = lines.map((l, i) => ({ l, i })).filter(({ i }) => owner[i] === node);
     const prompt = span(node, 'systemPrompt');
-    const read = (name) => { const s = span(node, name); return s ? lines.slice(s.from, s.to).join('\n') : ''; };
+    const read = (name) => { const s = span(node, name); return s ? lines.slice(s.from, s.to).filter((_, i) => !comments.has(s.from + i)).join('\n') : ''; };
     // The rules heading `{{skill-rules:ponytail}}` inlines, inside the node's own prompt: a block-scalar line under `prompt:` or `loop:`.
     const rules = ['prompt', 'loop'].some((name) => read(name).split('\n').slice(1).some((l) => l.trim() === '# Ponytail' && l.search(/\S/) > node.keyIndent));
     return {
@@ -66,6 +66,7 @@ function aiNodes(workflow, text) {
       // shortcut: a base policy without a `## Further rules` line has no closing line, so its whole text inlined in a prompt is not recognised; its build warns, and a base pin with the line fixes it.
       policy: (Boolean(prompt) && !node.loop) || own.some(({ l, i }) => !comments.has(i) && !(prompt && i >= prompt.from && i < prompt.to) && (l.includes('.shared/policy.md') || l.includes(NODE_CORE_MARK))),
       ponytail: rules,
+      egm: ['prompt', 'loop'].some((key) => /\.shared\/egm\/[\w-]+\.md\b/.test(read(key))),
     };
   });
 }
@@ -95,9 +96,9 @@ const codexFixed = (rule) => (rule.endsWith('-guard') ? cell('absent', GUARD_COD
 function stepCell(rule, provider, f, nodes) {
   const label = provider === 'claude' ? 'Claude' : 'Codex';
   const fixed = provider === 'codex' ? codexFixed(rule) : null;
-  if (!nodes) return fixed ?? cell('unmeasured', 'no installed workflow file was read under .archon/workflows/hornbook');
+  if (!nodes) return fixed ?? cell('unmeasured', f.problem ?? 'no installed workflow file was read under .archon/workflows/hornbook');
   const mine = nodes.filter((n) => n.provider === provider);
-  if (!mine.length) return cell('absent', `no ${label} AI node in the installed workflow files`);
+  if (!mine.length) return cell('absent', `no ${label} AI node in the workflow files`);
   if (fixed) return fixed;
   const pinned = f.release?.tools?.archon?.version;
   if (provider === 'codex' && rule === 'policy' && CODEX_SYSTEM_PROMPT_READ[pinned] !== 'prepends') {
@@ -119,15 +120,11 @@ function stepCell(rule, provider, f, nodes) {
 }
 
 // The RTK of a step is the pinned one on its PATH as hb-rtk, which the policy's instruction asks the step to use: absent
-// when the release pins no enabled RTK or the pinned file is not installed, else the policy cell's state for the provider,
-// and enforced on a Claude step where a passed run shows a command the user's hook rewrote.
+// when the release pins no enabled RTK or the pinned file is not installed, else the policy cell's state for the provider. Past rewrites belong to individual runs.
 function rtkStepCell(provider, f, nodes) {
   const rtk = pinnedRtk(f.release);
   if (!rtk) return cell('absent', 'the release pins no enabled RTK, so hb-rtk is not on the step PATH');
   if (!f.rtkInstalled) return cell('absent', `the pinned rtk ${rtk.version} is not installed (hb tools), so hb-rtk is not on the step PATH`);
-  if (provider === 'claude' && f.rtkExercised?.value === 'yes' && nodes?.some((n) => n.provider === 'claude')) {
-    return cell('enforced', `a passed run's step shows a command the hook rewrote; ${RTK_STEP}`);
-  }
   const policy = stepCell('policy', provider, f, nodes);
   return cell(policy.state, `${RTK_STEP}; policy: ${policy.reason}`, policy.without);
 }
@@ -166,7 +163,7 @@ function rtkClaude(f) {
 
 function rtkCodex(f) {
   const status = f.codexHook;
-  if (status === 'project hook (trusted)') return cell('enforced', `${status}: .codex/hooks.json rewrites Bash commands through rtk`);
+  if (status === 'project hook (trusted)') return cell('unmeasured', `${status}: approved, use unknown`);
   return !status || /unknown/.test(status) ? cell('unmeasured', status ?? 'hook state not read') : cell('absent', status);
 }
 
@@ -174,9 +171,24 @@ function rtkCodex(f) {
 // files, null when none was read), plugins (claude plugin list rows, null when unreadable), claudeError (an unusable Claude
 // config folder), claudeRtk (null, { unreadable: true } or the hook), codexEntries (local.json entries), codexTrusted (true,
 // false, or null when the Codex config file exists but cannot be read), codexHook (codexHookStatus), blockSkips (live skips
-// of the config block), rtkInstalled (the release's pinned RTK file is on this machine) and rtkExercised (evidence.mjs).
+// of the config block), rtkInstalled (the release's pinned RTK file is on this machine).
+export function workflowNodes(workflows, release) {
+  if (!workflows) return null;
+  const nodes = Object.entries(workflows).flatMap(([name, text]) => aiNodes(name, text));
+  const byId = new Map(nodes.map(n => [`${n.workflow}.${n.id}`, n]));
+  for (const n of nodes) {
+    const policyUnknown = n.provider === 'codex' && CODEX_SYSTEM_PROMPT_READ[release?.tools?.archon?.version] !== 'prepends';
+    n.guidance = {
+      policy: policyUnknown ? 'unmeasured' : NODE_RULES.policy.has(n, byId) ? 'advisory' : 'absent',
+      ponytail: n.ponytail ? 'inlined' : NODE_RULES.ponytail.has(n, byId) ? 'inherited' : 'absent',
+      egm: n.egm ? 'reference' : 'absent',
+    };
+  }
+  return nodes;
+}
+
 export function ruleContexts(f) {
-  const nodes = f.workflows ? Object.entries(f.workflows).flatMap(([name, text]) => aiNodes(name, text)) : null;
+  const nodes = f.nodes ?? workflowNodes(f.workflows, f.release);
   const step = (rule) => (rule === 'rtk'
     ? { claudeStep: rtkStepCell('claude', f, nodes), codexStep: rtkStepCell('codex', f, nodes) }
     : { claudeStep: stepCell(rule, 'claude', f, nodes), codexStep: stepCell(rule, 'codex', f, nodes) });

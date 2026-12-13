@@ -153,9 +153,9 @@ test('AC 7: RTK is exercised only when a counted step has a rewrite, and otherwi
   assert.equal(rtkRow(check(unknown)).exercised, 'no (boundary unknown)');
   const none = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { plan: step('claude', ['plan-s']) }) }, sessions: { 'plan-s': plan } });
   assert.equal(rtkRow(check(none)).exercised, 'no (no rewrite)');
-  // A run with no Claude step counts no step, so it gives no rewrite rather than a reason of its own.
+  // No Claude step means no measured commands.
   const codexOnly = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { 'review-r1': step('codex', ['rev-s']) }) }, sessions: { 'rev-s': review } });
-  assert.equal(rtkRow(check(codexOnly)).exercised, 'no (no rewrite)');
+  assert.equal(rtkRow(check(codexOnly)).exercised, 'unmeasured');
 });
 
 test('R3: a completed Claude node with no session recorded is boundary unknown with no transcript, and a skipped one is not run', () => {
@@ -172,6 +172,16 @@ test('T1: a resumed step counts only its own records, a copied block in a mixed 
   assert.equal(step.counts.shell, 2);
   assert.equal(step.counts.unmatchedHook, 0);
   assert.deepEqual(step.counts.skills, []);
+});
+
+test('explicit hb-rtk calls respect newlines, quotes and shell comments', () => {
+  const count = command => countStep([A('row', [bash('a', command)])]).explicitRtk;
+  assert.equal(count('cd src\nhb-rtk git status'), 1);
+  assert.equal(count('echo x # comment; hb-rtk git status'), 0);
+  assert.equal(count('echo "x\nhb-rtk git status"'), 0);
+  assert.equal(count("echo '#' # 'ignored\nhb-rtk git status"), 1);
+  const c = countStep([A('row', [bash('a', 'echo x | hb-rtk cat; hb-rtk git status')]), hook('h', 'a', 'echo x | cat; hb-rtk git status')]);
+  assert.deepEqual([c.shell, c.explicitRtk, c.piped, c.rewritten], [1, 1, 1, 1]);
 });
 
 test('T3, T4, T5, T6: repeated calls count once; unmatched hooks and Monitor hooks; partly, fully, raw and unequal pipelines', () => {

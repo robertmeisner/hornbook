@@ -21,7 +21,12 @@ if [ "$1" = config ]; then
 fi
 printf "%s %s" "$1" "$PATH"
 `, { mode: 0o755 });
-  const env = { PATH: `${TEST_TMP}:/mnt/c/Program Files:/usr/bin::/mnt/D/bin:/mnt/cache/bin` };
+  const system = path.join(cwd, 'system.gitconfig');
+  fs.writeFileSync(system, '[credential]\n helper = manager.exe\n');
+  const env = {
+    GIT_CONFIG_SYSTEM: system,
+    PATH: `${TEST_TMP}:/mnt/c/Program Files:/usr/bin::/mnt/D/bin:/mnt/cache/bin`,
+  };
   const filtered = `${TEST_TMP}:/usr/bin::/mnt/cache/bin`;
   let kernel = '5.15.0-microsoft-standard-WSL2';
   t.mock.method(os, 'release', () => kernel);

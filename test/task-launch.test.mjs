@@ -62,8 +62,8 @@ test('dead starter before supervisor handoff leaves both tasks free to launch', 
   const abandoned = start(1, undefined, { env: { STOP_BEFORE: '1' } });
   await abandoned.reached('stop');
   abandoned.child.kill('SIGKILL');
-  const stopped = await abandoned.done;
   mark('resume');
+  const stopped = await abandoned.done;
   assert.equal(stopped.code, null);
   for (const i of [2, 1]) {
     const run = start(i);

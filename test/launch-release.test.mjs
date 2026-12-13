@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { git, refine, task } from './backlog-helpers.mjs';
 import { fixture } from './launch-fixture.mjs';
 import { takeActivationLock } from '../src/task-launch.mjs';
 
 test('release switch waits for all three listings and verifies the checkout before spawn', async t => {
-  const { p, start, linked, activate, commit, publish, f } = fixture(t, 0);
+  const { p, start, linked, activate, commit, publish, f, host } = fixture(t, 0);
   const side = linked();
+  const priorHost = host();
+  task(p, ['new', 'Groom after activation'], { as: 'claude:coord' });
+  refine(p, 'DH-1', 'claude:coord');
   const runs = [];
-  for (const i of [1, 2, 3]) {
+  for (const i of [9, 2, 3]) {
     const run = start(i);
     await run.reached();
     runs.push(run);
@@ -23,14 +27,19 @@ test('release switch waits for all three listings and verifies the checkout befo
   for (const run of runs) assert.equal((await run.done).code, 0);
   const waiting = start(4);
   await waiting.reached('selected-DH-4');
-  activate('next');
-  unlock();
+  try { activate('next'); } finally { unlock(); }
   assert.match((await waiting.done).out, /retry/i);
-  assert.match((await start(5).done).out, /HEAD|commit/i);
+  assert.match((await start(5).done).out, /active release differs from the project baseline/);
   for (const i of [4, 5]) assert.ok(!fs.existsSync(f('pending-DH-' + i)));
-  commit();
+  commit(false);
+  const missing = await start(1, p, { positional: false }).done;
+  assert.match(missing.out, /lacks the active release/);
+  git(p, 'push', '-q', 'origin', 'main');
   const fresh = start(6);
   await fresh.reached();
+  assert.notEqual(host(), priorHost);
+  assert.ok(fs.readFileSync(f('supervisor-DH-6'), 'utf8').startsWith(host()));
+  assert.equal(fs.readFileSync(f('release-DH-6'), 'utf8'), 'next');
   publish(fresh.id);
   assert.equal((await fresh.done).code, 0);
   assert.match((await start(7, side).done).out, /older|behind|up to date/);

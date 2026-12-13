@@ -1,4 +1,4 @@
-import { hashFile, walk } from '../src/util.mjs';
+import { hashFile, treeHash, walk } from '../src/util.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -21,7 +21,10 @@ function engine(root) {
       return read.call(this, name, ...args);
     };
   }
-  if (process.argv.includes('--supervise')) process.on('exit', () => mark('done-' + task));
+  if (process.argv.includes('--supervise')) {
+    fs.writeFileSync(file('supervisor-' + task), process.argv[1]);
+    process.on('exit', () => mark('done-' + task));
+  }
   if (!process.execPath.includes('/tools/archon/')) return;
   require('module').runMain = () => {};
   const [cmd, arg] = process.argv.slice(2);
@@ -31,7 +34,7 @@ function engine(root) {
     mark('prepared-' + task);
     if (process.env.STOP_BEFORE && !fs.existsSync(file('stop'))) {
       mark('stop');
-      fs.watch(root, () => { if (fs.existsSync(file('resume'))) process.exit(1); }); return;
+      fs.watch(root, () => { if (fs.existsSync(file('resume'))) process.exit(1); }); if (fs.existsSync(file('resume'))) process.exit(1); return;
     }
     const list = rows.filter(r => process.argv.includes('--all') || r.metadata.workflow_source.origin === process.cwd());
     send({ runs: list.slice(0, Number(process.argv[process.argv.indexOf('--limit') + 1])), total: list.length });
@@ -59,6 +62,8 @@ function engine(root) {
   }
   nameRun();
   function nameRun() {
+    const active = JSON.parse(fs.readFileSync('.harness/active.json'));
+    fs.writeFileSync(file('release-' + task), active.release);
     const row = { id, workflow_name: arg, status: 'running', user_message: process.argv.at(-1),
       metadata: { workflow_source: { origin: process.cwd() }, execution_owner: { pid: process.pid, host: require('os').hostname() } } };
     fs.writeFileSync(file('tmp-' + task), JSON.stringify(row));
@@ -76,8 +81,8 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
   const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));
   fs.mkdirSync(path.dirname(bin), { recursive: true });
   placeStandIn(bin);
-  const builder = builderIdentity();
-  const host = importHost(path.resolve(import.meta.dirname, '..'), builder, { HB_HOME: home });
+  let builder = builderIdentity();
+  let host = importHost(path.resolve(import.meta.dirname, '..'), builder, { HB_HOME: home });
   const dir = path.join(p, '.harness/releases/test');
   fs.mkdirSync(dir, { recursive: true });
   fs.cpSync(path.join(p, '.harness/bin'), path.join(dir, 'bin'), { recursive: true });
@@ -89,7 +94,16 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
   const content = releaseContent(dir);
   const activate = (id) => {
     const to = path.join(p, '.harness/releases', id);
-    if (to !== dir) fs.cpSync(dir, to, { recursive: true });
+    if (to !== dir) {
+      fs.cpSync(dir, to, { recursive: true });
+      const source = f('next-host');
+      fs.cpSync(host, source, { recursive: true });
+      fs.chmodSync(path.join(source, 'bin/hb.mjs'), 0o600);
+      fs.appendFileSync(path.join(source, 'bin/hb.mjs'), '\n// second verified fixture host\n');
+      builder = { ...builder, revision: null, hostFingerprint: treeHash(source),
+        fingerprint: treeHash(source, walk(source).filter(name => !name.startsWith('components/'))) };
+      host = importHost(source, builder, { HB_HOME: home });
+    }
     writeJsonFile(to, 'release.json', { id, content, lockFingerprint, skills: {}, gates: facts.gates, sessions: facts.sessions, tools });
     writeJsonFile(p, '.harness/active.json', { release: id, content, lockFingerprint, builder });
     writeJsonFile(p, '.harness/ledger.json', { release: id, files: ledgerFiles(dir), preexisting: Object.fromEntries(walk(path.join(dir, 'bin')).map(file => ['.harness/bin/' + file, hashFile(path.join(dir, 'bin', file))])), reused: {} });
@@ -102,10 +116,10 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
     git(p, 'push', '-q', 'origin', 'main');
     writeJsonFile(p, 'hornbook.json', { name: 'launch', workflowRemote: 'private' });
   }
-  const commit = () => {
+  const commit = (push = true) => {
     git(p, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.harness/bin', '.archon', ...(privateRoute ? ['hornbook.json'] : []));
     git(p, 'commit', '-qm', 'activate');
-    git(p, 'push', '-q', privateRoute ? 'private' : 'origin', 'main');
+    if (push) git(p, 'push', '-q', privateRoute ? 'private' : 'origin', 'main');
   };
   commit();
   if (!privateRoute && n) {
@@ -123,9 +137,10 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
   const shim = f('engine.cjs');
   fs.writeFileSync(shim, '(' + engine.toString() + ')(' + JSON.stringify(root) + ')');
   const mark = name => fs.writeFileSync(f(name), '');
-  const wait = name => new Promise((resolve, reject) => {
-    const watcher = fs.watch(root, { persistent: false }, check);
+  const wait = (name, signal) => new Promise((resolve, reject) => {
+    const watcher = fs.watch(root, { signal }, check);
     const timer = setTimeout(() => { watcher.close(); reject(Error('missing ' + name)); }, 45000).unref();
+    signal?.addEventListener('abort', () => clearTimeout(timer), { once: true });
     function check() { if (fs.existsSync(f(name))) { watcher.close(); clearTimeout(timer); resolve(name); } }
     check();
   });
@@ -140,12 +155,13 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
     child.stdout.on('data', d => { stdout += d; });
     for (const stream of [child.stdout, child.stderr]) stream.on('data', d => { out += d; });
     const done = new Promise(resolve => child.on('close', code => {
-      console.log(id, code, code ? out.trim().slice(-500) : JSON.parse(stdout).run, out.match(/warning: task-run limit.*/)?.[0] ?? '');
+      console.log(id, code, code !== 0 ? out.trim().slice(-500) : stdout.match(/[0-9a-f]{8}-[0-9a-f-]{27}/i)?.[0], out.match(/warning: task-run limit.*/)?.[0] ?? '');
       resolve({ code, out });
     }));
     runs.push(done);
     return { id, child, done, async reached(name = 'pending-' + id) {
-      const result = await Promise.race([wait(name), done]);
+      const cancel = new AbortController();
+      const result = await Promise.race([wait(name, cancel.signal), done]).finally(() => cancel.abort());
       if (result !== name) throw Error(result.out);
     } };
   }
@@ -157,5 +173,5 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
     for (const name of fs.readdirSync(root).filter(n => /^(row|pending)-/.test(n))) await wait('done-' + name.split('-').slice(1).join('-'));
     fs.rmSync(root, { recursive: true, force: true });
   });
-  return { p, f, start, wait, publish, linked, activate, commit, mark };
+  return { p, f, host: () => host, start, wait, publish, linked, activate, commit, mark };
 }

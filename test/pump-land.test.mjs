@@ -642,7 +642,9 @@ test('a task held after its lane\'s checks failed is not offered again with an u
 // DH-1529: under the setting pump.release, in a Hornbook source checkout, the landing's last step syncs the checkout's
 // integration branch and runs hb release --bump patch; no next lane is prepped before it ends, and a failure holds landing.
 const notLanding = (p) => p.calls.filter((c) => c !== 'lane status' && !c.startsWith('laneAsync') && !c.startsWith('check ') && !c.startsWith('confirm '));
-test('with pump.release on, a landed lane is released once on its integration branch before any second prep, with one release line', async () => {
+test('with pump.release on, a landed lane is released once on its integration branch before any second prep, with one release line', async (t) => {
+  let time = NOW;
+  t.mock.method(Date, 'now', () => time);
   let finish;
   const held = new Promise((resolve) => { finish = resolve; });
   const p = project({ releaseOn: true, releases: [held] });
@@ -651,13 +653,35 @@ test('with pump.release on, a landed lane is released once on its integration br
   // The release is still running: the next cycle starts no second landing, so no lane is prepped.
   await p.cycle(true, PO, { wait: false });
   assert.deepEqual(notLanding(p), ['lane prep DH-1', 'lane check', 'lane land', 'release main']);
-  finish([{ step: 'upgrade', status: 'ok', detail: 'hornbook-0.0.2 is active; hornbook-0.0.1 was active' }]);
+  p.io.activated = (sha) => {
+    assert.equal(sha, 'abcdef123456');
+    return new Date(NOW + 9000).toISOString();
+  };
+  time += 19000; // The push and post-release work took another ten seconds.
+  finish([
+    { step: 'upgrade', status: 'ok', detail: 'hornbook-0.0.2 is active; hornbook-0.0.1 was active' },
+    { step: 'checks', status: 'ok', detail: 'wait 3 s, validate 4 s' },
+    { step: 'commit', status: 'ok', detail: 'abcdef123456 Activate hornbook-0.0.2' },
+  ]);
   await first.landing;
   await p.cycle(true);
   assert.deepEqual(notLanding(p), ['lane prep DH-1', 'lane check', 'lane land', 'release main', 'lane prep DH-1', 'lane check', 'lane land', 'release main']);
-  assert.equal(p.lines.filter((l) => l.includes('hornbook-0.0.2')).length, 2, p.lines.join('\n'));
+  const summary = 'hb release after the landing of DH-1: ok - hornbook-0.0.2 is active; hornbook-0.0.1 was active';
+  assert.deepEqual(p.lines.filter((l) => l.includes('hornbook-0.0.2')), [
+    `${summary}, 9 s since landing, checks: wait 3 s, validate 4 s`,
+    `${summary}, 0 s since landing`,
+  ]);
   assert.ok(p.lines.findIndex((l) => l.startsWith('landed ')) < p.lines.findIndex((l) => l.includes('hornbook-0.0.2')), p.lines.join('\n'));
   assert.deepEqual(p.needs(), []);
+});
+
+test('a release without configured checks omits the checks marker', async () => {
+  const p = project({ releaseOn: true, releases: [[
+    { step: 'upgrade', status: 'ok', detail: 'hornbook-0.0.2 is active; hornbook-0.0.1 was active' },
+    { step: 'checks', status: 'ok', detail: 'none set in release.checks' },
+  ]] });
+  await p.cycle(true);
+  assert.match(p.lines.find((l) => l.startsWith('hb release after')), /was active, \d+ s since landing$/);
 });
 
 test('a release that needs nothing names that in its one line', async () => {

@@ -176,7 +176,7 @@ export function launchOutcomes(project) {
 //   order, each with its priority; lane(sub, tasks?) -> the JSON of hb lane <sub> (status, prep, check, land, refresh or drop), or its refusal; a
 //   real lane() answers a promise that rejects with it, a fake may answer at once or throw; laneAsync(sub, profile?) -> a promise
 //   of the JSON of hb lane <sub> run beside the check (recheck), on the pump's --profile when it has one; conflicts?() -> [{ task, at, landed?, files? }] the closed lanes recorded
-//   (closedLaneConflicts), optional and none without it; activated?() -> the time of the newest activation commit on origin's
+//   (closedLaneConflicts), optional and none without it; activated?(sha) -> the named commit time or the time of the newest activation commit on origin's
 //   integration branch, null when none (DH-1856), optional, and without it only this pump's own release or the 20-minute limit ends a repair's wait; openConflicts?() -> [{ task, at, withIntegration }] the open lane
 //   recorded (openLaneConflicts), optional and none without it; verifying() is also read, outside land, when either finds one; releaseOn?() -> true under pump.release (pumpReleaseOn) and
 //   release?(branch) -> a promise of hb release's steps after syncIntegration, or its failure: optional, none without them
@@ -1520,7 +1520,12 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
         memo.released = Date.now();
         for (const s of steps.filter((x) => String(x.detail).startsWith('NEEDS COORDINATOR: '))) say(s.detail);
         const up = steps.find((x) => x.step === 'upgrade');
-        say(`hb release after the landing of ${ids.join(' ')}: ${up ? `${up.status} - ${up.detail}` : steps.map((x) => `${x.step}: ${x.status}`).join(', ')}`);
+        const summary = up ? `${up.status} - ${up.detail}` : steps.map((x) => `${x.step}: ${x.status}`).join(', ');
+        const sha = steps.find((x) => x.step === 'commit')?.detail?.match(/^[0-9a-f]{12}(?= Activate )/)?.[0];
+        const committed = sha && Date.parse(io.activated?.(sha));
+        const seconds = Math.max(0, Math.round(((committed || memo.released) - landing) / 1000));
+        const checks = steps.find((x) => x.step === 'checks')?.detail;
+        say(`hb release after the landing of ${ids.join(' ')}: ${summary}, ${seconds} s since landing${checks && checks !== 'none set in release.checks' ? `, checks: ${checks}` : ''}`);
       } catch (e) {
         memo.releaseHold = true;
         need('release:hold', `hb release after the landing of ${ids.join(' ')} failed: ${String(e.message).slice(0, 800)}; this pump prepares no further lane: fix the cause, then start the pump again`);
@@ -1874,7 +1879,11 @@ export function projectIo(project, actor) {
     releaseOn: () => pumpReleaseOn(project),
     // DH-1856: the commit time of hb release's newest "Activate <release>" commit on origin's integration branch, as the
     // last fetch or the release's own push left it; null when there is none or it cannot be read. Nothing is fetched.
-    activated() {
+    activated(sha) {
+      if (sha) {
+        const r = git(project, 'show', '-s', '--format=%cI', sha, '--');
+        return (r.ok && r.stdout.trim()) || null;
+      }
       const branch = integrationBranch(project);
       const r = branch ? git(project, 'log', '-1', '--format=%cI', '--grep=^Activate ', `refs/remotes/origin/${branch}`, '--') : null;
       return (r?.ok && r.stdout.trim()) || null;

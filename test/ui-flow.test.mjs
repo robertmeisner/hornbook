@@ -143,6 +143,22 @@ const cycle = () => ({
   ])],
 });
 
+test('Flow and Time name the running review round until it settles', () => {
+  for (const active of [1, 2]) {
+    const graph = cycle();
+    for (const n of graph.nodes) {
+      if (n.round < active) continue;
+      n.state = n.round === active && n.kind === 'agent' ? 'running' : 'pending';
+      if (n.state === 'pending') n.durationMs = null;
+    }
+    const html = renderFlow(graph, 'run');
+    for (const attr of ['data-cycle', 'data-time-cycle']) {
+      const heading = html.match(new RegExp(`${attr}="refine-cycle"[^>]*>([^<]*)<`))?.[1];
+      assert.equal(heading, `refine-cycle · limit 3 · round ${active} running`, attr);
+    }
+  }
+});
+
 test('rounds', () => {
   const chips = new Map([[1, { text: '1 blocker', state: 'blocked' }], [2, { text: 'approved', state: 'passed' }]]);
   const html = renderFlow(cycle(), 'run', { chips });

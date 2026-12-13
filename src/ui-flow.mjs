@@ -326,7 +326,10 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
       const ran = rounds.filter((r) => numbers.has(r.round) && r.ran);
       const drawn = ran.flatMap((r) => r.steps.filter((n) => pos.has(n.id)).map((n) => pos.get(n.id)));
       if (!drawn.length) return '';
-      return `<div class="cycle pos w" ${data}cycle="${esc(name)}" style="${posStyle(span(drawn), modes)}">${esc(name)} · limit ${Math.max(...numbers)} · settled in round ${ran.at(-1).round}</div>`;
+      const last = ran.at(-1);
+      const status = last.steps.some((n) => n.state === 'running')
+        ? `round ${last.round} running` : `settled in round ${last.round}`;
+      return `<div class="cycle pos w" ${data}cycle="${esc(name)}" style="${posStyle(span(drawn), modes)}">${esc(name)} · limit ${Math.max(...numbers)} · ${status}</div>`;
     }).join('');
     const box = kind === 'time' ? 'time' : 'flow';
     return `<div class="${box}-scroll"><div class="${box}-chart" style="--cols:${cols};--rows:${total};--track:${track}px;--row:${rowHeight}px"><div class="flow-cycles">${brackets}</div><div class="flow-over">${bands}</div><div class="flow-lanes">${laneHtml}</div><svg class="flow-edges" viewBox="0 0 100 ${total}" preserveAspectRatio="none" aria-hidden="true">${edges}</svg></div></div>`;

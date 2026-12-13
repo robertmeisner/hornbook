@@ -36,10 +36,12 @@ const profiles = ['mixed', 'other'].map(id => {
     const file = variantFile(dir, id, workflow);
     const prompt = workflow === groom ? 'Read .shared/egm/structural.md' : '# Ponytail';
     const yaml = `name: ${workflow}
+effort: low
 nodes:
   - id: ${node}
     provider: ${provider}
     model: demo
+    effort: low
     systemPrompt: policy
     prompt: |
       ${prompt}
@@ -160,13 +162,44 @@ test('RTK approval, pin and explicit call without rewrite', () => {
   assert.equal(result.evidence[0].steps[0].counts.rewritten, 0);
   assert.match(cli(false), /project hook \(trusted\).*1\.1\.0.*pin 1\.3\.0[\s\S]*hb-rtk 1/);
 });
+const update = (workflow, edit) => {
+  const file = path.join(root, workflow, 'run-record.json');
+  const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+  edit(record);
+  writeJson(file, record);
+};
+
+test('task effort overrides retain coverage only for the exact rewritten source', t => {
+  t.after(runs);
+  const yaml = fs.readFileSync(variantFile(dir, 'other', task), 'utf8');
+  const rewritten = yaml.replaceAll('effort: low', 'effort: high');
+  update(task, r => { r.profile.source = sha256(rewritten); });
+  assert.equal(cli(true).evidence[0].steps[0].guidance?.ponytail, 'inlined');
+  update(task, r => { r.profile.source = sha256(rewritten.replace('# Ponytail', 'changed')); });
+  assert.equal(cli(true).evidence[0].steps[0].guidance, undefined);
+});
+test('archived run retains only the known journal profile in both reports', t => {
+  t.after(runs);
+  const file = path.join(state, 'runs.jsonl');
+  const launch = { run: 'run-0', profile: { id: 'other', workflow: task, variant: profiles[1].variants[task] } };
+  writeFile(file, JSON.stringify(launch) + '\n' + fs.readFileSync(file, 'utf8'));
+  fs.unlinkSync(path.join(root, task, 'run-record.json'));
+  const build = cli(true).evidence[0];
+  assert.equal(build.problem, 'run record missing');
+  assert.equal(build.profile, 'other');
+  assert.equal(build.steps, undefined);
+  assert.match(cli(false), /hornbook-task: run record missing.*recorded profile other/);
+});
+test('contradictory node state and provider binding withhold guidance and counts', t => {
+  t.after(runs);
+  update(task, r => { r.nodes = { implement: 'skipped' }; });
+  update(groom, r => { r.bindings = { 'grill-r1': { provider: 'claude' } }; });
+  for (const e of cli(true).evidence.slice(0, 2)) {
+    assert.equal(e.steps[0].guidance, undefined);
+    assert.equal(e.steps[0].boundary, 'not-measured');
+  }
+});
 test('conflicting profiles, absent steps and mismatched providers never receive guidance', () => {
-  const update = (workflow, edit) => {
-    const file = path.join(root, workflow, 'run-record.json');
-    const record = JSON.parse(fs.readFileSync(file, 'utf8'));
-    edit(record);
-    writeJson(file, record);
-  };
   update(task, r => { r.provenance = { profile: { ...r.profile, id: 'mixed' } }; });
   update(groom, r => { delete r.steps['grill-r1']; });
   update(review, r => { r.steps.review.provider = 'codex'; });

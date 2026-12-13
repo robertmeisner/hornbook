@@ -174,6 +174,16 @@ test('T1: a resumed step counts only its own records, a copied block in a mixed 
   assert.deepEqual(step.counts.skills, []);
 });
 
+test('explicit hb-rtk calls respect newlines, quotes and shell comments', () => {
+  const count = command => countStep([A('row', [bash('a', command)])]).explicitRtk;
+  assert.equal(count('cd src\nhb-rtk git status'), 1);
+  assert.equal(count('echo x # comment; hb-rtk git status'), 0);
+  assert.equal(count('echo "x\nhb-rtk git status"'), 0);
+  assert.equal(count("echo '#' # 'ignored\nhb-rtk git status"), 1);
+  const c = countStep([A('row', [bash('a', 'echo x | hb-rtk cat; hb-rtk git status')]), hook('h', 'a', 'echo x | cat; hb-rtk git status')]);
+  assert.deepEqual([c.shell, c.explicitRtk, c.piped, c.rewritten], [1, 1, 1, 1]);
+});
+
 test('T3, T4, T5, T6: repeated calls count once; unmatched hooks and Monitor hooks; partly, fully, raw and unequal pipelines', () => {
   const impl = check(base()).evidence.find((e) => e.workflow === 'hornbook-task').steps.find((s) => s.node === 'implement').counts;
   assert.equal(impl.shell, 5, 'the repeated t2 counts once, and Monitor is not a shell call');

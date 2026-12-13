@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+
 // One launch turn can contain four fresh starts. Settle them before any refresh or repair.
 export function pumpStarts(io, profile) {
   const pending = new Map();
@@ -7,8 +9,16 @@ export function pumpStarts(io, profile) {
     full: () => pending.size >= 4,
     tasks: () => pending.keys(),
     has: task => pending.has(task),
-    // The log name carries the hb child pid. The log's supervisor pid can be different.
-    external: log => !pids.has(Number(log.name.match(/^last-run-(\d+)(?:-[0-9a-f]+)?\.log$/)?.[1])),
+    external({ name }) {
+      // Detached logs name the launcher, which may be the retained host spawned by hb.
+      const pid = Number(name.match(/^last-run-(?:\d+-)?(\d+)(?:-[0-9a-f]+)?\.log$/)?.[1]);
+      if (!pid || !pids.size) return true;
+      if (pids.has(pid)) return false;
+      try {
+        const parent = fs.readFileSync(`/proc/${pid}/status`, 'utf8').match(/^PPid:\s+(\d+)$/m);
+        return !parent || !pids.has(Number(parent[1]));
+      } catch { return true; }
+    },
     add(workflow, task, finish) {
       const job = { workflow, finish };
       pending.set(task, job);

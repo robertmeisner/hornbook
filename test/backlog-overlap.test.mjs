@@ -86,7 +86,7 @@ describe('backlog overlap by stage', () => {
     ]);
     assert.doesNotMatch(task(project, ['who']), /DH-3\s/);
     const report = task(project, ['report', '--json']).claims.map((c) => c.id);
-    assert.deepEqual(report, ['DH-1', 'DH-2', 'DH-4', 'DH-5', 'DH-6']);
+    assert.deepEqual(report, ['DH-5', 'DH-6']);
     assert.doesNotMatch(task(project, ['report']), /claim DH-3 /);
     const claim = task(project, ['status', 'DH-3', '--json']).claim;
     assert.equal(claim.actor.id, 'codex:h3');

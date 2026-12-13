@@ -109,7 +109,7 @@ function buildReportFixture() {
   makeReady(project, 'DH-2');
   task(project, ['claim', 'DH-2'], { as: 'codex:w2' });
   advance(project, 'DH-2', 'ACCEPTANCE');
-  task(project, ['release', 'DH-2', '--reason', 'delivered'], { as: 'codex:w2' });
+  // Retain the claim while acceptance is pending.
 
   // DH-3, REFINING and ready except for the PO's approval: an independent grill, no ready command.
   task(project, ['record', 'DH-3', 'grill', '--file', writeJson(dir, 'g3.json', { findings: [] })], { as: 'claude:reviewer', env: { HB_SESSION: 's-rev-3' } });
@@ -230,7 +230,7 @@ test('panel: status line, blocks in order, empty blocks out, table and line form
   assert.match(text, /### Next\n- DH-7 — /);
   assert.doesNotMatch(text, /### Next\n\| ID/);
   // Done has one item and is a line.
-  assert.match(text, /### Done\n- DH-1 — accepted: 120\/123 tests recorded in verify receipt, release used for verification: rel-ds\n/);
+  assert.match(text, /### Done\n- DH-1 — accepted: Task 1 · 120\/123 tests\n/);
 });
 
 test('needs you: a material question and a PO approval, in ordinal order', async () => {
@@ -312,11 +312,11 @@ test('needs you: the open lane and a refused landing with how long each has wait
   assert.match(bare.status, / 2 need you · 0 ready$/);
 });
 
-test('done: the verify receipt the acceptance binds supplies the count and the release', async () => {
+test('done: the verify receipt the acceptance binds supplies the count after the title', async () => {
   const { project } = readOnlyFixture();
   const { done } = await panel(project);
   assert.equal(done.length, 1);
-  assert.deepEqual(done[0], { id: 'DH-1', outcome: 'accepted', result: '120/123 tests recorded in verify receipt, release used for verification: rel-ds' });
+  assert.deepEqual(done[0], { id: 'DH-1', outcome: 'accepted', result: 'Task 1 · 120/123 tests' });
 });
 
 test('done: a missing bound verify does not borrow other evidence', async () => {
@@ -333,7 +333,7 @@ test('done: a missing bound verify does not borrow other evidence', async () => 
   git(path.join(project, 'backlog'), 'commit', '-qm', 'fixture with missing bound verify');
   git(path.join(project, 'backlog'), 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
   const data = await panel(project);
-  const result = 'test count not recorded in verify receipt, release used for verification: not recorded';
+  const result = 'Task 1';
   assert.deepEqual(data.done[0], { id: 'DH-1', outcome: 'accepted', result });
   assert.ok(render(data).includes(`DH-1 — accepted: ${result}`));
 });
@@ -344,11 +344,10 @@ test('done: an acceptance whose verify names no count, newest acceptance first',
   try { task(project, ['accept', 'DH-2', '--channel', 'chat: accepted'], { as: 'human:robert' }); } finally { mock.timers.reset(); }
   const { done } = await panel(project);
   assert.deepEqual(done.map((d) => d.id), ['DH-2', 'DH-1']);
-  // The verify was recorded before this project had an active release, so its harness says unknown.
-  assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: 'test count not recorded in verify receipt, release used for verification: unknown' });
+  assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: 'Task 2' });
 });
 
-test('done: a parsed count with no release names the release as not recorded', async () => {
+test('done: a parsed count follows the title even without a release', async () => {
   const { project } = fixture();
   const v2 = receiptOf(project, 'DH-2', 'verify');
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'report-v2-'));
@@ -363,7 +362,7 @@ test('done: a parsed count with no release names the release as not recorded', a
   task(project, ['accept', 'DH-2', '--channel', 'chat: accepted'], { as: 'human:robert' });
   } finally { mock.timers.reset(); }
   const { done } = await panel(project);
-  assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: '8/9 tests recorded in verify receipt, release used for verification: not recorded' });
+  assert.deepEqual(done[0], { id: 'DH-2', outcome: 'accepted', result: 'Task 2 · 8/9 tests' });
 });
 
 test('running: runs in flight for this checkout newest first, then claims with elapsed time', async () => {
@@ -376,8 +375,21 @@ test('running: runs in flight for this checkout newest first, then claims with e
   assert.deepEqual(running, [
     { id: 'DH-7', outcome: 'groom', result: 'pending, 5m' },
     { id: 'aaaaaaaa', outcome: 'task', result: 'implement, 35m' },
-    { id: 'DH-5', outcome: 'claim claude:w5', result: `${elapsedFrom(claim.at)} since ${new Date(claim.at).toISOString().slice(11, 16)}` },
+    { id: 'DH-5', outcome: 'claim claude:w5', result: `${elapsedFrom(claim.at)} since 2026-11-07 17:00` },
   ]);
+});
+
+test('running: claims remain through review and drop out at verification and acceptance', async () => {
+  const { project } = fixture();
+  const waiting = task(project, ['status', 'DH-2', '--json']);
+  assert.equal(waiting.stage, 'ACCEPTANCE');
+  assert.ok(waiting.claim);
+  advance(project, 'DH-5', 'REVIEW');
+  const claims = async () => (await panel(project, { now: AT(6), runs: async () => ({ runs: [] }) })).running;
+  assert.deepEqual(await claims(), [{ id: 'DH-5', outcome: 'claim claude:w5', result: '1h 00m since 17:00' }]);
+  advance(project, 'DH-5', 'VERIFY');
+  assert.ok(task(project, ['status', 'DH-5', '--json']).claim);
+  assert.deepEqual(await claims(), []);
 });
 
 test('running: a run launched from a per-run workflow source stays this checkout\'s run when its launch line names it', async () => {

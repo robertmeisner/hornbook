@@ -7,6 +7,7 @@ import { runRoute } from './archon.mjs';
 import { fetchLedger, git, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
 import { MANIFEST_NAMES, assertStoreSeparate, manifestPath } from './names.mjs';
 import { readActive } from './project.mjs';
+import { projectBrand } from './ui-brand.mjs';
 import { dropLessons } from './ui-improvements.mjs';
 import { adoptAside, aside, dropReads, readSync, verifyScript } from './ui-reads.mjs';
 import { readJson, userHome } from './util.mjs';
@@ -56,7 +57,7 @@ export function resolveProjects(named, cwd) {
     let release;
     try { release = readActive(dir).release; } catch (e) { throw new Error(`${dir}: its active release cannot be read (${e.message})`); }
     if (!release) throw new Error(`${dir} has no active release; run hb apply there first`);
-    return { dir, name: parsed.name, release, menu };
+    return { dir, name: parsed.name, release, menu, brand: projectBrand(real, parsed.ui?.brand) };
   });
 }
 

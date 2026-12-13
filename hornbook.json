@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.492",
+  "version": "0.12.493",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -141,6 +141,7 @@
       "codex-builds": {
         "mapping": {
           "default": "claude/opus",
+          "hornbook-conflict.resolve": "codex/gpt-6.3-astra high",
           "hornbook-groom.draft": "codex/gpt-6.3-astra high",
           "hornbook-groom.grill-structure": "codex/gpt-6.3-astra high",
           "hornbook-groom.grill-risk": "codex/gpt-6.3-astra high",

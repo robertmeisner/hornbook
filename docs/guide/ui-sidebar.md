@@ -12,3 +12,24 @@ Tasks and Decisions count each task once per view. Both pages also list work wai
 The cues come from what the page already reads: the project's waiting items, its running count and the open landing's state, the one the Pipeline view reads; they start no process and add no ledger read. They update with the page's live update, as the top bar counters do, without a reload and without moving the keyboard focus. They show in the phone menu too, and in Light, Dark and Green.
 
 The All projects Overview (`/overview`) shows no cues: its menu entries open one project, while its top bar counts every project. Overview, Documents, Metrics, Setup, Improvements and the sidebar footer carry no cue.
+
+## Project name and logo
+
+When you select a project, its name and logo can appear above the Project dropdown, including in the phone menu. All projects keeps the Hornbook name and logo. The dropdown labels, project addresses, browser tab titles and Hornbook page icon stay the same.
+
+Add this section to the project's `hornbook.json`. If you already have a `ui` section, add `brand` alongside `menu`. Restart `hb ui` to see the change.
+
+```json
+{
+  "ui": {
+    "brand": {
+      "name": "Shop",
+      "logo": "images/shop.png"
+    }
+  }
+}
+```
+
+You can set either field alone. The name wraps as plain text, with surrounding spaces removed. A blank or missing name defaults to Hornbook. Use a local PNG up to 64 KiB and 512 pixels per side. Give its path from the project folder. Absolute paths, URLs, `..` segments and links outside the project are refused. The logo keeps its proportions within a 24 × 24 pixel square. If the file is missing, invalid or fails to display, the Hornbook logo appears.
+
+To restore both defaults, remove `brand` and restart `hb ui`. To restore just one, remove that field and restart.

@@ -95,7 +95,12 @@ const ownRow = (row) => object(row) && (row.run === undefined
 // The code that turns a run's transcripts and log into tool evidence; a kept read made by other code is not reused, and
 // nothing is kept when that code cannot be read (DH-1924).
 let evidenceCode;
-const evidenceCodeHash = () => {
+/* global HB_METRICS_HASH */
+export const evidenceCodeHash = () => {
+  // Compiled module URLs point inside Bun's virtual filesystem.
+  if (typeof HB_METRICS_HASH !== 'undefined') {
+    return typeof HB_METRICS_HASH === 'string' && /^[a-f0-9]{64}$/.test(HB_METRICS_HASH) ? HB_METRICS_HASH : null;
+  }
   if (evidenceCode === undefined) {
     try {
       evidenceCode = createHash('sha256').update(['./metrics-tools.mjs', './evidence.mjs', './names.mjs', './util.mjs']

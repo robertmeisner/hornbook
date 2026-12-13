@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { pathToFileURL } from 'node:url';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { preloadEnv } from './runtime-fakes.cjs';
+import { nodeProgram, preloadEnv } from './runtime-fakes.cjs';
 
 const CLI = path.resolve('bin/hb.mjs');
 const current = ['--since', '2026-11-01T12:00Z', '--until', '2026-11-04T13:00+01:00'];
@@ -31,6 +33,14 @@ function fixture(name, layout = '.hornbook', active = { release: 'new', history:
 }
 function invoke(project, args, env = {}) {
   return spawnSync(process.execPath, [CLI, 'metrics', ...args], {
+    cwd: project, encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true,
+  });
+}
+// A source-only reference even when test:bin redirects direct CLI starts to the executable.
+function source(project, setup = '', env = {}, after = '') {
+  const script = path.join(TEST_TMP, 'metrics-source.mjs');
+  fs.writeFileSync(script, `${setup}\nawait import(${JSON.stringify(pathToFileURL(CLI).href)});\n${after}`);
+  return spawnSync(nodeProgram(), [script, 'metrics', ...current, '--json'], {
     cwd: project, encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true,
   });
 }
@@ -176,11 +186,8 @@ test('default bounds are seven days ending at invocation time and invalid inputs
   }
 });
 
-test('read-boundary fixture works offline and checks each checkout without writing', () => {
-  const f = fixture('offline', '.hornbook', { release: 'older', builder: { version: '0.0.1' }, history: [] });
-  const gated = fixture('gated', '.harness', { release: 'future', builder: { version: '999.0.0' }, history: [] });
-  f.run('one', start);
-  const fixtureTrace = path.join(TEST_TMP, 'metrics-fixture-git-trace');
+function initGit(f) {
+  const fixtureTrace = path.join(TEST_TMP, path.basename(f.project) + '-git-trace');
   // DH-1589: the commit would start Git's detached auto maintenance, whose objects/maintenance.lock can vanish mid-snapshot().
   for (const args of [['init', '-q'], ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'fixture']]) {
     const git = spawnSync('git', args, { cwd: f.project, encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_TRACE2_EVENT: fixtureTrace } });
@@ -189,6 +196,13 @@ test('read-boundary fixture works offline and checks each checkout without writi
   const children = fs.readFileSync(fixtureTrace, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
     .filter(e => e.event === 'child_start').map(e => e.argv.join(' '));
   assert.ok(!children.some(argv => argv.includes('maintenance')), `fixture git starts a maintenance child: ${children.join('; ')}`);
+}
+
+test('read-boundary fixture works offline and checks each checkout without writing', () => {
+  const f = fixture('offline', '.hornbook', { release: 'older', builder: { version: '0.0.1' }, history: [] });
+  const gated = fixture('gated', '.harness', { release: 'future', builder: { version: '999.0.0' }, history: [] });
+  f.run('one', start);
+  initGit(f);
   const user = path.join(TEST_TMP, 'metrics-user');
   fs.mkdirSync(user);
   const binaries = path.join(TEST_TMP, 'metrics-bin');
@@ -217,10 +231,23 @@ test('read-boundary fixture works offline and checks each checkout without writi
       const file = path.join(e.parentPath, e.name);
       return [path.relative(dir, file), e.isFile() ? fs.readFileSync(file).toString('hex') : null];
     }).sort());
+  const cache = path.join(f.project, kept);
+  assert.equal(fs.existsSync(cache), false);
   const before = snapshot();
   const ok = invoke(f.project, [...current, '--json'], env);
   assert.equal(JSON.parse(success(ok)).projects[0].current.rows[0].value, 1);
   assert.match(ok.stderr, /newer hb is available/);
+  const saved = fs.readFileSync(cache, 'utf8');
+  const entry = JSON.parse(saved).runs.one;
+  assert.ok(Array.isArray(entry.value.steps));
+  assert.match(JSON.parse(entry.key)[0], /^[a-f0-9]{64}$/);
+  // A miss rewrites compact JSON, losing this harmless marker.
+  fs.writeFileSync(cache, saved + '\n');
+  assert.deepEqual(JSON.parse(success(invoke(f.project, [...current, '--json'], env))), JSON.parse(ok.stdout));
+  assert.equal(fs.readFileSync(cache, 'utf8'), saved + '\n');
+  fs.unlinkSync(cache);
+  assert.deepEqual(JSON.parse(success(source(f.project, '', env))), JSON.parse(ok.stdout));
+  assert.equal(JSON.parse(fs.readFileSync(cache)).runs.one.key, entry.key);
   const refused = invoke(f.project, [...current, '--project', gated.project, '--project', f.project], env);
   assert.equal(refused.status, 1);
   assert.equal(refused.stdout, '');
@@ -365,12 +392,103 @@ const manyRuns = () => {
   for (let i = 0; i < 120; i++) many.run(`run-${i}`, start, { journalRow: { at: '2026-11-02T00:00Z' } });
   return many;
 };
-// Bun writes stdout to a pipe asynchronously and hb's exit drops what is still queued: the 120-run report arrived cut at
-// 219,264 bytes with exit 0 under Bun 1.4.2. Making hb's exit wait for stdout is a change to hb, not to this test.
-const BUN_CUTS_STDOUT = Boolean(process.versions.bun) && 'Bun drops stdout still queued for a pipe when hb exits, so the long JSON report arrives cut';
-test('a long read reports progress on stderr while stdout stays one JSON document', { skip: BUN_CUTS_STDOUT }, () => {
-  const result = invoke(manyRuns().project, [...current, '--json']);
+test('a pending Metrics write completes before dispatch returns', () => {
+  const f = fixture('pending');
+  const result = source(f.project, `
+    let pending = false;
+    process.stdout.write = (data, done) => {
+      pending = true;
+      setImmediate(() => { pending = false; done?.(); });
+      return true;
+    };
+  `, {}, "if (pending) throw Error('Metrics returned before stdout completed');");
+  success(result);
+});
+
+test('Metrics keeps closed pipes quiet and reports other write errors once', () => {
+  const f = fixture('pipe-errors');
+  for (const code of ['EPIPE', 'ENOSPC']) {
+    const result = source(f.project, `
+      process.stdout.write = (data, done) => {
+        const error = Object.assign(Error('${code}'), { code: '${code}' });
+        setImmediate(() => {
+          done?.(error);
+          process.stdout.emit('error', error);
+        });
+        return false;
+      };
+    `);
+    assert.equal(result.status, code === 'EPIPE' ? 0 : 1, result.stderr);
+    assert.equal(result.stdout, '');
+    assert.deepEqual(result.stderr.split('\n').filter(line => /stdout|EPIPE|ENOSPC/.test(line)),
+      code === 'EPIPE' ? [] : ['hb: stdout: ENOSPC']);
+  }
+});
+
+test('compiled evidence uses the matching digest even without source files', () => {
+  const f = fixture('embedded');
+  f.run('one', start);
+  initGit(f);
+  const cache = path.join(f.project, '.git/hb/cache/metrics-runs-1.json');
+  const expected = JSON.parse(success(source(f.project)));
+  const saved = fs.readFileSync(cache, 'utf8');
+  const digest = JSON.parse(JSON.parse(saved).runs.one.key)[0];
+  fs.unlinkSync(cache);
+  const simulate = hash => {
+    const result = source(f.project, `
+      import fs from 'node:fs';
+      globalThis.HB_METRICS_HASH = ${JSON.stringify(hash)};
+      const read = fs.readFileSync;
+      fs.readFileSync = (file, ...args) => {
+        if (args[0] === 'utf8' && file instanceof URL && file.pathname.endsWith('/metrics-tools.mjs')) throw Error('no source');
+        return read(file, ...args);
+      };
+    `);
+    assert.deepEqual(JSON.parse(success(result)), expected);
+  };
+  simulate(digest);
+  assert.ok(fs.existsSync(cache), 'embedded digest enables caching');
+  assert.deepEqual(JSON.parse(fs.readFileSync(cache)), JSON.parse(saved));
+  const other = 'a'.repeat(64);
+  simulate(other);
+  assert.equal(JSON.parse(JSON.parse(fs.readFileSync(cache)).runs.one.key)[0], other);
+  fs.unlinkSync(cache);
+  simulate(null);
+  assert.equal(fs.existsSync(cache), false);
+});
+
+test('unavailable cache storage still gives the fresh report', () => {
+  const f = fixture('unavailable');
+  f.run('one', start);
+  const cache = path.join(f.project, '.git/hb/cache/metrics-runs-1.json');
+  initGit(f);
+  const expected = json(f.project, ...current);
+  fs.writeFileSync(cache, '{');
+  assert.deepEqual(json(f.project, ...current), expected);
+  fs.unlinkSync(cache);
+  fs.mkdirSync(cache);
+  assert.deepEqual(json(f.project, ...current), expected);
+});
+
+test('a long read reports progress on stderr while a slow reader receives one JSON document', async () => {
+  const { project } = manyRuns();
+  const child = spawn(process.execPath, [CLI, 'metrics', ...current, '--json'], { cwd: project, windowsHide: true });
+  const closed = once(child, 'close');
+  let stderr = '', stdout = '';
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+  // Leave the pipe unread while Node computes the reference, then yield between chunks.
+  child.stdout.setEncoding('utf8');
+  await once(child.stdout, 'readable');
+  const reference = source(project);
+  child.stdout.on('data', chunk => {
+    child.stdout.pause();
+    stdout += chunk;
+    setImmediate(() => child.stdout.resume());
+  });
+  const [status] = await closed;
+  const result = { status, stderr, stdout };
   const report = JSON.parse(success(result));
+  assert.deepEqual(report, JSON.parse(success(reference)));
   assert.equal(report.projects[0].current.rows[0].value, 120);
   assert.match(result.stderr, /hb metrics: reading 120 runs finished since \S+/);
   assert.match(result.stderr, /hb metrics: read 100 of 120 runs/);

@@ -14,7 +14,9 @@ const COMPONENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 
 export const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
 
-export function makeProject() {
+export const makeProject = () => sharedSnapshot('project', freshProject);
+
+function freshProject() {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-backlog-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
@@ -120,8 +122,10 @@ export function link(project, id, parent, as = 'claude:coord') {
 export const tmp = () => fs.mkdtempSync(path.join(TEST_TMP, 'hb-f-'));
 export const gate = (project, id, into) => task(project, ['status', id, '--json']).gates.find((g) => g.into === into);
 
-export function setup(n = 1) {
-  const p = makeProject();
+export const setup = (n = 1) => fixtures.tasks(n);
+
+function freshSetup(n = 1) {
+  const p = freshProject();
   task(p.project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
   for (let i = 1; i <= n; i++) {
     task(p.project, ['new', `Task ${i}`], { as: 'claude:coord' });
@@ -251,10 +255,30 @@ function relocate(name, from, to) {
   fs.cpSync(from.root, to, { recursive: true, preserveTimestamps: true, mode: fs.constants.COPYFILE_FICLONE });
   try {
     for (const c of clones(to)) {
-      git(c, 'remote', 'set-url', 'origin', move(git(c, 'remote', 'get-url', 'origin'), from.root, to));
+      const config = path.join(c, '.git/config');
+      const original = fs.readFileSync(config, 'utf8');
+      let movedOrigin = false;
+      const updated = original.replace(/^(\[remote "([^"]+)"\]\r?\n[ \t]*url = )(.+)$/gm, (line, prefix, remote, url) => {
+        if (!path.isAbsolute(url) || !under(url, from.root)) return line;
+        if (remote === 'origin') movedOrigin = true;
+        return prefix + move(url, from.root, to).replaceAll('\\', '/');
+      });
+      if (updated !== original) fs.writeFileSync(config, updated);
+      if (!movedOrigin) git(c, 'remote', 'set-url', 'origin', move(git(c, 'remote', 'get-url', 'origin'), from.root, to));
       const admin = path.join(c, '.git/worktrees');
       for (const w of fs.existsSync(admin) ? fs.readdirSync(admin) : []) {
-        const wt = move(path.dirname(fs.readFileSync(path.join(admin, w, 'gitdir'), 'utf8').trim()), from.root, to);
+        const entry = path.join(admin, w);
+        const gitdir = path.join(entry, 'gitdir');
+        const old = fs.readFileSync(gitdir, 'utf8').trim();
+        const wt = move(path.dirname(old), from.root, to);
+        const pointer = path.join(wt, '.git');
+        const previous = move(entry, to, from.root).replaceAll('\\', '/');
+        if (path.basename(old) === '.git' && fs.lstatSync(pointer, { throwIfNoEntry: false })?.isFile()
+            && fs.readFileSync(pointer, 'utf8').trim() === `gitdir: ${previous}`) {
+          fs.writeFileSync(gitdir, pointer.replaceAll('\\', '/') + '\n');
+          fs.writeFileSync(pointer, `gitdir: ${entry.replaceAll('\\', '/')}\n`);
+          continue;
+        }
         // Piped: git prints "repair: gitdir incorrect" on stderr for every moved worktree.
         execFileSync('git', ['worktree', 'repair', wt], { cwd: c, stdio: 'pipe', windowsHide: true });
         const dir = git(wt, 'rev-parse', '--absolute-git-dir');
@@ -420,7 +444,7 @@ export function sharedSnapshot(name, build, sources = []) {
 // Named states, each built by the same commands as the tests' own setup; each level starts from a copy of the one before.
 // They are shared templates: built once and copied from the test root by every file and run of the same program.
 export const fixtures = {
-  tasks: (n) => sharedSnapshot(`tasks ${n}`, () => setup(n)),
+  tasks: (n) => sharedSnapshot(`tasks ${n}`, () => freshSetup(n)),
   ready: () => sharedSnapshot('ready', () => {
     const p = fixtures.tasks(1);
     makeReady(p.project, 'DH-1');

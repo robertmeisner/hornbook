@@ -47,7 +47,7 @@ The rows are mutually exclusive. Counts reflect manifest entries, with repeated 
 
 All 16 images decoded and were inspected visually. The contact sheet showed branding artwork, the UI background photographs and a gradient fixture. The three branding PNGs carry provenance chunks (U-01). The 12 WebP photos each contained only a VP8 image chunk. The fixture PNG contained image and framing chunks. All manifest entries were readable.
 
-The manifest declares exactly one exclusion, `docs/costs.md`, present at the source commit and absent from the export. The excluded report was unread and is outside all counts.
+The manifest declares exactly one exclusion, `docs/costs.md`, present at the source commit and absent from the export. The excluded report was unread and is outside the entry counts. Resolving Markdown link targets against the export found six broken links to it. The two documents with those links still carry figures attributed to the excluded report (F-08).
 
 ## 5. Methods and results by subject
 
@@ -77,7 +77,7 @@ Searched for provider token formats, private-key blocks, JWTs, secret-like assig
 
 Searched text across the manifest for claim cues, including security assurances, publication status, performance, affiliation and absolute promises. Read the README and checked its workflow, platform and UI statements against the corresponding code, configuration and guide sections. The Node 22 minimum agrees with `package.json`. The three platform entries match lockfile assets for Archon, RTK and Pi. The new-project limits of $10 per run, $5 per step and $25 per day agree with `src/edit.mjs:161`.
 
-CHANGELOG's first version entry, 0.12.471, matches `package.json`. Its batch language agrees with the normal lane path in `docs/guide/parallel.md:65` and `src/lane.mjs:514`: a lane checks the combined head and lands eligible tasks together. The wording omits the single-task path and retries (F-05). README's person-approval wording is broader than the configured role authority (F-06). The dated adoption count remains unresolved (U-03).
+CHANGELOG's first version entry, 0.12.471, matches `package.json`. Its batch language agrees with the normal lane path in `docs/guide/parallel.md:65` and `src/lane.mjs:514`: a lane checks the combined head and lands eligible tasks together. The wording omits the single-task path and retries (F-05). README's person-approval wording is broader than the configured role authority (F-06). The dated adoption count remains unresolved (U-03). The source guide, three installed guide copies and a CI comment contain publication-status wording that would be stale in a published copy (F-09 and F-10).
 
 ### 5.5 Licence notices
 
@@ -96,6 +96,9 @@ Sensitive locations are in the private handoff under the indicated IDs. The hand
 | F-05 | Low | `CHANGELOG.md:17`, `docs/guide/parallel.md:65`, `src/lane.mjs:514` | The summary describes the common lane path as universal. The direct integration path handles one task, and lane checks can rerun failed files. | Open. Qualify the summary in a separate documentation task. |
 | F-06 | Low | `README.md:20`, `components/backlog/lib/state.mjs:427`, `docs/guide/tasks.md:19` | The short description promises that a person approves each task. Role resolution also recognizes delegated actors. | Open. Clarify who can act under the recorded authority. |
 | F-07 | Medium | `TRADEMARKS.md:3`, `THIRD-PARTY-NOTICES.md:15`, `THIRD-PARTY-NOTICES.md:28` | The trademark page attributes installed or generated files to the MIT grant in blanket terms. The notices identify copied third-party components and photos that have separate licence terms. | Open. Reconcile the scope of the documents in a separate task. |
+| F-08 | Medium | `docs/optimisation-review.md:13`, `docs/optimisation-review.md:53`, `docs/workflows.md:456`, `docs/workflows.md:560`, `docs/workflows.md:1051`, `docs/workflows.md:1226` | All six links resolve to the excluded report. The surrounding text retains aggregate spending, timing and token figures attributed to that report, including spending figures at the first two locators and timing, token and cost figures at `docs/workflows.md:456`. The source figures were outside this review. | Open. Repair the links and have the owner decide which aggregates can appear in the public copy in a separate task. |
+| F-09 | Medium | `docs/agent-guide.md:51`, `.agents/skills/hb-guide/SKILL.md:51`, `.claude/skills/hb-guide/SKILL.md:51`, `.hornbook/releases/hornbook-0.12.471/skills/hb-guide/SKILL.md:51` | The guide directs agents to stop at a report because the repository is unpublished. That premise would be stale on publication, and the instruction could stop upstream work that the owner has authorized. | Open. Update the source guidance and regenerate the copies in a separate task. Preserve the owner authorization requirement. |
+| F-10 | Low | `.github/workflows/ci.yml:1` | The CI comment describes the repository as private. It would be stale if this candidate were published. | Open. Update the comment in a separate task if the publication status changes. |
 
 ## 7. Unresolved items and limits
 

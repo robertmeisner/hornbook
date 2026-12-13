@@ -193,6 +193,8 @@ export function launchOutcomes(project) {
 // pump() sets memo.handover while it waits to hand over (DH-1965): no landing or review starts then, and memo.olderHb
 // is set when a launch met a release built by a newer hb.
 export async function pumpCycle({ actor, builds, grooms, total, land = false, lane: laneSize, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
+  // A landing can finish during a start. Leave the next lane to the next cycle.
+  const landingAtEntry = memo.landing;
   const refused = (memo.refused ??= new Map());
   const deferred = (memo.deferred ??= new Map());
   // A journal deferral a fresh status shows against another claim is not that claim's attempt: dropping it for the
@@ -578,7 +580,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // Under --land and pumpConfirm the PO approves a groom whose READY gate misses only that approval (DH-1291). True when
   // recorded; null when the task is READY or later at this fresh read (approved since the brief, DH-1382); otherwise why
   // not, or false when --land is off.
-  const approved = (id) => {
+  const approved = async (id) => {
     if (!land) return false;
     if (brief.settings?.pumpConfirm?.value !== true) return 'the ledger setting pumpConfirm is off';
     if (busy(id)) return 'a run of it is running';
@@ -595,14 +597,14 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (accepted.length) return `its counted adjudication accepted the blocker finding${accepted.length === 1 ? '' : 's'} ${accepted.map((f) => `${f.receipt}#${f.finding}`).join(', ')}, which no new version or groom has addressed; groom ${id} again (hb run hornbook-groom --task ${id} --as <coordinator>) or approve READY by hand`;
     if (!poOf(id, roles)) return `${actor} is neither the PO of ${id} (${roles?.po || 'none'}) nor a PO delegate it recorded`;
     const channel = `approved by hb pump --land under the ledger setting pumpConfirm: the READY gate of ${id} missed only the PO approval of version ${roles.version}; READY recorded by ${actor} as the PO of ${id} or a PO delegate it recorded`;
-    try { io.ready(id, roles.version, channel); } catch (e) { return `READY was refused: ${String(e.message).slice(0, 300)}`; }
+    try { await io.ready(id, roles.version, channel); } catch (e) { return `READY was refused: ${String(e.message).slice(0, 300)}`; }
     say(`recorded READY for ${id} under pumpConfirm: its groom left only the PO approval missing`);
     return true;
   };
   for (const d of brief.decisions ?? []) {
     // A waiting split is the coordinator's write (DH-1909); it is no wait, so a passed groom is adjudicated as before.
     if (d.kind === 'split') { ask(`split:${d.task}`, d.task, 'its split', `split:${d.task}:${d.run}`, `split ${d.task} into its ${d.count} children: hb task split ${d.task} --run ${d.run} --as <coordinator>`); continue; }
-    const why = d.kind === 'po-approval' ? approved(d.task) : false;
+    const why = d.kind === 'po-approval' ? await approved(d.task) : false;
     if (why === null) continue;
     if (d.kind !== 'acceptance') waits.add(d.task);
     if (why === true) continue;
@@ -841,7 +843,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (proposal.taskVersion !== roles.version) return `${id} changed since the adjudication weighed it`;
     try { await io.confirm(run.id, out.proposal.digest); } catch (e) { return `its confirmation was refused: ${e.message}`; }
     const channel = `confirmed by hb pump under the ledger setting pumpConfirm: adjudication run ${run.id} rejects all ${findings.length} findings and accepts or defers none (proposal sha256 ${out.proposal.digest}); READY recorded by ${actor} as the PO of ${id} or a PO delegate it recorded`;
-    try { io.ready(id, proposal.taskVersion, channel); } catch (e) { return `the adjudication is confirmed, but READY was refused: ${e.message}`; }
+    try { await io.ready(id, proposal.taskVersion, channel); } catch (e) { return `the adjudication is confirmed, but READY was refused: ${e.message}`; }
     say(`confirmed adjudication ${run.id.slice(0, 8)} of ${id} (${findings.length} findings rejected, none accepted or deferred) and recorded READY under pumpConfirm`);
     memo.tried.add(`confirmed:${run.id}`);
     return true;
@@ -1067,7 +1069,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // ends. An error its own steps do not catch is said once and ends only that landing.
   let releaseOn, activation, waiting, limited;
   await repairConflicts();
-  if (land && !memo.landing && !memo.handover) {
+  if (land && !landingAtEntry && !memo.landing && !memo.handover) {
     memo.landing = landing().catch((e) => say(`landing stopped: ${e.message}`)).finally(() => { memo.landing = null; });
   }
   return memo.landing ? { builds: nb, grooms: ng, landing: memo.landing } : { builds: nb, grooms: ng };
@@ -1563,14 +1565,14 @@ export const startArgs = (workflow, task, actor, profile, subject) => ['run', wo
 export const laneArgs = (sub, tasks, actor, project) => ['lane', sub, ...tasks, ...(sub === 'prep' ? ['--by-pump'] : []), '--json', ...(sub === 'land' ? ['--as', actor] : []), '--project', project];
 
 export function projectIo(project, actor) {
-  const hb = (args, timeout, env) => run(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, ...startEnv(env) });
+  const hb = (exec, args, timeout, env) => exec(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, ...startEnv(env) });
   return {
     runs: () => inventoryRuns(project),
     // Read afresh each cycle, and recorded in the project's state folder each cycle.
     quota: () => ({ readings: readQuota({ env: process.env }).rows, workflows: releaseWorkflowAccounts(project) }),
     handoffs: () => handoffSources(project),
-    handoff(run) {
-      const r = hb(['run', '--handoff', run, '--as', actor, '--json'], 30 * 60000);
+    async handoff(run) {
+      const r = await hb(runAsync, ['run', '--handoff', run, '--as', actor, '--json'], 30 * 60000);
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     saveQuota: (rows) => writeQuota(project, rows),
@@ -1593,8 +1595,8 @@ export function projectIo(project, actor) {
     },
     // A stale run's release after a restart (DH-1972): its work saved first, abandoned only when nothing is lost.
     releaseStale: (id) => releaseStaleRun(project, id, actor),
-    check(id) {
-      const r = hb(['run', '--check', id, '--as', actor, '--json'], 30 * 60000);
+    async check(id) {
+      const r = await hb(runAsync, ['run', '--check', id, '--as', actor, '--json'], 30 * 60000);
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     // A paused hornbook-task run at the decision wait: its items from the artifacts, and which of them already have the
@@ -1627,14 +1629,14 @@ export function projectIo(project, actor) {
         return artifacts ? readJson(path.join(artifacts, 'classification/results.json')) : null;
       } catch { return null; }
     },
-    answer(id) {
-      const r = hb(['run', '--answer', id, '--as', actor, '--json'], 10 * 60000);
+    async answer(id) {
+      const r = await hb(runAsync, ['run', '--answer', id, '--as', actor, '--json'], 10 * 60000);
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     // An explicit profile goes to every fresh run's own hb run; a run that exists keeps the one it started with.
-    start(workflow, task, receipt, profile, subject) {
+    async start(workflow, task, receipt, profile, subject) {
       const env = receipt ? { ...process.env, HB_PUMP_CLAIM_RECEIPT: receipt } : undefined;
-      const r = hb(startArgs(workflow, task, actor, profile, subject), 10 * 60000, env);
+      const r = await hb(runAsync, startArgs(workflow, task, actor, profile, subject), 10 * 60000, env);
       return pumpStartResult(r);
     },
     propose(n) {
@@ -1706,7 +1708,7 @@ export function projectIo(project, actor) {
     },
     // Confirms an adjudication by the digest of the proposal just read, through hb run --check as a coordinator would.
     confirm(id, digest) {
-      const r = hb(['run', '--check', id, '--as', actor, '--digest', digest, '--json'], 30 * 60000);
+      const r = hb(run, ['run', '--check', id, '--as', actor, '--digest', digest, '--json'], 30 * 60000);
       let out;
       try { out = JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
       if (!r.ok || !out?.recorded?.receipt) throw new Error(String(out?.problems?.[0] ?? reason(r)));
@@ -1722,7 +1724,7 @@ export function projectIo(project, actor) {
         return taskScript(project, ['refresh', id, '--as', actor, '--json'], { timeout: 5 * 60000 });
       } finally { release(); }
     },
-    ready: (id, version, channel) => taskScript(project, ['ready', id, '--channel', channel, '--expect-version', version, '--as', actor, '--json']),
+    ready: (id, version, channel) => taskScript(project, ['ready', id, '--channel', channel, '--expect-version', version, '--as', actor, '--json'], { exec: runAsync }),
     // The brief is the cycle's first read of the ledger and fetches it; the list then reads the same snapshot.
     brief: () => taskScript(project, ['brief', '--json']),
     refining: () => taskScript(project, ['list', '--status', 'REFINING', '--no-fetch', '--json']).tasks,

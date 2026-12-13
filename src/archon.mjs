@@ -1850,8 +1850,11 @@ export const taskScript = (project, args, { exec = run, script, ...opts } = {}) 
   const res = exec(process.execPath, [script ?? statePath(project, 'bin/task.mjs'), ...args], {
     cwd: project, allowFail: true, ...opts, ...(script && { env }), ...startEnv(env),
   });
-  if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim() || (res.status === null ? 'stopped before it finished' : `exited ${res.status}`)}`);
-  return args.includes('--json') ? JSON.parse(res.stdout) : res.stdout;
+  const result = (res) => {
+    if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim() || (res.status === null ? 'stopped before it finished' : `exited ${res.status}`)}`);
+    return args.includes('--json') ? JSON.parse(res.stdout) : res.stdout;
+  };
+  return res instanceof Promise ? res.then(result) : result(res);
 };
 
 // A filing's task-script call is bounded, so a stalled script ends that filing and never the run: its Jev call ends by the

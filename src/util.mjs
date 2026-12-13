@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runTimed } from '../components/backlog/lib/process-tree.mjs';
+import { DETACHED, endTree, runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { remoteGitEnv } from '../components/backlog/lib/remotes.mjs';
 import { sweepRunRefs } from '../components/backlog/lib/run-refs.mjs';
 import { storePath } from './names.mjs';
@@ -99,7 +99,14 @@ export function run(cmd, args, opts = {}) {
 // run, without blocking the event loop: for commands that run beside others (hb lane recheck, hb pump --land).
 export const runAsync = (cmd, args, opts = {}) => new Promise((resolve) => {
   const out = { stdout: '', stderr: '' };
-  const child = spawn(cmd, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  const { timeout, ...options } = opts;
+  // Match runTimed's hard deadline for the whole command tree.
+  if (timeout) options.detached = DETACHED;
+  const child = spawn(cmd, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  if (timeout) {
+    const timer = setTimeout(() => endTree(child, { graceMs: 0 }), timeout);
+    child.once('close', () => clearTimeout(timer));
+  }
   child.stdout.setEncoding('utf8').on('data', (d) => { out.stdout += d; });
   child.stderr.setEncoding('utf8').on('data', (d) => { out.stderr += d; });
   child.on('error', (error) => resolve({ ok: false, status: null, ...out, error }));

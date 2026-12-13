@@ -51,7 +51,7 @@ function engine(root) {
   const id = require('crypto').randomUUID();
   const flag = name => process.argv[process.argv.indexOf(name) + 1];
   if (process.argv.includes('--from')) {
-    const git = (...args) => require('child_process').execFileSync('git', args, { encoding: 'utf8' }).trim();
+    const git = (...args) => require('child_process').execFileSync('git', args, { windowsHide: true, encoding: 'utf8' }).trim();
     git('fetch', '-q', 'origin', flag('--base'));
     mark('fetch-' + task);
     const cut = () => {
@@ -154,7 +154,7 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
   function start(i, cwd = p, { positional = !n, build = n && !privateRoute, env = {} } = {}) {
     const id = 'DH-' + i;
     const args = ['run', build ? 'hornbook-task' : 'hornbook-groom', ...(positional ? [id] : ['--task', id]), '--as', 'codex:w1', '--detach'];
-    const child = spawn(process.execPath, [path.join(host, 'bin/hb.mjs'), ...args], { cwd,
+    const child = spawn(process.execPath, [path.join(host, 'bin/hb.mjs'), ...args], { cwd, windowsHide: true,
       env: { ...process.env, HB_HOME: home, ARCHON_HOME: f('archon'), TEST_TASK: id, NODE_OPTIONS: '--require=' + shim, ...env } });
     let out = '', stdout = '';
     child.stdout.on('data', d => { stdout += d; });

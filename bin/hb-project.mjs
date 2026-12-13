@@ -35,7 +35,7 @@ export function localOrientationGate(projectDir, name, rest, flags, called, pers
   let active;
   try { active = metricProject ? metricProject.active : readActive(projectDir); } catch { return; }
   if (!active?.release) return;
-  const me = metricProject ? metricProject.identity() : thisHb();
+  const me = metricProject ? metricProject.identity() : thisHb({ writeCache: name !== 'startup' });
   if (!metricProject && name !== 'startup') {
     const listError = touchProject(projectDir, { me });
     if (listError) console.error(`hb: ${listError}; the command goes on`);

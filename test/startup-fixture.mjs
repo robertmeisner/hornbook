@@ -24,6 +24,7 @@ export function fixture() {
         return { status: process.env.FAIL ? 1 : 0, stdout: '255' };
       }
       assert.deepEqual(args, ['--user','daemon-reload']);
+      if (process.env.FAIL_RELOAD) return { status: 1 };
       const dir = process.env.HOME + '/.config/systemd/user/default.target.wants';
       fs.appendFileSync(process.env.HOME + '/history', fs.readdirSync(dir).length ? 'enable\\n' : 'disable\\n');
       return { status: 0 };

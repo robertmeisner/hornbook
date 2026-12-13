@@ -17,7 +17,11 @@ test('registration lifecycle across linked checkouts', { skip: process.platform 
     const output = r.stdout + r.stderr;
     assert.equal(r.status, expected, output);
     inspect(output);
-    return output;
+    return expected === 0 ? r.stdout : output;
+  }
+  for (const dir of [project, linked]) {
+    fs.mkdirSync(path.join(dir, '.hornbook'));
+    fs.writeFileSync(path.join(dir, '.hornbook/active.json'), JSON.stringify({ release: 'fixture' }));
   }
   const before = fs.readdirSync(home, { recursive: true });
   assert.match(run(project, 'status'), /disabled/);
@@ -27,6 +31,8 @@ test('registration lifecycle across linked checkouts', { skip: process.platform 
   assert.match(preview, /continuous/);
   assert.deepEqual(fs.readdirSync(home, { recursive: true }), before);
   assert.match(run(project, 'enable', true, { FAIL: '1' }, 1), /systemd/);
+  assert.match(run(project, 'status'), /disabled/);
+  assert.match(run(project, 'enable', true, { FAIL_RELOAD: '1' }, 1), /daemon-reload/);
   assert.match(run(project, 'status'), /disabled/);
   const agent = path.join(home, '42');
   fs.mkdirSync(agent);

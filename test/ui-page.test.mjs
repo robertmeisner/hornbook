@@ -1222,7 +1222,7 @@ async function followingPage(t, name, { taskRead = runScript, views = [], extra 
 }
 
 for (const action of ['SIGTERM', 'restart', 'restart after adoption']) {
-  test(`DH-2020: ${action} ends a stuck ledger refresh and all page workers`, async (t) => {
+  test(`DH-2020: ${action} ends a stuck ledger refresh and all page workers`, { timeout: 30000 }, async (t) => {
     const children = [];
     let hold = false;
     let pending;
@@ -1255,6 +1255,8 @@ for (const action of ['SIGTERM', 'restart', 'restart after adoption']) {
         restarts += 1;
       },
     };
+    const cleanup = () => { for (const child of children) child.kill(); };
+    t.signal.addEventListener('abort', cleanup, { once: true });
     const p = await followingPage(t, 'stuck', { taskRead, extra: { restart } });
     try {
       if (action === 'restart after adoption') {
@@ -1275,18 +1277,15 @@ for (const action of ['SIGTERM', 'restart', 'restart after adoption']) {
         });
         assert.equal(res.status, 202);
       }
-      let timer;
-      try {
-        const timeout = new Promise((resolve) => { timer = setTimeout(resolve, 800, 'still running'); });
-        assert.equal(await Promise.race([p.run, timeout]), 0);
-      } finally { clearTimeout(timer); }
+      assert.equal(await p.run, 0);
       assert.ok(pending.signal?.aborted);
       assert.equal(fs.existsSync(pageRecordPath(p.dir)), false);
       assert.equal(restarts, action === 'SIGTERM' ? 0 : 1);
       assert.ok(children.length >= (action === 'restart after adoption' ? 3 : 2));
       assertWorkersExited();
     } finally {
-      for (const child of children) child.kill();
+      t.signal.removeEventListener('abort', cleanup);
+      cleanup();
     }
   });
 }

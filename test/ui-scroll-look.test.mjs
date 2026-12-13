@@ -78,6 +78,10 @@ test("a running row's streak stays inside its row", () => {
 
 test('the streaks keep their look', () => {
   const { body, found } = rulesFor(wfStyle, ROW);
+  assert.equal(Number(decl(body, 'opacity')), 0.2, 'only a faint highlight crosses the row');
+  assert.equal(decl(rulesFor(wfStyle, ROW.split('::')[0]).body, 'opacity'), undefined, 'row contents stay at full strength');
+  assert.equal(decl(body, 'pointer-events'), 'none');
+  assert.equal(decl(body, 'animation'), 'hb-wf-row-streak 4.5s steps(18) infinite');
   const image = decl(body, 'background') ?? decl(body, 'background-image');
   const args = /linear-gradient\((.*)\)/.exec(image)?.[1].split(/,(?![^(]*\))/).map((s) => s.trim());
   assert.ok(args, 'the row streak is a linear gradient');

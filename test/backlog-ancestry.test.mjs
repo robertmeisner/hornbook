@@ -6,7 +6,7 @@ import cp from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { syncBuiltins } from './runtime-fakes.cjs';
-import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { commonDir, openCache } from '../components/backlog/lib/cache.mjs';
 import { asker } from '../components/backlog/lib/state.mjs';
 import { advance, git, makeReady, run, setup, sharedSnapshot, task } from './backlog-helpers.mjs';
 
@@ -68,6 +68,27 @@ describe('ancestry questions about a new tip of main', () => {
     assert.equal(about.filter((c) => c.args[0] === 'rev-list').length, 1, JSON.stringify(about));
     const kept = Object.keys(JSON.parse(fs.readFileSync(answersFile(project), 'utf8'))).filter((k) => k.startsWith('a:') && k.endsWith(`:${tip}`));
     assert.ok(kept.length <= 5, `${kept.length} ancestry answers kept for the new tip`);
+  });
+
+  test('fresh readers share the ancestry limit for a new tip', () => {
+    const { project } = finished();
+    const common = commonDir(project);
+    const tip = moveMain(project, 'repeated.txt');
+    const ancestors = git(project, 'rev-list', tip).split('\n').slice(1).filter(Boolean);
+    assert.ok(ancestors.length >= 12);
+    const { calls } = gitCalls(() => {
+      for (let i = 0; i < 4; i++) {
+        const cache = openCache(common, 'repeated');
+        const ask = asker(project, cache);
+        for (const a of ancestors) assert.equal(ask.isAncestor(a, tip), true, a);
+        cache.flush();
+      }
+    });
+    const saved = JSON.parse(fs.readFileSync(path.join(common, 'hb/cache/repeated/answers.json'), 'utf8'));
+    const kept = Object.keys(saved).filter((k) => k.startsWith('a:') && k.endsWith(`:${tip}`));
+    assert.ok(kept.length <= 5, `${kept.length} answers kept across readers`);
+    assert.ok(calls.filter((c) => c.args[0] === 'merge-base').length <= 5);
+    assert.equal(calls.filter((c) => c.args[0] === 'rev-list').length, 4);
   });
 
   test('once the history is read, ten side commits and a missing commit answer false without saving any of them', () => {

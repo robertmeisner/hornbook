@@ -441,7 +441,7 @@ function stubReader(weeks, { hold = () => null, cohort = () => true } = {}) {
   return { calls, read };
 }
 const lead = (hours) => hours.map((h) => (h === null ? {} : { lead: h * HOUR, pass: 0.5 }));
-// DH-1470: a read in progress shows a placeholder element (class `ov-wait`) and no sentence.
+// DH-1470: a read in progress shows a placeholder element (class `ov-wait`) with loading text.
 const waiting = (html) => /class="[^"]*\bov-wait\b/.test(html);
 // Requests the address until `done(body)` holds.
 async function settle(url, rel, done = (b) => !waiting(b)) {
@@ -619,29 +619,65 @@ test('with a run listed and nothing waiting, Needs you is its own one line and R
   assert.ok(!body.includes('nothing is running'), 'no quiet line');
 });
 
+test('Quality and cost keeps the measured line box while loading and on failure', async () => {
+  const shop = inProcess('shop', { metrics: headlineReader(0, 0) });
+  const render = () => shop.render(false, [], 'quality=1');
+  const pending = await render();
+  const measured = await settleView(render);
+  const lab = inProcess('lab', { metrics: async () => { throw new Error('read failed'); } });
+  const failed = await settleView(() => lab.render(false, [], 'quality=1'));
+
+  // Apply the measured font directly to both elements so the shared .gap size cannot win.
+  const rule = /^table\.ov-quality-table td\.ov-num>:is\(a,span\)\{([^}]*)\}/m.exec(OVERVIEW_VIEW.style)?.[1] ?? '';
+  assert.match(rule, /(?:^|;)font-size:var\(--text-lg\)(?:;|$)/);
+  assert.match(rule, /(?:^|;)line-height:inherit(?:;|$)/);
+  assert.doesNotMatch(OVERVIEW_VIEW.style, /^\.ov-value\.ov-wait\{[^}]*(?:height|vertical-align):/m);
+  for (const [body, element] of [[pending, 'span class="ov-value ov-wait"'], [failed, 'span class="gap"'], [measured, 'a href="/p/shop/metrics"']]) {
+    const table = section(body, 'ov-quality').split('</table>')[0];
+    assert.ok(table.includes('<table class="ov-table ov-quality-table">'));
+    assert.equal(table.split(`<td class="ov-num"><${element}`).length - 1, 2, element);
+  }
+});
+
 test('with ?quality=1, while the 7-day report or the weekly reads are pending, the trend and the rate and cost show a placeholder, then the chart', async () => {
   let releaseDefault, releaseWeeks;
   const defaultHeld = new Promise((r) => { releaseDefault = r; });
   const weeksHeld = new Promise((r) => { releaseWeeks = r; });
   const shop = inProcess('shop', { metrics: headlineReader(0.75, 4.2, (k) => (k < 0 ? defaultHeld : weeksHeld)) });
-  const rate = (body) => qualityOf(body)[0].slice(1);
-  const wait = '<span class="ov-value ov-wait" aria-busy="true"></span>';
+  const rate = (body) => rows(section(body, 'ov-quality'))[0].slice(1);
+  const wait = '<span class="ov-value ov-wait" aria-busy="true">Loading…</span>';
   const render = () => shop.render(false, [], 'quality=1');
   for (const [name, settled] of [['the 7-day report', () => releaseDefault()], ['the weekly reads', () => releaseWeeks()]]) {
     const body = await render();
     const trend = section(body, 'ov-quality').slice(section(body, 'ov-quality').indexOf('Trend, last six weeks'));
+    assert.match(trend, /class="ov-trend-wait ov-wait"[^>]*>Loading…<\/div>/);
     assert.ok(waiting(trend), `${name}: the trend holds a placeholder`);
     assert.ok(!trend.includes('trend-line') && !body.includes('is being read'), `${name}: no chart and no sentence`);
     assert.ok(body.includes('<meta http-equiv="refresh" content="5">'), `${name}: the page refreshes itself`);
-    if (name === 'the 7-day report') assert.deepEqual(rate(body).map((f) => f[1]), [wait, wait], 'the rate and cost hold a placeholder');
-    else assert.deepEqual(rate(body).map((f) => f[1]), ['75%', '$4.20'], 'the figures show once the 7-day report is read');
+    if (name === 'the 7-day report') assert.deepEqual(rate(body), [wait, wait], 'the rate and cost hold a placeholder');
+    else assert.deepEqual(qualityOf(body)[0].slice(1).map((f) => f[1]), ['75%', '$4.20'], 'the figures show once the 7-day report is read');
     settled();
-    await settleView(render, (b) => (name === 'the 7-day report' ? !rate(b).some((f) => f[1].includes('ov-wait')) : !waiting(b)));
+    await settleView(render, (b) => (name === 'the 7-day report' ? !rate(b).some((f) => waiting(f)) : !waiting(b)));
   }
   const body = await render();
   assert.ok(!waiting(body), 'no placeholder once read');
   assert.match(section(body, 'ov-quality'), /<svg class="trend-line"/, 'the trend block holds the chart');
   assert.match(OVERVIEW_VIEW.style, /^\.ov-trend-wait\{(?:[^}]*;)?height:\d+px[;}]/m, 'the placeholder has the chart block\'s height');
+});
+
+test('Quality and cost reads only on opening and names measured zeros separately from failed reads', async () => {
+  let reads = 0;
+  const shop = inProcess('shop', { metrics: headlineReader(0, 0, () => { reads++; }) });
+  await shop.render();
+  assert.equal(reads, 0);
+  const open = async (view) => section(await settleView(() => view.render(false, [], 'quality=1')), 'ov-quality');
+  const zero = await open(shop);
+  assert.deepEqual(valueRows(zero), [['shop', ['/p/shop/metrics', '0%'], ['/p/shop/metrics', '$0.00']]]);
+  assert.match(zero, /aria-label="[^"]*First-pass build rate[^"]*0%">0%<\/a>/);
+  assert.match(zero, /aria-label="[^"]*Cost per task[^"]*\$0.00">\$0.00<\/a>/);
+  const failed = await open(inProcess('lab', { metrics: async () => { throw new Error('read failed'); } }));
+  assert.doesNotMatch(rows(failed)[0].slice(1).join(''), /<a\b/);
+  assert.deepEqual(rows(failed)[0].slice(1).map(text), ['Cannot read', 'Cannot read']);
 });
 
 // DH-1523: an unreadable run list is an unknown count, never `0 running`; a readable empty list is still 0.

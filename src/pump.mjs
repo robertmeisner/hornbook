@@ -21,6 +21,7 @@ import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
 import { ACTIVE, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, releaseStaleRun, resolveTaskLaunch, runArtifactsOf, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
+import { taskReads } from './task-reads.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
 import { toolInstalled, toolWaitLine } from './tools.mjs';
@@ -157,6 +158,7 @@ export function launchOutcomes(project) {
 //   propose(n) -> { ids, free, waits }: up to n READY tasks hb task next would claim, the ledger's free places, and the
 //   READY tasks it passed over for a dependency as [{ id, list }] (proposalOf; waits may be missing from a fake), and
 //   holds?: those held back by a claimed task's overlapping paths as [{ id, other, paths }]
+//   rolesBatch?(ids) -> roles in request order, with an empty object for each unreadable task
 //   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task
 //   refresh(id) -> the reply of hb task refresh: { outcome, release: { from, to } }, or throws its refusal
 //   refining() -> [{ id, condition, priority, regrill, declined, groomHold }] in the ledger's order (priority, regrill, declined and groomHold are missing from the
@@ -883,6 +885,19 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // (c) Builds first: claim and start the READY tasks hb task next proposes while a build place is free. With no
   // build place at all, or when the ledger proposes fewer tasks than it has free places, nothing more is READY to
   // build, and the grooms are not held back by the builds.
+  // Wait for the first available place, then share one ledger snapshot across both queues.
+  let readyIds = [], batched = false;
+  const mineToStart = (id, what) => {
+    if (io.rolesBatch && !batched && !read.has(id)) {
+      batched = true;
+      const waiting = refining.filter((t) => !t.groomHold && !groomed.has(t.id)).map((t) => t.id);
+      const ids = [...new Set([...readyIds, ...waiting])].filter((task) => !read.has(task));
+      let roles;
+      try { roles = io.rolesBatch(ids); } catch { roles = []; }
+      ids.forEach((task, i) => read.set(task, roles[i] ?? {}));
+    }
+    return mine(id, what);
+  };
   let nb = live('hornbook-task').length, noneReady = builds === 0;
   // A held build route fills no place, so it neither claims a READY task nor keeps the grooms back: work on the free
   // routes goes on while the READY tasks wait.
@@ -923,10 +938,11 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
           memo.pathHolds.add(key);
         }
       }
-      for (const id of proposed.ids) {
+      readyIds = proposed.ids;
+      for (const id of readyIds) {
         if (quotaBlocked('hornbook-task')) break; // a warn account keeps at most one live run of the workflow
         if (placeTaken()) break;
-        if (!mine(id, 'its build') || held(id, 'build')) continue;
+        if (!mineToStart(id, 'its build') || held(id, 'build')) continue;
         let receipt;
         try { receipt = io.claim(id); } catch (e) { need(`claim:${id}`, `${id} could not be claimed: ${e.message.slice(0, 300)}`); continue; }
         // The claim takes seconds; a hand launch may have begun meanwhile. A held task keeps its claim.
@@ -947,10 +963,11 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     // for one more, after the wait, and a PO decline at once; the key names either so that the pump starts it once.
     if (groomed.has(t.id) || busy(t.id) || (t.regrill && now < Date.parse(t.regrill) + REGRILL_WAIT_MS)) continue;
     const key = `groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}${t.declined ? `:declined:${t.declined}` : ''}${stopped.has(t.id) ? `:${stopped.get(t.id)}` : ''}`;
-    if (memo.tried.has(key) || !mine(t.id, 'its groom') || held(t.id, 'groom')) continue;
+    if (memo.tried.has(key)) continue;
     // A groom hold (DH-1627) is on the list row, so a held task costs no status read; the fresh read below catches a new one.
     const holdOf = (x) => x?.groomHold && tell(`groom-hold:${t.id}:${x.groomHold.reason}`, `${t.id} is held from grooming (${x.groomHold.reason}); this pump grooms it once hb task groom-hold ${t.id} --clear --reason <why> is recorded`);
     if (t.groomHold) { holdOf(t); continue; }
+    if (!mineToStart(t.id, 'its groom') || held(t.id, 'groom')) continue;
     // The list was read at the start of the cycle, and starting the runs before this one can take minutes: a task the
     // PO approved meanwhile is no longer REFINING, so its stage is read again here. An unreadable stage starts nothing.
     let fresh;
@@ -1563,6 +1580,11 @@ export const startArgs = (workflow, task, actor, profile, subject) => ['run', wo
 export const laneArgs = (sub, tasks, actor, project) => ['lane', sub, ...tasks, ...(sub === 'prep' ? ['--by-pump'] : []), '--json', ...(sub === 'land' ? ['--as', actor] : []), '--project', project];
 
 export function projectIo(project, actor) {
+  const show = (id) => ['show', id, '--no-fetch', '--json'];
+  // Use effective holders after handover, falling back to file fields for older scripts.
+  const rolesOf = (t) => {
+    return { ...t.meta, po: t.roles?.po?.holder ?? t.meta.po, coordinator: t.roles?.coordinator?.holder ?? t.meta.coordinator, coordinators: t.coordinators, version: t.version, material: openQuestions(t).filter((q) => q.material).length };
+  };
   const hb = (args, timeout, env) => run(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, ...startEnv(env) });
   return {
     runs: () => inventoryRuns(project),
@@ -1655,11 +1677,11 @@ export function projectIo(project, actor) {
       // Pin the read to the claim write so a same-actor replacement cannot supply the receipt.
       try { return taskScript(project, ['status', id, '--no-fetch', '--ref', claimed.ledger, '--json']).claim?.receipt; } catch { return null; }
     },
-    // po and coordinator are the effective holders show gives in roles (a handover applied); the file fields only for an older script.
-    roles: (id) => {
-      const t = taskScript(project, ['show', id, '--no-fetch', '--json']);
-      return { ...t.meta, po: t.roles?.po?.holder ?? t.meta.po, coordinator: t.roles?.coordinator?.holder ?? t.meta.coordinator, coordinators: t.coordinators, version: t.version, material: openQuestions(t).filter((q) => q.material).length };
-    },
+    roles: (id) => rolesOf(taskScript(project, show(id))),
+    rolesBatch: (ids) => taskReads(project, ids.map(show)).map(({ status, stdout }) => {
+      if (status !== 0) return {};
+      try { return rolesOf(JSON.parse(stdout)); } catch { return {}; }
+    }),
     // The split drafts hb task ready refuses (DH-1274), from the task's draft receipts as the ledger stores them.
     splitDrafts(id, version) {
       const { ledger, history } = taskScript(project, ['history', '--task', id, '--no-fetch', '--json']);

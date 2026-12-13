@@ -257,7 +257,7 @@ test('failed refreshes preserve only this project’s last success through two m
   await read(p);
   clock += 120000;
   assert.deepEqual(await read(project()), { error: 'offline' });
-  assert.deepEqual(await read(p), { runs: [], staleAt: T0 });
+  assert.deepEqual(await read(p), { runs: [], staleAt: T0, ageMs: 120000 });
   clock++;
   assert.deepEqual(await read(p), { error: 'offline' });
 });

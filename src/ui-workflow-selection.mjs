@@ -30,10 +30,10 @@ export function workflowSelection(update) {
   });
   return {
     address() {
-      const url = new URL(location.href);
-      if (key) url.searchParams.set('inspect', key);
-      else url.searchParams.delete('inspect');
-      return url.href;
+      const query = new URLSearchParams(location.search);
+      if (key) query.set('inspect', key);
+      else query.delete('inspect');
+      return location.pathname + (query.size ? '?' + query : '');
     },
     refreshed() {
       if (selected()?.dataset.key !== key) key = null;

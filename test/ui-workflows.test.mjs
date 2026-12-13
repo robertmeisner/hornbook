@@ -871,14 +871,15 @@ nodes:
     [209, 'binding', 'live-model, effort xhigh'],
     [210, 'binding without file', 'live-model, effort xhigh'],
     [211, 'unknown effort', 'gpt-6.3-astra'],
+    [212, 'effort alone without file', 'effort xhigh'],
   ];
   for (const [n, name] of cases) {
     const id = ID(n);
-    const profile = { id: n === 210 ? 'missing' : 'codex-builds', variant, source: n === 211 ? undefined : source };
+    const profile = { id: n === 210 || n === 212 ? 'missing' : 'codex-builds', variant, source: n === 211 ? undefined : source };
     rows.push({ launch: 'l-' + n, workflow, run: id, profile: n === 207 ? { id: profile.id, source } : profile, release: n === 206 ? 'rel-0' : undefined });
     const run = runObject({ id, status: 'running', origin: s.checkout, codebase: s.cb });
     runs.push({ ...run, transcript_path: path.join(ws, 'logs', id + '.jsonl'),
-      nodes: [{ nodeId: 'implement', state: 'running', execution: name.startsWith('binding') ? { binding } : {} }] });
+      nodes: [{ nodeId: 'implement', state: 'running', execution: n === 212 ? { binding: { effort: 'xhigh' } } : name.startsWith('binding') ? { binding } : {} }] });
     if (n === 207) {
       const dir = path.join(ws, 'artifacts', 'runs', id);
       fs.mkdirSync(dir, { recursive: true });

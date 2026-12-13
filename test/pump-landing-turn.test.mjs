@@ -182,3 +182,35 @@ test('signal ends the group holding stdout before the hard deadline', { skip: pr
   assert.equal(result.status, null);
   assert.equal(expired, false);
 });
+
+test('a groom queued behind a conflict repair respects a new hold until cleared', async () => {
+  const memo = { said: new Set(), tried: new Set() };
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const starts = [], lines = [];
+  let groomHold;
+  const cycle = repair => pumpCycle({ actor, builds: 0, grooms: 1, memo, now: 100, say: line => lines.push(line), io: {
+    runs: () => [], recorded: () => new Map(), brief: () => ({ claims: [], next: [] }),
+    roles: () => ({ coordinator: actor, po: actor }), launches: () => ({ tasks: [] }),
+    verifying: () => [{ id: 'DH-2' }], refining: () => repair ? [] : [{ id: 'DH-1' }],
+    conflicts: () => repair ? [{ task: 'DH-2', at: new Date(50).toISOString() }] : [],
+    status: id => id === 'DH-1' ? { stage: 'REFINING', groomHold } : { stage: 'VERIFY' },
+    async start(workflow, id) {
+      starts.push([workflow, id]);
+      if (workflow === 'hornbook-conflict') { entered.resolve(); await release.promise; }
+      return { run: workflow };
+    },
+  } });
+  const first = cycle(true);
+  await entered.promise;
+  const queued = cycle(false);
+  await new Promise(resolve => setImmediate(resolve));
+  groomHold = { reason: 'needs input' };
+  release.resolve();
+  const [, result] = await Promise.all([first, queued]);
+  assert.equal(result.grooms, 0);
+  assert.match(lines.join('\n'), /DH-1 is held from grooming \(needs input\)/);
+  assert.deepEqual(starts, [['hornbook-conflict', 'DH-2']]);
+  groomHold = null;
+  assert.equal((await cycle(false)).grooms, 1);
+  assert.deepEqual(starts.at(-1), ['hornbook-groom', 'DH-1']);
+});

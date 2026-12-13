@@ -74,9 +74,24 @@ export function ownRows(rows, source) {
   return out;
 }
 
+// Read literal input without interpreting quotes, comments or command separators in the body.
+function skipDocuments(text, newline, documents) {
+  for (const { delimiter, stripTabs } of documents) {
+    while (newline < text.length) {
+      const start = newline + 1;
+      newline = text.indexOf('\n', start);
+      if (newline < 0) return text.length;
+      const line = text.slice(start, newline);
+      if ((stripTabs ? line.replace(/^\t+/, '') : line) === delimiter) break;
+    }
+  }
+  return newline;
+}
+
 // Splits text where one of the separators stands outside quotes. A backslash outside single quotes escapes the next character.
-export function splitOutside(text, separators, { comments = false } = {}) {
+export function splitOutside(text, separators, { comments = false, hereDocs = false } = {}) {
   const parts = [];
+  const documents = [];
   let cur = '';
   let quote = null;
   for (let i = 0; i < text.length; i++) {
@@ -94,6 +109,21 @@ export function splitOutside(text, separators, { comments = false } = {}) {
       if (end < 0) break;
       i = end - 1;
       continue;
+    }
+    if (hereDocs && text.startsWith('<<', i)) {
+      if (text.startsWith('<<<', i)) { cur += '<<<'; i += 2; continue; }
+      const header = /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\\\n]*)"|\\?([^ \t\n;|&<>()'"\\]+))(?=[ \t\n;|&<>()]|$)/y;
+      header.lastIndex = i;
+      const match = header.exec(text);
+      if (!match) break; // An uncertain delimiter leaves the rest unsafe to count.
+      documents.push({ delimiter: match[2] ?? match[3] ?? match[4], stripTabs: !!match[1] });
+      cur += match[0];
+      i = header.lastIndex - 1;
+      continue;
+    }
+    if (c === '\n' && documents.length) {
+      i = skipDocuments(text, i, documents);
+      documents.length = 0;
     }
     const sep = separators.find((s) => text.startsWith(s, i));
     if (sep) { parts.push(cur.trim()); cur = ''; i += sep.length - 1; continue; }
@@ -152,7 +182,7 @@ export function countStep(rows) {
   }
   for (const [id, original] of bash) {
     counts.shell++;
-    if (splitOutside(original, ['\n', ';', '|', '&'], { comments: true }).some(cmd => /^hb-rtk(?:\s|$)/.test(cmd))) counts.explicitRtk++;
+    if (splitOutside(original, ['\n', ';', '|', '&'], { comments: true, hereDocs: true }).some(cmd => /^hb-rtk(?:\s|$)/.test(cmd))) counts.explicitRtk++;
     const updated = rewrite.get(id) ?? original;
     if (updated !== original) counts.rewritten++;
     if (!isPiped(original)) continue;

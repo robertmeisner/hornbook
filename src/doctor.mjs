@@ -802,8 +802,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   report.remotes = routed.error ? { unavailable: routed.error } : remoteRoles(route);
   // Whether origin is the local bare hb init --local-remote makes for this checkout path (DH-1561).
   report.localRemote = localRemoteStatus(project);
-  const { available, reason, providers } = protectedAdmission(project, env);
-  report.stepBoundary = { available, ...(reason && { reason }), providers };
+  const { available, reason, provider, providers } = protectedAdmission(project, env);
+  report.stepBoundary = { available, ...(reason && { reason }), provider, providers };
   // DH-1731: whether runs here get a temp folder in memory, its free space or the reason they do not.
   report.memoryTmp = memoryTmpDecision(external.memoryTmp ?? memoryTmpFacts(project, env));
   // The last attempt per service, from the local probe history only: doctor never calls a service or spends.

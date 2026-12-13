@@ -50,6 +50,7 @@ import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { activeDrift, releaseAnchor } from './host.mjs';
 import { restoreRelease } from './release-restore.mjs';
 import { integrationBranch } from './session.mjs';
+import { KEY_VAR, claudeKey } from './step-boundary-claude.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
 import { holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
@@ -2957,11 +2958,10 @@ function validateProtectedForm(workflow, { task, subject, head, branch, claimed,
 }
 
 export function protectedAdmission(project, env = process.env) {
-  const unavailable = (reason, providers = {}) => ({ available: false, reason, providers: {
-    claude: { available: false, reason: 'only Codex is supported' },
-    pi: { available: false, reason: 'only Codex is supported' },
-    ...providers, codex: { available: false, reason },
-  } });
+  const unavailable = (reason, providers = {}, provider = 'codex') => {
+    const off = { available: false, reason };
+    return { ...off, provider, providers: { pi: { available: false, reason: 'only Codex and Claude are supported' }, codex: off, claude: off, ...providers, [provider]: off } };
+  };
   try {
     const { id } = activeRelease(project);
     const { release, dir } = readRelease(project, id);
@@ -2971,21 +2971,21 @@ export function protectedAdmission(project, env = process.env) {
     if (!decision.available) return decision;
     refuseUnsaved(project, 'HEAD');
     const status = git(project, 'status', '--porcelain');
-    if (!status.ok || status.stdout.trim() || surfaceDrift(project).length) return unavailable('the trusted launch checkout must be clean and hold the active release', decision.providers);
+    if (!status.ok || status.stdout.trim() || surfaceDrift(project).length) return unavailable('the trusted launch checkout must be clean and hold the active release', decision.providers, decision.provider);
     const baseline = git(project, 'rev-parse', '--verify', 'HEAD^{commit}').stdout.trim();
-    if (!/^[a-f0-9]{40,64}$/.test(baseline)) return unavailable('the trusted launch checkout has no exact HEAD', decision.providers);
+    if (!/^[a-f0-9]{40,64}$/.test(baseline)) return unavailable('the trusted launch checkout has no exact HEAD', decision.providers, decision.provider);
     const tree = git(project, 'ls-tree', '-z', '--name-only', baseline);
     const archonTree = git(project, 'ls-tree', '-z', '--name-only', baseline, '--', '.archon/');
     if (!tree.ok || !archonTree.ok || tree.stdout.split('\0').some(boundaryDotenv) ||
         archonTree.stdout.split('\0').some((name) => boundaryDotenv(name.slice('.archon/'.length)))) {
-      return unavailable('the trusted launch checkout must be free of committed dotenv input', decision.providers);
+      return unavailable('the trusted launch checkout must be free of committed dotenv input', decision.providers, decision.provider);
     }
     const configs = git(project, 'ls-tree', '--name-only', baseline, '--', '.archon/config.yaml', '.archon/config.yml');
-    if (!configs.ok || configs.stdout.trim()) return unavailable('the protected route requires the default Archon project configuration', decision.providers);
+    if (!configs.ok || configs.stdout.trim()) return unavailable('the protected route requires the default Archon project configuration', decision.providers, decision.provider);
     const source = workflowFile(project, RECHECK, 'installed');
     if (hashFile(source) !== hashFile(workflowFile(dir, RECHECK)) ||
         hashFile(sharedWorkflowFile(project, 'gate.mjs', 'installed')) !== hashFile(sharedWorkflowFile(dir, 'gate.mjs'))) {
-      return unavailable('the review workflow differs from the installed release', decision.providers);
+      return unavailable('the review workflow differs from the installed release', decision.providers, decision.provider);
     }
     return { ...decision, release, dir, baseline, step: steps[0] };
   } catch (error) { return unavailable(error.message); }
@@ -3018,13 +3018,19 @@ function prepareProtectedRun(project, workflow, options) {
   const disk = diskCheck(dir, path.join(storeDir(), 'step-boundary'));
   if (!disk.ok) throw new Error(`${disk.line}; nothing launched`);
   console.error(disk.line);
+  // The Claude key goes to the supervisor's helper only; it is read again here and must still be the key admission approved.
+  let supervisorEnv;
+  if (approved.route === 'claude') {
+    if (claudeKey(process.env, release).digest !== approved.key.digest) throw new Error(`${KEY_VAR} changed after admission; nothing launched`);
+    supervisorEnv = { [KEY_VAR]: process.env[KEY_VAR] };
+  }
   const boundary = stageBoundary(project, options.launchId, { ...approved, workflowFile: workflowFile(dir, workflow) }, selection, baseline);
   const message = `${selection.id} code ${selection.head} --hb-protected-recheck`;
   const billing = runChargeMode(release, process.env, workflow);
   const control = { ...boundary, release: release.id, lockFingerprint: release.lockFingerprint, builder: release.builder,
-    ...step, workflow, message, billing };
+    ...step, route: approved.route, workflow, message, billing };
   writeJsonAtomic(path.join(boundary.dir, 'launch.json'), control);
-  return { boundary: control, limits, dayBefore, billing, message, ledgerBefore: selection.ledger };
+  return { boundary: control, supervisorEnv, limits, dayBefore, billing, message, ledgerBefore: selection.ledger };
 }
 
 export function prepareRun(project, workflow, message, options) {
@@ -4429,7 +4435,8 @@ export function protectedControl(launch, run) {
   const control = readJson(path.join(dir, 'launch.json'));
   const named = readJson(path.join(dir, 'run.json'));
   if (control.dir !== dir || control.root !== path.join(dir, 'root') || named.run !== run ||
-      control.workflow !== RECHECK || control.provider !== 'codex' || control.selection.ledger !== launch.ledger) {
+      control.workflow !== RECHECK || !['codex', 'claude'].includes(control.provider) || (control.route ?? 'codex') !== control.provider ||
+      control.selection.ledger !== launch.ledger) {
     throw new Error('protected recheck host launch evidence does not match the requested run');
   }
   return { ...control, ...named, outcome: readJson(path.join(dir, 'outcome.json'), null) };
@@ -4452,6 +4459,7 @@ function checkProtectedRun(project, run, launch, actor, digest) {
   }
   try {
     if (outcome.stopped) throw new Error(`spend limit: ${outcome.stopped}`);
+    if (outcome.rejected) throw new Error(outcome.rejected);
     if (outcome.code !== 0 || !outcome.authErased) throw new Error('the supervised protected recheck failed or did not finish cleanly');
     result.tokens = outcome.tokens;
     result.spend = outcome.spend;

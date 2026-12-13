@@ -20,7 +20,8 @@ import { withProgress } from './progress.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { runSpend, spendStop } from './limits.mjs';
 import { accounting } from './costs.mjs';
-import { boundaryCommand, boundaryExec, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
+import { boundaryCommand, boundaryExec, boundaryRunEnv, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
+import { KEY_VAR, startKeyHelper } from './step-boundary-claude.mjs';
 import { builderRoot, compiled, startEnv } from './identity.mjs';
 
 import { admitBuild } from './launch-reservations.mjs';
@@ -228,7 +229,7 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
       fs.writeSync(fd, `prepare ${prepared} ms: ${prepareSteps.map(({ step, ms }) => `${step} ${ms} ms`).join(', ')}\n`);
       if (prep.boundary) fs.writeSync(fd, 'protected launch\n');
       // The supervisor's own queries keep the person's GIT_CONFIG_GLOBAL; only its run child gets the harness (runEnvOf).
-      child = startSupervisor(project, prep.boundary ? {} : { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig }, log);
+      child = startSupervisor(project, prep.boundary ? prep.supervisorEnv ?? {} : { ...prep.env, HB_RUN_GIT_CONFIG_GLOBAL: prep.gitConfig }, log);
     } finally { fs.closeSync(fd); }
   } catch (e) {
     removeMessageFile(prep.messageFile?.dir);
@@ -632,7 +633,21 @@ export async function supervise() {
   if (attempt) { try { handoffTaskAttempt(attempt, process.pid); } catch { /* spawnTaskArchon hands it to Archon below */ } }
   try { process.send?.('owned', () => {}); } catch { /* the stager is already gone */ }
   const beatTimer = setInterval(beat, timing.heartbeatMs);
-  const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', '--workflow-source', '/input', boundary.message], boundary.state)
+  // A Claude protected run takes its dedicated key from this supervisor's environment, once, into the helper that adds it
+  // to the client's requests. The key reaches no file, argument or run environment (DH-2135).
+  let helper;
+  if (boundary?.provider === 'claude') {
+    const key = process.env[KEY_VAR];
+    delete process.env[KEY_VAR];
+    try { helper = await startKeyHelper({ dir: boundary.dir, key }); }
+    catch (e) {
+      out(`hb: cannot start the protected key helper: ${e.message}\narchon exited 1\n`);
+      finishBoundary(boundary, { code: 1, status: null });
+      process.exit(1);
+    }
+  }
+  const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', '--workflow-source', '/input', boundary.message], boundary.state,
+    helper && boundaryRunEnv('claude', helper.env))
     : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env: { ...env, ...view?.env, ...memory?.env } };
   if (view) lockBaseView(project, view);
   const child = spawnTaskArchon(attempt, command.bin, command.args, { cwd: project, env: command.env, engine: spec.engine, detached: DETACHED });
@@ -642,6 +657,13 @@ export async function supervise() {
     child.kill('SIGKILL');
     return new Promise((resolve) => child.once('exit', resolve));
   };
+  // A key the provider rejects fails the run: nothing is retried or sent to another account or provider.
+  let keyRejected;
+  helper?.rejected.then(() => {
+    keyRejected = 'the provider rejected the dedicated Anthropic key; the protected run was ended';
+    out(`hb: ${keyRejected}\n`);
+    ending ??= end();
+  });
   const namingTimer = boundary && setTimeout(() => {
     if (runId || child.exitCode !== null || child.signalCode !== null) return;
     out('hb: protected run identity could not be verified; ending its PID namespace\n');
@@ -753,7 +775,7 @@ export async function supervise() {
         ['completed', 'failed', 'cancelled'].includes(detail.status) ? detail : null;
       const stopped = limited ?? (bound && spendStop({ workflow, detail: bound, limits: liveLimits(project, runId, limits), dayBefore, billing, final: true }));
       const binding = bound?.nodes?.find((node) => node.nodeId === 'review')?.execution?.binding;
-      const authErased = finishBoundary(boundary, { code, status, stopped, spend: bound ? runSpend(bound, billing) : null, tokens: accounting(bound),
+      const authErased = finishBoundary(boundary, { code, status, stopped, ...(keyRejected && { rejected: keyRejected }), spend: bound ? runSpend(bound, billing) : null, tokens: accounting(bound),
         workflowStatus: bound?.status, reviewer: { provider: binding?.provider, model: binding?.model?.requested },
         gates: Object.fromEntries((bound?.nodes ?? []).map(({ nodeId, state }) => [nodeId, state])),
       });

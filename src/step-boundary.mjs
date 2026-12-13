@@ -6,15 +6,16 @@ import { createHash } from 'node:crypto';
 import { engineHome } from './archon-home.mjs';
 import { stateRel, sharedWorkflowFile } from './names.mjs';
 import { toolPath } from './tools.mjs';
+import { PROTECTED_PROFILE_REFUSAL } from './provider-profiles.mjs';
+import { claudeExecutable, claudeKey, claudePin, stopKeyHelper } from './step-boundary-claude.mjs';
 import { readJson, storeDir, writeJsonAtomic } from './util.mjs';
 
 export const BOUNDARY_WORKFLOW = 'hornbook-recheck';
 export const boundaryDotenv = (name) => /^\.env(?:\.|$)/.test(name);
-const provider = 'coleam00/Archon/plugins/provider-codex';
-const plugin = 'archon-provider-codex';
+const codexPin = { id: 'coleam00/Archon/plugins/provider-codex', plugin: 'archon-provider-codex', descriptor: 'codex', hash: 'f624ad1787815d03707b89bc3bfe48c33f11705ecc0448c6a1d94ec3338f8cea' };
+const ROUTES = { codex: { ...codexPin, name: 'Codex' }, claude: { ...claudePin, name: 'Claude' } };
 const archonCommit = 'f94d0e8e400abdd44dd9cbfdc1fe65e7faf582fc';
 const archonHash = 'bb198d6ccfe8183c22ac26148f9d1b7c5927418c9bda7c9b5bcbb01f0ec4428e';
-const providerHash = 'f624ad1787815d03707b89bc3bfe48c33f11705ecc0448c6a1d94ec3338f8cea';
 const pin = '0.19.0';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -22,12 +23,15 @@ const cleanEnv = {
   PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null',
   GIT_TERMINAL_PROMPT: '0', DO_NOT_TRACK: '1',
 };
-const runEnv = {
-  ...cleanEnv, PATH: '/tools:/usr/bin:/bin', HOME: '/home', CODEX_HOME: '/home/codex',
+const sharedEnv = {
+  ...cleanEnv, PATH: '/tools:/usr/bin:/bin', HOME: '/home',
   ARCHON_HOME: '/archon', TMPDIR: '/tmp',
-  CODEX_BIN_PATH: '/tools/codex', HB_STEP_BOUNDARY_SELECTION: '/input/selection.json', HB_READONLY: '1',
+  HB_STEP_BOUNDARY_SELECTION: '/input/selection.json', HB_READONLY: '1',
   GIT_OPTIONAL_LOCKS: '0', GIT_OBJECT_DIRECTORY: '/tmp/objects', GIT_ALTERNATE_OBJECT_DIRECTORIES: '/work/.git/objects',
 };
+const runEnv = { ...sharedEnv, CODEX_HOME: '/home/codex', CODEX_BIN_PATH: '/tools/codex' };
+// The Claude route sets no Codex variable; `client` is the helper's loopback address and run token (claudeClientEnv).
+export const boundaryRunEnv = (route, client = {}) => route === 'claude' ? { ...sharedEnv, ...client } : runEnv;
 
 // Landlock ABI 6 scopes host abstract sockets without restricting IP traffic.
 const scope = `
@@ -143,9 +147,9 @@ const pythonLib = () => {
   return '/usr/lib/' + version;
 };
 
-function rootLayout(root) {
+function rootLayout(root, route = 'codex') {
   for (const dir of ['usr/bin', 'usr/lib/x86_64-linux-gnu', 'usr/lib/git-core', 'usr/lib64', 'usr/share/git-core',
-    pythonLib().slice(1), 'proc', 'dev', 'etc', 'tools', 'input', 'work/.git', 'home/codex',
+    pythonLib().slice(1), 'proc', 'dev', 'etc', 'tools', 'input', 'work/.git', ...(route === 'codex' ? ['home/codex'] : ['home']),
     'archon/plugins', 'archon/workspaces/_folder/work/artifacts', 'tmp']) {
     fs.mkdirSync(path.join(root, dir), { recursive: true });
   }
@@ -165,7 +169,7 @@ function copy(from, to) {
   fs.copyFileSync(from, to, fs.constants.COPYFILE_FICLONE);
 }
 
-export function boundaryCommand(root, args, state = '') {
+export function boundaryCommand(root, args, state = '', env = runEnv) {
   // Mountpoint paths are fixed and cannot be renamed from the running namespace.
   for (const name of ['', 'work', 'work/.git', 'archon', 'archon/plugins', 'usr', 'proc', 'dev', 'home', 'tmp',
     ...(state ? [`work/${state}`, 'work/.archon'] : [])]) {
@@ -176,7 +180,7 @@ export function boundaryCommand(root, args, state = '') {
     bin: '/usr/bin/unshare',
     args: ['--user', '--map-root-user', '--mount', '--pid', '--ipc', '--fork', '--kill-child=SIGKILL', '--propagation', 'private',
       '/usr/bin/sh', '-ec', mountScript, 'hb', root, state, pythonLib(), ...args],
-    env: runEnv,
+    env,
   };
 }
 
@@ -248,10 +252,13 @@ function authFile(env) {
   } catch { throw new Error('HB_STEP_BOUNDARY_CODEX_HOME needs a readable dedicated auth.json distinct from the ordinary Codex profile'); }
 }
 
-export const boundaryLine = ({ available, reason }) => `step boundary: ${available ? 'available for a fresh Codex code recheck' : `unavailable (${reason})`}`;
+export const boundaryLine = ({ available, reason, provider }) =>
+  `step boundary: ${available ? `available for a fresh ${ROUTES[provider]?.name ?? 'Codex'} code recheck` : `unavailable (${reason})`}`;
 
-function inputs({ release, releaseDir, env }) {
-  const auth = authFile(env);
+// The pinned Archon executable and the route's installed provider plugin, checked against their recorded receipt and hashes.
+// This is the seam boundaryAdmission lets a test replace; it returns the files the staging copies.
+function pinnedInputs(route, { release, releaseDir, env }) {
+  const pins = ROUTES[route];
   const gate = sharedWorkflowFile(releaseDir, 'gate.mjs');
   if (!fs.readFileSync(gate, 'utf8').includes('HB_STEP_BOUNDARY_SELECTION')) throw new Error('the installed release does not support protected rechecks');
   const tool = release.tools.archon;
@@ -259,53 +266,79 @@ function inputs({ release, releaseDir, env }) {
   const bin = toolPath('archon', tool, env);
   // A non-legacy engine's providers live in its own home (DH-1152, DH-1144): the legacy base holds 0.14.0's.
   const archonHome = engineHome(tool.version, env);
-  const receipt = path.join(archonHome, 'plugins/installed', provider, 'receipt.json');
-  const pluginBin = path.join(archonHome, 'plugins', plugin);
+  const receipt = path.join(archonHome, 'plugins/installed', pins.id, 'receipt.json');
+  const pluginBin = path.join(archonHome, 'plugins', pins.plugin);
   let pinned;
   try { pinned = readJson(receipt); } catch { /* reported below */ }
-  if (pinned?.tag !== `v${pin}` || pinned.commit !== archonCommit || pinned.id !== provider || pinned.manifest?.executable !== plugin ||
-      pinned.descriptor?.id !== 'codex' || pinned.descriptor.version !== pin || pinned.descriptor.protocol !== 6 ||
-      !pinned.files?.some((f) => f.path === plugin && f.sha256 === providerHash) ||
-      !fs.existsSync(pluginBin) || sha256(fs.readFileSync(pluginBin)) !== providerHash) {
-    throw new Error(`the matching installed Archon ${pin} Codex provider is required`);
+  if (pinned?.tag !== `v${pin}` || pinned.commit !== archonCommit || pinned.id !== pins.id || pinned.manifest?.executable !== pins.plugin ||
+      pinned.descriptor?.id !== pins.descriptor || pinned.descriptor.version !== pin || pinned.descriptor.protocol !== 6 ||
+      !pinned.files?.some((f) => f.path === pins.plugin && f.sha256 === pins.hash) ||
+      !fs.existsSync(pluginBin) || sha256(fs.readFileSync(pluginBin)) !== pins.hash) {
+    throw new Error(`the matching installed Archon ${pin} ${pins.name} provider is required`);
   }
   if (tool.assets['linux-x64']?.sha256 !== archonHash || !fs.existsSync(bin) || sha256(fs.readFileSync(bin)) !== archonHash) {
     throw new Error(`the pinned Archon ${pin} executable is required`);
   }
+  return { bin, pluginBin, receipt };
+}
+
+function codexInputs(args, pinned) {
+  const { env } = args;
+  const auth = authFile(env);
+  const files = pinned('codex', args);
   const codex = env.HB_STEP_BOUNDARY_CODEX_BIN;
   if (!codex || !path.isAbsolute(codex)) throw new Error('set HB_STEP_BOUNDARY_CODEX_BIN to a trusted absolute Codex executable');
   try {
     if (!fs.statSync(codex).isFile()) throw new Error();
     fs.accessSync(codex, fs.constants.X_OK);
   } catch { throw new Error('HB_STEP_BOUNDARY_CODEX_BIN must name a readable executable file'); }
-  return { auth, bin, codex, pluginBin, receipt };
+  return { route: 'codex', auth, codex, ...files };
 }
 
-export function boundaryAdmission({ release, releaseDir, steps, env = process.env, platform = `${process.platform}-${process.arch}`, enforce = probeBoundary }) {
-  const providers = Object.fromEntries(['claude', 'pi'].map((name) => [name, { available: false, reason: 'only Codex is supported' }]));
+// `pinned` is the injectable seam for the pinned Archon and provider plugin (a test supplies files it controls);
+// `profile` is an explicit --profile, which a protected recheck refuses for either provider.
+export function boundaryAdmission({ release, releaseDir, steps, env = process.env, platform = `${process.platform}-${process.arch}`, enforce = probeBoundary, pinned = pinnedInputs, profile }) {
+  const route = steps?.[0]?.provider === 'claude' ? 'claude' : 'codex';
+  const off = (reason) => ({ available: false, reason });
+  // The route the installed step does not use says so; a step of neither provider leaves both with the one reason.
+  const report = (decision) => {
+    const bound = ['codex', 'claude'].includes(steps?.[0]?.provider);
+    const other = bound ? off(`the installed review step is ${ROUTES[route].name}`) : decision;
+    return { pi: off('only Codex and Claude are supported'), codex: route === 'codex' || !bound ? decision : other, claude: route === 'claude' || !bound ? decision : other };
+  };
   let decision;
   try {
     if (platform !== 'linux-x64') throw new Error('only Linux x64 is supported');
-    if (steps?.length !== 1 || steps[0].node !== 'review' || steps[0].provider !== 'codex' || steps[0].key) {
-      throw new Error('the installed code recheck must bind its sole review step to Codex without an environment key');
+    if (profile !== undefined) throw new Error(PROTECTED_PROFILE_REFUSAL);
+    if (steps?.length !== 1 || steps[0].node !== 'review' || !['codex', 'claude'].includes(steps[0].provider) || steps[0].key) {
+      throw new Error('the installed code recheck must bind its sole review step to Codex or Claude without an environment key');
     }
-    const approved = inputs({ release, releaseDir, env });
+    const args = { release, releaseDir, env };
+    let approved;
+    if (route === 'claude') {
+      const key = claudeKey(env, release);
+      const claude = claudeExecutable(env);
+      approved = { route, key, claude, ...pinned('claude', args) };
+    } else approved = codexInputs(args, pinned);
     if (!enforce()) throw new Error('the Linux namespace and read-only mount checks failed');
     decision = { available: true };
-    return { ...decision, providers: { ...providers, codex: decision }, approved };
+    return { ...decision, provider: route, providers: report(decision), approved };
   } catch (error) {
-    decision = { available: false, reason: error.code ? 'required boundary files or Linux tools are unreadable' : error.message };
-    return { ...decision, providers: { ...providers, codex: decision } };
+    decision = off(error.code ? 'required boundary files or Linux tools are unreadable' : error.message);
+    return { ...decision, provider: route, providers: report(decision) };
   }
 }
 
-export function stageBoundary(project, launch, approved, selection, baseline) {
+// `pins` holds the expected hashes of the files copied in (a test supplies its own stand-ins); a real launch uses the pinned ones.
+export function stageBoundary(project, launch, approved, selection, baseline, pins = { archon: archonHash, codex: codexPin.hash, claude: claudePin.hash }) {
+  const route = approved.route ?? 'codex';
+  const { plugin, id: provider } = ROUTES[route];
   if (![baseline, selection.batchBaseline, selection.head, selection.ledger].every((ref) => /^[a-f0-9]{40,64}$/.test(ref))) throw new Error('protected recheck has no exact Git selection');
   const dir = path.join(storeDir(), 'step-boundary', launch);
   fs.mkdirSync(path.dirname(dir), { recursive: true, mode: 0o700 });
   fs.mkdirSync(dir, { mode: 0o700 });
   const root = path.join(dir, 'root');
-  rootLayout(root);
+  rootLayout(root, route);
   const work = path.join(root, 'work');
   const git = (...args) => {
     const res = spawnSync('/usr/bin/git', ['-C', work, ...args], { env: cleanEnv, encoding: 'utf8', timeout: 120000, windowsHide: true });
@@ -321,23 +354,25 @@ export function stageBoundary(project, launch, approved, selection, baseline) {
   if (['', '.archon'].some((folder) => fs.readdirSync(path.join(work, folder)).some(boundaryDotenv))) {
     throw new Error('the launch checkout contains dotenv input; use a trusted checkout without dotenv files');
   }
-  for (const [src, name] of [[process.execPath, 'node'], [approved.bin, 'archon'], [approved.codex, 'codex-real']]) {
+  for (const [src, name] of [[process.execPath, 'node'], [approved.bin, 'archon'], [approved[route], `${route}-real`]]) {
     copy(src, path.join(root, 'tools', name));
     fs.chmodSync(path.join(root, 'tools', name), 0o500);
   }
-  fs.writeFileSync(path.join(root, 'tools/codex'), '#!/bin/sh\nexec /usr/bin/python3 -I -S /tools/scope.py review /tools/codex-real "$@"\n', { mode: 0o500 });
+  fs.writeFileSync(path.join(root, 'tools', route), `#!/bin/sh\nexec /usr/bin/python3 -I -S /tools/scope.py review /tools/${route}-real "$@"\n`, { mode: 0o500 });
   const plugins = path.join(root, 'archon/plugins');
   copy(approved.pluginBin, path.join(plugins, plugin));
   fs.chmodSync(path.join(plugins, plugin), 0o500);
   copy(approved.receipt, path.join(plugins, 'installed', provider, 'receipt.json'));
-  if (sha256(fs.readFileSync(path.join(root, 'tools/archon'))) !== archonHash ||
-      sha256(fs.readFileSync(path.join(plugins, plugin))) !== providerHash) throw new Error('the Archon pin changed during staging');
+  if (sha256(fs.readFileSync(path.join(root, 'tools/archon'))) !== pins.archon ||
+      sha256(fs.readFileSync(path.join(plugins, plugin))) !== pins[route]) throw new Error('the Archon pin changed during staging');
   writeJsonAtomic(path.join(root, 'input/selection.json'), selection);
   copy(approved.workflowFile, path.join(root, 'input/.archon/workflows/hornbook/hornbook-recheck/hornbook-recheck.yaml'));
   fs.mkdirSync(path.join(root, 'tmp/objects'));
   const state = stateRel(project, '');
   const verified = boundaryExec(root, ['/tools/node', '--version'], 30000, state);
   if (verified.status !== 0) throw new Error('the private Node runtime could not start inside the boundary');
+  // The Claude route stages no sign-in: its key stays in the supervisor's helper, outside this root.
+  if (route === 'claude') return { dir, root, baseline, state, selection };
   const auth = path.join(root, 'home/codex/auth.json');
   const signIn = safeBoundaryFile(path.dirname(approved.auth.file), ['auth.json']);
   if (sha256(signIn) !== approved.auth.digest) throw new Error('the dedicated sign-in changed during staging');
@@ -366,6 +401,8 @@ export function startBoundary(boundary, run, artifacts) {
 }
 
 export function finishBoundary(boundary, outcome) {
+  // The Claude key's helper ends first, so nothing is served while the run's home is erased.
+  stopKeyHelper(boundary.dir);
   // The provider copy is disposable, including any refreshed credentials it wrote.
   let authErased = false;
   try {

@@ -356,6 +356,19 @@ async function failedPanel(reason, retry, extra = {}, done = [], tasks = []) {
   return section(body, 'ov-done');
 }
 
+test('an interrupted refinement stays open until the parent finishes through its parts', async () => {
+  const panelFor = stage => failedPanel('interrupted', null, { workflow: 'hornbook-groom', verdict: 'interrupted' }, [], [
+    { id: 'DH-1', title: 'Split report', stage, children: ['DH-2', 'DH-3'] },
+  ]);
+  const open = await panelFor('IMPLEMENTING');
+  assert.match(open, /1 failed · 1 open/);
+  assert.match(open, /<strong>Open<\/strong>/);
+
+  const done = await panelFor('DONE');
+  assert.match(done, /1 failed · 0 open/);
+  assert.match(done, /data-settled[^]*href="\/p\/shop\/task\/DH-1">Task done<\/a>/);
+});
+
 test('a closed task settles its blocked build and keeps its title and link', async () => {
   const panel = await failedPanel('blocked', null, { verdict: 'blocked' }, [], [
     { id: 'DH-1', title: 'Retire the old report', stage: 'CLOSED' },

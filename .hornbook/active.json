@@ -1,14 +1,14 @@
 {
-  "release": "hornbook-0.12.492",
-  "content": "f47da13d631ac8dd2cebcf86a16e1561c73fd2926c2ec45b50640a31aac3a7fa",
+  "release": "hornbook-0.12.493",
+  "content": "d7864260be010cfb76ff9511071b72a45509e912a54c21f400d6e3114b0f6d4b",
   "lockFingerprint": "f7712aae9c44ac3854ef31f38e4db362d6edaba2d931cc2608e9da524a585266",
   "builder": {
-    "version": "0.12.492",
-    "fingerprint": "9222292b594a45e09e146566cf7501177a6a2faa691360b3e8b7595df211c21c",
-    "hostFingerprint": "759af371c99b1dd7cc14f6a2b9df62f6245eea49a4ae7b6ffbf7251431ba17ce",
+    "version": "0.12.493",
+    "fingerprint": "111fd726755574cf6e09c80b92016e693a1bfdbee340d55799d124fd4eecaa03",
+    "hostFingerprint": "1669bd704d0920b027a1025beae9a675dcefc4cac7d9b0c8ddd6e8f23a190bf1",
     "revision": null,
-    "sourceContent": "78f873b2bcdeb4044fb19708f38b22970b6bcaa0358b44f706d4faf339d18442",
-    "source": "files:78f873b2bcdeb4044fb19708f38b22970b6bcaa0358b44f706d4faf339d18442"
+    "sourceContent": "cde912153f8974fd735d3f7f3f287622932523f7f96b7ad363fa47687fd7ffe7",
+    "source": "files:cde912153f8974fd735d3f7f3f287622932523f7f96b7ad363fa47687fd7ffe7"
   },
   "stepCaps": {
     "hornbook-adjudicate": {
@@ -167,10 +167,6 @@
         }
       },
       "hornbook-conflict": {
-        "resolve": {
-          "usd": 9999,
-          "samples": 0
-        },
         "repair": {
           "usd": 9999,
           "samples": 0
@@ -670,11 +666,11 @@
     }
   },
   "activatedBy": {
-    "version": "0.12.492",
-    "fingerprint": "9222292b594a45e09e146566cf7501177a6a2faa691360b3e8b7595df211c21c",
+    "version": "0.12.493",
+    "fingerprint": "111fd726755574cf6e09c80b92016e693a1bfdbee340d55799d124fd4eecaa03",
     "revision": null,
-    "source": "files:78f873b2bcdeb4044fb19708f38b22970b6bcaa0358b44f706d4faf339d18442",
-    "sourceContent": "78f873b2bcdeb4044fb19708f38b22970b6bcaa0358b44f706d4faf339d18442"
+    "source": "files:cde912153f8974fd735d3f7f3f287622932523f7f96b7ad363fa47687fd7ffe7",
+    "sourceContent": "cde912153f8974fd735d3f7f3f287622932523f7f96b7ad363fa47687fd7ffe7"
   },
   "previous": null,
   "history": []

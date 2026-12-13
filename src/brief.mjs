@@ -12,7 +12,7 @@ import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel,
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { laneWaiting } from './lane.mjs';
-import { uiStateText } from './ui-state.mjs';
+import { uiStateText } from './dashboard-status.mjs';
 import { spendLine } from './limits.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';

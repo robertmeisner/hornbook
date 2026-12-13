@@ -284,6 +284,7 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
       assert.deepEqual(await evaluate('snapshot()'), expected(49, 'done-'));
       assert.equal(await evaluate('scrollY'), before, 'last row stays put after loading at ' + width);
 
+      const shortHeight = await evaluate('document.documentElement.scrollHeight');
       await evaluate('pick(1).click(); answer(2)');
       assert.equal(await evaluate('snapshot()[3]'), 'step-0');
       const position = await evaluate('scrollBy(0, rows()[5].getBoundingClientRect().top - 240); scrollY');
@@ -292,6 +293,9 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
       await evaluate('answer(3)');
       assert.deepEqual(await evaluate('snapshot()'), expected(49, 'done-'));
       assert.equal(await evaluate('scrollY'), position, 'shorter graph keeps the last row in place at ' + width);
+      await evaluate('scrollTo(0, 0); new Promise(requestAnimationFrame)');
+      assert.equal(await evaluate('document.documentElement.scrollHeight'), shortHeight,
+        'scrolling back releases the extra height');
     });
   }
 });

@@ -6,6 +6,11 @@ export function workflowSelection(update) {
   const runs = document.querySelector('[data-live="runs"]');
   if (!panel || !graph || !runs) return;
   const selected = () => runs.querySelector('tr.selected');
+  // A shorter result must still reach the bottom of the current viewport.
+  function holdPosition() {
+    document.body.style.minHeight = scrollY ? Math.ceil(scrollY + innerHeight) + 'px' : '';
+    if (!scrollY) window.removeEventListener('scroll', holdPosition);
+  }
   function message(text) {
     const note = document.createElement('p');
     note.className = 'muted';
@@ -38,6 +43,10 @@ export function workflowSelection(update) {
       item.setAttribute('aria-selected', String(picked));
       item.querySelector('.run-pick').setAttribute('aria-pressed', String(picked));
     }
+    if (!inspect && scrollY) {
+      holdPosition();
+      window.addEventListener('scroll', holdPosition);
+    }
     message('Loading details');
     update(true, true);
   });
@@ -54,6 +63,8 @@ export function workflowSelection(update) {
       if (selected()?.dataset.key !== key) key = null;
       const section = reveal && key && graph.querySelector('.graph-section');
       if (section) {
+        window.removeEventListener('scroll', holdPosition);
+        document.body.style.minHeight = '';
         const header = document.querySelector('.topbar').getBoundingClientRect();
         scrollBy({ top: section.getBoundingClientRect().top - header.bottom - 12, behavior: 'instant' });
       }

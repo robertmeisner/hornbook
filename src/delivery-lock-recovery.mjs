@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
@@ -5,7 +6,7 @@ import { workflowStep } from './agent-session.mjs';
 import { taskScript } from './archon.mjs';
 import { stateRel } from './names.mjs';
 import { readActive, readLedger, verify } from './project.mjs';
-import { git, sha256 } from './util.mjs';
+import { git, run, sha256 } from './util.mjs';
 
 const checks = 'Independently check for deliveries and launches in all sharing checkouts, hosts and containers. Keep delivery stopped everywhere through recovery.';
 const stat = file => fs.lstatSync(file, { bigint: true });
@@ -16,7 +17,7 @@ function authorize(project, actor) {
   if (!/^[a-z]+:\S+$/.test(actor ?? '')) throw new Error('recovery requires explicit --as host:name');
   const script = stateRel(project, 'bin/task.mjs');
   const ledger = readLedger(project);
-  if (!ledger.release || ledger.release !== readActive(project)?.release || !ledger.files?.[script] || verify(project).length)
+  if (!ledger.release || ledger.release !== readActive(project)?.release || !(ledger.files?.[script] || ledger.preexisting?.[script]) || verify(project).length)
     throw new Error('cannot verify the installed task reader');
   let start;
   try {
@@ -25,10 +26,14 @@ function authorize(project, actor) {
   if (!start?.ledger || start.coordinatorDefault !== actor) throw new Error('only the current project coordinator can recover a delivery lock');
 }
 
+export function sameDirectory(a, b, paths = path) {
+  return paths.isAbsolute(a) && paths.isAbsolute(b) && paths.normalize(a) === paths.normalize(b);
+}
+
 function directory(project) {
   const common = commonDir(project);
   const reported = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
-  if (!common || !reported.ok || reported.stdout.trimEnd() !== common || fs.realpathSync(common) !== common)
+  if (!common || !reported.ok || !sameDirectory(reported.stdout.trimEnd(), common) || !sameDirectory(fs.realpathSync(common), common))
     throw new Error('unsafe or uncertain Git common directory');
   const dir = path.join(common, 'hb');
   if (!stat(dir).isDirectory()) throw new Error('unsafe delivery lock directory');
@@ -37,7 +42,9 @@ function directory(project) {
 
 function readRegular(file) {
   const before = stat(file);
-  if (!before.isFile() || before.nlink !== 1n || !fs.constants.O_NOFOLLOW)
+  if (!before.isFile() || before.nlink !== 1n || (process.platform === 'win32'
+    ? !before.ino || !sameDirectory(fs.realpathSync(file), path.resolve(file))
+    : !fs.constants.O_NOFOLLOW))
     throw new Error('recovery requires a regular single-link file without symlinks and no-follow support');
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
   try {
@@ -48,6 +55,26 @@ function readRegular(file) {
       throw new Error('lock changed while reading');
     return { bytes, info: before };
   } finally { fs.closeSync(fd); }
+}
+
+// Use the pinned working directory. Windows mode bits cannot restrict access to the backup.
+function windowsPrivacy(create) {
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    ${create ? `
+      $acl = New-Object Security.AccessControl.DirectorySecurity
+      $acl.SetAccessRuleProtection($true, $false)
+      $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+      [IO.Directory]::SetAccessControl('.', $acl)
+    ` : ''}
+    $acl = Get-Acl -LiteralPath '${create ? '.' : 'delivery.lock'}'
+    $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+    if ($rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne $sid.Value -or $rules[0].AccessControlType -ne 'Allow') { exit 1 }
+  `;
+  const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  if (!run(shell, ['-NoProfile', '-NonInteractive', '-Command', script], { allowFail: true }).ok)
+    throw new Error('cannot verify private recovery permissions on Windows');
 }
 
 export function recoverDeliveryLock(project, actor, expected, confirm = false) {
@@ -88,27 +115,57 @@ export function recoverDeliveryLock(project, actor, expected, confirm = false) {
     throw error;
   }
   owner = identity(stat(marker));
+  const previous = process.cwd();
+  let release = true;
   try {
     const { bytes, info } = inspect();
     const folder = fs.mkdtempSync(path.join(dir, 'recovered-'));
-    const backup = path.join(folder, 'delivery.lock');
+    const pinned = identity(stat(folder));
+    // Relative operations stay in the same directory even if its public name is exchanged.
+    process.chdir(folder);
+    const checkFolder = () => {
+      const current = stat(folder);
+      if (!current.isDirectory() || identity(current) !== pinned || identity(stat('.')) !== pinned)
+        throw new Error('backup directory changed');
+    };
+    checkFolder();
+    if (process.platform === 'win32') windowsPrivacy(true);
+    else if (stat('.').mode & 0o077n) throw new Error('backup directory is not private');
+    const backup = 'delivery.lock';
     fs.writeFileSync(backup, bytes, { flag: 'wx', mode: 0o600, flush: true });
+    checkFolder();
     const copy = readRegular(backup);
-    if (!copy.bytes.equals(bytes) || (copy.info.mode & 0o077n)) throw new Error('private lock backup verification failed');
+    if (process.platform === 'win32') windowsPrivacy(false);
+    else if (copy.info.mode & 0o077n) throw new Error('backup is not private');
+    if (!copy.bytes.equals(bytes)) throw new Error('private lock backup verification failed');
+    const verifyBackup = () => {
+      checkFolder();
+      if (version(stat(backup)) !== version(copy.info)) throw new Error('backup changed before retirement');
+    };
     inspect();
-    // Keep the retired inode so even an out-of-protocol replacement at rename cannot be destroyed.
-    if (version(stat(backup)) !== version(copy.info)) throw new Error('backup changed before retirement');
-    const retired = path.join(folder, 'original');
+    verifyBackup();
+    const retired = 'original-' + randomUUID();
+    if (fs.readdirSync('.').some(name => name !== backup)) throw new Error('unexpected file in backup directory');
     fs.renameSync(lock, retired);
     try {
       const moved = readRegular(retired);
       if (identity(moved.info) !== identity(info) || !bytes.equals(moved.bytes)) throw new Error('lock replaced during retirement');
+      verifyBackup();
     } catch (error) {
-      fs.linkSync(retired, lock);
+      // Never overwrite a new arrival. Keep acquisition fenced if the displaced file cannot be put back.
+      release = false;
+      try {
+        fs.linkSync(retired, lock);
+        fs.unlinkSync(retired);
+      } catch (failure) {
+        throw new Error(`could not restore ${lock} (${failure.code}). Preserve ${marker} and ${folder}/${retired}`);
+      }
+      release = true;
       throw error;
     }
-    return { lock, backup, nextAction: 'Retry the requested delivery after resolution.' };
+    return { lock, backup: path.join(folder, backup), nextAction: 'Retry the requested delivery after resolution.' };
   } finally {
-    if (identity(stat(marker)) === owner) fs.rmdirSync(marker);
+    process.chdir(previous);
+    if (release && identity(stat(marker)) === owner) fs.rmdirSync(marker);
   }
 }

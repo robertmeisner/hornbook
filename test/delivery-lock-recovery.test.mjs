@@ -8,7 +8,7 @@ import { surfaceFiles } from '../src/project.mjs';
 import { hashFile, treeHash, writeJson } from '../src/util.mjs';
 import { builderIdentity } from '../src/identity.mjs';
 import { importHost } from '../src/host.mjs';
-import { recoverDeliveryLock } from '../src/delivery-lock-recovery.mjs';
+import { recoverDeliveryLock, sameDirectory } from '../src/delivery-lock-recovery.mjs';
 import { acquireDeliveryLock } from '../src/task-launch.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -53,15 +53,28 @@ test('two blocked requests distinguish the requested task from the unknown holde
         assert.ok(line.includes(lock) && line.includes(id), line);
         assert.match(line, /unknown holder|holder is unknown/);
         assert.match(line, /checkouts.*hosts.*containers.*hb recover delivery-lock --as/);
-        assert.doesNotMatch(line, /private-damage|hb task status/);
+        assert.doesNotMatch(line, /private-damage|hb task status|end it yourself|remove .*by hand|\brm\s|\bkill\s/i);
       }
       assert.equal(fs.readFileSync(lock, 'utf8'), data);
     }
   }
 });
 
+test('Windows Git separators resolve to the same directory but another drive or project does not', () => {
+  const native = String.raw`C:\project\.git`;
+  assert.ok(sameDirectory('C:/project/.git', native, path.win32));
+  for (const other of ['D:/project/.git', 'C:/other/.git', 'C:project/.git'])
+    assert.equal(sameDirectory(other, native, path.win32), false);
+});
+
 test('linked checkout previews the shared file and confirmed recovery preserves binary bytes', () => {
   const { cli, project, home, lock } = fixture();
+  const ledgerPath = path.join(project, '.harness/ledger.json');
+  const ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8'));
+  const reader = '.harness/bin/task.mjs';
+  ledger.preexisting[reader] = ledger.files[reader];
+  delete ledger.files[reader];
+  writeJson(ledgerPath, ledger);
   const linked = path.join(home, 'linked');
   git(project, 'worktree', 'add', '-q', '--detach', linked);
   const bytes = Buffer.from([255, 0, 123]);
@@ -79,7 +92,15 @@ test('linked checkout previews the shared file and confirmed recovery preserves 
   assert.equal(a.status, 0, a.stderr);
   const { backup } = JSON.parse(a.stdout);
   assert.deepEqual(fs.readFileSync(backup), bytes);
-  assert.equal(fs.statSync(backup).mode & 0o077, 0);
+  if (process.platform === 'win32') {
+    const acl = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+      $ErrorActionPreference = 'Stop'
+      $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+      $rules = (Get-Acl -LiteralPath $env:BACKUP).GetAccessRules($true, $true, $sid.GetType())
+      if ($rules.Count -ne 1 -or $rules[0].IdentityReference.Value -ne $sid.Value) { exit 1 }
+    `], { windowsHide: true, encoding: 'utf8', env: { ...process.env, BACKUP: backup } });
+    assert.equal(acl.status, 0, acl.stderr);
+  } else assert.equal(fs.statSync(backup).mode & 0o077, 0);
   fs.writeFileSync(lock, 'new holder', { flag: 'wx' });
   assert.deepEqual(fs.readFileSync(backup), bytes);
 });
@@ -139,14 +160,15 @@ test('readable records, links and special files cannot qualify', () => {
   fs.linkSync(lock, lock + '.other');
   reject(/single-link/);
   fs.unlinkSync(lock);
-  fs.symlinkSync(lock + '.other', lock);
+  if (process.platform === 'win32') fs.symlinkSync(path.dirname(lock), lock, 'junction');
+  else fs.symlinkSync(lock + '.other', lock);
   reject(/single-link/);
   fs.unlinkSync(lock);
   fs.mkdirSync(lock);
   reject(/single-link/);
 });
 
-test('recovery rechecks identical replacements, byte changes and new activity after backup', t => {
+function isolated(t) {
   const { lock, project, home, dir } = fixture();
   const env = { HOME: home, HB_HOME: home, ARCHON_HOME: path.join(home, 'archon') };
   for (const [key, value] of Object.entries(env)) {
@@ -154,6 +176,11 @@ test('recovery rechecks identical replacements, byte changes and new activity af
     process.env[key] = value;
     t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
   }
+  return { lock, project, home, dir };
+}
+
+test('recovery rechecks identical replacements, byte changes and new activity after backup', t => {
+  const { lock, project, home, dir } = isolated(t);
   const write = fs.writeFileSync;
   let change;
   t.mock.method(fs, 'writeFileSync', (file, ...args) => {
@@ -182,4 +209,56 @@ test('recovery rechecks identical replacements, byte changes and new activity af
     assert.equal(fs.readFileSync(lock, 'utf8'), action === 'modify' ? 'changed' : 'broken');
     assert.equal(fs.existsSync(lock + '.recovery'), false);
   }
+});
+
+test('late replacement keeps one link or blocks acquisition if restoration fails', t => {
+  const { project, home, lock } = isolated(t);
+  const rename = fs.renameSync;
+  let replacement, retired;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (from === lock) {
+      rename(lock, path.join(home, 'prior-' + replacement));
+      fs.writeFileSync(lock, 'broken');
+      replacement = fs.statSync(lock).ino;
+      retired = path.resolve(to);
+    }
+    rename(from, to);
+  });
+  fs.writeFileSync(lock, 'broken');
+  const recover = () => recoverDeliveryLock(project, actor, recoverDeliveryLock(project, actor).token, true);
+  assert.throws(recover, /replaced/);
+  assert.equal(fs.statSync(lock).ino, replacement);
+  assert.equal(fs.statSync(lock).nlink, 1);
+  const link = fs.linkSync;
+  t.mock.method(fs, 'linkSync', (from, to) => {
+    if (to === lock) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    link(from, to);
+  });
+  assert.throws(recover, /restor/);
+  assert.equal(fs.statSync(retired).ino, replacement);
+  assert.match(acquireDeliveryLock(lock, 'DH-1', actor, 'probe', {}).blocked.reason, /recovery in progress/);
+});
+
+test('a replaced recovery folder cannot redirect backup or overwrite another original', t => {
+  const { project, lock, home } = isolated(t);
+  fs.writeFileSync(lock, 'broken');
+  const { token } = recoverDeliveryLock(project, actor);
+  const outside = path.join(home, 'outside');
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'original'), 'untouched');
+  const make = fs.mkdtempSync;
+  let folder;
+  t.mock.method(fs, 'mkdtempSync', prefix => folder = make(prefix));
+  const write = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (file, ...args) => {
+    if (folder && path.basename(file) === 'delivery.lock') {
+      fs.renameSync(folder, folder + '-saved');
+      fs.symlinkSync(outside, folder, 'junction');
+    }
+    write(file, ...args);
+  });
+  assert.throws(() => recoverDeliveryLock(project, actor, token, true), /changed|EPERM|EBUSY/);
+  assert.equal(fs.readFileSync(lock, 'utf8'), 'broken');
+  assert.deepEqual(fs.readdirSync(outside), ['original']);
+  assert.equal(fs.readFileSync(path.join(outside, 'original'), 'utf8'), 'untouched');
 });

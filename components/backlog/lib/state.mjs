@@ -1087,10 +1087,10 @@ export function asker(repo, store = memoryStore()) {
       const res = git(repo, ['cat-file', '-e', `${a}^{commit}`], { allowFail: true });
       return { value: res.ok, keep: res.ok };
     }),
-    // An answer from b's history is not kept: each new tip of main would add one per finished task. A commit the history
-    // lacks is asked on its own.
+    // An answer from b's history is not kept: each new tip of main would add one per finished task.
     isAncestor: (a, b) => ask('a', a, b, () => {
-      if (isId(a) && isId(b) && history(b)?.has(a)) return { value: true, keep: false };
+      const commits = isId(a) && isId(b) && history(b);
+      if (commits) return { value: commits.has(a), keep: false };
       const res = git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true });
       return { value: res.ok, keep: res.status === 0 || res.status === 1 };
     }),

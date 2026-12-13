@@ -3092,14 +3092,14 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (brokenCli) throw new Error(brokenCli);
   // A task launch's guard has just read the selected home's run lists; a read with the same arguments takes that answer
   // instead of asking Archon again (DH-1493).
-  const answered = (args) => guardedTaskLaunch?.listings?.get(JSON.stringify(args));
+  const answered = (limit) => guardedTaskLaunch?.listings?.get(JSON.stringify(['workflow', 'runs', '--limit', String(limit)]));
   if (kind === 'hornbook-task') {
     const file = path.join(releasePath(project, release.id), 'task-run-limit.json');
-    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => answered(['workflow', 'runs', '--limit', String(limit)]) ?? archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release));
+    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => answered(limit) ?? archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release));
     if (warning) console.error(warning);
   }
   // The run starts in the selected engine's home; a row from the other known home still counts for the day's spend.
-  const listings = engineListings(project, { limit: 1000, release, timeout: queryTimeout, selectedListing: answered(['workflow', 'runs', '--limit', '1000']) });
+  const listings = engineListings(project, { limit: 1000, release, timeout: queryTimeout, selectedListing: answered(1000) });
   const selected = listings.find((e) => e.selected);
   const listing = selected?.listing;
   if (!Array.isArray(listing?.runs)) throw new Error(`daily spend unavailable: an Archon home could not be read (${selected?.home ?? plain.ARCHON_HOME}); nothing launched`);
@@ -3115,7 +3115,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // The limits of the active release, the one this run starts on; today's spend is read once, before the run.
   const limits = releaseLimits(releasePath(project, release.id));
   const billings = runBillings(project);
-  const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged', deepseekReader(project), { timeout: queryTimeout }));
+  const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged', deepseekReader(project), { timeout: queryTimeout, answered }));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
   // DH-1552: a launch that makes a worktree (an integration always does) checks the free space where Archon makes it,
@@ -4171,11 +4171,14 @@ function finishRecord(project, { result, record, retro, stepsError, suggestions,
 
 // Today's spend across both known homes, or `unavailable` when a required home cannot be read: a check that could not
 // be made is not zero spend.
-export function homeDay(project, listings, billingOf = () => 'charged', deepseekOf = () => null, { get, limit, timeout = LIST_MS } = {}) {
+export function homeDay(project, listings, billingOf = () => 'charged', deepseekOf = () => null, { get, limit, answered, timeout = LIST_MS } = {}) {
   const now = new Date();
   const tagged = [];
   for (const entry of listings) {
-    const listing = dailyListing(entry, now, (n) => archonTry(entry.bin ?? archonBin(project), project, listArgs(n), timeout, listEnv(entry)), limit);
+    const listing = dailyListing(entry, now, (n) => {
+      const cached = entry.selected ? answered?.(n) : undefined;
+      return cached ?? archonTry(entry.bin ?? archonBin(project), project, listArgs(n), timeout, listEnv(entry));
+    }, limit);
     if (listing.unavailable) return { unavailable: listing.unavailable };
     if (!listing.scopeFallback) tagged.push({ runs: listing.runs.map((r) => ({ ...r, _home: entry.home })) });
   }

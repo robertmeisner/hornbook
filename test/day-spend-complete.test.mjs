@@ -3,7 +3,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { prepareRecovery, prepareRun, todaySpend } from '../src/archon.mjs';
+import { archonJson, prepareRecovery, prepareRun, todaySpend } from '../src/archon.mjs';
+import { taskLaunchInventory } from '../src/task-launch.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { brief } from '../src/brief.mjs';
 import { doctor } from '../src/doctor.mjs';
@@ -93,6 +94,21 @@ const launch = () => prepareRun(project, 'w', 'test', { noWorktree: true, naming
 test('dollars stop launch at the full daily spend', () => {
   limits(1001, 2000);
   assert.throws(launch, /daily limit reached:.*\$1001\.00 of \$1001\.00/);
+});
+
+test('guarded launch reuses the complete project list for a busy day', () => {
+  limits(1001, 2000);
+  writeFile(log, '');
+  const listings = new Map();
+  const rows = taskLaunchInventory(project, 'DH-1', (dir, args) => {
+    const answer = archonJson(dir, args);
+    listings.set(JSON.stringify(args), answer);
+    return answer;
+  }, { scopedOnly: true });
+  assert.throws(() => prepareRun(project, 'w', 'test', { noWorktree: true, guardedTaskLaunch: { listings, rows } }),
+    /daily limit reached:.*\$1001\.00 of \$1001\.00/);
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n').filter(line => line.startsWith('busy')),
+    ['busy1000', 'busy10000']);
 });
 
 test('tokens stop launch at the full daily spend', () => {

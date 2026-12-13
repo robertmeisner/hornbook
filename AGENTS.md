@@ -135,6 +135,16 @@ The owner reserves authorization for public pushes, publication and upstream sub
 
 The earlier automatic doctor-line and acceptance-batch update rule is superseded: At least once a week, run the explicit read-only `hb outdated` check and check Hornbook builder and base updates through the ordinary source update procedure. Read release notes, create or use an applicable tracked normal task, run its checks, and activate right after the batch lands, with runs in flight (see Release and use); only a landing integration run and a `--no-worktree` run are waited for. Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding; never automatically change pins or install global host software.
 
+## Weekly dependency review for Hornbook (DH-2130)
+
+Every week the coordinator scans for known vulnerabilities, including in optional components. Keep a dated entry in an access-restricted project record. Keep sensitive details out of public issues, shared logs and publishable history.
+
+1. Reconcile `profiles/default/hornbook.json`, `hornbook.json` and `hornbook.lock.json` with `THIRD-PARTY-NOTICES.md` for copied plugins and downloaded tools. Check `package.json` and `.github/workflows/ci.yml` for build inputs. Record each action’s full commit from `uses` and trace downloads through `scripts/ci-prepare.mjs`, including provider plugins and the retained engine in `test/fixtures/archon/engines.json`.
+2. Use authorized read-only sources to compare each package’s identity and resolved version or commit with affected ranges or revisions in published GitHub advisories and upstream security notices. Record sources, matches, exposure and gaps per component. Mark anything unverifiable as unknown, including missing binary or transitive dependency details. Neither `hb outdated` nor an empty npm audit establishes coverage.
+3. Escalate urgent findings privately to the owner immediately and mitigate within existing authority without waiting for a fix. Seek fixes privately with maintainers. Contact them or share data only with prior authorization. Ask the owner for missing authority and obtain owner approval before adding recipients or publishing. Use the normal tracked update process for pin changes.
+4. Infrequent releases alone are no reason to remove a supported project. If maintainers explicitly discontinue it or offer no viable response to a serious problem, document the evidence and removal decision, mitigate risk in the meantime and remove the dependency. Replace needed functionality with code we maintain and test ourselves.
+5. Record actions taken, next steps and a follow-up date for each finding and coverage gap. Follow up until resolved and record how resolution was verified.
+
 ## Documentation
 
 A change people can see updates its own topic page under `docs/guide/` (and `docs/guide/features.md` where it lists the feature) in the same change, never the topic list in `docs/guide.md`, which a release build generates from the pages; the README changes only when its value summary, its pictures or its Quickstart change. The shipped documentation duty is project-neutral. Tracked by DH-624, DH-1536 and DH-1783.

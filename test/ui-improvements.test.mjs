@@ -674,3 +674,18 @@ test('delivery distinguishes empty and unavailable task readings', (t) => {
   assert.match(rows(log).O1.summary, /DH-1 · Task list unavailable/);
   assert.doesNotMatch(log, /task-link/);
 });
+
+test('overdue entries remain visible beyond the fold limit even with missing readings', (t) => {
+  const entries = Array.from({ length: 8 }, (_, i) => ({
+    id: 'O' + i, option: 'DH-1', flagged: i < 7, evidence: 'unreadable',
+  }));
+  const log = section(viewOf(entries, t, { tasks: [{ id: 'DH-1' }] }), 'Optimisation log');
+  const shown = rows(log.split('<summary>Show ')[0]);
+  assert.equal(Object.keys(shown).length, 7);
+  for (const { summary, body } of Object.values(shown)) {
+    assert.match(summary, /Overdue/);
+    assert.match(summary, /Unknown stage/);
+    assert.match(body, /Unreadable evidence/);
+  }
+  assert.match(log, /Show 1 more/);
+});

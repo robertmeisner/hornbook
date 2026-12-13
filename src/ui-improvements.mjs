@@ -14,7 +14,7 @@ import { retroReads, retroSection } from './ui-retro.mjs';
 const MAX_ROWS = 50;
 const MAX_FILE = 1 << 20;
 const MAX_ITEMS = 8;
-// DH-1504: the log's rows per group and the lessons read and shown keep the page under 2,500 px at 1440.
+// DH-1504: show five rows per group plus any further overdue checks.
 const LOG_SHOWN = 5;
 const LESSONS_SHOWN = 4;
 const LESSON_AT = 160;
@@ -196,7 +196,8 @@ const dayOf = (line) => String(line?.date ?? '').match(DAY)?.[0];
 const shownText = (line) => (typeof line?.text === 'string' && dayOf(line) ? line.text.replace(new RegExp(`^${dayOf(line)}:? `), '') : line?.text);
 function rowLatest(evidence) {
   const line = evidence.at(-1);
-  if (!line) return '<span class="none">No evidence recorded</span>';
+  if (!evidence.length) return '<span class="none">No evidence recorded</span>';
+  if (typeof line?.text !== 'string') return 'Unreadable evidence';
   const text = String(shownText(line) ?? '').trim();
   const day = dayOf(line) ? `<span class="opt-when">${dayOf(line)}</span> ` : '';
   const pairs = linePairs(text);
@@ -215,6 +216,7 @@ function rowCheck(e, halfLifeDays) {
 const GROUPS = ['In progress', 'Planned', 'Done', 'Paused', 'Closed', 'Unmapped'];
 const planned = ['IDEA', 'REFINING', 'READY'];
 const active = ['IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE'];
+const DELIVERY_ID = /(?<![\w.-])[A-Za-z][A-Za-z0-9]*-\d+(?![\w-]|\.\d)/g;
 const paused = (t) => t.condition === 'PAUSED';
 
 function delivery(tasks) {
@@ -255,9 +257,8 @@ function logSection(ctx, { log, known, list }) {
   if (log.problem) return `<section class="entries"><h2>Optimisation log</h2>${ctx.how('the-optimisation-log')}${problems([log.problem])}</section>`;
   const { entries, halfLifeDays } = log.value;
   const rows = new Map(GROUPS.map((g) => [g, []]));
-  const ordered = newestFirst(entries);
-  for (const e of ordered) {
-    const ids = [...new Set([e.option, e.rule].flatMap(value => String(value ?? '').match(/(?<![\w.-])[A-Za-z][A-Za-z0-9]*-\d+(?![\w-]|\.\d)/g) ?? []))];
+  for (const e of newestFirst(entries)) {
+    const ids = [...new Set([e.option, e.rule].flatMap(value => String(value ?? '').match(DELIVERY_ID) ?? []))];
     const group = delivery(ids.map(id => known.get(id)));
     const links = ids.map(id => {
       const task = known.get(id);
@@ -265,11 +266,12 @@ function logSection(ctx, { log, known, list }) {
       return `<span>${ctx.link(id)} ${ctx.text(task.stage) || 'Unknown stage'}${paused(task) ? ' · PAUSED' : ''}</span>`;
     }).join('') || 'No linked task';
     const evidence = Array.isArray(e.evidence) ? e.evidence : [];
+    const latest = e.evidence != null && !Array.isArray(e.evidence) ? 'Unreadable evidence' : rowLatest(evidence);
     const status = Object.hasOwn(DECISIONS, e.status) ? e.status : '';
     const decision = chip(status ? DECISIONS[status] : e.status || 'No decision', `opt-status${status ? ` ${status}` : ''}`);
     const title = e.option === undefined || e.option === null || e.option === '' ? dash('No option recorded') : esc(shortTitle(e.option));
     const card = `<article class="opt-entry" id="${esc(`entry-${e.id}`)}"><header><h3 class="opt-title">${ctx.cell(e.option, 'No option recorded')}</h3> <small class="opt-id">${ctx.text(e.id)}</small></header>
-<dl class="opt-facts"><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd>${e.rule ? `<dt>Rule</dt><dd>${ctx.text(e.rule)}</dd>` : ''}<dt>Latest</dt><dd><span class="imp-why opt-pairs">${rowLatest(evidence)}</span></dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${decision}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, halfLifeDays)}</dd></dl>
+<dl class="opt-facts"><dt>Why</dt><dd>${ctx.cell(e.effect, 'No effect recorded')}</dd>${e.rule ? `<dt>Rule</dt><dd>${ctx.text(e.rule)}</dd>` : ''}<dt>Latest</dt><dd><span class="imp-why opt-pairs">${latest}</span></dd><dt>Measured</dt><dd>${beforeAfter(evidence)}</dd><dt>Decision</dt><dd>${decision}</dd><dt>Next check</dt><dd>${nextCheck(ctx, e, halfLifeDays)}</dd></dl>
 ${evidence.length ? details('Evidence', `<ul class="evidence">${evidence.map((x) => evidenceLine(ctx, x, known)).join('')}</ul>`) : `<p class="opt-evidence">Evidence ${dash('No evidence recorded')}</p>`}</article>`;
     const facts = `<span class="opt-values"><span><small>Expected</small>${ctx.cell(e.effect, 'No effect recorded')}</span>
 <span><small>Tasks</small><span class="opt-links">${links}</span></span><span><small>Result</small>${decision}</span></span>`;
@@ -373,11 +375,13 @@ ${GROUPS.map(name => `.opt-filter:has(input[value="${name}"]:checked)~[data-deli
 .opt-links{display:flex;flex-wrap:wrap;gap:4px 12px}
 .opt-links a.task-link{text-decoration:underline;white-space:normal}
 .opt-row,.opt-short{overflow-wrap:anywhere;min-width:0}
+.opt-short::before{content:"▸";display:inline-block;margin-right:var(--space-2);color:var(--muted)}
+.opt-row[open] .opt-short::before{transform:rotate(90deg)}
 .opt-next.overdue{color:var(--warn);font-weight:600}
 .imp-card details.more{margin:4px 0}.imp-card details.more ul{margin:4px 0 0;padding-left:18px}
 .imp-lesson>summary{cursor:pointer}.imp-lesson p{margin:4px 0 0;font-size:var(--text-xs);overflow-wrap:anywhere}
 .opt-group{display:flex;align-items:center;gap:10px;margin:14px 0 4px;font-size:var(--text-xs);font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}.opt-group::before{content:"";flex:none;width:18px;height:2px;border-radius:var(--radius-sm);background:var(--chroma)}.opt-group::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--glass-line),transparent)}
-.opt-row{border-bottom:1px solid var(--glass-line)}.opt-row>.imp-row{margin:0 -10px;padding:5px 10px;border-radius:var(--radius-sm);cursor:pointer;transition:background-color .2s}.opt-row>.imp-row:hover{background:var(--glass-2)}
+.opt-row{border-bottom:1px solid var(--glass-line)}.opt-row>.imp-row{margin:0;padding:var(--space-2);border-radius:var(--radius-sm);cursor:pointer;transition:background-color .2s}.opt-row>.imp-row:hover{background:var(--glass-2)}
 .imp-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}.opt-pair{font-variant-numeric:tabular-nums}.opt-pair+.opt-pair::before{content:"· ";color:var(--muted)}
 .opt-pairs .none,.opt-next,.opt-when{color:var(--muted);font-size:var(--text-sm)}.opt-when{font-variant-numeric:tabular-nums}.opt-row[open]>summary{border-bottom:1px dashed var(--glass-line)}.opt-row>.opt-entry{margin:10px 0 14px}
 .opt-entry{padding:16px 18px 16px 20px;background:linear-gradient(180deg,transparent,var(--chroma-1) 22%,var(--chroma-2) 50%,var(--chroma-3) 78%,transparent) 0 0/3px 100% no-repeat,var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);box-shadow:var(--glow)}
@@ -402,7 +406,7 @@ ${GROUPS.map(name => `.opt-filter:has(input[value="${name}"]:checked)~[data-deli
 .imp-cards>.imp-card+.imp-card{animation-range:entry min(50px,25%) entry min(210px,100%)}
 }}
 @media (max-width:900px){.imp-cards{grid-template-columns:1fr}}
-@media (max-width:600px){.opt-row>.imp-row{margin:0 -8px;padding:5px 8px}.opt-values{grid-template-columns:minmax(0,1fr)}.opt-values>span{display:grid;grid-template-columns:5em minmax(0,1fr);align-items:baseline;justify-items:start;gap:8px}.imp-row{grid-template-columns:minmax(0,1fr)}.imp-row>.imp-ref{grid-column:1;grid-row:auto}}
+@media (max-width:600px){.opt-values{grid-template-columns:minmax(0,1fr)}.opt-values>span{display:grid;grid-template-columns:5em minmax(0,1fr);align-items:baseline;justify-items:start;gap:8px}.imp-row{grid-template-columns:minmax(0,1fr)}.imp-row>.imp-ref{grid-column:1;grid-row:auto}}
 `;
 
 // One read of everything the view and the run detail share.

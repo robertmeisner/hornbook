@@ -2,10 +2,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { keepOutput } from './integrate.mjs';
-import { LEAK_GUARD, MAX_ALONE, resultsList, soloRun, unrunnable } from './rerun-alone.mjs';
+import { LEAK_GUARD, MAX_ALONE, repeatFailure, resultsList, soloRun, unrunnable } from './rerun-alone.mjs';
 
 export function watchFailures({ project, run, singleTest, execution }, env, stop) {
-  const results = env.HB_TEST_RESULTS, seen = new Map();
+  const results = env.HB_TEST_RESULTS, seen = new Set();
   const state = { retries: [] };
   const retryEnv = { ...env };
   delete retryEnv.HB_LANE_WATCH;
@@ -18,9 +18,9 @@ export function watchFailures({ project, run, singleTest, execution }, env, stop
     for (const id of failed) {
       if (seen.has(id) || seen.size >= MAX_ALONE) continue;
       const result = soloRun(project, run, id, { results, singleTest, cwd: process.cwd(), execution, keepOutput, env: retryEnv });
-      seen.set(id, result);
+      seen.add(id);
       state.retries.push([id, result]);
-      if (result.listed === 'failed' && !result.timedOut && result.exitCode !== 0) {
+      if (repeatFailure(result)) {
         state.confirmed = id;
         stop();
         return;

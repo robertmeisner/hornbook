@@ -607,7 +607,7 @@ export function runHostCheck(command, { cwd, project, run, env = process.env, sl
   try {
     if (monitor && !note && !progress?.cleanupConfirmed) {
       status = 1;
-      progress = { cleanupConfirmed: false };
+      progress = { ...progress, cleanupConfirmed: false };
       if (slot) slot.kept = true;
     }
     return then({ ...(monitor && { progress }), exitCode: status, durationMs, loadAverage, wait, outputSha256: sha256(bytes), output: bytes.toString('utf8'), outputBytes: bytes }, admitted);

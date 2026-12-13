@@ -17,6 +17,7 @@ export function resultsList(file) {
 }
 export const loadSensitiveOf = (records) => (records ?? []).flatMap((c) => (c.loadSensitive ?? []).map((x) => x.id));
 export const loadSensitiveLine = (ids) => `load-sensitive: ${ids.join(' ')} failed in the whole suite and passed alone; each is a flaky test to fix with a task of its own`;
+export const repeatFailure = result => result.listed === 'failed' && !result.timedOut && result.exitCode !== 0;
 export const MAX_ALONE = 20;
 // The leak attribution lives in the module the build gate ships too (DH-1810), so the lane and the build keep one rule.
 export { directLeakOwners, LEAK_GUARD, realpathOrNull, unrunnable } from '../components/backlog/lib/leak-owners.mjs';
@@ -72,6 +73,8 @@ export function rerunAlone(project, run, record, { results, singleTest, cwd, exe
     const result = early.get(id) ?? soloRun(project, run, id, { results, singleTest, cwd, execution, keepOutput, env });
     if (!early.has(id)) observe(id, result);
     const { passed, durationMs, output, outputSha256 } = result;
+    // An inconclusive lane retry cannot identify a breaking merge.
+    if (progress && !passed && !repeatFailure(result)) return { ...record, reruns };
     // DH-1420: failedAlone names the file, so the integrate host check can run it once more at the target.
     if (!passed) return { ...record, reruns, failedAlone: id };
     loadSensitive.push({ id, durationMs, output, outputSha256 });

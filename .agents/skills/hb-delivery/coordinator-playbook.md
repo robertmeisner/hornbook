@@ -6,6 +6,8 @@ Read the section named by the [delivery router](SKILL.md) before its governed ac
 
 Delivery here follows five rules: one authoritative backlog; a product owner and an acceptance owner appointed by a person; an actual independent review of every change; a verified integrated result; and the owner's explicit acceptance. The commands below record each step as a receipt on the project's `hb/backlog` branch. Nothing here grants spend, push to code branches, deployment, database or provider authority. The person's current scope and pauses always win.
 
+The owner represents the business and owns the outcome. The PO turns it into scope and approves READY. The coordinator organizes delivery. The owner judges the integrated result against the agreed criteria and evidence, then follows up on uncertain benefits. Combining roles leaves human reservations and delegation limits intact.
+
 | Role | Decides | Who may hold it |
 | --- | --- | --- |
 | product owner (po) | decides what is built: approves READY, declines a version, changes scope, closes what will not be done | by default the agent that set the harness up; a person can take it back |

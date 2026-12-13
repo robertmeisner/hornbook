@@ -51,3 +51,32 @@ With `--yes`, each listed run goes into `.hornbook/records-archive/<run-id>.tar.
 To restore a run, unpack its archive into an empty folder with `tar -xzf <run-id>.tar.gz`; move `artifacts/` and `logs/` back into the Archon workspace folder and the `last-run-*.log` file back into `.hornbook/`. Check the archive first against the `sha256` its index line records.
 
 `hb profile`, `hb runs report`, `hb metrics` and `hb ui` read an archived run as a missing record, as they read any run whose files are gone.
+
+## Inspect the last journal line
+
+An interruption can leave a complete entry without its final line feed or a fragment of an entry. Hornbook keeps every old byte and adds the missing line feed with the next record. A fragment still counts as unreadable. This cannot recover missing bytes or separate entries already joined together. If another writer fails partway between inspection and append, the new entry can still be hidden.
+
+1. Wait until all writers have finished, including other coordinators and background runs. If unsure, wait and check again. Leave the journal untouched. Never trim it, add a newline by hand or replay a write to test it.
+2. From the project root, inspect the selected state folder's journal twice. Use `.harness/runs.jsonl` for a legacy installation. This read-only command prints only metadata and a classification.
+
+```sh
+node -e '
+const fs = require("node:fs");
+const file = process.argv[1];
+const before = fs.statSync(file);
+const bytes = fs.readFileSync(file);
+const after = fs.statSync(file);
+let tail = bytes.length ? "terminated" : "empty";
+if (bytes.length && bytes.at(-1) !== 10) {
+  try {
+    JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(bytes.subarray(bytes.lastIndexOf(10) + 1)));
+    tail = "complete JSON missing line feed";
+  } catch { tail = "invalid or incomplete last line"; }
+}
+const changed = ["ino", "size", "mtimeMs"].some(k => before[k] !== after[k]);
+console.log({size: after.size, modified: after.mtimeMs, inode: after.ino, changed, tail});
+' .hornbook/runs.jsonl
+```
+
+3. If either read fails, resolve the path or access problem first. If anything changes, or a writer might still be active, wait and repeat both inspections. Stable results alone cannot prove writers have stopped. Note the unreadable count from `hb runs report`. After a failed append, check Workflows and the run's own records for an existing result before considering a retry. If the outcome is uncertain, preserve the evidence and escalate to the coordinator.
+4. Let the next authorized operation record its run normally. Once writers are idle, repeat the inspection. Expect a larger file ending in a line feed. Verify the new verdict in Workflows and compare the unreadable count in `hb runs report`. A complete previous verdict remains visible without a new warning. A torn JSON fragment still contributes one unreadable line. If the new verdict is missing or the count grew, stop and investigate before further writes.

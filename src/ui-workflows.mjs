@@ -46,7 +46,7 @@ const stamp = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : null);
 // ---- the run journal and its records (recorded history, no console needed) ----
 
 export function readJournal(dir) {
-  const out = { verdicts: [], resumes: new Map(), profiles: new Map(), launches: new Map(), launched: new Set(), homes: new Set(), unreadable: 0, missing: false, error: null };
+  const out = { verdicts: [], resumes: new Map(), adoptions: new Map(), profiles: new Map(), launches: new Map(), launched: new Set(), homes: new Set(), unreadable: 0, missing: false, error: null };
   let content;
   try { content = readRunJournal(dir); } catch (e) { out.error = e.message; return out; }
   if (content === null) { out.missing = true; return out; }
@@ -57,6 +57,10 @@ export function readJournal(dir) {
     out.launched.add(row.run);
     if (row.recovery === 'resume' && Number.isSafeInteger(row.attempt) && row.attempt > (out.resumes.get(row.run) ?? 0)) {
       out.resumes.set(row.run, row.attempt);
+    }
+    // Only the new run's adoption receipts name a source run.
+    if (row.recovery === 'adopt' && row.sourceRun && Number.isSafeInteger(row.attempt) && row.attempt > 0) {
+      out.adoptions.set(row.run, row.attempt);
     }
     // The host can write the profile separately from the launch receipt.
     if (row.profile?.id && !out.profiles.has(row.run)) out.profiles.set(row.run, row.profile);
@@ -753,6 +757,8 @@ async function inspectRun(project, ctx, data, row) {
     events: [], errors: [], definition: null }, workflow);
   drawn.definition = launchPlan(project, journal, id, workflow, evidence, new Map(), verdict?.release) ?? drawn.definition;
   drawn.summary = summarize(drawn, ctx, detail ? { ...record, ...archonNodes(detail) } : record);
+  // A visibility refresh can reuse the list after the selected run has moved on.
+  if (detail?.nodes?.length) row.step = drawn.summary.roundStep;
   return drawn;
 }
 
@@ -769,7 +775,7 @@ async function workflowsView(project, ctx, query) {
   const running = activeRows(project, ctx, shownActive, drawnById, journal);
   const settledKeys = new Set(recorded.map(rowKey));
   for (const [i, row] of running.entries()) {
-    row.attempt = shownActive[i].attempt ?? journal.resumes.get(row.run);
+    row.attempt = shownActive[i].attempt ?? journal.resumes.get(row.run) ?? journal.adoptions.get(row.run);
     // If the cached list still contains a finished attempt, its journal row takes the stable key.
     row.superseded = settledKeys.has(rowKey(row));
   }

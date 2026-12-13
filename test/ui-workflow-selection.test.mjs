@@ -6,6 +6,7 @@ import { setup } from './backlog-helpers.mjs';
 import { setEnv } from './archon-homes-fixture.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
+import { statePath } from '../src/names.mjs';
 import { openUi } from '../src/ui.mjs';
 import { EventEmitter, MIN, T0, box, install, iso, optionsFor, output, page, pageUrl, runObject, writeJournal } from './ui-workflow-helpers.mjs';
 
@@ -156,6 +157,39 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
       reviewing: ['review', [[id(2)], id(2), 'review', 'review']],
       settled: [[[id(2)], id(2), 'complete', 'complete'], true],
     });
+  });
+  // The adopted run has a new ID, but carries the source run's next attempt.
+  const adopted = active[1];
+  adopted.current_step_name = 'implement';
+  const receipt = { run: adopted.id, workflow: adopted.workflow_name, recovery: 'adopt', attempt: 1, sourceRun: id(2) };
+  const journal = statePath(dir, 'runs.jsonl');
+  writeJournal(dir, b, [{ run: id(1), task: 'DH-1' }, ...records]);
+  for (const entry of [{ ...receipt, launch: 'adoption', task: 'DH-1' }, { ...receipt, state: 'started' }]) {
+    fs.appendFileSync(journal, JSON.stringify(entry) + '\n');
+  }
+  clock += MIN;
+  await withPage(browser, url, { width: 1440, preload }, async ({ evaluate }) => {
+    clock += 5000;
+    await evaluate('pick(1).focus(); pick(1).click(); answer(0)');
+    assert.deepEqual(await evaluate('snapshot()'), [[id(3)], id(3), 'implement', 'implement']);
+    adopted.current_step_name = 'review';
+    clock += 5000;
+    await evaluate("document.dispatchEvent(new Event('visibilitychange')); answer(1)");
+    const early = await evaluate(`[rows()[1].querySelector('.run-step').textContent, snapshot()]`);
+
+    active.pop();
+    const artifacts = path.join(b.root, 'artifacts', 'runs', adopted.id);
+    fs.mkdirSync(artifacts, { recursive: true });
+    fs.writeFileSync(path.join(artifacts, 'run-record.json'), JSON.stringify({
+      run: adopted.id, attempt: 1, nodes: { review: 'completed' }, nodeTimes: { review: { durationMs: MIN } },
+    }));
+    fs.appendFileSync(journal, JSON.stringify({ run: adopted.id, workflow: adopted.workflow_name, attempt: 1,
+      verdict: 'passed', at: iso(2 * MIN), artifacts }) + '\n');
+    clock += 16000;
+    await evaluate('window.next = tick(); answer(2).then(() => next)');
+    const settled = await evaluate('[snapshot(), document.activeElement === pick(1)]');
+    const review = [[id(3)], id(3), 'review', 'review'];
+    assert.deepEqual({ early, settled }, { early: ['review', review], settled: [review, true] });
   });
   const html = await page(url, route);
   for (const href of ['/p/shop/task/DH-1', route + '/run/' + id(1)]) {

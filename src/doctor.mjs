@@ -39,6 +39,7 @@ import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
+import { supportsSelection } from './provider-profiles.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, providerTable, readModelSet, readModels } from './models.mjs';
 import { RTK_SKIP, isConfigBlockSkip, lineEndingCopies, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, readPending, releasePath, shellArg, trackedCodexHook, verify } from './project.mjs';
 import { sourceAgrees, sourceCheckout } from './source-release.mjs';
@@ -692,7 +693,10 @@ function claudeVersionStep(project, engine, env) {
 function releaseNextSteps(project, id, release, probe, env) {
   const archon = release.archon ?? {};
   const providers = releaseProviders(archon);
-  const warning = providers.includes('claude') && claudeVersionStep(project, release.tools?.archon?.version, env);
+  const roster = release.providerProfiles;
+  const usesClaude = providers.includes('claude') || (supportsSelection(roster)
+    && roster.profiles?.some((profile) => releaseProviders(profile).includes('claude')));
+  const warning = usesClaude && claudeVersionStep(project, release.tools?.archon?.version, env);
   const tools = Object.entries(release.tools ?? {}).filter(([tid]) => release.components?.[tid]?.enabled !== false);
   const extras = { tools, codex: providers.includes('codex'), agents: release.agents ?? [], plugins: release.plugins ?? [], jev: exists(sharedWorkflowFile(releasePath(project, id), 'jev.json')), probe, env };
   return {

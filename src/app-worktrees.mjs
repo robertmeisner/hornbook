@@ -7,7 +7,7 @@ import path from 'node:path';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { archonBase } from './archon-home.mjs';
 import { integrationBranch } from './session.mjs';
-import { git } from './util.mjs';
+import { git, run } from './util.mjs';
 
 // The private integration branch as last fetched from the route, from the route ledger's settings; null when unreadable.
 export function routeIntegration(project, route) {
@@ -51,11 +51,12 @@ function defaultRef(project, route, env) {
 }
 
 // The guidance a person can run as is: a fast-forward for a behind worktree, a merge that keeps the commits of a divergent one.
-export const updateCommand = (e, ref) => `git -C "${e.path}" merge ${e.state === 'divergent' ? '' : '--ff-only '}${ref}`;
+export const updateCommand = (e, ref) => e.dirty === null ? 'changes unknown' : `git -C "${e.path}" merge ${e.state === 'divergent' ? '' : '--ff-only '}${ref}`;
 
 function line(e, ref, mainPath) {
   const head = `${e.path} (${e.branch ?? 'detached'})${e.current ? ' (this checkout)' : ''}`;
   const merge = updateCommand(e, ref);
+  if (e.dirty === null) return `${head}: behind ${ref} by ${e.behind} commit(s), changes unknown (status time limit reached)`;
   if (e.state === 'divergent') return `${head}: lacks ${e.behind} commit(s) of ${ref} and holds ${e.ahead} of its own; bring it up to date keeping its commits: ${merge}`;
   if (!e.dirty) return `${head}: behind ${ref} by ${e.behind} commit(s), clean; bring it up to date: ${merge}`;
   return `${head}: behind ${ref} by ${e.behind} commit(s), with uncommitted changes; bring it up to date: ${merge} (the uncommitted changes stay in place, and git refuses the merge if it would overwrite them), or start the session in the main checkout at ${mainPath}`;
@@ -89,6 +90,7 @@ export function appWorktrees(project, { route = originRoute, env = process.env, 
   if (!candidates.length) return { ref: null, entries: [] };
   const base = defaultRef(project, route, env);
   const entries = [];
+  let statusBudget = 2000; // Share the wait across checkouts, excluding unrelated Git commands.
   for (const w of candidates) {
     if (w.head === base.sha) continue;
     const counts = git(project, 'rev-list', '--left-right', '--count', `${w.head}...${base.sha}`);
@@ -97,9 +99,16 @@ export function appWorktrees(project, { route = originRoute, env = process.env, 
     if (!behind) continue;
     const e = { path: w.path, branch: w.detached ? null : w.branch, head: w.head, state: ahead ? 'divergent' : 'behind', ahead, behind, current: w.real === here };
     if (!ahead) {
-      const status = git(w.path, '--no-optional-locks', 'status', '--porcelain');
-      if (!status.ok) throw new Error(`cannot read the status of ${w.path}: ${firstLine(status.stderr)}`);
-      e.dirty = status.stdout.trim() !== '';
+      e.dirty = null;
+      if (statusBudget >= 1) {
+        const start = performance.now();
+        const status = run('git', ['--no-optional-locks', 'status', '--porcelain'], {
+          cwd: w.path, allowFail: true, timeout: Math.min(500, Math.floor(statusBudget)),
+        });
+        statusBudget -= performance.now() - start;
+        if (status.ok) e.dirty = status.stdout.trim() !== '';
+        else if (status.error?.code !== 'ETIMEDOUT') throw new Error(`cannot read the status of ${w.path}: ${firstLine(status.stderr)}`);
+      }
     }
     entries.push({ ...e, line: line(e, base.name, main.path) });
   }

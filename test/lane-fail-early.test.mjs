@@ -49,13 +49,15 @@ function check(mode) {
       fs.writeFileSync(result, report('failed'));
       process.exit(2);
     }
+    // The supervisor removes the retry log only after observing the child's exit.
+    const resultsDir = require('node:path').dirname(result);
+    const retryPending = () => fs.readdirSync(resultsDir).some(name => name.endsWith('.json.log'));
     if (process.platform !== 'linux') finish();
-    const watcher = fs.watch(events, () => {
-      if (!['repeat', 'unconfirmed'].includes(mode) && fs.readFileSync(events, 'utf8').includes('retry')) finish();
-    });
-    const retryPending = () => fs.readdirSync(require('node:path').dirname(result)).some(name => name.endsWith('.json.log'));
+    if (!['repeat', 'unconfirmed'].includes(mode)) setInterval(() => {
+      if (fs.readFileSync(events, 'utf8').endsWith('retry\\n') && !retryPending()) finish();
+    }, 20);
     function finish() {
-      if (process.platform === 'linux' && mode === 'interrupt' && retryPending()) log('retry still pending');
+      if (mode === 'interrupt' && retryPending()) log('retry still pending');
       fs.writeFileSync(clock, '60');
       log('60');
       if (mode === 'interrupt') process.kill(process.pid, 'SIGTERM');

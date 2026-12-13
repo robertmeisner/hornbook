@@ -9,7 +9,7 @@ import { TEST_TMP } from './temp-root.mjs';
 const root = fs.realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 const answers = JSON.parse(fs.readFileSync(new URL('./fixtures/hb-help-light.json', import.meta.url)));
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).version;
-const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+const git = (...args) => execFileSync('git', args, { windowsHide: true, cwd: root, encoding: 'utf8' }).trim();
 const revision = git('status', '--porcelain', '--', 'bin', 'src', 'components/backlog/lib', 'package.json') ? 'unknown' : git('rev-parse', 'HEAD');
 
 // Only the entry process gets --import. A forwarded task script has its own module graph.
@@ -26,8 +26,8 @@ fs.writeFileSync(hook, `
 const preload = 'data:text/javascript,' + encodeURIComponent(`import { register } from 'node:module'; register('${pathToFileURL(hook).href}')`);
 
 test('help and version keep their answers without loading dashboard or benchmarks', () => {
-  const [{ filename }] = JSON.parse(execFileSync('npm', ['pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', TEST_TMP], { cwd: root }));
-  execFileSync('tar', ['-xzf', filename], { cwd: TEST_TMP });
+  const [{ filename }] = JSON.parse(execFileSync('npm', ['pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', TEST_TMP], { windowsHide: true, cwd: root }));
+  execFileSync('tar', ['-xzf', filename], { windowsHide: true, cwd: TEST_TMP });
   const packed = fs.realpathSync(path.join(TEST_TMP, 'package'));
   const failures = [];
   for (const cwd of [root, packed]) {
@@ -36,7 +36,7 @@ test('help and version keep their answers without loading dashboard or benchmark
     for (const command of commands) {
       fs.writeFileSync(log, '');
       const args = command ? command.split(' ') : [];
-      const { stdout, stderr, status, error } = spawnSync(process.execPath, ['--import', preload, 'bin/hb.mjs', ...args], { cwd, encoding: 'utf8' });
+      const { stdout, stderr, status, error } = spawnSync(process.execPath, ['--import', preload, 'bin/hb.mjs', ...args], { windowsHide: true, cwd, encoding: 'utf8' });
       assert.ifError(error);
       const expected = answers[command === 'run --help' ? 'help run' : command === 'help' || !command ? '--help' : command];
       const expand = s => s.replaceAll('{root}', cwd).replaceAll('{version}', version).replaceAll('{revision}', cwd === root ? revision : 'unknown');

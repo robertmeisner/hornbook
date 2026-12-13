@@ -31,6 +31,10 @@ Hornbook lets a team hand work to AI coding agents and land only the changes tha
 
 A person's approval comes before the build and after the checks; the [task stages](docs/guide/features.md#how-work-moves) show the whole route.
 
+## Keeping open source safe
+
+Every week we scan our open source dependencies for known vulnerabilities. We work privately with maintainers on fixes. When a project is abandoned, we remove the dependency and replace the parts we still need with code we maintain and test ourselves. See our [security policy](SECURITY.md).
+
 ## Before and after
 
 <picture>

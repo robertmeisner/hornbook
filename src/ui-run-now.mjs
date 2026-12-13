@@ -1,5 +1,5 @@
 // DH-1764: the Now and next block of a run in progress's page (DH-1838: the lower part of its header card): its current step against that step's usual time,
-// its round, its next two steps, the latest step start or end, one health word, and the hb commands that act
+// its round, its next two steps, the latest step start, end or log write, one health word, and the hb commands that act
 // on the run, to copy, in a closed Commands fold (DH-1885).
 // It reads only what the run page has already read (the step graph, the definition, the journal and its run records).
 import { decisionWaitOf } from './archon.mjs';
@@ -35,7 +35,7 @@ function retryTime(value) {
   return time ? `from ${time.slice(0, 19).replace('T', ' ')} UTC` : 'but the retry time is unknown';
 }
 
-export function nowNext({ id, status, workflow, drawn, summary, quota, hasDecisionItems, journal, readRecord, ctx }) {
+export function nowNext({ id, status, logTime = -Infinity, workflow, drawn, summary, quota, hasDecisionItems, journal, readRecord, ctx }) {
   const nodes = summary?.graph.nodes ?? [];
   const now = ctx.now;
   const step = nodes.find((n) => ['running', 'waiting'].includes(n.state)) ?? null;
@@ -46,9 +46,9 @@ export function nowNext({ id, status, workflow, drawn, summary, quota, hasDecisi
   // A running step's duration ticks up, so only a finished step can supply an end.
   const started = Math.max(-Infinity, ...nodes.map((n) => n.startedAt ?? -Infinity));
   const ended = Math.max(-Infinity, ...nodes.filter((n) => ['completed', 'failed', 'skipped', 'stopped'].includes(n.state) && n.startedAt != null && n.durationMs != null).map((n) => n.startedAt + n.durationMs));
-  const moved = new Date(Math.max(started, ended));
-  const known = !unread && Number.isFinite(moved.getTime());
-  const movement = [known && !step && ended >= started ? 'Last step ended' : 'Last movement', known ? ago(moved.toISOString(), now, '') : 'Unknown'];
+  const moved = new Date(unread ? logTime : Math.max(started, ended, logTime));
+  const known = Number.isFinite(moved.getTime());
+  const movement = [known && !unread && !step && ended >= started && ended >= logTime ? 'Last step ended' : 'Last movement', known ? ago(moved.toISOString(), now, '') : 'Unknown'];
   const health = status === 'paused' ? 'paused' : usual === null || elapsed === null ? null : elapsed > usual ? 'slow' : 'on track';
   const time = elapsed === null ? dash('Archon records no start time for this step') : `${esc(duration(elapsed))}${usual === null ? ', usual time not measured yet' : ` of usual ${esc(duration(usual))}`}`;
   // DH-1838: with no step running or waiting, whether none has started, some are still to run, or none is left.

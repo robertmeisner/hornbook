@@ -17,6 +17,7 @@ import { readStepTiming } from './metrics-timing.mjs';
 import { artifactView, DETAIL_STYLE, runDetail, runSources, runStop } from './ui-run-detail.mjs';
 import { FOLD_AT, RUN_HEADERS, RUN_LIST_STYLE, counts, runCells, runHref, runList, settledRow, workflowName } from './ui-run-row.mjs';
 import { roundResults } from './ui-round-results.mjs';
+import { archonLogFile } from './metrics-tools.mjs';
 import { nowNext } from './ui-run-now.mjs';
 import { parseDefinition, readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { closedLanes } from './lane.mjs';
@@ -840,7 +841,9 @@ async function runView(project, ctx, id, q, query) {
   const usual = workflow ? usualFigures(journal, readRecord, [workflow], ctx).get(workflow) : undefined;
   const quota = quotaWait(runState, objectMeta(drawn.run).wait);
   const items = !quota && Array.isArray(record?.decisionWait?.items) ? record.decisionWait.items.filter((x) => typeof x === 'string' && x.trim()) : [];
-  const now = inProgressState(runState) ? nowNext({ id, status: runState, workflow, drawn, summary, quota, hasDecisionItems: items.length > 0, journal, readRecord, ctx }) : '';
+  const now = inProgressState(runState) ? nowNext({ id, status: runState,
+    logTime: evidence?.dir && !evidence.refused ? archonLogFile(evidence.dir, id).mtimeMs : undefined,
+    workflow, drawn, summary, quota, hasDecisionItems: items.length > 0, journal, readRecord, ctx }) : '';
   // A finishing run is still in motion, so its badge takes the running sign.
   const badge = runState === 'finishing' ? sign('running', 'Finishing') : runState ? sign(runState) : '';
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>

@@ -11,8 +11,9 @@ export function workflowSelection(update) {
     note.className = 'muted';
     note.setAttribute('role', 'status');
     note.textContent = text + ' for run ' + selected().dataset.run;
-    panel.replaceChildren();
-    graph.replaceChildren(note);
+    note.classList.add('run-panel');
+    panel.replaceChildren(note);
+    graph.replaceChildren();
   }
   runs.addEventListener('click', event => {
     const row = event.target.closest('tr[data-run]');

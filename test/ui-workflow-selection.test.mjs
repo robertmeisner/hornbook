@@ -12,6 +12,12 @@ import { EventEmitter, MIN, T0, box, install, iso, optionsFor, output, page, pag
 const id = n => 'run-' + String(n).padStart(8, '0');
 const route = '/p/shop/workflows';
 const { binary, reason } = findBrowser();
+async function enter(browser, sessionId) {
+  for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', {
+    type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? String.fromCharCode(13) : '',
+  }, sessionId);
+}
+
 // Hold real page responses until the test chooses their delivery order.
 const preload = `
   window.setInterval = (fn, ms) => { if (ms === 15000) window.tick = fn; };
@@ -57,6 +63,12 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
   records[1].rowExtra = records[0].rowExtra; // Another run's folder must be refused.
   records[2].rowExtra = { artifacts: null };
   records[3] = { ...records[0], attempt: 2, at: records[3].at };
+  const foreign = path.join(b.root, 'foreign');
+  const folder = path.join(foreign, 'artifacts', 'runs', id(14));
+  fs.mkdirSync(folder, { recursive: true });
+  fs.symlinkSync(b.root, path.join(foreign, 'source'), 'junction');
+  fs.writeFileSync(path.join(folder, 'run-record.json'), JSON.stringify({ run: id(14), nodes: { privateStep: 'completed' } }));
+  records[4].rowExtra = { artifacts: folder };
   const save = () => writeJournal(dir, b, [...active.map(r => ({ run: r.id, task: 'DH-1' })), ...records]);
   save();
   const signals = new EventEmitter(), out = output();
@@ -71,26 +83,29 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
   await withPage(browser, url, { width: 1440, preload }, async ({ evaluate, sessionId }) => {
     assert.equal(await evaluate('pick(0)?.getAttribute("aria-label")?.includes(rows()[0].dataset.run)'), true, 'named run selector');
     assert.deepEqual(await evaluate('snapshot()'), expected(1, 'live-'));
+    assert.equal(await evaluate(`document.querySelector('.run-panel').getBoundingClientRect().left >=
+      document.querySelector('.runs-main').getBoundingClientRect().right`), true);
     assert.deepEqual(reads, [id(1)], 'only the default needs detail');
     await evaluate('window.original = document; rows()[1].querySelector(".run-step").click(); answer(0)');
     assert.deepEqual(await evaluate('snapshot()'), expected(2, 'live-'));
     await evaluate('window.late = tick(); pick(2).click(); pick(3).focus()');
-    for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: type === 'keyDown' ? String.fromCharCode(13) : '' }, sessionId);
+    await enter(browser, sessionId);
     await evaluate('answer(3)');
     await evaluate('answer(2)');
     await evaluate('answer(1).then(() => late)');
     assert.equal(await evaluate('original === document'), true);
     assert.deepEqual(await evaluate('snapshot()'), expected(10, 'done-'));
-    for (const [index, row] of [6, 4, 5, 1].entries()) {
+    for (const [index, row] of [6, 4, 5, 7, 1].entries()) {
       await evaluate(`pick(${row}).click(); answer(${index + 4}, ${row === 1})`);
       assert.deepEqual(await evaluate('snapshot().slice(2)'), [null, null]);
-      assert.equal(await evaluate(`document.querySelector('[data-live="run-graph"]').textContent.includes(rows()[${row}].dataset.run)`), true);
+      assert.equal(await evaluate(`document.querySelector('[data-live="${row === 1 ? 'run-panel' : 'run-graph'}"]').textContent.includes(rows()[${row}].dataset.run)`), true);
       assert.equal(await evaluate(`pick(${row}).getAttribute('aria-pressed')`), 'true');
     }
-    await evaluate('pick(3).click(); answer(8)');
+    await evaluate('pick(3).click(); answer(9)');
+    assert.deepEqual(await evaluate('snapshot()'), expected(10, 'done-'));
     records.splice(0, 4);
     save();
-    await evaluate('window.next = tick(); answer(9).then(() => next)');
+    await evaluate('window.next = tick(); answer(10).then(() => next)');
     assert.deepEqual(await evaluate('snapshot()'), expected(1, 'live-'));
   });
   const filtered = url + '?task=DH-1&page=2';
@@ -99,8 +114,15 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     await evaluate(`document.querySelector('.run-more').open = true;
       document.querySelector('.run-filter input').value = 'draft';
       pick(9).focus(); scrollTo(0, 140); pick(9).click(); answer(0)`);
-    await evaluate('window.next = tick(); answer(1).then(() => next)');
+    const changed = records[34].rowExtra.artifacts;
+    fs.writeFileSync(path.join(changed, 'run-record.json'), JSON.stringify({
+      run: id(48), nodes: { revised: 'completed' }, nodeTimes: { revised: { durationMs: MIN * 2 } },
+    }));
     assert.deepEqual(await evaluate('snapshot()'), expected(48, 'done-'));
+    await evaluate('window.next = tick(); answer(1).then(() => next)');
+    assert.deepEqual(await evaluate('snapshot()'), [[id(48)], id(48), 'revised', 'revised']);
+    assert.equal(await evaluate(`document.querySelector('.run-panel').getBoundingClientRect().top >=
+      document.querySelector('.runs-main').getBoundingClientRect().bottom && document.documentElement.scrollWidth <= innerWidth`), true);
     assert.deepEqual(await evaluate(`[location.href, document.querySelector('.run-filter input').value,
       document.querySelector('.run-more').open, document.activeElement === pick(9), scrollY]`), [filtered, 'draft', true, true, 140]);
   });
@@ -108,5 +130,25 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
   for (const href of ['/p/shop/task/DH-1', route + '/run/' + id(1)]) {
     assert.ok(html.includes('href="' + href + '"'));
     await page(url, href);
+    for (const disabled of [false, true]) await withPage(browser, url, { width: 1440 }, async ({ sessionId }) => {
+      const send = (method, params) => browser.send(method, params, sessionId);
+      async function navigate(action) {
+        const loaded = Promise.withResolvers();
+        const off = browser.on(m => {
+          if (m.sessionId === sessionId && m.method === 'Page.loadEventFired') loaded.resolve();
+        });
+        const timer = setTimeout(() => loaded.reject(new Error('Link did not navigate to ' + href)), browser.commandMs);
+        try { await action(); await loaded.promise; } finally { clearTimeout(timer); off(); }
+      }
+      if (disabled) {
+        await send('Emulation.setScriptExecutionDisabled', { value: true });
+        await navigate(() => send('Page.reload'));
+      }
+      const { root } = await send('DOM.getDocument');
+      const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: `tr[data-run="${id(1)}"] a[href="${href}"]` });
+      await send('DOM.focus', { nodeId });
+      await navigate(() => enter(browser, sessionId));
+      assert.equal((await send('Page.getFrameTree')).frameTree.frame.url, new URL(href, url).href);
+    });
   }
 });

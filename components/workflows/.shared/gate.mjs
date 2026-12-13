@@ -3317,7 +3317,7 @@ async function conflictPrepare(outDir, message) {
   if (git('merge-base', '--is-ancestor', theirs, head).status === 0) die(`the task branch already holds ${ref}; nothing to merge`);
   const res = spawnSync('git', ['-c', 'commit.gpgsign=false', 'merge', '--no-ff', '--no-commit', '--no-verify', theirs],
     { encoding: 'utf8', env: { ...process.env, ...CONFLICT_IDENTITY }, windowsHide: true });
-  const conflicted = (gitOut('diff', '--name-only', '--diff-filter=U') ?? '').split('\n').filter(Boolean).sort();
+  const conflicted = (gitOut('-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=U') ?? '').split('\n').filter(Boolean).sort();
   if (res.status !== 0 && !conflicted.length) {
     git('merge', '--abort');
     die(`merging ${ref} failed with no conflicted file: ${(res.stdout + res.stderr).trim().split('\n').slice(-3).join(' ')}`);
@@ -3328,7 +3328,7 @@ async function conflictPrepare(outDir, message) {
   const state = conflicted.length > wordMerged.length ? 'conflict' : 'clean';
   const base = conflicted.length ? gitOut('merge-base', head, theirs) : null;
   const carried = base ? carriedFiles(base, theirs, conflicted) : [];
-  const taskChanged = base ? (gitOut('diff', '--name-only', '--no-renames', base, head) ?? '').split('\n').filter(Boolean).sort() : [];
+  const taskChanged = base ? (gitOut('-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', base, head) ?? '').split('\n').filter(Boolean).sort() : [];
   writeJson(path.join(outDir, CONFLICT_FILE), { task, head, integration, ref, theirs, state, conflicted, wordMerged, carried, taskChanged });
   const merged = wordMerged.length ? `; merged word by word: ${wordMerged.join(', ')}` : '';
   console.error(`merging ${ref} (${theirs.slice(0, 12)}) into ${head.slice(0, 12)}: ${conflicted.length ? `${conflicted.length} conflicted file(s): ${conflicted.join(', ')}${merged}` : 'no conflict'}`);
@@ -3456,7 +3456,7 @@ async function conflictFinish(outDir, flag) {
   // git's own merge result (markers included) is the reference: only the conflicted, carried and task-changed files may
   // differ from it.
   const merged = git('merge-tree', '--write-tree', c.head, c.theirs).stdout.split('\n')[0].trim();
-  const changed = (gitOut('diff', '--name-only', '--no-renames', merged, resolvedTree) ?? '').split('\n').filter(Boolean);
+  const changed = (gitOut('-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', merged, resolvedTree) ?? '').split('\n').filter(Boolean);
   const outside = changed.filter((f) => !c.conflicted.includes(f) && !carried.includes(f) && !taskChanged.includes(f));
   if (outside.length) refuse(`the resolution changes files that are not conflicted, carried nor changed by the task: ${outside.join(', ')}`);
   const marked = c.conflicted.filter((f) => markerCount(blobText(resolvedTree, f)) > Math.max(markerCount(blobText(c.head, f)), markerCount(blobText(c.theirs, f))));

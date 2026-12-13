@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -157,13 +158,26 @@ for (const launch of ['build', 'handoff']) for (const manual of [false, true]) {
 }
 
 test('signal ends the group holding stdout before the hard deadline', { skip: process.platform !== 'linux' }, async t => {
+  const emit = ChildProcess.prototype.emit;
+  const kill = t.mock.method(process, 'kill');
+  let deadline, expired = false;
   const schedule = setTimeout;
-  let expired = false;
   t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
-    if (ms !== 600000) return schedule(fn, ms, ...args);
-    return schedule(() => { expired = true; fn(); }, 3000);
+    if (ms === 600000) deadline = fn;
+    return schedule(fn, ms, ...args);
   });
-  const result = await runAsync('/bin/sh', ['-c', '(sleep 5; echo survived) & echo started; kill -TERM $$'], { timeout: 600000 });
+  // Advance the deadline after exit listeners have run if the group still needs cleanup.
+  t.mock.method(ChildProcess.prototype, 'emit', function (event, ...args) {
+    const result = emit.call(this, event, ...args);
+    if (event === 'exit' && !kill.mock.calls.some(c => c.arguments[0] === -this.pid && c.arguments[1] === 'SIGKILL')) {
+      expired = true;
+      deadline?.();
+    }
+    return result;
+  });
+  const result = await runAsync('/bin/sh', ['-c',
+    `"$1" -e 'setTimeout(() => console.log("survived"), 5000)' & echo started; kill -TERM $$`, 'leader', process.execPath,
+  ], { timeout: 600000, env: {} });
   assert.equal(result.stdout, 'started\n');
   assert.equal(result.status, null);
   assert.equal(expired, false);

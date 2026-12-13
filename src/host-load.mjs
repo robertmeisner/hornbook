@@ -4,7 +4,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
-import { escapeHtml as escape } from './ui-components.mjs';
+import { duration } from './ui-numbers.mjs';
 
 // One short program run as a promise of its output on exit 0, as src/ui-update-check.mjs does (options last, windowsHide).
 const run = (bin, args, signal) => new Promise((resolve, reject) => {
@@ -135,20 +135,32 @@ export function hostLoadReader({ read, now = Date.now, everyMs = 60000, timeoutM
 const freeText = (bytes) => { const gb = bytes / GB; return `${gb >= 10 ? Math.round(gb) : gb.toFixed(1)} GB free`; };
 const clock = (at) => new Date(at).toTimeString().slice(0, 5);
 
-// The readout, one line with a hover text naming each number and when it was read; empty when nothing was read.
-export function hostLoadHtml(reading) {
+export function hostLoadHtml(reading, now = Date.now()) {
   if (!reading) return '';
   const parts = [
-    ['cpu', (n) => `CPU ${n}%`, 'CPU: share of the processor in use, across all cores'],
-    ['gpu', (n) => `GPU ${n}%`, 'GPU: the busiest engine of the graphics card'],
-    ['disk', (n) => `Disk ${n}%`, 'Disk: share of time the disks were busy'],
-    ['freeBytes', freeText, 'Free: space left on the project disk'],
-  ].filter(([key]) => Number.isFinite(reading[key]));
-  if (!parts.length) return '';
-  const title = [...parts.map(([, , what]) => what), `read at ${clock(reading.at)}, about once a minute while a page is open`].join('\n');
-  return `<p class="host-load" title="${escape(title)}">${parts.map(([key, show]) => show(reading[key])).join(' · ')}</p>`;
+    ['cpu', (n) => `CPU ${n}%`, 'CPU', 'share of the processor in use across all cores'],
+    ['gpu', (n) => `GPU ${n}%`, 'GPU', 'activity of the busiest graphics engine'],
+    ['disk', (n) => `Disk ${n}%`, 'Disk', 'share of time the disks were busy'],
+    ['freeBytes', freeText, 'Free', 'space left on the project disk'],
+  ];
+  const values = [], notes = [];
+  for (const [key, show, label, meaning] of parts) {
+    const present = Number.isFinite(reading[key]);
+    if (present) values.push(show(reading[key]));
+    notes.push(`<div>${label}: ${present ? '' : 'missing · '}${meaning}</div>`);
+  }
+  if (!values.length) return '';
+  const at = reading.at;
+  const known = Number.isFinite(at) && Number.isFinite(new Date(at).getTime());
+  const oldAt = at + 180000;
+  const age = known ? `read at ${clock(at)}, <time class="ticking" datetime="${new Date(at).toISOString()}">${duration(Math.max(0, now - at))}</time> ago` : 'reading time unknown';
+  const flag = known ? `<strong data-old-at="${oldAt}">${now > oldAt ? 'Old · ' : ''}</strong>` : '';
+  return `<details class="host-load"><summary><span class="sr-only">Computer load </span>${flag}<span class="load-values">${values.join(' · ')}</span></summary>
+<div class="load-info"><div>The whole computer, including this project · ${age}</div>
+${notes.join('')}
+<div>On Windows a processor can exceed its rated speed. We show at most 100%.</div></div></details>`;
 }
 
 // From 1200 px the top bar's copy shows; narrower, the left menu's copy above Help (DH-1989), in at most two even lines,
 // so the top bar keeps the project's name on one row. Below 760 px that menu opens behind its button (src/ui-shell.mjs).
-export const HOST_LOAD_STYLE = '.host-load{margin:0;color:var(--muted);font-size:var(--text-xs);font-variant-numeric:tabular-nums;white-space:nowrap}.side-body .host-load{display:none;padding:0 10px;white-space:normal;text-wrap:balance}@media (max-width:1199px){.topbar .host-load{display:none}.side-body .host-load{display:block}}';
+export const HOST_LOAD_STYLE = '.host-load{margin:0;color:var(--muted);font-size:var(--text-xs);font-variant-numeric:tabular-nums;white-space:nowrap}.host-load summary{cursor:pointer}.load-info{display:grid;gap:var(--space-1);margin-top:var(--space-2);white-space:normal;text-wrap:wrap;color:var(--text);font-size:var(--text-sm)}.topbar .load-info{width:0;min-width:100%;max-height:45vh;overflow:auto}.side-body .host-load{display:none;padding:0 10px;white-space:normal;text-wrap:balance}@media (max-width:1199px){.topbar .host-load{display:none}.side-body .host-load{display:block}}';

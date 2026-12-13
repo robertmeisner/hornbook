@@ -105,7 +105,11 @@ export const LIVE_SCRIPT = `(() => {
       // DH-1989: the computer readout takes the answer's, before the top bar's counters and before the menu's footer.
       for (const [box, anchor] of [['.topbar', '.counters'], ['.side-body', '.side-foot']]) {
         const old = document.querySelector(box + ' .host-load'), got = next.querySelector(box + ' .host-load'), at = document.querySelector(box + ' ' + anchor);
-        if (old && got && old.textContent === got.textContent && old.getAttribute('title') === got.getAttribute('title')) continue;
+        if (old && got) {
+          // Keep the native disclosure and its focused summary in place.
+          for (const part of ['summary', '.load-info']) old.querySelector(part).replaceChildren(...fresh(got.querySelector(part)));
+          continue;
+        }
         if (old) old.remove();
         if (got && at) at.before(document.importNode(got, true));
       }

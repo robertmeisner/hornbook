@@ -760,6 +760,20 @@ async function inspectRun(project, ctx, data, row) {
   return drawn;
 }
 
+// A selected run can pause or finish before the list cache expires.
+function reconcileRun(row, { run, events, summary }) {
+  if (events.length || run.nodes?.length) row.step = summary.roundStep;
+  if (!run.status) return;
+  row.status = row.verdict = run.status;
+  row.active = ACTIVE.has(run.status);
+  if (row.active) return;
+  const start = stamp(run.started_at) ?? row.started;
+  const end = stamp(run.completed_at);
+  row.at = run.completed_at;
+  row.elapsed = start !== null && end !== null && end >= start ? duration(end - start) : null;
+  row.elapsedWhy = 'no valid start and end time recorded';
+}
+
 async function workflowsView(project, ctx, query) {
   let list;
   const visible = (run, journal) => matches(list.f, { task: runTask(run, journal), workflow: run.workflow_name, verdict: run.status });
@@ -780,14 +794,19 @@ async function workflowsView(project, ctx, query) {
   const rows = [...running, ...settledRows(recorded, liveById)];
   const sources = [journal.error ? `The run journal cannot be read: ${journal.error}` : journal.missing ? 'This project has no run journal yet.' : null,
     journal.unreadable ? `${journal.unreadable} unreadable journal line${journal.unreadable === 1 ? ' was' : 's were'} skipped.` : null].filter(Boolean);
-  const row = rows.find(r => rowKey(r) === query?.get('inspect')) ?? rows.find(r => r.active);
-  const chosen = row && await inspectRun(project, ctx, data, row);
-  const summary = chosen?.summary;
-  // The selected run can move on while the list is cached.
-  if (row?.active && chosen && !summary.unread) {
-    if (chosen.run.status) row.status = row.verdict = chosen.run.status;
-    if (chosen.events.length || chosen.run.nodes?.length) row.step = summary.roundStep;
+  const explicit = rows.find(r => rowKey(r) === query?.get('inspect'));
+  let row = explicit ?? rows.find(r => r.active);
+  let chosen;
+  while (row) {
+    chosen = await inspectRun(project, ctx, data, row);
+    if (!row.active || !chosen || chosen.summary.unread) break;
+    reconcileRun(row, chosen);
+    if (!matches(list.f, row)) rows.splice(rows.indexOf(row), 1);
+    else if (row === explicit || row.active) break;
+    row = rows.find(r => r.active);
+    chosen = null;
   }
+  const summary = chosen?.summary;
   const title = row && (row.task ?? row.workflow ?? 'Run') + (row.attempt ? ` · attempt ${row.attempt}` : '');
   const facts = !row ? '' : !row.active && !chosen
     ? `<p class="unavailable">Details unavailable for run ${esc(row.run)}.</p>`
@@ -799,7 +818,7 @@ async function workflowsView(project, ctx, query) {
   const outOfRange = list.f.page > 1 && !list.shown.length;
   const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, rows, row, ctx.now);
   // DH-1687: today's strip and the run list update themselves; the filter form between them stays as the person set it.
-  const table = `<div data-live="today">${todayStrip(journal, readRecord, ctx)}</div>${filterForm(project, list)}<div data-live="runs">${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length + active.length, matching.length)}${outOfRange ? '' : empty}</div>`;
+  const table = `<div data-live="today">${todayStrip(journal, readRecord, ctx)}</div>${filterForm(project, list)}<div data-live="runs">${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length + active.length, list.f.page === 1 ? rows.length - recorded.length : matching.length)}${outOfRange ? '' : empty}</div>`;
   const archon = archonLink(ctx);
   const region = (key, body) => `<div data-live="${key}"><div data-key="${key}" style="display:contents">${body}</div></div>`;
   return `<h1>Workflows</h1>${howLink(project.key, 'workflows', 'the-run-list')}

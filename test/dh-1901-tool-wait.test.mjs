@@ -171,16 +171,22 @@ test("hb tools --ref installs a ref's pinned tools", async () => {
   const active = path.join(dir, '.hornbook/active.json');
   fs.writeFileSync(active, JSON.stringify({ release: 'test' }));
   const before = fs.readFileSync(active);
-  const fetched = [], announced = [], realFetch = globalThis.fetch;
+  const registered = [], fetched = [], announced = [], realFetch = globalThis.fetch;
   globalThis.fetch = async (url) => { fetched.push(String(url)); return { ok: true, status: 200, arrayBuffer: async () => BYTES.buffer.slice(BYTES.byteOffset, BYTES.byteOffset + BYTES.length) }; };
   try {
     // installRefTools is the hb tools --ref command's work; before DH-1901 there is none, and the store stays empty.
-    await tools.installRefTools(dir, ref, { release: RELEASE, exec: (_bin, args) => receipt(args[2]), announce: (l) => announced.push(l), size: async () => BYTES.length });
+    await tools.installRefTools(dir, ref, { release: RELEASE, exec: (_bin, args) => registered.push(args.join(' ')), announce: (l) => announced.push(l), size: async () => BYTES.length });
   } finally { globalThis.fetch = realFetch; }
   const bin = path.join(process.env.HB_HOME, '.hornbook/tools/archon/0.18.0/archon');
   assert.equal(fs.existsSync(bin), true, `the store lacks ${bin}`);
+  assert.deepEqual(registered, providers.map((id) => `provider add ${id}`));
   assert.deepEqual(fetched, ['https://github.com/x/archon/releases/download/v0.18.0/archon']);
   assert.match(announced.join('\n'), /fetching archon 0\.18\.0/);
   assert.equal(fs.existsSync(path.join(process.env.HB_HOME, '.hornbook/tools/archon/0.17.2')), false);
   assert.deepEqual(fs.readFileSync(active), before);
+
+  process.env.ARCHON_HOME = path.join(process.env.HB_HOME, 'active-home');
+  const same = { ...RELEASE, tools: { archon: { ...RELEASE.tools.archon, version: '0.18.0' } } };
+  await tools.installRefTools(dir, ref, { release: same, exec: () => assert.fail('active providers changed') });
+  assert.equal(fs.existsSync(process.env.ARCHON_HOME), false);
 });

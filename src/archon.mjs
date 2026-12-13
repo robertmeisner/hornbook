@@ -1,3 +1,4 @@
+import { appendJournal } from './run-journal-append.mjs';
 import { runStep } from './run-step.mjs';
 import { GROOM_SURFACE_PROOF_COMMAND, GROOM_SURFACE_PROOF_LEGACY_COMMANDS } from './groom-proof-command.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -1321,18 +1322,9 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
 }
 
 const RUNS = (project) => statePath(project, 'runs.jsonl');
-export const appendRunsLine = (project, line) => fs.appendFileSync(RUNS(project), `${JSON.stringify(line)}\n`);
+export const appendRunsLine = (project, line) => appendJournal(RUNS(project), line);
 // Intent and identity must survive a crash in the order in which they were observed.
-export function writeDeliveryLine(project, line) {
-  const fd = fs.openSync(RUNS(project), 'a+');
-  try {
-    const size = fs.fstatSync(fd).size;
-    const last = Buffer.alloc(1);
-    if (size) fs.readSync(fd, last, 0, 1, size - 1);
-    fs.writeSync(fd, `${size && last[0] !== 10 ? '\n' : ''}${JSON.stringify(line)}\n`);
-    fs.fsyncSync(fd);
-  } finally { fs.closeSync(fd); }
-}
+export const writeDeliveryLine = (project, line) => appendJournal(RUNS(project), line, true);
 
 // The delivery launch a managed run started with, from the state folder's runs.jsonl: the last line that names it.
 export function deliveryLaunchOf(project, runId, workflow = 'hornbook-task') {

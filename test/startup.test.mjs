@@ -13,7 +13,7 @@ test('registration lifecycle across linked checkouts', { skip: process.platform 
   const cli = path.resolve('bin/hb.mjs');
   function run(dir, action, yes = false, extra = {}, expected = 0) {
     const r = spawnSync(process.execPath, [cli, 'startup', action, '--project', dir, ...(yes ? ['--yes'] : [])],
-      { env: { ...env, ...extra }, encoding: 'utf8' });
+      { windowsHide: true, timeout: 120000, env: { ...env, ...extra }, encoding: 'utf8' });
     const output = r.stdout + r.stderr;
     assert.equal(r.status, expected, output);
     inspect(output);

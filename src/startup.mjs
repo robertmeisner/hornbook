@@ -10,7 +10,7 @@ const waiting = 'waiting for a new continuous start with a verifiable account';
 const bootId = () => fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
 const shutdown = () => {
   const r = spawnSync('busctl', ['--system', 'get-property', 'org.freedesktop.login1', '/org/freedesktop/login1',
-    'org.freedesktop.login1.Manager', 'PreparingForShutdown'], { encoding: 'utf8', timeout: 2000 });
+    'org.freedesktop.login1.Manager', 'PreparingForShutdown'], { windowsHide: true, encoding: 'utf8', timeout: 2000 });
   return r.status === 0 ? r.stdout.trim() : null;
 };
 function selection(project, profile) {
@@ -31,7 +31,7 @@ function reason(entry, resolve = selection) {
   const s = entry.state;
   if (!entry.enabled) return entry.incomplete ? 'disabled (incomplete registration, run disable --yes to clean up)' : 'disabled';
   if (s?.stopped === true) return 'stopped manually';
-  if (!valid(s) || s.stopped !== false || !s.boot) return waiting;
+  if (!valid(s) || s.stopped !== false || typeof s.boot !== 'string' || !s.boot) return waiting;
   try {
     const current = resolve(entry.project, s.profile);
     if (current.id === s.profile && JSON.stringify(current.accounts) === JSON.stringify(s.accounts)) return null;
@@ -48,16 +48,18 @@ export function startup(project, args, opts) {
   const entry = registration(project);
   const why = reason(entry);
   console.log(`Startup ${why ?? 'enabled for the next boot'} for ${entry.project}`);
-  if (entry.state && valid(entry.state)) {
-    const { accounts, ...settings } = entry.state;
-    console.log('Saved settings', JSON.stringify(settings), 'accounts', JSON.stringify(accounts.map(a => a.reference)));
+  if (valid(entry.state)) {
+    const { actor, builds, grooms, total, land, lane, profile, accounts } = entry.state;
+    console.log('Saved continuous settings', JSON.stringify({ actor, builds, grooms, total, land, lane, profile }),
+      'accounts', JSON.stringify(accounts.map(a => a?.reference)));
   }
   if (action === 'status') return;
   console.log(`${action} for user ${process.getuid?.()} at systemd user login after restart
 Entry ${JSON.stringify(entry.unit)}
 Link ${JSON.stringify(entry.link)}
 Command ${JSON.stringify(entry.argv)}`);
-  if (!entry.state) console.log(waiting);
+  if (action === 'disable') console.log('Cancel future login starts only. A running pump continues.');
+  else if (!entry.state) console.log(waiting);
   if (process.env.WSL_DISTRO_NAME) console.log(`Windows sign-in must open ${process.env.WSL_DISTRO_NAME} as this Linux user and keep it running.`);
   if (process.platform !== 'linux') throw new Error('unsupported host, requires Linux with systemd');
   console.log('Only a person can confirm with --yes.');
@@ -72,7 +74,8 @@ export function loginSettings(project, key, { boot = bootId, resolve = selection
   const why = reason(entry, resolve);
   if (why) throw new Error(`Startup ${why}`);
   const s = entry.state;
-  if (!boot() || s.boot === boot()) throw new Error('startup needs a new boot');
+  const currentBoot = boot();
+  if (!currentBoot || s.boot === currentBoot) throw new Error('startup needs a new boot');
   const { actor, builds, grooms, total, land, lane, profile } = s;
   return { as: actor, builds, grooms, total, land, lane, profile };
 }
@@ -115,7 +118,14 @@ export function continuousStartup(project, actor, options, successor, {
     const stop = signal => {
       let restarting = false;
       try { restarting = signal === 'SIGTERM' && boot() === id && preparing() === 'b true'; } catch { /* ambiguous means stop */ }
-      if (!restarting) writeJsonAtomic(entry.intent, { ...state, stopped: true });
+      if (!restarting && fs.existsSync(entry.intent)) {
+        try { writeJsonAtomic(entry.intent, { ...state, stopped: true }); }
+        catch (error) {
+          // A failed stop write must not leave the previous launch eligible.
+          fs.unlinkSync(entry.intent);
+          throw error;
+        }
+      }
       process.exit(signal === 'SIGINT' ? 130 : 143);
     };
     process.on('SIGINT', stop);

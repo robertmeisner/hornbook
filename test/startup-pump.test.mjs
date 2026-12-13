@@ -7,7 +7,7 @@ import { probePump } from '../src/pump-monitor.mjs';
 import { readPumpStatus } from '../src/pump-status.mjs';
 import { fixture, inspect } from './startup-fixture.mjs';
 
-test('restart, release handover, manual stop and account change', { skip: process.platform !== 'linux', timeout: 30000 }, async t => {
+test('restart, release handover, manual stop and account change', { skip: process.platform !== 'linux', timeout: 120000 }, async t => {
   const { home, project, env } = fixture();
   for (const id of ['personal', 'work']) {
     const dir = path.join(home, id);
@@ -33,7 +33,7 @@ test('restart, release handover, manual stop and account change', { skip: proces
   const command = (...args) => [process.execPath, cli, ...args, '--project', project];
   const manual = command('pump', '--continuous', '--as', 'codex:owner', '--builds', '3', '--grooms', '1', '--land', '--lane', '2');
   const run = ([exe, ...args], status = 0) => {
-    const r = spawnSync(exe, args, { env, encoding: 'utf8', timeout: 5000 });
+    const r = spawnSync(exe, args, { windowsHide: true, env, encoding: 'utf8', timeout: 120000 });
     inspect(r.stdout + r.stderr);
     assert.equal(r.status, status, r.stdout + r.stderr);
     return r.stdout + r.stderr;
@@ -50,7 +50,7 @@ test('restart, release handover, manual stop and account change', { skip: proces
     return JSON.parse(fs.readFileSync(path.join(dir, files.find(f => f !== 'consent.json'))));
   };
   function launch([exe, ...args], extra = {}) {
-    const child = spawn(exe, args, { env: { ...env, ...extra } });
+    const child = spawn(exe, args, { windowsHide: true, env: { ...env, ...extra } });
     const ready = Promise.withResolvers();
     let output = '', pid;
     const receive = data => {

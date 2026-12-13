@@ -17,8 +17,8 @@ export function fixture() {
     import fs from 'node:fs';
     import assert from 'node:assert/strict';
     const original = cp.spawnSync;
-    cp.spawnSync = (cmd, args, ...rest) => {
-      if (cmd !== 'systemctl') return original(cmd, args, ...rest);
+    cp.spawnSync = function spawnSync(cmd, args, options) {
+      if (cmd !== 'systemctl') return original.call(this, cmd, args, options);
       if (args[1] === 'show') {
         assert.deepEqual(args, ['--user','show','--property=Version','--value']);
         return { status: process.env.FAIL ? 1 : 0, stdout: '255' };
@@ -34,7 +34,7 @@ export function fixture() {
   const env = { HOME: home, PATH: process.env.PATH, NODE_TEST_CONTEXT: 'child-v8', HB_PROC_START: '1',
     NODE_OPTIONS: '--import=' + mock, WSL_DISTRO_NAME: 'Ubuntu', ANTHROPIC_API_KEY: 'planted-credential' };
   const git = (...args) => execFileSync('git', ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0',
-    '-c', 'user.name=Test', '-c', 'user.email=test@example.org', ...args], { cwd: project, env });
+    '-c', 'user.name=Test', '-c', 'user.email=test@example.org', ...args], { windowsHide: true, cwd: project, env });
   git('init', '-q');
   return { home, project, env, git, history: () => fs.readFileSync(path.join(home, 'history'), 'utf8') };
 }

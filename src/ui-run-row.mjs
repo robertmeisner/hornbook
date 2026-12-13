@@ -83,7 +83,7 @@ export const taskRunsTable = (project, rows, now) => (rows.length
 export const RUN_LIST_STYLE = `
 .run-fold:has(>details.run-more:not([open])) tbody.run-rest{display:none}
 details.run-more>summary{margin:8px 0 0}
-table.run-list td.run-step{overflow-wrap:anywhere}
+table.run-list td.run-step{white-space:normal;overflow-wrap:anywhere}
 @media (min-width:761px){table.run-list td:not(.ov-title):not(.ov-reason):not(.run-step){white-space:nowrap}}
 @media (max-width:760px){
 table.run-list,table.run-list tbody,table.run-list tr{display:block}

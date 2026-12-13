@@ -176,6 +176,30 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
         assert.equal(result[1], true, 'Time stays selected');
         assert.match(result[2], /review, audit/);
         assert.match(result[3].join(' '), /review.*astra-resolved.*assigned high.*audit.*other-resolved.*assigned high/);
+        if (width === 390) return;
+        const fits = await evaluate(`(() => {
+          const cell = document.querySelector('.run-step'), box = cell.closest('.runs-scroll').getBoundingClientRect();
+          return cell.getBoundingClientRect().right <= box.right && cell.scrollWidth <= cell.clientWidth;
+        })()`);
+        const wide = 'step-' + 'long'.repeat(60);
+        stub.runs.set(build.id, { run: build, events: eventsFor({ [wide]: review }) });
+        const modes = await evaluate(`(async () => {
+          await window.refresh();
+          const checks = [];
+          for (const mode of ['flow', 'time']) {
+            const radio = () => document.querySelector('.fm-' + mode);
+            const track = () => document.querySelector('.' + mode + '-scroll');
+            radio().click();
+            radio().focus();
+            const before = radio();
+            track().scrollLeft = 450;
+            const left = track().scrollLeft;
+            await window.refresh();
+            checks.push([before !== radio(), document.activeElement === radio(), radio().checked, left > 0 && track().scrollLeft === left]);
+          }
+          return checks;
+        })()`);
+        assert.deepEqual({ fits, modes }, { fits: true, modes: [[true, true, true, true], [true, true, true, true]] });
       });
     }
   });

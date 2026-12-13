@@ -56,7 +56,7 @@ export const LIVE_SCRIPT = `(() => {
     const sel = typeof getSelection === 'function' ? getSelection() : null;
     if (sel && String(sel)) return true;
     const f = document.activeElement;
-    return Boolean(f && f.closest && f.closest('[data-live]') && f.matches(FIELD));
+    return Boolean(f && f.closest && f.closest('[data-live]') && f.matches(FIELD) && !f.matches('.flow-mode'));
   };
   const fresh = (from) => { for (const s of from.querySelectorAll('script')) s.remove(); return [...from.childNodes].map((n) => document.importNode(n, true)); };
   const swap = (part, next) => {
@@ -71,10 +71,16 @@ export const LIVE_SCRIPT = `(() => {
     // DH-1941: a resting page holds its highlights still, so an item lit during the rest stays lit until the page wakes.
     const lit = document.documentElement.hasAttribute('data-rest') ? [...part.querySelectorAll('.live-changed')].map((e) => e.getAttribute('data-key')) : [];
     const mode = part.getAttribute('data-live') === 'run-graph' && part.querySelector('.flow-mode:checked');
+    const track = mode && (mode.classList.contains('fm-time') ? '.time-scroll' : '.flow-scroll');
+    const offset = track && part.querySelector(track).scrollLeft;
     part.replaceChildren(...fresh(next));
     if (mode) {
       const radio = [...part.querySelectorAll('.flow-mode')].find(el => el.id === mode.id);
-      if (radio) radio.checked = true;
+      if (radio) {
+        radio.checked = true;
+        part.querySelector(track).scrollLeft = offset;
+        if (f === mode) radio.focus({ preventScroll: true });
+      }
     }
     const again = focusKey && [...part.querySelectorAll('[data-key]')].find((e) => e.getAttribute('data-key') === focusKey);
     const target = again && focusAt >= 0 && [again, ...again.querySelectorAll(FOCUS)][focusAt];

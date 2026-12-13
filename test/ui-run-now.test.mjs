@@ -43,12 +43,13 @@ async function start(t, runs) {
   writeJournal(dir, b, [...Object.entries(runs).map(([run, r]) => ({ run, task: 'DH-1', workflow: r.workflow })), ...passed(b)]);
   const codebase = { id: 'cb1' };
   const objectOf = (id, r) => {
-    const o = runObject({ id, status: r.status, workflow: r.workflow, origin: checkout, codebase, startedAt: -90 * MIN });
+    const o = runObject({ id, status: r.status, workflow: r.workflow, origin: checkout, codebase, startedAt: (r.start ?? -90) * MIN });
     return r.wait ? { ...o, metadata: { ...o.metadata, wait: r.wait } } : o;
   };
   const runList = async () => ({ runs: Object.entries(runs).map(([id, r]) => objectOf(id, r)) });
   const runRead = async (d, id) => {
     const r = runs[id];
+    if (r.unreadable) throw new Error('archon exited 1');
     const done = (r.done ?? []).map(([nodeId, ago, ms]) => ({ nodeId, state: 'completed', startedAt: iso(60 * MIN - ago * MIN), durationMs: ms * MIN }));
     return { ...objectOf(id, r), nodes: [...done, ...(r.step ? [{ nodeId: r.step, state: 'running', startedAt: iso(60 * MIN - r.startMin * MIN), durationMs: null }] : [])] };
   };
@@ -62,6 +63,33 @@ async function start(t, runs) {
 
 const blockOf = (body) => { const at = body.indexOf('<section class="run-now"'); return at < 0 ? '' : body.slice(at).split('</section>')[0]; };
 const before = [['load', 40, 4], ['implement', 36, 20], ['review-r1', 16, 6], ['fix-r1', 10, 4]];
+
+test('a late run with a recent step needs no intervention', async (t) => {
+  const url = await start(t, { [ID(1)]: { status: 'running', start: -78, step: 'review-r2', startMin: 2, done: before } });
+  const body = await page(url, `/p/shop/workflows/run/${ID(1)}`);
+  const card = body.slice(body.indexOf('id="outcome"'), body.indexOf('<details class="wf-fold">'));
+  assert.match(card, /running for <time[^>]+>2 h 18 min/);
+  assert.equal(card.match(/over usual by 38 min 00 s/g)?.length, 1);
+  const block = blockOf(card);
+  assert.match(block, /2 min 00 s of usual 10 min 00 s/);
+  assert.match(block, /Last movement<\/dt><dd><time[^>]+>2 min ago/);
+  assert.match(block, /What to do<\/dt><dd>Nothing/);
+});
+
+test('the coordinator sees the question at a decision wait', async (t) => {
+  const wait = { ...WAIT, message: 'Keep <draft>?' };
+  const url = await start(t, { [ID(1)]: { status: 'paused', step: wait.nodeId, startMin: 5, wait } });
+  const block = blockOf(await page(url, `/p/shop/workflows/run/${ID(1)}`));
+  assert.match(block, /What to do<\/dt><dd>.*coordinator.*answer.*Keep &lt;draft&gt;\?/i);
+});
+
+test('unreadable steps direct the coordinator to the log', async (t) => {
+  const url = await start(t, { [ID(1)]: { status: 'running', unreadable: true } });
+  const block = blockOf(await page(url, `/p/shop/workflows/run/${ID(1)}`));
+  assert.match(block, /Last movement<\/dt><dd>Unknown/);
+  assert.match(block, /What to do<\/dt><dd>.*coordinator.*run log/i);
+  assert.doesNotMatch(block, /no step has started yet/);
+});
 
 test('now and next', async (t) => {
   const url = await start(t, { [ID(1)]: { status: 'running', step: 'review-r2', startMin: 6, done: before } });

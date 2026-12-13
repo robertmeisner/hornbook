@@ -139,9 +139,9 @@ export function hostLoadHtml(reading, now = Date.now()) {
   if (!reading) return '';
   const parts = [
     ['cpu', (n) => `CPU ${n}%`, 'CPU', 'share of the processor in use across all cores'],
-    ['gpu', (n) => `GPU ${n}%`, 'GPU', 'activity of the busiest graphics engine'],
+    ['gpu', (n) => `GPU ${n}%`, 'GPU', 'activity of the busiest graphics engine on Windows and WSL. Linux shows the highest reported GPU use across devices.'],
     ['disk', (n) => `Disk ${n}%`, 'Disk', 'share of time the disks were busy'],
-    ['freeBytes', freeText, 'Free', 'space left on the project disk'],
+    ['freeBytes', freeText, 'Free', 'space left on the first project’s drive in all views. In WSL this is limited by free space on the Windows system drive.'],
   ];
   const values = [], notes = [];
   for (const [key, show, label, meaning] of parts) {
@@ -163,4 +163,8 @@ ${notes.join('')}
 
 // From 1200 px the top bar's copy shows; narrower, the left menu's copy above Help (DH-1989), in at most two even lines,
 // so the top bar keeps the project's name on one row. Below 760 px that menu opens behind its button (src/ui-shell.mjs).
-export const HOST_LOAD_STYLE = '.host-load{margin:0;color:var(--muted);font-size:var(--text-xs);font-variant-numeric:tabular-nums;white-space:nowrap}.host-load summary{cursor:pointer}.load-info{display:grid;gap:var(--space-1);margin-top:var(--space-2);white-space:normal;text-wrap:wrap;color:var(--text);font-size:var(--text-sm)}.topbar .load-info{width:0;min-width:100%;max-height:45vh;overflow:auto}.side-body .host-load{display:none;padding:0 10px;white-space:normal;text-wrap:balance}@media (max-width:1199px){.topbar .host-load{display:none}.side-body .host-load{display:block}}';
+export const HOST_LOAD_STYLE = `.host-load{margin:0;color:var(--muted);font-size:var(--text-xs);font-variant-numeric:tabular-nums;white-space:nowrap}.host-load summary{cursor:pointer}.load-info{display:grid;gap:var(--space-1);margin-top:var(--space-2);white-space:normal;text-wrap:wrap;color:var(--text);font-size:var(--text-sm)}
+.topbar .host-load{position:relative}
+.topbar .load-info{position:absolute;top:100%;right:0;width:min(22rem,30vw);padding:var(--space-3);background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);max-height:45vh;overflow:auto}
+.side-body .host-load summary{min-height:32px;align-content:center}
+.side-body .host-load{display:none;padding:0 10px;white-space:normal;text-wrap:balance}@media (max-width:1199px){.topbar .host-load{display:none}.side-body .host-load{display:block}}`;

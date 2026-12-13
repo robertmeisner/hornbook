@@ -31,7 +31,9 @@ test('the keyboard fold explains the whole computer reading and names missing nu
   assert.equal(readout(topbar(full)), 'CPU 58% · GPU 65% · Disk 10% · 364 GB free');
   const info = fold(topbar(full));
   assert.match(info, /^<summary><span class="sr-only">Computer load/);
-  for (const word of [/whole computer/, /CPU: .*processor/, /GPU: .*graphics/, /Disk: .*busy/, /Free: .*project disk/, /read at \d\d:\d\d/]) assert.match(info, word);
+  for (const word of [/whole computer/, /CPU: .*processor.*all cores/,
+    /GPU: .*busiest graphics engine on Windows and WSL/, /Linux.*highest reported GPU use across devices/,
+    /Disk: .*time.*busy/, /Free: .*first project’s drive.*all views/, /WSL.*limited by free space on the Windows system drive/, /read at \d\d:\d\d/]) assert.match(info, word);
   assert.equal(fold(menu(full)), info);
   assert.equal(readout(menu(full)), readout(topbar(full)), 'the opened menu carries the same readout for a phone');
 
@@ -67,6 +69,16 @@ test('a static page marks the sample old without another request', (t) => {
   tick();
   assert.match(document.querySelector('summary').textContent, /Old/);
   assert.equal(document.querySelector('time').textContent, '3 min 01 s');
+});
+
+test('the load overlay opens below the numbers without growing the top bar', () => {
+  const style = /<style>([\s\S]*?)<\/style>/.exec(page({ cpu: 1, at: AT }))[1];
+  assert.ok(style.includes('.topbar .host-load{position:relative}'), 'anchor to the reading');
+  const panel = /\.topbar \.load-info\{([^}]*)\}/.exec(style)?.[1] ?? '';
+  for (const rule of ['position:absolute', 'top:100%', 'right:0', 'width:min(22rem,30vw)']) {
+    assert.ok(panel.split(';').includes(rule), rule);
+  }
+  assert.ok(style.includes('.side-body .host-load summary{min-height:32px'), 'menu tap target');
 });
 
 test('below 1200 px the readout sits in the left menu in balanced lines, so the header keeps its one row', () => {

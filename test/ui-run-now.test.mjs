@@ -35,7 +35,7 @@ const passed = (b) => [1, 2, 3].map((n) => ({
 
 // One run in progress: `runs` maps its id to { status, workflow, step (the running step), startMin (minutes before the
 // page clock; none: no step runs), done ([step, start minutes before, duration minutes]), wait (metadata.wait) }.
-async function start(t, runs) {
+async function start(t, runs, now = () => new Date(NOW)) {
   const b = box('now');
   const dir = install(shop());
   const checkout = fs.realpathSync(dir);
@@ -55,7 +55,7 @@ async function start(t, runs) {
   };
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi([dir], optionsFor(b, out, { signals, port: null, version: null, extra: { now: () => new Date(NOW), runList, runRead } }));
+  const promise = openUi([dir], optionsFor(b, out, { signals, port: null, version: null, extra: { now, runList, runRead } }));
   promise.catch(() => {});
   t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
   return pageUrl(out);
@@ -81,6 +81,22 @@ test('the coordinator sees the question at a decision wait', async (t) => {
   const url = await start(t, { [ID(1)]: { status: 'paused', step: wait.nodeId, startMin: 5, wait } });
   const block = blockOf(await page(url, `/p/shop/workflows/run/${ID(1)}`));
   assert.match(block, /What to do<\/dt><dd>.*coordinator.*answer.*Keep &lt;draft&gt;\?/i);
+});
+
+test('a pause in run detail takes effect while the list still shows running', async (t) => {
+  let clock = NOW;
+  const runs = { [ID(1)]: { status: 'running' }, [ID(2)]: { status: 'running' } };
+  const url = await start(t, runs, () => new Date(clock));
+  await page(url, '/p/shop/workflows');
+  clock += 6000;
+  runs[ID(1)] = { status: 'paused', step: 'implement', startMin: 5, wait: { kind: 'quota', nodeId: 'implement' } };
+  runs[ID(2)] = { status: 'paused', step: WAIT.nodeId, startMin: 5, wait: WAIT };
+  const quota = blockOf(await page(url, `/p/shop/workflows/run/${ID(1)}`));
+  const decision = blockOf(await page(url, `/p/shop/workflows/run/${ID(2)}`));
+  assert.match(quota, /Wait.*Archon retries automatically/);
+  assert.doesNotMatch(quota, /--answer/);
+  assert.match(decision, /coordinator.*answer.*decide/);
+  assert.match(decision, /--answer/);
 });
 
 test('a parallel step ends after the current step started', async (t) => {

@@ -748,7 +748,7 @@ async function runView(project, ctx, id, q, query) {
   const card = page.step && !summary.graph?.nodes?.some((n) => n.id === page.step) ? renderStepCard(summary.graph, page.step) : '';
   const heading = workflow ?? 'Workflow run';
   const title = row?.task ?? first?.task ?? heading;
-  const runState = runStateWord(first?.verdict, found?.status ?? inProgress?.status, summary && !summary.unread ? summary.graph.nodes : []);
+  const runState = runStateWord(first?.verdict, drawn.run?.status ?? found?.status ?? inProgress?.status, summary && !summary.unread ? summary.graph.nodes : []);
   const usual = workflow ? usualFigures(journal, readRecord, [workflow], ctx).get(workflow) : undefined;
   const quota = quotaWait(runState, objectMeta(drawn.run).wait);
   const items = !quota && Array.isArray(record?.decisionWait?.items) ? record.decisionWait.items.filter((x) => typeof x === 'string' && x.trim()) : [];

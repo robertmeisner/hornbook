@@ -91,3 +91,26 @@ test('activation waits for a verified handoff without a launcher and bounds each
   assert.throws(() => takeActivationLock(root, 'host:activate', options), /may still register/);
   assert.equal(pauses, 2);
 });
+
+test('activation stops reading an unlisted live attempt at the shared deadline', t => {
+  const root = project(t);
+  const release = holdLaunch(root);
+  const attempt = beginTaskAttempt(root, 'DH-1', 'hornbook-task', 'DH-1', [], path.join(root, 'log'));
+  handoffTaskAttempt(attempt, process.pid, true);
+  release();
+  let waited = 0;
+  let lateRead = false;
+  assert.throws(() => takeActivationLock(root, 'host:activate', {
+    waitMs: 2500, say() {}, pause(ms) { waited += ms; },
+    read(dir, args, timeout) {
+      assert.equal(dir, root);
+      assert.deepEqual(args, ['workflow', 'runs', ...(args.includes('--all') ? ['--all'] : []), '--limit', '1000']);
+      if (waited >= 2500 || timeout > 2500 - waited) lateRead = true;
+      return { runs: [], total: 0 };
+    },
+  }), /activation refused.*waited/);
+  assert.equal(waited, 2500);
+  assert.equal(lateRead, false);
+  assert.ok(fs.existsSync(attempt.file));
+  holdLaunch(root)();
+});

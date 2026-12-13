@@ -214,12 +214,13 @@ const syncPause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)
 // so activation waits for it, polling about once a second for at most waitMs in all (DH-1800). Any other holder (another
 // activation, a quota successor, a delivery, a lock it cannot check) and a launch held past waitMs refuse the activation
 // before anything is written, with the phrase the pump's release retry matches (DH-1541).
-export function takeActivationLock(project, actor = 'activation', { waitMs = 300000, pollMs = 1000, pause = syncPause, say = console.error } = {}) {
+export function takeActivationLock(project, actor = 'activation', { waitMs = 300000, pollMs = 1000, pause = syncPause, say = console.error, read } = {}) {
   if (!commonDir(project)) return () => {};
   let waited = 0;
   const began = performance.now();
+  const remainingMs = () => Math.floor(waitMs - Math.max(waited, performance.now() - began));
   const waitForLaunch = message => {
-    const remaining = waitMs - Math.max(waited, performance.now() - began);
+    const remaining = remainingMs();
     if (remaining <= 0) return false;
     if (!waited) {
       const [, pid = 'unknown', task = 'unknown'] = /process (\d+) on .*? for task ([^;\s]+)/.exec(message) ?? [];
@@ -231,7 +232,7 @@ export function takeActivationLock(project, actor = 'activation', { waitMs = 300
     return true;
   };
   for (;;) {
-    try { return takeTaskLaunchLock(project, 'activation', actor, 'activation', { waitForLaunch }); } catch (e) {
+    try { return takeTaskLaunchLock(project, 'activation', actor, 'activation', { waitForLaunch, read, remainingMs }); } catch (e) {
       if (!e.launchDeferred) throw e;
       if (e.busy !== 'launch' || !waitForLaunch(e.message)) throw new Error(`activation refused, nothing written: a task launch or another activation holds the project launch reservation (${e.message}); ${waited ? `waited ${Math.round(waited / 1000)} s; ` : ''}retry when it ends`);
     }
@@ -324,18 +325,22 @@ const ownerOf = (pid, archon = false) => {
     pidNamespace: self.pidNamespace, timeNamespace: self.timeNamespace };
 };
 
-function registrationImpossible(owner) {
-  if (!validPid(owner?.pid) || owner.host !== os.hostname() || owner.platform !== process.platform) return false;
+function registrationState(owner) {
+  if (!validPid(owner?.pid) || owner.host !== os.hostname() || owner.platform !== process.platform) return 'unknown';
   const self = lockProcess(process.pid);
-  if (process.platform === 'linux' && (!linuxIdentity(owner.identity) || !linuxIdentity(self.identity) || !sameNamespace(owner, self))) return false;
+  if (process.platform === 'linux' && (!linuxIdentity(owner.identity) || !linuxIdentity(self.identity) || !pidNamespace(self.pidNamespace) || !timeNamespace(self.timeNamespace) || !sameNamespace(owner, self))) return 'unknown';
   const state = liveness(owner.pid);
-  if (state === 'dead') return true;
-  if (state !== 'live' || !owner.identity) return false;
+  if (state === 'dead') return 'gone';
+  if (state !== 'live' || !owner.identity) return 'unknown';
   const identity = processStart(owner.pid);
-  if (!identity) return false;
-  if (identity !== owner.identity) return true;
-  if (process.platform !== 'linux') return false;
-  try { return /^\) [ZX] /.test(fs.readFileSync(`/proc/${owner.pid}/stat`, 'utf8').match(/\) [^)]*$/)?.[0] ?? ''); } catch { return false; }
+  if (!identity) return 'unknown';
+  if (identity !== owner.identity) return 'gone';
+  if (process.platform !== 'linux') return 'live';
+  try {
+    const status = fs.readFileSync(`/proc/${owner.pid}/stat`, 'utf8').match(/\) (\w) [^)]*$/)?.[1];
+    if (!status) return 'unknown';
+    return status === 'Z' || status === 'X' ? 'gone' : 'live';
+  } catch { return 'unknown'; }
 }
 
 export function beginTaskAttempt(project, task, workflow, message, rows, log, deliveryLaunch) {
@@ -411,19 +416,19 @@ export function inspectTaskLaunch(project, task, actor, inventory, { named, sett
   const hint = run ? ` as run ${run}; inspect it with ${checkRunLine(run, actor)}`
     : saved.owner?.pid ? ` (process ${saved.owner.pid} on ${saved.owner.host})` : '';
   const pending = `launch attempt for ${task} may still register${hint}; inspect ${file}`;
-  const gone = !saved.handoff && registrationImpossible(saved.owner);
+  const registration = saved.handoff ? 'unknown' : registrationState(saved.owner);
   let rows;
   try { rows = inventory(); } catch (error) { throw deferredLaunch(`${pending}; ${error.message}`); }
   const candidates = rows.filter((row) => row.id === run || (!saved.before.includes(row.id) && ownedByAttempt(saved, row)));
   const sameMessage = (row) => sameAttemptMessage(saved, row);
   const matching = candidates.filter(sameMessage);
   const matched = matching.length === 1 && candidates.length === 1;
-  const noStart = gone && candidates.length === 0 && !rows.some((row) => sameMessage(row) || row.possibleConflict && !staleRun(row));
+  const noStart = registration === 'gone' && candidates.length === 0 && !rows.some((row) => sameMessage(row) || row.possibleConflict && !staleRun(row));
   if ((matched || noStart) && JSON.stringify(readAttempt(file)) === JSON.stringify(saved)) {
     const row = matching[0] ?? null;
     settle?.(saved, row);
     fs.unlinkSync(file);
     return { rows, row, settled: true };
   }
-  return { rows, pending };
+  return { rows, pending, liveOwner: registration === 'live' ? saved.owner : null };
 }

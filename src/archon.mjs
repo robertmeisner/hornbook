@@ -2840,11 +2840,11 @@ function buildCount(rows, pending) {
   const unlisted = new Map(pending);
   let count = 0;
   for (const row of rows) {
-    if (currentWorkflow(row.workflow_name) !== 'hornbook-task' || !ACTIVE.includes(row.status)) continue;
+    if (currentWorkflow(row.workflow_name) !== 'hornbook-task') continue;
     const task = taskIdInRun(row.user_message);
     const slot = unlisted.get(task);
     if (row.id && slot && listedBuild(slot, row)) unlisted.delete(task);
-    count++;
+    if (ACTIVE.includes(row.status)) count++;
   }
   return count + unlisted.size;
 }

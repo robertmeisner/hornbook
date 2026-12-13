@@ -66,11 +66,22 @@ export function acquireExclusive(project, lock, id, actor, record, options = {})
       if (!waiting) break;
       if (!options.waitForLaunch?.(waiting.blocked.reason)) return waiting;
     }
+    const read = (dir, args) => {
+      if (!options.remainingMs) return archonJson(dir, args);
+      const remaining = options.remainingMs();
+      if (remaining <= 0) throw deferredLaunch('activation wait expired');
+      return (options.read ?? archonJson)(dir, args, Math.min(120000, remaining));
+    };
     for (const name of fs.readdirSync(dir)) {
       const task = /^launch-(.+)\.json$/.exec(name)?.[1];
       if (!task || task === id) continue; // Delivery and quota recover their own attempt with their own proof.
-      const state = resolveTaskLaunch(project, task, actor, () => taskLaunchInventory(project, task, archonJson));
-      if (state.pending) throw deferredLaunch(state.pending);
+      for (;;) {
+        const state = resolveTaskLaunch(project, task, actor, () => taskLaunchInventory(project, task, read));
+        if (!state.pending) break;
+        const owner = state.liveOwner;
+        if (!owner || !options.waitForLaunch?.(`process ${owner.pid} on ${owner.host} for task ${task}`))
+          throw deferredLaunch(state.pending);
+      }
     }
     keep = true;
     return result;

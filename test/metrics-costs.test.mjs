@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import cp, { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { formatMetrics, metricsReport, metricWindows, readMetricSources } from '../src/metrics.mjs';
@@ -58,6 +59,31 @@ const snapshot = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: 
   const file = path.join(e.parentPath, e.name);
   return [path.relative(dir, file), e.isFile() ? fs.readFileSync(file).toString('hex') : null];
 }).filter(([rel]) => !kept.includes(rel)).sort();
+
+test('metrics validates receipt folders without listing the ledger again', () => {
+  const f = fixture('receipt-folders');
+  f.run('misplaced', range.since, totals(10));
+  ledger(f.project, { 'receipts/APP-1/run.json': { type: 'run', task: 'APP-2', run: 'misplaced' } });
+  const commands = [];
+  const original = cp.spawnSync;
+  cp.spawnSync = (command, args, options) => {
+    if (command === 'git') commands.push(args);
+    return original(command, args, options);
+  };
+  syncBuiltinESMExports();
+  try {
+    const { runs, coverage } = readMetricSources(f.project);
+    assert.deepEqual(coverage.receipts, { status: 'readable', invalid: 1 });
+    assert.equal(runs[0].usage.task, null);
+    assert.ok(commands.some(args => args[0] === 'log' && args.includes('--raw')));
+    assert.deepEqual(commands.filter(args =>
+      (args[0] === 'ls-tree' && args.includes('-r') && args.includes(coverage.ledger.tip)) ||
+      (args[0] === 'log' && args.includes('--diff-filter=A') && args.includes('receipts'))), []);
+  } finally {
+    cp.spawnSync = original;
+    syncBuiltinESMExports();
+  }
+});
 
 test('task fixture groups input by task and UTC day, scoped per project, with missing and conflicting links unattributed', () => {
   const a = fixture('project-a');

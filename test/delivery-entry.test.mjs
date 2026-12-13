@@ -1153,7 +1153,8 @@ test('an unreadable project lock refuses with safe inspection advice and remains
   const result = await deliver(f.project, 'DH-2', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
   assert.match(result.reason, /is unreadable/);
-  safeAdvice(result);
+  assert.match(result.nextAction, /preserve .*takeover marker.*coordinator.*retry/);
+  assert.doesNotMatch(result.nextAction, /hb task status|end it yourself|remove .*by hand|\brm\s|\bkill\s/i);
   assert.equal(fs.readFileSync(file, 'utf8'), text);
   assert.deepEqual(f.calls, []);
 });

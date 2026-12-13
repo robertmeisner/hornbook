@@ -138,7 +138,7 @@ export function readLaneEvidence(project) {
       undated += 1;
     }
   }
-  return { failures, coverage: { status, invalid, undated, unmatched } };
+  return { lanes, failures, coverage: { status, invalid, undated, unmatched } };
 }
 
 const parseLaneTime = (value) => {

@@ -1,4 +1,5 @@
 // Historical task-flow and human decision-wait measures for `hb metrics` (DH-1162).
+import { landingTimes } from './metrics-landings.mjs';
 import { NONTERMINAL_STAGES } from '../components/backlog/lib/flow-history.mjs';
 
 export function medianMs(values) {
@@ -8,7 +9,15 @@ export function medianMs(values) {
   return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+const landingMeasures = {
+  wait: ['Review to landing', 'Last independent branch review or code recheck to successful lane start. May include other work or a failed attempt'],
+  verify: ['Landing to verification', 'Successful lane start to the verification receipt'],
+  accept: ['Verification to acceptance', 'Verification receipt to the first acceptance receipt'],
+};
 export const flowCatalogue = {
+  ...Object.fromEntries(Object.entries(landingMeasures).map(([field, [name, definition]]) => [`flow.landing.${field}`, {
+    name, definition: `Median milliseconds. ${definition}`, unit: 'ms', source: 'Ledger receipts and landed lanes', calculate: medianMs,
+  }])),
   'flow.lead_time': {
     name: 'Lead time',
     definition: 'Median milliseconds from reliable task creation time to first evidenced DONE transition in the window',
@@ -199,7 +208,7 @@ function countOrDurationRow(measureId, dimensions, value, sampleSize, gaps) {
   };
 }
 
-export function computeFlowWindow(sources, [since, until], by, { DAY, floorDiv, iso }) {
+export function computeFlowWindow(sources, [since, until], by, { DAY, floorDiv, iso, timestamp }) {
   const ledger = sources.ledger;
   if (!ledger || ledger.coverage.status !== 'readable') {
     return Object.keys(flowCatalogue).map((measureId) => ({
@@ -208,6 +217,7 @@ export function computeFlowWindow(sources, [since, until], by, { DAY, floorDiv, 
       value: null,
       sampleSize: 0,
       eligibleCount: null,
+      ...(measureId.startsWith('flow.landing.') && { missingCount: null }),
       sourceCoverage: 'unavailable',
     }));
   }
@@ -241,6 +251,12 @@ export function computeFlowWindow(sources, [since, until], by, { DAY, floorDiv, 
   const relKeys = timeline ? releaseKeysOf(timeline.spans) : [];
 
   const rows = [];
+
+  const samples = inWindow.map(c => landingTimes(ledger.tipModel?.receipts.get(c.task) ?? [], sources.landings, timestamp));
+  for (const field of Object.keys(landingMeasures)) {
+    const row = cohortRow(`flow.landing.${field}`, {}, samples.map(s => ({ [field]: s?.[field] ?? null })), field, totalCohortGap);
+    rows.push({ ...row, missingCount: totalCohortGap ? null : samples.length - row.sampleSize });
+  }
 
   // 1 & 2. Lead time and cycle time (completion cohort)
   for (const [measureId, field] of [['flow.lead_time', 'leadMs'], ['flow.cycle_time', 'cycleMs']]) {

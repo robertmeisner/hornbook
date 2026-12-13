@@ -231,7 +231,7 @@ export function computeTiming(sources, [since, until], by, { groupKeyOf, groupDi
     for (const [dimensions, items] of scopes(cohorts.get(key))) {
       const sources_ = { build: 0, lane: 0, integration: 0 };
       for (const i of items) sources_[i.source]++;
-      suite.push({ tier, check, dimensions, samples: items.length, ...spread(items.map((i) => i.durationMs)), sources: sources_ });
+      suite.push({ tier, check, dimensions, samples: items.length, totalMs: sum(items.map(i => i.durationMs)), ...spread(items.map((i) => i.durationMs)), sources: sources_ });
     }
   }
   const buildGap = gaps.build > 0;
@@ -340,8 +340,8 @@ export function formatTiming(t, textLabel) {
   const bucket = (d) => (Object.hasOwn(d, 'release') ? `release ${textLabel(d.release ?? 'unattributed')}` : d.since ? `${d.since} to ${d.until}` : 'all');
   const lines = [];
   const table = (title, head, rows) => { if (rows.length) lines.push(title, head, ...rows.map((r) => r.join(' | '))); };
-  table('Check execution time', 'Tier | Check | Scope | Samples | Median ms | Min ms | Max ms | Build | Lane | Integration',
-    t.suite.map((s) => [s.tier, textLabel(s.check), bucket(s.dimensions), s.samples, na(s.medianMs), na(s.minMs), na(s.maxMs), s.sources.build, s.sources.lane, s.sources.integration]));
+  table('Check execution time', 'Tier | Check | Scope | Samples | Median ms | Min ms | Max ms | Build | Lane | Integration | Total ms',
+    t.suite.map((s) => [s.tier, textLabel(s.check), bucket(s.dimensions), s.samples, na(s.medianMs), na(s.minMs), na(s.maxMs), s.sources.build, s.sources.lane, s.sources.integration, s.totalMs]));
   table('Build phases', 'Phase | Tier | Scope | Executions | Total ms | Median ms',
     t.phases.map((p) => [p.phase, p.tier ?? 'unavailable', bucket(p.dimensions), p.executions, p.totalMs, na(p.medianMs)]));
   table('Build check time', 'Run | Workflow | Task | Release | Wall ms | Check ms | Share % | Executions | Wait ms | Rerun ms | Unaccounted | Coverage',

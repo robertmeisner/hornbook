@@ -109,7 +109,7 @@ test('pathHolders checks merged branches once per effective target on the privat
   const queries = [];
   setGitSpawn({ spawn(command, args, options) {
     if (args[0] === 'for-each-ref' && args.includes('--merged')) queries.push(args);
-    return spawnSync(command, args, options);
+    return spawnSync(command, args, { ...options, windowsHide: true });
   } });
   t.after(() => setGitSpawn());
   assert.deepEqual(pathHolders(backlog), []);

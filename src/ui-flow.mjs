@@ -181,56 +181,78 @@ function connectors(list, pos, row, track, m, data) {
       reached: reached(n), incoming: [], outgoing: [] }];
   }));
   const vertical = new Map(), horizontal = new Map();
-  function column(y, candidates) {
+  function column(y, candidates, through = false) {
     const bars = [...boxes.values()].filter(b => b.y === y);
     const used = vertical.get(y) ?? [];
     const clear = v => bars.every(b => v < b.left - 2 * px || v > b.right + 2 * px);
-    const v = candidates.find(v => clear(v) && used.every(u => Math.abs(u - v) >= 3 * px)) ?? candidates.find(clear);
+    const free = v => v > 0 && v < 100 && clear(v) && used.every(u => Math.abs(u - v) >= 3 * px);
+    let v = candidates.find(free);
+    if (through) {
+      for (let d = 4 * px; v === undefined && d < 100; d += 4 * px) {
+        v = [candidates[0] + d, candidates[0] - d].find(free);
+      }
+    }
+    if (v === undefined) {
+      const nearby = [...(vertical.get(y - 1) ?? []), ...(vertical.get(y + 1) ?? [])];
+      v = candidates.find(c => clear(c) && nearby.every(u => Math.abs(u - c) >= 3 * px))
+        ?? candidates.find(clear) ?? 100 - 8 * px;
+    }
     vertical.set(y, [...used, v]);
     return v;
   }
+  let rowHeight = 40;
   function gutter(y, a, b) {
     const lo = Math.min(a, b), hi = Math.max(a, b);
     const used = horizontal.get(y) ?? [];
-    const offset = [0, -0.1, 0.1, -0.16, 0.16].find(t =>
-      used.every(s => s.t !== t || s.hi < lo || s.lo > hi)) ?? 0;
-    horizontal.set(y, [...used, { lo, hi, t: offset }]);
-    return round2(y + offset);
+    const busy = new Set(used.filter(s => s.hi >= lo && s.lo <= hi).map(s => s.slot));
+    let slot = 0;
+    while (busy.has(slot)) slot++;
+    horizontal.set(y, [...used, { lo, hi, slot }]);
+    // Alternate above and below the divider. Leave 12px for each half-bar and 3px clearance.
+    const offset = Math.ceil(slot / 2) * (slot % 2 ? -3 : 3);
+    rowHeight = Math.max(rowHeight, 30 + 2 * Math.abs(offset));
+    return () => `V${y + offset / rowHeight}H${round2(b)}`;
   }
   const ports = (end, sign) => [12, 8, 4, 16].map(d => end + sign * d * px);
-  function route(a, b) {
+  function route({ a, b, start, end }) {
     if (a.y === b.y && Math.abs(b.left - a.right - GAP * px) < px) {
-      return `M${round2(a.right)} ${a.y}H${round2((a.right + b.left) / 2)}V${b.y}H${b.left}`;
+      return () => `M${round2(a.right)} ${a.y}H${round2((a.right + b.left) / 2)}V${b.y}H${b.left}`;
     }
     const dir = Math.sign(b.y - a.y) || 1;
-    const start = column(a.y, ports(a.right, 1));
-    let path = `M${round2(a.right)} ${a.y}H${round2(start)}`;
+    const startPath = `M${round2(a.right)} ${a.y}H${round2(start)}`;
+    const turns = [];
     let last = start;
     for (let y = a.y + dir; (b.y - y) * dir > 0; y += dir) {
-      const gaps = [...boxes.values()].filter(c => c.y === y).flatMap(c => [...ports(c.left, -1), ...ports(c.right, 1)])
-        .filter(v => v > 0 && v < 100);
-      const next = column(y, [last, ...gaps.sort((u, v) => Math.abs(u - last) - Math.abs(v - last)), 100 - 8 * px]);
-      if (next !== last) path += `V${gutter(y - dir / 2, last, next)}H${round2(next)}`;
+      const next = column(y, [last], true);
+      if (next !== last) turns.push(gutter(y - dir / 2, last, next));
       last = next;
     }
-    const end = column(b.y, ports(b.left, -1));
-    if (Math.abs(end - last) > px) path += `V${gutter(b.y - dir / 2, last, end)}H${round2(end)}`;
-    return path + `V${b.y}H${b.left}`;
+    if (Math.abs(end - last) > px) turns.push(gutter(b.y - dir / 2, last, end));
+    return () => startPath + turns.map(turn => turn()).join('') + `V${b.y}H${b.left}`;
   }
   // Reserve the short, straight connections before routing longer forks around them.
   const links = list.flatMap(n => n.deps.filter(d => boxes.has(d)).map(d => ({
     n, d, a: boxes.get(d), b: boxes.get(n.id),
   })));
   const length = link => link.b.left - link.a.right;
-  for (const link of [...links].sort((a, b) => length(a) - length(b))) link.path = route(link.a, link.b);
-  return links.map(({ n, d, a, b, path }) => {
-    const color = [3, 1, 2, 4].find(i => !a.outgoing.includes(i) && !b.incoming.includes(i))
-      ?? (a.outgoing.length + b.incoming.length) % 4 + 1;
+  const ordered = [...links].sort((a, b) => length(a) - length(b));
+  // Turns at the ends need the space beside their bars. Through traffic can turn elsewhere.
+  for (const link of ordered) {
+    link.start = column(link.a.y, ports(link.a.right, 1));
+    link.end = column(link.b.y, ports(link.b.left, -1));
+  }
+  for (const link of ordered) link.path = route(link);
+  const edges = links.map(({ n, d, a, b, path }) => {
+    const palette = [3, 1, 2, 4];
+    const available = palette.filter(i => !b.incoming.includes(i));
+    const choices = available.length ? available : palette;
+    const color = choices.find(i => !a.outgoing.includes(i)) ?? choices[a.outgoing.length % choices.length];
     a.outgoing.push(color);
     b.incoming.push(color);
     const quiet = a.reached && b.reached && n.taken.has(d) ? '' : ' stroke-dasharray="4 4" opacity="0.62"';
-    return `<g class="edge" ${data}from="${esc(d)}" ${data}to="${esc(n.id)}"><path class="${edge}" d="${path}" stroke="color-mix(in srgb,var(--chroma-${color}) 78%,var(--text))"${quiet}/></g>`;
+    return `<g class="edge" ${data}from="${esc(d)}" ${data}to="${esc(n.id)}"><path class="${edge}" d="${path()}" stroke="color-mix(in srgb,var(--chroma-${color}) 78%,var(--text))"${quiet}/></g>`;
   }).join('');
+  return { edges, rowHeight };
 }
 
 // A run's step graph (a plan is drawn by renderPlan, DH-1688); `consoleUrl` and `runId` link each step to its transcript,
@@ -292,7 +314,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
     };
     const laneHtml = lanes.map((l) => `<div class="lane" data-lane="${esc(l.name)}" style="--rows:${l.rows};${hue(order.get(l.name))}"><span class="lane-name">${esc(l.name)}</span><div class="lane-track">${l.steps.map(bar).join('')}</div></div>`).join('');
     // One connector per dependency edge: from the end of the step waited for to the start of the step that waited.
-    const edges = connectors(list, pos, row, track, modes[0], data);
+    const { edges, rowHeight } = connectors(list, pos, row, track, modes[0], data);
     // A round's band covers its drawn steps in this chart; a chart holding none of them draws no band for it.
     const bands = rounds.filter((r) => r.ran && r.steps.some((n) => pos.has(n.id))).map((r) => {
       const c = chips.get(r.round);
@@ -307,7 +329,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
       return `<div class="cycle pos w" ${data}cycle="${esc(name)}" style="${posStyle(span(drawn), modes)}">${esc(name)} · limit ${Math.max(...numbers)} · settled in round ${ran.at(-1).round}</div>`;
     }).join('');
     const box = kind === 'time' ? 'time' : 'flow';
-    return `<div class="${box}-scroll"><div class="${box}-chart" style="--cols:${cols};--rows:${total};--track:${track}px"><div class="flow-cycles">${brackets}</div><div class="flow-over">${bands}</div><div class="flow-lanes">${laneHtml}</div><svg class="flow-edges" viewBox="0 0 100 ${total}" preserveAspectRatio="none" aria-hidden="true">${edges}</svg></div></div>`;
+    return `<div class="${box}-scroll"><div class="${box}-chart" style="--cols:${cols};--rows:${total};--track:${track}px;--row:${rowHeight}px"><div class="flow-cycles">${brackets}</div><div class="flow-over">${bands}</div><div class="flow-lanes">${laneHtml}</div><svg class="flow-edges" viewBox="0 0 100 ${total}" preserveAspectRatio="none" aria-hidden="true">${edges}</svg></div></div>`;
   };
   const checks = [...new Set(all.filter((n) => n.round !== null).map((n) => n.id.match(CHECK)?.[1]).filter(Boolean))];
   // DH-1584: a run's cycle ends in a step named after it (src/build.mjs), so a round's own `fix-check-rN` draws no bracket.
@@ -490,7 +512,7 @@ export function renderTimeBlock(graph, { wallMs = null } = {}) {
 // plan's cards and the time shares come into view as they scroll in. Reduced motion leaves every animation out. An AI or
 // person step's left edge (DH-1767) comes after the state colours, so it stays on a run.
 export const FLOW_STYLE = `
-.flow{--row:40px;--label:120px}
+.flow{--label:120px}
 .flow-mode{position:absolute;opacity:0;width:1px;height:1px}
 .fm-label{display:inline-block;padding:3px 14px;border:1px solid var(--glass-line);background:var(--glass-2);font-size:var(--text-sm);font-weight:600;cursor:pointer;color:var(--muted);transition:background .2s,color .2s}
 .fm-label:first-of-type{border-radius:var(--radius-pill) 0 0 var(--radius-pill)}.fm-label:last-of-type{border-radius:0 var(--radius-pill) var(--radius-pill) 0;margin-left:-1px}.fm-label:only-of-type{border-radius:var(--radius-pill);margin-left:0}
@@ -511,8 +533,8 @@ export const FLOW_STYLE = `
 .lane-track{position:relative;flex:1}
 .flow .pos{position:absolute;left:var(--fx)}.flow .w{width:var(--fw)}
 .time-chart .pos{left:var(--tx)}.time-chart .w{width:var(--tw)}
-:is(.flow-bar,.time-bar){top:calc(var(--rf) * var(--row) + 8px);min-width:var(--min);height:24px;display:flex;align-items:center;gap:4px;padding:0 6px;box-sizing:border-box;overflow:hidden;white-space:nowrap;border:1px solid var(--glass-line);border-radius:var(--radius-sm);background:var(--glass-2);color:var(--text);font-size:var(--text-xs);text-decoration:none;z-index:1;box-shadow:inset 2px 0 0 var(--lane);transition:border-color .2s,box-shadow .2s}
-.time-bar{top:calc(var(--rt) * var(--row) + 8px)}
+:is(.flow-bar,.time-bar){top:calc(var(--rf) * var(--row) + var(--row) / 2 - 12px);min-width:var(--min);height:24px;display:flex;align-items:center;gap:4px;padding:0 6px;box-sizing:border-box;overflow:hidden;white-space:nowrap;border:1px solid var(--glass-line);border-radius:var(--radius-sm);background:var(--glass-2);color:var(--text);font-size:var(--text-xs);text-decoration:none;z-index:1;box-shadow:inset 2px 0 0 var(--lane);transition:border-color .2s,box-shadow .2s}
+.time-bar{top:calc(var(--rt) * var(--row) + var(--row) / 2 - 12px)}
 :is(a.flow-bar,a.time-bar):hover{border-color:color-mix(in srgb,var(--accent) 55%,transparent);box-shadow:inset 2px 0 0 var(--lane),var(--glow)}
 :is(.flow-bar,.time-bar) .name{font-family:var(--font-mono);font-weight:600}
 :is(.flow-bar,.time-bar) .pass{color:var(--accent);font-weight:600}:is(.flow-bar,.time-bar) .dur{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}

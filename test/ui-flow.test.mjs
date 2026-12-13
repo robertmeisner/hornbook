@@ -548,7 +548,7 @@ test('unreached sources stay dashed through folded steps and reached joins', () 
 });
 
 function runningGroom() {
-  const definition = parseDefinition(fs.readFileSync('.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml', 'utf8'), 'hornbook-groom');
+  const definition = parseDefinition(fs.readFileSync(new URL('../.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml', import.meta.url), 'utf8'), 'hornbook-groom');
   const graph = buildGraph({ definition, events: [], now: 0, run: { id: 'groom', status: 'running' },
     record: { nodes: { provenance: 'completed', load: 'completed', 'baseline-check': 'completed', 'split-state': 'completed',
       'context-pack': 'completed', 'draft-r1': 'running' }, gates: { provenance: 'completed', 'baseline-check': 'completed', 'split-state': 'completed' } } });
@@ -562,12 +562,22 @@ for (const mode of ['flow', 'time']) {
   const paths = [...chart.matchAll(/<g class="edge" [^>]*from="([^"]+)" [^>]*to="([^"]+)"><path [^>]*? d="([^"]+)"([^>]*)/g)];
   test(`${mode} separates long groom branches while draft-r1 runs`, () => {
     const unit = trackOf(chart, mode) / 100;
-    const tracks = [];
+    const tracks = [], columns = [];
+    const height = pxOf(chart, 'row');
     assert.ok(paths.some(([, , to]) => to === 'integrity'));
     for (const [, from, to, path] of paths) {
       let [, x, y] = path.match(/^M([\d.]+) ([\d.]+)/);
       for (const [, axis, value] of path.matchAll(/([HV])([\d.]+)/g)) {
-        if (axis === 'V') { y = value; continue; }
+        if (axis === 'V') {
+          const lo = Math.min(y, value), hi = Math.max(y, value);
+          for (const s of columns) if (s.x === x && s.from !== from && s.to !== to) {
+            const shared = (Math.min(hi, s.hi) - Math.max(lo, s.lo)) * height;
+            assert.ok(shared < 17, `${from} → ${to} shares ${shared}px vertically with ${s.from} → ${s.to}`);
+          }
+          columns.push({ x, lo, hi, from, to });
+          y = value;
+          continue;
+        }
         const lo = Math.min(x, value), hi = Math.max(x, value);
         for (const s of tracks) if (s.y === y) {
           const shared = (Math.min(hi, s.hi) - Math.max(lo, s.lo)) * unit;

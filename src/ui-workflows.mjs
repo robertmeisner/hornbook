@@ -19,7 +19,10 @@ import { FOLD_AT, RUN_HEADERS, RUN_LIST_STYLE, counts, runCells, runHref, runLis
 import { roundResults } from './ui-round-results.mjs';
 import { nowNext } from './ui-run-now.mjs';
 import { releasePath } from './project.mjs';
-import { variantText } from './provider-profiles.mjs';
+import { rewriteEffort, runArtifactsOf } from './archon.mjs';
+import { EFFORTS } from './models.mjs';
+import { hashFile, sha256 } from './util.mjs';
+import { variantFile, variantText } from './provider-profiles.mjs';
 import { parseDefinition, readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { currentWorkflow } from './names.mjs';
 import { percent, tokens as tokenCount } from './ui-numbers.mjs';
@@ -48,7 +51,7 @@ export function readJournal(dir) {
     if (!isObject(row) || typeof row.run !== 'string') continue;
     out.launched.add(row.run);
     // The host can write the profile separately from the launch receipt.
-    if (row.profile?.id) out.profiles.set(row.run, row.profile.id);
+    if (row.profile?.id && !out.profiles.has(row.run)) out.profiles.set(row.run, row.profile);
     // DH-1693: the Archon homes the project's runs ran under, read beside the default one.
     if (typeof row.archonHome === 'string' && row.archonHome) out.homes.add(row.archonHome);
     if (row.verdict) latest.set(`${row.run}#${row.attempt ?? 0}`, row);
@@ -285,6 +288,7 @@ export function buildGraph({ definition, events, run, record, now }) {
     const def = byId.get(id) ?? {};
     const s = steps.get(id) ?? { state: 'pending' };
     const d = s.d ?? {};
+    const binding = d.binding ?? record?.nodeBindings?.[id];
     const f = facts.get(id) ?? {};
     let state = s.state;
     if (state === 'running' && settled) state = 'stopped';
@@ -292,7 +296,7 @@ export function buildGraph({ definition, events, run, record, now }) {
     else if (state === 'running' && run?.status === 'paused') state = 'waiting';
     const tokens = unknown(d.spend?.tokens) ?? (isObject(d.tokens) ? d.tokens : null);
     const cost = unknown(d.spend?.costUsd) ?? (typeof d.cost_usd === 'number' ? d.cost_usd : undefined);
-    const model = d.binding?.model;
+    const model = binding?.model;
     const recorded = unknown(model?.resolved) ?? model?.requested ?? (typeof model === 'string' ? model : null) ?? d.model ?? f.model;
     const t = isObject(times[id]) ? times[id] : {};
     const started = stamp(d.timing?.startedAt ?? d.attempt?.startedAt ?? d.invocation?.startedAt ?? t.startedAt);
@@ -310,9 +314,9 @@ export function buildGraph({ definition, events, run, record, now }) {
       round: ROUND.test(id) ? Number(id.match(ROUND)[2]) : null,
       deps: (Array.isArray(def.depends_on) ? def.depends_on : []).filter((x) => typeof x === 'string'),
       trigger: def.trigger_rule ?? null, when: def.when ?? null, kind, gate, bookkeeping: SCRIPT.has(kind) && !gate && QUIET.has(state), pass: s.pass ?? null, passDone: s.passDone ?? null, max: s.max ?? def.loop?.max_iterations ?? null,
-      provider: d.binding?.provider ?? d.provider ?? f.provider ?? null,
+      provider: binding?.provider ?? d.provider ?? f.provider ?? null,
       model: recorded ?? def.model ?? null,
-      effort: d.binding?.effort ?? d.effort ?? f.effort ?? (recorded ? null : def.effort ?? null), tokens: isObject(tokens) ? tokens : f.tokens ?? null,
+      effort: binding?.effort ?? d.effort ?? f.effort ?? (recorded ? null : def.effort ?? null), tokens: isObject(tokens) ? tokens : f.tokens ?? null,
       cost: typeof cost === 'number' ? cost : f.cost ?? null, durationMs: Number.isFinite(duration) ? duration : null, startedAt: started,
       about: def.about ?? null, lane: def.lane ?? null,
     };
@@ -450,11 +454,35 @@ function runProvenance(sources, id) {
 
 function profileDefinition(project, workflow, release, profile, fallback) {
   if (!profile) return fallback;
-  if ([release, profile, workflow].every((x) => typeof x === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(x))) {
-    try {
-      const definition = parseDefinition(variantText(releasePath(project.dir, release), profile, workflow), workflow);
-      if (definition.nodes.length) return definition;
-    } catch { /* Keep the graph structure without attributing another profile's models. */ }
+  const safe = (x) => typeof x === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(x);
+  const { id, variant, source } = profile;
+  if (safe(id) && safe(workflow) && (safe(release) || variant)) {
+    let releases = [release];
+    if (!release) {
+      try {
+        releases = fs.readdirSync(releasePath(project.dir, '.'), { withFileTypes: true })
+          .filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+      } catch { releases = []; }
+    }
+    for (const name of releases.filter(safe)) {
+      try {
+        const dir = releasePath(project.dir, name);
+        if (variant && hashFile(variantFile(dir, id, workflow)) !== variant) continue;
+        const text = variantText(dir, id, workflow);
+        // The variant predates any task override. Only the launched source proves effort.
+        let verified = source === sha256(text) ? text : null;
+        const from = text.match(/^effort:\s*(\S+)/m)?.[1];
+        if (!verified && source && from) {
+          for (const to of EFFORTS) {
+            const rewritten = rewriteEffort(text, { from, to });
+            if (sha256(rewritten) === source) { verified = rewritten; break; }
+          }
+        }
+        const definition = parseDefinition(verified ?? text, workflow);
+        if (!verified) for (const node of definition.nodes) node.effort = null;
+        if (definition.nodes.length) return definition;
+      } catch { /* Missing or unreadable variant. */ }
+    }
   }
   return fallback && { ...fallback, nodes: fallback.nodes.map((n) => ({ ...n, model: null, effort: null })) };
 }
@@ -731,7 +759,11 @@ ${going ? '' : renderTimeBlock(summary?.graph, { wallMs })}${now}</section>`;
 // DH-1763: a `workflow get` answer's nodes as the run record's step states (`nodes`) and times (`nodeTimes`) buildGraph reads.
 function archonNodes(detail) {
   const nodes = (Array.isArray(detail.nodes) ? detail.nodes : []).filter((n) => typeof n?.nodeId === 'string');
-  return { nodes: Object.fromEntries(nodes.map((n) => [n.nodeId, n.state])), nodeTimes: Object.fromEntries(nodes.map((n) => [n.nodeId, { startedAt: n.startedAt, durationMs: n.durationMs }])) };
+  return {
+    nodes: Object.fromEntries(nodes.map((n) => [n.nodeId, n.state])),
+    nodeTimes: Object.fromEntries(nodes.map((n) => [n.nodeId, { startedAt: n.startedAt, durationMs: n.durationMs }])),
+    nodeBindings: Object.fromEntries(nodes.map((n) => [n.nodeId, n.execution?.binding])),
+  };
 }
 
 async function runView(project, ctx, id, q, query) {
@@ -744,8 +776,7 @@ async function runView(project, ctx, id, q, query) {
   if (!settled.length && !found && !inProgress && !journal.launched.has(id)) return null;
   const first = settled[0];
   const workflow = first?.workflow ?? found?.workflow_name ?? inProgress?.workflow_name ?? journal.launches.get(id)?.workflow ?? null;
-  // DH-1423: the graph is the installed definition and the record runSources accepts, so it reads no console; a listed
-  // run adds its live state. A refused record keeps only its gates, as the journal's record gave them before.
+  // A refused record keeps only its gates. Live provenance uses the same run and checkout checks.
   const sources = first ? runSources(project, id, verdictRow(journal, id), readRecord) : null;
   const record = sources?.record ?? (first?.record ? { gates: first.record.gates } : null);
   const listed = drawnById.get(id) ?? (found && !live.legacy ? withDefinition(project, await drawRun(live, found, cache), workflow) : null);
@@ -755,9 +786,13 @@ async function runView(project, ctx, id, q, query) {
   const errors = [...(sources?.refused ? [{ source: 'Run record', reason: sources.refused }] : []), ...(state?.error ? [{ source: "Archon's run state", reason: state.error }] : [])];
   const drawn = listed ?? withDefinition(project, { run: detail ? { ...detail, workflow_name: detail.workflow_name ?? workflow } : { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
     definition: null, errors }, workflow);
-  const provenance = record?.provenance?.profile ? record.provenance : runProvenance(sources, id);
-  const profile = provenance?.profile?.id ?? record?.profile?.id ?? journal.profiles.get(id);
-  const release = provenance?.release ?? record?.provenance?.release ?? verdictRow(journal, id)?.release ?? journal.launches.get(id)?.release ?? project.release;
+  const artifacts = !first && (runArtifactsOf(drawn.run, id) ?? runArtifactsOf(found ?? inProgress, id));
+  const evidence = artifacts ? runSources(project, id, { artifacts }, readRecord) : sources;
+  const provenance = record?.provenance?.profile ? record.provenance : runProvenance(evidence, id);
+  const launch = journal.profiles.get(id);
+  const pinned = provenance?.profile ?? record?.profile ?? launch;
+  const profile = pinned && { ...(launch?.id === pinned.id && launch), ...(record?.profile?.id === pinned.id && record.profile), ...pinned };
+  const release = provenance?.release ?? record?.provenance?.release ?? verdictRow(journal, id)?.release ?? journal.launches.get(id)?.release;
   drawn.definition = profileDefinition(project, workflow, release, profile, drawn.definition);
   const summary = summarize(drawn, ctx, detail ? { ...record, ...archonNodes(detail) } : record);
   // The run's own row: its active row, else its newest verdict row.

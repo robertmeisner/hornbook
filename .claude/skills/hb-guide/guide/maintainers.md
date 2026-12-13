@@ -187,7 +187,7 @@ node scripts/build-hb-binary.mjs                        # hb-linux-x64
 node scripts/build-hb-binary.mjs --target windows-x64   # hb-windows-x64.exe, built and never started here
 ```
 
-The download: npm package `@oven/bun-linux-x64` 1.4.2 (a tarball of about 37 MB), fetched with `npm pack` into a new `hb-bun-` folder under the system temporary folder, with npm's cache (`npm_config_cache`), Bun's cache (`BUN_INSTALL_CACHE_DIR`) and `TMPDIR` inside it. The tarball's sha512 must equal the registry's `dist.integrity` and the extracted `bun --version` must print `1.4.2`, else the build stops with exit 1. For `--target windows-x64` Bun also downloads its Windows x64 runtime (about 40 MB) into that folder. The build prints the folder, the tarball's size and integrity, Bun's bundle and compile lines and the binary's path and size in bytes, and removes the folder at the end, also on failure. The binary, about 83 MB, lands at the checkout root; `.gitignore` lists both names.
+The build uses `npm pack` to fetch `@oven/bun-linux-x64@1.4.5` into a new `hb-bun-` folder under the system temporary folder. It keeps npm's cache (`npm_config_cache`), Bun's cache (`BUN_INSTALL_CACHE_DIR`) and `TMPDIR` there. The build exits with code 1 if the tarball's SHA-512 differs from the registry's `dist.integrity` or the extracted `bun --version` does not print `1.4.5`. For `--target windows-x64`, Bun also downloads its Windows x64 runtime into that folder. The build prints the folder, the tarball's size and integrity, Bun's bundle and compile lines and the binary's path and size in bytes. It removes the folder even on failure. The binary lands at the checkout root. `.gitignore` lists both names.
 
 The fetch is shared: `node scripts/fetch-bun.mjs` runs the same verified fetch on its own, keeps the folder and prints the Bun binary's path, for running test files under Bun with `npm run test:bun` ([Test files under Bun](../testing-bun.md)).
 
@@ -218,7 +218,7 @@ HB_TEST_BIN="$PWD/hb-linux-x64" npm run test:bin -- "${files[@]}"
 
 Record the revision, both probe outputs and exit codes, and the pass and fail counts for each run. List remaining failures by test and diagnostic so independent defects can be tracked separately.
 
-To check Metrics offline on Linux x64, use an existing executable built from this revision with Bun 1.4.2. Run the Node suite once and the executable comparison twice. The stand-in runs under Node and redirects direct CLI calls to the executable. The reference report still comes from Node.
+To check Metrics offline on Linux x64, use an existing executable built from this revision with Bun 1.4.5. Run the Node suite once and the executable comparison twice. The stand-in runs under Node and redirects direct CLI calls to the executable. The reference report still comes from Node.
 
 ```bash
 git rev-parse HEAD

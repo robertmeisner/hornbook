@@ -40,9 +40,9 @@ function directory(project) {
   return dir;
 }
 
-function readRegular(file) {
+function readRegular(file, links = 1n) {
   const before = stat(file);
-  if (!before.isFile() || before.nlink !== 1n || (process.platform === 'win32'
+  if (!before.isFile() || before.nlink !== links || (process.platform === 'win32'
     ? !before.ino || !sameDirectory(fs.realpathSync(file), path.resolve(file))
     : !fs.constants.O_NOFOLLOW))
     throw new Error('recovery requires a regular single-link file without symlinks and no-follow support');
@@ -85,6 +85,14 @@ export function recoverDeliveryLock(project, actor, expected, confirm = false) {
   const lock = path.join(dir, 'delivery.lock');
   const marker = lock + '.recovery';
   let owner;
+  function checkActivity() {
+    for (const name of fs.readdirSync(dir)) {
+      if (name === 'delivery.lock' || (owner && name === 'delivery.lock.recovery')) continue;
+      if (/\.takeover$|^(?:delivery|start-|build-|admission).*\.lock(?:\.|$)|^launch-.*\.json/.test(name))
+        throw new Error('conflicting delivery, takeover, recovery or launch evidence: ' + name);
+    }
+    if (owner && identity(stat(marker)) !== owner) throw new Error('recovery marker changed');
+  }
   function inspect() {
     if (directory(project) !== dir) throw new Error('delivery lock directory changed');
     const parent = identity(stat(dir));
@@ -96,14 +104,9 @@ export function recoverDeliveryLock(project, actor, expected, confirm = false) {
     if (parsed) throw new Error('parseable delivery lock is ineligible');
     const token = sha256(JSON.stringify([dir, parent, version(info), sha256(bytes)]));
     if (confirm && token !== expected) throw new Error('delivery lock or directory changed since preview');
-    for (const name of fs.readdirSync(dir)) {
-      if (name === 'delivery.lock' || (owner && name === 'delivery.lock.recovery')) continue;
-      if (/\.takeover$|^(?:delivery|start-|build-|admission).*\.lock(?:\.|$)|^launch-.*\.json/.test(name))
-        throw new Error('conflicting delivery, takeover, recovery or launch evidence: ' + name);
-    }
-    if (owner && identity(stat(marker)) !== owner) throw new Error('recovery marker changed');
+    checkActivity();
     if (identity(stat(dir)) !== parent || version(stat(lock)) !== version(info)) throw new Error('delivery lock changed');
-    return { token, bytes, info };
+    return { token, bytes, info, parent };
   }
   if (!confirm) {
     try { return { lock, eligible: true, checks, token: inspect().token }; }
@@ -118,7 +121,7 @@ export function recoverDeliveryLock(project, actor, expected, confirm = false) {
   const previous = process.cwd();
   let release = true;
   try {
-    const { bytes, info } = inspect();
+    const { bytes, info, parent } = inspect();
     const folder = fs.mkdtempSync(path.join(dir, 'recovered-'));
     const pinned = identity(stat(folder));
     // Relative operations stay in the same directory even if its public name is exchanged.
@@ -146,19 +149,22 @@ export function recoverDeliveryLock(project, actor, expected, confirm = false) {
     verifyBackup();
     const retired = 'original-' + randomUUID();
     if (fs.readdirSync('.').some(name => name !== backup)) throw new Error('unexpected file in backup directory');
-    fs.renameSync(lock, retired);
+    // Pin without moving the shared name. A failed check only needs to undo our private link.
+    fs.linkSync(lock, retired);
     try {
-      const moved = readRegular(retired);
-      if (identity(moved.info) !== identity(info) || !bytes.equals(moved.bytes)) throw new Error('lock replaced during retirement');
+      const pinnedLock = readRegular(retired, 2n);
+      if (identity(pinnedLock.info) !== identity(info) || !bytes.equals(pinnedLock.bytes))
+        throw new Error('lock replaced during retirement');
       verifyBackup();
+      checkActivity();
+      if (identity(stat(dir)) !== parent || version(stat(lock)) !== version(pinnedLock.info))
+        throw new Error('delivery lock replaced before retirement');
+      fs.unlinkSync(lock);
     } catch (error) {
-      // Never overwrite a new arrival. Keep acquisition fenced if the displaced file cannot be put back.
       release = false;
-      try {
-        fs.linkSync(retired, lock);
-        fs.unlinkSync(retired);
-      } catch (failure) {
-        throw new Error(`could not restore ${lock} (${failure.code}). Preserve ${marker} and ${folder}/${retired}`);
+      try { fs.unlinkSync(retired); }
+      catch (failure) {
+        throw new Error(`could not release private link (${failure.code}). Preserve ${marker} and ${folder}/${retired}`);
       }
       release = true;
       throw error;

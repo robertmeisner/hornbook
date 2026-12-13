@@ -211,30 +211,40 @@ test('recovery rechecks identical replacements, byte changes and new activity af
   }
 });
 
-test('late replacement keeps one link or blocks acquisition if restoration fails', t => {
+test('late replacement stays at the shared path even when restoration and private cleanup are denied', t => {
   const { project, home, lock } = isolated(t);
-  const rename = fs.renameSync;
-  let replacement, retired;
+  const { renameSync, linkSync, unlinkSync } = fs;
+  let replacement, retired, deny = false;
+  const replace = (from, to) => {
+    if (from !== lock) return;
+    renameSync(lock, path.join(home, 'prior-' + replacement));
+    fs.writeFileSync(lock, 'broken');
+    replacement = fs.statSync(lock).ino;
+    retired = path.resolve(to);
+  };
+  const denied = () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); };
   t.mock.method(fs, 'renameSync', (from, to) => {
-    if (from === lock) {
-      rename(lock, path.join(home, 'prior-' + replacement));
-      fs.writeFileSync(lock, 'broken');
-      replacement = fs.statSync(lock).ino;
-      retired = path.resolve(to);
-    }
-    rename(from, to);
+    replace(from, to);
+    renameSync(from, to);
+  });
+  t.mock.method(fs, 'linkSync', (from, to) => {
+    if (deny && to === lock) denied();
+    replace(from, to);
+    linkSync(from, to);
+  });
+  t.mock.method(fs, 'unlinkSync', file => {
+    if (deny && path.resolve(file) === retired) denied();
+    unlinkSync(file);
   });
   fs.writeFileSync(lock, 'broken');
   const recover = () => recoverDeliveryLock(project, actor, recoverDeliveryLock(project, actor).token, true);
   assert.throws(recover, /replaced/);
   assert.equal(fs.statSync(lock).ino, replacement);
   assert.equal(fs.statSync(lock).nlink, 1);
-  const link = fs.linkSync;
-  t.mock.method(fs, 'linkSync', (from, to) => {
-    if (to === lock) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
-    link(from, to);
-  });
-  assert.throws(recover, /restor/);
+  deny = true;
+  assert.throws(recover, /EPERM/);
+  assert.equal(fs.statSync(lock).ino, replacement);
+  assert.equal(fs.readFileSync(lock, 'utf8'), 'broken');
   assert.equal(fs.statSync(retired).ino, replacement);
   assert.match(acquireDeliveryLock(lock, 'DH-1', actor, 'probe', {}).blocked.reason, /recovery in progress/);
 });

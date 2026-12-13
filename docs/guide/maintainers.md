@@ -98,7 +98,7 @@ Use your own recorded coordinator name on both calls. Preview reports the shared
 hb recover delivery-lock --as claude:coordinator --expect-lock <preview-token> --confirm-inactive-everywhere
 ```
 
-The command checks coordinator authority again, verifies the same file and bytes under exclusion, and saves an exact private copy under `<git common dir>/hb/recovered-*/delivery.lock`. Keep the reported `backup` path. On Windows, recovery uses Windows PowerShell to restrict the backup to the current account and refuses if it cannot verify access. On refusal, investigate changes before a new preview. If a replacement cannot be restored, recovery keeps the shared marker in place to block delivery. Preserve the marker and the reported evidence for the coordinator. Retry the original delivery yourself only after successful recovery and resolution of all conflicts.
+The command checks coordinator authority again, verifies the same file and bytes under exclusion, and saves an exact private copy under `<git common dir>/hb/recovered-*/delivery.lock`. Keep the reported `backup` path. On Windows, recovery uses Windows PowerShell to restrict the backup to the current account and refuses if it cannot verify access. On refusal, investigate changes before a new preview. Recovery checks the file through a private hard link while the shared name stays in place. If a failed check leaves that private link behind, the shared marker keeps delivery blocked. Preserve the marker and the reported evidence for the coordinator. Retry the original delivery yourself only after successful recovery and resolution of all conflicts.
 
 **Readable records and normal takeover.**
 

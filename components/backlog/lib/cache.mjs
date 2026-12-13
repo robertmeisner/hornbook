@@ -307,6 +307,7 @@ export function openCache(common, scriptHash, route, { readOnly = false } = {}) 
       const v = loadAnswers().get(key);
       return v !== undefined && validAnswer(key, v) ? v : undefined;
     },
+    answerKeys: () => loadAnswers().keys(),
     remember(key, value) { loadAnswers().set(key, value); added.set(key, value); },
     flush() {
       if (!dir || readOnly || fs.existsSync(path.join(common, 'shallow'))) return;

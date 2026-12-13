@@ -1055,12 +1055,21 @@ const memoryStore = () => { const m = new Map(); return { answer: (k) => m.get(k
 const HISTORY_AFTER = 3;
 export function asker(repo, store = memoryStore()) {
   const causes = new Map();
-  const asked = new Map();
+  let asked;
   const histories = new Map();
   // The commits b reaches, read with one rev-list once b was asked about more than HISTORY_AFTER times; null before that
   // or when git cannot list them.
   const history = (b) => {
     if (histories.has(b)) return histories.get(b);
+    // Count earlier readers' pairs once, only on the first ancestry miss.
+    if (!asked) {
+      asked = new Map();
+      for (const key of store.answerKeys?.() ?? []) {
+        if (!key.startsWith('a:')) continue;
+        const target = key.split(':')[2];
+        if (target) asked.set(target, (asked.get(target) ?? 0) + 1);
+      }
+    }
     const n = (asked.get(b) ?? 0) + 1;
     asked.set(b, n);
     if (n <= HISTORY_AFTER) return null;

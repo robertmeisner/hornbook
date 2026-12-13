@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildGraph } from '../src/ui-workflows.mjs';
+import { renderFlow } from '../src/ui-flow.mjs';
+
+test('mixed run keeps requests, resolutions, assignments and reports separate across restarts', () => {
+  const definition = { nodes: ['unknown', 'work', 'skip', 'script', 'wait'].map(id => ({
+    id, kind: ['script', 'wait'].includes(id) ? id : 'agent', model: 'guess', effort: 'low',
+  })) };
+  const events = [{ step_name: 'skip', event_type: 'node_skipped' }];
+  const record = { bindings: { work: { requestedModel: 'alias', resolvedModel: 'actual', effort: 'high' } },
+    steps: { work: { model: 'alias', effort: 'medium' } } };
+  const draw = () => renderFlow(buildGraph({ definition, events, run: { status: 'running' }, record, now: 1000 }));
+  const html = draw();
+  assert.doesNotMatch(html, /guess/);
+  assert.match(html, /model unknown, effort unknown/);
+  assert.match(html, /actual, requested alias, assigned high, reported medium/);
+  for (const id of ['skip', 'script', 'wait']) assert.doesNotMatch(html.split('data-phone="' + id + '"')[1].split('</div>')[0], /class="model"/);
+  events.push({ step_name: 'work', event_type: 'node_started', data: { binding: { model: { requested: '<new>' } } } });
+  assert.match(draw(), /requested &lt;new&gt;, effort unknown/);
+  assert.doesNotMatch(draw(), /actual|alias|assigned high/);
+});

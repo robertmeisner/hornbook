@@ -474,3 +474,12 @@ test('plan cards', () => {
   assert.deepEqual(rows, [[false, ['a']], [true, ['b', 'c']], [false, ['d']]]);
   assert.equal(renderPlan({ nodes: [] }), '', 'no step, no plan');
 });
+
+test('active pair stays outside both scroll boxes and model length leaves Time geometry alone', () => {
+  const draw = model => renderFlow({ nodes: [step('long'), step('short', ['long'], { state: 'running', durationMs: 1, model })] });
+  const name = 'astra'.repeat(40);
+  const html = draw(name);
+  assert.match(html.split('class="flow-scroll"')[0], new RegExp('short.*' + name));
+  assert.ok(!barOf(html, 'short').includes(name));
+  for (const key of ['tx', 'tw']) assert.equal(varOf(timeBarOf(html, 'short'), key), varOf(timeBarOf(draw('a'), 'short'), key));
+});

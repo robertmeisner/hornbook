@@ -31,7 +31,9 @@ const sharedEnv = {
 };
 const runEnv = { ...sharedEnv, CODEX_HOME: '/home/codex', CODEX_BIN_PATH: '/tools/codex' };
 // The Claude route sets no Codex variable; `client` is the helper's loopback address and run token (claudeClientEnv).
-export const boundaryRunEnv = (route, client = {}) => route === 'claude' ? { ...sharedEnv, ...client } : runEnv;
+// IS_SANDBOX=1 is for the provider's own uid-0 check (Archon 0.19.0 claude provider): the namespace maps root and really is
+// the sandbox, so only this route says so, and only inside the namespace's environment.
+export const boundaryRunEnv = (route, client = {}) => route === 'claude' ? { ...sharedEnv, IS_SANDBOX: '1', ...client } : runEnv;
 
 // Landlock ABI 6 scopes host abstract sockets without restricting IP traffic.
 const scope = `

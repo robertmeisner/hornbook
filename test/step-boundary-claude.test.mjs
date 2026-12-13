@@ -81,6 +81,12 @@ test('a dedicated key and a trusted executable admit the Claude route; each unsa
   assert.ok(!JSON.stringify(ready).includes(KEY));
 });
 
+test('only the Claude route says the namespace is a sandbox, and the client token cannot be replaced by it', () => {
+  assert.equal(boundaryRunEnv('claude', { ANTHROPIC_API_KEY: 'token' }).IS_SANDBOX, '1');
+  assert.equal(boundaryRunEnv('claude', { ANTHROPIC_API_KEY: 'token' }).ANTHROPIC_API_KEY, 'token');
+  assert.equal('IS_SANDBOX' in boundaryRunEnv('codex'), false);
+});
+
 // The stand-in client runs as /tools/claude would: inside the namespace, under the reviewer's confinement. It looks for the
 // key (read from its stdin, which is neither an argument nor a file) everywhere it can read, runs the project hook as a
 // client would and calls the helper with the run token.
@@ -147,9 +153,9 @@ const request = (port, urlPath, headers) => new Promise((resolve, reject) => {
   req.end('{}');
 });
 
-const inside = (boundary, helper, args, stdin, extra = {}) => new Promise((resolve) => {
+const inside = (boundary, helper, args, stdin, extra = {}, timeout) => new Promise((resolve) => {
   const cmd = boundaryCommand(boundary.root, args, boundary.state, boundaryRunEnv('claude', { ...helper.env, ...extra }));
-  const child = spawn(cmd.bin, cmd.args, { env: cmd.env, windowsHide: true });
+  const child = spawn(cmd.bin, cmd.args, { env: cmd.env, windowsHide: true, timeout, killSignal: 'SIGKILL' });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (d) => { stdout += d; });
@@ -493,6 +499,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         send({ type: 'system', subtype: 'init', apiKeySource: 'ANTHROPIC_API_KEY', cwd: '/work', session_id: session, tools: [], mcp_servers: [], model: 'opus', permissionMode: 'default', slash_commands: [], output_style: 'default', skills: [], plugins: [], uuid: '00000000-0000-4000-8000-000000000001' });
         send({ type: 'assistant', message: { id: 'msg_offline', type: 'message', role: 'assistant', model: 'opus', content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }, parent_tool_use_id: null, session_id: session, uuid: '00000000-0000-4000-8000-000000000002' });
         send({ type: 'result', subtype: 'success', is_error: false, duration_ms: 1, duration_api_ms: 1, num_turns: 1, result: 'ok', session_id: session, total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, permission_denials: [], uuid: '00000000-0000-4000-8000-000000000003' });
+        process.stdout.write('', () => process.exit(0));
       });
     });
     call.end('{}');
@@ -509,7 +516,7 @@ test('the real pinned Archon and Claude plugin reach the confined client through
   const helper = await startKeyHelper({ dir: boundary.dir, key: KEY, upstream: api.url });
   t.after(() => { helper.close(); api.close(); });
   const args = ['/tools/archon', 'workflow', 'run', 'hornbook-recheck', '--folder', '--workflow-source', '/input', 'DH-1 code deadbeef --hb-protected-recheck'];
-  const run = await inside(boundary, helper, args, '');
+  const run = await inside(boundary, helper, args, '', {}, 60000);
   const log = fs.existsSync(path.join(boundary.root, 'tmp/client.log')) ? fs.readFileSync(path.join(boundary.root, 'tmp/client.log'), 'utf8') : '';
   assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}\n${log}`);
   assert.doesNotMatch(run.stdout + run.stderr, /-32603/);

@@ -25,7 +25,7 @@ hb run hornbook-recheck --task APP-7 --subject code --require-step-boundary --as
 `hb doctor`, `--preflight` and the launch give one reason for the same setup. Each of these is refused, and the reason names the variables, never a value:
 
 - a missing, blank or malformed key (a key is `sk-ant-` followed by letters, digits, `-` or `_`);
-- a key equal to an ordinary credential variable (`ANTHROPIC_API_KEY`, `CLAUDE_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`) or to the key variable of one of the release's provider profiles, so a key you use elsewhere is never lent to a review;
+- a key equal to an ordinary credential variable (`ANTHROPIC_API_KEY`, `CLAUDE_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`) or to the key variable of one of the release's provider profiles (a Claude account's, or a Pi account's Anthropic variable), so a key you use elsewhere is never lent to a review;
 - a relative, missing, unreadable or group- or world-writable Claude executable;
 - an explicit `--profile`: a protected recheck keeps its dedicated account, and there is no fallback to another provider or sign-in.
 
@@ -44,7 +44,7 @@ If Anthropic answers the helper with 401 or 403, the helper gives the client a f
 ## Limits
 
 - Linux x64 only, Archon 0.19.0 only, one review step bound to Claude or to Codex. Pi and other hosts are refused.
-- The offline tests use synthetic keys and a stand-in client. Whether the pinned Claude provider takes its client from `CLAUDE_BIN_PATH` and passes its environment through to it is read from the provider, and is checked on a real protected review only after release.
+- The offline tests use synthetic keys and a stand-in client. One pin-gated test (`HB_STEP_BOUNDARY_TEST_PIN_DIR`) runs the real pinned Archon and Claude provider plugin in the staged boundary against the stand-in client and a loopback API: the provider takes its client from `CLAUDE_BIN_PATH`, passes its environment through, and the client reaches the helper with the run token. The review's environment sets `IS_SANDBOX=1` for this route only, because the provider refuses a root user otherwise and the boundary's user namespace maps root inside the sandbox.
 - A release that cannot be verified, a dotenv file committed in the trusted checkout, or a failed boundary check refuses before any step starts.
 
 ## Recovery

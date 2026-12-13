@@ -21,15 +21,18 @@ const UPSTREAM = 'https://api.anthropic.com';
 const rejection = '{"type":"error","error":{"type":"authentication_error","message":"hb: the dedicated Anthropic key was rejected"}}';
 
 // The key from the environment, or an error that names a variable and never a value. `release` carries the roster whose
-// profiles name the variables an ordinary run reads (apiKeyEnv.anthropic.source).
+// profiles name the variables an ordinary run reads (apiKeyEnv.anthropic.source of a Claude or a Pi account).
 export function claudeKey(env, release) {
   const key = env[KEY_VAR];
   if (key === undefined || key === '') throw new Error(`set ${KEY_VAR} to a dedicated Anthropic API key, not an ordinary credential`);
   if (!key.trim()) throw new Error(`${KEY_VAR} is blank; set a dedicated Anthropic API key`);
   if (!KEY_SHAPE.test(key)) throw new Error(`${KEY_VAR} is not a usable Anthropic API key (sk-ant- followed by letters, digits, - or _, with no space or quote)`);
   const rostered = (release?.providerProfiles?.profiles ?? []).flatMap((profile) => {
-    const source = profile.accounts?.claude?.apiKeyEnv?.anthropic?.source;
-    return source ? [[source, `provider profile ${profile.id}`]] : [];
+    // A Claude profile's variable and a Pi profile's Anthropic variable are both ordinary Anthropic credentials.
+    return [profile.accounts?.claude, profile.accounts?.pi].flatMap((account) => {
+      const source = account?.apiKeyEnv?.anthropic?.source;
+      return source ? [[source, `provider profile ${profile.id}`]] : [];
+    });
   });
   for (const [name, owner] of [...ORDINARY.map((n) => [n, 'the ordinary credential']), ...rostered]) {
     if (env[name]?.trim() === key) throw new Error(`${KEY_VAR} must differ from ${name} (${owner}); set a dedicated key`);

@@ -354,7 +354,7 @@ test('profiled builds and launches use verified historical variants across both 
   launch('pending');
   launch('host');
   f.run('host', now);
-  f.run('previous', '2026-11-10T08:00:00Z', { record: { profile } });
+  f.run('previous', '2026-11-10T08:00:00Z', { task: 'DH-2', record: { profile } });
   f.run('new', now, { record: { provenance: { release, profile, task: 'Backlog task DH-1 title' },
     bindings: { implement: { provider: 'codex', requestedModel: 'gpt-6.3-astra', effort: 'low' } } } });
   f.run('other', now, { record: { profile: claude } });
@@ -380,6 +380,9 @@ test('profiled builds and launches use verified historical variants across both 
   assert.equal(total(current, 'runs.count', astra).value, 2);
   assert.equal(total(current, 'runs.count', FRONTIER).value, 1);
   assert.equal(total(current, 'runs.count', 'unknown').value, 4);
+  const ledger = stubLedger([{ id: 'DH-2', criteria: 1, doneAt: ns('2026-11-17') }]);
+  const completed = cohortWindow({ ...sources, ledger }, metricWindows(range).current);
+  assert.equal(total(completed, 'flow.throughput', astra).value, 1);
   write(roster, {});
   assert.equal(sourcesOf(f.project).cohorts.ofRun('previous'), 'unknown');
 });

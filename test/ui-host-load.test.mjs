@@ -21,22 +21,35 @@ const hostLoadModule = () => import('../src/host-load.mjs');
 const page = (hostLoad) => shell([project], project, 'overview', '', { views: [], pagePort: 4000, running: 0, hostLoad });
 const topbar = (html) => /<header class="topbar">([\s\S]*?)<\/header>/.exec(html)[1];
 const menu = (html) => /<div class="side-body" id="side-body">([\s\S]*?)<\/aside>/.exec(html)[1];
-const readout = (html) => /<p class="host-load"[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1];
-const hover = (html) => /<p class="host-load" title="([^"]*)"/.exec(html)?.[1];
+const readout = (html) => /<summary>.*?<span class="load-values">(.*?)<\/span>/.exec(html)?.[1];
+const fold = (html) => /<details class="host-load">([\s\S]*?)<\/details>/.exec(html)?.[1];
 
-test('the top bar shows CPU, graphics, disk and free space with a hover text, and leaves out a number not read', () => {
+test('the keyboard fold explains the whole computer reading and names missing numbers', () => {
   const full = page({ cpu: 58, gpu: 65, disk: 10, freeBytes: 364 * GB, at: AT });
   assert.equal(readout(topbar(full)), 'CPU 58% · GPU 65% · Disk 10% · 364 GB free');
-  const title = hover(topbar(full));
-  for (const word of [/CPU: /, /GPU: /, /Disk: /, /Free: /, /read at \d\d:\d\d/]) assert.match(title, word, `the hover text says ${word}`);
+  const info = fold(topbar(full));
+  assert.match(info, /^<summary><span class="sr-only">Computer load/);
+  for (const word of [/whole computer/, /CPU: .*processor/, /GPU: .*graphics/, /Disk: .*busy/, /Free: .*project disk/, /read at \d\d:\d\d/]) assert.match(info, word);
+  assert.equal(fold(menu(full)), info);
   assert.equal(readout(menu(full)), readout(topbar(full)), 'the opened menu carries the same readout for a phone');
 
   const noGpu = page({ cpu: 7, disk: 0, freeBytes: 5.5 * GB, at: AT });
   assert.equal(readout(topbar(noGpu)), 'CPU 7% · Disk 0% · 5.5 GB free');
-  assert.doesNotMatch(hover(topbar(noGpu)), /GPU/, 'no hover line for a number not read');
+  assert.match(fold(topbar(noGpu)), /GPU: missing/);
   assert.equal(readout(topbar(page({ freeBytes: 2 * GB, at: AT }))), '2.0 GB free');
 
   for (const none of [null, undefined, { at: AT }]) assert.doesNotMatch(page(none), /class="host-load"/, 'nothing read shows no readout');
+});
+
+test('load age comes from the sample, with a strict three-minute cutoff and Windows cap explained', async () => {
+  const { hostLoadHtml, fromWindows } = await hostLoadModule();
+  const sample = { ...fromWindows('{"cpu":130}'), at: AT };
+  const old = hostLoadHtml(sample, AT + 240000);
+  assert.match(old, /4 min 00 s<\/time> ago/);
+  assert.match(old, /Old.*<\/summary>/);
+  assert.equal(readout(old), 'CPU 100%');
+  assert.match(old, /Windows.*rated speed.*100%/);
+  assert.doesNotMatch(hostLoadHtml(sample, AT + 180000), /Old/);
 });
 
 test('below 1200 px the readout sits in the left menu in balanced lines, so the header keeps its one row', () => {

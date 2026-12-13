@@ -112,6 +112,13 @@ export function providerPlan(project, release, version) {
   return planProviderRegistration({ home: engineHome(version), version, configured });
 }
 
+export function toolReady(project, release, name, tool) {
+  if (!toolInstalled(name, tool)) return false;
+  if (name !== 'archon') return true;
+  const plan = providerPlan(project, release, tool.version);
+  return !plan.refuse && !plan.add.length;
+}
+
 // The tool pins a task's own change moves to a version this machine lacks (DH-1901): the lock at `head` pins a version
 // the lock at the merge base of `target` and `head` does not, nor the lock at `target`, so a branch whose lock differs
 // only because the target moved waits for nothing. A missing lock or merge base gives no wait. Landing never downloads.
@@ -123,16 +130,13 @@ export function toolWaits(project, { target, head, release }) {
   const pinned = (lock, name) => lock.components?.[name]?.version;
   return lockedTools(release, atHead)
     .filter(([name, tool]) => tool.version !== pinned(atBase, name) && tool.version !== pinned(atTarget, name))
-    .filter(([name, tool]) => {
-      if (!toolInstalled(name, tool)) return true;
-      if (name !== 'archon') return false;
-      const plan = providerPlan(project, release, tool.version);
-      return plan.refuse || plan.add.length;
-    })
+    .filter(([name, tool]) => !toolReady(project, release, name, tool))
     .map(([tool, entry]) => ({ tool, version: entry.version, ref: head, entry }));
 }
 // The one wording of a wait, for lane prep, hornbook-integrate and the pump.
-export const toolWaitLine = (w) => `its change pins ${w.tool} ${w.version}, which is not fully installed on this machine; once its download is approved, hb tools --ref ${w.ref} prepares it`;
+export const toolWaitLine = (w) => w.tool === 'archon' && toolInstalled(w.tool, w.entry)
+  ? `its change pins archon ${w.version}, whose providers are not ready; once its download is approved, hb tools --ref ${w.ref} prepares them`
+  : `its change pins ${w.tool} ${w.version}, which is not installed on this machine; once its download is approved, hb tools --ref ${w.ref} downloads it`;
 
 // hb tools --ref: each enabled tool version the lock at `ref` pins and this machine lacks, downloaded into the same store
 // with the same checksum check. Prepare providers only for a different engine. Nothing is activated. { name: path }.

@@ -113,6 +113,7 @@ test('different words in żółw.md survive the landing merge', () => {
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   assert.equal(prep.steps[1]?.how, 'conflict merged word by word: żółw.md', prep.lines.join('\n'));
   assert.equal(git(p.project, 'show', `${prep.head}:żółw.md`), `# Guide\n\n${BOTH}`);
+  assert.equal(laneDrop(p.project).ok, true);
 });
 
 test('different words of one long line are merged word by word; the batch lands only once the reviewer has recorded a recheck of that merge', () => {

@@ -223,7 +223,7 @@ function quality(readable, open, how, metrics, ctx, signal, self) {
   const rows = readable.map((p) => {
     const h = overviewHeadline(p, metrics, ctx.now, signal);
     const value = (v, name) => {
-      const content = h.pending ? WAIT : v === MISSING ? '<span class="gap">Cannot read</span>'
+      const content = h.pending ? WAIT : v === MISSING ? `<span class="gap">${h.noBuilds ? 'No builds' : 'Cannot read'}</span>`
         : `<a href="/p/${encodeURIComponent(p.key)}/metrics" aria-label="${esc(p.name)}, ${name}, last 7 days, ${esc(v)}">${v}</a>`;
       return `<td class="ov-num">${content}</td>`;
     };

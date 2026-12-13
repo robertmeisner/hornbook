@@ -554,8 +554,8 @@ export function overviewTrend(project, read, now, signal) {
 }
 
 // DH-1470: the Overview's first-pass build rate and cost per task for the last 7 days, from the default report the trend
-// reads, for the cohort the dashboard opens on. Answers `{ pending: true }` while it is read, else `{ rate, cost }` as HTML,
-// a gap when the read failed or no cohort ran. A failure is left for the trend to name, so it is not dropped here.
+// reads, for the cohort the dashboard opens on. Answers `{ pending: true }` while it is read, else flags noBuilds when the report
+// has no active cohort. Leave failed reads cached for the trend to explain.
 const HEADLINE_TILES = ['First-pass build rate', 'Cost per task'].map((label) => TILES.find((t) => t.label === label));
 export function overviewHeadline(project, read, now, signal) {
   const entry = cached(project, read, [], signal, now);
@@ -563,7 +563,7 @@ export function overviewHeadline(project, read, now, signal) {
   const p = entry.error ? null : entry.value?.projects?.[0];
   const key = p ? dashCohort(p) : null;
   const [rate, cost] = HEADLINE_TILES.map((t) => figure(key ? t.get(p.current, key)?.value : null, t.format));
-  return { rate, cost };
+  return { rate, cost, noBuilds: !!p && !key };
 }
 
 function lineChart(p, key, how = '') {

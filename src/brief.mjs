@@ -556,7 +556,9 @@ export function defaultArchon(project, limit = 100, list = () => allRunsJson(pro
       const key = `${id}:${verbose}`;
       if (!cache.details.has(key)) {
         const found = runHomeFor(project, id);
-        cache.details.set(key, JSON.parse(call(found?.bin ?? archonBin(project), ['workflow', 'get', id, '--json', ...(verbose ? ['--verbose'] : [])], found ? { ...env, ARCHON_HOME: found.home } : env).stdout));
+        const detail = verbose && found?.detail ? found.detail
+          : JSON.parse(call(found?.bin ?? archonBin(project), ['workflow', 'get', id, '--json', ...(verbose ? ['--verbose'] : [])], found ? { ...env, ARCHON_HOME: found.home } : env).stdout);
+        cache.details.set(key, detail);
       }
       return cache.details.get(key);
     },

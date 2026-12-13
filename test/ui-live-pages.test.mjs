@@ -30,6 +30,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }] });
   t.after(() => stub.close());
   const run = { ...runObject({ id: ID, status: 'running', origin: checkout, codebase: stub.codebases[0], startedAt: 0 }), current_step_name: 'implement' };
+  const longModel = 'astra-' + 'long'.repeat(30);
   let now = T0 + 12 * MIN;
   const runRead = async (_, id) => {
     if (id === other || id === failed) {
@@ -38,7 +39,11 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
         nodes: [{ nodeId: 'implement', state: 'failed' }] };
     }
     assert.equal(id, ID);
-    return { ...run, nodes: [run.current_step_name, ...(run.parallel ?? [])].map(nodeId => ({ nodeId, state: run.status })) };
+    const nodes = [run.current_step_name, ...(run.active_nodes ?? []).slice(1)].map((nodeId, index) => ({
+      nodeId, state: run.status, durationMs: index ? 1 : MIN,
+      execution: run.active_nodes ? { binding: { provider: 'codex', effort: 'high', model: { requested: index ? longModel : 'astra' } } } : undefined,
+    }));
+    return { ...run, nodes };
   };
   const out = output();
   const signals = new EventEmitter();
@@ -92,13 +97,32 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   run.current_step_name = 'review-r1';
   assert.deepEqual(parts(await page(url, address)), ['run-review-r1']);
   now += MIN;
-  run.parallel = ['audit'];
+  run.active_nodes = ['review-r1', 'audit'];
   const parallel = parts(await page(url, address));
-  run.parallel = ['security'];
+  await t.test('both charts and the phone list keep the parallel labels in view', { skip: binary ? false : reason }, async t => {
+    const browser = await openBrowser(binary);
+    t.after(() => browser.close());
+    for (const width of [1440, 390]) for (const value of ['light', 'dark']) {
+      const features = [{ name: 'prefers-color-scheme', value }];
+      await withPage(browser, new URL(address, url).href, { width, features }, async ({ evaluate }) => {
+        for (const mode of width === 390 ? ['phone'] : ['flow', 'time']) {
+          const pairs = await evaluate(`(() => {
+            if ('${mode}' !== 'phone') document.querySelector('.fm-${mode}').click();
+            return [...document.querySelectorAll('.flow .model')].filter(el => el.offsetWidth).map(el => {
+              const box = el.getBoundingClientRect();
+              return [el.textContent, box.left >= 0 && box.right <= innerWidth && el.scrollWidth <= el.clientWidth + 1];
+            });
+          })()`);
+          assert.deepEqual(pairs, [['requested astra, assigned high', true], ['requested ' + longModel + ', assigned high', true]], mode);
+        }
+      });
+    }
+  });
+  run.active_nodes = ['review-r1', 'security'];
   now += MIN;
   assert.notDeepEqual(parts(await page(url, address)), parallel);
   now += MIN;
-  run.parallel = [];
+  delete run.active_nodes;
   run.status = 'completed';
   const finishing = await page(url, address);
   assert.ok(/<h1>.*Finishing/.test(finishing), 'the page shows Finishing until the verdict arrives');

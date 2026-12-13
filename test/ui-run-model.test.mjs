@@ -20,3 +20,13 @@ test('mixed run keeps requests, resolutions, assignments and reports separate ac
   assert.match(draw(), /requested &lt;new&gt;, effort unknown/);
   assert.doesNotMatch(draw(), /actual|alias|assigned high/);
 });
+
+test('a later attempt with the same request cannot inherit a resolution or effort', () => {
+  const record = { run: 'one', attempt: 2, stepTimings: [{ node: 'work', attempt: 'old' }],
+    bindings: { work: { requestedModel: 'alias', resolvedModel: 'stale', effort: 'low' } } };
+  for (const [id, attempt, node] of [['one', 2, 'new'], ['one', 3, 'old'], ['other', 2, 'old']]) {
+    const events = [{ step_name: 'work', event_type: 'node_started', data: { attempt: { id: node }, binding: { model: { requested: 'alias' } } } }];
+    const graph = buildGraph({ events, record, run: { id, attempt, status: 'running' }, now: 1000 });
+    assert.equal(graph.nodes[0].label, 'requested alias, effort unknown');
+  }
+});

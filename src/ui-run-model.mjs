@@ -1,7 +1,8 @@
 // A binding assigns effort. Only a separate step report can say what was reported.
 const value = (...values) => values.find(x => typeof x === 'string' && x.trim() && x !== 'unknown') ?? null;
 
-export function runModel(binding, data, facts, plan) {
+export function runModel(binding, data, facts, plan, nodeAttempt) {
+  const attempt = data.attempt?.id ?? nodeAttempt;
   const live = binding?.model;
   const request = value(live?.requested, live);
   const resolved = live?.resolved;
@@ -9,7 +10,7 @@ export function runModel(binding, data, facts, plan) {
   // A retry can reuse the step id with a different request.
   if ((request && facts.requestedModel && request !== facts.requestedModel)
     || (actual && facts.resolvedModel && actual !== facts.resolvedModel)
-    || (data.attempt?.id && facts.attempt && data.attempt.id !== facts.attempt)) facts = {};
+    || (attempt && facts.attempt && attempt !== facts.attempt)) facts = {};
   const requested = request ?? value(facts.requestedModel);
   const resolution = actual ?? value(facts.resolvedModel);
   const report = value(data.model, facts.model);

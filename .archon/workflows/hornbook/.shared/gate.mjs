@@ -3336,8 +3336,9 @@ async function conflictPrepare(outDir, message) {
 }
 
 // The files the integration side renamed or copied a conflicted file's lines into since the merge base, by git's rename
-// and copy detection; a block too small for it is not found and ends as a hand-off.
+// and copy detection plus the lines of a split that changed indentation.
 function carriedFiles(base, theirs, conflicted) {
+  if (!conflicted.length) return [];
   const r = git('diff', '-z', '--name-status', '-M30%', '-C30%', '--find-copies-harder', base, theirs);
   if (r.status !== 0) return [];
   const f = r.stdout.split('\0');
@@ -3347,6 +3348,43 @@ function carriedFiles(base, theirs, conflicted) {
       if (conflicted.includes(f[i + 1]) && !conflicted.includes(f[i + 2])) carried.add(f[i + 2]);
       i += 3;
     } else i += 2;
+  }
+  // Pair NUL-delimited paths with patches in Git's output order, without parsing quoted filenames.
+  const diff = spawnHidden('git', ['diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color',
+    '--raw', '-z', '-p', '-U0', '--output-indicator-old=<', '--output-indicator-new=>', base, theirs],
+    { encoding: 'utf8', maxBuffer: 1 << 28 });
+  if (diff.status !== 0) return [...carried].sort();
+  const [raw, patch] = diff.stdout.split('\0\0');
+  const paths = raw.split('\0').filter((_, i) => i % 2);
+  const changes = patch?.split(/^diff --git /m).slice(1) ?? [];
+  if (changes.length !== paths.length) return [...carried].sort();
+
+  function countLines(change, marker) {
+    const counts = new Map();
+    let total = 0;
+    for (const line of change.split('\n').slice(1)) {
+      if (line[0] !== marker) continue;
+      const text = line.slice(1).trim();
+      if (!/[\p{L}\p{N}]/u.test(text)) continue;
+      counts.set(text, (counts.get(text) ?? 0) + 1);
+      total++;
+    }
+    return { counts, total };
+  }
+  const removed = paths.flatMap((file, i) => conflicted.includes(file) ? [countLines(changes[i], '<')] : [])
+    .filter(({ total }) => total);
+  if (!removed.length) return [...carried].sort();
+  for (const [i, file] of paths.entries()) {
+    if (carried.has(file) || conflicted.includes(file)) continue;
+    const { counts: additions } = countLines(changes[i], '>');
+    for (const { counts, total } of removed) {
+      let matches = 0;
+      for (const [text, count] of additions) matches += Math.min(count, counts.get(text) ?? 0);
+      if (matches * 10 >= total * 3) {
+        carried.add(file);
+        break;
+      }
+    }
   }
   return [...carried].sort();
 }

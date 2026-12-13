@@ -320,14 +320,25 @@ test('rollback preserves both a captured replacement and a newer arrival', t => 
   assert.ok(fs.existsSync(lock + '.recovery'));
 });
 
-test('unavailable no-clobber move stops recovery before the shared entry can be displaced', t => {
+for (const late of [false, true]) test('unavailable restore operations ' + (late ? 'after capture retain evidence and exclusion' : 'before capture leave the lock in place'), t => {
   const { project, lock } = isolated(t);
   fs.writeFileSync(lock, 'broken');
   const { token } = recoverDeliveryLock(project, actor);
   const original = fs.statSync(lock);
+  const rename = fs.renameSync;
+  let captured, replacement;
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (from === lock) {
+      rename(lock, lock + '-prior');
+      fs.writeFileSync(lock, 'broken', { flag: 'wx' });
+      replacement = fs.statSync(lock).ino;
+      captured = path.resolve(to);
+    }
+    rename(from, to);
+  });
   const spawn = childProcess.spawnSync;
   const mock = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
-    if (command === '/bin/mv' || args.some(arg => arg.includes('[IO.File]::Move')))
+    if ((!late || captured) && (command === '/bin/mv' || args.some(arg => arg.includes('[IO.File]::Move'))))
       return { status: 1, stderr: 'move unavailable' };
     return spawn(command, args, options);
   });
@@ -338,7 +349,18 @@ test('unavailable no-clobber move stops recovery before the shared entry can be 
     if (to === lock) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
     link(from, to);
   });
-  assert.throws(() => recoverDeliveryLock(project, actor, token, true), /move unavailable|cannot verify/);
+  const recover = () => recoverDeliveryLock(project, actor, token, true);
+  if (late) {
+    assert.throws(recover, error => error.message.includes('could not restore') && error.message.includes(captured));
+    assert.equal(fs.statSync(captured).ino, replacement);
+    assert.equal(fs.statSync(captured).nlink, 1);
+    assert.equal(fs.readFileSync(captured, 'utf8'), 'broken');
+    assert.equal(fs.readFileSync(path.join(path.dirname(captured), 'delivery.lock'), 'utf8'), 'broken');
+    assert.match(acquireDeliveryLock(lock, 'DH-1', actor, 'probe', {}).blocked.reason, /recovery in progress/);
+    return;
+  }
+  assert.throws(recover, /move unavailable|cannot verify/);
+  assert.equal(captured, undefined);
   assert.equal(fs.statSync(lock).ino, original.ino);
   assert.equal(fs.statSync(lock).nlink, 1);
   assert.equal(fs.readFileSync(lock, 'utf8'), 'broken');

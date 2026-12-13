@@ -77,24 +77,28 @@ function windowsPrivacy(create) {
     throw new Error('cannot verify private recovery permissions on Windows');
 }
 
-// Restore without clobbering a later arrival. A filesystem may forbid linking another owner's file.
-function restoreReplacement(candidate, lock) {
+function moveExclusive(candidate, lock) {
   const saved = identity(stat(candidate));
-  try {
-    fs.linkSync(candidate, lock);
-    fs.unlinkSync(candidate);
-  } catch (error) {
-    if (error.code !== 'EPERM' || fs.lstatSync(lock, { throwIfNoEntry: false })) throw error;
-    if (process.platform === 'win32') {
-      const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
-      run(shell, ['-NoProfile', '-NonInteractive', '-Command', '[IO.File]::Move($env:HB_SAVED_LOCK, $env:HB_LOCK_PATH)'],
-        { env: { ...process.env, HB_SAVED_LOCK: candidate, HB_LOCK_PATH: lock } });
-    } else {
-      run('/bin/mv', [process.platform === 'linux' ? '-nT' : '-n', candidate, lock]);
-    }
+  if (process.platform === 'win32') {
+    const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+    run(shell, ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference = 'Stop'; [IO.File]::Move($env:HB_SAVED_LOCK, $env:HB_LOCK_PATH)"],
+      { env: { ...process.env, HB_SAVED_LOCK: path.resolve(candidate), HB_LOCK_PATH: path.resolve(lock) } });
+  } else {
+    run('/bin/mv', [process.platform === 'linux' ? '-nT' : '-n', candidate, lock]);
   }
   if (identity(stat(lock)) !== saved || fs.lstatSync(candidate, { throwIfNoEntry: false }))
-    throw new Error('could not verify restored lock');
+    throw new Error('cannot verify exclusive lock move');
+}
+
+function restoreReplacement(candidate, lock) {
+  const saved = identity(stat(candidate));
+  try { fs.linkSync(candidate, lock); }
+  catch (error) {
+    if (fs.lstatSync(lock, { throwIfNoEntry: false })) throw error;
+    return moveExclusive(candidate, lock);
+  }
+  if (identity(stat(lock)) !== saved) throw new Error('restored lock changed');
+  fs.unlinkSync(candidate);
 }
 
 export function recoverDeliveryLock(project, actor, expected, confirm = false) {
@@ -167,7 +171,7 @@ export function recoverDeliveryLock(project, actor, expected, confirm = false) {
     };
     inspect();
     verifyBackup();
-    const retired = 'original-' + randomUUID();
+    let retired = 'pin-' + randomUUID();
     if (fs.readdirSync('.').some(name => name !== backup)) throw new Error('unexpected file in backup directory');
     // Pin without moving the shared name. A failed check only needs to undo our private link.
     const candidate = 'candidate-' + randomUUID();
@@ -177,9 +181,16 @@ export function recoverDeliveryLock(project, actor, expected, confirm = false) {
       const pinnedLock = readRegular(retired, 2n);
       if (identity(pinnedLock.info) !== identity(info) || !bytes.equals(pinnedLock.bytes))
         throw new Error('lock replaced during retirement');
+      // Exercise the no-clobber fallback on our private pin before risking the shared entry.
+      const original = 'original-' + randomUUID();
+      moveExclusive(retired, original);
+      retired = original;
+      const verified = readRegular(retired, 2n);
+      if (identity(verified.info) !== identity(info) || !bytes.equals(verified.bytes))
+        throw new Error('lock replaced during retirement');
       verifyBackup();
       checkActivity();
-      if (identity(stat(dir)) !== parent || version(stat(lock)) !== version(pinnedLock.info))
+      if (identity(stat(dir)) !== parent || version(stat(lock)) !== version(verified.info))
         throw new Error('delivery lock replaced before retirement');
       // Capture the actual directory entry atomically. Never unlink the shared name.
       fs.renameSync(lock, candidate);

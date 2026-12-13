@@ -16,6 +16,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
+import { readActive } from './project.mjs';
 import { activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, uiLine } from './archon.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-home.mjs';
 import { listArgs } from './ui-backlog.mjs';
@@ -391,6 +392,19 @@ export async function openUi(named = [], options = {}) {
   // DH-1980: `hostLoad` reads how busy the computer is (src/host-load.mjs's readHostLoad, which hb ui passes); none
   // given, the top bar shows no readout, so a test starts no PowerShell. Its free space is the first project's disk's.
   state.hostLoad = hostLoad && hostLoadReader({ read: ({ signal }) => hostLoad({ dir: projects[0].dir, signal }), now: () => now().getTime(), signal: reads.signal });
+  // Setup already has each startup release. Recheck only the requested project, sharing the first project's banner read.
+  const activations = new Map(projects.map(p => [p, { at: release.at, id: p.release }]));
+  state.setup.releaseChange = (project) => {
+    if (project === projects[0]) return releaseNotice(state) && { global: true };
+    const cached = activations.get(project);
+    const at = now().getTime();
+    if (at - cached.at >= RELEASE_REUSE_MS) {
+      cached.at = at;
+      try { cached.id = readActive(project.dir).release; } catch { cached.id = null; }
+    }
+    if (typeof cached.id !== 'string' || !cached.id.trim() || cached.id === project.release) return null;
+    return { active: cached.id, command: commandOf(state) };
+  };
   const started = [];
   // A console the page started is kept apart from the boards: a restart leaves it running (DH-1599).
   const consoles = [];

@@ -212,3 +212,57 @@ test('open page quiet: the same release, a rejected question or an unreadable re
     assert.equal(page.reloads(), 0, `${what}: no reload`);
   }
 });
+
+test('Setup distinguishes a second project activation from its snapshot until manual restart', async (t) => {
+  const first = install(shop());
+  const second = install(shop(), { name: 'lab', release: 'lab-1' });
+  writeJson(statePath(second, 'releases', 'lab-1', 'release.json'), { id: 'lab-1', builder: { version: '1.2.3' } });
+  const home = box('multi-release');
+  let now = T0;
+  async function launch(port) {
+    const signals = new EventEmitter();
+    const out = output();
+    const run = openUi([first, second], optionsFor(home, out, { signals, port: 6670,
+      extra: { port, legacyConsole: true, now: () => new Date(now) } }));
+    const stop = () => { signals.emit('SIGTERM'); return run; };
+    t.after(stop);
+    const url = await pageUrl(out);
+    return { url, stop };
+  }
+  const { url, stop } = await launch(0);
+  const port = Number(new URL(url).port);
+  const page = async (key = 'lab') => {
+    const res = await at(url, '/p/' + key + '/setup');
+    assert.equal(res.status, 200);
+    return res.body;
+  };
+  const stale = /id="setup-release"/;
+  assert.doesNotMatch(await page(), stale);
+  activate(second, 'lab-2');
+  now += 4999;
+  assert.doesNotMatch(await page(), stale);
+  now++;
+  const changed = await page();
+  const notice = changed.match(/<p[^>]*id="setup-release"[^>]*>.*?<\/p>/)?.[0];
+  assert.ok(notice, 'second project shows its own release warning');
+  assert.match(notice, /role="status".*lab-2/);
+  assert.ok(notice.includes(`hb ui --project ${first} --project ${second} --port ${port} --legacy-console`));
+  assert.match(changed, /Snapshot release<\/dt><dd>lab-1/);
+  assert.match(changed, /Snapshot builder<\/dt><dd>1\.2\.3/);
+  assert.doesNotMatch(changed, BANNER);
+  assert.doesNotMatch(await page('shop'), /id="(?:setup-release|release-banner)"/);
+  fs.writeFileSync(statePath(second, 'active.json'), '{');
+  assert.match(await page(), stale);
+  now += 5000;
+  assert.doesNotMatch(await page(), stale);
+  activate(second, 'lab-2');
+  await stop();
+  await launch(port);
+  const fresh = await page();
+  assert.match(fresh, /Active release<\/dt><dd>lab-2/);
+  assert.doesNotMatch(fresh, stale);
+  activate(first, 'rel-2');
+  now += 5000;
+  assert.match(await page(), BANNER);
+  assert.match(await page('shop'), /Snapshot release<\/dt><dd>rel-1/);
+});

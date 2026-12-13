@@ -283,18 +283,18 @@ function updatesRow(status) {
   return `${parts.length ? `${state('newer')} ${parts.join(' and ')}` : state('current')}${checkedAt(entry.checkedAt)}`;
 }
 
-function releasePart(project, { release, doctor, updates }) {
+function releasePart(project, { release, doctor, updates, change }) {
   const r = obj(release.value);
   const v = obj(doctor.value?.versions);
-  const rows = [['Active release', esc(project.release)]];
+  const rows = [[change ? 'Snapshot release' : 'Active release', esc(project.release)]];
   if (release.value) {
-    rows.push(['Release version', shown(r.version)], ['Built by hb', shown(obj(r.builder).version)]);
+    rows.push(['Release version', shown(r.version)], [change ? 'Snapshot builder' : 'Built by hb', shown(obj(r.builder).version)]);
     if (plain(obj(r.builder).revision)) rows.push(['Builder revision', esc(plain(r.builder.revision))]);
   }
   if (doctor.value) rows.push(['Previous release', shown(doctor.value.previous ?? 'none')], ['hb reading it now', shown(v.hb)]);
   else if (doctor.pending) rows.push(['Previous release', computing], ['hb reading it now', computing]);
   if (updates) rows.push(['Updates on GitHub', updatesRow(updates)]);
-  return part(project, { id: 'release', title: 'Release and builder', sources: [release, doctor], body: facts(rows) });
+  return part(project, { id: 'release', title: change ? 'Release and builder at startup' : 'Release and builder', sources: [release, doctor], body: facts(rows) });
 }
 
 // DH-1391: the component's own texts from the release record, each under its label; an older record carries none.
@@ -559,10 +559,14 @@ async function setupView(project, readers, signal, now) {
   const env = readers.env ?? {};
   const work = howWorkRuns({ rows: read.journal.value ?? [], roster: doctor.value?.profiles, profiles: read.profiles.value ? list(obj(read.profiles.value).profiles) : null,
     release: read.release.value, env, accounts: (provider) => signedIn(doctor, provider), pending: Boolean(doctor.pending) });
-  const all = { ...read, doctor, start, brief, updates, env, work };
+  const change = readers.releaseChange?.(project);
+  const warning = change && !change.global
+    ? `<p class="release-banner" id="setup-release" role="status">Release <code>${esc(change.active)}</code> is active. Setup shows the startup snapshot. To refresh, stop the dashboard and run <code>${esc(change.command)}</code>.</p>`
+    : '';
+  const all = { ...read, doctor, start, brief, updates, env, work, change };
   const parts = [workPart, accountsPart, modelsPart, profilesPart, releasePart, componentsPart, settingsPart, rolesPart].map((render) => render(project, all));
   return `<h1>Setup</h1>${howLink(project.key, 'setup', 'setup')}
-<nav class="setup-contents" aria-label="Setup sections">${CONTENTS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('')}</nav>
+${warning}<nav class="setup-contents" aria-label="Setup sections">${CONTENTS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('')}</nav>
 ${waiting.length ? `${REFRESH}${waitingFor('Some parts are still being computed', { since: Math.min(...waiting.map((s) => s.since)), now, cls: 'note' })}\n` : ''}<div class="setup">
 ${parts.map((p) => p.html).join('\n')}
 ${sourcesFold(project, parts)}

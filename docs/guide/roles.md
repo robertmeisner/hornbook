@@ -24,6 +24,14 @@ The `hb-coordinator` skill ships to Claude Code and Codex beside `hb-delivery`. 
 
 When a coordinating session with you or a new batch of work you delegate starts, the coordinator asks you once in the chat whether you want to see the [Hornbook UI](ui-overview.md): the offer is optional and does not hold up work already authorized, the coordinator opens the UI or gives its link only if you say yes, and it does not ask again for each task or from a workflow step.
 
+### Checking component use
+
+At setup, after relevant changes, after each batch and when cost or quality looks off, the coordinator compares each component’s purpose in the active profile and selected workflow with the work needed and observed use in run records. Disabled or inapplicable components are set aside. Availability or supplied guidance alone leaves use unknown.
+
+The coordinator investigates gaps and waste using existing authorized evidence, records findings or uncertainty and weighs quality against cost, keeping estimates separate from actual charges. The coordinator fixes issues within existing authority, tracks outstanding fixes and checks their effect on later comparable work.
+
+When a decision, permission or action exceeds that authority, the coordinator asks the owner directly in chat once, explains the impact and recommends a course. Only a permitted technical step the owner must perform calls for one ready-to-run command suited to their environment. The coordinator respects the answer and continues independent work.
+
 ### Roles and the skill of each role
 
 The **owner** represents the business. Using the project goal and task, identify who benefits, what should improve and how to tell whether the gain justifies the cost, risk and delay to other priorities. The **product owner** turns that outcome into scope and approves READY. The **coordinator** organizes delivery.

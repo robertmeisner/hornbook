@@ -72,6 +72,14 @@ The coordinator keeps finding what slows delivery down and changes hb to remove 
 
 For provider or model comparisons, pair models of the same class (for example, Codex gpt-6.2-sol and Claude Opus 5.5) using the same thinking-effort map. Name the class and each model's effort, and keep cheaper classes such as DeepSeek Flash or Haiku out of frontier comparisons. `human:robert` set this rule in the coordinator session on 2026-11-28. It was first recorded in optimisation entry O58 and is tracked by DH-1150. `hb metrics` applies it: it reports every measure per model cohort (provider, model, class and effort of each step) and never pools cohorts, and its `--view effort-ladder|class-ladder|provider` comparisons are cross-cohort views labelled as such; use them to set efforts, classes or providers side by side only within the classes named here (DH-1176).
 
+### Checking component use (DH-2126)
+
+At setup, after relevant changes, after each batch and when cost or quality looks off, the coordinator compares each component’s purpose in the active profile and selected workflow with the work needed and observed use in run records. Disabled or inapplicable components are set aside. Availability or supplied guidance alone leaves use unknown.
+
+The coordinator investigates gaps and waste using existing authorized evidence, records findings or uncertainty and weighs quality against cost, keeping estimates separate from actual charges. The coordinator fixes issues within existing authority, tracks outstanding fixes and checks their effect on later comparable work.
+
+When a decision, permission or action exceeds that authority, the coordinator asks the owner directly in chat once, explains the impact and recommends a course. Only a permitted technical step the owner must perform calls for one ready-to-run command suited to their environment. The coordinator respects the answer and continues independent work.
+
 ## Capturing a new rule
 
 A new binding rule from the owner is recorded at once in the notes of the task it concerns, or in a new task, and folded into this file through a task. Private agent memory holds at most a pointer to that record.

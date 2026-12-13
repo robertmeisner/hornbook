@@ -41,13 +41,13 @@ test('last place admits ten builds and defers two until capacity returns', async
   const results = await Promise.all(contenders.map(run => run.event()));
   for (const [index, result] of results.entries()) {
     if (typeof result === 'string') runs.push(contenders[index]);
-    else assert.match(result.out, /deferred: .*parallel.max 10/);
+    else assert.match(result.out, /deferred: .*parallel\.max 10 reached \(10 builds active or starting\)/);
   }
   assert.equal(runs.length, 10);
   for (const run of runs) publish(run.id);
   for (const run of runs) assert.equal((await run.done).code, 0);
   const retry = contenders.find(run => !runs.includes(run));
-  assert.match((await start(Number(retry.id.slice(3))).event()).out, /deferred: .*parallel.max 10/);
+  assert.match((await start(Number(retry.id.slice(3))).event()).out, /deferred: .*parallel\.max 10 reached \(10 builds active or starting\)/);
 });
 
 for (const mode of ['warn', 'refuse']) test('lower limit counts pending builds in ' + mode + ' mode', async t => {

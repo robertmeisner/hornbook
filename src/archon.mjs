@@ -2829,6 +2829,22 @@ function buildCount(rows, pending) {
   return count + unlisted.size;
 }
 
+// Check both limits before publishing the build place. A refused contender
+// must never appear in the next contender's count.
+export function checkBuildCapacity(project, task, release, guardedTaskLaunch, pending) {
+  const answered = args => guardedTaskLaunch?.listings?.get(JSON.stringify(args));
+  if (pending) {
+    const { parallelMax } = taskScript(project, ['status', task, '--json']);
+    if (!Number.isSafeInteger(parallelMax) || parallelMax < 1) throw deferredLaunch('cannot establish parallel.max; inspect task status and retry');
+    const count = buildCount(guardedTaskLaunch.rows.filter(row => !row.attributionUnknown), pending);
+    if (count >= parallelMax) throw deferredLaunch(`parallel.max ${parallelMax} reached (${count} builds active or starting); retry when a place opens`);
+  }
+  const scoped = [...pending ?? []].filter(([, dir]) => dir === path.resolve(project));
+  const file = path.join(releasePath(project, release.id), 'task-run-limit.json');
+  const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => answered(['workflow', 'runs', '--limit', String(limit)]) ?? archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release), scoped);
+  if (warning) console.error(warning);
+}
+
 export function taskRunLimitCheck(config, list, pending) {
   if (config === undefined) return null;
   if (!config || typeof config !== 'object' || Array.isArray(config) || !Number.isSafeInteger(config.limit) || config.limit <= 0 || !['warn', 'refuse'].includes(config.mode) || Object.keys(config).some((k) => !['limit', 'mode'].includes(k)))
@@ -3114,19 +3130,8 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // A task launch's guard has just read the selected home's run lists; a read with the same arguments takes that answer
   // instead of asking Archon again (DH-1493).
   const answered = (args) => guardedTaskLaunch?.listings?.get(JSON.stringify(args));
-  if (kind === 'hornbook-task') {
-    const pending = guardedTaskLaunch?.pending;
-    if (pending && !guardedTaskLaunch.reserved) {
-      const { parallelMax } = taskScript(project, ['status', task, '--no-fetch', '--json']);
-      if (!Number.isSafeInteger(parallelMax) || parallelMax < 1) throw deferredLaunch('cannot establish parallel.max; inspect task status and retry');
-      const count = buildCount(guardedTaskLaunch.rows.filter(row => !row.attributionUnknown), pending);
-      if (count >= parallelMax) throw deferredLaunch(`parallel.max ${parallelMax} reached (${count} builds active or starting); retry when a place opens`);
-    }
-    const scoped = [...pending ?? []].filter(([, dir]) => dir === path.resolve(project));
-    const file = path.join(releasePath(project, release.id), 'task-run-limit.json');
-    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => answered(['workflow', 'runs', '--limit', String(limit)]) ?? archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release), scoped);
-    if (warning) console.error(warning);
-  }
+  if (kind === 'hornbook-task' && !guardedTaskLaunch?.capacityChecked)
+    checkBuildCapacity(project, task, release, guardedTaskLaunch);
   // The run starts in the selected engine's home; a row from the other known home still counts for the day's spend.
   const listings = engineListings(project, { limit: 1000, release, timeout: queryTimeout, selectedListing: answered(['workflow', 'runs', '--limit', '1000']) });
   const selectedListing = listings.find((e) => e.selected)?.listing;

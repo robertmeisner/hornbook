@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, STATUS_READ_MS, unconfirmedCleanup, withRecordLock, withRunHome, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, activeRelease, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, STATUS_READ_MS, unconfirmedCleanup, withRecordLock, withRunHome, writeDeliveryLine } from './archon.mjs';
 import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
@@ -157,10 +157,9 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     // A handoff already holds the project launch reservation (DH-1173); it is the one this launch runs under.
     release = opts.reserved === true ? () => {} : takeTaskLaunchLock(project, id, opts.actor, 'launch');
     await opts.revalidate?.();
-    const guard = { id, inventory, reserved: opts.reserved, reserveRefresh: release.reserveRefresh,
+    const guard = { id, inventory, reserveRefresh: release.reserveRefresh,
       revalidateSource: !!opts.revalidate, release: () => { place?.(); release(); } };
-    const check = (pending = new Map()) => {
-      guard.pending = pending;
+    const check = pending => {
       // The run lists this check reads, by arguments: the preparation that follows reuses them (DH-1493). Reads after
       // naming go through `inventory` itself and are always fresh.
       guard.listings = new Map();
@@ -169,6 +168,10 @@ export async function launchDetached(project, workflow, message, opts = {}) {
       const conflict = matchingTaskRun(state.rows, id, opts.actor);
       if (conflict) throw deferredLaunch(conflict.reason);
       guard.rows = state.rows;
+      if (pending) {
+        checkBuildCapacity(project, id, activeRelease(project), guard, pending);
+        guard.capacityChecked = true;
+      }
     };
     guard.check = () => {
       if (!opts.reserved && currentWorkflow(workflow) === 'hornbook-task') place = admitBuild(project, id, opts.actor, check);

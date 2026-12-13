@@ -108,13 +108,17 @@ export function optimiseReview(project, { actor, env = process.env, task = taskS
     const days = windowDays(e.firstSeen, today);
     const report = compare(project, e.id, days, nowMs, records);
     const { status, line } = settle(report?.projects?.[0]?.comparisons, today, days);
-    task(project, ['optimise', 'confirm', e.id, '--status', status, '--evidence', line, '--now', nowIso, '--json', '--as', actor]);
     counts.measured++;
     counts[{ works: 'kept', fails: 'dropped', unclear: 'stillMeasuring' }[status]]++;
     const row = { id: e.id, before: e.status, status, evidence: line, days };
     entries.push(row);
-    // Only a new drop acts: an entry that stays dropped is never filed again.
-    if (status !== 'fails' || e.status === 'fails') continue;
+    if (status === 'fails' && e.status !== 'fails') fileDrop(e, row, line, days);
+    // Confirm last so an interrupted review retries any unfinished filing.
+    task(project, ['optimise', 'confirm', e.id, '--status', status, '--evidence', line, '--now', nowIso, '--json', '--as', actor]);
+  }
+  return { entries, needsCoordinator, counts };
+
+  function fileDrop(e, row, line, days) {
     const thing = shippedThing(e);
     const hb = thing !== null && !own(project);
     const target = hb ? fileTo(project) : null;
@@ -141,7 +145,7 @@ export function optimiseReview(project, { actor, env = process.env, task = taskS
       if (!check.public) {
         row.draft = { written: false, blocked: check.blocked };
         needsCoordinator.push(`NEEDS COORDINATOR: no hb draft for ${e.id} (${thing}): its text did not pass the public check (${check.blocked.join(', ')})`);
-        continue;
+        return;
       }
       const file = statePath(project, 'upstream', `optimisation-${e.id}.md`);
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -152,7 +156,6 @@ export function optimiseReview(project, { actor, env = process.env, task = taskS
       needsCoordinator.push(`NEEDS COORDINATOR: review the hb draft ${file} for ${e.id} (${thing}); it is not published`);
     }
   }
-  return { entries, needsCoordinator, counts };
 }
 
 export function reviewText({ entries, needsCoordinator, counts }) {

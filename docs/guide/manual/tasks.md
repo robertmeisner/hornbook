@@ -14,7 +14,7 @@ The backlog ledger decides a task's stage: a task enters a stage only when that 
 
 ### How to use it
 
-Read the board left to right to see where work piles up, and start with Needs you; the stage chips take you to a column in one click. Click a card's id to open its page beside the board. The Board, List and Links switch above shows the same tasks as a list or as a map of their links; with no task chosen, the list opens the first task waiting on you, else on an agent. To jump to a task, type its id or a few words of its title in Find beside the switch and press Enter: an id opens the task, and words list the tasks that hold them all. `hb task list` prints the same tasks from a project checkout.
+Read the board left to right to see where work piles up, and start with Needs you; the stage chips take you to a column in one click. Click a card's id to open its page beside the board. The Board, List and Links switch above shows the same tasks as a list or as a map of their links; with no task chosen, the list opens the first task waiting on you, else on an agent. To jump to a task, type its id or a few words of its title in Find beside the switch and press Enter: an id opens the task, and words list the tasks that hold them all. Use Previous and Next to see 20 matches at a time. On Board and List, select an id to open the task below the results. Close or browser Back returns to the same results. Switching layouts keeps the search and page too. `hb task list` prints the same tasks from a project checkout.
 
 ## A task's page
 

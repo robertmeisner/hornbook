@@ -1002,8 +1002,9 @@ test('three backlog wakes leave both scheduled cycles intact, including beside a
     };
     await tick(0);
     for (let i = 1; i <= 3; i++) {
+      if (i === 3) await tick(12000); // A later change waits only for the next poll.
       fs.writeFileSync(ref, 'a'.repeat(40));
-      await tick(9999);
+      await tick(i === 3 ? 1999 : 9999);
       assert.equal(starts.length, i);
       await tick(1);
       assert.equal(starts.length, i + 1);
@@ -1015,7 +1016,7 @@ test('three backlog wakes leave both scheduled cycles intact, including beside a
     await tick(1);
     p.release();
     await run;
-    assert.deepEqual(starts, [0, 10000, 20000, 30000, 90000]);
+    assert.deepEqual(starts, [0, 10000, 20000, 34000, 94000]);
     assert.match(p.lines.at(-1), /^pump ended after its limit of 2 cycles/);
   }
 });

@@ -46,7 +46,7 @@ test('a script step that is no gate has one face', () => {
 });
 
 test('an AI step shows its model and effort on both pages', () => {
-  const recorded = 'claude-opus-5-5, effort xhigh';
+  const recorded = 'claude-opus-5-5, requested opus, assigned xhigh';
   assert.ok(elementOf(plan(), 'work').includes('AI step: opus, effort high'), 'the workflow page names the definition\'s model and effort');
   assert.ok(elementOf(running(), 'work').includes(`<span class="model">${recorded}</span>`), 'the run bar shows the recorded model and effort');
   const phone = running().match(/<ol class="flow-list">[\s\S]*?<\/ol>/)[0];

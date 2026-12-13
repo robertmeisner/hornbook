@@ -22,7 +22,7 @@ export const stateIcon = (state) => signIcon(state, stateWord(state));
 const isAgent = (n) => n.kind === 'agent' || n.kind === 'loop';
 const isPerson = (n) => ['wait', 'approval'].includes(n.kind);
 const kindOf = (n) => (SCRIPT.has(n.kind) ? 'kind-script' : isAgent(n) ? 'kind-ai' : isPerson(n) ? 'kind-person' : 'kind-other');
-const modelOf = (n) => { const { model, effort } = n; return isAgent(n) ? [model, effort && `effort ${effort}`].filter(Boolean).join(', ') : ''; };
+const modelOf = (n) => { const { model, effort } = n; return isAgent(n) ? n.label ?? [model, effort && `effort ${effort}`].filter(Boolean).join(', ') : ''; };
 
 // What kind of step a node is, in plain words, then why it was skipped, failed, stopped or waits (DH-1316).
 const KIND = (n) => (n.kind === 'agent' ? `AI step${n.model ? `, ${n.model}` : ''}` : SCRIPT.has(n.kind) ? 'script'
@@ -48,7 +48,7 @@ const GAP = 24; // px, between two Flow columns, where the lines turn
 // The px a bar needs to show its name in full: padding, border (an AI or person step's left edge 3 px wider), icon,
 // name, then a 4 px gap and each other part (with `words`, a Flow bar's model and state word, DH-1767, DH-1794).
 const minOf = (n, squeezed, words) => (small(n) ? MARK : Math.ceil(32 + (isAgent(n) || isPerson(n) ? 3 : 0) + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
-  + [words ? modelOf(n) : '', passOf(n), words ? stateWord(n.state) : '', duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0)));
+  + [words && n.state !== 'running' ? modelOf(n) : '', passOf(n), words ? stateWord(n.state) : '', duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0)));
 const round2 = (x) => Math.round(x * 100) / 100;
 const pct = (x) => `${round2(x)}%`;
 
@@ -221,7 +221,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
       const title = mark ? `${n.id}, ${stateWord(n.state)} · ${hoverOf(n)}` : hoverOf(n);
       const attrs = `class="${kind === 'time' ? 'time' : 'flow'}-bar pos w ${kindOf(n)} sign-${signOf(n.state)}${n.hot ? ' hot' : ''}${mark ? ' mark' : ''}" ${data}node="${esc(n.id)}" data-state="${n.state}" data-lane="${esc(laneOf(n))}" data-level="${layout.pos.get(n.id).level}" title="${esc(title)}" style="${rows};--min:${p.min}px;${posStyle(p, modes)}"${n.durationMs === null ? ' data-duration="none"' : ''}${cut ? ' data-compressed' : ''}${mark && (stepHref || !transcriptOf(consoleUrl, runId, n.id)) ? ` aria-label="${esc(`${n.id}, ${stateWord(n.state)}`)}"` : ''}`;
       const word = kind === 'flow' ? wordOf(n) : '';
-      const body = mark ? stateIcon(n.state) : `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${kind === 'flow' ? modelSpan(n) : ''}${pass}${word}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
+      const body = mark ? stateIcon(n.state) : `${stateIcon(n.state)}<span class="name">${esc(n.id)}</span>${n.gate ? `<span class="gate" title="gate">${SHIELD}</span>` : ''}${kind === 'flow' && n.state !== 'running' ? modelSpan(n) : ''}${pass}${word}${cut}${time ? `<span class="dur">${time}</span>` : ''}`;
       return linkTo(n, attrs, body, links);
     };
     const laneHtml = lanes.map((l) => `<div class="lane" data-lane="${esc(l.name)}" style="--rows:${l.rows};${hue(order.get(l.name))}"><span class="lane-name">${esc(l.name)}</span><div class="lane-track">${l.steps.map(bar).join('')}</div></div>`).join('');
@@ -253,6 +253,9 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   const ended = checks.filter((c) => all.some((n) => n.id === c));
   const names = ended.length ? ended : checks;
   // A run's Time chart is one chart in its own box, its track fixed, so short steps keep a readable width.
+  // The active pair belongs outside the scrolling track in both modes.
+  const pairs = nodes.filter(n => modelOf(n) && ['running', 'completed', 'failed', 'stopped'].includes(n.state))
+    .map(n => `<div class="step-pair${n.state === 'running' ? '' : ' timed-pair'}">${stateIcon(n.state)} <strong>${esc(n.id)}</strong> · ${modelSpan(n)}</div>`).join('');
   const drawing = `${chart(nodes, place(nodes, level), 'flow')}${timed && quiet.length ? `\n${chart(quiet, timeLayout, 'time')}` : ''}`;
   const skipped = rounds.filter((r) => r.skipped).map((r) => `<p class="muted round-skip" data-round="${r.round}">Round ${r.round} skipped, not needed (${r.steps.length} step${r.steps.length === 1 ? '' : 's'} not drawn)</p>`).join('');
   // Below 760 px: one item per Flow level, the steps of a level side by side under one bracket; a bookkeeping step is a
@@ -270,7 +273,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   const off = timed ? '' : `<p class="muted time-off">Time unavailable: ${blank ? `${blank} of ${finished.length} finished steps recorded no duration` : 'no step recorded a duration'}</p>\n`;
   return `<div class="flow">
 <input type="radio" class="flow-mode fm-flow" name="flow-${key}" id="${id('flow')}" checked><label class="fm-label" for="${id('flow')}">Flow</label>${time}
-${note}${off}${drawing}
+${note}${off}${pairs}${drawing}
 ${phone}${skipped}</div>`;
 }
 
@@ -453,7 +456,12 @@ export const FLOW_STYLE = `
 :is(.flow-bar,.time-bar) .name{font-family:var(--font-mono);font-weight:600}
 :is(.flow-bar,.time-bar) .pass{color:var(--accent);font-weight:600}:is(.flow-bar,.time-bar) .dur{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
 :is(.flow-bar,.time-bar) .gate{display:inline-flex;color:var(--muted)}
-.fl-step .model,.flow-bar .model{color:var(--muted)}
+.step-pair{font-size:var(--text-sm);overflow-wrap:anywhere;margin:6px 0}
+.timed-pair{display:none}
+@media (min-width:761px){.fm-time:checked~.timed-pair{display:block}}
+@media (max-width:760px){.step-pair{display:none}}
+.fl-step,.fl-step .model{max-width:100%;box-sizing:border-box;overflow-wrap:anywhere}
+.step-pair .model,.fl-step .model,.flow-bar .model{color:var(--muted)}
 :is(.pf-card,.flow-bar,.time-bar,.fl-step).kind-script{background:var(--panel-2)}
 :is(.flow-bar,.time-bar,.fl-step):is(.sign-done,.sign-running){background:var(--ok-step);border-color:var(--ok-step-line)}
 :is(.flow-bar,.time-bar,.fl-step).sign-paused{background:var(--warn-bg);border-color:var(--warn)}

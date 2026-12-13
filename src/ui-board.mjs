@@ -55,6 +55,7 @@ export const BOARD_STYLE = `
 .stage-card .card-tag{align-self:flex-start;padding:0 8px;border-radius:var(--radius-pill);background:color-mix(in srgb,var(--dot) 15%,transparent);font-size:var(--text-xs);color:var(--muted);overflow-wrap:anywhere}
 .stage-col[data-stage=needs-you] .stage-card{border-left:3px solid var(--warn);animation:hb-attention 1.2s ease-out 1}
 @media (prefers-reduced-motion: reduce){.stage-col[data-stage=needs-you] .stage-card{animation:none}}
+.card-live{max-width:100%;overflow-wrap:anywhere}
 .task-row .card-live,.stage-card .card-live{display:flex;flex-wrap:wrap;align-items:center;gap:6px;align-self:flex-start;color:var(--accent);font-size:var(--text-xs);text-decoration:none;overflow-wrap:anywhere}
 .task-row .card-live time,.stage-card .card-live time{color:var(--muted);font-variant-numeric:tabular-nums}
 .stage-col[data-stage=with-agents] h2{color:var(--muted)}
@@ -107,7 +108,7 @@ const DOING = { 'hornbook-task': 'building', 'hornbook-groom': 'refining' };
 export function liveLine(project, run, now) {
   if (!run) return '';
   const paused = run.status === 'paused';
-  const what = [DOING[currentWorkflow(run.workflow_name)] ?? run.workflow_name ?? 'a run', paused ? 'paused' : runStep(run)].filter(Boolean).join(' · ');
+  const what = [DOING[currentWorkflow(run.workflow_name)] ?? run.workflow_name ?? 'a run', paused ? 'paused' : run.liveStep ?? runStep(run)].filter(Boolean).join(' · ');
   const start = Date.parse(run.started_at);
   const clock = Number.isFinite(start) ? ` <time class="ticking" datetime="${new Date(start).toISOString()}">${duration(Math.max(0, now - start))}</time>` : '';
   return `<a class="card-live" href="${runHref(project, run.id)}" title="Run ${esc(run.id)}">${paused ? '' : '<span class="live-dot" aria-hidden="true"></span>'}${esc(what)}${clock}</a>`;

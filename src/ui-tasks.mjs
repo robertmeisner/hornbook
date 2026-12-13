@@ -18,7 +18,7 @@ import { fromMemory } from './ui-reads.mjs';
 import { waitingFor } from './ui-shell.mjs';
 import { runRecordReader } from './runs.mjs';
 import { settledRow, taskRunsTable } from './ui-run-row.mjs';
-import { LIMITS, readJournal, recordedRow, taskRunStates } from './ui-workflows.mjs';
+import { LIMITS, readActive, readJournal, recordedRow, taskRunStates } from './ui-workflows.mjs';
 
 const REASON_MAX = 100;
 
@@ -553,7 +553,13 @@ export const TASKS_VIEW = {
     let runs = null;
     if (links) try { runs = await taskRunStates(project, ctx); } catch (e) { runs = { states: new Map(), unavailable: [{ source: 'Workflow runs', reason: e.message }] }; }
     const memory = await fromMemory(project, read, reads, { optional, waitMs: ctx?.limits?.paneWaitMs ?? 1000 });
-    const live = own ? runsByTask((await own).runs, readJournal(project.dir)) : undefined;
+    let live;
+    if (own) {
+      const journal = readJournal(project.dir);
+      const { active } = await readActive(project, { ...ctx, ownRuns: () => own }, journal);
+      const labelled = new Map(active.map(run => [run.id, run.liveStep]));
+      live = runsByTask((await own).runs?.map(run => ({ ...run, liveStep: labelled.get(run.id) })), journal);
+    }
     const options = { read: memory, selected: id, ctx, find, allDone, href, runs, dates: () => readCreated(project), loading, live, lane: links || loading ? null : openLane(project) };
     const bar = `<div class="tasks-bar">${layoutSwitch(href, list, links)}${findForm(project.key, text, at)}</div>\n${found && !exact ? findResults(text, found, href, page) : ''}`;
     const render = (more) => `${loading ? RELOAD : ''}${bar}${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}${links ? '' : `<script id="tasks-pane">${PANE_SCRIPT}</script>`}${list || links ? '' : `<script id="stage-pick">${PICK_SCRIPT}</script>`}`;

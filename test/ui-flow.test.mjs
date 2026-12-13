@@ -480,6 +480,6 @@ test('active pair stays outside both scroll boxes and model length leaves Time g
   const name = 'astra'.repeat(40);
   const html = draw(name);
   assert.match(html.split('class="flow-scroll"')[0], new RegExp('short.*' + name));
-  assert.ok(!barOf(html, 'short').includes(name));
+  assert.ok(!barOf(html, 'short').replace(/<[^>]*>/g, '').includes(name));
   for (const key of ['tx', 'tw']) assert.equal(varOf(timeBarOf(html, 'short'), key), varOf(timeBarOf(draw('a'), 'short'), key));
 });

@@ -152,7 +152,8 @@ test('on a phone the Elapsed cell lets its usual-time note wrap under the time, 
   assert.equal(wide.trim(), [
     '.run-fold:has(>details.run-more:not([open])) tbody.run-rest{display:none}',
     'details.run-more>summary{margin:8px 0 0}',
-    '@media (min-width:761px){table.run-list td:not(.ov-title):not(.ov-reason){white-space:nowrap}}',
+    'table.run-list td.run-step{overflow-wrap:anywhere}',
+    '@media (min-width:761px){table.run-list td:not(.ov-title):not(.ov-reason):not(.run-step){white-space:nowrap}}',
   ].join('\n'), 'the rules outside the phone block are unchanged, the Elapsed cell kept on one line on a wide window');
 });
 

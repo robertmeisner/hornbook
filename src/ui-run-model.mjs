@@ -1,0 +1,32 @@
+// A binding assigns effort. Only a separate step report can say what was reported.
+const value = (...values) => values.find(x => typeof x === 'string' && x.trim() && x !== 'unknown') ?? null;
+
+export function runModel(binding, data, facts, plan) {
+  const live = binding?.model;
+  const request = value(live?.requested, live);
+  const resolved = live?.resolved;
+  const actual = resolved?.source === 'unavailable' ? null : value(resolved?.value, resolved);
+  // A retry can reuse the step id with a different request.
+  if ((request && facts.requestedModel && request !== facts.requestedModel)
+    || (actual && facts.resolvedModel && actual !== facts.resolvedModel)
+    || (data.attempt?.id && facts.attempt && data.attempt.id !== facts.attempt)) facts = {};
+  const requested = request ?? value(facts.requestedModel);
+  const resolution = actual ?? value(facts.resolvedModel);
+  const report = value(data.model, facts.model);
+  const reported = report !== requested && report !== resolution ? report : null;
+  const model = resolution ?? reported ?? requested ?? value(plan?.model);
+  const assigned = value(binding?.effort, facts.effort, plan?.effort);
+  const effort = value(data.effort, facts.reportedEffort);
+  const label = [
+    resolution,
+    reported && `reported ${reported}`,
+    requested && requested !== resolution && `requested ${requested}`,
+    !resolution && !reported && !requested && (model ? `planned ${model}` : 'model unknown'),
+    assigned && `assigned ${assigned}`,
+    effort && `reported ${effort}`,
+    !assigned && !effort && 'effort unknown',
+  ].filter(Boolean).join(', ');
+  return { model, effort: assigned ?? effort, label };
+}
+
+export const stepName = n => n.label ? `${n.id} · ${n.label}` : n.id;

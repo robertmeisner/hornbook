@@ -5549,6 +5549,10 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
       // Only a passing run proves both session independence and deferred checks for the repair.
       if (i > 0 && status.fastLane?.selected && r.verdict === 'approve' && record.verdict !== 'passed') return;
       const common = { ...base, node: `review-r${r.n}`, actor: nodeActor(record, `review-r${r.n}`), role: 'reviewer', head: r.head, tree: r.tree, verdict: r.verdict, findings: r.findings, ...(r.policy === 'defects-only-v1' && { policy: r.policy, advice: r.advice }), ...(r.coverage !== undefined && { coverage: Array.isArray(r.coverage) ? r.coverage.map(mapped) : r.coverage }) };
+      // Keep new blockers, but a reviewer sharing a builder's session cannot resolve earlier ones.
+      if (i > 0 && status.fastLane?.selected && record.problems?.some((p) => p.startsWith('session mismatch:')) && Array.isArray(common.coverage)) {
+        common.coverage = common.coverage.filter((c) => c?.result !== 'resolved');
+      }
       batch.receipts.push(i === 0 ? { ...common, type: 'review', base: status.batchBaseline } : { ...common, type: 'recheck', subject: 'code' });
     });
     return { id, batch };

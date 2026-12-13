@@ -9,7 +9,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git, writeJsonFile } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeWorkflows } from './release-fixture.mjs';
 import { builderIdentity } from '../src/build.mjs';
-import { prepareRun, preflightReport, protectedControl } from '../src/archon.mjs';
+import { checkRun, prepareRun, preflightReport, protectedControl } from '../src/archon.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { importHost } from '../src/host.mjs';
@@ -284,6 +284,41 @@ test('protected control accepts the staged provider and rejects another provider
   assert.equal(control({ provider: 'codex', route: undefined }).provider, 'codex');
   for (const over of [{ provider: 'pi', route: 'pi' }, { provider: 'claude', route: 'codex' }, { provider: 'codex', route: 'claude' }, { selection: { ledger: 'other' } }, { workflow: 'hornbook-task' }]) {
     assert.throws(() => control(over), /host launch evidence does not match/);
+  }
+});
+
+// checkRun on a staged protected Claude folder (launch line, launch.json, run.json, outcome.json), offline and unpinned: a
+// key the provider rejected, and a reviewer that differs from the staged launch, each end the check blocked with that reason
+// and no key text. The outcomes are otherwise clean, so only the named gate can refuse them.
+test('the protected check blocks a rejected key and a reviewer that differs from the staged launch, with no key text', async () => {
+  const run = '3f1d6c1e-6f0b-4d2a-9c55-2b8e0a7d4c10';
+  const rejected = 'the provider rejected the dedicated Anthropic key; the protected run was ended';
+  const gates = Object.fromEntries(['provenance', 'load', 'review', 'save-proposal', 'final-gate'].map((id) => [id, 'completed']));
+  const finished = { code: 0, status: 'completed', authErased: true, workflowStatus: 'completed', gates, reviewer: { provider: 'claude', model: 'opus' } };
+  const folder = (outcome) => {
+    const project = scratch('checked');
+    const state = path.join(project, '.hornbook');
+    const dir = path.join(project, 'boundary');
+    fs.mkdirSync(state);
+    fs.mkdirSync(dir);
+    writeJsonFile(dir, 'launch.json', { dir, root: path.join(dir, 'root'), workflow: 'hornbook-recheck', provider: 'claude', route: 'claude', model: 'opus', selection: { ledger: 'ledger' } });
+    writeJsonFile(dir, 'run.json', { run, artifacts: path.join(dir, 'artifacts'), supervisorPid: process.pid });
+    writeJsonFile(dir, 'outcome.json', outcome);
+    fs.writeFileSync(path.join(state, 'runs.jsonl'), `${JSON.stringify({ run, launch: { workflow: 'hornbook-recheck' }, stepBoundary: dir, ledger: 'ledger', at: new Date().toISOString() })}\n`);
+    return project;
+  };
+  const cases = [
+    ['a key the provider rejected', { ...finished, rejected }, { status: 'failed', problems: [rejected] }],
+    ['a reviewer model other than the staged one', { ...finished, reviewer: { provider: 'claude', model: 'sonnet' } }, { problems: ['protected workflow did not complete its pinned gates'] }],
+    ['a reviewer provider other than the staged one', { ...finished, reviewer: { provider: 'codex', model: 'opus' } }, { problems: ['protected workflow did not complete its pinned gates'] }],
+  ];
+  for (const [name, outcome, expected] of cases) {
+    const result = await checkRun(folder(outcome), run, 'codex:fixture');
+    assert.equal(result.verdict, 'blocked', name);
+    assert.equal(result.recorded, null, name);
+    assert.deepEqual(result.problems, expected.problems, name);
+    if (expected.status) assert.equal(result.status, expected.status, name);
+    assert.ok(!JSON.stringify(result).includes(KEY), `${name} leaks no key`);
   }
 });
 

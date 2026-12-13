@@ -1243,7 +1243,18 @@ for (const action of ['SIGTERM', 'restart', 'restart after adoption']) {
         },
       });
     };
-    const restart = { execPath: process.execPath, execArgv: [], entry: CLI, execve: t.mock.fn() };
+    const assertWorkersExited = () => {
+      for (const child of children) assert.ok(child.exitCode !== null || child.signalCode !== null);
+    };
+    let restarts = 0;
+    const restart = {
+      execPath: process.execPath, execArgv: [], entry: CLI,
+      execve() {
+        // A real execve never returns to finish cleaning up the old page.
+        assertWorkersExited();
+        restarts += 1;
+      },
+    };
     const p = await followingPage(t, 'stuck', { taskRead, extra: { restart } });
     try {
       if (action === 'restart after adoption') {
@@ -1271,9 +1282,9 @@ for (const action of ['SIGTERM', 'restart', 'restart after adoption']) {
       } finally { clearTimeout(timer); }
       assert.ok(pending.signal?.aborted);
       assert.equal(fs.existsSync(pageRecordPath(p.dir)), false);
-      assert.equal(restart.execve.mock.callCount(), action === 'SIGTERM' ? 0 : 1);
+      assert.equal(restarts, action === 'SIGTERM' ? 0 : 1);
       assert.ok(children.length >= (action === 'restart after adoption' ? 3 : 2));
-      for (const child of children) assert.ok(child.exitCode !== null || child.signalCode !== null);
+      assertWorkersExited();
     } finally {
       for (const child of children) child.kill();
     }

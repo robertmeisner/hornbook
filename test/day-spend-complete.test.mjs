@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { archonJson, prepareRecovery, prepareRun, todaySpend } from '../src/archon.mjs';
+import { archonJson, homeDay, prepareRecovery, prepareRun, todaySpend } from '../src/archon.mjs';
 import { taskLaunchInventory } from '../src/task-launch.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { brief } from '../src/brief.mjs';
@@ -146,4 +146,62 @@ test('history across midnight needs no extra read and duplicate ids count once',
   writeFile(log, '');
   assert.equal(todaySpend(project).chargedUsd, 3);
   assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), ['busy1000', 'legacy1000']);
+});
+
+function dailyReader(t, statuses) {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 5, 12) });
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'daily-'));
+  const gitDir = path.join(root, '.git');
+  fs.mkdirSync(gitDir);
+  const file = path.join(gitDir, 'hb/cache/day-spend.json');
+  const asked = [];
+  function sum(missing) {
+    asked.length = 0;
+    const runs = Object.entries(statuses).map(([id, status]) => ({ id, status, started_at: new Date().toISOString() }));
+    return homeDay(root, [{ listing: { runs } }], id => id === 'b' ? 'estimate' : 'charged', undefined, {
+      get(id) {
+        asked.push(id);
+        if (id === missing) return null;
+        return { nodes: [{ nodeId: 'step', state: 'completed', execution: { node: { kind: 'agent' }, spend: {
+          costUsd: { source: 'provider', value: 2 }, tokens: { source: 'provider', value: { input: 5, output: 1 } },
+        } } }] };
+      },
+    });
+  }
+  return { sum, asked, file };
+}
+
+test('fresh daily readers reuse failed runs but ask again when a running run ends', t => {
+  const statuses = { a: 'failed', b: 'failed', c: 'failed', d: 'running' };
+  const { sum, asked } = dailyReader(t, statuses);
+  const first = sum();
+  assert.deepEqual(first, { usd: 8, chargedUsd: 6, estimateUsd: 2, tokens: 24, runs: 4 });
+  assert.deepEqual(asked, ['a', 'b', 'c', 'd']);
+  assert.deepEqual(sum(), first);
+  assert.deepEqual(asked, ['d']);
+  statuses.d = 'failed';
+  assert.deepEqual(sum(), first);
+  assert.deepEqual(asked, ['d']);
+  assert.deepEqual(sum(), first);
+  assert.deepEqual(asked, []);
+  t.mock.timers.tick(86400000);
+  assert.deepEqual(sum(), first);
+  assert.deepEqual(asked, ['a', 'b', 'c', 'd']);
+});
+
+test('missing details are retried and cache damage or write failure leaves totals intact', t => {
+  const { sum, asked, file } = dailyReader(t, { a: 'completed', b: 'cancelled', c: 'paused', d: 'waiting' });
+  assert.equal(sum('b').usd, 6);
+  const full = sum();
+  assert.deepEqual(full, { usd: 8, chargedUsd: 6, estimateUsd: 2, tokens: 24, runs: 4 });
+  assert.deepEqual(asked, ['b', 'c', 'd']);
+  assert.deepEqual(sum(), full);
+  assert.deepEqual(asked, ['c', 'd']);
+  writeFile(file, '{');
+  assert.deepEqual(sum(), full);
+  assert.deepEqual(asked, ['a', 'b', 'c', 'd']);
+  fs.unlinkSync(file);
+  fs.mkdirSync(file);
+  assert.deepEqual(sum(), full);
+  assert.deepEqual(asked, ['a', 'b', 'c', 'd']);
 });

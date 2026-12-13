@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { crc32, deflateSync } from 'node:zlib';
+import { deflateSync, gzipSync } from 'node:zlib';
 import { BRAND_MARK } from '../src/ui-brand-mark.mjs';
 import { resolveProjects } from '../src/ui-project.mjs';
 import { shell } from '../src/ui-shell.mjs';
@@ -17,7 +17,9 @@ function chunk(type, data) {
   bytes.writeUInt32BE(data.length);
   bytes.write(type, 4);
   data.copy(bytes, 8);
-  bytes.writeUInt32BE(crc32(bytes.subarray(4, -4)), bytes.length - 4);
+  // The gzip trailer contains the same CRC-32 in little-endian order.
+  const gzip = gzipSync(bytes.subarray(4, -4));
+  bytes.writeUInt32BE(gzip.readUInt32LE(gzip.length - 8), bytes.length - 4);
   return bytes;
 }
 

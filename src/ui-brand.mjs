@@ -1,6 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { crc32, inflateSync } from 'node:zlib';
+import { inflateSync } from 'node:zlib';
+
+// Node 22.0 and 22.1 lack zlib.crc32. PNG uses the reflected IEEE polynomial.
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+  }
+  return ~crc >>> 0;
+}
 
 const signature = Buffer.from('89504e470d0a1a0a', 'hex');
 const depths = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] };

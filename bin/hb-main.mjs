@@ -909,6 +909,11 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       console.log(`${manifestName(project)} updated; run hb build to produce a candidate`);
     },
     async recover() {
+      if (args.length === 1 && args[0] === 'run-journal' && Object.keys(opts).every(k =>
+        ['project', 'as', 'expect-journal', 'confirm-reconciled', 'confirm-inactive-everywhere', 'json'].includes(k))) {
+        const { recoverRunJournal } = await import('../src/run-journal-recovery.mjs');
+        return show(recoverRunJournal(project, opts));
+      }
       if (args.length !== 1 || args[0] !== 'delivery-lock' || Object.keys(opts).some(k => !['project', 'as', 'expect-lock', 'confirm-inactive-everywhere', 'json'].includes(k)))
         throw new Error(`usage: ${HELP.recover}`);
       const { recoverDeliveryLock } = await import('../src/delivery-lock-recovery.mjs');

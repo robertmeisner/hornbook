@@ -1,0 +1,117 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { runRows } from '../components/backlog/lib/groom.mjs';
+import { journalIdentity, journalReview, reviewText, scanJournal } from '../components/backlog/lib/run-journal.mjs';
+import { workflowStep } from './agent-session.mjs';
+import { archonJson, otherEngineTaskRows } from './archon.mjs';
+import { authorize, readRegular, windowsPrivacy } from './delivery-lock-recovery.mjs';
+import { currentWorkflow, statePath } from './names.mjs';
+import { ACTIVE, lockRecord, taskLaunchInventory } from './task-launch.mjs';
+import { sha256 } from './util.mjs';
+
+const checks = 'Independently reconcile original host launches, Archon history, run and stop records and ledger decisions. '
+  + 'Stop all writers across checkouts, hosts and containers. Keep work blocked if any evidence is uncertain.';
+const conflict = reason => { throw new Error(reason + '. ' + checks); };
+
+function snapshot(project, actor) {
+  const file = statePath(project, 'runs.jsonl');
+  const identity = journalIdentity(file);
+  const { bytes, info } = readRegular(file);
+  const { rows, ranges } = scanJournal(bytes);
+  if (!ranges.length) throw new Error('no damaged journal entries to review');
+  const review = journalReview(project, bytes, ranges, actor);
+  if (identity !== review.identity) conflict('Journal replaced while reading');
+  return { review, rows, bytes, token: sha256(JSON.stringify([review, String(info.ctimeNs)])) };
+}
+
+function reconcile(project, { review, rows, bytes }, held) {
+  const dir = path.dirname(path.dirname(review.acknowledgement));
+  if (fs.readdirSync(dir).some(name => /^(start-|build-|launch-|delivery\.lock\.)/.test(name) || (!held && name === 'delivery.lock')))
+    conflict('Outstanding launch or delivery reservation');
+  const { runs, intents } = runRows(bytes.toString());
+  if (intents.size || [...runs.values()].some(run => run.started && !run.ended))
+    conflict('Unresolved journal launch');
+  const settled = new Set(), launches = new Set(), logs = new Set();
+  for (const row of rows) {
+    if (row.deliveryLaunch && (!row.deliveryLaunch.task || !row.deliveryLaunch.branch)) conflict('Incomplete launch evidence');
+    if (row.launch && !row.run) conflict('Unnamed launch');
+    if (row.deliveryLaunch && row.run) launches.add(row.run);
+    if (row.log && row.run) logs.add(row.log);
+    if (row.run && (['passed', 'blocked', 'interrupted', 'failed'].includes(row.verdict) || row.retired)) settled.add(row.run);
+  }
+  for (const [id, run] of runs) {
+    if (run.paused || (run.started && !settled.has(id))) conflict('Unresolved run or stop');
+  }
+  const state = statePath(project);
+  for (const name of fs.readdirSync(state).filter(name => /^last-run-.*\.log$/.test(name))) {
+    const log = path.join(state, name);
+    if (!logs.has(log) || !/^archon exited /m.test(readRegular(log).bytes.toString())) conflict('Unresolved host launch log');
+  }
+  let inventory;
+  try {
+    inventory = taskLaunchInventory(project, null, (dir, args) => {
+      const result = archonJson(dir, args);
+      if (result.scopeFallback) throw new Error();
+      return result;
+    }).concat(otherEngineTaskRows(project, null));
+  } catch { conflict('Cannot verify Archon inventory'); }
+  for (const run of inventory) {
+    if (ACTIVE.includes(run.status) || run.status === 'paused' || run.possibleConflict) conflict('Active or uncertain Archon run');
+    if (currentWorkflow(run.workflow_name) === 'hornbook-task' && (!launches.has(run.id) || !settled.has(run.id)))
+      conflict('Archon build lacks a matching host launch and result');
+  }
+}
+
+function persist(review, recheck) {
+  const file = review.acknowledgement, dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (fs.realpathSync(dir) !== dir) conflict('Unsafe acknowledgement directory');
+  if (process.platform === 'win32') windowsPrivacy(true, dir);
+  else if (fs.statSync(dir).mode & 0o077) conflict('Acknowledgement directory must be private');
+  const tmp = path.join(dir, randomUUID());
+  const fd = fs.openSync(tmp, 'wx', 0o600);
+  try {
+    try {
+      fs.writeFileSync(fd, reviewText(review, tmp));
+      fs.fsyncSync(fd);
+    } finally { fs.closeSync(fd); }
+    if (fs.lstatSync(file, { throwIfNoEntry: false })) journalIdentity(file);
+    recheck();
+    fs.renameSync(tmp, file);
+  } finally { fs.rmSync(tmp, { force: true }); }
+}
+
+export function recoverRunJournal(project, opts) {
+  const actor = opts.as, expected = opts['expect-journal'];
+  const apply = expected !== undefined;
+  if (apply !== !!opts['confirm-reconciled'] || apply !== !!opts['confirm-inactive-everywhere'])
+    throw new Error('apply requires --expect-journal, --confirm-reconciled and --confirm-inactive-everywhere');
+  if (apply && workflowStep(project)) throw new Error('a workflow step cannot recover its protected project');
+  const authority = () => authorize(project, actor, 'the run journal');
+  authority();
+  const initial = snapshot(project, actor);
+  if (!apply) {
+    reconcile(project, initial, false);
+    const { ranges, length } = initial.review;
+    return { length, count: ranges.length, ranges: ranges.slice(0, 10), checks, token: initial.token };
+  }
+  const lock = path.join(path.dirname(path.dirname(initial.review.acknowledgement)), 'delivery.lock');
+  const holder = lockRecord(lock, 'run-journal', actor);
+  if (holder.blocked) conflict('Cannot establish exclusive ownership');
+  try { fs.writeFileSync(lock, holder.body, { flag: 'wx', mode: 0o600 }); }
+  catch { conflict('Cannot exclude other writers'); }
+  try {
+    const recheck = () => {
+      authority();
+      const current = snapshot(project, actor);
+      if (current.token !== expected || initial.token !== expected || readRegular(lock).bytes.toString() !== holder.body)
+        conflict('Stale preview or lost exclusion');
+      return current;
+    };
+    const current = recheck();
+    reconcile(project, current, true);
+    persist(current.review, recheck);
+    return { acknowledgement: current.review.acknowledgement, count: current.review.ranges.length };
+  } finally { holder.release(lock); }
+}

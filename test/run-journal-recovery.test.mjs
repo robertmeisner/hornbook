@@ -21,7 +21,7 @@ function fixture(t) {
   task(p, ['role-default', 'coordinator=' + coordinator, '--channel', 'fixture'], { as: 'human:robert' });
   const file = path.join(p, '.harness/runs.jsonl'), shim = path.join(root, 'shim.cjs');
   const launches = path.join(root, 'launches'), listing = path.join(root, 'listing');
-  const detail = { id: uuid, workflow_name: workflow, status: 'failed', transcript_path: path.join(root, 'logs', uuid + '.jsonl') };
+  const detail = { id: uuid, workflow_name: workflow, user_message: 'Backlog task DH-1 (version fixture)', status: 'failed', transcript_path: path.join(root, 'logs', uuid + '.jsonl') };
   writeDeliveryArchonShim(shim, writeJsonFile(root, 'detail.json', detail), { launches, listing });
   for (const [k, v] of Object.entries({ HB_HOME: home, ARCHON_HOME: path.join(root, 'archon'), NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` })) {
     const old = process.env[k];
@@ -41,7 +41,7 @@ function fixture(t) {
     return r.stdout;
   };
   const recover = () => JSON.parse(cli(apply(JSON.parse(cli(preview)).token)));
-  return { p, root, file, prefix, cli, recover, launches, detail, shim };
+  return { p, root, file, prefix, cli, recover, launches, detail };
 }
 
 test('fresh claim reaches one build and keeps both records around the gap', async t => {
@@ -96,17 +96,13 @@ test('reviewed bytes reject altered or copied acknowledgement, changed prefix an
 });
 
 test('later decision interprets and answers the exact pause', t => {
-  const { p, root, cli, recover, shim, detail } = fixture(t);
+  const { p, root, cli, recover, detail } = fixture(t);
   recover();
   const art = path.join(root, 'artifacts/runs', uuid);
   const { version, meta } = task(p, ['show', id, '--json']);
   const item = 'coordinator: confirm the choice';
   const wait = { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', pauseId: 'occ-1', waitingSince: '2026-01-01T00:00:00.000Z' };
   writeJsonFile(root, 'detail.json', { ...detail, status: 'paused', metadata: { wait } });
-  fs.writeFileSync(shim, fs.readFileSync(shim, 'utf8').replace("if (mode === 'run')", `
-    if (mode === 'answer' && workflow === id && args[0] === '--occurrence' && args[1] === detail.metadata.wait.pauseId &&
-        args[2] === '--text' && args[3].includes('Confirmed')) fs.writeFileSync(fixture, JSON.stringify({ ...detail, status: 'running' }));
-    if (mode === 'run')`));
   fs.mkdirSync(art, { recursive: true });
   writeJsonFile(art, 'provenance.json', { run: uuid, workflow, release: 'test', criteriaSnapshot: { id, version: version.slice(0, 12) } });
   writeJsonFile(art, 'task-context.json', { id, version });

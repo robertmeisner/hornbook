@@ -137,7 +137,7 @@ const SIDEBAR = (() => {
 })();
 
 test('criterion 3: Help lists its view cards in the sidebar order, then the Manual, with no card about Help', () => {
-  assert.deepEqual(SIDEBAR, ['overview', 'tasks', 'pipeline', 'docs', 'decisions', 'workflows', 'metrics', 'setup', 'improvements']);
+  assert.deepEqual(SIDEBAR, ['overview', 'workflows', 'pipeline', 'tasks', 'docs', 'decisions', 'metrics', 'setup', 'improvements']);
   const help = HELP_VIEW.route({ project: { key: 'shop' }, parts: ['p', 'shop', 'help'], named: [], views: REGISTERED });
   const cards = [...help.matchAll(/<article class="help-card"><h3><a href="\/p\/shop\/([^"]+)">/g)].map((m) => m[1]);
   assert.deepEqual(cards, [...SIDEBAR, 'manual'], 'one card per sidebar view in its order, the Manual last');
@@ -145,7 +145,7 @@ test('criterion 3: Help lists its view cards in the sidebar order, then the Manu
 });
 
 const sideList = (html) => [...html.match(/<nav class="doc-nav" aria-label="Manual">([\s\S]*?)<\/nav>/)[1].matchAll(/<a [^>]*>([^<]*)<\/a>/g)].map((m) => m[1]);
-const ORDER = ['The hb ui manual', 'Overview', 'Tasks', 'Links', 'Pipeline', 'Documents', 'Decisions', 'Workflows', 'Metrics', 'Setup', 'Improvements', 'Help', 'Glossary'];
+const ORDER = ['The hb ui manual', 'Overview', 'Workflows', 'Pipeline', 'Tasks', 'Links', 'Documents', 'Decisions', 'Metrics', 'Setup', 'Improvements', 'Help', 'Glossary'];
 
 test('criterion 3: the Manual side list reads the index, the views in sidebar order with Links after Tasks, then Help and the Glossary', () => {
   const html = MANUAL_VIEW.route({ project: { key: 'shop' }, parts: ['p', 'shop', 'manual'] });

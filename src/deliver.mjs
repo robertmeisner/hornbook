@@ -715,6 +715,8 @@ export async function deliver(project, id, actor, {
     if (state.status.stage === 'READY' && !state.status.claim && actor !== 'pool:agents' && (taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) {
       const refused = profileRefusal(state);
       if (refused) return refused;
+      await settleBindings();
+      try { readRunJournal(project, id); } catch (error) { return stop(error.message, state); }
       try { task(project, ['claim', id, '--as', actor]); } catch (e) { return stop(`cannot claim ${id} for ${actor}: ${e.message}`, state); }
       state = read();
     }

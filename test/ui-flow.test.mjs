@@ -533,3 +533,16 @@ for (const mode of ['flow', 'time']) test(`${mode} routes three review rounds cl
   assert.equal(new Set(paths.filter(([, a]) => a === 'verify').map(m => m[4].match(/var\(--chroma-\d\)/)?.[0])).size, 3);
   for (const [, a, b, , style] of paths) assert.equal(style.includes('stroke-dasharray'), ['fix-r3', 'final-gate'].includes(b), a + ' to ' + b);
 });
+
+test('unreached sources stay dashed through folded steps and reached joins', () => {
+  for (const state of ['skipped', 'pending', 'completed']) {
+    const nodes = [step('start'), step('check', ['start'], { state, bookkeeping: true }), step('join', ['check'])];
+    const html = renderFlow({ nodes });
+    for (const [chart, count] of [[flowOf(html), 2], [timeOf(html), 1]]) {
+      const paths = [...chart.matchAll(/<path class="e-(?:time|flow)"[^>]+/g)];
+      assert.equal(paths.length, count);
+      for (const [path] of paths) assert.equal(path.includes('stroke-dasharray'), state !== 'completed', path);
+    }
+    assert.match(timeOf(html), /data-time-from="start" data-time-to="join"/);
+  }
+});

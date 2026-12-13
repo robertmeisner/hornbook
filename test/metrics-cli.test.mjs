@@ -186,11 +186,8 @@ test('default bounds are seven days ending at invocation time and invalid inputs
   }
 });
 
-test('read-boundary fixture works offline and checks each checkout without writing', () => {
-  const f = fixture('offline', '.hornbook', { release: 'older', builder: { version: '0.0.1' }, history: [] });
-  const gated = fixture('gated', '.harness', { release: 'future', builder: { version: '999.0.0' }, history: [] });
-  f.run('one', start);
-  const fixtureTrace = path.join(TEST_TMP, 'metrics-fixture-git-trace');
+function initGit(f) {
+  const fixtureTrace = path.join(TEST_TMP, path.basename(f.project) + '-git-trace');
   // DH-1589: the commit would start Git's detached auto maintenance, whose objects/maintenance.lock can vanish mid-snapshot().
   for (const args of [['init', '-q'], ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'fixture']]) {
     const git = spawnSync('git', args, { cwd: f.project, encoding: 'utf8', windowsHide: true, env: { ...process.env, GIT_TRACE2_EVENT: fixtureTrace } });
@@ -199,6 +196,13 @@ test('read-boundary fixture works offline and checks each checkout without writi
   const children = fs.readFileSync(fixtureTrace, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))
     .filter(e => e.event === 'child_start').map(e => e.argv.join(' '));
   assert.ok(!children.some(argv => argv.includes('maintenance')), `fixture git starts a maintenance child: ${children.join('; ')}`);
+}
+
+test('read-boundary fixture works offline and checks each checkout without writing', () => {
+  const f = fixture('offline', '.hornbook', { release: 'older', builder: { version: '0.0.1' }, history: [] });
+  const gated = fixture('gated', '.harness', { release: 'future', builder: { version: '999.0.0' }, history: [] });
+  f.run('one', start);
+  initGit(f);
   const user = path.join(TEST_TMP, 'metrics-user');
   fs.mkdirSync(user);
   const binaries = path.join(TEST_TMP, 'metrics-bin');
@@ -406,7 +410,7 @@ test('a pending Metrics write completes before dispatch returns', () => {
 test('compiled evidence uses the matching digest even without source files', () => {
   const f = fixture('embedded');
   f.run('one', start);
-  fs.mkdirSync(path.join(f.project, '.git'));
+  initGit(f);
   const cache = path.join(f.project, '.git/hb/cache/metrics-runs-1.json');
   const expected = JSON.parse(success(source(f.project)));
   const saved = fs.readFileSync(cache, 'utf8');
@@ -439,7 +443,7 @@ test('unavailable cache storage still gives the fresh report', () => {
   const f = fixture('unavailable');
   f.run('one', start);
   const cache = path.join(f.project, '.git/hb/cache/metrics-runs-1.json');
-  fs.mkdirSync(path.dirname(cache), { recursive: true });
+  initGit(f);
   const expected = json(f.project, ...current);
   fs.writeFileSync(cache, '{');
   assert.deepEqual(json(f.project, ...current), expected);

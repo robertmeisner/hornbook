@@ -333,7 +333,7 @@ function addTask(project, lane, task, lines, earlier = []) {
   fs.writeFileSync(message, `Integrate ${task} (${short(rh)})${suffix.suffix ? ` ${suffix.suffix}` : ''}\n\nIntegrated in a batch of several tasks, with one run of the checks on the head of the batch.\n`);
   let how = 'clean merge', files = [];
   if (!gitLfs('merge', '--no-ff', '-q', '-F', message, bh).ok) {
-    files = out(wt, 'diff', '--name-only', '--diff-filter=U').split('\n').filter(Boolean);
+    files = out(wt, '-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=U').split('\n').filter(Boolean);
     if (!files.length) {
       gitLfs('merge', '--abort');
       throw new Error(`${task}: git could not merge ${short(bh)} and reports no conflicted file; the lane stays at ${short(base)}`);

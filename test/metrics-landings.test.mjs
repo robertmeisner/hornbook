@@ -13,8 +13,8 @@ function write(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(data));
 }
-function report(project, ...extra) {
-  const result = spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'metrics', '--since', '2026-11-02', '--until', '2026-11-03', ...extra], { cwd: project, encoding: 'utf8', windowsHide: true });
+function report(project, format, since = '2026-11-02') {
+  const result = spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'metrics', '--since', since, '--until', '2026-11-03', ...(format ? [format] : [])], { cwd: project, encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
 }
@@ -28,8 +28,8 @@ function fixture(shared) {
     const task = 'APP-' + i, run = 'build-' + i, release = !shared && i === 3 ? 'B' : 'A';
     const workflow = 'hornbook-task', artifacts = path.join(project, run);
     write(path.join(releasePath(project, release), 'release.json'), { archon: { models: { [workflow]: { implement: { provider: 'codex', model: release } } } } });
-    write(path.join(artifacts, 'run-record.json'), { run, workflow, startedAt: at(-3000), provenance: { release } });
-    fs.appendFileSync(path.join(state, 'runs.jsonl'), JSON.stringify({ task: release === 'B' ? undefined : task, run, workflow, artifacts, at: at(-2900), verdict: 'passed' }) + '\n');
+    write(path.join(artifacts, 'run-record.json'), { run, workflow, startedAt: at(shared ? 0 : -3000), provenance: { release } });
+    fs.appendFileSync(path.join(state, 'runs.jsonl'), JSON.stringify({ task: release === 'B' ? undefined : task, run, workflow, artifacts, at: at(shared ? 1 : -2900), verdict: 'passed' }) + '\n');
     const { file, raw, version: taskVersion } = ledger.taskSpec(task, { created_date: '2026-10-30 00:00' });
     const base = shared && steps.length ? steps.at(-1).merge : baseCommit;
     const head = makeCodeCommit(base, task);
@@ -40,7 +40,7 @@ function fixture(shared) {
       receipt('grill', 'codex:rev', 'coordinator', at(-3900), { taskVersion, findings: [] }),
       receipt('po-decision', 'human:alice', 'po', at(-3800), { taskVersion, outcome: 'approve', channel: 'ok' }),
       receipt('claim', 'codex:w1', 'implementer', at(-3700), { taskVersion, branch: 'hb/task/' + task, baseline: baseCommit }),
-      receipt('run', 'codex:w1', 'implementer', at(-2900), { run, head, verdict: 'passed' }),
+      receipt('run', 'codex:w1', 'implementer', at(shared ? 1 : -2900), { run, head, verdict: 'passed' }),
       receipt('review', 'claude:rev', 'coordinator', at(2), { base: baseCommit, head, findings: [] }));
     if (i === 1) changes.push(receipt('review', 'claude:second', 'coordinator', at(8), { base: baseCommit, head, findings: [] }));
   }
@@ -88,6 +88,18 @@ test('older builds retain distinct completion groups in text and JSON', () => {
   const text = report(project);
   for (const v of [300000, 420000, 240000]) assert.ok(text.includes(' | ' + v + ' | 2 | 2 | complete | missing 0'));
   assert.match(text, /codex\/B[\s\S]*unavailable \| 0 \| 1 \| unavailable \| missing 1/);
+  const run = 'recent', workflow = 'hornbook-task', artifacts = path.join(project, run);
+  write(path.join(artifacts, 'run-record.json'), { run, workflow, startedAt: at(30), provenance: { release: 'A' } });
+  fs.appendFileSync(path.join(project, '.hornbook/runs.jsonl'), JSON.stringify({ task: 'APP-4', run, workflow, artifacts, at: at(31), verdict: 'passed' }) + '\n');
+  const recent = JSON.parse(report(project, '--json')).projects[0].current;
+  const lead = recent.rows.find(r => r.measureId === 'flow.lead_time' && r.cohort.includes('codex/A') && r.eligibleCount);
+  const headline = recent.headline[lead.cohort].leadTime;
+  assert.deepEqual([headline.eligibleCount, headline.sampleSize, headline.value], [2, 2, lead.value]);
+  assert.equal(recent.rows.find(r => r.measureId === 'runs.count' && r.cohort === lead.cohort).value, 1);
+
+  const wider = JSON.parse(report(project, '--json', '2026-11-01')).projects[0].current;
+  const landingRows = w => w.rows.filter(r => r.measureId.startsWith('flow.landing.') && r.eligibleCount);
+  assert.deepEqual(landingRows(wider), landingRows(current));
 });
 
 test('four tasks share one landing and one suite execution', () => {

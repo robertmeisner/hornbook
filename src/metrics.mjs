@@ -229,12 +229,11 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     }
     const release = startingReleases.size === 1 ? startingReleases.values().next().value : null;
     const linked = launchTasksByRun.get(entry.run) ?? [];
+    const task = extractRunTask(workflow, record, [...linked, ...(buildLinks.get(entry.run) ?? [])]);
     if (metadataOnly(entry)) {
-      const task = extractRunTask(workflow, record, [...linked, ...(buildLinks.get(entry.run) ?? [])]);
       if (completed.has(task) && workflow === 'hornbook-task') olderBuilds.push({ run: entry.run, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: record.bindings, release, task });
       continue;
     }
-    const task = extractRunTask(workflow, record, linked);
     const artifactsDir = label(entry.artifacts) ? path.resolve(project, label(entry.artifacts)) : null;
     const claudeConfig = claudeConfigByRun.get(entry.run) ?? (object(entry.claudeConfig) ? entry.claudeConfig : null);
     let recordStat = null;

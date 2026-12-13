@@ -21,7 +21,11 @@ import { hashFile, sha256, walk } from '../src/util.mjs';
 // Synthetic only: no real credential, no provider session and no network beyond loopback.
 const KEY = 'sk-ant-api03-SYNTHETICKEYONLYFORTHEOFFLINETEST0123456789';
 const ROSTER_VAR = 'CORI_CLAUDE_API_KEY';
-const release = { id: 'fixture', providerProfiles: { profiles: [{ id: 'claude-api', accounts: { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: ROSTER_VAR } } } } }] } };
+const PI_VAR = 'CORI_PI_ANTHROPIC_KEY';
+const release = { id: 'fixture', providerProfiles: { profiles: [
+  { id: 'claude-api', accounts: { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: ROSTER_VAR } } } } },
+  { id: 'pi-api', accounts: { pi: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: PI_VAR } } } } },
+] } };
 const steps = [{ node: 'review', provider: 'claude', model: 'opus' }];
 const scratch = (name) => fs.mkdtempSync(path.join(TEST_TMP, `${name}-`));
 const file = (dir, name, text, mode = 0o700) => { const f = path.join(dir, name); fs.writeFileSync(f, text, { mode }); return f; };
@@ -43,6 +47,7 @@ test('a dedicated key and a trusted executable admit the Claude route; each unsa
     ['the ordinary Anthropic key', { env: { ANTHROPIC_API_KEY: KEY } }, /must differ from ANTHROPIC_API_KEY/],
     ['the ordinary OAuth token', { env: { CLAUDE_CODE_OAUTH_TOKEN: KEY } }, /must differ from CLAUDE_CODE_OAUTH_TOKEN/],
     ['the roster profile key', { env: { [ROSTER_VAR]: KEY } }, /must differ from CORI_CLAUDE_API_KEY \(provider profile claude-api\)/],
+    ['the roster Pi Anthropic key', { env: { [PI_VAR]: KEY } }, /must differ from CORI_PI_ANTHROPIC_KEY \(provider profile pi-api\)/],
     ['a relative executable', { env: { [CLAUDE_BIN_VAR]: 'claude' } }, /absolute Claude executable/],
     ['a missing executable', { env: { [CLAUDE_BIN_VAR]: path.join(bin, 'absent') } }, /readable executable file/],
     ['an executable others can modify', { env: { [CLAUDE_BIN_VAR]: open } }, /only its owner can modify/],
@@ -458,4 +463,58 @@ test('the pinned Archon and Claude provider plugin are verified, and a tampered 
   const staged = stageFixture({ approved: ready.approved, pins: undefined });
   assert.ok(fs.existsSync(path.join(staged.root, 'archon/plugins/archon-provider-claude')));
   assert.equal(fs.existsSync(path.join(staged.root, 'archon/plugins/archon-provider-codex')), false);
+});
+
+// The real pinned Archon and Claude provider plugin launch the stand-in client inside the staged boundary, as a protected
+// run does. Archon's Claude provider refuses uid 0 unless IS_SANDBOX=1 is set (packages/providers/src/claude/provider.ts),
+// and the boundary's user namespace maps root, so a launch without the flag fails before the client starts (RPC -32603).
+// The stand-in speaks just enough of the client's stream protocol: `plugin list --json`, the initialize request, one user
+// turn answered through the helper, then a result.
+const chainClient = String.raw`#!/tools/node
+const fs = require('node:fs');
+const http = require('node:http');
+const readline = require('node:readline');
+const args = process.argv.slice(2);
+const note = (o) => fs.appendFileSync('/tmp/client.log', JSON.stringify(o) + '\n');
+note({ argv: args, sandbox: process.env.IS_SANDBOX, token: process.env.ANTHROPIC_API_KEY === undefined ? null : 'set', base: process.env.ANTHROPIC_BASE_URL });
+const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+if (args[0] === 'plugin') { console.log('[]'); process.exit(0); }
+const session = 'chain-session';
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  note({ in: m.type, subtype: m.request?.subtype });
+  if (m.type === 'control_request') {
+    send({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [], output_style: 'default', available_output_styles: ['default'], models: [], account: { apiKeySource: 'ANTHROPIC_API_KEY' } } } });
+  } else if (m.type === 'user') {
+    const call = http.request(process.env.ANTHROPIC_BASE_URL + '/v1/messages', { method: 'POST', headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'content-type': 'application/json' } }, (res) => {
+      res.resume();
+      res.on('end', () => {
+        note({ api: res.statusCode });
+        send({ type: 'system', subtype: 'init', apiKeySource: 'ANTHROPIC_API_KEY', cwd: '/work', session_id: session, tools: [], mcp_servers: [], model: 'opus', permissionMode: 'default', slash_commands: [], output_style: 'default', skills: [], plugins: [], uuid: '00000000-0000-4000-8000-000000000001' });
+        send({ type: 'assistant', message: { id: 'msg_offline', type: 'message', role: 'assistant', model: 'opus', content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }, parent_tool_use_id: null, session_id: session, uuid: '00000000-0000-4000-8000-000000000002' });
+        send({ type: 'result', subtype: 'success', is_error: false, duration_ms: 1, duration_api_ms: 1, num_turns: 1, result: 'ok', session_id: session, total_cost_usd: 0, usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, permission_denials: [], uuid: '00000000-0000-4000-8000-000000000003' });
+      });
+    });
+    call.end('{}');
+  }
+});
+`;
+const chainWorkflow = 'name: hornbook-recheck\ndescription: one offline review node\nprovider: claude\nmodel: opus\nnodes:\n  - id: review\n    prompt: Say ok.\n';
+
+test('the real pinned Archon and Claude plugin reach the confined client through the helper', { skip: (!PIN_DIR && 'HB_STEP_BOUNDARY_TEST_PIN_DIR is not set') || (!confined && why) }, async (t) => {
+  const place = (from) => { const to = path.join(bin, `pin-${from}`); fs.copyFileSync(path.join(PIN_DIR, from), to); fs.chmodSync(to, 0o700); return to; };
+  const approved = { bin: place('archon-linux-x64'), pluginBin: place('archon-provider-claude'), receipt: path.join(PIN_DIR, 'receipt-claude.json'), claude: file(bin, 'chain-client', chainClient), workflowFile: file(bin, 'chain.yaml', chainWorkflow) };
+  const boundary = stageFixture({ approved, pins: undefined });
+  const api = await upstream();
+  const helper = await startKeyHelper({ dir: boundary.dir, key: KEY, upstream: api.url });
+  t.after(() => { helper.close(); api.close(); });
+  const args = ['/tools/archon', 'workflow', 'run', 'hornbook-recheck', '--folder', '--workflow-source', '/input', 'DH-1 code deadbeef --hb-protected-recheck'];
+  const run = await inside(boundary, helper, args, '');
+  const log = fs.existsSync(path.join(boundary.root, 'tmp/client.log')) ? fs.readFileSync(path.join(boundary.root, 'tmp/client.log'), 'utf8') : '';
+  assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}\n${log}`);
+  assert.doesNotMatch(run.stdout + run.stderr, /-32603/);
+  assert.match(log, /"api":200/, 'the stand-in client was reached and called the helper');
+  assert.match(log, /"sandbox":"1"/);
+  assert.deepEqual(api.seen.map((r) => [r.url, r.key]), [['/v1/messages', KEY]], 'the upstream saw the real key once, from the helper');
+  assert.ok(!(run.stdout + run.stderr + log).includes(KEY));
 });

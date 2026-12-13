@@ -1,13 +1,15 @@
 // Linked app worktrees behind the project's default branch (DH-1558): a desktop agent app may start each session in a
 // linked worktree that falls behind, so hb brief and hb doctor name each one with a command that keeps its work.
 // Read only: it fetches nothing and writes no file, ref or index (every status read uses --no-optional-locks).
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DETACHED } from '../components/backlog/lib/process-tree.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { archonBase } from './archon-home.mjs';
 import { integrationBranch } from './session.mjs';
-import { git, run } from './util.mjs';
+import { git } from './util.mjs';
 
 // The private integration branch as last fetched from the route, from the route ledger's settings; null when unreadable.
 export function routeIntegration(project, route) {
@@ -102,11 +104,16 @@ export function appWorktrees(project, { route = originRoute, env = process.env, 
       e.dirty = null;
       if (statusBudget >= 1) {
         const start = performance.now();
-        const status = run('git', ['--no-optional-locks', 'status', '--porcelain'], {
-          cwd: w.path, allowFail: true, timeout: Math.min(500, Math.floor(statusBudget)),
+        // Keep private filenames in pipes. The timed run helper captures both streams in shared temporary files.
+        const status = spawnSync('git', ['--no-optional-locks', 'status', '--porcelain'], {
+          cwd: w.path, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, windowsHide: true,
+          detached: DETACHED, killSignal: 'SIGKILL', timeout: Math.min(500, Math.floor(statusBudget)),
         });
+        if (DETACHED && status.pid && (status.error?.code === 'ETIMEDOUT' || status.signal)) {
+          try { process.kill(-status.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+        }
         statusBudget -= performance.now() - start;
-        if (status.ok) e.dirty = status.stdout.trim() !== '';
+        if (!status.error && status.status === 0) e.dirty = status.stdout.trim() !== '';
         else if (status.error?.code !== 'ETIMEDOUT') throw new Error(`cannot read the status of ${w.path}: ${firstLine(status.stderr)}`);
       }
     }

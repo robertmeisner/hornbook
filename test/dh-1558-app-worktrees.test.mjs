@@ -116,6 +116,7 @@ test('slow linked status stops with its helper and never gets merge advice', { s
   const original = process.env.PATH;
   fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh
 if [ "$PWD" = "$SLOW_DIR" ] && [ "$*" = "--no-optional-locks status --porcelain" ]; then
+  if [ -f /proc/$$/fd/1 ] || [ -f /proc/$$/fd/2 ]; then touch "$SLOW_PIDS.file"; fi
   sleep 12 &
   echo "$$ $!" > "$SLOW_PIDS"
   wait
@@ -138,6 +139,7 @@ PATH=\${PATH#*:} exec git "$@"
   const slow = byPath(apps.entries, p.wt.clean);
   const ids = fs.readFileSync(pids, 'utf8').trim().split(' ');
   assert.equal(ids.length, 2);
+  assert.ok(!fs.existsSync(pids + '.file'), 'status output stays off disk');
   assert.equal(slow.dirty, null);
   assert.equal(byPath(apps.entries, p.wt.dirty).dirty, true);
   for (const pid of ids) {

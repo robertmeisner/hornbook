@@ -5,6 +5,8 @@
 // folder, plus history and code findings for differing patches. Decisions are made in chat.
 import { age, listArgs, errorView } from './ui-backlog.mjs';
 import { dateText, escapeHtml as esc, howLink, panel as sharedPanel, taskLink } from './ui-components.mjs';
+import { statePath } from './names.mjs';
+import { readJson } from './util.mjs';
 import { duration } from './ui-numbers.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { stageStrip } from './ui-stage-strip.mjs';
@@ -46,7 +48,13 @@ function recheckState(project, step, read) {
   } catch { return unknown; }
 }
 
-function landingFacts({ stage, since, next, conflicts }, now) {
+function landingFacts({ stage, since, next, conflicts, checks, checking }, now) {
+  if (stage === 'pushed' || stage === 'landed in part') {
+    if (checking) {
+      stage = checks === 'checking' ? 'checking' : 'check interrupted';
+      since = checking.at;
+    } else if (checks === 'failed') stage = 'checks failed';
+  }
   const split = next.startsWith('hb lane split');
   // Keep the primary command without the CLI's process details or alternative recovery paths.
   const primary = next.split(/ \(| once /, 1)[0];
@@ -54,7 +62,7 @@ function landingFacts({ stage, since, next, conflicts }, now) {
     checking: ['Checks running', 'Nothing to do.', ''],
     'checks passed': ['Checks passed', 'The coordinator lands the tasks.'],
     'checks failed': ['Checks failed', split ? 'The coordinator splits the lane to isolate the failure.' : 'The coordinator fixes the problem and reruns the checks.', split ? primary : 'hb lane check'],
-    'check interrupted': ['Checks stopped without a result', 'The coordinator reruns the checks.'],
+    'check interrupted': ['Checks stopped without a result', 'The coordinator reruns the checks.', 'hb lane check'],
     prepared: ['Ready for checks', 'The coordinator starts the checks.'],
     empty: ['Lane empty', conflicts.length ? 'The coordinator drops the lane before resolving conflicts.' : 'The coordinator adds tasks to the lane.', conflicts.length ? 'hb lane drop' : next],
     pushed: ['Changes pushed', 'The coordinator records the landing.'],
@@ -137,7 +145,15 @@ export function landingOf(project) {
 }
 
 function openLane(project) {
-  try { return laneState(project.dir); } catch (e) { return { lane: null, problem: String(e?.message ?? e).split('\n')[0] }; }
+  try {
+    const state = laneState(project.dir);
+    // For partial landings laneState dates the receipts, not the failed rerun.
+    if (state.stage === 'landed in part' && state.checks === 'failed') {
+      const lane = readJson(statePath(project.dir, 'integration/lane/current.json'), null);
+      state.since = lane?.id === state.lane ? lane.result?.at : null;
+    }
+    return state;
+  } catch (e) { return { lane: null, problem: String(e?.message ?? e).split('\n')[0] }; }
 }
 
 // What the page shows on `/p/<project>/pipeline`; `now` is the page clock that ages closed lanes' conflicts.

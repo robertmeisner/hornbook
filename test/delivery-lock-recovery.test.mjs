@@ -25,6 +25,8 @@ function fixture() {
   const content = treeHash(rel);
   writeJson(path.join(rel, 'release.json'), { id: 'test', content, lockFingerprint: 'lock', skills: {}, gates: {} });
   writeJson(path.join(project, '.harness/active.json'), { release: 'test', content, lockFingerprint: 'lock', builder });
+  git(project, 'add', '-f', '.harness/active.json', '.harness/ledger.json', '.harness/bin');
+  git(project, 'commit', '-qm', 'install');
   const dir = path.join(project, '.git/hb');
   fs.mkdirSync(dir, { recursive: true });
   const cli = (args, cwd = project, env = {}) => spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), ...args], {

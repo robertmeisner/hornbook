@@ -1,3 +1,4 @@
+import { readRunJournal } from './run-journal.mjs';
 // Local advice only; hb run --resume rechecks live ownership, release, provenance and spend under its record lock.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,18 +29,12 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   const missingJournal = () => knownStops.length ? blocked(`run journal proof is unavailable for known coordinator stop ${knownStops.join(', ')}; current ledger decisions do not replace its launch proof`, knownStops.length === 1 ? knownStops[0] : null,
     `inspect the original host records and restore ${stateRel(project, 'runs.jsonl')} before continuing; hb task status ${id}`) : null;
   let rows;
-  try { rows = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').filter((s) => s.trim()).map(JSON.parse); }
-  catch (e) { return e.code === 'ENOENT' ? missingJournal() : blocked(`run evidence is unreadable: ${e.message}`); }
-  if (rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) return blocked('run evidence contains an invalid journal entry');
-  const launches = new Map(), pending = new Map();
+  try { rows = readRunJournal(project, id); }
+  catch (error) { return blocked(error.message, null, 'ask the coordinator to inspect the original host records privately'); }
+  const launches = new Map();
   for (const row of rows) {
-    if (currentWorkflow(row.workflow) !== 'hornbook-task' || row.deliveryLaunch?.task !== id) continue;
-    const proof = row.deliveryLaunch;
-    if (!row.run) pending.set(proof.branch, proof);
-    else { pending.delete(proof.branch); launches.set(row.run, proof); }
+    if (row.run && currentWorkflow(row.workflow) === 'hornbook-task' && row.deliveryLaunch?.task === id) launches.set(row.run, row.deliveryLaunch);
   }
-  const pendingLaunch = () => blocked('a source launch has no run id; resolve that launch before continuing');
-  if (inspectProofless && pending.size) return pendingLaunch();
   for (const row of rows.filter((r) => currentWorkflow(r.workflow) === 'hornbook-task' && r.artifacts && !launches.has(r.run))) {
     let record;
     try { record = read(path.join(row.artifacts, 'run-record.json')); }
@@ -53,7 +48,6 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
     if (recovery?.action === 'stale') continue;
     return recovery || blocked('a task run has no managed host launch proof; restore its evidence before retrying', row.run);
   }
-  if (pending.size) return pendingLaunch();
   if (!launches.size) return missingJournal();
   const sources = [...launches].map(([run, proof]) => {
     const artifacts = rows.filter((r) => r.run === run && currentWorkflow(r.workflow) === 'hornbook-task' && r.artifacts).at(-1)?.artifacts;

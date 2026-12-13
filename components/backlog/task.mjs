@@ -27,6 +27,7 @@ import { blobPath, readEvidence, sha256 as bytesDigest } from './lib/evidence.mj
 import { REVIEW_FILE, cycleOf, fold, nextReviewId, parseQuestions, readReviews, validateReview } from './lib/goals.mjs';
 import { DEFAULT_HALF_LIFE_DAYS, LOG_FILE, LOG_STATUSES, flagged, isDay, nextId, optionKey, replay, utcDay, validHalfLife, weight } from './lib/optimisation.mjs';
 import { assertStoreSeparate, lockName, manifestName, showState, stateName, statePath, stateRel, currentWorkflow, sharedWorkflowFile } from './lib/names.mjs';
+import { readRunJournal } from './lib/run-journal.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
 import { parseTaskArgs } from './lib/task-args.mjs';
 import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
@@ -2826,9 +2827,9 @@ const commands = {
       const criterion = Number(opts.criterion);
       if (opts.done === undefined && !t.sections.acceptance?.[criterion - 1]) throw refuse('criterion does not exist on the current task version');
       if (valid.some((r) => r.type === 'interpretation' && r.run === opts.run && r.question === opts.question)) throw refuse('this question already has a decision; use scope-change for a new answer');
-      let lines, record, provenance, diagnostic, context, pending = [], paused = false;
+      const lines = readRunJournal(call.project, id);
+      let record, provenance, diagnostic, context, pending = [], paused = false;
       try {
-        lines = fs.readFileSync(statePath(call.project, 'runs.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
         const line = lines.filter((r) => r.run === opts.run && currentWorkflow(r.workflow) === 'hornbook-task' && r.artifacts).at(-1);
         if (!line) throw new Error('no run line');
         let recordError = null;
@@ -3279,6 +3280,7 @@ const commands = {
     if (STAGE[d.stage] >= STAGE.VERIFY) return reply('integrates', {}, `${id} is ${d.stage}; it integrates as it is, so nothing was merged; its branch is refreshed only at IMPLEMENTING or REVIEW.`);
     if (!['IMPLEMENTING', 'REVIEW'].includes(d.stage)) return reply('ineligible', {}, `${id} is ${d.stage}; a task branch is refreshed only at IMPLEMENTING or REVIEW, so nothing was merged.`);
 
+    readRunJournal(call.project, id);
     const active = activeRelease();
     if (!active) throw new Error(`cannot read the active release from ${stateRel(call.project, 'active.json')}; nothing was merged. Run hb doctor, activate a release, then run this command again.`);
 

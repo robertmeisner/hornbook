@@ -1,3 +1,4 @@
+import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
@@ -678,6 +679,9 @@ export async function deliver(project, id, actor, {
     };
 
     let state = read();
+    if (['READY', 'IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
+      try { readRunJournal(project, id); } catch (error) { return stop(error.message, state); }
+    }
     // The source run of this call, once it reached VERIFY: under admission auto the call goes on into the integration.
     let source = null;
     if (state.status.condition === 'PAUSED') return stop('task is paused', state);

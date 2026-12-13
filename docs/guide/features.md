@@ -9,6 +9,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 ## What you get
 
 - A backlog in your own repository, on the `hb/backlog` Git branch, with every approval, review and acceptance recorded.
+- [Delivery lock recovery](maintainers.md#delivery-lock-recovery) lets the project coordinator preview and preserve a damaged shared lock before reopening delivery.
 - `hb ui` opens one read-only page for your named projects (each view has its own guide page, linked below; the page as a whole: [Seeing what is going on](runs.md#seeing-what-is-going-on)):
   - land on the [Overview](ui-overview.md) (`/p/<project>/overview` or `/overview` for All projects) for Needs you, stages and flow, run and landing counts, tasks accepted in the last 24 h, open failures with retries and Quality and cost on demand
   - see every task as a card in its stage column in the Tasks view at `/p/<project>/tasks`, after Needs you and With agents; stage chips reach a column in one click, headers stay in view; Done shows its newest 8; live runs ([Tasks guide page](ui-tasks.md))

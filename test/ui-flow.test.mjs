@@ -483,3 +483,114 @@ test('active pair stays outside both scroll boxes and model length leaves Time g
   assert.ok(!barOf(html, 'short').replace(/<[^>]*>/g, '').includes(name));
   for (const key of ['tx', 'tw']) assert.equal(varOf(timeBarOf(html, 'short'), key), varOf(timeBarOf(draw('a'), 'short'), key));
 });
+
+const reviewRun = () => [
+  step('verify', [], { lane: 'Check' }),
+  ...[1, 2, 3].flatMap(r => [
+    step(`review-r${r}`, r === 1 ? ['verify'] : [`fix-r${r - 1}`, 'verify'], { lane: 'Review', model: 'astra' }),
+    step(`fix-r${r}`, [`review-r${r}`], { lane: 'Fix', state: r === 3 ? 'pending' : 'completed' }),
+  ]),
+  step('final-gate', ['fix-r1', 'fix-r2', 'fix-r3'], { lane: 'Finish', state: 'pending' }),
+];
+
+for (const mode of ['flow', 'time']) test(`${mode} routes three review rounds clear of bars and other branches`, () => {
+  const nodes = reviewRun();
+  const html = renderFlow({ nodes });
+  const chart = mode === 'flow' ? flowOf(html) : timeOf(html);
+  const unit = trackOf(chart, mode) / 100;
+  const boxes = nodes.map(n => {
+    const bar = mode === 'flow' ? barOf(chart, n.id) : timeBarOf(chart, n.id);
+    const left = varOf(bar, mode[0] + 'x') * unit;
+    return { left, right: left + varOf(bar, mode[0] + 'w') * unit, y: ['Check', 'Review', 'Fix', 'Finish'].indexOf(n.lane) + 0.5, id: n.id };
+  });
+  const paths = [...chart.matchAll(/<g class="edge" [^>]*from="([^"]+)" [^>]*to="([^"]+)"><path [^>]*? d="([^"]+)"([^>]*)/g)];
+  assert.deepEqual(paths.map(([, a, b]) => [a, b]), nodes.flatMap(n => n.deps.map(d => [d, n.id])));
+  const segments = [];
+  for (const [, from, to, path] of paths) {
+    const [, start, row] = path.match(/^M([\d.]+) ([\d.]+)/);
+    let x = start * unit, y = +row;
+    for (const [, axis, value] of path.matchAll(/([HV])([\d.]+)/g)) {
+      const horizontal = axis === 'H';
+      const next = horizontal ? value * unit : +value;
+      const at = horizontal ? y : x;
+      const [lo, hi] = [horizontal ? x : y, next].sort((a, b) => a - b);
+      for (const box of boxes) {
+        if ([from, to].includes(box.id)) continue;
+        const hit = horizontal ? Math.abs(at - box.y) < 0.3 && hi > box.left && lo < box.right
+          : at > box.left && at < box.right && lo < box.y + 0.3 && hi > box.y - 0.3;
+        assert.ok(!hit, `${from} to ${to} crosses ${box.id}`);
+      }
+      for (const s of segments) if (s.axis === axis && s.at === at) {
+        assert.ok(Math.min(hi, s.hi) - Math.max(lo, s.lo) <= (horizontal ? 14 : 0.1), `${from} to ${to} shares a track with ${s.link}`);
+      }
+      segments.push({ axis, at, lo, hi, link: from + ' to ' + to });
+      if (horizontal) x = next;
+      else y = next;
+    }
+    const target = boxes.find(b => b.id === to);
+    assert.ok(Math.abs(target.left - x) < 1 && y === target.y);
+  }
+  assert.equal(new Set(paths.filter(([, a]) => a === 'verify').map(m => m[4].match(/var\(--chroma-\d\)/)?.[0])).size, 3);
+  for (const [, a, b, , style] of paths) assert.equal(style.includes('stroke-dasharray'), ['fix-r3', 'final-gate'].includes(b), a + ' to ' + b);
+});
+
+test('unreached sources stay dashed through folded steps and reached joins', () => {
+  for (const state of ['skipped', 'pending', 'completed']) {
+    const nodes = [step('start'), step('check', ['start'], { state, bookkeeping: true }), step('join', ['check'])];
+    const html = renderFlow({ nodes });
+    for (const [chart, count] of [[flowOf(html), 2], [timeOf(html), 1]]) {
+      const paths = [...chart.matchAll(/<path class="e-(?:time|flow)"[^>]+/g)];
+      assert.equal(paths.length, count);
+      for (const [path] of paths) assert.equal(path.includes('stroke-dasharray'), state !== 'completed', path);
+    }
+    assert.match(timeOf(html), /data-time-from="start" data-time-to="join"/);
+  }
+});
+
+function runningGroom() {
+  const definition = parseDefinition(fs.readFileSync(new URL('../.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml', import.meta.url), 'utf8'), 'hornbook-groom');
+  const graph = buildGraph({ definition, events: [], now: 0, run: { id: 'groom', status: 'running' },
+    record: { nodes: { provenance: 'completed', load: 'completed', 'baseline-check': 'completed', 'split-state': 'completed',
+      'context-pack': 'completed', 'draft-r1': 'running' }, gates: { provenance: 'completed', 'baseline-check': 'completed', 'split-state': 'completed' } } });
+  for (const n of graph.nodes) if (n.state !== 'pending') n.durationMs = 1000;
+  return renderFlow(graph);
+}
+
+const grooming = runningGroom();
+for (const mode of ['flow', 'time']) {
+  const chart = mode === 'flow' ? flowOf(grooming) : timeOf(grooming);
+  const paths = [...chart.matchAll(/<g class="edge" [^>]*from="([^"]+)" [^>]*to="([^"]+)"><path [^>]*? d="([^"]+)"([^>]*)/g)];
+  test(`${mode} separates long groom branches while draft-r1 runs`, () => {
+    const unit = trackOf(chart, mode) / 100;
+    const tracks = [], columns = [];
+    const height = pxOf(chart, 'row');
+    assert.ok(paths.some(([, , to]) => to === 'integrity'));
+    for (const [, from, to, path] of paths) {
+      let [, x, y] = path.match(/^M([\d.]+) ([\d.]+)/);
+      for (const [, axis, value] of path.matchAll(/([HV])([\d.]+)/g)) {
+        if (axis === 'V') {
+          const lo = Math.min(y, value), hi = Math.max(y, value);
+          for (const s of columns) if (s.x === x && s.from !== from && s.to !== to) {
+            const shared = (Math.min(hi, s.hi) - Math.max(lo, s.lo)) * height;
+            assert.ok(shared < 17, `${from} → ${to} shares ${shared}px vertically with ${s.from} → ${s.to}`);
+          }
+          columns.push({ x, lo, hi, from, to });
+          y = value;
+          continue;
+        }
+        const lo = Math.min(x, value), hi = Math.max(x, value);
+        for (const s of tracks) if (s.y === y) {
+          const shared = (Math.min(hi, s.hi) - Math.max(lo, s.lo)) * unit;
+          assert.ok(shared < 17, `${from} → ${to} shares ${shared}px with ${s.link}`);
+        }
+        tracks.push({ y, lo, hi, link: from + ' → ' + to });
+        x = value;
+      }
+    }
+  });
+  test(`${mode} distinguishes incoming groom branches even from busy forks`, () => {
+    const join = paths.filter(([, , to]) => to === 'grill-risk-fresh-r2');
+    assert.equal(join.length, mode === 'flow' ? 3 : 2);
+    assert.equal(new Set(join.map(m => m[4].match(/--chroma-\d/)[0])).size, join.length);
+  });
+}

@@ -47,7 +47,7 @@ const small = (n) => n.bookkeeping || n.state === 'skipped';
 const GAP = 24; // px, between two Flow columns, where the lines turn
 // The px a bar needs to show its name in full: padding, border (an AI or person step's left edge 3 px wider), icon,
 // name, then a 4 px gap and each other part (with `words`, a Flow bar's model and state word, DH-1767, DH-1794).
-const minOf = (n, squeezed, words) => (small(n) ? MARK : Math.ceil(32 + (isAgent(n) || isPerson(n) ? 3 : 0) + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
+const minOf = (n, squeezed, words) => (small(n) ? MARK : Math.ceil((words && modelOf(n) ? 40 : 32) + (isAgent(n) || isPerson(n) ? 3 : 0) + n.id.length * CHAR_WIDTH + (n.gate ? 17 : 0) + (n.id === squeezed ? 12 : 0)
   + [words && n.state !== 'running' ? modelOf(n) : '', passOf(n), words ? stateWord(n.state) : '', duration(n.durationMs ?? NaN) ?? ''].filter(Boolean).reduce((w, t) => w + 4 + t.length * TEXT_WIDTH, 0)));
 const round2 = (x) => Math.round(x * 100) / 100;
 const pct = (x) => `${round2(x)}%`;
@@ -78,8 +78,8 @@ function schedule(nodes, level, length) {
 // Where each step sits in both modes, and the one step over half the wall time drawn shorter (`squeezed`); `fixed` sets
 // the box (px) of a run's Time chart, whose bars show no state word, instead of the Flow columns' sum. DH-1793: a Flow
 // column is as wide as its widest step needs, plus GAP, so a column of bookkeeping marks only is narrow. DH-1795: a Time
-// bar is laid out in px, as wide as its time on one scale across the box or its name needs, starting where the bars it
-// waits for end as drawn; the track grows past the box instead of clamping a bar.
+// bar is laid out in px, as wide as its time on one scale across the box or its name needs, starting one connector gap after the bars it
+// waits for; the track grows past the box instead of clamping a bar.
 function place(nodes, level = levels(nodes), fixed = null) {
   const real = (n) => (n.state === 'pending' ? 0 : n.durationMs ?? 0); // a step that has not started has no time
   const first = schedule(nodes, level, real);
@@ -103,11 +103,11 @@ function place(nodes, level = levels(nodes), fixed = null) {
   const tx = new Map(), tw = new Map(), scale = fixed / (plan.wall || 1);
   if (fixed !== null) {
     for (const n of [...nodes].sort((a, b) => level.get(a.id) - level.get(b.id))) {
-      tx.set(n.id, Math.max(0, ...n.deps.map((d) => (tx.get(d) ?? 0) + (tw.get(d) ?? 0))));
+      tx.set(n.id, Math.max(0, ...n.deps.map((d) => tx.has(d) ? tx.get(d) + tw.get(d) + GAP : 0)));
       tw.set(n.id, Math.max(min.get(n.id), Math.min(cap, scale * (plan.end.get(n.id) - plan.start.get(n.id)))));
     }
   }
-  const track = fixed === null ? at[cols - 1] + bar[cols - 1] + GAP : Math.max(fixed, ...nodes.map((n) => tx.get(n.id) + tw.get(n.id)));
+  const track = fixed === null ? at[cols - 1] + bar[cols - 1] + GAP : Math.max(fixed, ...nodes.map((n) => tx.get(n.id) + tw.get(n.id) + GAP));
   const pos = new Map(nodes.map((n) => {
     const l = level.get(n.id);
     const time = fixed === null ? {} : { tx: (100 * tx.get(n.id)) / track, tw: up2((100 * tw.get(n.id)) / track) };
@@ -118,7 +118,8 @@ function place(nodes, level = levels(nodes), fixed = null) {
 
 const TIME = 960; // px, a run's Time box: with its 120 px lane label within the 1,098 px chart box at a 1440 px window
 
-const overlap = (a, b, x, w) => a[x] < b[x] + b[w] - 0.01 && b[x] < a[x] + a[w] - 0.01;
+// Leave room for turns even between independent Time bars sharing a row.
+const overlap = (a, b, x, w, gap) => a[x] < b[x] + b[w] + gap && b[x] < a[x] + a[w] + gap;
 // Per mode: its position and width keys, its row key and its connector class.
 const MODE = { f: { x: 'fx', w: 'fw', edge: 'e-flow' }, t: { x: 'tx', w: 'tw', edge: 'e-time' } };
 const posStyle = (p, modes) => modes.map((m) => `--${MODE[m].x}:${pct(p[MODE[m].x])};--${MODE[m].w}:${pct(p[MODE[m].w])}`).join(';');
@@ -138,19 +139,21 @@ function roundsOf(nodes) {
   });
 }
 
+const reached = n => ['completed', 'running', 'waiting', 'failed', 'stopped'].includes(n.state);
+
 // A round that was not needed draws no step; with `fold` (a run's Time chart, DH-1584) neither does a small step. An edge
 // through them runs from their nearest drawn ancestors.
 function drawnOf(all, { fold = false } = {}) {
   const rounds = roundsOf(all);
   const hidden = new Map(rounds.filter((r) => r.skipped).flatMap((r) => r.steps.map((n) => [n.id, n])));
   if (fold) for (const n of all) if (small(n) && !hidden.has(n.id)) hidden.set(n.id, n);
-  const drawnDeps = (deps, seen = new Set()) => [...new Set(deps.flatMap((d) => {
+  const drawnDeps = (deps, seen = new Set(), taken = false) => [...new Set(deps.flatMap((d) => {
     if (!hidden.has(d)) return [d];
-    if (seen.has(d)) return [];
+    if (seen.has(d) || (taken && !reached(hidden.get(d)))) return [];
     seen.add(d);
-    return drawnDeps(hidden.get(d).deps, seen);
+    return drawnDeps(hidden.get(d).deps, seen, taken);
   }))];
-  return { rounds, nodes: all.filter((n) => !hidden.has(n.id)).map((n) => ({ ...n, deps: drawnDeps(n.deps) })) };
+  return { rounds, nodes: all.filter((n) => !hidden.has(n.id)).map((n) => ({ ...n, deps: drawnDeps(n.deps), taken: new Set(drawnDeps(n.deps, new Set(), true)) })) };
 }
 const wordOf = (n) => `<span class="st-word">${esc(stateWord(n.state))}</span>`;
 const laneOf = (n) => n.lane || 'Steps';
@@ -166,6 +169,91 @@ const linkTo = (n, attrs, body, { consoleUrl, runId, stepHref, current }) => {
   const href = transcriptOf(consoleUrl, runId, n.id);
   return href ? `<a ${attrs} href="${esc(href)}" ${newTab(`${n.id}, ${n.state}: transcript`)}${mark}>${body}</a>` : `<div ${attrs}${mark}>${body}</div>`;
 };
+
+// Coordinates match the SVG: percentages across, row units down. Cross each intervening
+// row in a free column, changing columns only in the gutters between bars.
+function connectors(list, pos, row, track, m, data) {
+  const { x, w, edge } = MODE[m];
+  const px = 100 / track;
+  const boxes = new Map(list.map(n => {
+    const p = pos.get(n.id), r = row.get(n.id);
+    return [n.id, { left: round2(p[x]), right: round2(p[x]) + p[w], y: r.lane + r[m] + 0.5,
+      reached: reached(n), incoming: [], outgoing: [] }];
+  }));
+  const vertical = new Map(), horizontal = new Map();
+  function column(y, candidates, through = false) {
+    const bars = [...boxes.values()].filter(b => b.y === y);
+    const used = vertical.get(y) ?? [];
+    const clear = v => bars.every(b => v < b.left - 2 * px || v > b.right + 2 * px);
+    const free = v => v > 0 && v < 100 && clear(v) && used.every(u => Math.abs(u - v) >= 3 * px);
+    let v = candidates.find(free);
+    if (through) {
+      for (let d = 4 * px; v === undefined && d < 100; d += 4 * px) {
+        v = [candidates[0] + d, candidates[0] - d].find(free);
+      }
+    }
+    if (v === undefined) {
+      const nearby = [...(vertical.get(y - 1) ?? []), ...(vertical.get(y + 1) ?? [])];
+      v = candidates.find(c => clear(c) && nearby.every(u => Math.abs(u - c) >= 3 * px))
+        ?? candidates.find(clear) ?? 100 - 8 * px;
+    }
+    vertical.set(y, [...used, v]);
+    return v;
+  }
+  let rowHeight = 40;
+  function gutter(y, a, b) {
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    const used = horizontal.get(y) ?? [];
+    const busy = new Set(used.filter(s => s.hi >= lo && s.lo <= hi).map(s => s.slot));
+    let slot = 0;
+    while (busy.has(slot)) slot++;
+    horizontal.set(y, [...used, { lo, hi, slot }]);
+    // Alternate above and below the divider. Leave 12px for each half-bar and 3px clearance.
+    const offset = Math.ceil(slot / 2) * (slot % 2 ? -3 : 3);
+    rowHeight = Math.max(rowHeight, 30 + 2 * Math.abs(offset));
+    return () => `V${y + offset / rowHeight}H${round2(b)}`;
+  }
+  const ports = (end, sign) => [12, 8, 4, 16].map(d => end + sign * d * px);
+  function route({ a, b, start, end }) {
+    if (a.y === b.y && Math.abs(b.left - a.right - GAP * px) < px) {
+      return () => `M${round2(a.right)} ${a.y}H${round2((a.right + b.left) / 2)}V${b.y}H${b.left}`;
+    }
+    const dir = Math.sign(b.y - a.y) || 1;
+    const startPath = `M${round2(a.right)} ${a.y}H${round2(start)}`;
+    const turns = [];
+    let last = start;
+    for (let y = a.y + dir; (b.y - y) * dir > 0; y += dir) {
+      const next = column(y, [last], true);
+      if (next !== last) turns.push(gutter(y - dir / 2, last, next));
+      last = next;
+    }
+    if (Math.abs(end - last) > px) turns.push(gutter(b.y - dir / 2, last, end));
+    return () => startPath + turns.map(turn => turn()).join('') + `V${b.y}H${b.left}`;
+  }
+  // Reserve the short, straight connections before routing longer forks around them.
+  const links = list.flatMap(n => n.deps.filter(d => boxes.has(d)).map(d => ({
+    n, d, a: boxes.get(d), b: boxes.get(n.id),
+  })));
+  const length = link => link.b.left - link.a.right;
+  const ordered = [...links].sort((a, b) => length(a) - length(b));
+  // Turns at the ends need the space beside their bars. Through traffic can turn elsewhere.
+  for (const link of ordered) {
+    link.start = column(link.a.y, ports(link.a.right, 1));
+    link.end = column(link.b.y, ports(link.b.left, -1));
+  }
+  for (const link of ordered) link.path = route(link);
+  const edges = links.map(({ n, d, a, b, path }) => {
+    const palette = [3, 1, 2, 4];
+    const available = palette.filter(i => !b.incoming.includes(i));
+    const choices = available.length ? available : palette;
+    const color = choices.find(i => !a.outgoing.includes(i)) ?? choices[a.outgoing.length % choices.length];
+    a.outgoing.push(color);
+    b.incoming.push(color);
+    const quiet = a.reached && b.reached && n.taken.has(d) ? '' : ' stroke-dasharray="4 4" opacity="0.62"';
+    return `<g class="edge" ${data}from="${esc(d)}" ${data}to="${esc(n.id)}"><path class="${edge}" d="${path()}" stroke="color-mix(in srgb,var(--chroma-${color}) 78%,var(--text))"${quiet}/></g>`;
+  }).join('');
+  return { edges, rowHeight };
+}
 
 // A run's step graph (a plan is drawn by renderPlan, DH-1688); `consoleUrl` and `runId` link each step to its transcript,
 // `stepHref(id)` links it to its card instead and `current` marks the selected step; `chips` maps a round number to its
@@ -200,7 +288,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
       for (const n of lane.steps) {
         const p = pos.get(n.id), at = { lane: total };
         for (const m of modes) {
-          let r = taken[m].findIndex((group) => !group.some((q) => overlap(p, q, MODE[m].x, MODE[m].w)));
+          let r = taken[m].findIndex((group) => !group.some((q) => overlap(p, q, MODE[m].x, MODE[m].w, 20 * 100 / track)));
           if (r < 0) { r = taken[m].length; taken[m].push([]); }
           taken[m][r].push(p);
           at[m] = r;
@@ -226,12 +314,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
     };
     const laneHtml = lanes.map((l) => `<div class="lane" data-lane="${esc(l.name)}" style="--rows:${l.rows};${hue(order.get(l.name))}"><span class="lane-name">${esc(l.name)}</span><div class="lane-track">${l.steps.map(bar).join('')}</div></div>`).join('');
     // One connector per dependency edge: from the end of the step waited for to the start of the step that waited.
-    const y = (id, m) => row.get(id).lane + row.get(id)[m] + 0.5;
-    const path = (a, b, m) => { const { x, w } = MODE[m], x1 = a[x] + a[w], x2 = b[x]; return `M${round2(x1)} ${y(a.id, m)}H${round2((x1 + x2) / 2)}V${y(b.id, m)}H${round2(x2)}`; };
-    const edges = list.flatMap((n) => n.deps.filter((d) => pos.has(d)).map((d) => {
-      const a = { ...pos.get(d), id: d }, b = { ...pos.get(n.id), id: n.id };
-      return `<g class="edge" ${data}from="${esc(d)}" ${data}to="${esc(n.id)}">${modes.map((m) => `<path class="${MODE[m].edge}" d="${path(a, b, m)}"/>`).join('')}</g>`;
-    })).join('');
+    const { edges, rowHeight } = connectors(list, pos, row, track, modes[0], data);
     // A round's band covers its drawn steps in this chart; a chart holding none of them draws no band for it.
     const bands = rounds.filter((r) => r.ran && r.steps.some((n) => pos.has(n.id))).map((r) => {
       const c = chips.get(r.round);
@@ -246,7 +329,7 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
       return `<div class="cycle pos w" ${data}cycle="${esc(name)}" style="${posStyle(span(drawn), modes)}">${esc(name)} · limit ${Math.max(...numbers)} · settled in round ${ran.at(-1).round}</div>`;
     }).join('');
     const box = kind === 'time' ? 'time' : 'flow';
-    return `<div class="${box}-scroll"><div class="${box}-chart" style="--cols:${cols};--rows:${total};--track:${track}px"><div class="flow-cycles">${brackets}</div><div class="flow-over">${bands}</div><div class="flow-lanes">${laneHtml}</div><svg class="flow-edges" viewBox="0 0 100 ${total}" preserveAspectRatio="none" aria-hidden="true">${edges}</svg></div></div>`;
+    return `<div class="${box}-scroll"><div class="${box}-chart" style="--cols:${cols};--rows:${total};--track:${track}px;--row:${rowHeight}px"><div class="flow-cycles">${brackets}</div><div class="flow-over">${bands}</div><div class="flow-lanes">${laneHtml}</div><svg class="flow-edges" viewBox="0 0 100 ${total}" preserveAspectRatio="none" aria-hidden="true">${edges}</svg></div></div>`;
   };
   const checks = [...new Set(all.filter((n) => n.round !== null).map((n) => n.id.match(CHECK)?.[1]).filter(Boolean))];
   // DH-1584: a run's cycle ends in a step named after it (src/build.mjs), so a round's own `fix-check-rN` draws no bracket.
@@ -429,7 +512,7 @@ export function renderTimeBlock(graph, { wallMs = null } = {}) {
 // plan's cards and the time shares come into view as they scroll in. Reduced motion leaves every animation out. An AI or
 // person step's left edge (DH-1767) comes after the state colours, so it stays on a run.
 export const FLOW_STYLE = `
-.flow{--row:30px;--label:120px}
+.flow{--label:120px}
 .flow-mode{position:absolute;opacity:0;width:1px;height:1px}
 .fm-label{display:inline-block;padding:3px 14px;border:1px solid var(--glass-line);background:var(--glass-2);font-size:var(--text-sm);font-weight:600;cursor:pointer;color:var(--muted);transition:background .2s,color .2s}
 .fm-label:first-of-type{border-radius:var(--radius-pill) 0 0 var(--radius-pill)}.fm-label:last-of-type{border-radius:0 var(--radius-pill) var(--radius-pill) 0;margin-left:-1px}.fm-label:only-of-type{border-radius:var(--radius-pill);margin-left:0}
@@ -450,8 +533,8 @@ export const FLOW_STYLE = `
 .lane-track{position:relative;flex:1}
 .flow .pos{position:absolute;left:var(--fx)}.flow .w{width:var(--fw)}
 .time-chart .pos{left:var(--tx)}.time-chart .w{width:var(--tw)}
-:is(.flow-bar,.time-bar){top:calc(var(--rf) * var(--row) + 3px);min-width:var(--min);height:calc(var(--row) - 6px);display:flex;align-items:center;gap:4px;padding:0 6px;box-sizing:border-box;overflow:hidden;white-space:nowrap;border:1px solid var(--glass-line);border-radius:var(--radius-sm);background:var(--glass-2);color:var(--text);font-size:var(--text-xs);text-decoration:none;z-index:1;box-shadow:inset 2px 0 0 var(--lane);transition:border-color .2s,box-shadow .2s}
-.time-bar{top:calc(var(--rt) * var(--row) + 3px)}
+:is(.flow-bar,.time-bar){top:calc(var(--rf) * var(--row) + var(--row) / 2 - 12px);min-width:var(--min);height:24px;display:flex;align-items:center;gap:4px;padding:0 6px;box-sizing:border-box;overflow:hidden;white-space:nowrap;border:1px solid var(--glass-line);border-radius:var(--radius-sm);background:var(--glass-2);color:var(--text);font-size:var(--text-xs);text-decoration:none;z-index:1;box-shadow:inset 2px 0 0 var(--lane);transition:border-color .2s,box-shadow .2s}
+.time-bar{top:calc(var(--rt) * var(--row) + var(--row) / 2 - 12px)}
 :is(a.flow-bar,a.time-bar):hover{border-color:color-mix(in srgb,var(--accent) 55%,transparent);box-shadow:inset 2px 0 0 var(--lane),var(--glow)}
 :is(.flow-bar,.time-bar) .name{font-family:var(--font-mono);font-weight:600}
 :is(.flow-bar,.time-bar) .pass{color:var(--accent);font-weight:600}:is(.flow-bar,.time-bar) .dur{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
@@ -473,8 +556,8 @@ export const FLOW_STYLE = `
 .band-label{position:absolute;top:4px;left:6px;font-size:var(--text-xs);font-weight:600;white-space:nowrap}
 .cycle{top:4px;height:calc(var(--row) - 8px);box-sizing:border-box;border:1px solid;border-bottom:0;border-image:var(--chroma) 1;font-size:var(--text-xs);text-align:center;color:var(--muted);white-space:nowrap}
 .flow-edges{position:absolute;left:var(--label);top:calc(2 * var(--row));width:calc(100% - var(--label));height:calc(var(--rows) * var(--row));overflow:visible;pointer-events:none;z-index:0;filter:drop-shadow(0 0 3px var(--ca-1))}
-.flow-edges path{fill:none;stroke:var(--chroma-2);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
-.flow-edges .e-time{display:none;stroke:var(--chroma-3)}.time-chart .e-time{display:inline}
+.flow-edges path{fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.flow-edges .e-time{display:none}.time-chart .e-time{display:inline}
 .round-skip{margin:6px 0 0}
 :is(.flow-bar,.time-bar,.fl-step)[aria-current]{outline:2px solid var(--accent);outline-offset:1px}
 body:has(.step-panel :target) :is(.flow-bar,.time-bar,.fl-step)[aria-current]{outline:none}

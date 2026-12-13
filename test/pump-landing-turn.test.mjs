@@ -53,7 +53,7 @@ test('a start cut off at its ten-minute limit returns the existing failure', asy
 test('a checked lane lands during the next cycle’s starts, once', async () => {
   process.env.START_MS = '500';
   const calls = [], ready = [], lines = [];
-  const checked = Promise.withResolvers();
+  const checking = Promise.withResolvers(), checked = Promise.withResolvers();
   const memo = { said: new Set(), tried: new Set(), refused: new Map() };
   const cycle = () => pumpCycle({ actor, builds: 3, grooms: 0, land: true, memo, now: 1, say: line => lines.push(line), io: {
     runs: () => [], recorded: () => new Map(), brief: () => ({ claims: [], next: [] }),
@@ -70,12 +70,13 @@ test('a checked lane lands during the next cycle’s starts, once', async () => 
       calls.push(sub);
       if (sub === 'status') return { lane: null };
       if (sub === 'prep') return { ok: true, steps: tasks.map(task => ({ task })), lines: [] };
-      if (sub === 'check') return checked.promise;
+      if (sub === 'check') { checking.resolve(); return checked.promise; }
       if (sub === 'land') return { ok: true, tasks: ['DH-4'], integration: 'main', lines: [] };
       throw new Error(sub);
     },
   } });
   const first = await cycle();
+  await checking.promise;
   ready.push('DH-1', 'DH-2', 'DH-3');
   const second = await cycle();
   assert.equal(second.builds, 3, lines.join('\n'));

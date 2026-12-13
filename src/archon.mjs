@@ -2364,6 +2364,7 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
         lines, mechanism: crossRunResume(release),
       });
       if (recovery.action === 'blocked') {
+        if (!recovery.source) throw new Error(recovery.reason);
         throw refused(`${task}'s latest run (${recovery.source.run}) stopped on a coordinator item: ${recovery.reason} Nothing has answered it since. Record the decision in the task's Implementation Notes (hb task save ${task} --as ${actor}), have the PO record it with hb task interpret ${task} --run ${recovery.source.run}, or pass it as this run's message, then start the rerun again; nothing launched.`, 'stop-unanswered');
       }
     }
@@ -3243,7 +3244,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before
   // either can start a supervisor or Archon.
-  if (deliveryLaunch) readRunJournal(project, task);
+  if (deliveryLaunch && kind === 'hornbook-task') readRunJournal(project, task);
   if (deliveryLaunch && !guardedTaskLaunch) writeDeliveryLine(project, { workflow, deliveryLaunch });
   // Printed here, so every launcher shows the warning before the run it starts.
   for (const warning of prep.warnings) console.error(warning);
@@ -4556,6 +4557,7 @@ export function crossRunResume(release) {
 // A coordinator stop that nothing has answered since blocks the rerun outright. The decision is recorded on the rerun:
 //   { action: 'resume', code: 'resume', source }                  the session can be continued by the supplied mechanism
 //   { action: 'fresh', code, reason, source }                     the rerun starts fresh for the stated reason
+//   { action: 'blocked', code: 'evidence-unavailable', reason, source: null }  uncertain history
 //   { action: 'blocked', code: 'stop-unanswered', reason, source }  starting the rerun would retry an unanswered stop
 export function resumeDecision({
   task, version, branch, provider, model, runInput = '', contextDigest = null, decisions = [],

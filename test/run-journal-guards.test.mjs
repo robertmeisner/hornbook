@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { answerRun, prepareRecovery, prepareRun, removeMessageFile } from '../src/archon.mjs';
+import { recoverRun } from '../src/detach.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { git, run, task, writeJsonFile } from './backlog-helpers.mjs';
 import { deliverProject, supervisorEnded, writeDeliveryArchonShim } from './deliver-fixture.mjs';
@@ -84,7 +85,7 @@ test('unbound launch keeps next-step and a second managed launch blocked', (t) =
   assert.deepEqual(fs.readFileSync(file), before);
 });
 
-test('stopped run refuses resume and adoption before an attempt', (t) => {
+test('stopped run refuses resume and adoption before an attempt', async (t) => {
   const { p, file, root, art, detail, start } = fixture(t);
   const { deliveryLaunch, message } = start();
   const { branch, baseline, claimBaseline, version, release } = deliveryLaunch;
@@ -97,7 +98,7 @@ test('stopped run refuses resume and adoption before an attempt', (t) => {
   for (const mode of ['resume', 'adopt']) prepare(mode);
   fs.appendFileSync(file, '{');
   const before = fs.readFileSync(file);
-  for (const mode of ['resume', 'adopt']) assert.throws(() => prepare(mode), /runs\.jsonl.*line 3/);
+  for (const mode of ['resume', 'adopt']) await assert.rejects(recoverRun(p, { mode, runId: uuid, actor }), /runs\.jsonl.*line 3/);
   assert.deepEqual(fs.readFileSync(file), before);
 });
 
@@ -109,9 +110,16 @@ test('paused answer keeps files untouched after a recorded decision', async (t) 
   writeJsonFile(art, 'task-context.json', { id, version });
   writeJsonFile(art, 'implement-stop.json', { coordinatorItems: [item], remaining: [item] });
   writeJsonFile(art, 'run-input.json', []);
-  fs.writeFileSync(file, JSON.stringify({ run: uuid, workflow, verdict: 'paused', artifacts: art }) + '\n');
-  task(p, ['interpret', id, '--run', uuid, '--question', item, '--done', 'Confirmed'], { as: meta.po ?? 'claude:coord' });
-  fs.appendFileSync(file, '{');
+  fs.writeFileSync(file, JSON.stringify({ run: uuid, workflow, verdict: 'paused', artifacts: art }));
+  const interpret = ['interpret', id, '--run', uuid, '--question', item, '--done', 'Confirmed'];
+  const as = meta.po ?? 'claude:coord';
+  fs.appendFileSync(file, '\nPRIVATE_SENTINEL');
+  const refusal = task(p, interpret, { as, fail: true });
+  assert.match(refusal, damage);
+  assert.doesNotMatch(refusal, /PRIVATE_SENTINEL/);
+  fs.writeFileSync(file, JSON.stringify({ run: uuid, workflow, verdict: 'paused', artifacts: art }));
+  task(p, interpret, { as });
+  fs.appendFileSync(file, '\n{');
   const snapshot = () => fs.readdirSync(art).map(name => [name, fs.readFileSync(path.join(art, name))]);
   const before = snapshot();
   const wait = { kind: 'attention', nodeId: 'implement-decision-wait', form: 'message', pauseId: 'occ-1', waitingSince: '2026-01-01T00:00:00.000Z' };

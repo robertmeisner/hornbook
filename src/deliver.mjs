@@ -680,7 +680,7 @@ export async function deliver(project, id, actor, {
 
     let state = read();
     if (['READY', 'IMPLEMENTING', 'REVIEW'].includes(state.status.stage)) {
-      try { readRunJournal(project, id); } catch (error) { return stop(error.message, state); }
+      try { readRunJournal(project); } catch (error) { return stop(error.message, state); }
     }
     // The source run of this call, once it reached VERIFY: under admission auto the call goes on into the integration.
     let source = null;
@@ -734,6 +734,9 @@ export async function deliver(project, id, actor, {
       if (actor === 'pool:agents' || !(taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) return stop('actor is not the task coordinator or PO', state);
       if (['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(state.status.stage)) {
         await settleBindings();
+        if (state.status.stage !== 'VERIFY') {
+          try { readRunJournal(project, id); } catch (error) { return stop(error.message, state); }
+        }
         const held = await inspectOperatorStops();
         if (held) return held;
       }

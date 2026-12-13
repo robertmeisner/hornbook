@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { currentWorkflow, statePath, stateRel } from './names.mjs';
 
-const inspect = 'ask the coordinator to inspect the original host records and hb ui privately before retrying';
+const inspect = 'Ask the coordinator to inspect the original host records and hb ui privately before retrying';
 
 // Decisions need the whole history. Reporting can still extract intact rows independently.
 export function readRunJournal(project, task) {
@@ -12,7 +12,7 @@ export function readRunJournal(project, task) {
     if (error.code === 'ENOENT') return [];
     throw new Error(`Cannot read ${file}. ${inspect}`);
   }
-  const rows = [], pending = new Map();
+  const rows = [], pending = new Set();
   const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   for (let start = 0, line = 1; start < bytes.length; line++) {
     const newline = bytes.indexOf(10, start);
@@ -32,9 +32,9 @@ export function readRunJournal(project, task) {
     if (task && currentWorkflow(row.workflow) === 'hornbook-task' && row.deliveryLaunch?.task === task) {
       const branch = row.deliveryLaunch.branch;
       if (row.run) pending.delete(branch);
-      else pending.set(branch, line);
+      else pending.add(branch);
     }
   }
-  if (pending.size) throw new Error(`${file} line ${pending.values().next().value}: a source launch has no run id; ${inspect}`);
+  if (pending.size) throw new Error('a source launch has no run id; resolve that launch before continuing');
   return rows;
 }

@@ -769,7 +769,11 @@ for (const foreground of [true, false]) test(`the naming barrier covers ${foregr
   assert.match(named.stderr + named.stdout, new RegExp(UUID));
   assert.equal(calls('run').length, 1, 'the competitor cannot spawn before the printed ID is listed');
   const message = calls('run')[0].at(-1);
+  const transcript = path.join(STATE, 'logs', `${UUID}.jsonl`);
+  fs.mkdirSync(path.dirname(transcript), { recursive: true });
+  fs.writeFileSync(transcript, '');
   publishStandInState(fs, STATE, { runs: [{ id: UUID, workflow_name: 'hornbook-groom', user_message: message, status: 'running',
+    transcript_path: transcript,
     metadata: { execution_owner: { host: os.hostname(), pid: who.pid }, workflow_source: { origin: project } } }] });
   if (foreground) {
     await until(() => !fs.existsSync(path.join(project, '.git/hb/delivery.lock')), 'the project lock to be released');
@@ -778,6 +782,7 @@ for (const foreground of [true, false]) test(`the naming barrier covers ${foregr
   const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
   state.runs.find((row) => row.id === UUID).status = 'completed';
   publishStandInState(fs, STATE, state);
+  fs.appendFileSync(transcript, '{"type":"workflow_complete"}\n');
   who.sock.end();
   await first.done;
 });

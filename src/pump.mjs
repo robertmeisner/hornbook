@@ -7,7 +7,7 @@
 // selected and no new finding. For a repaired task at REVIEW the task's coordinator also confirms the repair recheck with
 // no selected finding even when it adds blockers, starts the code adjudication of that recorded recheck's findings, and
 // confirms one that accepts every one of them, so the repair build follows (DH-1865).
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
@@ -180,7 +180,7 @@ export function launchOutcomes(project) {
 //   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
 //   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
 //   and without it no delivery retrospective starts
-//   optimiseReview?() -> { counts, needsCoordinator } of hb optimise review (DH-1742), or a promise of it, or throws; the
+//   optimiseReview?(signal) -> { counts, needsCoordinator } of hb optimise review (DH-1742), or a promise of it, or throws; the
 //   real one is a promise of hb optimise review run as a process of its own (DH-1869); optional, and without it the pump
 //   reviews nothing
 //   adjudicated?(id, run) -> { receipt, counted } of the adjudication receipt naming the run, or null; optional, none without it
@@ -1034,12 +1034,15 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   if (io.optimiseReview && !memo.landing && !memo.review && !memo.handover && (memo.reviewDay !== day || memo.landedSinceReview)) {
     memo.reviewDay = day;
     memo.landedSinceReview = false;
-    memo.review = new Promise((resolve) => resolve(io.optimiseReview())).then(({ counts: c, needsCoordinator = [] }) => {
+    const controller = new AbortController();
+    memo.reviewController = controller;
+    memo.review = new Promise((resolve) => resolve(io.optimiseReview(controller.signal))).then(({ counts: c, needsCoordinator = [] }) => {
       say(`optimisation review: ${c.measured} measured, ${c.kept} kept, ${c.dropped} dropped, ${c.stillMeasuring} still measuring, ${c.improvementsFiled} improvements filed, ${c.draftsWritten} hb drafts`);
       for (const line of needsCoordinator) say(line);
     }).catch((e) => {
+      if (controller.signal.aborted) return;
       need(`optimise-review:${e.message}`, `the optimisation review failed: ${String(e.message).slice(0, 300)}; run hb optimise review --as ${actor} once the cause is fixed`);
-    }).finally(() => { memo.review = null; });
+    }).finally(() => { memo.review = null; memo.reviewController = null; });
   }
 
   // (h) DH-1758: when DH-1757's flow facts name landing as the bottleneck, one NEEDS COORDINATOR line at most once per 24
@@ -1744,10 +1747,17 @@ export function projectIo(project, actor) {
     max: () => taskScript(project, ['next', '--parallel', '1', '--json']).max,
     retro: () => readRetroFacts(project),
     // hb optimise review as a process of its own, so cycles go on beside it (DH-1869); its result, or its last stderr line.
-    async optimiseReview() {
-      const r = await runAsync(process.execPath, [HB, 'optimise', 'review', '--as', actor, '--json', '--project', project], { cwd: project, ...startEnv(process.env) });
-      if (!r.ok) throw new Error(r.error?.message ?? (r.stderr.trim().split('\n').pop() || `exited ${r.status}`));
-      return JSON.parse(r.stdout);
+    async optimiseReview(signal) {
+      const args = [HB, 'optimise', 'review', '--as', actor, '--json', '--project', project];
+      const stdout = await new Promise((resolve, reject) => {
+        // A spawn AbortSignal reports an error before close. Wait for the child to end before handing over.
+        const child = execFile(process.execPath, args, { cwd: project, ...startEnv(process.env), windowsHide: true, maxBuffer: Infinity }, (error, out, stderr) => {
+          if (error) reject(new Error(stderr.trim().split('\n').pop() || error.message));
+          else resolve(out);
+        });
+        signal?.addEventListener('abort', () => child.kill(), { once: true });
+      });
+      return JSON.parse(stdout);
     },
     releaseOn: () => pumpReleaseOn(project),
     // DH-1856: the commit time of hb release's newest "Activate <release>" commit on origin's integration branch, as the
@@ -1829,6 +1839,7 @@ export async function pump(project, actor, {
       if (why && (!memo.landing || c === limit || memo.olderHb)) {
         // A landing in flight ends before the hand-over, so the new pump never meets this pump's lane; a review in flight
         // ends too, so the new pump's first review never runs beside it.
+        memo.reviewController?.abort();
         await memo.landing;
         await memo.review;
         const left = limit - c + 1;

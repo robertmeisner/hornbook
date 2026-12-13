@@ -42,6 +42,12 @@ test('pathHolders derives only running tasks among tasks with claim receipts', (
   }));
   const backlog = model(specs);
   for (const { id, stage } of specs) backlog.tasks.get(id).meta.status = stage;
+  const branch = 'refs/remotes/origin/hb/task/DH-1';
+  backlog.refs = new Map([[branch, 'accepted']]);
+  backlog.receipts.get('DH-1').push(
+    { type: 'verify', file: 'verification', reviewedHead: 'accepted' },
+    { type: 'owner-decision', outcome: 'accept', verify: 'verification' },
+  );
   // The closed task retains its claim receipt after release.
   backlog.receipts.get('DH-3').push({ type: 'release' });
   const calls = [];
@@ -57,6 +63,13 @@ test('pathHolders derives only running tasks among tasks with claim receipts', (
     { id: 'DH-4', paths: ['src/3'], by: 'claimed by codex:w3' },
   ]);
   assert.deepEqual(calls, ['DH-2', 'DH-4']);
+
+  // A push changes the derived stage before the ledger status catches up.
+  backlog.refs.set(branch, 'new');
+  specs[0].stage = 'REVIEW';
+  calls.length = 0;
+  assert.deepEqual(pathHolders(backlog)[0], { id: 'DH-1', paths: ['src/0'], by: 'claimed by codex:w0' });
+  assert.deepEqual(calls, ['DH-1', 'DH-2', 'DH-4']);
 });
 
 // The AC 8 fixture.

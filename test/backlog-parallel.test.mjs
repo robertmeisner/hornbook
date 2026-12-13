@@ -2,11 +2,13 @@
 // The rules run in the test process on a small model; two end-to-end tests cover the script's reads and writes.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { BUILTIN, PARALLEL_DEFAULTS, claimChecks, parallelSettings, pathHolders, pathOverlap, proposeSet, withAdditive } from '../components/backlog/lib/groom.mjs';
 import { taskSize } from '../components/backlog/lib/format.mjs';
-import { git, ledgerTip, makeReady, refine, run, setup, task } from './backlog-helpers.mjs';
+import { git, ledgerTip, makeProject, makeReady, refine, run, setup, task } from './backlog-helpers.mjs';
 
 const COORD = 'claude:coord';
 const PERSON = 'human:robert';
@@ -36,16 +38,30 @@ function model(specs) {
   return { tasks, derived, children: new Map(), parents: new Map(), receipts: new Map(specs.filter((s) => s.by).map((s) => [s.id, [{ type: 'claim' }]])) };
 }
 
+function putRef(backlog, ref, sha) {
+  git(backlog.root, 'update-ref', ref, sha);
+  backlog.refs.set(ref, sha);
+}
+
 test('pathHolders derives only running tasks among tasks with claim receipts', () => {
-  const specs = ['DONE', 'IMPLEMENTING', 'CLOSED', 'REVIEW'].map((stage, i) => ({
+  const specs = ['DONE', 'IMPLEMENTING', 'CLOSED', 'REVIEW', 'DONE', 'DONE'].map((stage, i) => ({
     id: `DH-${i + 1}`, stage, paths: [`src/${i}`], by: `codex:w${i}`,
   }));
   const backlog = model(specs);
   for (const { id, stage } of specs) backlog.tasks.get(id).meta.status = stage;
   const branch = 'refs/remotes/origin/hb/task/DH-1';
-  backlog.refs = new Map([[branch, 'accepted']]);
+  backlog.root = makeProject().project;
+  const accepted = git(backlog.root, 'rev-parse', 'HEAD');
+  git(backlog.root, 'commit', '-qm', 'refresh', '--allow-empty');
+  const refresh = git(backlog.root, 'rev-parse', 'HEAD');
+  backlog.refs = new Map();
+  putRef(backlog, 'refs/remotes/origin/main', refresh);
+  putRef(backlog, branch, refresh);
+  // DH-5 has no branch. DH-6 predates acceptance receipts.
+  putRef(backlog, 'refs/remotes/origin/hb/task/DH-6', accepted);
+  backlog.receipts.set('DH-6', [{ type: 'migrated', legacyStage: 'DONE', claim: { implementer: 'codex:w5' } }]);
   backlog.receipts.get('DH-1').push(
-    { type: 'verify', file: 'verification', reviewedHead: 'accepted' },
+    { type: 'verify', file: 'verification', reviewedHead: accepted },
     { type: 'owner-decision', outcome: 'accept', verify: 'verification' },
   );
   // The closed task retains its claim receipt after release.
@@ -65,11 +81,40 @@ test('pathHolders derives only running tasks among tasks with claim receipts', (
   assert.deepEqual(calls, ['DH-2', 'DH-4']);
 
   // A push changes the derived stage before the ledger status catches up.
-  backlog.refs.set(branch, 'new');
+  git(backlog.root, 'commit', '-qm', 'new work', '--allow-empty');
+  putRef(backlog, branch, git(backlog.root, 'rev-parse', 'HEAD'));
   specs[0].stage = 'REVIEW';
   calls.length = 0;
   assert.deepEqual(pathHolders(backlog)[0], { id: 'DH-1', paths: ['src/0'], by: 'claimed by codex:w0' });
   assert.deepEqual(calls, ['DH-1', 'DH-2', 'DH-4']);
+});
+
+test('pathHolders checks merged branches once per effective target on the private route', (t) => {
+  const targets = ['main', 'old', 'stable', 'stable'];
+  const backlog = model(targets.map((_, i) => ({ id: `DH-${i}`, stage: 'DONE', by: 'codex:w' })));
+  backlog.root = makeProject().project;
+  const ref = (name) => `refs/hb/workflow/private/${name}`;
+  backlog.route = { key: 'private', ref };
+  backlog.refs = new Map();
+  const stable = git(backlog.root, 'rev-parse', 'HEAD');
+  backlog.hb = { integration: 'main', legacyIntegration: 'old', legacyRetiredHead: stable };
+  git(backlog.root, 'commit', '-qm', 'main only', '--allow-empty');
+  const main = git(backlog.root, 'rev-parse', 'HEAD');
+  putRef(backlog, ref('main'), main);
+  putRef(backlog, ref('stable'), stable);
+  for (const [i, integration] of targets.entries()) {
+    Object.assign(backlog.tasks.get(`DH-${i}`).meta, { status: 'DONE', integration });
+    putRef(backlog, ref(`hb/task/DH-${i}`), integration === 'stable' ? stable : main);
+  }
+  const queries = [];
+  setGitSpawn({ spawn(command, args, options) {
+    if (args[0] === 'for-each-ref' && args.includes('--merged')) queries.push(args);
+    return spawnSync(command, args, options);
+  } });
+  t.after(() => setGitSpawn());
+  assert.deepEqual(pathHolders(backlog), []);
+  assert.deepEqual(queries.map((args) => args[args.indexOf('--merged') + 1]).sort(), [main, stable].sort());
+  for (const args of queries) assert.ok(args.includes(ref('hb/task')));
 });
 
 // The AC 8 fixture.

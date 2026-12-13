@@ -19,6 +19,8 @@ A consumer customises `hornbook.json` fields, adds its own components and projec
 - **Jev for the two reading checks:** see [Jev mode](models.md#jev-mode).
 - **Planned in Hornbook itself:** adding other coding tools, such as Gemini CLI, through one adapter per tool.
 
+On WSL, hb speeds up Git credential lookups by leaving Windows drive folders such as `/mnt/c/Windows` out of `PATH` only for its own `git fetch`, `git push` and `git ls-remote` commands.
+
 ### Your own version of a workflow skill
 
 Workflows need the skills named in `archon.workflowSkills`, such as `ponytail`: their prompts inline the skill's rules, so a build fails when the skill is missing. A component that supplies one cannot be switched off. `hb component disable <id>` and `hb component set <id> enabled false` refuse before writing anything and name the component and each workflow skill; a disable is refused when a release record maps the skill to the component, either the active release or the candidate left by a failed `hb apply`. `component enable`, `component remove` and `component set` for other keys behave as before.

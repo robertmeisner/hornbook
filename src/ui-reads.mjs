@@ -49,8 +49,16 @@ function startWorker(project, fork, signal) {
   const [, [script], { cwd, env }] = call(project, []);
   const options = { cwd, env, execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] };
   const child = fork ? fork(WORKER, [script], options) : forkProcess(WORKER, [script], { ...options, windowsHide: true });
-  const exited = new Promise((resolve) => { child.once('exit', resolve); child.once('error', resolve); });
+  const { promise: exited, resolve } = Promise.withResolvers();
   const worker = { child, exited, pending: new Map(), next: 0, dead: false, retired: false };
+  const readers = project.readers ??= new Set();
+  readers.add(worker);
+  const stop = () => child.kill();
+  const finish = () => {
+    readers.delete(worker);
+    signal?.removeEventListener('abort', stop);
+    resolve();
+  };
   const settle = (error) => {
     worker.dead = true;
     for (const [, { reject }] of worker.pending) reject(error);
@@ -64,9 +72,16 @@ function startWorker(project, fork, signal) {
     if (error !== undefined) return read.reject(new Error(error));
     try { read.resolve(JSON.parse(stdout)); } catch (e) { read.reject(e); }
   });
-  child.once('error', (e) => { child.kill(); settle(e); });
-  child.once('exit', (code, sig) => settle(new Error(`the hb ui reader ended (${sig ?? `exit ${code}`})`)));
-  signal?.addEventListener('abort', () => child.kill(), { once: true });
+  child.once('error', (e) => {
+    settle(e);
+    if (child.pid) stop();
+    else finish(); // A failed spawn has no exit event.
+  });
+  child.once('exit', (code, sig) => {
+    finish();
+    settle(new Error(`the hb ui reader ended (${sig ?? `exit ${code}`})`));
+  });
+  signal?.addEventListener('abort', stop, { once: true });
   return worker;
 }
 
@@ -89,6 +104,8 @@ export function runScript(project, args, { signal, fork } = {}) {
 // reads go to that worker; adoptAside(project): the page has moved to the newer revision, so that worker becomes the
 // page's and the old one ends once it has answered every read it holds.
 export function aside(project, over = {}) {
+  // Both copies track every live reader, including those still exiting after adoption.
+  project.readers ??= new Set();
   return Object.defineProperty({ ...project, ...over }, 'worker', { get: () => project.aside, set: (worker) => { project.aside = worker; } });
 }
 
@@ -96,14 +113,18 @@ export function adoptAside(project) {
   const old = project.worker;
   project.worker = project.aside ?? null;
   project.aside = null;
-  if (!old || old === project.worker) return;
+  if (!old || old.dead || old === project.worker) return;
   old.retired = true;
   if (!old.pending.size) old.child.kill();
 }
 
 // Ends each project's workers and waits for them to exit, so a stopped page leaves no reader running.
 export function endReaders(projects) {
-  return Promise.all(projects.flatMap(({ worker, aside: side }) => [worker, side]).map((worker) => worker && (worker.child.kill(), worker.exited)));
+  const workers = projects.flatMap(({ readers }) => [...(readers ?? [])]);
+  return Promise.all(workers.map(({ child, exited }) => {
+    child.kill();
+    return exited;
+  }));
 }
 
 // The same command, waited for: the start-time `report` read, which picks the page's pinned revision, uses it.

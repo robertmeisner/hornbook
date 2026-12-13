@@ -38,7 +38,7 @@ function retryTime(value) {
 export function nowNext({ id, status, logTime = -Infinity, workflow, drawn, summary, quota, hasDecisionItems, journal, readRecord, ctx }) {
   const nodes = summary?.graph.nodes ?? [];
   const now = ctx.now;
-  const step = nodes.find((n) => ['running', 'waiting'].includes(n.state)) ?? null;
+  const step = summary?.activeStep;
   const usual = step && workflow ? usualStep(journal, readRecord, workflow, base(step.id), ctx.limits?.measured ?? LIMITS.measured) : null;
   const elapsed = step?.startedAt != null ? Math.max(0, now - step.startedAt) : null;
   const rounds = Math.max(0, ...(drawn.definition?.nodes ?? []).map((n) => Number(String(n?.id ?? '').match(ROUND)?.[2] ?? 0)));
@@ -73,12 +73,37 @@ export function nowNext({ id, status, logTime = -Infinity, workflow, drawn, summ
     ['What to do', action]];
   return `<section class="run-now" id="now-next" aria-label="Now and next"><h2>Now and next</h2>
 <dl class="now-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
-${details('Commands', `<ul class="now-commands">${commands.map(([c, description]) => `<li>${description}<div><code class="now-cmd">${esc(c)}</code><button type="button" class="now-copy" aria-label="Copy the command">Copy</button></div></li>`).join('')}</ul>`)}
+<div data-key="run-commands">${details('Commands', `<ul class="now-commands">${commands.map(([c, description]) => `<li>${description}<div><code class="now-cmd">${esc(c)}</code><button type="button" class="now-copy" aria-label="Copy the command">Copy</button></div></li>`).join('')}</ul>`)}</div>
 <script>${COPY}</script><style>${STYLE}</style></section>`;
 }
 
-const COPY = `document.querySelectorAll('.now-copy').forEach(function(b){b.onclick=function(){var t=b.previousElementSibling.textContent;
-(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){b.textContent='Copied'},function(){b.textContent='Select and copy'});setTimeout(function(){b.textContent='Copy'},1500)}})`;
+const COPY = `// The live swap tries to focus Copy before it reopens Commands. Retry once after the swap.
+document.addEventListener('focusin', (event) => {
+  const button = event.target.closest('.now-copy');
+  if (!button) return;
+  const part = button.closest('[data-live]');
+  const command = button.previousElementSibling.textContent;
+  const observer = new MutationObserver(() => {
+    observer.disconnect();
+    if (document.activeElement !== document.body) return;
+    const next = [...part.querySelectorAll('.now-copy')].find(b => b.previousElementSibling.textContent === command);
+    next?.focus({ preventScroll: true });
+  });
+  observer.observe(part, { childList: true });
+  button.addEventListener('blur', () => queueMicrotask(() => {
+    if (button.isConnected) observer.disconnect();
+  }), { once: true });
+});
+document.addEventListener('click', function(event){
+  const b = event.target.closest('.now-copy');
+  if (!b) return;
+  const text = b.previousElementSibling.textContent;
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(
+    () => { b.textContent = 'Copied'; },
+    () => { b.textContent = 'Select and copy'; }
+  );
+  setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+});`;
 
 // The block's own style, so the view's style (read when src/ui-workflows.mjs loads) needs nothing from this module.
 const STYLE = `.run-now{margin:12px 0 0;padding-top:12px;border-top:1px solid var(--glass-line)}

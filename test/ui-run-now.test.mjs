@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
 import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { openUi } from '../src/ui.mjs';
@@ -193,6 +194,20 @@ test('commands', async (t) => {
   });
   const pages = await Promise.all([ID(1), ID(2), ID(3), ID(9)].map((id) => page(url, `/p/shop/workflows/run/${id}`)));
   const [running, decision, groom, settled] = pages.map(blockOf);
+  let click, copied;
+  const document = {
+    querySelectorAll: () => [],
+    addEventListener(type, handler) { if (type === 'click') click = handler; },
+  };
+  vm.runInNewContext(running.match(/<script>([\s\S]*?)<\/script>/)[1], {
+    document, navigator: { clipboard: { async writeText(text) { copied = text; } } }, setTimeout() {},
+  });
+  const button = {
+    previousElementSibling: { textContent: `hb run --cancel ${ID(1)}` },
+    closest(selector) { return selector === '.now-copy' ? this : null; },
+  };
+  click?.({ target: button });
+  assert.equal(copied, button.previousElementSibling.textContent, 'a replacement button copies its command');
   const command = (block, text) => block.includes(`<code class="now-cmd">${text}</code><button type="button" class="now-copy" aria-label="Copy the command">Copy</button>`);
   for (const [id, block] of [[ID(1), running], [ID(2), decision], [ID(3), groom]]) {
     // DH-1885: the commands sit in a closed Commands fold.

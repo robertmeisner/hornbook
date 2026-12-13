@@ -22,7 +22,15 @@ test('list reuses both delivered diffs after a ledger write', () => {
     advance(project, id, 'DONE');
     return digest;
   });
-  fs.rmSync(path.join(commonDir(project), 'hb/cache'), { recursive: true });
+  // Keep the unrelated patch-id answers populated by delivery.
+  const root = path.join(commonDir(project), 'hb/cache');
+  for (const dir of fs.readdirSync(root)) {
+    const file = path.join(root, dir, 'answers.json');
+    if (!fs.existsSync(file)) continue;
+    const answers = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const key of Object.keys(answers)) if (key.startsWith('d:')) delete answers[key];
+    fs.writeFileSync(file, JSON.stringify(answers));
+  }
   function list() {
     let diffs = 0;
     const spawn = cp.spawnSync;

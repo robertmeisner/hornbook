@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { preloadEnv } from './runtime-fakes.cjs';
+import { nodeProgram, preloadEnv } from './runtime-fakes.cjs';
 
 const CLI = path.resolve('bin/hb.mjs');
 const current = ['--since', '2026-11-01T12:00Z', '--until', '2026-11-04T13:00+01:00'];
@@ -37,10 +37,10 @@ function invoke(project, args, env = {}) {
   });
 }
 // A source-only reference even when test:bin redirects direct CLI starts to the executable.
-function source(project, setup = '', env = {}) {
+function source(project, setup = '', env = {}, after = '') {
   const script = path.join(TEST_TMP, 'metrics-source.mjs');
-  fs.writeFileSync(script, `${setup}\nawait import(${JSON.stringify(pathToFileURL(CLI).href)});`);
-  return spawnSync(process.execPath, [script, 'metrics', ...current, '--json'], {
+  fs.writeFileSync(script, `${setup}\nawait import(${JSON.stringify(pathToFileURL(CLI).href)});\n${after}`);
+  return spawnSync(nodeProgram(), [script, 'metrics', ...current, '--json'], {
     cwd: project, encoding: 'utf8', env: { ...process.env, ...env }, windowsHide: true,
   });
 }
@@ -401,10 +401,28 @@ test('a pending Metrics write completes before dispatch returns', () => {
       setImmediate(() => { pending = false; done?.(); });
       return true;
     };
-    await import(${JSON.stringify(pathToFileURL(CLI).href)});
-    if (pending) throw Error('Metrics returned before stdout completed');
-  `);
+  `, {}, "if (pending) throw Error('Metrics returned before stdout completed');");
   success(result);
+});
+
+test('Metrics keeps closed pipes quiet and reports other write errors once', () => {
+  const f = fixture('pipe-errors');
+  for (const code of ['EPIPE', 'ENOSPC']) {
+    const result = source(f.project, `
+      process.stdout.write = (data, done) => {
+        const error = Object.assign(Error('${code}'), { code: '${code}' });
+        setImmediate(() => {
+          done?.(error);
+          process.stdout.emit('error', error);
+        });
+        return false;
+      };
+    `);
+    assert.equal(result.status, code === 'EPIPE' ? 0 : 1, result.stderr);
+    assert.equal(result.stdout, '');
+    assert.deepEqual(result.stderr.split('\n').filter(line => /stdout|EPIPE|ENOSPC/.test(line)),
+      code === 'EPIPE' ? [] : ['hb: stdout: ENOSPC']);
+  }
 });
 
 test('compiled evidence uses the matching digest even without source files', () => {
@@ -459,7 +477,10 @@ test('a long read reports progress on stderr while a slow reader receives one JS
   const closed = once(child, 'close');
   let stderr = '', stdout = '';
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
-  child.stdout.setEncoding('utf8').on('data', chunk => {
+  // Hold the pipe until output is buffered, then yield between chunks.
+  child.stdout.setEncoding('utf8');
+  await once(child.stdout, 'readable');
+  child.stdout.on('data', chunk => {
     child.stdout.pause();
     stdout += chunk;
     setImmediate(() => child.stdout.resume());

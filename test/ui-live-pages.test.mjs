@@ -24,18 +24,25 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   const dir = install(shop());
   const checkout = fs.realpathSync(dir);
   const settled = ID.slice(0, -1) + '2';
-  writeJournal(dir, b, [{ run: ID, task: 'DH-1' }, { run: settled, verdict: 'passed' }]);
+  const failed = ID.slice(0, -1) + '3';
+  const other = ID.slice(0, -1) + '4';
+  writeJournal(dir, b, [{ run: other }, { run: failed, task: 'DH-1' }, { run: ID, task: 'DH-1' }, { run: settled, verdict: 'passed' }]);
   const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }] });
   t.after(() => stub.close());
   const run = { ...runObject({ id: ID, status: 'running', origin: checkout, codebase: stub.codebases[0], startedAt: 0 }), current_step_name: 'implement' };
   let now = T0 + 12 * MIN;
   const runRead = async (_, id) => {
+    if (id === other || id === failed) {
+      const origin = id === other ? '/other' : '/tmp/hb-workflow-source-test';
+      return { ...runObject({ id, origin, codebase: stub.codebases[0], status: 'failed', endedAt: 10 * MIN }),
+        nodes: [{ nodeId: 'implement', state: 'failed' }] };
+    }
     assert.equal(id, ID);
-    return { ...run, nodes: [{ nodeId: run.current_step_name, state: 'running' }] };
+    return { ...run, nodes: [{ nodeId: run.current_step_name, state: run.status }] };
   };
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: null, extra: { now: () => new Date(now), runRead, runList: async () => ({ runs: [run] }) } }));
+  const promise = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: null, extra: { now: () => new Date(now), runRead, runList: async () => ({ runs: run.status === 'running' ? [run] : [] }) } }));
   promise.catch(() => {});
   t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
   const url = await pageUrl(out);
@@ -84,6 +91,26 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   now += MIN;
   run.current_step_name = 'review-r1';
   assert.deepEqual(parts(await page(url, address)), ['run-review-r1']);
+  now += MIN;
+  run.status = 'completed';
+  const finishing = await page(url, address);
+  assert.ok(/<h1>.*Finishing/.test(finishing), 'the page shows Finishing until the verdict arrives');
+  assert.ok(/class="run-summary">.*DH-1.*1 of 1 steps done/.test(finishing));
+  assert.ok(finishing.includes('Started <time datetime="2026-12-01T10:00:00.000Z"'));
+  assert.equal(parts(finishing).length, 1);
+  assert.notEqual(parts(finishing)[0], 'run-review-r1');
+  assert.ok(script(finishing));
+  await t.test('a launch cannot expose another checkout’s run detail', async () => {
+    const foreign = await page(url, `/p/shop/workflows/run/${other}`);
+    assert.ok(!foreign.includes('failed at implement') && !/<h1>.*Failed/.test(foreign));
+  });
+  const stopped = await page(url, `/p/shop/workflows/run/${failed}`);
+  assert.ok(/<h1>.*Failed/.test(stopped) && script(stopped), 'a failure also waits for its verdict');
+  assert.ok(stopped.includes('took 10 min 00 s') && !stopped.includes('running for'));
+  writeJournal(dir, b, [{ run: ID, task: 'DH-1', verdict: 'passed' }, { run: settled, verdict: 'passed' }]);
+  const finished = await page(url, address);
+  assert.ok(/<h1>.*Passed/.test(finished));
+  assert.deepEqual(parts(finished), []);
   for (const address of [`/p/shop/workflows/run/${settled}`, '/p/shop/tasks?links=1']) {
     const body = await page(url, address);
     assert.deepEqual(parts(body), [], `${address} has no live part`);

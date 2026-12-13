@@ -157,7 +157,16 @@ test('Archon operator stops require resolution of the same occurrence', t => {
   const occurrence = JSON.stringify([run.completed_at, null]);
   appendRunsLine(p, { run: uuid, workflow: run.workflow_name, operatorStop: { reason: 'outcome_unknown', occurrence } });
   appendRunsLine(p, { run: uuid, occurrence, operatorStopResolution: 'abandoned' });
-  cli(preview);
+  cli(preview, /operator stop/i);
+  writeJsonFile(root, 'listing', { total: 1, runs: [{ ...run, status: 'completed', metadata: {} }] });
+  cli(preview, /operator stop/i);
+  const cancelled = { ...run, status: 'cancelled', metadata: {} };
+  writeJsonFile(root, 'listing', { total: 1, runs: [cancelled] });
+  const reviewed = JSON.parse(cli(preview)).token;
+  writeJsonFile(root, 'listing', { total: 1, runs: [run] });
+  cli(apply(reviewed), /operator stop/i);
+  writeJsonFile(root, 'listing', { total: 1, runs: [cancelled] });
+  cli(apply(reviewed));
   run.completed_at = '2026-01-03T00:00:00Z';
   writeJsonFile(root, 'listing', { total: 1, runs: [run] });
   cli(preview, /operator stop/i);

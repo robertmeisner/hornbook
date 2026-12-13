@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { runRows } from '../components/backlog/lib/groom.mjs';
 import { journalIdentity, journalReview, reviewText, scanJournal } from '../components/backlog/lib/run-journal.mjs';
 import { workflowStep } from './agent-session.mjs';
-import { archonJson, isOperatorStop, operatorStops, otherEngineTaskRows, stopOccurrence } from './archon.mjs';
+import { archonJson, isOperatorStop, operatorStops, otherEngineTaskRows } from './archon.mjs';
 import { authorize, directory, readRegular, windowsPrivacy } from './delivery-lock-recovery.mjs';
 import { blocking, journalFiles, lockDir } from './integrate.mjs';
 import { launchesOf } from './quota-failover.mjs';
@@ -119,11 +119,10 @@ function reconcile(project, { review, rows }, held) {
   } catch { conflict('Cannot verify Archon inventory'); }
   for (const run of inventory) {
     if (ACTIVE.includes(run.status) || run.status === 'paused' || run.possibleConflict) conflict('Active or uncertain Archon run');
-    if (isOperatorStop(run)) {
-      const stop = stops.get(run.id);
-      if (!stop?.operatorStopResolution || stop.operatorStop.occurrence !== stopOccurrence(run) ||
-          currentWorkflow(stop.workflow) !== currentWorkflow(run.workflow_name)) conflict('Unresolved Archon operator stop');
-    }
+    const stop = stops.get(run.id);
+    if (isOperatorStop(run) || (stop && currentWorkflow(stop.workflow) !== currentWorkflow(run.workflow_name)) ||
+        (stop?.operatorStopResolution === 'abandoned' && run.status !== 'cancelled'))
+      conflict('Unresolved or conflicting Archon operator stop');
     if (currentWorkflow(run.workflow_name) === 'hornbook-task' &&
         (!launches.has(run.id) || !settled.has(run.id) || taskIdInRun(run.user_message) !== launches.get(run.id)))
       conflict('Archon build lacks a matching host launch and result');

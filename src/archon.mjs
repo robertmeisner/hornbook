@@ -1525,7 +1525,7 @@ const sameCheckout = (one, two) => typeof one === 'string' && typeof two === 'st
 const stopDisplay = (value) => typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 1200) : '';
 const stopTask = (value) => String(value ?? '').match(/^Backlog task ([\w-]+) /)?.[1] ?? null;
 const failedWithUnknownOutcome = (event) => event.event_type === 'workflow_failed' && event.data?.exit_reason === 'outcome_unknown';
-export const stopOccurrence = (detail) => JSON.stringify([detail.completed_at ?? null, detail.metadata?.execution_claim ?? null]);
+const stopOccurrence = (detail) => JSON.stringify([detail.completed_at ?? null, detail.metadata?.execution_claim ?? null]);
 
 // Called with the record lock held. Verify the run independently of how far its steps got through Hornbook's gates.
 function recordOperatorStop(project, runId, detail, read, started, known) {

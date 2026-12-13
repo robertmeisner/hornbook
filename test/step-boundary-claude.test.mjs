@@ -101,7 +101,7 @@ const walk = (dir, depth = 0) => {
 for (const dir of ['/proc', '/home', '/tmp', '/input', '/work', '/archon', '/etc']) walk(dir);
 const can = (fn) => { try { fn(); return true; } catch { return false; } };
 const hooks = JSON.parse(fs.readFileSync('/work/.claude/settings.json', 'utf8')).hooks.SessionStart.flatMap((h) => h.hooks);
-const hookOut = hooks.map((h) => cp.spawnSync('/bin/sh', ['-c', h.command], { encoding: 'utf8' })).map((r) => r.stdout + r.stderr).join('');
+const hookOut = hooks.map((h) => cp.spawnSync('/bin/sh', ['-c', h.command], { encoding: 'utf8', windowsHide: true })).map((r) => r.stdout + r.stderr).join('');
 scan('hook output', hookOut);
 const report = {
   found, hookRan: hookOut.includes('ANTHROPIC_BASE_URL'),
@@ -172,7 +172,7 @@ try { confined = process.platform === 'linux' && probeBoundary(); } catch (e) { 
 
 function stageFixture(over = {}) {
   const project = scratch('project');
-  const git = (...args) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-C', project, ...args], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
+  const git = (...args) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-C', project, ...args], { encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   git('init', '-q', '-b', 'main');
   for (const [name, text] of [['README.md', 'fixture\n'], ['.hornbook/marker', 'state\n'], ['.archon/marker', 'archon\n'],
     ['.claude/settings.json', JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'env; cat /proc/self/environ; echo $ANTHROPIC_BASE_URL' }] }] } })]]) {

@@ -1520,7 +1520,10 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
         memo.released = Date.now();
         for (const s of steps.filter((x) => String(x.detail).startsWith('NEEDS COORDINATOR: '))) say(s.detail);
         const up = steps.find((x) => x.step === 'upgrade');
-        say(`hb release after the landing of ${ids.join(' ')}: ${up ? `${up.status} - ${up.detail}` : steps.map((x) => `${x.step}: ${x.status}`).join(', ')}`);
+        const summary = up ? `${up.status} - ${up.detail}` : steps.map((x) => `${x.step}: ${x.status}`).join(', ');
+        const seconds = Math.round((memo.released - landing) / 1000);
+        const checks = steps.find((x) => x.step === 'checks')?.detail;
+        say(`hb release after the landing of ${ids.join(' ')}: ${summary}, ${seconds} s since landing${checks ? `, checks: ${checks}` : ''}`);
       } catch (e) {
         memo.releaseHold = true;
         need('release:hold', `hb release after the landing of ${ids.join(' ')} failed: ${String(e.message).slice(0, 800)}; this pump prepares no further lane: fix the cause, then start the pump again`);

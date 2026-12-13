@@ -79,11 +79,12 @@ function runRows(p, { listed, active, drawnById }, titles, now) {
 
 // The page's kept task list (the Backlog's start read): its tasks, or the error of a failed read. All projects reads it
 // only when a task needs a title; a project's page always, for its stage row (DH-1737).
-async function tasksOf(p, read, running, all) {
-  if (all && !p.done?.length && !p.needsYou?.length && !running.some((r) => r.task)) return { tasks: [] };
+async function tasksOf(p, read, running, attempts, all) {
+  if (all && !p.done?.length && !p.needsYou?.length && ![...running, ...attempts].some((r) => r.task)) return { tasks: [] };
   try {
-    const list = await fromMemory(p, read, [listArgs(p)]);
-    return { tasks: list(listArgs(p)).tasks ?? [] };
+    const args = attempts.some(a => a.task) ? ['list', '--all', '--ref', p.ledger, '--no-fetch'] : listArgs(p);
+    const list = await fromMemory(p, read, [args]);
+    return { tasks: list(args).tasks ?? [] };
   } catch (e) {
     return { tasks: [], error: e?.message ?? String(e) };
   }
@@ -262,12 +263,12 @@ function reasonCell(reason) {
 
 function attemptState(p, a) {
   if (a.later?.cancelledBy) return `Stopped on purpose · ${esc(a.later.cancelledBy)}`;
-  if (a.later?.done) return `<a href="/p/${encodeURIComponent(p.key)}/task/${encodeURIComponent(a.task)}">Task done</a>`;
+  if (a.later?.done || a.later?.closed) return `<a href="/p/${encodeURIComponent(p.key)}/task/${encodeURIComponent(a.task)}">Task ${a.later.closed ? 'closed' : 'done'}</a>`;
   if (a.later) return `<a href="${runHref(p, a.later.run)}">${a.later.label}</a>`;
   return `<strong>Open</strong>${a.waitsOn ? ` · ${esc(a.waitsOn)}` : ''}`;
 }
 
-const failedRows = (p, attempts, titles) => attempts.map((a) => `<tr class="ov-failed"${a.later ? ' data-settled' : ''}${keyOf('failed', p.key, a.run)}><td class="run-lead">${a.task ? taskLink(p.key, a.task) : 'none recorded'}</td>${titleCell(titles, a.task)}<td>${workflowLink(p, a.run, a.workflow)} ${sign(a.verdict)} · ${attemptState(p, a)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${startedCell(a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
+const failedRows = (p, attempts, titles) => attempts.map((a) => `<tr class="ov-failed"${a.later ? ' data-settled' : ''}${keyOf('failed', p.key, a.run)}><td class="run-lead">${a.task ? taskLink(p.key, a.task) : 'none recorded'}</td>${titleCell(titles, a.task)}<td class="ov-outcome"><span class="ov-nowrap">${workflowLink(p, a.run, a.workflow)} ${sign(a.verdict)}</span> · ${attemptState(p, a)}</td><td>${a.step ? esc(a.step) : dash('the run record names no failed step')}</td>${startedCell(a.started, 'the run record holds no start')}${reasonCell(a.reason)}</tr>`);
 
 // DH-1470: a read in progress keeps the place of what it will show, so the page does not jump when it lands.
 const WAIT = '<span class="ov-value ov-wait" aria-busy="true">Loading…</span>';
@@ -325,7 +326,14 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const unread = projects.filter((p) => p.error).map((p) => `${p.name} cannot be read (${p.error})`);
   const runs = await Promise.all(readable.map((p) => running(p, ctx)));
   const attempts = readable.map((p, i) => failedAttempts(p, runs[i], ctx.now));
-  const lists = await Promise.all(readable.map((p, i) => tasksOf(p, read, [...runs[i].listed, ...attempts[i]], all)));
+  const lists = await Promise.all(readable.map((p, i) => tasksOf(p, read, runs[i].listed, attempts[i], all)));
+  for (const [i, failed] of attempts.entries()) {
+    if (!failed.length) continue;
+    const closed = new Set(lists[i].tasks.filter(t => t.stage === 'CLOSED').map(t => t.id));
+    for (const a of failed) {
+      if (!a.later && closed.has(a.task)) a.later = { closed: true };
+    }
+  }
   const titles = lists.map((l) => new Map(l.tasks.map((t) => [t.id, t.title])));
   const flows = all ? [] : await Promise.all(readable.map((p, i) => flowOf(p, read, lists[i], ctx.now)));
   // A project's page names a failed list read in its stage row; All projects, where titles go missing, here.
@@ -408,6 +416,7 @@ table.ov-table tr.ov-failed>td:first-child{box-shadow:inset 3px 0 0 var(--troubl
 @media (max-width:760px){table.ov-table tr.ov-failed{box-shadow:inset 3px 0 0 var(--trouble)}table.ov-table tr.ov-failed>td:first-child{box-shadow:none}}
 table.ov-table tr.ov-failed[data-settled],table.ov-table tr.ov-failed[data-settled]>td:first-child{box-shadow:none;color:var(--muted)}
 .ov-failed[data-settled] .sign{background:none;color:var(--muted)}
+table.ov-table tr.ov-failed td.ov-outcome{white-space:normal;overflow-wrap:anywhere}
 table.ov-table td.ov-reason{min-width:14em;overflow-wrap:anywhere}
 .ov-reason summary{cursor:pointer}
 .ov-reason-full{margin-top:4px;white-space:pre-wrap;color:var(--muted)}

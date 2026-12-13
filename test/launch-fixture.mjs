@@ -1,3 +1,4 @@
+import { hashFile, walk } from '../src/util.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -90,7 +91,7 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
     if (to !== dir) fs.cpSync(dir, to, { recursive: true });
     writeJsonFile(to, 'release.json', { id, content, lockFingerprint, skills: {}, gates: facts.gates, sessions: facts.sessions, tools });
     writeJsonFile(p, '.harness/active.json', { release: id, content, lockFingerprint, builder });
-    writeJsonFile(p, '.harness/ledger.json', { release: id, files: ledgerFiles(dir), preexisting: {}, reused: {} });
+    writeJsonFile(p, '.harness/ledger.json', { release: id, files: ledgerFiles(dir), preexisting: Object.fromEntries(walk(path.join(dir, 'bin')).map(file => ['.harness/bin/' + file, hashFile(path.join(dir, 'bin', file))])), reused: {} });
   };
   activate('test');
   if (privateRoute) {

@@ -78,6 +78,6 @@ test('finishing', async () => {
   assert.ok(!title(body).includes('Running'), 'not Running');
   const now = body.slice(body.indexOf('<section class="run-now"')).split('</section>')[0];
   assert.match(now, /<dt>Step<\/dt><dd>every step has run<\/dd>/, "Now and next's Step");
-  const above = body.slice(0, body.indexOf('<div class="graph-body">'));
+  const above = visible(body.slice(0, body.indexOf('<div class="graph-body">')));
   for (const s of ['none running', 'settled', 'no step has started yet']) assert.ok(!above.includes(s), `no "${s}" above the step graph`);
 });

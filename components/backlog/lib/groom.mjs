@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { NORMATIVE_SECTIONS, RUN_TEXT_WARN, SECTIONS, openQuestions, taskSize, taskCheckFinding } from './format.mjs';
 import { CLOSED, STAGE, activeClaim, countedReceipts, effectiveRoles, holdsRole, withOwner, ended, lastActivity, versionContinues } from './state.mjs';
+import { workflowRef } from './remotes.mjs';
 import { SETTINGS_FILES, prospectiveRealpath, statePath, within } from './names.mjs';
 
 const ACTIVE = new Set(['REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE']);
@@ -224,8 +225,15 @@ export const byOrdinal = (model) => [...model.tasks.values()].sort((a, b) => (a.
 // receipt, or a migrated receipt carrying a legacy claim, can hold one (activeClaim), so no other task is derived (DH-1386).
 const mayHoldClaim = (model, id) => (model.receipts.get(id) ?? []).some((r) => r.type === 'claim' || (r.type === 'migrated' && r.claim));
 export const pathHolders = (model) => byOrdinal(model).flatMap((t) => {
-  if (t.meta.status === 'DONE' || t.meta.status === 'CLOSED') return [];
-  if (!mayHoldClaim(model, t.id)) return [];
+  if (t.meta.status === CLOSED || !mayHoldClaim(model, t.id)) return [];
+  if (t.meta.status === 'DONE') {
+    // A push after acceptance can put the task back in REVIEW before the next ledger write.
+    const head = model.refs?.get(workflowRef(model, `hb/task/${t.id}`));
+    if (!head) return [];
+    const receipts = model.receipts.get(t.id);
+    const accepted = receipts.findLast((r) => r.type === 'owner-decision' && r.outcome === 'accept');
+    if (accepted && receipts.some((r) => r.type === 'verify' && r.file === accepted.verify && r.reviewedHead === head)) return [];
+  }
   const c = pathClaim(model, t.id);
   return c ? [{ id: t.id, paths: c.paths ?? [], by: `claimed by ${c.actor.id}` }] : [];
 });

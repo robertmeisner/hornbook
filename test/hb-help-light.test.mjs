@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { TEST_TMP } from './temp-root.mjs';
+
+const root = fs.realpathSync(fileURLToPath(new URL('../', import.meta.url)));
+const answers = JSON.parse(fs.readFileSync(new URL('./fixtures/hb-help-light.json', import.meta.url)));
+const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).version;
+const git = (...args) => execFileSync('git', args, { windowsHide: true, cwd: root, encoding: 'utf8' }).trim();
+const revision = git('status', '--porcelain', '--', 'bin', 'src', 'components/backlog/lib', 'package.json') ? 'unknown' : git('rev-parse', 'HEAD');
+
+// Only the entry process gets --import. A forwarded task script has its own module graph.
+const hook = path.join(TEST_TMP, 'trace.mjs');
+const log = path.join(TEST_TMP, 'modules');
+fs.writeFileSync(hook, `
+  import fs from 'node:fs';
+  export async function load(url, context, next) {
+    const result = await next(url, context);
+    if (url.startsWith('file:')) fs.appendFileSync(${JSON.stringify(log)}, url + '\\n');
+    return result;
+  }
+`);
+const preload = 'data:text/javascript,' + encodeURIComponent(`import { register } from 'node:module'; register('${pathToFileURL(hook).href}')`);
+
+function trace(cwd, args) {
+  fs.writeFileSync(log, '');
+  const { stdout, stderr, status, error } = spawnSync(process.execPath, ['--import', preload, 'bin/hb.mjs', ...args], { windowsHide: true, cwd, encoding: 'utf8' });
+  assert.ifError(error);
+  const modules = new Set(fs.readFileSync(log, 'utf8').trim().split('\n').map(url => path.relative(cwd, fileURLToPath(url)).split(path.sep).join('/')).filter(p => !p.startsWith('..')));
+  assert.ok(modules.has('bin/hb.mjs'));
+  const count = prefix => [...modules].filter(p => p.startsWith(prefix)).length;
+  const ui = count('src/ui'), bench = count('src/bench');
+  return { stdout, stderr, status, modules, ui, bench };
+}
+
+test('forwarded task help stays light while ordinary tasks load the full CLI before project checks', () => {
+  for (const args of [['help', 'new'], ['new', '--help']]) {
+    const { stdout, stderr, status, ui, bench } = trace(root, ['task', ...args]);
+    assert.deepEqual({ stdout, stderr, status }, answers['help task new']);
+    assert.equal(ui + bench, 0);
+  }
+  // An empty project exercises startup without depending on the checkout's live backlog.
+  const { status, stderr, ui, bench } = trace(root, ['task', 'list', '--no-fetch', '--project', TEST_TMP]);
+  assert.equal(status, 1, stderr);
+  assert.match(stderr, /this project has no harness yet/);
+  assert.ok(ui && bench, `ordinary task loaded ${ui} UI and ${bench} benchmark modules`);
+});
+
+test('help and version keep their answers without loading dashboard or benchmarks', () => {
+  const pack = ['pack', '--offline', '--ignore-scripts', '--json', '--pack-destination', TEST_TMP];
+  const [{ filename }] = JSON.parse(process.platform === 'win32'
+    ? execFileSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', 'npm.cmd pack --offline --ignore-scripts --json --pack-destination "%PACK_DIR%"'], { windowsHide: true, windowsVerbatimArguments: true, cwd: root, env: { ...process.env, PACK_DIR: TEST_TMP } })
+    : execFileSync('npm', pack, { windowsHide: true, cwd: root }));
+  execFileSync('tar', ['-xzf', filename], { windowsHide: true, cwd: TEST_TMP });
+  const packed = fs.realpathSync(path.join(TEST_TMP, 'package'));
+  const failures = [];
+  for (const cwd of [root, packed]) {
+    const commands = ['--help', '--version'];
+    if (cwd === root) commands.push('', 'help', 'help run', 'run --help', 'help task new', 'help nosuch');
+    for (const command of commands) {
+      const { stdout, stderr, status, modules, ui, bench } = trace(cwd, command ? command.split(' ') : []);
+      const expected = answers[command === 'run --help' ? 'help run' : command === 'help' || !command ? '--help' : command];
+      const expand = s => s.replaceAll('{root}', cwd).replaceAll('{version}', version).replaceAll('{revision}', cwd === root ? revision : 'unknown');
+      assert.deepEqual({ status, stdout, stderr }, { status: expected.status, stdout: expand(expected.stdout), stderr: expand(expected.stderr) }, command);
+      const summary = `${cwd === root ? 'checkout' : 'packed'} hb ${command}: ${modules.size} modules, ${ui} UI, ${bench} benchmark`;
+      console.log(summary);
+      if (ui || bench || (command.startsWith('--') && modules.size > 25)) failures.push(summary);
+    }
+  }
+  assert.deepEqual(failures, []);
+});

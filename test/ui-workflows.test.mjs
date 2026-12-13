@@ -12,7 +12,8 @@ import { openUi } from '../src/ui.mjs';
 import { statePath } from '../src/names.mjs';
 import { LIMITS, WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 import { duration } from '../src/ui-flow.mjs';
-import { startRunsListing } from '../src/archon.mjs';
+import { hashFile, sha256 } from '../src/util.mjs';
+import { rewriteEffort, startRunsListing } from '../src/archon.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { homeRuns, homesShim, setEnv } from './archon-homes-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -785,6 +786,115 @@ const BUILD_STEPS = {
 const BUILD_GATES = { verify: 'completed', 'final-gate': 'completed' };
 // DH-1424: a fact the bar's title names, as `duration 1 min 00 s · cost $0.25 · ...`.
 const fact = (bar, key) => hover(bar)?.split(' · ').find((p) => p.startsWith(`${key} `))?.slice(key.length + 1) ?? null;
+
+test('run bars and cards use recorded models, then the launch profile, and never guess a missing profile', async (t) => {
+  const s = await start(t);
+  const workflow = 'hornbook-task';
+  const standard = path.join(s.dir, '.archon', 'workflows', 'hornbook', workflow, workflow + '.yaml');
+  const variant = statePath(s.dir, 'releases', 'rel-1', 'provider-profiles', 'codex-builds', workflow + '.yaml');
+  for (const [file, model] of [[standard, 'opus'], [variant, 'gpt-6.3-astra']]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `name: hornbook-task
+model: ${model}
+effort: high
+nodes:
+  - id: implement
+    loop:
+      max_iterations: 15
+  - id: review-r1
+    depends_on: [implement]
+    prompt: review
+`);
+  }
+  const digest = hashFile(variant);
+  const profileFacts = { variant: digest, source: digest };
+  const rows = recordedRun(s, ID(201), { steps: {}, files: { 'run-record.json': {
+    run: ID(201), workflow, status: 'completed', verdict: 'passed', nodes: { implement: 'completed' },
+    bindings: { implement: { provider: 'codex', resolvedModel: 'gpt-6.3-astra', effort: 'low' } },
+  } } });
+  rows.push(...recordedRun(s, ID(205), { steps: { 'review-r1': { state: 'completed' } },
+    files: { 'provenance.json': { run: ID(205), release: 'rel-1', profile: { id: 'codex-builds', ...profileFacts } } } }));
+  for (const [n, profile] of [[202, 'codex-builds'], [203, null], [204, 'missing']]) {
+    s.add(runObject({ id: ID(n), status: 'running', origin: s.checkout, codebase: s.cb, nodeIds: ['implement', 'review-r1'] }));
+    rows.push({ launch: 'l-' + n, run: ID(n), workflow });
+    if (profile) rows.push({ run: ID(n), workflow, profile: { id: profile, ...profileFacts } });
+  }
+  journalOf(s.dir, rows);
+  for (const [n, step, expected] of [[201, 'implement', 'gpt-6.3-astra, effort low'], [202, 'review-r1', 'gpt-6.3-astra, effort high'],
+    [203, 'review-r1', 'opus, effort high'], [204, 'review-r1', null], [205, 'review-r1', 'gpt-6.3-astra, effort high']]) {
+    const html = await page(s.url, '/p/shop/workflows/run/' + ID(n));
+    const bar = barOf(html, step);
+    assert.ok(bar, step);
+    assert.equal(bar.match(/<span class="model">([^<]+)</)?.[1] ?? null, expected, 'bar ' + n);
+    const card = html.split('data-card="' + step + '"')[1]?.split('</aside>')[0];
+    if (expected) assert.ok(card?.includes(expected), 'card ' + n);
+    else assert.doesNotMatch(card, /opus|gpt-6/);
+  }
+});
+
+test('live run bars and cards follow launch evidence and Archon without a console', async (t) => {
+  const runs = [];
+  const s = await start(t, { up: false, extra: {
+    runList: async () => ({ runs }),
+    runRead: async (dir, id) => runs.find((r) => r.id === id),
+  } });
+  const workflow = 'hornbook-task';
+  const file = (release) => statePath(s.dir, 'releases', release, 'provider-profiles', 'codex-builds', workflow + '.yaml');
+  const text = `name: hornbook-task
+model: gpt-6.3-astra
+effort: low
+nodes:
+  - id: implement
+    loop:
+      max_iterations: 15
+  - id: review-r1
+    depends_on: [implement]
+    effort: high
+    prompt: review
+`;
+  const standard = path.join(s.dir, '.archon', 'workflows', 'hornbook', workflow, workflow + '.yaml');
+  for (const [target, model] of [[standard, 'opus'], [file('rel-1'), 'new-model'], [file('rel-0'), 'gpt-6.3-astra']]) {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, text.replace('gpt-6.3-astra', model));
+  }
+  const variant = hashFile(file('rel-0'));
+  const source = sha256(rewriteEffort(text, { from: 'low', to: 'medium' }));
+  const rows = [];
+  const ws = path.join(process.env.ARCHON_HOME, 'workspaces', path.basename(s.b.root));
+  fs.mkdirSync(ws, { recursive: true });
+  fs.symlinkSync(s.checkout, path.join(ws, 'source'));
+  const binding = { provider: 'codex', model: { requested: 'alias', resolved: { value: 'live-model' } }, effort: 'xhigh' };
+  const cases = [
+    [206, 'override', 'gpt-6.3-astra, effort medium'],
+    [207, 'provenance', 'gpt-6.3-astra, effort medium'],
+    [208, 'journal', 'gpt-6.3-astra, effort medium'],
+    [209, 'binding', 'live-model, effort xhigh'],
+    [210, 'binding without file', 'live-model, effort xhigh'],
+    [211, 'unknown effort', 'gpt-6.3-astra'],
+    [212, 'effort alone without file', 'effort xhigh'],
+  ];
+  for (const [n, name] of cases) {
+    const id = ID(n);
+    const profile = { id: n === 210 || n === 212 ? 'missing' : 'codex-builds', variant, source: n === 211 ? undefined : source };
+    rows.push({ launch: 'l-' + n, workflow, run: id, profile: n === 207 ? { id: profile.id, source } : profile, release: n === 206 ? 'rel-0' : undefined });
+    const run = runObject({ id, status: 'running', origin: s.checkout, codebase: s.cb });
+    runs.push({ ...run, transcript_path: path.join(ws, 'logs', id + '.jsonl'),
+      nodes: [{ nodeId: 'implement', state: 'running', execution: n === 212 ? { binding: { effort: 'xhigh' } } : name.startsWith('binding') ? { binding } : {} }] });
+    if (n === 207) {
+      const dir = path.join(ws, 'artifacts', 'runs', id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify({ run: id, release: 'rel-0', profile: { id: profile.id, variant } }));
+    }
+  }
+  journalOf(s.dir, rows);
+  for (const [n, name, expected] of cases) await t.test(name, async () => {
+    const html = await page(s.url, '/p/shop/workflows/run/' + ID(n));
+    const bar = barOf(html, 'implement');
+    const card = html.split('data-card="implement"')[1]?.split('</aside>')[0];
+    assert.deepEqual([bar.match(/<span class="model">([^<]+)</)?.[1], card?.match(/Runner<\/dt><dd>([^<]+)/)?.[1]], [expected, expected]);
+    if (n === 206) assert.ok(barOf(html, 'review-r1').includes('gpt-6.3-astra, effort high'));
+  });
+});
 
 test('recorded build, no console', async (t) => {
   for (const consoleUp of [false, true]) {

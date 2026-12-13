@@ -421,9 +421,9 @@ disk: 40.0 GB free under ~/.archon/workspaces, 15.0 GB needed (disk.runGB), 25.0
 
 ### Protected code rechecks
 
-Use a clean, trusted launch checkout with the active Hornbook release committed. This route requires Linux x64, system Python 3, Landlock ABI 6 or later, seccomp filtering, the installed Archon 0.19.0 executable and matching protocol-6 Codex provider, and working user, mount, PID and IPC namespaces. The host checks filesystem confinement, creation of an anonymous session keyring and the reviewer's restricted access to runtime state before starting Archon. The installed `hornbook-recheck.review` binding must be Codex without an environment key.
+Use a clean, trusted launch checkout with the active Hornbook release committed. This route requires Linux x64, system Python 3, Landlock ABI 6 or later, seccomp filtering, the installed Archon 0.19.0 executable and the matching protocol-6 provider for the installed review step (Codex or Claude), and working user, mount, PID and IPC namespaces. The host checks filesystem confinement, creation of an anonymous session keyring and the reviewer's restricted access to runtime state before starting Archon. The installed `hornbook-recheck.review` binding must be Codex or Claude, without an environment key. A project whose review step is Claude uses a dedicated Anthropic API key that the reviewer never reads; see [protected Claude review](protected-claude-review.md). The rest of this section describes the Codex route, and what it says about the confinement holds for both.
 
-Provision a separate Codex sign-in outside the checkout. Use a trusted standalone Codex executable. For an npm installation, select the native executable.
+For a Codex review step, provision a separate Codex sign-in outside the checkout. Use a trusted standalone Codex executable. For an npm installation, select the native executable.
 
 ```sh
 CODEX_HOME=/absolute/path/to/review-profile /absolute/path/to/codex login

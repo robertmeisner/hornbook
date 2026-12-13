@@ -781,7 +781,7 @@ export function loadWarning({ load15, cores, running }) {
 
 // `records` (DH-1650) adds the disk the run records use; hb doctor sets it, hb apply leaves it off and pays no walk.
 export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, external = {}, probe, env = process.env, now = () => new Date(), records = false } = {}) {
-  const { spend = () => todaySpend(project), projects = () => archonProjects(project), auth, plugins } = external;
+  const { spend = () => todaySpend(project), projects = () => archonProjects(project), auth, plugins, admission } = external;
   // The relocation command's parts: the active release's Archon binary, its engine home and the provider that home holds.
   const { relocation = () => {
     const bin = archonBin(project);
@@ -802,8 +802,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   report.remotes = routed.error ? { unavailable: routed.error } : remoteRoles(route);
   // Whether origin is the local bare hb init --local-remote makes for this checkout path (DH-1561).
   report.localRemote = localRemoteStatus(project);
-  const { available, reason, providers } = protectedAdmission(project, env);
-  report.stepBoundary = { available, ...(reason && { reason }), providers };
+  const { available, reason, provider, providers } = protectedAdmission(project, env, admission);
+  report.stepBoundary = { available, ...(reason && { reason }), provider, providers };
   // DH-1731: whether runs here get a temp folder in memory, its free space or the reason they do not.
   report.memoryTmp = memoryTmpDecision(external.memoryTmp ?? memoryTmpFacts(project, env));
   // The last attempt per service, from the local probe history only: doctor never calls a service or spends.

@@ -44,7 +44,9 @@ test('protected admission refuses an ordinary profile, unsupported providers and
   assert.match(admitSeparate().reason, /distinct/);
   fs.writeFileSync(path.join(separate, 'auth.json'), '{');
   assert.match(admitSeparate().reason, /distinct/);
-  assert.match(inspect('claude').reason, /sole review step to Codex/);
+  // A Claude step now selects its own route (test/step-boundary-claude.test.mjs); without the dedicated key it is refused.
+  assert.match(inspect('claude').reason, /HB_STEP_BOUNDARY_ANTHROPIC_API_KEY/);
+  assert.match(inspect('pi').reason, /sole review step to Codex or Claude/);
   assert.equal(inspect('pi').providers.pi.available, false);
   assert.match(inspect('codex', 'darwin-arm64').reason, /Linux x64/);
 });

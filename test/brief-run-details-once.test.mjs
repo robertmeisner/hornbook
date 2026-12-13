@@ -23,8 +23,8 @@ test('brief reads full details once per home for runs without recorded totals', 
   const runs = details.map(({ id }) => ({ id, started_at: now }));
   const calls = [];
   const original = cp.spawnSync;
-  cp.spawnSync = (bin, args, options) => {
-    if (bin !== 'fixture-archon') return original(bin, args, options);
+  cp.spawnSync = function spawnSync(bin, args, options) {
+    if (bin !== 'fixture-archon') return original.call(this, bin, args, options);
     const home = options.env.ARCHON_HOME;
     const [command, action, id, ...flags] = args;
     calls.push([home, command, action, id, ...flags.sort()].join(' '));

@@ -12,6 +12,7 @@ import { COORD, fixture } from './lane-fixture.mjs';
 import { laneDrop, lanePrep, laneStatus } from '../src/lane.mjs';
 import { journals, launchIntegrate } from '../src/integrate.mjs';
 import { pumpCycle } from '../src/pump.mjs';
+import { PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import * as tools from '../src/tools.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
@@ -23,7 +24,16 @@ const lock = (version) => `${JSON.stringify({ lockVersion: 1, components: { arch
 // The active release pins archon 0.17.2; its entry gives the executable path the lock does not hold.
 const RELEASE = { id: 'test', tools: { archon: { version: '0.17.2', repo: 'x/archon', tag: 'v0.17.2', assets: { [PLATFORM]: { name: 'archon', sha256: SHA } }, bin: { [PLATFORM]: 'archon' } } }, components: { archon: { kind: 'tool', enabled: true } } };
 // A store of its own for each case, empty until a case puts a version in it.
-const store = () => { process.env.HB_HOME = fs.mkdtempSync(path.join(TEST_TMP, 'hb-home-')); };
+const store = () => {
+  process.env.HB_HOME = fs.mkdtempSync(path.join(TEST_TMP, 'hb-home-'));
+  process.env.ARCHON_HOME = path.join(process.env.HB_HOME, 'archon-home');
+};
+const providers = ['claude', 'codex', 'pi'];
+const receipt = (id) => {
+  const dir = path.join(process.env.ARCHON_HOME, 'hornbook-engines/0.18.0', ...PROVIDER_RECEIPTS, 'provider-' + id);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'receipt.json'), JSON.stringify({ descriptor: { id }, tag: 'v0.18.0' }));
+};
 const install = (version) => {
   const dir = path.join(process.env.HB_HOME, '.hornbook/tools/archon', version);
   fs.mkdirSync(dir, { recursive: true });
@@ -68,8 +78,12 @@ test('integrate refuses tool-not-installed', () => {
     const folder = path.join(p.project, '.harness/integration');
     assert.deepEqual(fs.existsSync(folder) ? fs.readdirSync(folder).filter((f) => f.endsWith('.json')) : [], []);
   }
-  // Once the version is on the machine the same task passes the preflight.
   install('0.18.0');
+  receipt('claude');
+  const wait = caught(() => preflight(p, 'DH-1'));
+  assert.match(wait?.message ?? '', /archon 0\.18\.0.*hb tools --ref/);
+  receipt('codex');
+  receipt('pi');
   assert.equal(preflight(p, 'DH-1'), null);
 });
 
@@ -119,9 +133,28 @@ test('pump releases a tool wait once the tool is installed', async () => {
   await cycle();
   assert.deepEqual([preps, waits().length, laneStatus(p.project).lane], [['DH-1'], 1, null]);
   install('0.18.0');
+  providers.forEach(receipt);
   await cycle();
   assert.deepEqual(preps, ['DH-1', 'DH-1']);
   assert.deepEqual(laneStatus(p.project).steps?.map((s) => s.task), ['DH-1'], lines.join('\n'));
+});
+
+test('a stored Archon registers each missing provider once in its own home', async () => {
+  const p = project(UPGRADE);
+  const ref = reviewed(p, 'DH-1');
+  install('0.18.0');
+  const seen = [];
+  const exec = (bin, args, { env }) => {
+    assert.equal(bin, path.join(process.env.HB_HOME, '.hornbook/tools/archon/0.18.0/archon'));
+    assert.equal(env.ARCHON_HOME, path.join(process.env.ARCHON_HOME, 'hornbook-engines/0.18.0'));
+    assert.deepEqual(args.slice(0, 2), ['provider', 'add']);
+    seen.push(args[2]);
+    receipt(args[2]);
+  };
+  await tools.installRefTools(p.project, ref, { release: RELEASE, exec });
+  assert.deepEqual(seen, providers);
+  await tools.installRefTools(p.project, ref, { release: RELEASE, exec });
+  assert.deepEqual(seen, providers);
 });
 
 test("hb tools --ref installs a ref's pinned tools", async () => {
@@ -142,7 +175,7 @@ test("hb tools --ref installs a ref's pinned tools", async () => {
   globalThis.fetch = async (url) => { fetched.push(String(url)); return { ok: true, status: 200, arrayBuffer: async () => BYTES.buffer.slice(BYTES.byteOffset, BYTES.byteOffset + BYTES.length) }; };
   try {
     // installRefTools is the hb tools --ref command's work; before DH-1901 there is none, and the store stays empty.
-    await tools.installRefTools?.(dir, ref, { release: RELEASE, announce: (l) => announced.push(l), size: async () => BYTES.length });
+    await tools.installRefTools(dir, ref, { release: RELEASE, exec: (_bin, args) => receipt(args[2]), announce: (l) => announced.push(l), size: async () => BYTES.length });
   } finally { globalThis.fetch = realFetch; }
   const bin = path.join(process.env.HB_HOME, '.hornbook/tools/archon/0.18.0/archon');
   assert.equal(fs.existsSync(bin), true, `the store lacks ${bin}`);

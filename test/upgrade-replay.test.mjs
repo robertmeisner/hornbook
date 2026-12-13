@@ -98,6 +98,14 @@ test('AC 2: a clean replay activates; the up-to-date path, --no-activate and a f
   assert.deepEqual(never.calls, []);
 });
 
+test('validation failure reports three reasons and counts the remaining failures', async () => {
+  const results = [1, 2, 3, 4, 5].map((i) => ({ name: 'check' + i, ok: false, detail: 'reason' + i }));
+  const r = await up.upgrade(project(), { validate: () => ({ ok: false, results }) });
+  assert.deepEqual(r.failed, results);
+  assert.match(r.message, /check1: reason1.*check2: reason2.*check3: reason3.*2 more failed/);
+  assert.doesNotMatch(r.message, /check[45]|reason[45]/);
+});
+
 // A real recorded run on the active release that its own gates passed; the candidate requires one more gate.
 function journal(dir) {
   const active = readActive(dir).release;

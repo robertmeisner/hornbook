@@ -7,7 +7,7 @@
 // selected and no new finding. For a repaired task at REVIEW the task's coordinator also confirms the repair recheck with
 // no selected finding even when it adds blockers, starts the code adjudication of that recorded recheck's findings, and
 // confirms one that accepts every one of them, so the repair build follows (DH-1865).
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
@@ -1749,14 +1749,16 @@ export function projectIo(project, actor) {
     // hb optimise review as a process of its own, so cycles go on beside it (DH-1869); its result, or its last stderr line.
     async optimiseReview(signal) {
       const args = [HB, 'optimise', 'review', '--as', actor, '--json', '--project', project];
-      const stdout = await new Promise((resolve, reject) => {
-        // A spawn AbortSignal reports an error before close. Wait for the child to end before handing over.
-        const child = execFile(process.execPath, args, { cwd: project, ...startEnv(process.env), windowsHide: true, maxBuffer: Infinity }, (error, out, stderr) => {
-          if (error) reject(new Error(stderr.trim().split('\n').pop() || error.message));
-          else resolve(out);
-        });
-        signal?.addEventListener('abort', () => child.kill(), { once: true });
+      const child = spawn(process.execPath, args, {
+        cwd: project, ...startEnv(process.env), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
       });
+      let stdout = '', stderr = '';
+      child.stdout.setEncoding('utf8').on('data', (data) => { stdout += data; });
+      child.stderr.setEncoding('utf8').on('data', (data) => { stderr += data; });
+      // Passing signal to spawn would reject on abort before the child closes.
+      signal?.addEventListener('abort', () => child.kill(), { once: true });
+      const [status] = await once(child, 'close');
+      if (status !== 0) throw new Error(stderr.trim().split('\n').pop() || `exited ${status}`);
       return JSON.parse(stdout);
     },
     releaseOn: () => pumpReleaseOn(project),

@@ -1,6 +1,7 @@
 // `hb report`: the status panel. The ledger command supplies the backlog facts; this file adds the run log, Archon's
 // runs, the active release history and the DeepSeek balance, then renders Markdown or returns the JSON object.
 // Provider spend stays provider-native: Anthropic's reported USD, DeepSeek's balance, Codex as tokens only.
+import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
@@ -213,7 +214,7 @@ export async function report(project, { since, now, runs = defaultRuns, balance 
       running.push({
         id,
         outcome: workflowOutcome(x.workflow_name),
-        result: `${x.current_step_name ?? x.status}, ${elapsed(x.started_at, nowMs)}`,
+        result: `${runStep(x) ?? x.status}, ${elapsed(x.started_at, nowMs)}`,
       });
     }
   }

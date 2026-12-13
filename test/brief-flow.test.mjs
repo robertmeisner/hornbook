@@ -18,9 +18,16 @@ test('rates: first claims and first verify receipts per day over three days, a t
   assert.match(line, /landed 20\/day/);
 });
 
+test('landing can fall behind in the last 24 hours while leading over three days', () => {
+  const history = rows([100, 91, 91], [90, 133, 134]);
+  const lines = flowLines(flowFacts(history, OPEN, NOW));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /started 94\/day, landed 119\/day; VERIFY 70; last 24 hours: 90 landed, 100 started, landing is behind/);
+});
+
 test('VERIFY and estimate: open work over the slower rate, and none when nothing landed', () => {
   const [line] = flowLines(flowFacts(busy(), OPEN, NOW));
-  assert.equal(line, 'flow (last 3 days): started 50/day, landed 20/day; VERIFY 70, landing behind starts; estimate: about 5 days for 100 open tasks at 20/day');
+  assert.equal(line, 'flow (last 3 days): started 50/day, landed 20/day; VERIFY 70; last 24 hours: 20 landed, 50 started, landing is behind; estimate: about 5 days for 100 open tasks at 20/day');
   const [none] = flowLines(flowFacts(rows([50, 50, 50], [0, 0, 0]), OPEN, NOW));
   assert.match(none, /estimate: none \(nothing landed in 3 days\)/);
 });
@@ -50,7 +57,7 @@ test('bottleneck: landing behind two days running with a big VERIFY, and neither
   assert.match(lines[1], /hb pump --builds/);
   const kept = flowLines(flowFacts(even(), OPEN, NOW));
   assert.equal(kept.length, 1);
-  assert.doesNotMatch(kept[0], /landing behind starts/);
+  assert.doesNotMatch(kept[0], /last 24 hours|landing is behind|landing behind starts/);
   assert.doesNotMatch(kept.join('\n'), /bottleneck/);
 });
 
@@ -72,7 +79,7 @@ test('wiring: hb brief reads the ledger and prints a flow section', () => {
   const text = briefText(result, now).split('\n');
   const at = text.indexOf('flow');
   assert.ok(at > 0, 'a flow section');
-  assert.match(text[at + 1], /^ {2}flow \(last 3 days\): started 1\/day, landed 0\/day; VERIFY 0, landing behind starts; estimate: none \(nothing landed in 3 days\)$/);
+  assert.match(text[at + 1], /^ {2}flow \(last 3 days\): started 1\/day, landed 0\/day; VERIFY 0; last 24 hours: 0 landed, 2 started, landing is behind; estimate: none \(nothing landed in 3 days\)$/);
 
   // Unreadable history: the part says why, and the other sections still print.
   const unreadable = flowPart(() => { throw new Error('history unreadable\nmore'); }, now);

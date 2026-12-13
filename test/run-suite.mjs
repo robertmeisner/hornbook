@@ -239,6 +239,7 @@ const TEXT_READERS = [
   [/^components\/delivery\/skills\/hb-(?:implementer|po)\/SKILL\.md$/, 'next-step'],
   ['components/delivery/skills/hb-report/SKILL.md', 'report'],
   ['components/workflows/.shared/task-fields.md', 'groom-rounds run-suggestions'],
+  ['components/workflows/.shared/test-writes.cjs', 'dh-1244-check-writes'],
   ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'backlog-builder check-tiers dh-996-backlog-thinning groom-baseline ' +
     'groom-facts groom-restart groom-rounds groom-settle round-wiring task-size workflow-plugins'],
   ['components/workflows/hornbook-integrate/hornbook-integrate.yaml', 'integrate-workflow'],

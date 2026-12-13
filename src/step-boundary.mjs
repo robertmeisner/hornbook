@@ -12,10 +12,10 @@ export const BOUNDARY_WORKFLOW = 'hornbook-recheck';
 export const boundaryDotenv = (name) => /^\.env(?:\.|$)/.test(name);
 const provider = 'coleam00/Archon/plugins/provider-codex';
 const plugin = 'archon-provider-codex';
-const archonCommit = '92f03ef6db1817fd582d862fd78bbd1dafaacc3d';
-const archonHash = '42981268f7e1a1bcc5709a56b49fe7a537f0dfa6fd205a77c5c360fdf02479aa';
-const providerHash = 'bad1c6417dfe94c1f99b25545ad304878d603d3f5acd0942c21edf3e70dadb9e';
-const pin = '0.18.0';
+const archonCommit = 'f94d0e8e400abdd44dd9cbfdc1fe65e7faf582fc';
+const archonHash = 'bb198d6ccfe8183c22ac26148f9d1b7c5927418c9bda7c9b5bcbb01f0ec4428e';
+const providerHash = 'f624ad1787815d03707b89bc3bfe48c33f11705ecc0448c6a1d94ec3338f8cea';
+const pin = '0.19.0';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const cleanEnv = {
@@ -264,7 +264,7 @@ function inputs({ release, releaseDir, env }) {
   let pinned;
   try { pinned = readJson(receipt); } catch { /* reported below */ }
   if (pinned?.tag !== `v${pin}` || pinned.commit !== archonCommit || pinned.id !== provider || pinned.manifest?.executable !== plugin ||
-      pinned.descriptor?.id !== 'codex' || pinned.descriptor.version !== pin ||
+      pinned.descriptor?.id !== 'codex' || pinned.descriptor.version !== pin || pinned.descriptor.protocol !== 6 ||
       !pinned.files?.some((f) => f.path === plugin && f.sha256 === providerHash) ||
       !fs.existsSync(pluginBin) || sha256(fs.readFileSync(pluginBin)) !== providerHash) {
     throw new Error(`the matching installed Archon ${pin} Codex provider is required`);

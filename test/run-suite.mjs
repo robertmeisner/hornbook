@@ -612,7 +612,20 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const env = isolatedEnv(process.env, runDir);
   // The results and durations files are the reporters' destinations; the tests, and the nested runs they start, must not write them too.
   const durations = durationsFile({ env, args, root, now: new Date(), pid: process.pid });
-  const reporters = resultsReporters(env, durations);
+  const results = env.HB_TEST_RESULTS && path.resolve(env.HB_TEST_RESULTS);
+  const pending = results && results + '.pending';
+  const reporters = resultsReporters({ ...env, HB_TEST_RESULTS: pending }, durations);
+  if (results) {
+    for (const file of [results, pending]) fs.rmSync(file, { force: true });
+    fs.writeFileSync(results + '.live', '[]');
+  }
+  // The lane supervisor signals the whole group. Stay alive to drain registered detached descendants.
+  const draining = results && process.env.HB_LANE_WATCH && results + '.running';
+  let interrupted = false;
+  if (draining) {
+    fs.writeFileSync(draining, registry);
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => { interrupted = true; });
+  }
   const stallDir = stallDumpDir(env);
   if (stallDir) env.HB_TEST_STALL_DIR = stallDir;
   delete env.HB_TEST_RESULTS;
@@ -655,9 +668,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (held) removeSuite(held);
   const leaks = await collectLeaks(registry);
   for (const leak of leaks) console.error('leaked Node process from ' + leak.owner + ' (pid ' + leak.pid + (leak.stopped ? ', stopped)' : ', could not stop safely)'));
+  const stopped = leaks.every(leak => leak.stopped);
+  if (draining && stopped) fs.unlinkSync(draining);
+  if (pending && fs.existsSync(pending)) {
+    if (!interrupted && result.status != null && !leaks.length) fs.renameSync(pending, results);
+    else fs.unlinkSync(pending);
+  }
   // A folder that stays locked is named, and does not fail a run that passed (removeSuite does the same for an entry).
-  try { fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10 }); } catch (e) { console.error(`cannot remove ${runDir}: ${e.message}`); }
+  if (stopped) try { fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10 }); } catch (e) { console.error(`cannot remove ${runDir}: ${e.message}`); }
   // Released once the test process and what it left are ended; a tree that cannot be confirmed stopped keeps the slot.
   try { await slot?.release(); } catch (e) { console.error(`heavy checks: slot ${slot.slot ?? '?'} could not be released: ${e.message}`); }
-  process.exitCode = leaks.length ? 1 : exitCodeOf(result);
+  process.exitCode = interrupted || leaks.length ? 1 : exitCodeOf(result);
 }

@@ -3,7 +3,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { recordedCoverage } from './doctor-coverage.mjs';
 import { currentWorkflow } from './names.mjs';
 import { bareFileName, exists, readJson } from './util.mjs';
 
@@ -203,6 +202,7 @@ export function stepRead(nodeId, steps, folder, sources = {}) {
   let source = null;
   const cross = sources[nodeId] ?? null;
   if (cross) {
+    if (cross.provider && cross.provider !== 'claude') return unknown('source-unrecorded', 'source provider mismatch');
     // The run record is the authority for a cross-run resume; only its source transcript has to be read.
     const ids = (cross.sessionIds ?? []).filter((id) => typeof id === 'string' && id);
     const from = `run ${cross.run ?? 'unknown'}`;
@@ -336,22 +336,23 @@ export function readRunRecord(artifacts) {
 export const NO_PASSED = 'no passed run on this release';
 
 // One workflow's evidence: a problem with no step lines, or the run and its step reads. Never falls back to an older run.
-export function workflowEvidence({ workflow, release, lines, malformed, home, coverage }) {
+export function workflowEvidence({ workflow, release, lines, malformed, home, coverageFor }) {
   if (malformed) return { workflow, problem: `runs.jsonl has ${malformed} unreadable line(s); the latest passed run cannot be told` };
   const line = latestPassed(lines, release, workflow);
   if (!line) return { workflow, problem: NO_PASSED };
   const record = readRunRecord(line.artifacts);
   if (!record) return { workflow, run: line.run, problem: 'run record missing' };
-  if (record.run !== line.run || record.verdict !== 'passed' ||
+  if (record.run !== line.run || (record.provenance?.run != null && record.provenance.run !== line.run) || record.verdict !== 'passed' ||
       [record.release, record.provenance?.release].some(id => id != null && id !== release) ||
       [record.workflow, record.provenance?.workflow].some(w => w != null && currentWorkflow(w) !== workflow)) return { workflow, run: line.run, problem: 'run record disagrees' };
   const profiles = lines.filter(l => l.run === line.run).flatMap(l => [l.profile, l.deliveryLaunch?.profile]);
-  const { profile, nodes, reason } = recordedCoverage(coverage, workflow, [...profiles, record.profile, record.provenance?.profile]);
+  const { profile, nodes, reason } = coverageFor?.(workflow, [...profiles, record.profile, record.provenance?.profile]) ?? {};
   const base = { workflow, run: line.run, at: line.at, profile };
   if (!record.steps || typeof record.steps !== 'object' || !Object.keys(record.steps).length) return { ...base, problem: 'no step records (verified before this change)' };
   // The folder the record names, else the default folder under `home` as before.
   const claudeDir = typeof record.claudeConfig?.dir === 'string' ? record.claudeConfig.dir : path.join(home ?? os.homedir(), '.claude');
-  const folder = record.workingPath ? transcriptFolder(record.workingPath, claudeDir) : null;
+  const metadataOnly = currentWorkflow(workflow) === 'hornbook-recheck';
+  const folder = !metadataOnly && typeof record.workingPath === 'string' && record.workingPath ? transcriptFolder(record.workingPath, claudeDir) : null;
   // A rerun that continued an earlier run's implement session counts only the records this run added, read from the
   // source run's own transcript folder; a fresh start has no source and keeps the new run's transcript whole.
   const sources = {};
@@ -359,7 +360,7 @@ export function workflowEvidence({ workflow, release, lines, malformed, home, co
   if (workflow === 'hornbook-task' && recovery?.action === 'resume' && recovery.source?.run) {
     const source = recovery.source;
     const ids = (source.sessionIds?.length ? source.sessionIds : [source.sessionId]).filter((id) => typeof id === 'string' && id);
-    sources.implement = { run: source.run, sessionIds: ids, folder: source.workingPath ? transcriptFolder(source.workingPath, claudeDir) : null };
+    sources.implement = { run: source.run, provider: source.provider, sessionIds: ids, folder: source.workingPath ? transcriptFolder(source.workingPath, claudeDir) : null };
   }
   const steps = Object.entries(record.steps).map(([node, step]) => {
     const expected = nodes?.find(n => n.id === node);
@@ -367,14 +368,20 @@ export function workflowEvidence({ workflow, release, lines, malformed, home, co
     const metadata = { node, provider, warnings: [] };
     if (step?.state === 'skipped') return { ...metadata, boundary: 'not-run', reason: 'skipped' };
     const conflict = expected && expected.provider !== provider;
-    const read = workflow === 'hornbook-recheck' || !step || conflict
+    const read = metadataOnly || !step || conflict
       ? { ...metadata, boundary: 'not-measured', reason: conflict ? 'provider mismatch' : !step ? 'missing step record' : 'recheck metadata only' }
       : stepRead(node, record.steps, folder, sources);
-    if (!expected || conflict || step.state !== 'completed') {
+    if (!expected || conflict || step?.state !== 'completed') {
       return { ...read, guidanceProblem: reason ?? (!expected ? 'step not verified' : conflict ? 'provider mismatch' : 'completion not recorded') };
     }
     return { ...read, guidance: expected.guidance };
   });
+  for (const { id } of nodes ?? []) {
+    if (Object.hasOwn(record.steps, id)) continue;
+    const skipped = record.nodes?.[id] === 'skipped';
+    steps.push({ node: id, provider: null, warnings: [], boundary: skipped ? 'not-run' : 'not-measured',
+      reason: skipped ? 'skipped' : 'missing step record' });
+  }
   return { ...base, steps };
 }
 

@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import { recordedProfile } from './metrics-cohorts.mjs';
-import { currentWorkflow, workflowFile } from './names.mjs';
+import { workflowFile } from './names.mjs';
 import { readRelease, releasePath } from './project.mjs';
 import { supportsSelection, variantText } from './provider-profiles.mjs';
 import { workflowNodes } from './rule-contexts.mjs';
-import { sha256 } from './util.mjs';
+import { bareFileName, sha256 } from './util.mjs';
 
 // profileStatus has already checked the active release content, roster, variants and model bindings.
 export function doctorCoverage(project, release, status, installed) {
@@ -20,9 +20,12 @@ export function doctorCoverage(project, release, status, installed) {
       profile = status.allowed[0];
       if (!profile || profile !== roster.profiles[0].id) throw new Error();
       for (const p of roster.profiles) {
-        if (profiles.has(p.id) || !Object.keys(p.variants).length) throw new Error();
+        if (!bareFileName(p.id) || profiles.has(p.id) || !Object.keys(p.variants).length ||
+            !Object.keys(p.variants).every(bareFileName) ||
+            Object.keys(p.models ?? {}).some(w => !Object.hasOwn(p.variants, w))) throw new Error();
         const files = Object.fromEntries(Object.keys(p.variants).map(w => [w, variantText(dir, p.id, w)]));
-        profiles.set(p.id, { variants: p.variants, files, nodes: workflowNodes(files, release) });
+        const sources = Object.fromEntries(Object.entries(files).map(([name, text]) => [name, sha256(text)]));
+        profiles.set(p.id, { variants: p.variants, sources, nodes: workflowNodes(files, release) });
       }
       nodes = profiles.get(profile).nodes;
     } else nodes = workflowNodes(installed(), release);
@@ -34,7 +37,7 @@ export function doctorCoverage(project, release, status, installed) {
     if (selection) {
       const p = profiles.get(selection.id);
       if (!p || (selection.workflow && selection.workflow !== workflow) || p.variants[workflow] !== selection.variant) return null;
-      if (selection.source && sha256(p.files[workflow]) !== selection.source) return null;
+      if (selection.source && p.sources[workflow] !== selection.source) return null;
       return p.nodes.filter(n => n.workflow === workflow);
     }
     if (profile) return null;
@@ -48,12 +51,15 @@ export function doctorCoverage(project, release, status, installed) {
   return { source, profile, nodes, steps, match };
 }
 
-export function recordedCoverage(coverage, workflow, records) {
+export function recordedCoverage(source, match, workflow, records) {
   const selected = recordedProfile(...records);
   const ids = new Set(records.map(r => r?.id).filter(id => typeof id === 'string' && /^[\w.-]+$/.test(id)));
   const profile = ids.size === 1 ? [...ids][0] : null;
-  const nodes = coverage?.match?.(currentWorkflow(workflow), selected);
-  const reason = selected === false ? 'incomplete or conflicting profile records' : !nodes ? 'no matching verified workflow' : null;
+  const nodes = match?.(workflow, selected);
+  let reason = null;
+  if (selected === false) reason = 'incomplete or conflicting profile records';
+  else if (!selected && source === 'variant') reason = 'profile not recorded';
+  else if (!nodes) reason = 'no matching verified workflow';
   return { profile, nodes, reason };
 }
 

@@ -30,7 +30,7 @@ import { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, origin
 
 // Doctor's callers keep importing these from here; the origin reader lives in cli-origin.mjs so activation can share it.
 export { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, originLine };
-import { doctorCoverage, guidanceText } from './doctor-coverage.mjs';
+import { doctorCoverage, guidanceText, recordedCoverage } from './doctor-coverage.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
@@ -980,8 +980,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const coverage = doctorCoverage(project, release, report.profiles, () => installedWorkflows(project));
   const { nodes, match, ...summary } = coverage;
   report.coverage = summary;
+  const coverageFor = (workflow, records) => recordedCoverage(summary.source, match, workflow, records);
   report.evidence = ['hornbook-task', 'hornbook-groom', 'hornbook-recheck'].map(workflow =>
-    workflowEvidence({ workflow, release: release.id, lines, malformed, home, coverage }));
+    workflowEvidence({ workflow, release: release.id, lines, malformed, home, coverageFor }));
   const skills = new Set();
   for (const e of report.evidence) {
     if (e.steps) e.steps = e.steps.map((s) => ({ ...s, line: stepLine(s) }));
@@ -1007,7 +1008,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   for (const [id, c] of Object.entries(release.components)) {
     const row = { id, kind: c.kind, version: c.version, enabled: c.enabled, installed: 'n/a', authenticated: 'n/a', active: 'n/a', exercised: exercised.has(id) };
     if (['plugin', 'skills'].includes(c.kind)) {
-      const calls = [...skills].filter(name => release.skills?.[name]?.component === id);
+      const plugin = release.plugins?.find(p => p.id === id);
+      const calls = [...skills].filter(name => release.skills?.[name]?.component === id ||
+        (plugin?.name && name.startsWith(plugin.name + ':')));
       row.exercised = calls.length ? `Skill: ${calls.join(', ')}` : 'unknown';
     }
     if (c.kind === 'tool') {
@@ -1118,7 +1121,7 @@ export function printDoctor(r) {
   if (r.rtk) console.log(`RTK Codex ${r.rtk.codexHook}, version ${r.rtk.hookVersion ?? 'unknown'}, use unknown, workflow pin ${r.rtk.pin ?? 'none'}, installed=${r.rtk.installed}`);
   if (r.contexts) for (const line of contextLines(r.contexts)) console.log(line);
   for (const e of r.evidence ?? []) {
-    if (e.problem) console.log(`${e.workflow}: ${e.problem}; no step lines`);
+    if (e.problem) console.log(`${e.workflow}: ${e.problem}; no step lines${e.profile ? ', recorded profile ' + e.profile : ''}`);
     else {
       console.log(`${e.workflow}: run ${e.run} (passed ${e.at}), recorded profile ${e.profile ?? 'unknown'}`);
       for (const s of e.steps) {

@@ -148,6 +148,24 @@ test('RTK approval, pin and explicit call without rewrite', () => {
   assert.equal(result.evidence[0].steps[0].counts.rewritten, 0);
   assert.match(cli(false), /project hook \(trusted\).*1\.1\.0.*pin 1\.3\.0[\s\S]*hb-rtk 1/);
 });
+test('conflicting profiles, absent steps and mismatched providers never receive guidance', () => {
+  const update = (workflow, edit) => {
+    const file = path.join(root, workflow, 'run-record.json');
+    const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+    edit(record);
+    writeJson(file, record);
+  };
+  update(task, r => { r.provenance = { profile: { ...r.profile, id: 'mixed' } }; });
+  update(groom, r => { delete r.steps['grill-r1']; });
+  update(review, r => { r.steps.review.provider = 'codex'; });
+  const [build, refinement, recheck] = cli(true).evidence;
+  assert.equal(build.profile, null);
+  assert.match(build.steps[0].guidanceProblem, /conflicting/);
+  assert.equal(refinement.steps.find(s => s.node === 'grill-r1').reason, 'missing step record');
+  assert.equal(recheck.steps[0].guidanceProblem, 'provider mismatch');
+  for (const e of [build, refinement, recheck]) assert.ok(e.steps.every(s => !s.guidance));
+  runs();
+});
 test('unverified variant does not fall back, legacy uses installed workflows', () => {
   writeFile(variantFile(dir, 'mixed', task), 'changed');
   assert.equal(cli(true).coverage.source, 'unverified');

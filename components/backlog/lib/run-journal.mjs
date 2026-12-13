@@ -15,12 +15,17 @@ export function journalIdentity(file) {
   return [stat.dev, stat.ino, stat.birthtimeNs].join(':');
 }
 
-export function journalReview(project, bytes, ranges, actor) {
+function reviewPath(project) {
   const journal = path.resolve(statePath(project, 'runs.jsonl'));
   const common = commonDir(project);
+  if (!common) return null;
   const dir = path.join(common, 'hb');
-  if (fs.realpathSync(dir) !== dir) throw new Error('unsafe journal recovery directory');
-  const acknowledgement = path.join(dir, 'journal-' + hash(journal), 'review.json');
+  return path.join(dir, 'journal-' + hash(journal), 'review.json');
+}
+
+export function journalReview(project, bytes, ranges, actor) {
+  const acknowledgement = reviewPath(project);
+  const journal = path.resolve(statePath(project, 'runs.jsonl'));
   return { acknowledgement, actor, journal, identity: journalIdentity(journal), length: bytes.length, digest: hash(bytes), ranges };
 }
 
@@ -31,10 +36,14 @@ export function reviewText(review, file) {
 
 function reviewed(project, bytes, ranges) {
   try {
-    const { acknowledgement } = journalReview(project, bytes, ranges, '');
-    const stat = fs.lstatSync(acknowledgement);
+    const acknowledgement = reviewPath(project);
+    const stat = acknowledgement && fs.lstatSync(acknowledgement, { throwIfNoEntry: false });
+    if (!stat) return !ranges.length;
+    if (!ranges.length) return false;
     if (!stat.isFile() || (process.platform !== 'win32' && (stat.mode & 0o077))) return false;
+    const identity = journalIdentity(acknowledgement);
     const text = fs.readFileSync(acknowledgement, 'utf8');
+    if (identity !== journalIdentity(acknowledgement)) return false;
     const { length, actor } = JSON.parse(text);
     if (!Number.isSafeInteger(length) || length < 1 || length > bytes.length || !/^[a-z]+:\S+$/.test(actor)) return false;
     if (length < bytes.length && bytes[length - 1] !== 10 && bytes[length] !== 10) return false;
@@ -71,11 +80,12 @@ export function readRunJournal(project, task) {
   let bytes;
   try { bytes = fs.readFileSync(statePath(project, 'runs.jsonl')); }
   catch (error) {
-    if (error.code === 'ENOENT') return [];
+    if (error.code === 'ENOENT' && reviewed(project, Buffer.alloc(0), [])) return [];
     throw new Error(`Cannot read ${file}. ${inspect}`);
   }
   const { rows, ranges } = scanJournal(bytes);
-  if (ranges.length && !reviewed(project, bytes, ranges)) {
+  if (!reviewed(project, bytes, ranges)) {
+    if (!ranges.length) throw new Error(`Cannot verify reviewed prefix of ${file}. ${inspect}`);
     const { line, length } = ranges[0];
     throw new Error(`Damaged ${file} line ${line} (${length} bytes). ${inspect}`);
   }

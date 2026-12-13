@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { appendRunsLine, prepareRun, removeMessageFile } from '../src/archon.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
-import { task, writeJsonFile } from './backlog-helpers.mjs';
+import { git, task, writeJsonFile } from './backlog-helpers.mjs';
 import { deliverProject, supervisorEnded, writeDeliveryArchonShim } from './deliver-fixture.mjs';
 
 const coordinator = 'claude:coord', actor = 'codex:w1', id = 'DH-1', workflow = 'hornbook-task';
@@ -86,6 +86,8 @@ test('reviewed bytes reject altered or copied acknowledgement, changed prefix an
   fs.writeFileSync(acknowledgement, saved);
   fs.writeFileSync(file, Buffer.concat([prefix, Buffer.from('\nbad')]));
   blocked();
+  fs.writeFileSync(file, '{}\n');
+  assert.throws(() => readRunJournal(p), /reviewed prefix/);
   fs.writeFileSync(file, prefix.toString().replace('PRIVATE', 'CHANGED'));
   blocked();
   fs.writeFileSync(file, prefix);
@@ -124,4 +126,22 @@ test('prior launch without ID still blocks advice and direct build', t => {
   assert.match(task(p, ['next-step', id], { as: actor }), /no run id/i);
   cli(build, /no run id/i);
   assert.ok(!fs.existsSync(launches));
+});
+
+test('local record writer, unbound intent and unknown stop cannot be confirmed away', t => {
+  const { p, file, prefix, cli } = fixture(t);
+  const { token } = JSON.parse(cli(preview));
+  git(p, 'update-ref', 'refs/hb/record/' + uuid, 'HEAD');
+  cli(apply(token), /active run recorder/);
+  git(p, 'update-ref', '-d', 'refs/hb/record/' + uuid);
+  for (const row of [
+    { workflow, deliveryLaunch: { task: id, branch: 'pending' } },
+    { run: uuid, operatorStop: { reason: 'outcome_unknown', occurrence: 'one' }, verdict: 'blocked' },
+  ]) {
+    fs.writeFileSync(file, prefix);
+    appendRunsLine(p, row);
+    const before = fs.readFileSync(file);
+    cli(preview, /Unresolved/);
+    assert.deepEqual(fs.readFileSync(file), before);
+  }
 });

@@ -33,7 +33,7 @@ export function sameDirectory(a, b, paths = path) {
   return paths.isAbsolute(a) && paths.isAbsolute(b) && paths.normalize(a) === paths.normalize(b);
 }
 
-function directory(project) {
+export function directory(project) {
   const common = commonDir(project);
   const reported = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   if (!common || !reported.ok || !sameDirectory(reported.stdout.trimEnd(), common) || !sameDirectory(fs.realpathSync(common), common))

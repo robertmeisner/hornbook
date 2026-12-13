@@ -338,7 +338,7 @@ test('Done, last 24 hours keeps an Elapsed duration on one line', async () => {
 test('Done, last 24 hours lists the failed attempts under the finished tasks: task, title, workflow, step, start and one-line reason, counted apart', async () => {
   const runId = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const LONG = `implement did not finish: ${'the suite kept failing on a shared lock '.repeat(5)}\nsecond line of the reason`;
-  const noisy = 'review not started: fast lane check failed; use hb task fast-lane DH-3 --full run: ' + 'check passed '.repeat(190);
+  const noisy = 'review not started: fast lane check failed; use hb task fast-lane DH-4 --full run:' + ' check passed'.repeat(190);
   const dir = box('failed').root;
   const b = box('failed-journal');
   const iso = (offset) => new Date(T0 + offset).toISOString();

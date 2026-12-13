@@ -64,6 +64,11 @@ const inspectLock = (lock, id, actor, why, marker = null) => ({
 // existing path; partial new-format proof never falls back to the weaker legacy same-host ESRCH assumption.
 export function acquireDeliveryLock(lock, id, actor, body, { current, readProcess, beforeTakeover = null }) {
   const manual = (why) => inspectLock(lock, id, actor, why);
+  const unreadable = () => path.basename(lock) === 'delivery.lock' ? {
+    outcome: 'blocked', task: id,
+    reason: `the shared delivery lock ${lock} is unreadable, so its holder is unknown (requested task ${id})`,
+    nextAction: 'preserve the lock and any takeover marker. Ask the coordinator to check all sharing checkouts, hosts and containers and preview with hb recover delivery-lock --as <actor>. Only retry after resolution.',
+  } : manual(`the delivery lock ${lock} is unreadable`);
   let pending = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
@@ -76,11 +81,11 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
     let raw;
     try { raw = fs.readFileSync(lock, 'utf8'); } catch (e) {
       if (e.code === 'ENOENT') continue;
-      return { blocked: manual(`the delivery lock ${lock} is unreadable`) };
+      return { blocked: unreadable() };
     }
     if (/^\s*pid\s+\d+\s*$/.test(raw)) return { blocked: manual(`the delivery lock ${lock} records no host name (the older format), so this process cannot check its holder`) };
     let held;
-    try { held = JSON.parse(raw); } catch { return { blocked: manual(`the delivery lock ${lock} is unreadable`) }; }
+    try { held = JSON.parse(raw); } catch { return { blocked: unreadable() }; }
     if (held?.host !== os.hostname()) return { blocked: manual(held?.host
       ? `the delivery lock ${lock} belongs to host ${held.host} (process ${held.pid ?? 'unknown'}, task ${held.task ?? 'unknown'}), which this process cannot check`
       : `the delivery lock ${lock} records no host name (the older format), so this process cannot check its holder`) };
@@ -120,7 +125,7 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
     try {
       let now = null;
       try { now = fs.readFileSync(lock, 'utf8'); } catch (e) {
-        if (e.code !== 'ENOENT') return { blocked: manual(`the delivery lock ${lock} is unreadable`) };
+        if (e.code !== 'ENOENT') return { blocked: unreadable() };
       }
       if (now !== raw) continue;
       const stale = `${lock}.${process.pid}.stale`;

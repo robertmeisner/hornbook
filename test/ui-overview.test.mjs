@@ -337,10 +337,10 @@ test('Done, last 24 hours keeps an Elapsed duration on one line', async () => {
 });
 
 const retryId = '22222222-0000-4000-8000-000000000002';
-async function failedPanel(reason, retry) {
+async function failedPanel(reason, retry, extra = {}, done = []) {
   const dir = box('attempt').root;
   writeJournal(dir, box('attempt-journal'), [
-    { run: '11111111-0000-4000-8000-000000000001', task: 'DH-1', verdict: 'failed', at: iso(-2 * MIN), recordExtra: { problems: [reason] } },
+    { run: '11111111-0000-4000-8000-000000000001', task: 'DH-1', verdict: 'failed', at: iso(-2 * MIN), recordExtra: { problems: [reason] }, ...extra },
     ...(retry ? [{ run: retryId, verdict: 'passed', at: iso(-MIN), recordExtra: retry === 'manual' ? { provenance: { task: 'DH-1' } } : {} }] : []),
   ]);
   if (retry === 'adopted') {
@@ -349,10 +349,51 @@ async function failedPanel(reason, retry) {
     lines.find(row => row.launch && row.run === retryId).deliveryLaunch = { task: 'DH-1' };
     fs.writeFileSync(file, lines.map(row => JSON.stringify(row)).join('\n') + '\n');
   }
-  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
+  const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done, dir };
   const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0, ownRuns: noRuns },
     projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics });
   return section(body, 'ov-done');
+}
+
+test('only acceptance after a blocked conflict repair settles it without a retry', async () => {
+  for (const offset of [null, -3, -2, -1]) {
+    const done = offset === null ? [] : [{ id: 'DH-1', at: iso(offset * MIN), outcome: 'accepted' }];
+    const panel = await failedPanel('conflict', null, { workflow: 'hornbook-conflict', verdict: 'blocked' }, done);
+    if (offset === -1) {
+      assert.match(panel, /1 failed · 0 open/);
+      assert.match(panel, /data-settled[^]*href="\/p\/shop\/task\/DH-1">Task done<\/a>/);
+    } else {
+      assert.match(panel, /1 failed · 1 open/);
+      assert.match(panel, /<strong>Open<\/strong>/);
+    }
+  }
+});
+
+const folder = '/home/' + 'long-folder/'.repeat(12);
+const goneTree = `worktree ${folder}build is gone; surfaces not verified`;
+const testName = 'raw HTML is escaped and no external address becomes a fetched resource or a link';
+const failedCheck = `check test failed (log: ${folder}test.log): failing test: ${testName}`;
+const problem = 'review not started: fast lane check failed; run: checks gate';
+const passed = '.183805ms) ✔ notPlain catches each kind (2ms)\n✔ another test (1ms)';
+const review = 'review 1: changes, 1 finding(s) GATE FAILED: fast lane stopped by review';
+for (const [name, recordExtra, visible, full, files] of [
+  ['cancellation', { status: 'cancelled', problems: [goneTree] }, /^Run cancelled/, goneTree],
+  ['failed test', { failedChecks: [failedCheck] }, new RegExp(testName), failedCheck],
+  ['problem after passed checks', { problems: ['gate verify is failed', problem], nodes: { implement: 'failed' },
+    nodeErrors: { implement: passed } }, /^review not started: fast lane check failed/, problem],
+  ['review defect', { problems: [review] }, /^Review found a defect: Missing validation/, review, {
+    'reviews/01.json': { findings: [{ severity: 'blocker', text: 'Old defect' }] },
+    'reviews/02.json': { findings: [{ severity: 'should', text: 'Advice' }, { severity: 'blocker', text: 'Missing validation' }] },
+  }],
+  ['shortened path', { problems: [`could not read ${folder}report.json`] }, /^could not read report.json/, folder],
+]) {
+  test(`failed attempt shows ${name} and keeps the original detail`, async () => {
+    const panel = await failedPanel(null, null, { recordExtra, files });
+    const fold = panel.match(/<td class="ov-reason"><details><summary>([^<]*)<\/summary><div class="ov-reason-full">([^<]*)<\/div>/);
+    assert.ok(fold, panel.match(/<td class="ov-reason">[^]*?<\/td>/)[0]);
+    assert.match(fold[1], visible);
+    assert.ok(fold[2].includes(full));
+  });
 }
 
 for (const retry of ['adopted', 'manual']) {

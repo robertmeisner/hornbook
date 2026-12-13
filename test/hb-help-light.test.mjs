@@ -24,7 +24,7 @@ fs.writeFileSync(hook, `
     return result;
   }
 `);
-const preload = 'data:text/javascript,' + encodeURIComponent(`
+const preload = encodeURIComponent(`
   import Module from 'node:module';
   const hook = ${JSON.stringify(pathToFileURL(hook).href)};
   if (Module.registerHooks) Module.registerHooks(await import(hook));
@@ -37,7 +37,7 @@ if (Module.registerHooks) test('the tracer prefers synchronous hooks', async t =
   const legacy = t.mock.method(Module, 'register', () => {});
   Module.syncBuiltinESMExports();
   try {
-    await import(preload);
+    await import('data:text/javascript,' + preload);
     assert.equal(legacy.mock.callCount(), 0, 'tracer used module.register');
     assert.equal(hooks.mock.callCount(), 1);
   } finally {
@@ -48,7 +48,7 @@ if (Module.registerHooks) test('the tracer prefers synchronous hooks', async t =
 
 function trace(cwd, args) {
   fs.writeFileSync(log, '');
-  const { stdout, stderr, status, error } = spawnSync(process.execPath, ['--import', preload, 'bin/hb.mjs', ...args], { windowsHide: true, cwd, encoding: 'utf8' });
+  const { stdout, stderr, status, error } = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + preload, 'bin/hb.mjs', ...args], { windowsHide: true, cwd, encoding: 'utf8' });
   assert.ifError(error);
   const modules = new Set(fs.readFileSync(log, 'utf8').trim().split('\n').map(url => path.relative(cwd, fileURLToPath(url)).split(path.sep).join('/')).filter(p => !p.startsWith('..')));
   assert.ok(modules.has('bin/hb.mjs'));

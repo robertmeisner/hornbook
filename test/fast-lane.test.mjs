@@ -501,7 +501,8 @@ for (const [scenario, refusal] of [
     if (['missing', 'shared', 'failed checks'].includes(scenario)) {
       assert.deepEqual(d.open.code.map((f) => f.finding), ['B']);
       const history = task(project, ['history', '--task', 'DH-1', '--json']).history;
-      assert.ok(history.some((r) => r.type === 'run' && r.run === 'r1'));
+      const run = history.find((r) => r.type === 'run');
+      assert.equal(JSON.parse(git(project, 'show', `origin/hb/backlog:${run.receipt}`)).run, 'r1');
       assert.match(task(project, diff, { fail: true }), /needs independent review/);
     } else {
       assert.deepEqual(d.open.code, []);

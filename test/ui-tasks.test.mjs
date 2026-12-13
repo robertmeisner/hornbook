@@ -399,7 +399,7 @@ test('the Find form keeps layout, links and done, and words list the first 20 ma
   assert.equal(findLinks(body)[0][1], '/p/shop/tasks?task=DH-2&layout=list&links=on&done=all&find=TASK', 'a result keeps the choices too');
   const plain = await route(tasks, ['tasks'], '');
   assert.deepEqual([...findOf(plain).matchAll(/type="hidden"/g)], [], 'a plain board keeps no hidden choice');
-  assert.ok(!plain.includes('find-results') && !plain.includes('find-none'), 'and lists no results');
+  assert.ok(!plain.includes('class="find-results"') && !plain.includes('class="empty find-none"'), 'and lists no results');
   const linked = await route([{ id: 'DH-7', title: 'Closed one', stage: 'CLOSED' }], ['tasks'], 'links=1&find=dh-7');
   assert.match(paneOf(linked), /<h2 class="pane-title" title="DH-7 Shown DH-7">/, 'on Links an exact id opens its task');
   assert.match(findOf(linked), /<input type="hidden" name="links" value="1">/);

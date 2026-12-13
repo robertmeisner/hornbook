@@ -590,6 +590,7 @@ test('Find keeps page two through opening, Back, Close and layout changes', asyn
       assert.equal(link.getAttribute('href'), to);
       assert.ok(fire(link, 'click'));
       await settle();
+      assert.equal(doc.querySelector('.task-pane').scrolled, 1);
       assert.equal(doc.querySelector('.pane-close').getAttribute('href'), bare);
       for (const tab of doc.querySelector('.tabs').children) {
         const params = new URL(tab.getAttribute('href'), 'http://shop').searchParams;
@@ -607,6 +608,7 @@ test('Find keeps page two through opening, Back, Close and layout changes', asyn
     await settle();
     assert.equal(doc.querySelector('.pane-close'), null);
     assert.equal(doc.querySelector('.find-results'), results);
+    assert.equal(results.scrolled, 1);
     assert.deepEqual(calls.pushed, [to, to, bare]);
     assert.deepEqual(calls.assigned, []);
   }

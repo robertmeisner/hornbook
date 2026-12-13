@@ -96,6 +96,27 @@ for (const live of [true, false]) {
   });
 }
 
+for (const partial of [null, { at: ago(2), left: [{ task: 'DH-2' }] }]) {
+  for (const status of ['running', 'stopped without a result', 'failed']) {
+    test(`${partial ? 'partly recorded' : 'pushed'} lane with checks ${status}`, async () => {
+      const lane = openLane({ pushed: sha('2'), partial });
+      if (status === 'failed') {
+        lane.result.onOrigin = true;
+        lane.result.records[0].exitCode = 1;
+      } else {
+        lane.result.at = ago(3);
+        lane.checking = { head: lane.pushed, at: ago(1), pid: status === 'running' ? process.ppid : process.pid, identity: null };
+      }
+      const html = panel(await render(fixture({ lane }), []), 'Open lane');
+      assert.ok(text(html).includes(`Landing Checks ${status} · 1 h 00 min What to do`));
+      assert.ok(html.includes(`<time class="ticking" datetime="${ago(1)}"`));
+      assert.doesNotMatch(html, /hb lane land|pid /);
+      if (status === 'running') assert.match(text(html), /Nothing to do\.$/);
+      else assert.match(html, /The coordinator [^<]+<br><code>hb lane check<\/code>/);
+    });
+  }
+}
+
 test('failed checks show the split command below the advice', async () => {
   const lane = openLane();
   lane.result.records[0].exitCode = 1;

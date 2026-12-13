@@ -23,6 +23,7 @@ import { accounting } from './costs.mjs';
 import { boundaryCommand, boundaryExec, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
 import { builderRoot, compiled, startEnv } from './identity.mjs';
 
+import { admitBuild } from './launch-reservations.mjs';
 import { beginTaskAttempt, deferredLaunch, handoffTaskAttempt, launchTaskId, matchingTaskRun, printedRun as idInLog, spawnTaskArchon, takeTaskLaunchLock, taskLaunchInventory } from './task-launch.mjs';
 
 const HERE = compiled ? path.join(builderRoot, 'src/detach.mjs') : fileURLToPath(import.meta.url);
@@ -151,12 +152,14 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     keep?.set(JSON.stringify(args), answer);
     return answer;
   });
-  let release;
+  let release, place;
   try {
     // A handoff already holds the project launch reservation (DH-1173); it is the one this launch runs under.
     release = opts.reserved === true ? () => {} : takeTaskLaunchLock(project, id, opts.actor, 'launch');
-    const guard = { id, inventory, release };
-    guard.check = () => {
+    await opts.revalidate?.();
+    const guard = { id, inventory, reserved: opts.reserved, revalidateSource: !!opts.revalidate, release: () => { place?.(); release(); } };
+    const check = (pending = new Map()) => {
+      guard.pending = pending;
       // The run lists this check reads, by arguments: the preparation that follows reuses them (DH-1493). Reads after
       // naming go through `inventory` itself and are always fresh.
       guard.listings = new Map();
@@ -166,11 +169,15 @@ export async function launchDetached(project, workflow, message, opts = {}) {
       if (conflict) throw deferredLaunch(conflict.reason);
       guard.rows = state.rows;
     };
+    guard.check = () => {
+      if (!opts.reserved && currentWorkflow(workflow) === 'hornbook-task') place = admitBuild(project, id, opts.actor, check);
+      else check();
+    };
     return await startDetached(project, workflow, message, opts, guard);
   } catch (error) {
     if (error.launchDeferred) return { error: error.message, deferred: true };
     throw error;
-  } finally { release?.(); }
+  } finally { place?.(); release?.(); }
 }
 
 async function startDetached(project, workflow, message, opts, guardedTaskLaunch) {
@@ -220,6 +227,7 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
   } catch (e) {
     removeMessageFile(prep.messageFile?.dir);
     removeTempDir(prep.workflowSourceDir);
+    restoreBaseView(project, prep.view, null, true);
     if (prep.boundary) finishBoundary(prep.boundary, { code: 1, status: null });
     throw e;
   }

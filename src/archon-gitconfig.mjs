@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { run, sha256, storeDir } from './util.mjs';
 
 const WIN = process.platform === 'win32';
@@ -280,7 +281,7 @@ export function workflowBaseView(project, route, base, tip, env = process.env) {
   if (!gitDir || GLOB.test(gitDir)) throw new Error(`hb: the Git directory of ${project} cannot be named in a Git condition; nothing launched`);
   if (!originUrl) throw new Error('hb: Archon cuts a run from origin, and this checkout has no origin remote; nothing launched');
   const ref = `refs/remotes/origin/${base}`;
-  const old = run('git', ['rev-parse', '-q', '--verify', ref], { cwd: project, allowFail: true }).stdout.trim() || null;
+
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-view-'));
   const file = path.join(dir, 'view.gitconfig');
   // Origin follows no tags, prunes nothing and keeps its HEAD ref, so the fetch writes only the base's tracking ref.
@@ -291,7 +292,13 @@ export function workflowBaseView(project, route, base, tip, env = process.env) {
   }
   fs.chmodSync(file, 0o600);
   const count = Number(env.GIT_CONFIG_COUNT) || 0;
-  return { dir, ref, old, tip, env: { GIT_CONFIG_COUNT: String(count + 1), [`GIT_CONFIG_KEY_${count}`]: `includeIf.gitdir:${gitDir}.path`, [`GIT_CONFIG_VALUE_${count}`]: file } };
+  // The supervisor releases this per-ref lock as soon as the branch is cut.
+  const lock = path.join(commonDir(project), 'hb', 'view-' + sha256(ref) + '.lock');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  try { acquire(lock, realClock); }
+  catch (error) { fs.rmSync(dir, { recursive: true, force: true }); throw error; }
+  const old = run('git', ['rev-parse', '-q', '--verify', ref], { cwd: project, allowFail: true }).stdout.trim() || null;
+  return { dir, ref, old, tip, lock, env: { GIT_CONFIG_COUNT: String(count + 1), [`GIT_CONFIG_KEY_${count}`]: `includeIf.gitdir:${gitDir}.path`, [`GIT_CONFIG_VALUE_${count}`]: file } };
 }
 
 // Puts origin's tracking ref back to its value before the launch, unless something else moved it since Archon wrote it,
@@ -306,5 +313,6 @@ export function restoreBaseView(project, view, runBranch, force = false) {
     else at('update-ref', '-d', view.ref, now);
   }
   fs.rmSync(view.dir, { recursive: true, force: true });
+  if (view.lock) fs.unlinkSync(view.lock);
   view.restored = true;
 }

@@ -15,6 +15,7 @@ import { journals, recoverLaunch, REFUSALS, singleTestOf } from './integrate.mjs
 import { laneCheck, laneLand, lanePrep, laneStatus } from './lane.mjs';
 import { readActive, shellArg } from './project.mjs';
 import { packetResults, resolveTestFiles } from './packet-commands.mjs';
+import { acquireExclusive } from './launch-reservations.mjs';
 import { acquireDeliveryLock, acquireWaiting, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
@@ -174,7 +175,7 @@ export async function deliver(project, id, actor, {
   if (own.tookOver) sayLock(`hb: took over the delivery lock of task ${id} from process ${own.tookOver.pid} on host ${own.tookOver.host} for task ${own.tookOver.task ?? 'unknown'} (started ${own.tookOver.started ?? 'unknown'})`);
   let acquired = null;
   // The task's lock is given back whenever the project-wide lock is not taken, also when taking it throws.
-  const projectLock = () => acquireWaiting(() => acquireDeliveryLock(lock, id, actor, lockBody, { current, readProcess: readLockProcess, beforeTakeover }), { waitMs: launchWaitMs, pause });
+  const projectLock = () => acquireWaiting(() => acquireExclusive(project, lock, id, actor, record, { readProcess: readLockProcess, beforeTakeover }), { waitMs: launchWaitMs, pause });
   try { acquired = await projectLock(); } finally { if (!acquired || acquired.blocked) release(taskLock); }
   if (acquired.blocked) return acquired.blocked;
   const tookOver = (prior) => sayLock(`hb: took over the delivery lock from process ${prior.pid} on host ${prior.host} for task ${prior.task ?? 'unknown'} (started ${prior.started ?? 'unknown'}); continuing delivery`);

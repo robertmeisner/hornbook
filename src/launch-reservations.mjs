@@ -1,0 +1,103 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { archonJson, resolveTaskLaunch } from './archon.mjs';
+import { currentWorkflow } from './names.mjs';
+import { acquireDeliveryLock, deferredLaunch, lockProcess, lockRecord, taskLaunchInventory } from './task-launch.mjs';
+
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const startFile = (dir, id) => path.join(dir, 'start-' + id.replace(/[^\w.-]/g, '_') + '.lock');
+
+// Only publication of a task lock and the exclusive scan share delivery.lock.
+// A registration never waits for a delivery, refresh or quota owner.
+function acquire(file, id, actor, record, options, ordinary = false) {
+  const end = performance.now() + 300000;
+  for (;;) {
+    const result = acquireDeliveryLock(file, id, actor, record.body, { current: record.current, readProcess: lockProcess, ...options });
+    if (result.busy !== 'register' && result.busy !== 'admission' && !(ordinary && result.busy === 'activation')) return result;
+    if (performance.now() >= end) return result;
+    pause(result.busy === 'activation' ? 100 : 10);
+  }
+}
+
+function requireLock(result) {
+  if (result.blocked) throw Object.assign(deferredLaunch(result.blocked.reason + '; retry when the holder finishes'), { busy: result.busy });
+}
+
+export function reserveStart(dir, id, actor, record) {
+  const gate = path.join(dir, 'delivery.lock');
+  const file = startFile(dir, id);
+  const registration = lockRecord(gate, id, actor, lockProcess, 'register');
+  if (registration.blocked) throw deferredLaunch(registration.blocked.reason);
+  requireLock(acquire(gate, id, actor, registration, {}, true));
+  try {
+    requireLock(acquire(file, id, actor, record));
+    return () => record.release(file);
+  } finally { registration.release(gate); }
+}
+
+// Hold the gate while probing the exact owner of every reservation. A dead
+// launcher may already have handed off, so scan attempts after the locks.
+export function acquireExclusive(project, lock, id, actor, record, options = {}) {
+  const result = acquire(lock, id, actor, record, options);
+  if (result.blocked) return result;
+  const dir = path.dirname(lock);
+  let keep = false;
+  try {
+    const starts = fs.readdirSync(dir).filter(name => /^start-.*\.lock$/.test(name));
+    starts.sort(name => path.join(dir, name) === startFile(dir, id) ? -1 : 0);
+    let waiting;
+    for (const name of starts) {
+      const file = path.join(dir, name);
+      const probe = acquire(file, id, actor, record, { readProcess: options.readProcess ?? lockProcess });
+      if (!probe.blocked) record.release(file);
+      else if (probe.busy === 'launch') waiting ??= probe;
+      else return probe;
+    }
+    if (waiting) return waiting;
+    for (const name of fs.readdirSync(dir)) {
+      const task = /^launch-(.+)\.json$/.exec(name)?.[1];
+      if (!task || task === id) continue; // Delivery and quota recover their own attempt with their own proof.
+      const state = resolveTaskLaunch(project, task, actor, () => taskLaunchInventory(project, task, archonJson));
+      if (state.pending) throw deferredLaunch(state.pending);
+    }
+    keep = true;
+    return result;
+  } catch (error) {
+    return { blocked: { task: id, outcome: 'blocked', reason: error.message, nextAction: 'Inspect the outstanding launch and retry.' } };
+  } finally { if (!keep) record.release(lock); }
+}
+
+// Take the pending snapshot BEFORE reading inventory. Only build admission
+// holds this mutex, never preparation, supervisor handoff or confirmation.
+export function admitBuild(project, id, actor, check) {
+  const dir = path.join(commonDir(project), 'hb');
+  const gate = path.join(dir, 'admission.lock');
+  const record = lockRecord(gate, id, actor, lockProcess, 'admission');
+  if (record.blocked) throw deferredLaunch(record.blocked.reason);
+  requireLock(acquire(gate, id, actor, record));
+  const place = path.join(dir, 'build-' + id.replace(/[^\w.-]/g, '_') + '.lock');
+  try {
+    const pending = new Map();
+    for (const name of fs.readdirSync(dir)) {
+      if (!/^build-.*\.lock$/.test(name)) continue;
+      const file = path.join(dir, name);
+      const probe = acquireDeliveryLock(file, id, actor, record.body, { current: record.current, readProcess: lockProcess });
+      if (!probe.blocked) record.release(file);
+      else if (probe.busy === 'launch') pending.set(name.slice(6, -5), probe.project);
+      else requireLock(probe);
+    }
+    for (const name of fs.readdirSync(dir)) {
+      if (!/^launch-.*\.json$/.test(name)) continue;
+      let attempt;
+      try { attempt = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')); }
+      catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+      if (attempt?.task !== id && currentWorkflow(attempt?.workflow) === 'hornbook-task') pending.set(attempt.task, attempt.project);
+    }
+    check(pending);
+    const slot = lockRecord(place, id, actor, lockProcess, 'launch', path.resolve(project));
+    if (slot.blocked) throw deferredLaunch(slot.blocked.reason);
+    requireLock(acquire(place, id, actor, slot));
+    return () => slot.release(place);
+  } finally { record.release(gate); }
+}

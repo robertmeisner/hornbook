@@ -40,7 +40,7 @@ import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, keepRunRecords, planProviderRegistration, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
-import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
+import { ACTIVE, RUN_ID, beginTaskAttempt, deferredLaunch, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
@@ -2255,6 +2255,14 @@ function refuseOrigin(project, branch, id, route) {
 }
 
 // A worktree run is cut from a tree; a release file that tree lacks fails the run at its provenance step (DH-829).
+function verifyLaunchSource(project, ref) {
+  const shown = showState(spec => git(project, 'show', spec), ref, 'active.json');
+  let saved;
+  try { if (shown.ok) saved = JSON.parse(shown.stdout); } catch { /* refuse below */ }
+  if (!saved?.release || JSON.stringify(saved) !== JSON.stringify(readActive(project)))
+    throw deferredLaunch(`${ref} lacks the active release; commit the activation and make it available on the source branch, then retry`);
+}
+
 function refuseUnsaved(project, ref) {
   const missing = missingFromTree(project, ref);
   if (missing.length) throw refused(`${ref} lacks ${missing.length} file(s) the active release needs, so the run cut from it would fail: ${missingText(missing)}. Commit them${ref === 'HEAD' ? '' : ' to the branch and push it'}, then run again.`, 'release-files-unsaved');
@@ -2809,7 +2817,18 @@ const managedBuildBranch = (branch, workflow) => {
 
 export const branchName = (workflow, now = Date.now(), pid = process.pid) => `hb/${workflow}-${now}${pid}`;
 
-export function taskRunLimitCheck(config, list) {
+function buildCount(rows, pending) {
+  const unlisted = new Map(pending);
+  let count = 0;
+  for (const row of rows) {
+    if (currentWorkflow(row.workflow_name) !== 'hornbook-task' || !ACTIVE.includes(row.status)) continue;
+    unlisted.delete(taskIdInRun(row.user_message));
+    count++;
+  }
+  return count + unlisted.size;
+}
+
+export function taskRunLimitCheck(config, list, pending) {
   if (config === undefined) return null;
   if (!config || typeof config !== 'object' || Array.isArray(config) || !Number.isSafeInteger(config.limit) || config.limit <= 0 || !['warn', 'refuse'].includes(config.mode) || Object.keys(config).some((k) => !['limit', 'mode'].includes(k)))
     throw new Error('taskRunLimit in the manifest requires a positive integer limit and mode warn or refuse');
@@ -2820,7 +2839,7 @@ export function taskRunLimitCheck(config, list) {
       if (!Array.isArray(res?.runs) || res.scopeFallback === true || !Number.isInteger(res.total) || res.total < res.runs.length) throw new Error('incomplete inventory');
       if (res.runs.length === res.total) {
         if (res.runs.some((r) => typeof r?.workflow_name !== 'string' || ![...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'].includes(r.status))) throw new Error('invalid inventory');
-        count = res.runs.filter((r) => currentWorkflow(r.workflow_name) === 'hornbook-task' && ACTIVE.includes(r.status)).length;
+        count = buildCount(res.runs, pending);
         break;
       }
       if (res.runs.length < limit) break;
@@ -2992,6 +3011,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   validateRunTargetOptions(workflow, { task, subject, head });
   if (guardedTaskLaunch?.check) {
     try { requireRunActor(kind, task, actor); } catch (error) { throw briefPointer(error); }
+    if (guardedTaskLaunch.revalidateSource) verifyLaunchSource(project, 'HEAD');
     guardedTaskLaunch.check();
   }
   if (kind === RECHECK) {
@@ -3045,6 +3065,8 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     launch = kind === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
     pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env, prepareSteps: true, profile, profileSelection: selection, profileResolved: true });
+    if (guardedTaskLaunch?.revalidateSource && !noWorktree && (task || pre.baseTip))
+      verifyLaunchSource(project, pre.baseTip ?? route.ref(pre.base));
   } catch (err) {
     const r = recordRefusal(project, err, { workflow, task, runTask: filer(project) });
     if (r.line) console.error(r.line);
@@ -3093,8 +3115,16 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // instead of asking Archon again (DH-1493).
   const answered = (args) => guardedTaskLaunch?.listings?.get(JSON.stringify(args));
   if (kind === 'hornbook-task') {
+    const pending = guardedTaskLaunch?.pending;
+    if (pending && !guardedTaskLaunch.reserved) {
+      const { parallelMax } = taskScript(project, ['status', task, '--no-fetch', '--json']);
+      if (!Number.isSafeInteger(parallelMax) || parallelMax < 1) throw deferredLaunch('cannot establish parallel.max; inspect task status and retry');
+      const count = buildCount(guardedTaskLaunch.rows.filter(row => !row.attributionUnknown), pending);
+      if (count >= parallelMax) throw deferredLaunch(`parallel.max ${parallelMax} reached (${count} builds active or starting); retry when a place opens`);
+    }
+    const scoped = [...pending ?? []].filter(([, dir]) => dir === path.resolve(project));
     const file = path.join(releasePath(project, release.id), 'task-run-limit.json');
-    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => answered(['workflow', 'runs', '--limit', String(limit)]) ?? archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release));
+    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => answered(['workflow', 'runs', '--limit', String(limit)]) ?? archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release), scoped);
     if (warning) console.error(warning);
   }
   // The run starts in the selected engine's home; a row from the other known home still counts for the day's spend.

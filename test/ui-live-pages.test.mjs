@@ -51,7 +51,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   promise.catch(() => {});
   t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
   const url = await pageUrl(out);
-  for (const [address, want] of [['/overview', ['overview']], ['/p/shop/overview', ['overview']], ['/p/shop/workflows', ['today', 'runs']],
+  for (const [address, want] of [['/overview', ['overview']], ['/p/shop/overview', ['overview']], ['/p/shop/workflows', ['today', 'runs', 'run-panel', 'run-graph']],
     ['/p/shop/tasks', ['board']], ['/p/shop/tasks?layout=list', ['rows']]]) {
     const body = await page(url, address);
     assert.deepEqual(parts(body), want, `${address} has its live part`);
@@ -200,6 +200,36 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
           return checks;
         })()`);
         assert.deepEqual({ fits, modes }, { fits: true, modes: [[true, true, true, true], [true, true, true, true]] });
+      });
+    }
+
+    writeJournal(dir, b, [6, 7, 8].map(n => ({
+      run: ID.slice(0, -1) + n, task: 'DH-2110', verdict: 'passed', startedAt: new Date(T0).toISOString(),
+      completedAt: new Date(T0 + MIN).toISOString(), cost: 123.45, tokens: { input: 1234567 },
+    })));
+    build.started_at = new Date(T0 - 120 * MIN).toISOString();
+    build.user_message = 'Backlog task DH-2110 (version abc): Task';
+    stub.runs.set(build.id, { run: build, events: eventsFor({ review, audit: { ...review, model: 'other' } }) });
+    for (const width of [1440, 1280, 390]) for (const value of ['light', 'dark']) {
+      const features = [{ name: 'prefers-color-scheme', value }];
+      await withPage(browser, new URL('/p/shop/workflows', url).href, { width, features, preload }, async ({ evaluate }) => {
+        const bars = await evaluate(`Array.from(document.querySelectorAll('tr.selected .ov-bar, tr.selected .ov-bar > span'),
+          el => [el.offsetWidth, el.offsetHeight])`);
+        assert.equal(bars.length, 2, 'selected row has an elapsed bar and fill');
+        for (const [w, h] of bars) assert.ok(w >= 48 && h === 4, JSON.stringify({ width, value, bars }));
+        const layout = await evaluate(`(() => {
+          const row = document.querySelector('tr.selected'), box = row.closest('.runs-scroll');
+          return [row.querySelector('.ov-over').textContent, row.querySelector('.run-step').textContent,
+            box.scrollWidth - box.clientWidth, row.querySelector('.run-step').getBoundingClientRect().width];
+        })()`);
+        assert.equal(layout[0], 'over usual by 2 h 15 min');
+        assert.match(layout[1], /review.*assigned high.*audit.*assigned high/);
+        assert.equal(layout[2], 0, JSON.stringify(layout));
+        if (width >= 1280) {
+          assert.ok(layout[3] >= (width === 1440 ? 150 : 120), JSON.stringify(layout));
+          assert.equal(await evaluate(`document.querySelector('.run-panel').getBoundingClientRect().left >=
+            document.querySelector('.runs-main').getBoundingClientRect().right`), true);
+        }
       });
     }
   });

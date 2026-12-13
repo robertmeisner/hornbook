@@ -1,0 +1,45 @@
+// Embedded in the live script. Only requests carry the choice, so links and the address bar stay unchanged.
+export function workflowSelection(update) {
+  let key = null;
+  const panel = document.querySelector('[data-live="run-panel"]');
+  const graph = document.querySelector('[data-live="run-graph"]');
+  const runs = document.querySelector('[data-live="runs"]');
+  if (!panel || !graph || !runs) return;
+  const selected = () => runs.querySelector('tr.selected');
+  function message(text) {
+    const note = document.createElement('p');
+    note.className = 'muted';
+    note.setAttribute('role', 'status');
+    note.textContent = text + ' for run ' + selected().dataset.run;
+    note.classList.add('run-panel');
+    panel.replaceChildren(note);
+    graph.replaceChildren();
+  }
+  runs.addEventListener('click', event => {
+    const row = event.target.closest('tr[data-run]');
+    if (!row || event.target.closest('a') || event.defaultPrevented) return;
+    key = row.dataset.key;
+    for (const item of runs.querySelectorAll('tr[data-run]')) {
+      const picked = item === row;
+      item.classList.toggle('selected', picked);
+      item.setAttribute('aria-selected', String(picked));
+      item.querySelector('.run-pick').setAttribute('aria-pressed', String(picked));
+    }
+    message('Loading details');
+    update(true, true);
+  });
+  return {
+    address() {
+      const query = new URLSearchParams(location.search);
+      if (key) query.set('inspect', key);
+      else query.delete('inspect');
+      return location.pathname + (query.size ? '?' + query : '');
+    },
+    refreshed() {
+      if (selected()?.dataset.key !== key) key = null;
+    },
+    failed() {
+      if (key) message('Details unavailable');
+    },
+  };
+}

@@ -4,6 +4,7 @@
 // the page's current address every LIVE_MS, puts each answer part in place of its own and the answer's top-bar counters,
 // computer readout and menu cues in place of the page's, keeps what the person set (open sections, scroll, the board's picked stage) and briefly marks
 // the items that are new or whose text changed. It runs no script that arrives in an answer.
+import { workflowSelection } from './ui-workflow-selection.mjs';
 import { duration } from './ui-flow.mjs';
 
 export const LIVE_MS = 15000;
@@ -60,6 +61,8 @@ export const LIVE_SCRIPT = `(() => {
   };
   const fresh = (from) => { for (const s of from.querySelectorAll('script')) s.remove(); return [...from.childNodes].map((n) => document.importNode(n, true)); };
   const swap = (part, next) => {
+    const list = part.getAttribute('data-live') === 'runs' && part.querySelector('.runs-scroll');
+    const scroll = list?.scrollLeft;
     const before = texts(part, DRIFT);
     const open = foldsByPart[part.getAttribute('data-live')] ??= Object.create(null);
     for (const [k, d] of folds(part)) open[k] = d.open;
@@ -82,10 +85,12 @@ export const LIVE_SCRIPT = `(() => {
         if (f === mode) radio.focus({ preventScroll: true });
       }
     }
+    for (const [k, d] of folds(part)) if (k in open && !(d.matches('.run-more') && d.open)) d.open = open[k];
+    const scroller = list && part.querySelector('.runs-scroll');
+    if (scroller) scroller.scrollLeft = scroll;
     const again = focusKey && [...part.querySelectorAll('[data-key]')].find((e) => e.getAttribute('data-key') === focusKey);
     const target = again && focusAt >= 0 && [again, ...again.querySelectorAll(FOCUS)][focusAt];
     if (target) target.focus({ preventScroll: true });
-    for (const [k, d] of folds(part)) if (k in open) d.open = open[k];
     const cols = [...part.querySelectorAll('.stage-col')];
     if (stage && cols.some((c) => c.getAttribute('data-stage') === stage)) for (const c of cols) c.classList.toggle('shown', c.getAttribute('data-stage') === stage);
     const changed = new Set([...changedKeys(before, texts(part, DRIFT)), ...lit]);
@@ -96,21 +101,28 @@ export const LIVE_SCRIPT = `(() => {
     scrollTo(x, y);
   };
   // now === true: a person asked for it (DH-1940), so it neither waits for a selection nor is dropped while one is in flight.
-  const update = async (now) => {
+  let generation = 0;
+  const update = async (now, choosing = false) => {
     if (document.hidden) return show();
-    if (busy) { again = again || now === true; return; }
+    if (busy && !choosing) { again = again || now === true; return; }
     if (now !== true && waits()) return;
+    const request = ++generation;
     busy = true;
     try {
-      const res = await fetch(location.href, { headers: { accept: 'text/html' } });
+      const res = await fetch(selection?.address() ?? location.href, { headers: { accept: 'text/html' } });
+      if (request !== generation) return;
       if (!res.ok) { reason = String(res.status); return; }
       const next = new DOMParser().parseFromString(await res.text(), 'text/html');
-      if (now !== true && waits()) return;
+      if (request !== generation || (now !== true && waits())) return;
       const parts = [...document.querySelectorAll('[data-live]')];
       const found = parts.map((p) => next.querySelector('[data-live="' + p.getAttribute('data-live') + '"]'));
       // An answer without the page's live parts is another page: read it whole, once, and stop.
-      if (!parts.length || found.some((f) => !f)) { clearInterval(timer); location.reload(); return; }
+      if (!parts.length || found.some((f) => !f)) {
+        if (selection) throw new Error('Missing workflow panels');
+        clearInterval(timer); location.reload(); return;
+      }
       parts.forEach((p, i) => swap(p, found[i]));
+      selection?.refreshed();
       const bar = document.querySelector('.counters'), nextBar = next.querySelector('.counters');
       if (bar && nextBar) bar.replaceChildren(...fresh(nextBar));
       // DH-1989: the computer readout takes the answer's, before the top bar's counters and before the menu's footer.
@@ -137,13 +149,16 @@ export const LIVE_SCRIPT = `(() => {
       reason = '';
       last = Date.now();
     } catch {
-      reason = 'no answer';
+      if (request === generation) reason = 'no answer';
     } finally {
+      if (request !== generation) return;
+      if (reason && choosing) selection.failed();
       busy = false;
       show();
       if (again) { again = false; update(true); }
     }
   };
+  const selection = (${workflowSelection})(update);
   // DH-1940: a plain click on Show all done tasks fills the page in place from the link's address, which the address bar keeps.
   document.addEventListener('click', (e) => {
     const a = e.target.closest && e.target.closest('a.stage-all');

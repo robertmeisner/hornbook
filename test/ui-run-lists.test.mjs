@@ -84,6 +84,7 @@ test('every run list is a run-list table whose Task and Title cells lead, and on
     const rows = rowsOf(found[0]);
     assert.ok(rows.length > 0, `${name}: rows`);
     for (const row of rows) {
+      assert.equal(row.includes('class="run-pick"'), name === 'Workflows');
       const cells = row.match(/<td\b[^>]*>/g);
       assert.match(cells[0], /\brun-lead\b/, `${name}: the Task cell leads`);
       const titled = /\bov-title\b/.test(cells[1]);

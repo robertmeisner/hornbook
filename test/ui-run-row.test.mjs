@@ -71,9 +71,16 @@ test('the shared row draws a run as six cells, its run id in the workflow link\'
 
 test('the Overview, the Workflows list and a task page draw the same run with the same six cells', async (t) => {
   const got = await pages(fixture(t));
-  const active = cellsOf(got.workflows, ACTIVE).slice(0, 6);
+  const shared = (id, pressed) => {
+    const cells = cellsOf(got.workflows, id);
+    const control = `<button type="button" class="run-pick" aria-pressed="${pressed}" aria-label="Inspect run ${id}">Inspect</button>`;
+    assert.ok(cells[1].includes(control));
+    cells[1] = cells[1].replace(control, '');
+    return cells;
+  };
+  const active = shared(ACTIVE, true).slice(0, 6);
   assert.deepEqual(cellsOf(got.overview, ACTIVE), active, 'Running now and the Workflows list draw the running run alike');
-  const settled = cellsOf(got.workflows, SETTLED);
+  const settled = shared(SETTLED, false);
   assert.deepEqual(cellsOf(got.task, SETTLED).slice(0, 6), settled.slice(0, 6), 'the task page and the Workflows list draw the settled run alike');
   assert.equal(settled.length, 8, 'the Workflows list adds Tokens and Cost after the six cells');
   assert.match(got.task, /<table class="runs task-runs run-list"><thead><tr><th>Task<\/th><th>Workflow<\/th><th>State<\/th><th>Step<\/th><th>When<\/th><th>Elapsed<\/th><\/tr>/, 'the task page lists its runs as a table');
@@ -157,14 +164,14 @@ test('on a phone the Elapsed cell lets its usual-time note wrap under the time, 
   ].join('\n'), 'the rules outside the phone block are unchanged, the Elapsed cell kept on one line on a wide window');
 });
 
-test('both lists follow the verified launch across parallel steps without detail reads', async t => {
+test('both lists follow the verified launch across parallel steps with detail only for the selected run', async t => {
   const f = fixture(t);
   const { dir } = f.project;
   launch(dir, ACTIVE);
   const run = (await f.ctx.ownRuns()).runs[0];
   f.ctx.ownRuns = async () => ({ runs: [run] });
-  let reads = 0;
-  f.ctx.runState = () => { reads++; };
+  const reads = [];
+  f.ctx.runState = (project, id) => { reads.push([project.key, id]); };
   for (const ids of [null, ['review', 'audit']]) {
     run.active_nodes = ids;
     const { overview, workflows } = await pages(f);
@@ -174,5 +181,5 @@ test('both lists follow the verified launch across parallel steps without detail
       else assert.match(row, /review · planned gpt-6.3-astra, assigned high.*audit · planned other, assigned low/);
     }
   }
-  assert.equal(reads, 0);
+  assert.deepEqual(reads, [['shop', ACTIVE], ['shop', ACTIVE]], 'one selected run per Workflows render');
 });

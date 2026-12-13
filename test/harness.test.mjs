@@ -604,7 +604,7 @@ test('local remotes distinguish projects with the same basename', () => {
   for (let i = 0; i < paths.length; i++) assert.equal(sh(paths[i], 'remote', 'get-url', 'origin').trim(), remotes[i]);
 });
 
-test('codex-only doctor handles absent Claude skills and reports workflow exercise', () => {
+test('codex-only doctor handles absent Claude skills and leaves skill use unknown', () => {
   const p = path.join(tmp, `codex-doctor-${++n}`);
   fs.mkdirSync(p, { recursive: true });
   const release = { id: 'test', components: { ds: { kind: 'plugin', enabled: true, version: '1' }, ponytail: { kind: 'skills', enabled: true, version: '1' } }, plugins: [], skills: {}, tools: {} };
@@ -613,8 +613,8 @@ test('codex-only doctor handles absent Claude skills and reports workflow exerci
   writeFile(statePath(p, 'runs.jsonl'), JSON.stringify({ release: 'test', verdict: 'passed', workflow: 'hornbook-task' }) + '\n');
   const report = doctor(p);
   assert.ok(report.warnings.includes('set checks in hornbook.json'));
-  assert.equal(report.components.find((c) => c.id === 'ds').exercised, 'workflow (codex)');
-  assert.equal(report.components.find((c) => c.id === 'ponytail').exercised, 'workflow (codex)');
+  assert.equal(report.components.find((c) => c.id === 'ds').exercised, 'unknown');
+  assert.equal(report.components.find((c) => c.id === 'ponytail').exercised, 'unknown');
 });
 
 test('preexisting matching files remain unowned and survive uninstall', async () => {

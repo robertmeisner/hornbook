@@ -30,6 +30,7 @@ import { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, origin
 
 // Doctor's callers keep importing these from here; the origin reader lives in cli-origin.mjs so activation can share it.
 export { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, originLine };
+import { doctorCoverage, guidanceText } from './doctor-coverage.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
@@ -48,7 +49,7 @@ import { builderTools, hostPlatform, pinnedRtk, platformRefusal, supportedPlatfo
 import { exists, git, hashFile, readJson, run, storeDir, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
 import { localRemoteLine, localRemoteStatus } from './local-remote-status.mjs';
-import { manifestName, showState, statePath, stateRel, currentWorkflow, workflowLayout, workflowFile, sharedWorkflowFile } from './names.mjs';
+import { manifestName, showState, statePath, stateRel, workflowLayout, workflowFile, sharedWorkflowFile } from './names.mjs';
 
 // A recorded caller as the warning line names it: the Git name and the e-mail-derived key, the one `unknown` caller.
 const callerText = ({ name, key }) => (name === null && key === null ? 'unknown' : `${name ?? '-'}/${key ?? '-'}`);
@@ -161,7 +162,7 @@ function codexTrusted(project, env = process.env) {
 }
 
 // Reconcile the local receipt with the project file before reporting the hook.
-export function codexHookStatus(project, entries, env = process.env, home = userHome(env)) {
+export function codexHookStatus(project, entries, env = process.env, home = userHome(env), matched) {
   const commands = entries.filter((e) => e.kind === 'codex-hook' && typeof e.command === 'string').map((e) => e.command);
   let data;
   const invalidMcpNumber = Symbol('invalid MCP number');
@@ -213,6 +214,7 @@ export function codexHookStatus(project, entries, env = process.env, home = user
     if (g.matcher === 'Bash' && h.type === 'command' && effectiveCommand(h).trim() && commands.includes(effectiveCommand(h))) matches.push([h, i, j]);
   }));
   if (!matches.length) return 'no hook';
+  if (matches.length === 1) matched?.(effectiveCommand(matches[0][0]));
   let config;
   try { config = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml'))); }
   catch (e) { return e.code === 'ENOENT' ? 'project hook (needs /hooks trust)' : 'project hook (trust state unknown)'; }
@@ -248,9 +250,24 @@ export function codexHookStatus(project, entries, env = process.env, home = user
     const identity = { event_name: 'pre_tool_use', hooks: [sortedHandler], matcher: 'Bash' };
     const hash = 'sha256:' + createHash('sha256').update(JSON.stringify(identity)).digest('hex');
     if (entry.trusted_hash !== undefined && !/^sha256:[0-9a-f]{64}$/.test(entry.trusted_hash)) { unknown = true; continue; }
-    if (entry.trusted_hash === hash) return 'project hook (trusted)';
+    if (entry.trusted_hash === hash) {
+      matched?.(command);
+      return 'project hook (trusted)';
+    }
   }
   return unknown ? 'project hook (trust state unknown)' : 'project hook (needs /hooks trust)';
+}
+
+// Match only the installer command and an existing binary in this home’s versioned store.
+function hookVersion(command, tool, env) {
+  const file = /^"([^"]+)" hook codex$/.exec(command)?.[1];
+  if (!file || !tool?.bin?.[hostPlatform()]) return null;
+  const version = path.basename(path.dirname(file));
+  if (!/^\d+\.\d+\.\d+$/.test(version)) return null;
+  const expected = toolPath('rtk', { ...tool, version }, env);
+  try {
+    return file === expected.replaceAll('\\', '/') && fs.lstatSync(expected).isFile() ? version : null;
+  } catch { return null; }
 }
 
 // The RTK that the user's Claude hook runs: its executable (a bare rtk resolves on PATH) and its version.
@@ -960,28 +977,39 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   const exercised = new Set();
   const passed = lines.filter((r) => r.release === release.id && r.verdict === 'passed');
   if (passed.length) ['archon', 'workflows', 'policy'].forEach((c) => exercised.add(c));
-  if (passed.some((r) => currentWorkflow(r.workflow) === 'hornbook-task')) ['ds', 'ponytail', 'egm'].forEach((c) => exercised.add(c));
-  // The latest passed hornbook-task and hornbook-groom runs on this release: their Claude steps, read from transcripts.
-  report.evidence = ['hornbook-task', 'hornbook-groom'].map((workflow) => workflowEvidence({ workflow, release: release.id, lines, malformed, home }));
+  const coverage = doctorCoverage(project, release, report.profiles, () => installedWorkflows(project));
+  const { nodes, match, ...summary } = coverage;
+  report.coverage = summary;
+  report.evidence = ['hornbook-task', 'hornbook-groom', 'hornbook-recheck'].map(workflow =>
+    workflowEvidence({ workflow, release: release.id, lines, malformed, home, coverage }));
+  const skills = new Set();
   for (const e of report.evidence) {
     if (e.steps) e.steps = e.steps.map((s) => ({ ...s, line: stepLine(s) }));
+    for (const step of e.steps ?? []) for (const name of step.counts?.skills ?? []) skills.add(name);
     report.warnings.push(...(e.steps ?? []).flatMap((s) => s.warnings.map((w) => `${e.workflow} ${s.node}: ${w}`)));
   }
   const rtk = rtkExercised(report.evidence);
   // The same probes and values the rows below use; the rules by context add no claude or codex call.
   const skips = liveSkips(project, release, local);
-  let hookState;
-  const codexHook = () => (hookState ??= codexHookStatus(project, local.entries, env, home));
+  let version = null;
+  const codexHook = codexHookStatus(project, local.entries, env, home, command => {
+    version = hookVersion(command, release.tools?.rtk, env);
+  });
   const facts = {
-    release, workflows: installedWorkflows(project), plugins: pluginList, claudeError: claude.error,
+    release, nodes, problem: coverage.problem, plugins: pluginList, claudeError: claude.error,
     claudeRtk: claude.error ? null : probe.claudeHook?.() ?? null, codexEntries: local.entries, codexTrusted: probe.codexTrusted ? probe.codexTrusted() : false,
-    codexHook: codexHook(), blockSkips: skips.filter(isConfigBlockSkip), rtkExercised: rtk,
+    codexHook, blockSkips: skips.filter(isConfigBlockSkip),
     rtkInstalled: Boolean(pinnedRtk(release)) && probe.toolInstalled('rtk', release.tools.rtk),
   };
   report.contexts = ruleContexts(facts);
+  report.rtk = { codexHook, hookVersion: version, pin: pinnedRtk(release)?.version ?? null, installed: facts.rtkInstalled };
 
   for (const [id, c] of Object.entries(release.components)) {
-    const row = { id, kind: c.kind, version: c.version, enabled: c.enabled, installed: 'n/a', authenticated: 'n/a', active: 'n/a', exercised: exercised.has(id) && ['plugin', 'skills'].includes(c.kind) ? 'workflow (codex)' : exercised.has(id) };
+    const row = { id, kind: c.kind, version: c.version, enabled: c.enabled, installed: 'n/a', authenticated: 'n/a', active: 'n/a', exercised: exercised.has(id) };
+    if (['plugin', 'skills'].includes(c.kind)) {
+      const calls = [...skills].filter(name => release.skills?.[name]?.component === id);
+      row.exercised = calls.length ? `Skill: ${calls.join(', ')}` : 'unknown';
+    }
     if (c.kind === 'tool') {
       row.installed = probe.toolInstalled(id, release.tools[id]);
       // A disabled tool is not downloaded or hooked, so its hooks are neither checked nor suggested.
@@ -992,7 +1020,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
         report.warnings.push(...hook.warnings);
         row.exercised = rtk.reason ? `${rtk.value} (${rtk.reason})` : rtk.value;
         if (claude.named) row.active += `, claude folder ${claude.named}`;
-        row.active += `, codex: ${codexHook()}`;
+        row.active += `, codex: ${codexHook}`;
       }
       // The pinned CLI sits in the tool store, apart from the Pi SDK Archon bundles for its Pi provider.
       else if (id === 'pi') row.active = `pinned Pi CLI ${release.tools.pi.version} in the hb tool store; Archon's bundled Pi adapter is separate`;
@@ -1081,12 +1109,22 @@ export function printDoctor(r) {
   for (const c of r.components) {
     console.log(`${c.id.padEnd(11)} ${String(c.version).padEnd(20)} enabled=${c.enabled} installed=${c.installed} auth=${c.authenticated} active=${c.active} exercised=${c.exercised}`);
   }
+  if (r.coverage) {
+    const { source, profile, steps, problem } = r.coverage;
+    console.log(problem ?? (source === 'variant' ? `workflow coverage from default profile ${profile} (verified variants)` : 'workflow coverage from installed workflows'));
+    for (const s of steps) console.log(`  ${s.workflow}.${s.id} (${s.provider ?? 'unknown'}): ${guidanceText(s.guidance)}`);
+    console.log('References do not prove file reads. Calls do not prove compliance.');
+  }
+  if (r.rtk) console.log(`RTK Codex ${r.rtk.codexHook}, version ${r.rtk.hookVersion ?? 'unknown'}, use unknown, workflow pin ${r.rtk.pin ?? 'none'}, installed=${r.rtk.installed}`);
   if (r.contexts) for (const line of contextLines(r.contexts)) console.log(line);
   for (const e of r.evidence ?? []) {
     if (e.problem) console.log(`${e.workflow}: ${e.problem}; no step lines`);
     else {
-      console.log(`${e.workflow}: run ${e.run} (passed ${e.at})`);
-      for (const s of e.steps) console.log(s.line);
+      console.log(`${e.workflow}: run ${e.run} (passed ${e.at}), recorded profile ${e.profile ?? 'unknown'}`);
+      for (const s of e.steps) {
+        console.log(s.line);
+        if (s.boundary !== 'not-run') console.log(`  ${guidanceText(s.guidance)}${s.guidanceProblem ? ' (' + s.guidanceProblem + ')' : ''}, explicit hb-rtk ${s.counts?.explicitRtk ?? 'unmeasured'}`);
+      }
     }
   }
   for (const w of r.warnings) console.log(`warn  ${w}`);

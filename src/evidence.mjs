@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { recordedCoverage } from './doctor-coverage.mjs';
 import { currentWorkflow } from './names.mjs';
 import { bareFileName, exists, readJson } from './util.mjs';
 
@@ -118,7 +119,7 @@ export const SAFE_SKILL = /^[A-Za-z0-9._-]{1,64}(:[A-Za-z0-9._-]{1,64})?$/;
 
 // Counts over one node's own records. Each tool call counts once by its id, however many later records repeat it.
 export function countStep(rows) {
-  const counts = { toolCalls: 0, shell: 0, rewritten: 0, piped: 0, rewrittenPart: 0, partly: 0, fully: 0, raw: 0, alignmentUnknown: 0, unmatchedHook: 0, unreadableHook: 0, skills: [], otherSkillCalls: 0 };
+  const counts = { toolCalls: 0, shell: 0, explicitRtk: 0, rewritten: 0, piped: 0, rewrittenPart: 0, partly: 0, fully: 0, raw: 0, alignmentUnknown: 0, unmatchedHook: 0, unreadableHook: 0, skills: [], otherSkillCalls: 0 };
   const bash = new Map();
   const owned = new Set();
   const skillCalls = new Map();
@@ -146,6 +147,7 @@ export function countStep(rows) {
   }
   for (const [id, original] of bash) {
     counts.shell++;
+    if (pipelineShape(original).some(segment => segment.some(cmd => /^hb-rtk(?:\s|$)/.test(cmd)))) counts.explicitRtk++;
     const updated = rewrite.get(id) ?? original;
     if (updated !== original) counts.rewritten++;
     if (!isPiped(original)) continue;
@@ -192,10 +194,10 @@ export function stepRead(nodeId, steps, folder, sources = {}) {
   const warnings = [];
   const base = { node: nodeId, provider: step.provider, warnings };
   const unknown = (code, reason) => ({ ...base, boundary: 'unknown', code, reason });
+  if (step.state === 'skipped') return { ...base, boundary: 'not-run', reason: step.state };
   if (step.provider !== 'claude') return { ...base, boundary: 'not-measured', reason: step.provider ? `${step.provider === 'codex' ? 'Codex' : step.provider} steps run no Claude hook` : 'provider not recorded' };
   // A skipped node never ran. Any other node with no session recorded ran, so its transcript cannot be read.
-  if (!step.sessionIds.length) {
-    if (step.state === 'skipped') return { ...base, boundary: 'not-run', reason: step.state };
+  if (!Array.isArray(step.sessionIds) || !step.sessionIds.length) {
     return unknown('transcript-missing', `no session recorded for a ${step.state} node`);
   }
   let source = null;
@@ -212,7 +214,7 @@ export function stepRead(nodeId, steps, folder, sources = {}) {
     source = { uuids: new Set(src.rows.map((r) => r.uuid).filter(Boolean)), toolIds: new Set(src.rows.flatMap(toolIdsOf)) };
   } else if (step.origin === 'resumed') {
     const from = step.resumeFrom ? steps[step.resumeFrom] : null;
-    if (!from?.sessionIds?.length) return unknown('source-unrecorded', 'source node not recorded');
+    if (from?.provider !== 'claude' || !Array.isArray(from.sessionIds) || !from.sessionIds.length) return unknown('source-unrecorded', 'source node not recorded');
     const src = readSessions(from.sessionIds, folder, warnings, `source transcript of ${step.resumeFrom}`);
     if (src.problem) return unknown('source-missing', `source transcript of ${step.resumeFrom} is ${src.problem}`);
     // A skipped source line may hold a record the resumed session copied, so the copies cannot be told apart.
@@ -334,14 +336,19 @@ export function readRunRecord(artifacts) {
 export const NO_PASSED = 'no passed run on this release';
 
 // One workflow's evidence: a problem with no step lines, or the run and its step reads. Never falls back to an older run.
-export function workflowEvidence({ workflow, release, lines, malformed, home }) {
+export function workflowEvidence({ workflow, release, lines, malformed, home, coverage }) {
   if (malformed) return { workflow, problem: `runs.jsonl has ${malformed} unreadable line(s); the latest passed run cannot be told` };
   const line = latestPassed(lines, release, workflow);
   if (!line) return { workflow, problem: NO_PASSED };
   const record = readRunRecord(line.artifacts);
   if (!record) return { workflow, run: line.run, problem: 'run record missing' };
-  if (record.run !== line.run || record.verdict !== 'passed') return { workflow, run: line.run, problem: 'run record disagrees' };
-  if (!record.steps) return { workflow, run: line.run, problem: 'no step records (verified before this change)' };
+  if (record.run !== line.run || record.verdict !== 'passed' ||
+      [record.release, record.provenance?.release].some(id => id != null && id !== release) ||
+      [record.workflow, record.provenance?.workflow].some(w => w != null && currentWorkflow(w) !== workflow)) return { workflow, run: line.run, problem: 'run record disagrees' };
+  const profiles = lines.filter(l => l.run === line.run).flatMap(l => [l.profile, l.deliveryLaunch?.profile]);
+  const { profile, nodes, reason } = recordedCoverage(coverage, workflow, [...profiles, record.profile, record.provenance?.profile]);
+  const base = { workflow, run: line.run, at: line.at, profile };
+  if (!record.steps || typeof record.steps !== 'object' || !Object.keys(record.steps).length) return { ...base, problem: 'no step records (verified before this change)' };
   // The folder the record names, else the default folder under `home` as before.
   const claudeDir = typeof record.claudeConfig?.dir === 'string' ? record.claudeConfig.dir : path.join(home ?? os.homedir(), '.claude');
   const folder = record.workingPath ? transcriptFolder(record.workingPath, claudeDir) : null;
@@ -349,22 +356,38 @@ export function workflowEvidence({ workflow, release, lines, malformed, home }) 
   // source run's own transcript folder; a fresh start has no source and keeps the new run's transcript whole.
   const sources = {};
   const recovery = record.recovery;
-  if (recovery?.action === 'resume' && recovery.source?.run) {
+  if (workflow === 'hornbook-task' && recovery?.action === 'resume' && recovery.source?.run) {
     const source = recovery.source;
     const ids = (source.sessionIds?.length ? source.sessionIds : [source.sessionId]).filter((id) => typeof id === 'string' && id);
     sources.implement = { run: source.run, sessionIds: ids, folder: source.workingPath ? transcriptFolder(source.workingPath, claudeDir) : null };
   }
-  return { workflow, run: line.run, at: line.at, steps: Object.keys(record.steps).map((n) => stepRead(n, record.steps, folder, sources)) };
+  const steps = Object.entries(record.steps).map(([node, step]) => {
+    const expected = nodes?.find(n => n.id === node);
+    const provider = step?.provider ?? null;
+    const metadata = { node, provider, warnings: [] };
+    if (step?.state === 'skipped') return { ...metadata, boundary: 'not-run', reason: 'skipped' };
+    const conflict = expected && expected.provider !== provider;
+    const read = workflow === 'hornbook-recheck' || !step || conflict
+      ? { ...metadata, boundary: 'not-measured', reason: conflict ? 'provider mismatch' : !step ? 'missing step record' : 'recheck metadata only' }
+      : stepRead(node, record.steps, folder, sources);
+    if (!expected || conflict || step.state !== 'completed') {
+      return { ...read, guidanceProblem: reason ?? (!expected ? 'step not verified' : conflict ? 'provider mismatch' : 'completion not recorded') };
+    }
+    return { ...read, guidance: expected.guidance };
+  });
+  return { ...base, steps };
 }
 
 // RTK counts as exercised only when a counted step has a rewrite; otherwise the first reason that holds, in this order.
 // A selected run whose record is missing or disagrees is a missing record; a workflow with no passed run is not.
-// A run with no Claude step counts no step, so it falls to "no rewrite".
+// Metadata alone cannot establish that zero commands were rewritten.
 export function rtkExercised(evidence) {
+  evidence = evidence.filter(e => e.workflow !== 'hornbook-recheck');
   const reads = evidence.flatMap((e) => e.steps ?? []);
   if (reads.some((r) => r.boundary === 'known' && r.counts.rewritten > 0)) return { value: 'yes' };
   if (evidence.some((e) => !e.steps && e.problem !== NO_PASSED) || !evidence.some((e) => e.steps)) return { value: 'no', reason: 'no run record' };
   if (reads.some((r) => r.code === 'transcript-missing')) return { value: 'no', reason: 'no transcript' };
   if (reads.some((r) => r.boundary === 'unknown')) return { value: 'no', reason: 'boundary unknown' };
+  if (!reads.some(r => r.boundary === 'known')) return { value: 'unmeasured' };
   return { value: 'no', reason: 'no rewrite' };
 }

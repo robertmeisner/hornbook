@@ -153,9 +153,9 @@ test('AC 7: RTK is exercised only when a counted step has a rewrite, and otherwi
   assert.equal(rtkRow(check(unknown)).exercised, 'no (boundary unknown)');
   const none = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { plan: step('claude', ['plan-s']) }) }, sessions: { 'plan-s': plan } });
   assert.equal(rtkRow(check(none)).exercised, 'no (no rewrite)');
-  // A run with no Claude step counts no step, so it gives no rewrite rather than a reason of its own.
+  // No Claude step means no measured commands.
   const codexOnly = world({ runs: [run('run-r1', 'hornbook-task', '2026-11-06T10:00:00Z', 'rec-r1')], records: { 'rec-r1': record('run-r1', { 'review-r1': step('codex', ['rev-s']) }) }, sessions: { 'rev-s': review } });
-  assert.equal(rtkRow(check(codexOnly)).exercised, 'no (no rewrite)');
+  assert.equal(rtkRow(check(codexOnly)).exercised, 'unmeasured');
 });
 
 test('R3: a completed Claude node with no session recorded is boundary unknown with no transcript, and a skipped one is not run', () => {

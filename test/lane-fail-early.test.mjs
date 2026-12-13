@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { laneCheck, laneLand, lanePrep } from '../src/lane.mjs';
+import { git } from './backlog-helpers.mjs';
+import { sweepLaneCheckTemps } from '../src/clean.mjs';
+import { lockDirectory } from '../components/backlog/lib/heavy-checks.mjs';
 import { COORD, fixture } from './lane-fixture.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
@@ -19,16 +22,17 @@ function check(mode) {
     const log = line => fs.appendFileSync(events, line + '\\n');
     if (process.argv[2]) {
       if (process.argv[2] !== id) process.exit(2);
-      const fail = mode === 'repeat' && fs.existsSync('src/dh-2/DH-2.txt');
-      fs.writeFileSync(result, report(fail ? 'failed' : 'passed'));
+      const fail = ['repeat', 'unconfirmed'].includes(mode) && fs.existsSync('src/dh-2/DH-2.txt');
+      if (mode !== 'missing') fs.writeFileSync(result, report(fail ? 'failed' : 'passed'));
       log('retry');
       process.exit(fail ? 1 : 0);
     }
     if (mode === 'no-list') process.exit(1);
     // Virtual suite clock advances to 60 s on completion, held by a retry rendezvous.
+    if (mode === 'unconfirmed') fs.writeFileSync(result + '.running', 'registry still pending');
     log('failure');
     const watcher = fs.watch(events, () => {
-      if (mode !== 'repeat' && fs.readFileSync(events, 'utf8').includes('retry')) finish();
+      if (!['repeat', 'unconfirmed'].includes(mode) && fs.readFileSync(events, 'utf8').includes('retry')) finish();
     });
     function finish() {
       log('60');
@@ -64,11 +68,20 @@ test('recovery retries once before completion', () => {
 });
 
 test('interruption cannot land or reuse a pass', () => {
-  const { p, r, lines } = check('interrupt');
+  const { p, r, lines, events } = check('interrupt');
+  assert.deepEqual(events, ['failure', 'retry', '60']);
+  assert.deepEqual(r.checks[0].reruns.map(x => x.outcome), ['passed']);
   assert.equal(r.ok, false, lines);
   assert.ok(r.checks.every(c => c.exitCode !== 0));
   assert.throws(() => laneLand(p.project, { actor: COORD }), /the checks did not pass/);
   assert.equal(laneCheck(p.project).ok, false);
+});
+
+test('missing retry evidence neither cancels the command nor confirms a suspect', () => {
+  const { r, lines, events } = check('missing');
+  assert.equal(r.ok, false, lines);
+  assert.deepEqual(events, ['failure', 'retry', '60']);
+  assert.doesNotMatch(lines, /bisected:/);
 });
 
 test('no-list failure keeps split advice', () => {
@@ -76,4 +89,69 @@ test('no-list failure keeps split advice', () => {
   assert.equal(r.ok, false);
   assert.match(lines, /next: hb lane split \(keeps the first half/);
   assert.deepEqual(events, []);
+});
+
+test('the real runner drains a registered detached child before the first bisect checkout', () => {
+  const p = fixture();
+  const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
+  const pid = path.join(p.root, 'pid');
+  fs.writeFileSync(path.join(p.project, 'slow.test.mjs'), `
+    import { spawn } from 'node:child_process';
+    import test from 'node:test';
+    test('slow', () => new Promise(resolve => {
+      const code = "require('fs').writeFileSync(process.env.READY, String(process.pid)); setTimeout(() => {}, 30000)";
+      spawn(process.execPath, ['-e', code], { env: { ...process.env, READY: ${JSON.stringify(pid)} }, detached: true, stdio: 'ignore', windowsHide: true }).unref();
+      setTimeout(resolve, 20000);
+    }));`);
+  fs.writeFileSync(path.join(p.project, 'broken.test.mjs'), `
+    import fs from 'node:fs';
+    import test from 'node:test';
+    test('broken', async () => {
+      if (!fs.existsSync('src/dh-2/DH-2.txt')) return;
+      await new Promise(resolve => {
+        const ready = ${JSON.stringify(pid)};
+        const watcher = fs.watch(${JSON.stringify(p.root)}, check);
+        const deadline = setTimeout(done, 10000);
+        function done() { watcher.close(); clearTimeout(deadline); resolve(); }
+        function check() { if (fs.existsSync(ready) && fs.statSync(ready).size) done(); }
+        check();
+      });
+      throw Error('second merge');
+    });`);
+  git(p.project, 'add', 'slow.test.mjs', 'broken.test.mjs');
+  git(p.project, 'commit', '-qm', 'unchanged tests');
+  git(p.project, 'push', '-q', 'origin', 'main');
+  const runner = path.resolve('test/run-suite.mjs');
+  const full = { test: `HB_HEAVY_WORKERS=2 "${process.execPath}" "${runner}" slow.test.mjs broken.test.mjs` };
+  fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
+  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, singleTest: [process.execPath, runner, '{test}'] }));
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.ok(prep.ok, prep.lines.join('\n'));
+  const hook = path.join(p.project, '.git/hooks/post-checkout');
+  fs.writeFileSync(hook, `#!/bin/sh
+if test -s "${pid}"; then
+  if kill -0 "$(cat "${pid}")" 2>/dev/null; then echo alive; else echo gone; fi >>"${pid}.checks"
+fi
+`, { mode: 0o755 });
+  delete process.env.NODE_TEST_CONTEXT;
+  const result = laneCheck(p.project);
+  assert.match(result.lines.join('\n'), /bisected: broken.test.mjs .*DH-2/);
+  assert.equal(fs.readFileSync(pid + '.checks', 'utf8').trim().split('\n')[0], 'gone');
+  assert.match(fs.readFileSync(path.join(p.project, result.checks[0].output), 'utf8'), /leaked Node process .*stopped\)/);
+});
+
+test('unconfirmed cleanup keeps custody and survives a later sweep without bisect', t => {
+  const prior = process.env.HB_HEAVY_CHECKS;
+  process.env.HB_HEAVY_CHECKS = '1';
+  t.after(() => { process.env.HB_HEAVY_CHECKS = prior; });
+  const { r, lines, events } = check('unconfirmed');
+  assert.equal(r.ok, false, lines);
+  assert.deepEqual(events, ['failure', 'retry']);
+  assert.ok(fs.existsSync(path.join(lockDirectory(), 'slot-1.lock')), lines);
+  const wt = lines.match(/cleanup unconfirmed; worktree retained at (.+)/)?.[1];
+  assert.ok(wt, lines);
+  const dir = path.dirname(wt);
+  fs.writeFileSync(path.join(dir, 'owner.json'), JSON.stringify({ pid: 2147483647, host: 'gone' }));
+  sweepLaneCheckTemps(path.dirname(dir));
+  assert.ok(fs.existsSync(wt));
 });

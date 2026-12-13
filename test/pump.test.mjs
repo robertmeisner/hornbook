@@ -315,11 +315,16 @@ test('builds are topped up to the limit from the tasks next claims, counting the
   assert.equal(p.calls.length, 4);
 });
 
+// DH-14 can only be claimed after the first four starts have answered.
+const fiveReady = ['DH-10', 'DH-11', 'DH-12', 'DH-13', 'DH-14'];
+const firstFour = fiveReady.slice(0, 4).flatMap(id => [`claim ${id}`, `start hornbook-task ${id}`]);
+const fifth = ['claim DH-14', 'start hornbook-task DH-14'];
+
 test('a build that does not start keeps its claim and stops further claims for this pump', async () => {
-  const p = fake({ ready: ['DH-10', 'DH-11'], starts: { 'hornbook-task DH-10': { error: 'Archon exited before naming a run' } } });
-  await p.cycle(3, 0);
-  await p.cycle(3, 0);
-  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10']);
+  const p = fake({ ready: [...fiveReady], starts: { 'hornbook-task DH-10': { error: 'Archon exited before naming a run' } } });
+  await p.cycle(5, 0);
+  await p.cycle(5, 0);
+  assert.deepEqual(p.calls, [...firstFour, 'refresh DH-10']);
   assert.match(p.needs()[0], /the build of DH-10 did not start: Archon exited before naming a run/);
   assert.match(p.needs()[1], /DH-10 stays claimed by claude:coordinator without a build, and this pump claims no further task/);
   assert.equal(p.needs().length, 2);
@@ -344,14 +349,14 @@ test('an older hb lets the next READY claim proceed while a legacy older-project
   const behind = pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: this project's harness is release hornbook-1.0.0, built by hb 1.0.0 (aaaaaaaaaaaa); the hb you called is 2.0.0 (bbbbbbbbbbbb)
 hb: its skills, workflows and task script are older than this hb, so new runs, hb lane commands other than land, hb deliver, hb pump and the other task commands that write refuse until the project is updated, while the reads of hb task and its decisions (accept, reject, ready, close, reopen, lesson, goal-fit, claim, release, heartbeat, interpret, delegate, role-default, set, save, new) still run; nothing was written. The update: hb upgrade --bump patch (it says itself when a run in progress holds it)
 hb: who: hb checks no role for it; by the shipped rules the project's coordinator runs it. If that is not you, tell them: "hb 2.0.0 refuses in this project because its release hornbook-1.0.0 is older; please run hb upgrade --bump patch". Then hb start --as <host>:<name>. Before updating, local guide for active hornbook-1.0.0 is missing, empty or unreadable; keep the supported update and start sequence above.` });
-  const olderProject = fake({ ready: ['DH-10', 'DH-11'], starts: { 'hornbook-task DH-10': behind } });
-  await olderProject.cycle(2, 0);
-  assert.deepEqual(olderProject.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10']);
+  const olderProject = fake({ ready: [...fiveReady], starts: { 'hornbook-task DH-10': behind } });
+  await olderProject.cycle(5, 0);
+  assert.deepEqual(olderProject.calls, [...firstFour, 'refresh DH-10']);
   assert.match(olderProject.needs().join('\n'), /claims no further task/);
 
-  const olderHb = fake({ ready: ['DH-10', 'DH-11'], starts: { 'hornbook-task DH-10': olderHbRefusal() }, claimReceipts: { 'DH-10': 'original' } });
-  assert.deepEqual(await olderHb.cycle(2, 0), { builds: 1, grooms: 0 });
-  assert.deepEqual(olderHb.calls, ['claim DH-10', 'start hornbook-task DH-10', 'claim DH-11', 'start hornbook-task DH-11']);
+  const olderHb = fake({ ready: [...fiveReady], starts: { 'hornbook-task DH-10': olderHbRefusal() }, claimReceipts: { 'DH-10': 'original' } });
+  assert.deepEqual(await olderHb.cycle(5, 0), { builds: 4, grooms: 0 });
+  assert.deepEqual(olderHb.calls, [...firstFour, ...fifth]);
   assert.deepEqual(olderHb.needs(), []);
 });
 
@@ -774,15 +779,16 @@ test('a persistent release mismatch across builds and grooms is reported once', 
 
 test('a build that does not start is started again once its branch is refreshed, and the next READY task is claimed', async () => {
   const p = fake({
-    ready: ['DH-10', 'DH-11'],
+    ready: [...fiveReady],
     starts: { 'hornbook-task DH-10': [REFUSED, { run: 'run-10' }] },
     refreshes: { 'DH-10': { outcome: 'pushed', release: { from: '0.12.187', to: '0.12.188' } } },
   });
-  assert.deepEqual(await p.cycle(3, 0), { builds: 2, grooms: 0 });
-  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10', 'start hornbook-task DH-10', 'claim DH-11', 'start hornbook-task DH-11']);
+  assert.deepEqual(await p.cycle(5, 0), { builds: 5, grooms: 0 });
+  assert.deepEqual(p.calls, [...firstFour, 'refresh DH-10', 'start hornbook-task DH-10', ...fifth]);
   assert.deepEqual(p.lines, [
     'DH-10 refreshed from harness 0.12.187 to 0.12.188 and pushed; starting its build again',
     'build of DH-10 started: run run-10', 'build of DH-11 started: run new-run-1',
+    'build of DH-12 started: run new-run-2', 'build of DH-13 started: run new-run-3', 'build of DH-14 started: run new-run-4',
   ]);
   assert.deepEqual(p.needs(), []);
 });
@@ -790,7 +796,7 @@ test('a build that does not start is started again once its branch is refreshed,
 test('a build that still does not start after its refresh keeps today\'s stop, and is not refreshed again', async () => {
   const p = fake({ ready: ['DH-10', 'DH-11'], starts: { 'hornbook-task DH-10': REFUSED }, refreshes: { 'DH-10': { outcome: 'pushed', release: { from: 'a', to: 'b' } } } });
   await p.cycle(3, 0);
-  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10', 'start hornbook-task DH-10']);
+  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'claim DH-11', 'start hornbook-task DH-11', 'refresh DH-10', 'start hornbook-task DH-10']);
   assert.match(p.needs()[0], /the build of DH-10 did not start: the branch names an older/);
   assert.match(p.needs()[1], /DH-10 stays claimed by claude:coordinator without a build, and this pump claims no further task/);
 });
@@ -798,24 +804,24 @@ test('a build that still does not start after its refresh keeps today\'s stop, a
 test('a refresh that stops for any reason but a merge conflict keeps today\'s stop', async () => {
   const p = fake({ ready: ['DH-10', 'DH-11'], starts: { 'hornbook-task DH-10': REFUSED }, refreshes: { 'DH-10': new Error('task refresh: task: origin/main names harness none, so merging it would not bring the branch up to date') } });
   await p.cycle(3, 0);
-  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10']);
+  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'claim DH-11', 'start hornbook-task DH-11', 'refresh DH-10']);
   assert.match(p.needs()[1], /DH-10 stays claimed by claude:coordinator without a build, and this pump claims no further task/);
 });
 
 test('a refresh that stops on a merge conflict names that task once and the next READY task is claimed and started', async () => {
   const p = fake({
-    ready: ['DH-10', 'DH-11'],
+    ready: [...fiveReady],
     starts: { 'hornbook-task DH-10': REFUSED },
     refreshes: { 'DH-10': new Error('task refresh: task: merging origin/main into hb/task/DH-10 conflicts in a.txt; nothing was pushed and hb/task/DH-10 is unchanged. Resolve it by hand:\ngit fetch origin') },
   });
-  assert.deepEqual(await p.cycle(3, 0), { builds: 1, grooms: 0 });
+  assert.deepEqual(await p.cycle(5, 0), { builds: 4, grooms: 0 });
   // The conflict gets its repair run (DH-1790), which takes no build place, in place of a coordinator line.
-  assert.deepEqual(p.calls, ['claim DH-10', 'start hornbook-task DH-10', 'refresh DH-10', 'start hornbook-conflict DH-10', 'claim DH-11', 'start hornbook-task DH-11']);
+  assert.deepEqual(p.calls, [...firstFour, 'refresh DH-10', 'start hornbook-conflict DH-10', ...fifth]);
   assert.deepEqual(p.needs(), [], p.lines.join('\n'));
-  assert.ok(p.lines.includes('conflict repair of DH-10 started: run new-run-1'), p.lines.join('\n'));
-  assert.ok(p.lines.includes('build of DH-11 started: run new-run-2'), p.lines.join('\n'));
+  assert.ok(p.lines.includes('conflict repair of DH-10 started: run new-run-4'), p.lines.join('\n'));
+  assert.ok(p.lines.includes('build of DH-11 started: run new-run-1'), p.lines.join('\n'));
   // The claimed task is not tried again.
-  await p.cycle(3, 0);
+  await p.cycle(5, 0);
   assert.deepEqual(p.needs(), []);
   assert.equal(p.calls.filter((c) => c === 'refresh DH-10').length, 1);
 });
@@ -1513,7 +1519,7 @@ test('pump profile forwarding: build, groom, adjudication and a deferred build c
   brief.next.push({ id, stage: 'IMPLEMENTING', action: 'run: hb run' });
   await p.cycle(1, 1);
   assert.deepEqual(p.profiles, [
-    ['hornbook-adjudicate', 'DH-50', 'work'], ['hornbook-task', id, 'work'], ['hornbook-task', id, 'work'], ['hornbook-groom', 'DH-51', 'work'],
+    ['hornbook-adjudicate', 'DH-50', 'work'], ['hornbook-task', id, 'work'], ['hornbook-groom', 'DH-51', 'work'], ['hornbook-task', id, 'work'],
   ]);
   assert.deepEqual(p.boundStarts, [{ task: id, receipt: 'original' }], 'the deferred launch is bound to its original claim receipt');
 });

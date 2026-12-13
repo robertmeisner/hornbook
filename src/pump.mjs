@@ -7,6 +7,7 @@
 // selected and no new finding. For a repaired task at REVIEW the task's coordinator also confirms the repair recheck with
 // no selected finding even when it adds blockers, starts the code adjudication of that recorded recheck's findings, and
 // confirms one that accepts every one of them, so the repair build follows (DH-1865).
+import { pumpStarts } from './pump-starts.mjs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -241,8 +242,11 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // list is not in it. A held task is no failed start; a later cycle tries it again. A launch Archon has not named yet
   // does not say its task, so it holds every groom and adjudication until Archon names it or its process ends (a log
   // that records Archon's exit is no longer listed); its hold is said once, and so is the end of a hold that was said.
+  const starts = pumpStarts(io, profile);
   const held = (id, kind) => {
-    const { tasks = [], unnamed = [] } = io.launches(now - LAUNCH_HOLD_MS) ?? {};
+    const { tasks = [], unnamed: logs = [] } = io.launches(now - LAUNCH_HOLD_MS) ?? {};
+    const unnamed = logs.filter(starts.external);
+    if (starts.has(id)) return true;
     if (tasks.includes(id)) {
       tell(`launching:${id}`, `${id} is being launched (an hb launch of it has no run yet, or began less than ${LAUNCH_HOLD_MS / 60000} minutes ago); this pump starts no ${kind} of it now`);
       return true;
@@ -295,7 +299,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     for (const r of list.filter(occupying)) { out.push(`run ${r.id}`); if (r.task) named.add(r.task); }
     for (const id of list.unattributed ?? []) out.push(`run ${id}`);
     for (const t of launching.tasks ?? []) if (!named.has(t)) { named.add(t); out.push(`launching ${t}`); }
-    for (const l of launching.unnamed ?? []) out.push(`launch ${l.name}`);
+    for (const task of starts.tasks()) if (!named.has(task)) { named.add(task); out.push(`starting ${task}`); }
+    for (const l of (launching.unnamed ?? []).filter(starts.external)) out.push(`launch ${l.name}`);
     for (const [key, label] of heldAnswers) if (key !== except && !named.has(key)) out.push(label);
     return out;
   };
@@ -438,15 +443,13 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (!paced) return false;
     tell(`quota:${paced.account}:${paced.level}:${paced.reset}`, `quota: ${paced.reading}; the pump ${paced.level === 'stop'
       ? 'starts no new run' : 'starts at most one new run'} of a workflow that uses it until the reset`);
-    return paced.level === 'stop' || live(workflow).length >= 1;
+    return paced.level === 'stop' || live(workflow).length + starts.count(workflow) >= 1;
   };
   // A cancelled run produced nothing, so it does not count as a task's last groom or adjudication; one this pump released
   // after a restart (an interrupted journal line) does, so its groom or build starts again (DH-1972).
   const released = (r) => r.status === 'cancelled' && interrupted.has(r.id);
   const last = (workflow, task, keep = () => true) => runs.filter((r) => r.workflow === workflow && r.task === task && (r.status !== 'cancelled' || released(r)) && keep(r)).sort((a, b) => b.started - a.started)[0] ?? null;
   const conflicts = new Set();
-  // The reason the last start gave for a launcher deferral or an ordinary refusal, so its caller can record it.
-  let deferredReason = null, startError = null;
   // A landing can request a repair while another cycle is launching a job.
   const launch = async (dispatch) => {
     const previous = memo.launch;
@@ -464,14 +467,14 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // A start that fails is tried once more when retry() says so; the other results are final. `quiet` suppresses the
   // generic NEEDS COORDINATOR line: a refused retry of a deferred build is recorded and named once, in a later cycle.
   const started = (...args) => launch(waited => dispatch(waited, ...args));
-  const dispatch = async (waited, what, workflow, task, retry, receipt, quiet = false, subject) => {
-    deferredReason = null;
-    startError = null;
-    if (!waited && placeTaken()) return FULL;
-    if (quotaBlocked(workflow)) return QUOTA;
-    if (waited && held(task, what)) return HELD;
+  const dispatch = async (waited, what, workflow, task, { retry, receipt, quiet, subject, detail = {} } = {}) => {
+    if (!('answer' in detail)) {
+      if (!waited && placeTaken()) return FULL;
+      if (quotaBlocked(workflow)) return QUOTA;
+      if (waited && held(task, what)) return HELD;
+    }
     const start = () => io.start(workflow, task, receipt, profile, subject);
-    let s = await start();
+    let s = 'answer' in detail ? detail.answer : await start();
     if (!s?.run && !s?.noWork) holdAnswer(task, `the ${what} of ${task} that answered without a run`);
     if (retry && !s?.run && !s?.noWork && !s?.olderHb && !s?.deferred && !s?.claimChanged && retryFree(task)) {
       const next = retry();
@@ -479,12 +482,13 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       if (next) s = await start();
     }
     if (s?.run) {
+      detail.run = s.run;
       say(`${what} of ${task} started: run ${s.run}`);
       runs.push({ id: s.run, workflow, task, status: 'running', live: true, stale: false, started: now, ended: now });
       return true;
     }
     if (s?.deferred) {
-      deferredReason = String(s.error ?? 'the launch was deferred');
+      detail.deferredReason = String(s.error ?? 'the launch was deferred');
       tell(`launch-deferred:${task}:${s.error}`, `deferred ${what} of ${task}: ${s.error}`);
       return WAITING;
     }
@@ -495,7 +499,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     }
     if (s?.claimChanged && receipt) return CLAIM_CHANGED;
     const why = String(s?.error ?? 'no reason given');
-    if (!s?.noWork) startError = why;
+    if (!s?.noWork) detail.startError = why;
     if (!quiet && !s?.noWork && !conflicts.has(task)) need(`start:${workflow}:${task}`, `the ${what} of ${task} did not start: ${why.slice(0, 300)}`);
     return false;
   };
@@ -524,16 +528,19 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // belongs to the claim with that actor and since; the repair takes no build place.
   const claimRepairs = (memo.claimRepairs ??= new Map());
   const handSteps = (task) => `hb task refresh ${task} --as ${actor} prints the steps that resolve it by hand, then start the build with hb run hornbook-task --task ${task} --as ${actor}`;
-  const startRepair = async (task, entry) => {
+  const startRepair = async (task, entry, start = started) => {
     if (held(task, 'conflict repair') || heldRoutes(CONFLICT_RUN).length) return;
-    const result = await started('conflict repair', CONFLICT_RUN, task, undefined, undefined, true);
-    if (result === true) entry.run = runs[runs.length - 1].id;
+    const detail = {};
+    const result = await start('conflict repair', CONFLICT_RUN, task, { quiet: true, detail });
+    if (result === true) entry.run = detail.run;
     // A deferred, paced, held or placeless start is tried again in a later cycle.
     if (result !== false) return;
     entry.named = true;
-    need(`claim-repair:${task}:${entry.receipt}`, `${task} stays claimed by ${actor} without a build: its branch conflicts with main and the ${CONFLICT_RUN} repair did not start: ${String(startError ?? 'no work').slice(0, 300)}; ${handSteps(task)}`);
+    need(`claim-repair:${task}:${entry.receipt}`, `${task} stays claimed by ${actor} without a build: its branch conflicts with main and the ${CONFLICT_RUN} repair did not start: ${String(detail.startError ?? 'no work').slice(0, 300)}; ${handSteps(task)}`);
   };
-  const startBuild = async (task, attempt, retrying = false) => {
+  const inTurn = (...args) => dispatch(false, ...args);
+  const startBuild = async (task, attempt, retrying = false, detail = {}) => {
+    const start = attempt.fromReady && !retrying ? inTurn : started;
     const refreshHeld = () => retrying && (!unlisted(task, attempt.fromReady) || held(task, 'build'));
     const retry = attempt.mayRefresh ? () => {
       if (refreshHeld()) return HELD;
@@ -544,7 +551,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       if (refreshHeld()) return HELD;
       return true;
     } : undefined;
-    const result = await started('build', 'hornbook-task', task, retry, retrying ? attempt.receipt : undefined, retrying && !attempt.fromReady);
+    const result = await start('build', 'hornbook-task', task, { retry, receipt: retrying ? attempt.receipt : undefined, quiet: retrying && !attempt.fromReady, detail });
+    const { deferredReason = null, startError } = detail;
     if (result === WAITING || result === HELD || result === FULL) {
       if (attempt.receipt) {
         // A launcher deferral is recorded so a later pump, also a restarted one, starts this claimed build again.
@@ -562,7 +570,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       if (once(`claim-repair:${task}:${attempt.receipt}`)) {
         const entry = { receipt: attempt.receipt, since: claims.get(task)?.since ?? readStatus(task)?.claim?.at, run: null, named: false };
         claimRepairs.set(task, entry);
-        await startRepair(task, entry);
+        await startRepair(task, entry, start);
       }
       return result;
     }
@@ -689,7 +697,9 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     const receipt = status?.actor?.id === actor && status.at === claim.since ? status.receipt : undefined;
     if (!receipt || !mine(n.id, 'its build') || live('hornbook-task').length >= builds || placeTaken() || held(n.id, 'build') || heldRoutes('hornbook-task').length || quotaBlocked('hornbook-task')) return false;
     retriedClassified.add(n.id);
-    if (await started('build', 'hornbook-task', n.id, undefined, receipt) !== true) return false;
+    const result = await started('build', 'hornbook-task', n.id, { receipt });
+    if (result === FULL) retriedClassified.delete(n.id);
+    if (result !== true) return false;
     const added = evidence.filter(fresh);
     for (const e of added) need(`fingerprint:${e.fingerprint}`, `${e.check} test ${e.id} failed with the new fingerprint ${e.fingerprint} (${e.classification}) and the build of ${n.id} was started again; file one fix task for it`);
     if (!added.length) say(`${n.id}: its last build failed only on failures already classified by a recorded fingerprint; started it again`);
@@ -736,7 +746,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     const verdict = recorded.get(r.id);
     if (verdict === 'passed') {
       if (busy(task) || live('hornbook-task').length >= builds || !mine(task, 'its build after the conflict repair') || held(task, 'build') || heldRoutes('hornbook-task').length) continue;
-      const result = await started('build', 'hornbook-task', task, undefined, entry.receipt);
+      const result = await started('build', 'hornbook-task', task, { receipt: entry.receipt });
       // A refused start has said its line; a deferred, paced or placeless one is tried again in a later cycle.
       if (result === true || result === false || result === CLAIM_CHANGED) claimRepairs.delete(task);
     } else if (['failed', 'cancelled'].includes(r.status) || verdict === 'blocked') {
@@ -806,7 +816,9 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       once(`restart:${lastBuild.id}`);
       const claim = readStatus(n.id)?.claim;
       const receipt = claim?.actor?.id === actor && claim.at === claims.get(n.id)?.since ? claim.receipt : undefined;
-      const result = await startBuild(n.id, { receipt }, true);
+      const detail = {};
+      const result = await startBuild(n.id, { receipt }, true, detail);
+      const { startError } = detail;
       if ([WAITING, HELD, FULL, QUOTA].includes(result)) memo.tried.delete(`restart:${lastBuild.id}`);
       else if (result !== true && startError) need(`restart:${lastBuild.id}`, `the build of ${n.id} after its released run ${lastBuild.id} did not start: ${startError.slice(0, 300)}; start it with hb run hornbook-task --task ${n.id} --as ${actor}`);
       continue;
@@ -901,129 +913,143 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       const why = await confirmed(t.id, adjudication);
       if (why !== true) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
     } else if (!placeTaken() && !quotaBlocked('hornbook-adjudicate') && !memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && !heldRoutes('hornbook-adjudicate').length && once(`adjudicate:${groom.id}`)) {
-      if (await started('adjudication', 'hornbook-adjudicate', t.id) === HELD) memo.tried.delete(`adjudicate:${groom.id}`);
+      if ([HELD, FULL].includes(await started('adjudication', 'hornbook-adjudicate', t.id))) memo.tried.delete(`adjudicate:${groom.id}`);
     }
   }
 
-  // (c) Builds first: claim and start the READY tasks hb task next proposes while a build place is free. With no
-  // build place at all, or when the ledger proposes fewer tasks than it has free places, nothing more is READY to
-  // build, and the grooms are not held back by the builds.
-  // Wait for the first available place, then share one ledger snapshot across both queues.
-  let readyIds = [], batched = false;
-  const mineToStart = (id, what) => {
-    if (io.rolesBatch && !batched && !read.has(id)) {
-      batched = true;
-      const waiting = refining.filter((t) => !t.groomHold && !groomed.has(t.id)).map((t) => t.id);
-      const ids = [...new Set([...readyIds, ...waiting])].filter((task) => !read.has(task));
-      let roles;
-      try { roles = io.rolesBatch(ids); } catch { roles = []; }
-      ids.forEach((task, i) => read.set(task, roles[i] ?? {}));
-    }
-    return mine(id, what);
-  };
-  let nb = live('hornbook-task').length, noneReady = builds === 0;
-  // A held build route fills no place, so it neither claims a READY task nor keeps the grooms back: work on the free
-  // routes goes on while the READY tasks wait.
-  if (builds > 0 && heldRoutes('hornbook-task').length) noneReady = true;
-  else if (nb < builds && !memo.tried.has('build-start-failed')) {
-    if (quotaBlocked('hornbook-task')) {
-      // The build's own account is limited; no task is claimed, and grooms whose own accounts allow still run.
-      noneReady = true;
-    } else {
-      let proposed = { ids: [], free: 0 }, read = false;
-      try { proposed = io.propose(builds - nb); read = true; } catch (e) { need(`next:${e.message}`, `the next READY tasks could not be read: ${e.message.slice(0, 300)}`); }
-      noneReady = proposed.ids.length < Math.min(builds - nb, proposed.free);
-      // A READY task passed over for a dependency is said once per wait (DH-1898); a dependency held from grooming or
-      // paused cannot move, so that one asks the coordinator to order the tasks. A wait changes no claim or start.
-      for (const w of proposed.waits ?? []) {
-        const list = w.list.join(', ');
-        if (!once(`ready-wait:${w.id}:${list}`)) continue;
-        let stuck = false;
-        for (const dep of w.list.map((item) => item.match(/^dependency (\S+)/)?.[1]).filter(Boolean)) {
-          let s = null;
-          try { s = io.status(dep); } catch { /* an unreadable status keeps the plain line */ }
-          const why = s?.groomHold ? `${dep} is held from grooming (${s.groomHold.reason})` : s?.condition === 'PAUSED' ? `${dep} is paused` : null;
-          if (!why) continue;
-          stuck = true;
-          need(`ready-wait:${w.id}:${dep}:${list}`, `${w.id} is READY and waits on ${dep}, which cannot move: ${why}; decide the order: override the dependency with hb task override ${w.id} --dependency ${dep} --reason <why>, or clear the hold or resume ${dep}`);
-        }
-        if (!stuck) tell(`ready-wait:${w.id}:${list}`, `${w.id} is READY and waits (${list}); this pump builds it once each dependency is DONE or overridden with hb task override ${w.id} --dependency <dep> --reason <why>`);
-      }
-      // A READY task held back because its paths overlap a claimed task's is said once per hold; a hold the reply no longer
-      // lists is forgotten, so one that comes back, or names another task or other paths, is said again (DH-1966).
-      if (read) {
-        const before = memo.pathHolds ?? new Set();
-        memo.pathHolds = new Set();
-        for (const h of proposed.holds ?? []) {
-          const paths = h.paths.join(', ');
-          const key = `${h.id}\n${h.other}\n${paths}`;
-          if (!before.has(key)) say(`${h.id} is READY and waits for the build of ${h.other} to end: both change ${paths}; this pump builds it once that build ends`);
-          memo.pathHolds.add(key);
-        }
-      }
-      readyIds = proposed.ids;
-      for (const id of readyIds) {
-        if (quotaBlocked('hornbook-task')) break; // a warn account keeps at most one live run of the workflow
-        if (placeTaken()) break;
-        if (!mineToStart(id, 'its build') || held(id, 'build')) continue;
-        let receipt;
-        try { receipt = io.claim(id); } catch (e) { need(`claim:${id}`, `${id} could not be claimed: ${e.message.slice(0, 300)}`); continue; }
-        // The claim takes seconds; a hand launch may have begun meanwhile. A held task keeps its claim.
-        if (held(id, 'build')) continue;
-        if (await startBuild(id, { receipt, fromReady: true, mayRefresh: true }) === true) nb++;
-        if (memo.tried.has('build-start-failed')) break;
-      }
-    }
-  }
+  let nb = live('hornbook-task').length, ng = live('hornbook-groom').length;
+  await launch(async () => {
+    try { await freshStarts(); } finally { await starts.drain(); }
+  });
 
-  // (d) Grooms: up to the limit, and never more grooms than builds unless nothing is READY to build.
-  let ng = live('hornbook-groom').length;
-  for (const t of refining) {
-    if (ng >= grooms || !(nb > ng || noneReady)) break;
-    if (heldRoutes('hornbook-groom').length) break;
-    if (placeTaken() || quotaBlocked('hornbook-groom')) break;
-    // A task groomed before is not groomed again here: what follows a groom is a coordinator's decision. A regrill asks
-    // for one more, after the wait, and a PO decline at once; the key names either so that the pump starts it once.
-    if (groomed.has(t.id) || busy(t.id) || (t.regrill && now < Date.parse(t.regrill) + REGRILL_WAIT_MS)) continue;
-    const key = `groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}${t.declined ? `:declined:${t.declined}` : ''}${stopped.has(t.id) ? `:${stopped.get(t.id)}` : ''}`;
-    if (memo.tried.has(key)) continue;
-    // A groom hold (DH-1627) is on the list row, so a held task costs no status read; the fresh read below catches a new one.
-    const holdOf = (x) => x?.groomHold && tell(`groom-hold:${t.id}:${x.groomHold.reason}`, `${t.id} is held from grooming (${x.groomHold.reason}); this pump grooms it once hb task groom-hold ${t.id} --clear --reason <why> is recorded`);
-    if (t.groomHold) { holdOf(t); continue; }
-    const result = await launch(() => {
-      if (!mineToStart(t.id, 'its groom') || held(t.id, 'groom')) return HELD;
+  async function freshStarts() {
+    // (c) Builds first: claim and start the READY tasks hb task next proposes while a build place is free. With no
+    // build place at all, or when the ledger proposes fewer tasks than it has free places, nothing more is READY to
+    // build, and the grooms are not held back by the builds.
+    // Wait for the first available place, then share one ledger snapshot across both queues.
+    let readyIds = [], batched = false;
+    const mineToStart = (id, what) => {
+      if (io.rolesBatch && !batched && !read.has(id)) {
+        batched = true;
+        const waiting = refining.filter((t) => !t.groomHold && !groomed.has(t.id)).map((t) => t.id);
+        const ids = [...new Set([...readyIds, ...waiting])].filter((task) => !read.has(task));
+        let roles;
+        try { roles = io.rolesBatch(ids); } catch { roles = []; }
+        ids.forEach((task, i) => read.set(task, roles[i] ?? {}));
+      }
+      return mine(id, what);
+    };
+    let noneReady = builds === 0;
+    // A held build route fills no place, so it neither claims a READY task nor keeps the grooms back: work on the free
+    // routes goes on while the READY tasks wait.
+    if (builds > 0 && heldRoutes('hornbook-task').length) noneReady = true;
+    else if (nb < builds && !memo.tried.has('build-start-failed')) {
+      if (quotaBlocked('hornbook-task')) {
+        // The build's own account is limited; no task is claimed, and grooms whose own accounts allow still run.
+        noneReady = true;
+      } else {
+        let proposed = { ids: [], free: 0 }, read = false;
+        try { proposed = io.propose(builds - nb); read = true; } catch (e) { need(`next:${e.message}`, `the next READY tasks could not be read: ${e.message.slice(0, 300)}`); }
+        noneReady = proposed.ids.length < Math.min(builds - nb, proposed.free);
+        // A READY task passed over for a dependency is said once per wait (DH-1898); a dependency held from grooming or
+        // paused cannot move, so that one asks the coordinator to order the tasks. A wait changes no claim or start.
+        for (const w of proposed.waits ?? []) {
+          const list = w.list.join(', ');
+          if (!once(`ready-wait:${w.id}:${list}`)) continue;
+          let stuck = false;
+          for (const dep of w.list.map((item) => item.match(/^dependency (\S+)/)?.[1]).filter(Boolean)) {
+            let s = null;
+            try { s = io.status(dep); } catch { /* an unreadable status keeps the plain line */ }
+            const why = s?.groomHold ? `${dep} is held from grooming (${s.groomHold.reason})` : s?.condition === 'PAUSED' ? `${dep} is paused` : null;
+            if (!why) continue;
+            stuck = true;
+            need(`ready-wait:${w.id}:${dep}:${list}`, `${w.id} is READY and waits on ${dep}, which cannot move: ${why}; decide the order: override the dependency with hb task override ${w.id} --dependency ${dep} --reason <why>, or clear the hold or resume ${dep}`);
+          }
+          if (!stuck) tell(`ready-wait:${w.id}:${list}`, `${w.id} is READY and waits (${list}); this pump builds it once each dependency is DONE or overridden with hb task override ${w.id} --dependency <dep> --reason <why>`);
+        }
+        // A READY task held back because its paths overlap a claimed task's is said once per hold; a hold the reply no longer
+        // lists is forgotten, so one that comes back, or names another task or other paths, is said again (DH-1966).
+        if (read) {
+          const before = memo.pathHolds ?? new Set();
+          memo.pathHolds = new Set();
+          for (const h of proposed.holds ?? []) {
+            const paths = h.paths.join(', ');
+            const key = `${h.id}\n${h.other}\n${paths}`;
+            if (!before.has(key)) say(`${h.id} is READY and waits for the build of ${h.other} to end: both change ${paths}; this pump builds it once that build ends`);
+            memo.pathHolds.add(key);
+          }
+        }
+        readyIds = proposed.ids;
+        for (const id of readyIds) {
+          if (starts.full()) await starts.drain();
+          if (memo.tried.has('build-start-failed') || nb + starts.count('hornbook-task') >= builds) break;
+          if (quotaBlocked('hornbook-task')) break; // a warn account keeps at most one live run of the workflow
+          if (placeTaken()) break;
+          if (!mineToStart(id, 'its build') || held(id, 'build')) continue;
+          let receipt;
+          try { receipt = io.claim(id); } catch (e) { need(`claim:${id}`, `${id} could not be claimed: ${e.message.slice(0, 300)}`); continue; }
+          // The claim takes seconds; a hand launch may have begun meanwhile. A held task keeps its claim.
+          if (held(id, 'build')) continue;
+          const attempt = { receipt, fromReady: true, mayRefresh: true };
+          if (placeTaken()) { await startBuild(id, attempt); break; }
+          starts.add('hornbook-task', id, async answer => {
+            if (await startBuild(id, attempt, false, { answer }) === true) nb++;
+          });
+        }
+      }
+    }
+
+    // (d) Grooms: up to the limit, and never more grooms than builds unless nothing is READY to build.
+    for (const t of refining) {
+      if (starts.full() || ng + starts.count('hornbook-groom') >= grooms) await starts.drain();
+      const grooming = ng + starts.count('hornbook-groom');
+      if (grooming >= grooms || !(nb + starts.count('hornbook-task') > grooming || noneReady)) break;
+      if (heldRoutes('hornbook-groom').length) break;
+      if (placeTaken() || quotaBlocked('hornbook-groom')) break;
+      // A task groomed before is not groomed again here: what follows a groom is a coordinator's decision. A regrill asks
+      // for one more, after the wait, and a PO decline at once; the key names either so that the pump starts it once.
+      if (groomed.has(t.id) || busy(t.id) || (t.regrill && now < Date.parse(t.regrill) + REGRILL_WAIT_MS)) continue;
+      const key = `groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}${t.declined ? `:declined:${t.declined}` : ''}${stopped.has(t.id) ? `:${stopped.get(t.id)}` : ''}`;
+      if (memo.tried.has(key)) continue;
+      // A groom hold (DH-1627) is on the list row, so a held task costs no status read; the fresh read below catches a new one.
+      const holdOf = (x) => x?.groomHold && tell(`groom-hold:${t.id}:${x.groomHold.reason}`, `${t.id} is held from grooming (${x.groomHold.reason}); this pump grooms it once hb task groom-hold ${t.id} --clear --reason <why> is recorded`);
+      if (t.groomHold) { holdOf(t); continue; }
+      if (!mineToStart(t.id, 'its groom') || held(t.id, 'groom')) continue;
       // The list was read at the start of the cycle, and starting the runs before this one can take minutes: a task the
       // PO approved meanwhile is no longer REFINING, so its stage is read again here. An unreadable stage starts nothing.
       let fresh;
-      try { fresh = io.status(t.id); } catch (e) { tell(`status:${t.id}`, `${t.id}'s stage could not be read again (${e.message.slice(0, 200)}); this pump starts no groom of it now`); return HELD; }
+      try { fresh = io.status(t.id); } catch (e) { tell(`status:${t.id}`, `${t.id}'s stage could not be read again (${e.message.slice(0, 200)}); this pump starts no groom of it now`); continue; }
       if (fresh?.stage !== 'REFINING' || fresh.condition) {
         tell(`stage:${t.id}:${fresh?.stage}:${fresh?.condition ?? ''}`, `${t.id} is ${fresh?.stage ?? 'of no known stage'}${fresh?.condition ? ` and ${fresh.condition}` : ''} now, no longer REFINING with no condition as this cycle's list said; this pump skips its groom`);
-        return HELD;
+        continue;
       }
-      if (fresh.groomHold) { holdOf(fresh); return HELD; }
+      if (fresh.groomHold) { holdOf(fresh); continue; }
       // A confirmed lane skips grooming when only the PO's approval is missing.
       const ready = fresh.gates?.find((gate) => gate.into === 'READY');
-      if (fresh.fastLane?.selected && ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') return HELD;
+      if (fresh.fastLane?.selected && ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') continue;
       if (fresh.fastLaneProposal?.eligible) {
         need(`fast-lane:${t.id}`, `inspect the fast-lane proposal for ${t.id}, then confirm with ${fresh.fastLaneProposal.command}`);
-        return HELD;
+        continue;
       }
       // A groom now would find the code a declared dependency adds missing (DH-1307); said once per task and list.
       if (fresh.dependencyWaits?.length) {
         const list = fresh.dependencyWaits.join(', ');
         tell(`dependency-wait:${t.id}:${list}`, `${t.id} waits (${list}); this pump grooms it once each dependency is DONE or overridden with hb task override ${t.id} --dependency <id> --reason <why>`);
-        return HELD;
+        continue;
       }
       // The read takes seconds; a hand launch may have begun meanwhile.
-      if (held(t.id, 'groom')) return HELD;
+      if (held(t.id, 'groom')) continue;
+      if (placeTaken()) break;
       once(key);
       const prior = last('hornbook-groom', t.id);
       if (prior && redraft(t, prior)) tell(`declined:${t.id}:${t.declined}`, `${t.id}: the PO declined the version its last groom (run ${prior.id}) produced, at ${t.declined}; grooming it again`);
       else if (stopped.has(t.id)) say(`${t.id}'s last groom (run ${stopped.get(t.id)}) was stopped from outside and recorded as interrupted; this pump grooms ${t.id} again`);
-      return dispatch(false, 'groom', 'hornbook-groom', t.id);
-    });
-    if (result === true) ng++;
-    if (result === WAITING || result === HELD || result === FULL) memo.tried.delete(key);
+      starts.add('hornbook-groom', t.id, async answer => {
+        const result = await inTurn('groom', 'hornbook-groom', t.id, { detail: { answer } });
+        if (result === true) ng++;
+        if (result === WAITING) memo.tried.delete(key);
+      });
+    }
   }
 
   // Under pumpConfirm a recheck whose passed proposal on code selects no finding and adds none but should, nit or advice
@@ -1210,9 +1236,10 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (holder !== actor) return need(key, `${task}: ${failing}, and its claim is held by ${holder ?? 'no one'}, not ${actor}, so this pump starts no build of it; start it with ${next}`);
     if (!mine(task, 'its build after the conflict repair') || live('hornbook-task').length >= builds || held(task, 'build') || heldRoutes('hornbook-task').length) return;
     once(key);
-    const result = await started(`build (${failing})`, 'hornbook-task', task, undefined, undefined, true);
+    const detail = {};
+    const result = await started(`build (${failing})`, 'hornbook-task', task, { quiet: true, detail });
     if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
-    else if (result !== true) need(key, `the build of ${task} did not start (${failing}): ${String(startError ?? 'no work').slice(0, 300)}; start it with ${next}`);
+    else if (result !== true) need(key, `the build of ${task} did not start (${failing}): ${String(detail.startError ?? 'no work').slice(0, 300)}; start it with ${next}`);
   }
 
   // DH-1865: under pumpConfirm, for a task at REVIEW whose newest run among builds, code rechecks and code adjudications
@@ -1236,7 +1263,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (!weighing) {
       if (!receipt || held(n.id, 'adjudication') || heldRoutes('hornbook-adjudicate').length) return false;
       once(key);
-      const result = await started('adjudication', 'hornbook-adjudicate', n.id, undefined, undefined, false, 'code');
+      const result = await started('adjudication', 'hornbook-adjudicate', n.id, { subject: 'code' });
       if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
       return true;
     }
@@ -1639,7 +1666,7 @@ export function projectIo(project, actor) {
   const rolesOf = (t) => {
     return { ...t.meta, po: t.roles?.po?.holder ?? t.meta.po, coordinator: t.roles?.coordinator?.holder ?? t.meta.coordinator, coordinators: t.coordinators, version: t.version, material: openQuestions(t).filter((q) => q.material).length };
   };
-  const hb = (exec, args, timeout, env) => exec(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, ...startEnv(env) });
+  const hb = (exec, args, timeout, env, onSpawn) => exec(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, onSpawn, ...startEnv(env) });
   return {
     project,
     runs: () => inventoryRuns(project),
@@ -1709,9 +1736,9 @@ export function projectIo(project, actor) {
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     // An explicit profile goes to every fresh run's own hb run; a run that exists keeps the one it started with.
-    async start(workflow, task, receipt, profile, subject) {
+    async start(workflow, task, receipt, profile, subject, onSpawn) {
       const env = receipt ? { ...process.env, HB_PUMP_CLAIM_RECEIPT: receipt } : undefined;
-      const r = await hb(runAsync, startArgs(workflow, task, actor, profile, subject), 10 * 60000, env);
+      const r = await hb(runAsync, startArgs(workflow, task, actor, profile, subject), 10 * 60000, env, onSpawn);
       return pumpStartResult(r);
     },
     propose(n) {

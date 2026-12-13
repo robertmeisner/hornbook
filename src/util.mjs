@@ -99,10 +99,11 @@ export function run(cmd, args, opts = {}) {
 // run, without blocking the event loop: for commands that run beside others (hb lane recheck, hb pump --land).
 export const runAsync = (cmd, args, opts = {}) => new Promise((resolve) => {
   const out = { stdout: '', stderr: '' };
-  const { timeout, ...options } = opts;
+  const { timeout, onSpawn, ...options } = opts;
   // Match runTimed's hard deadline for the whole command tree.
   if (timeout) options.detached = DETACHED;
   const child = spawn(cmd, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  if (child.pid) onSpawn?.(child.pid);
   if (timeout) {
     const timer = setTimeout(() => endTree(child, { graceMs: 0 }), timeout);
     // A descendant can keep the pipes open after the group leader dies.

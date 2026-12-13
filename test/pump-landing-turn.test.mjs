@@ -23,7 +23,7 @@ fs.writeFileSync(script, `
     : ['run', ...(args[1] === 'hornbook-task' ? ['hornbook-task', '--task', args[3]] : [args[1], id]),
        '--as', 'claude:po', ...(action ? ['--json'] : []), '--project', process.cwd()];
   assert.deepEqual(args, expected);
-  await new Promise(resolve => setTimeout(resolve, process.env.START_MS || 20));
+
   if (id === 'DH-9') { console.error('approval refused'); process.exit(1); }
   console.log(JSON.stringify(ready ? { id } : { run: action ? id : args[3] }));
   process.exit(0);
@@ -34,9 +34,9 @@ test('hb commands let timers run and keep their results and refusals', async () 
   const turns = [];
   async function during(name, call) {
     let fired = false;
-    const timer = setTimeout(() => { fired = true; }, 0);
+    const timer = setImmediate(() => { fired = true; });
     try { return await call(); } finally {
-      clearTimeout(timer);
+      clearImmediate(timer);
       if (fired) turns.push(name);
     }
   }
@@ -51,12 +51,12 @@ test('hb commands let timers run and keep their results and refusals', async () 
 
 test('a start cut off at its ten-minute limit returns the existing failure', async (t) => {
   const schedule = setTimeout;
-  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => schedule(fn, ms === 600000 ? 10 : ms, ...args));
+  t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => ms === 600000 ? queueMicrotask(fn) : schedule(fn, ms, ...args));
   assert.deepEqual(await io.start('hornbook-task', 'DH-1'), { error: 'exited null', claimChanged: false });
 });
 
 test('a checked lane lands during the next cycle’s starts, once', async () => {
-  process.env.START_MS = '500';
+  const landed = Promise.withResolvers();
   const calls = [], ready = [], lines = [];
   const checking = Promise.withResolvers(), checked = Promise.withResolvers();
   const memo = { said: new Set(), tried: new Set(), refused: new Map() };
@@ -68,15 +68,18 @@ test('a checked lane lands during the next cycle’s starts, once', async () => 
     propose: () => ({ ids: ready, free: 3 }), claim() {},
     start(workflow, id) {
       calls.push(id);
-      if (id === 'DH-1') setTimeout(() => checked.resolve({ ok: true, lines: [] }), 0);
-      return io.start(workflow, id);
+      if (id === 'DH-1') checked.resolve({ ok: true, lines: [] });
+      return Promise.all([io.start(workflow, id), landed.promise]).then(([answer]) => {
+        calls.push('named ' + id);
+        return answer;
+      });
     },
     lane(sub, tasks) {
       calls.push(sub);
       if (sub === 'status') return { lane: null };
       if (sub === 'prep') return { ok: true, steps: tasks.map(task => ({ task })), lines: [] };
       if (sub === 'check') { checking.resolve(); return checked.promise; }
-      if (sub === 'land') return { ok: true, tasks: ['DH-4'], integration: 'main', lines: [] };
+      if (sub === 'land') { landed.resolve(); return { ok: true, tasks: ['DH-4'], integration: 'main', lines: [] }; }
       throw new Error(sub);
     },
   } });
@@ -87,7 +90,8 @@ test('a checked lane lands during the next cycle’s starts, once', async () => 
   assert.equal(second.builds, 3, lines.join('\n'));
   await first.landing;
   await second.landing;
-  assert.deepEqual(calls, ['status', 'prep', 'check', 'DH-1', 'land', 'DH-2', 'DH-3']);
+  assert.deepEqual(calls.slice(0, 7), ['status', 'prep', 'check', 'DH-1', 'DH-2', 'DH-3', 'land']);
+  assert.deepEqual(calls.slice(7).sort(), ready.map(id => 'named ' + id));
 });
 
 for (const adjudicated of [false, true]) {

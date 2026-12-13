@@ -139,7 +139,7 @@ function finish(code) {
   if (finishing) return;
   finishing = true;
   if (watch) {
-    watch.close();
+    watch.close(true);
     const start = performance.now();
     const draining = env.HB_TEST_RESULTS + '.running';
     const done = (cleanupConfirmed) => {
@@ -150,9 +150,9 @@ function finish(code) {
     const wait = () => {
       const left = groupMembers();
       const elapsed = performance.now() - start;
-      if (!left?.length) return done(!!left && !fs.existsSync(draining));
+      if (!left?.length && !watch.busy) return done(!!left && !watch.state.retryUnconfirmed && !fs.existsSync(draining));
       if (elapsed >= 10000) return done(false);
-      if (elapsed >= 1000 && !fs.existsSync(draining)) {
+      if (left && elapsed >= 1000 && !fs.existsSync(draining)) {
         for (const pid of left) { try { process.kill(pid, 'SIGKILL'); } catch {} }
       }
       setTimeout(wait, 25);
@@ -184,7 +184,10 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => {
   finish(128 + (os.constants.signals[signal] ?? 0));
 });
 child.on('error', () => finish(1));
-child.on('exit', (code, signal) => {
-  if (!finishing && watch && (signal || code >= 128)) watch.state.interrupted = true;
+child.on('exit', async (code, signal) => {
+  if (!finishing && watch) {
+    if (signal || code >= 128) watch.state.interrupted = true;
+    else await watch.close();
+  }
   finish(code ?? (signal ? 128 + (os.constants.signals[signal] ?? 0) : 1));
 });

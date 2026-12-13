@@ -124,10 +124,7 @@ test('the real runner drains a registered detached child before the first bisect
       setTimeout(resolve, 20000);
     }));`);
   fs.writeFileSync(path.join(p.project, 'broken.test.mjs'), `
-    import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { TEST_TMP } from './temp-root.mjs';
-import fs from 'node:fs';
+    import fs from 'node:fs';
     import test from 'node:test';
     test('broken', async () => {
       if (!fs.existsSync('src/dh-2/DH-2.txt')) return;

@@ -110,3 +110,49 @@ test('surfaces', () => {
   assert.doesNotMatch(briefText(quiet), /app worktrees behind/);
   assert.ok(!doctor(bare).warnings.some((w) => /app worktree/.test(w)));
 });
+
+test('slow linked status stops with its helper and never gets merge advice', { skip: process.platform !== 'linux' }, (t) => {
+  const bin = fs.mkdtempSync(path.join(TEST_TMP, 'slow-'));
+  const original = process.env.PATH;
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh
+if [ "$PWD" = "$SLOW_DIR" ] && [ "$*" = "--no-optional-locks status --porcelain" ]; then
+  if [ -f /proc/$$/fd/1 ] || [ -f /proc/$$/fd/2 ]; then touch "$SLOW_PIDS.file"; fi
+  sleep 12 &
+  echo "$$ $!" > "$SLOW_PIDS"
+  wait
+  exit 0
+fi
+PATH=\${PATH#*:} exec git "$@"
+`, { mode: 0o755 });
+  const pids = path.join(bin, 'pids');
+  const start = performance.now();
+  let apps;
+  try {
+    Object.assign(process.env, { PATH: bin + ':' + original, SLOW_DIR: real(p.wt.clean), SLOW_PIDS: pids });
+    apps = appWorktrees(p.project, { tmpdir: TMP });
+  } finally {
+    process.env.PATH = original;
+    delete process.env.SLOW_DIR;
+    delete process.env.SLOW_PIDS;
+  }
+  t.diagnostic(`linked scan took ${Math.round(performance.now() - start)} ms`);
+  const slow = byPath(apps.entries, p.wt.clean);
+  const ids = fs.readFileSync(pids, 'utf8').trim().split(' ');
+  assert.equal(ids.length, 2);
+  assert.ok(!fs.existsSync(pids + '.file'), 'status output stays off disk');
+  assert.equal(slow.dirty, null);
+  assert.equal(byPath(apps.entries, p.wt.dirty).dirty, true);
+  for (const pid of ids) {
+    try { assert.match(fs.readFileSync(`/proc/${pid}/status`, 'utf8'), /^State:\s+Z/m); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  const result = brief(p.project, { fetch: false, archon });
+  const rest = apps.entries.filter((e) => e !== slow);
+  for (const entries of [[slow], [slow, ...rest], [...rest, slow]]) {
+    const text = briefText({ ...result, appWorktrees: { ...apps, entries } });
+    assert.match(text, /changes unknown/);
+    assert.ok(!text.includes(`git -C "${slow.path}" merge`));
+  }
+  assert.match(slow.line, /changes unknown/);
+  assert.doesNotMatch(slow.line, /merge|, clean/);
+});

@@ -1032,7 +1032,7 @@ export function laneStatus(project) {
 // The tasks a lane landed and recorded, from local records only: the open lane once recorded and each closed lane with
 // outcome `landed`, its steps up to landedSteps, without a given-up step. An unreadable lane.json counts as nothing.
 // The lane.json of each closed lane; an unreadable one is null.
-function closedLanes(project) {
+export function closedLanes(project) {
   if (!exists(home(project))) return [];
   return fs.readdirSync(home(project), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => {
     try { return readJson(path.join(home(project), d.name, 'lane.json'), null); } catch { return null; }

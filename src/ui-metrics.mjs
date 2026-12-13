@@ -180,7 +180,7 @@ const rowKey = (row) => JSON.stringify([row.measureId, Object.entries(row.dimens
 // One value as the report gives it, with its sample, eligible count and coverage. A null or absent value is a named gap.
 function cellOf(row, unit) {
   if (!row) return '<span class="gap">missing</span> <span class="meta">this window reports no row for it</span>';
-  const facts = `coverage ${esc(row.sourceCoverage ?? 'unknown')}, sample ${esc(row.sampleSize ?? 'unknown')} of ${esc(row.eligibleCount ?? 'unknown')}`;
+  const facts = `coverage ${esc(row.sourceCoverage ?? 'unknown')}, sample ${esc(row.sampleSize ?? 'unknown')} of ${esc(row.eligibleCount ?? 'unknown')}${'missingCount' in row ? `, missing ${esc(row.missingCount ?? 'unknown')}` : ''}`;
   if (row.value === null || row.value === undefined) return `<span class="gap">missing</span> <span class="meta">${facts}</span>`;
   return `<strong>${esc(typeof row.value === 'object' ? JSON.stringify(row.value) : row.value)}</strong> <span class="unit">${esc(unit ?? '')}</span> <span class="meta">${facts}</span>`;
 }
@@ -256,7 +256,7 @@ const sourcesLine = (coverage) => {
 
 // `params` is the address's period; with `only` ({ cohort, group }) the view shows that one table in full. `dashboard` is
 // the markup that opens the page above every measure table.
-function defaultView(project, report, params, only, dashboard = () => '', asked = null) {
+export function defaultView(project, report, params, only, dashboard = () => '', asked = null) {
   const p = report.projects?.[0];
   if (!p || !report.measures) return problems(['the report names no project or no measures']);
   const keys = [...new Set([...(p.current?.rows ?? []), ...(p.previous?.rows ?? [])].map((r) => r.cohort).filter((k) => k !== undefined))];
@@ -267,10 +267,16 @@ function defaultView(project, report, params, only, dashboard = () => '', asked 
   }
   // The fold shows the dashboard's cohort, or a group (none, unknown, mixed) the address asks for and the report holds.
   const shown = SPECIAL.includes(asked) && keys.includes(asked) ? asked : dashCohort(p, asked);
+  const completed = new Set([...(p.current?.rows ?? []), ...(p.previous?.rows ?? [])]
+    .filter(r => r.measureId === 'flow.landing.wait' && (r.eligibleCount || r.sampleSize || r.missingCount)).map(r => r.cohort));
+  const links = [...completed].map(key => {
+    const title = cohortLabel(key, p.cohorts?.find(c => c.key === key), p.cohorts).title;
+    return `<a href="${esc(full(key, 'Flow'))}">${esc(title)}</a>`;
+  });
   const change = p.cohortChange ?? {};
   const list = (items) => (items?.length ? items.map((k) => `<code>${esc(k)}</code>`).join(', ') : 'none');
   const title = shown ? nameOf(shown, p.cohorts?.find((c) => c.key === shown), p.cohorts ?? []) : null;
-  return `${dashboard(p)}<h2 class="all-measures">Measures</h2>${howLink(project.key, 'metrics', 'the-measure-tables')}<details class="measures-fold"><summary>${title ? `Measure tables for ${title}` : 'Measure tables'}</summary><div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>
+  return `${dashboard(p)}<h2 class="all-measures">Measures</h2>${howLink(project.key, 'metrics', 'the-measure-tables')}${links.length ? details('Flow by completion cohort', `<div class="cohort-links">${links.join('')}</div>`) : ''}<details class="measures-fold"><summary>${title ? `Measure tables for ${title}` : 'Measure tables'}</summary><div class="periods">${period('Current period', p.current)}${period('Previous period', p.previous)}</div>
 <p class="stable">Cohorts only in the current period: ${list(change.onlyCurrent)}. Only in the previous period: ${list(change.onlyPrevious)}.</p>
 ${sourcesLine(p.coverage)}
 ${shown ? cohortSection(report, p, shown, full) : '<p class="empty">No cohort ran in this period.</p>'}</details>

@@ -1,8 +1,6 @@
 // Token and USD usage for hb metrics: by task from run totals, and by workflow step and by model from the outermost accounted
 // nodes that src/costs.mjs `accounting` recorded in run-record.json. Reads only; an unknown value is never filled in.
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { git, readLedger, tip } from '../components/backlog/lib/ledger.mjs';
-import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { stepTotalsOf, usdSum } from './costs.mjs';
 
 const TASK = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
@@ -20,29 +18,23 @@ function tokens(value) {
 }
 const NO_TOKENS = tokens(null);
 
-// Run IDs to the task IDs of ledger receipts, from the last fetched ledger: no fetch, ref update or cache file (loadLocal).
-export function receiptLinks(project) {
+// Use the same ledger snapshot as the rest of the report.
+export function receiptLinks(project, ledger) {
   const links = new Map();
-  const coverage = (status, invalid = 0) => ({ links, coverage: { status, invalid } });
   // A folder without its own Git directory would read an enclosing repository's ledger.
-  if (!commonDir(project)) return coverage('missing');
-  let files;
-  try {
-    const commit = tip(project, resolveWorkflowRoute(project, workflowConfig(project, git), git));
-    if (!commit) return coverage('missing');
-    ({ files } = readLedger(project, commit, null));
-  } catch { return coverage('invalid'); }
+  const status = commonDir(project) ? ledger.coverage.status : 'missing';
   let invalid = 0;
-  for (const [name, , text] of files) {
-    const folder = /^receipts\/([^/]+)\/[^/]+\.json$/.exec(name)?.[1];
-    if (!folder) continue;
-    let receipt;
-    try { receipt = JSON.parse(text); } catch { invalid++; continue; }
-    if (receipt?.run == null) continue;
-    if (!object(receipt) || receipt.task !== folder || !taskId(folder) || !label(receipt.run)) { invalid++; continue; }
-    links.set(receipt.run, (links.get(receipt.run) ?? new Set()).add(folder));
+  if (status === 'readable') {
+    for (const receipts of ledger.tipModel.receipts.values()) {
+      for (const receipt of receipts) {
+        if (receipt.run == null) continue;
+        const folder = /^receipts\/([^/]+)\/[^/]+\.json$/.exec(receipt.file)?.[1];
+        if (receipt.task !== folder || !taskId(folder) || !label(receipt.run)) { invalid++; continue; }
+        links.set(receipt.run, (links.get(receipt.run) ?? new Set()).add(folder));
+      }
+    }
   }
-  return coverage('readable', invalid);
+  return { links, coverage: { status, invalid } };
 }
 
 // The distinct outermost accounted nodes of a run, or null when its node inventory is missing or malformed.

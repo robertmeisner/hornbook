@@ -9,7 +9,6 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { statePath } from '../src/names.mjs';
-import { processStart } from '../src/retrospect.mjs';
 import { laneStatus } from '../src/lane.mjs';
 import { HELP_VIEW } from '../src/ui-help.mjs';
 import { PIPELINE_VIEW } from '../src/ui-pipeline.mjs';
@@ -86,7 +85,7 @@ test('open lane', async () => {
 
 for (const live of [true, false]) {
   test(live ? 'running checks need no action' : 'stopped checks need a retry', async () => {
-    const checking = { head: sha('2'), at: ago(1), pid: process.pid, identity: live ? processStart(process.pid) : 'different-start' };
+    const checking = { head: sha('2'), at: ago(1), pid: live ? process.ppid : process.pid, identity: null };
     const dir = fixture({ lane: openLane({ result: null, checking }) });
     const lane = panel(await render(dir, []), 'Open lane');
     assert.match(text(lane), live

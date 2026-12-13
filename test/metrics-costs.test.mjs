@@ -66,9 +66,9 @@ test('metrics validates receipt folders without listing the ledger again', () =>
   ledger(f.project, { 'receipts/APP-1/run.json': { type: 'run', task: 'APP-2', run: 'misplaced' } });
   const commands = [];
   const original = cp.spawnSync;
-  cp.spawnSync = (command, args, options) => {
+  cp.spawnSync = function spawnSync(command, args, options) {
     if (command === 'git') commands.push(args);
-    return original(command, args, options);
+    return original.call(this, command, args, options);
   };
   syncBuiltinESMExports();
   try {

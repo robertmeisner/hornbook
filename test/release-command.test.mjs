@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { after, before } from 'node:test';
+import { acquireHeavyCheckSync, lockDirectory, takenSlots } from '../components/backlog/lib/heavy-checks.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { loadManifest, validate } from '../src/manifest.mjs';
 import { wayOut } from '../src/session.mjs';
@@ -107,6 +108,43 @@ function moveOrigin(bare, name) {
   put(other, 'elsewhere.txt', 'moved\n');
   git(other, 'add', '.'); git(other, 'commit', '-qm', 'elsewhere');
   git(other, 'push', '-q', 'origin', 'main');
+}
+
+for (const busy of [true, false]) {
+  test(busy ? 'release checks use the short slot ahead of a queued build' : 'a failed release check returns its slot', async (t) => {
+    const { p } = checkout('admission');
+    const { go } = await load(p);
+    const home = path.join(tmp, `slots-${count}`);
+    const previous = process.env;
+    process.env = { ...previous, HB_HOME: home, HB_HEAVY_CHECKS: '3' };
+    delete process.env.HB_HEAVY_ADMITTED;
+    delete process.env.HB_HEAVY_CUSTODY;
+    t.after(() => { process.env = previous; });
+    const dir = lockDirectory();
+    if (busy) {
+      for (const run of ['one', 'two']) {
+        const holder = acquireHeavyCheckSync({ project: p, run });
+        t.after(() => holder.releaseSync());
+      }
+      writeJson(dir, 'wait-1-1-ab.json', { pid: process.pid, limit: 2 });
+      t.mock.method(Atomics, 'wait', () => assert.fail('release waited behind a build'));
+    }
+    const probe = path.join(home, 'probe.mjs');
+    put(home, 'probe.mjs', `import fs from 'node:fs';
+      const env = process.env;
+      fs.writeFileSync(process.argv[2], JSON.stringify([env.HB_HEAVY_ADMITTED, env.HB_HEAVY_CUSTODY]));
+      process.exitCode = Number(process.argv[3]);`);
+    const check = (name, code) => `node "${probe}" "${path.join(home, name)}" ${code}`;
+    configure(p, { checks: { first: check('first', 0), second: check('second', busy ? 0 : 1) } });
+    const steps = await go({ acceptReleaseCommands: true });
+    assert.equal(steps.at(-1).step, busy ? 'push' : 'rollback');
+    assert.equal(steps.at(-1).status, 'ok');
+    const first = json(home, 'first');
+    assert.equal(first[0], '1');
+    if (process.platform === 'linux') assert.ok(first[1]);
+    assert.deepEqual(json(home, 'second'), first);
+    assert.equal(takenSlots(dir), busy ? 2 : 0);
+  });
 }
 
 test('a release upgrades, runs each check in order, commits and pushes, one report line per step', async () => {

@@ -20,7 +20,7 @@ A malformed consumer name, or a project whose Git common directory cannot be fou
 
 ## Pump monitor
 
-`hb pump` stops at its cycle limit, on an error or when its terminal closes, and no chat may be open to notice; `hb pump --continuous` has no cycle limit but still stops on an error or a closed terminal ([A pump with no cycle limit](pump-continuous.md)). `hb monitor` is one detached process per project that watches the pump without acting on it: it names the pump's state, writes each change to the event feed above, and goes on after the terminal or chat that started it closes, until `hb monitor stop` or the machine stops. It is not started again after a restart of the machine or WSL; start it again then.
+`hb pump` stops at its cycle limit, on an error or when its terminal closes, and no chat may be open to notice; `hb pump --continuous` has no cycle limit but still stops on an error or a closed terminal ([A pump with no cycle limit](pump-continuous.md)). `hb monitor` is one detached process per project that watches the pump without acting on it: it names the pump's state, writes each change to the event feed above, and goes on after the terminal or chat that started it closes, until `hb monitor stop` or the machine stops. Start the monitor manually after a machine or WSL restart, even if [login startup](startup.md) resumes the pump.
 
 ```bash
 hb monitor start --as claude:coordinator

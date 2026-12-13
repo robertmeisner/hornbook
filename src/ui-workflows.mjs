@@ -231,6 +231,9 @@ function recordFacts(record) {
   return facts;
 }
 
+const QUOTA_REASON = 'the provider limit to reset';
+const quotaWait = (status, wait) => status === 'paused' && wait?.kind === 'quota' ? wait : null;
+
 export function buildGraph({ definition, events, run, record, now }) {
   const meta = objectMeta(run);
   const defined = (Array.isArray(definition?.nodes) ? definition.nodes : []).filter((n) => isObject(n) && typeof n.id === 'string');
@@ -298,7 +301,7 @@ export function buildGraph({ definition, events, run, record, now }) {
     const gate = gates.has(id) || def.gate === true || def.kind === 'approval';
     const reason = state === 'failed' ? String(d.error ?? errors[id] ?? 'failed, with no error reported')
       : state === 'stopped' ? `the run ${run?.status}${cancel ? ` (${cancel})` : ''} while this step was running`
-        : state === 'waiting' ? `waiting for an answer${def.wait?.attention ? ` (${def.wait.attention})` : ''}`
+        : state === 'waiting' ? quotaWait(run?.status, meta.wait) ? `waiting for ${QUOTA_REASON}` : `waiting for an answer${def.wait?.attention ? ` (${def.wait.attention})` : ''}`
           : state === 'skipped' ? skipWhy(d) : s.prior ? 'kept from an earlier attempt of this run' : null;
     return {
       id, state, hot, reason: reason === null ? null : reason.slice(0, 600),
@@ -678,7 +681,7 @@ function usualLine(spent, usualMs) {
 // and what to do next, from its own records (runStop); then for a settled run where the time went (`wallMs`; DH-1885: a run
 // in progress has only partial step times, so it leaves it out), and for a run in progress Now and next (`now`) as its lower part. DH-1684: a run in progress that is not paused shows its steps done, a counting clock
 // and its time against the usual time (`usual`).
-function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, state, summary, row, heading, usual, wallMs, now, items }) {
+function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, state, summary, row, heading, usual, wallMs, now, items, quota }) {
   const nodes = summary?.graph.nodes ?? [];
   const start = stamp(first?.record?.startedAt) ?? stamp(found?.started_at) ?? stamp(inProgress?.started_at);
   const paused = state === 'paused';
@@ -691,10 +694,10 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, sta
     first ? `cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}` : null].filter(Boolean).join(', ');
   const task = row?.task ?? first?.task ?? null;
   const waiting = nodes.find((n) => n.state === 'waiting');
-  const what = items.length ? `a decision on ${items.join('; ')}` : waiting ? `an answer at ${waiting.id}` : null;
-  const pause = paused ? `<p class="outcome-paused">Paused since ${at(waiting?.startedAt ?? stamp(first?.at))}, waiting for ${what ? esc(what) : dash('the run records nothing it waits for')}</p>` : '';
+  const what = quota ? QUOTA_REASON : items.length ? `a decision on ${items.join('; ')}` : waiting ? `an answer at ${waiting.id}` : null;
+  const pause = paused ? `<p class="outcome-paused">Paused since ${at(stamp(quota?.waitingSince) ?? waiting?.startedAt ?? stamp(first?.at))}, waiting for ${what ? esc(what) : dash('the run records nothing it waits for')}</p>` : '';
   const node = nodes.find((n) => n.state === 'failed') ?? nodes.find((n) => n.state === 'stopped');
-  const stop = stopped || paused ? runStop(sources, node ? `${node.state} at ${node.id}: ${node.reason}` : null) : null;
+  const stop = stopped || (paused && !quota) ? runStop(sources, node ? `${node.state} at ${node.id}: ${node.reason}` : null) : null;
   const facts = [stopped && ['Why it stopped', stop.why ?? dash('the run records no reason')], stop && (stopped || stop.next) && ['What next', stop.next ?? dash('the run records no next step')]].filter(Boolean);
   return `<section class="run-outcome-box${stopped ? ' stopped' : ''}" id="outcome" aria-label="Run">
 <p class="run-summary">${runSummary(project, { workflow: heading, task, id, going, summary })}</p>${live ? stepsBar(summary) : ''}
@@ -727,7 +730,7 @@ async function runView(project, ctx, id, q, query) {
   const state = !listed && inProgress && ctx.runState ? await ctx.runState(project, id) : null;
   const detail = state?.detail;
   const errors = [...(sources?.refused ? [{ source: 'Run record', reason: sources.refused }] : []), ...(state?.error ? [{ source: "Archon's run state", reason: state.error }] : [])];
-  const drawn = listed ?? withDefinition(project, { run: detail ? { ...detail, workflow_name: detail.workflow_name ?? workflow } : { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
+  const drawn = listed ?? withDefinition(project, { run: detail ? { ...detail, workflow_name: detail.workflow_name ?? workflow } : inProgress?.status === 'paused' ? inProgress : { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
     definition: null, errors }, workflow);
   const summary = summarize(drawn, ctx, detail ? { ...record, ...archonNodes(detail) } : record);
   // The run's own row: its active row, else its newest verdict row.
@@ -747,13 +750,14 @@ async function runView(project, ctx, id, q, query) {
   const title = row?.task ?? first?.task ?? heading;
   const runState = runStateWord(first?.verdict, found?.status ?? inProgress?.status, summary && !summary.unread ? summary.graph.nodes : []);
   const usual = workflow ? usualFigures(journal, readRecord, [workflow], ctx).get(workflow) : undefined;
-  const items = Array.isArray(record?.decisionWait?.items) ? record.decisionWait.items.filter((x) => typeof x === 'string' && x.trim()) : [];
-  const now = inProgressState(runState) ? nowNext({ id, status: runState, workflow, drawn, summary, hasDecisionItems: items.length > 0, journal, readRecord, ctx }) : '';
+  const quota = quotaWait(runState, objectMeta(drawn.run).wait);
+  const items = !quota && Array.isArray(record?.decisionWait?.items) ? record.decisionWait.items.filter((x) => typeof x === 'string' && x.trim()) : [];
+  const now = inProgressState(runState) ? nowNext({ id, status: runState, workflow, drawn, summary, quota, hasDecisionItems: items.length > 0, journal, readRecord, ctx }) : '';
   // A finishing run is still in motion, so its badge takes the running sign.
   const badge = runState === 'finishing' ? sign('running', 'Finishing') : runState ? sign(runState) : '';
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>
 <h1>${esc(heading)}${badge ? ` ${badge}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
-${outcomeBlock(project, ctx, { id, first, found, inProgress, sources, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now, items })}
+${outcomeBlock(project, ctx, { id, first, found, inProgress, sources, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now, items, quota })}
 <details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${lifecycle(drawn)}${stableLink(runHref(project, id))}</details>
 ${notes(live)}${card}${graph}

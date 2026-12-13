@@ -5,6 +5,7 @@
 import { decisionWaitOf } from './archon.mjs';
 import { readStepTiming } from './metrics-timing.mjs';
 import { currentWorkflow } from './names.mjs';
+import { instant } from './quota-stop.mjs';
 import { ago, dash, details, escapeHtml as esc } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { LIMITS, median, objectMeta } from './ui-workflows.mjs';
@@ -29,7 +30,12 @@ function usualStep(journal, readRecord, workflow, step, max) {
 
 const HEALTH = { 'on track': 'ok', slow: 'warn', paused: 'warn' };
 
-export function nowNext({ id, status, workflow, drawn, summary, hasDecisionItems, journal, readRecord, ctx }) {
+function retryTime(value) {
+  const time = instant(value);
+  return time ? `from ${time.slice(0, 19).replace('T', ' ')} UTC` : 'but the retry time is unknown';
+}
+
+export function nowNext({ id, status, workflow, drawn, summary, quota, hasDecisionItems, journal, readRecord, ctx }) {
   const nodes = summary?.graph.nodes ?? [];
   const now = ctx.now;
   const step = nodes.find((n) => ['running', 'waiting'].includes(n.state)) ?? null;
@@ -53,11 +59,12 @@ export function nowNext({ id, status, workflow, drawn, summary, hasDecisionItems
   const answer = status === 'paused' && currentWorkflow(workflow ?? '') === 'hornbook-task' && decisionWaitOf({ metadata });
   const question = typeof metadata.wait?.message === 'string' && metadata.wait.message.trim();
   const prompt = !question ? ' in the run log.' : question.length > 120 ? details('Show question', esc(question)) : ` “${esc(question)}”`;
-  const action = status === 'paused'
-    ? `The coordinator should answer the question${hasDecisionItems ? ' above.' : prompt}`
-    : unread ? 'The coordinator should check the run log.' : 'Nothing to do.';
+  const action = quota ? `Wait. Archon retries automatically ${retryTime(quota.resumeAt)}.`
+    : status === 'paused' && (answer || hasDecisionItems)
+      ? `The coordinator should answer the question${hasDecisionItems ? ' above.' : prompt}`
+      : unread || status === 'paused' ? 'The coordinator should check the run log.' : 'Nothing to do.';
   const commands = [
-    [`hb run --wait ${id} --as <you>`, 'Wait for the result and record it under your hb name.'],
+    [`hb run --wait ${id} --as <you>`, 'Use your hb name to wait until the run pauses or finishes and record a result only when it finishes.'],
     [`hb run --cancel ${id}`, 'Stop this run by its ID without supplying a name.'],
   ];
   if (answer) commands.push([`hb run --answer ${id} --as <you>`, 'Resume with the recorded answers using the coordinator’s hb name.']);

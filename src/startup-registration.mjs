@@ -40,11 +40,15 @@ Type=exec
 ExitType=cgroup
 ExecStart=:${argv.map(quote).join(' ')}
 `;
-  const file = exists(unit), wants = exists(link);
-  if ((file && (!saved || !file.isFile() || read(unit) !== body)) ||
-      (wants && (!saved || !wants.isSymbolicLink() || fs.readlinkSync(link) !== unit))) {
-    throw new Error(`unrelated or changed systemd entry at ${unit} or ${link}, refusing to change it`);
+  function ownedEntries() {
+    const file = exists(unit), wants = exists(link);
+    if ((file && (!saved || !file.isFile() || read(unit) !== body)) ||
+        (wants && (!saved || !wants.isSymbolicLink() || fs.readlinkSync(link) !== unit))) {
+      throw new Error(`unrelated or changed systemd entry at ${unit} or ${link}, refusing to change it`);
+    }
+    return { file, wants };
   }
+  const { file, wants } = ownedEntries();
   const enabled = !!(file && wants && saved);
   const intent = saved && path.join(base, `${saved.id}.json`);
   let state = null;
@@ -86,11 +90,14 @@ ExecStart=:${argv.map(quote).join(' ')}
         throw error;
       }
     } else {
-      if (wants) fs.unlinkSync(link);
-      if (file) fs.unlinkSync(unit);
-      manager('daemon-reload');
+      // A manager query can outlive the entries and consent we previewed.
+      if (JSON.parse(read(consent)).id !== saved.id) throw new Error('startup consent changed');
+      const current = ownedEntries();
+      if (current.wants) fs.unlinkSync(link);
+      if (current.file) fs.unlinkSync(unit);
       fs.unlinkSync(consent);
       if (exists(intent)) fs.unlinkSync(intent);
+      manager('daemon-reload');
     }
   }
   return { project, key, enabled, state, intent, unit, link, argv, apply, incomplete: !!saved && !enabled };

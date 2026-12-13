@@ -502,13 +502,13 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         else console.log(formatChange(result));
         return;
       }
-      // DH-1331: only runs finished since the previous window opened are read; progress goes to stderr, never stdout.
+      // DH-1331: include older builds for completions in either report window; progress goes to stderr, never stdout.
       const since = windows.previous[0];
       const progress = (read, total) => {
         if (!read) console.error(`hb metrics: reading ${total} runs finished since ${iso(since)}`);
         else if (read % 100 === 0) console.error(`hb metrics: read ${read} of ${total} runs`);
       };
-      const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation, { since, progress }) }));
+      const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation, { since, progress, until: spec ? undefined : windows.current[1] }) }));
       if (spec) {
         const result = viewReport(sources, windows, spec);
         if (opts.json) show(result);

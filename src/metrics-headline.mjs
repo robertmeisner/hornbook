@@ -4,7 +4,7 @@
 import { ledgerOf } from './metrics-cohorts.mjs';
 import { costRows } from './metrics-costs.mjs';
 import { computeFlowWindow, medianMs } from './metrics-flow.mjs';
-import { DAY, floorDiv, iso, runGaps } from './metrics.mjs';
+import { DAY, floorDiv, iso, runGaps, timestamp } from './metrics.mjs';
 
 const BUILD = 'hornbook-task';
 // shortcut: a window over this many days gets no per-day list, so a stray wide --since cannot bloat the report.
@@ -34,7 +34,7 @@ function usdPerTask(runs, gaps) {
 // The median lead time of the cohort's tasks completed in the window, all size classes together, as flow.lead_time counts it.
 function leadTime(sources, window, tasks) {
   const ledger = sources.ledger?.coverage.status === 'readable' ? ledgerOf(sources.ledger, tasks) : sources.ledger;
-  const row = computeFlowWindow({ ...sources, ledger }, window, undefined, { DAY, floorDiv, iso })
+  const row = computeFlowWindow({ ...sources, ledger }, window, undefined, { DAY, floorDiv, iso, timestamp })
     .find((r) => r.measureId === 'flow.lead_time' && !Object.keys(r.dimensions).length);
   return { value: row.value, sampleSize: row.sampleSize, eligibleCount: row.eligibleCount, sourceCoverage: row.sourceCoverage };
 }
@@ -44,9 +44,10 @@ export function headline(sources, window, keys) {
   const [since, until] = window;
   const gaps = runGaps(sources.coverage);
   const inWindow = sources.runs.filter((r) => since <= r.startedAt && r.startedAt < until);
+  const completed = (sources.ledger?.completions ?? []).filter(c => since <= c.at && c.at < until);
   return Object.fromEntries(keys.map((key) => {
     const runs = inWindow.filter((r) => r.cohort === key);
-    const tasks = new Set(sources.runs.filter((r) => r.workflow === BUILD && r.task && sources.cohorts.taskCohort(r.task) === key).map((r) => r.task));
+    const tasks = new Set(completed.filter(c => sources.cohorts.taskCohort(c.task) === key).map(c => c.task));
     return [key, { leadTime: leadTime(sources, window, tasks), usdPerTask: usdPerTask(runs, gaps), buildDays: buildDays(runs.filter((r) => r.workflow === BUILD), window) }];
   }));
 }

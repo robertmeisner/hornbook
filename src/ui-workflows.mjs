@@ -18,12 +18,14 @@ import { artifactView, DETAIL_STYLE, runDetail, runSources, runStop } from './ui
 import { FOLD_AT, RUN_HEADERS, RUN_LIST_STYLE, counts, runCells, runHref, runList, settledRow, workflowName } from './ui-run-row.mjs';
 import { roundResults } from './ui-round-results.mjs';
 import { nowNext } from './ui-run-now.mjs';
+import { parseDefinition, readDefinition, readDefinitions } from './workflow-definitions.mjs';
+import { closedLanes } from './lane.mjs';
+import { landedPrefix } from './metrics-landings.mjs';
 import { releasePath } from './project.mjs';
 import { rewriteEffort, runArtifactsOf } from './archon.mjs';
 import { EFFORTS } from './models.mjs';
 import { hashFile, sha256 } from './util.mjs';
 import { variantFile, variantText } from './provider-profiles.mjs';
-import { parseDefinition, readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { currentWorkflow } from './names.mjs';
 import { percent, tokens as tokenCount } from './ui-numbers.mjs';
 import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderStepCard, renderStepPanel, renderTimeBlock, stateIcon } from './ui-flow.mjs';
@@ -628,10 +630,30 @@ const defHref = (project, name) => `/p/${encodeURIComponent(project.key)}/workfl
 // DH-1847: the list names only a project's own source and cuts a description to its first sentence; on a phone the
 // labelled cells read as a card.
 const firstSentence = (text) => /^[\s\S]*?[.!?](?=\s|$)/.exec(text)?.[0] ?? text;
-function catalogue(project, defs, figures) {
+function sharedTime(dir) {
+  const lanes = new Map();
+  for (const lane of closedLanes(dir)) {
+    const steps = landedPrefix(lane);
+    if (steps.length < 2 || !lane.id) continue;
+    const given = new Set(lane.givenUp?.map(g => g?.task));
+    const tasks = new Set(steps.map(s => s?.task).filter(t => t && !given.has(t)));
+    const end = Date.parse(lane.recorded);
+    if (tasks.size >= 2 && Number.isFinite(end)) lanes.set(lane.id, { end, ms: end - Date.parse(lane.at) });
+  }
+  return median([...lanes.values()].sort((a, b) => b.end - a.end).slice(0, LIMITS.measured)
+    .filter(l => l.ms >= 0).map(l => l.ms));
+}
+
+export function catalogue(project, defs, figures) {
+  const timing = name => {
+    const usual = esc(usualText(figures.get(name)));
+    if (currentWorkflow(name) !== 'hornbook-integrate') return usual;
+    const shared = sharedTime(project.dir);
+    return `Single-task · ${usual}<br>Shared · ${shared === null ? 'not measured yet' : duration(shared)}`;
+  };
   const row = (d) => `<tr data-workflow="${esc(d.name)}"><td><a class="wf-link" href="${defHref(project, d.name)}">${esc(d.name)}</a>${d.source === 'project' ? ` ${chip(SOURCE.project, 'chip')}` : ''}</td>
 <td>${d.definition ? (d.definition.about ? esc(firstSentence(d.definition.about)) : noDescription) : `<span class="muted">${esc(d.error)}</span>`}</td>
-<td class="num" data-label="Steps">${d.definition ? d.definition.nodes.length : dash(d.error)}</td><td data-label="Usual time and cost">${esc(usualText(figures.get(d.name)))}</td></tr>`;
+<td class="num" data-label="Steps">${d.definition ? d.definition.nodes.length : dash(d.error)}</td><td data-label="Usual time and cost">${timing(d.name)}</td></tr>`;
   const body = defs.length ? `<div class="runs-scroll">${table('workflows', ['Workflow', 'Description', 'Steps', 'Usual time and cost'], defs.map(row).join(''))}</div>`
     : '<p class="empty">No workflows are installed in this project.</p>';
   return `<section class="catalogue"><h2>Available workflows</h2>${howLink(project.key, 'workflows', 'available-workflows')}${body}</section>`;

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { aggregateToolWindow, collectRunToolEvidence, extractRunTask, summarizeProjectEvidence } from './metrics-tools.mjs';
+import { landingIndex } from './metrics-landings.mjs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { commonDir, runReads } from '../components/backlog/lib/cache.mjs';
 import { computeFlowWindow, flowCatalogue } from './metrics-flow.mjs';
@@ -104,9 +105,9 @@ const evidenceCodeHash = () => {
   return evidenceCode;
 };
 
-// `since` (a nanosecond BigInt) skips, unopened, a run whose final verdict is dated before it unless a kept run names its task.
+// `since` (a nanosecond BigInt) skips, unopened, a run whose final verdict is dated before it unless a kept run names its task or a completion needs its build mapping.
 // `progress(read, total)` is called once before the first run is read and after each one.
-export function readMetricSources(project, activation = readMetricActivations(project), { home, since, progress } = {}) {
+export function readMetricSources(project, activation = readMetricActivations(project), { home, since, until, progress } = {}) {
   const journal = { status: 'readable', invalid: 0, unknownTimes: 0 };
   const runRecords = { missing: 0, invalid: 0, mismatched: 0 };
   let content;
@@ -165,9 +166,25 @@ export function readMetricSources(project, activation = readMetricActivations(pr
   const finals = [...latest.values()].filter(entry => entry.verdict !== 'launch-failed');
   const tasksOf = entry => (launchTasksByRun.get(entry.run) ?? []).map(launch => launch.task);
   const ended = entry => { const at = since === undefined ? null : timestamp(entry.at); return at !== null && at < since; };
+  const ledger = readLedgerHistory(project);
   const keptTasks = new Set(finals.filter(entry => !ended(entry)).flatMap(tasksOf));
-  const candidates = finals.filter(entry => !ended(entry) || tasksOf(entry).some(task => keptTasks.has(task)))
-    .map(entry => ({ entry, ...readRecord(label(entry.artifacts)) }));
+  const olderBuilds = [];
+  const completed = new Set(until === undefined ? [] : ledger.completions.filter(c => since <= c.at && c.at < until).map(c => c.task));
+  const buildLinks = new Map();
+  for (const task of completed) {
+    for (const r of ledger.tipModel?.receipts.get(task) ?? []) {
+      if (r.type !== 'run' || !label(r.run)) continue;
+      const links = buildLinks.get(r.run) ?? [];
+      links.push({ workflow: 'hornbook-task', task });
+      buildLinks.set(r.run, links);
+    }
+  }
+  const metadataOnly = entry => ended(entry) && !tasksOf(entry).some(task => keptTasks.has(task));
+  const candidates = finals.filter(entry => {
+    if (!metadataOnly(entry)) return true;
+    const workflow = workflowOf(entry.workflow) ?? launchTasksByRun.get(entry.run)?.[0]?.workflow;
+    return (!workflow || workflow === 'hornbook-task') && (buildLinks.has(entry.run) || tasksOf(entry).some(task => completed.has(task)));
+  }).map(entry => ({ entry, ...readRecord(label(entry.artifacts)) }));
   const legacyBindings = new Map();
   for (const { record } of candidates) {
     if (record && record.run == null && record.provenance?.run == null) {
@@ -211,7 +228,12 @@ export function readMetricSources(project, activation = readMetricActivations(pr
       if (label(entry.release)) startingReleases.add(entry.release);
     }
     const release = startingReleases.size === 1 ? startingReleases.values().next().value : null;
-    const task = extractRunTask(workflow, record, launchTasksByRun.get(entry.run) ?? []);
+    const linked = launchTasksByRun.get(entry.run) ?? [];
+    const task = extractRunTask(workflow, record, [...linked, ...(buildLinks.get(entry.run) ?? [])]);
+    if (metadataOnly(entry)) {
+      if (completed.has(task) && workflow === 'hornbook-task') olderBuilds.push({ run: entry.run, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: record.bindings, release, task });
+      continue;
+    }
     const artifactsDir = label(entry.artifacts) ? path.resolve(project, label(entry.artifacts)) : null;
     const claudeConfig = claudeConfigByRun.get(entry.run) ?? (object(entry.claudeConfig) ? entry.claudeConfig : null);
     let recordStat = null;
@@ -237,13 +259,12 @@ export function readMetricSources(project, activation = readMetricActivations(pr
   progress?.(read, candidates.length);
   kept.save(new Set(latest.keys()));
   const evidence = summarizeProjectEvidence(runs);
-  const ledger = readLedgerHistory(project);
   const reliability = readReliability(content, { timestamp, readRecord });
   const hostTiming = readHostTiming(project, { timestamp });
   const lane = readLaneEvidence(project);
-  const cohorts = readCohorts(project, { runs, launches, launchWorkflows, ledger });
+  const cohorts = readCohorts(project, { runs: [...runs, ...olderBuilds], launches, launchWorkflows, ledger });
   return {
-    runs, launches, launchTasks, statuses, activations: activation.activations, ledger, reliability, hostTiming, lane, cohorts,
+    runs, launches, launchTasks, statuses, activations: activation.activations, ledger, reliability, hostTiming, lane, landings: landingIndex(lane.lanes), cohorts,
     coverage: { journal, runRecords, activations: activation.coverage, ledger: ledger.coverage, evidence, receipts: receipts.coverage, reliability: { undated: reliability.undated }, timing: { hostLegacy: hostTiming.gaps.legacy, hostInvalid: hostTiming.gaps.invalid }, lane: lane.coverage },
   };
 }
@@ -353,7 +374,7 @@ export function countWindow(sources, [since, until], by) {
     rows.push(row(groupDimensionsOf(key), groups.get(key)));
   }
   rows.push(...costRows(entries, by && { keys, of: groupKeyOf, dims: groupDimensionsOf }, gaps));
-  rows.push(...computeFlowWindow(sources, [since, until], by, { DAY, floorDiv, iso }));
+  rows.push(...computeFlowWindow(sources, [since, until], by, { DAY, floorDiv, iso, timestamp }));
   rows.push(...reliabilityRows(sources, [since, until]));
   rows.push(...qualityRows(sources, [since, until], by, { DAY, floorDiv, iso, timestamp }));
   const timing = computeTiming(sources, [since, until], by, { groupKeyOf, groupDimensionsOf });
@@ -432,6 +453,7 @@ function baseCells({ measureId, dimensions: d, value, sampleSize, eligibleCount,
 // Task rows split by size class carry it beside their group and scope.
 export function cells(row) {
   const out = baseCells(row);
+  if ('missingCount' in row) out.push(`missing ${row.missingCount ?? 'unknown'}`);
   if (row.size !== undefined) { out[1] += ', Size'; out[2] += `, ${textLabel(row.size)}`; }
   return out;
 }

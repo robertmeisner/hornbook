@@ -80,6 +80,8 @@ Every workflow installed in the project, shipped with hb or the project's own: i
 
 ### The rule
 
+In Available workflows, Integrate shows its usual single-task time and cost alongside a shared time. The shared figure is the median from lane start to recording across the newest nine landed lanes with at least two recorded tasks. Each lane counts once, excluding tasks given up or outside the landed part. Fewer than three usable durations show “not measured yet”. The run clock still uses the single-task time.
+
 The rows come from the definitions under `.archon/workflows/`: the active Hornbook pack's are Shipped and any other folder's are Project. The description is the file's top `# hb:about` line, else `no description`; the usual time and cost come from the run journal. A file that cannot be read keeps its row and names the problem.
 
 ### How to use it

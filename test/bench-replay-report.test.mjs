@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 import { advance, git, makeProject, makeReady, refine, sharedSnapshot, task, tmp } from './backlog-helpers.mjs';
+import { replayReport } from '../src/bench-replay-report.mjs';
 import { standInBin } from './bench-replay-standins.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
@@ -53,6 +54,31 @@ function workWith(cards, settings) {
 }
 const group = (cohort, by, value = null) => cohort.groups.find((g) => g.by === by && g.value === value);
 
+test('costs distinguish a partial sum from the same complete total in every group', () => {
+  const work = workWith([
+    ...pair(['T1', 'M', 'code', true, false, 10, 1, true, false, 10, 2]),
+    ...pair(['T2', 'M', 'code', true, false, 10, 1, true, false, 10, null]),
+  ]);
+  const { text, scorecard } = replayReport({ work });
+  assert.match(text, /^\| harness .*\| \$2\.00 \|$/m);
+  assert.match(text, /^\| direct .*\| \$2\.00 known, 1 of 2 unknown \|$/m);
+  const [cohort] = JSON.parse(fs.readFileSync(scorecard, 'utf8')).cohorts;
+  for (const { arms } of [group(cohort, 'all'), group(cohort, 'sizeClass', 'M'), group(cohort, 'kind', 'code')]) {
+    assert.deepEqual([arms.harness.totalCostUsd, arms.harness.unknownCosts], [2, 0]);
+    assert.deepEqual([arms.direct.totalCostUsd, arms.direct.unknownCosts], [2, 1]);
+  }
+});
+
+test('costs distinguish unknown, zero and a known positive amount', () => {
+  for (const [cost, label] of [[null, 'unknown'], [0, '$0.00'], [3, '$3.00']]) {
+    const work = workWith(pair(['T1', 'M', 'code', true, false, 10, cost, true, false, 10, 1]));
+    const { text, cohorts } = replayReport({ work });
+    assert.equal(text.split('\n').find((line) => line.startsWith('| harness |')).split(' | ').at(-1), label + ' |');
+    const arm = group(cohorts[0], 'all').arms.harness;
+    assert.deepEqual([arm.totalCostUsd, arm.unknownCosts], [cost, cost === null ? 1 : 0]);
+  }
+});
+
 test('table: per arm solve rate, regression rate, median wall time and total cost, and the paired difference, overall, per size class and per kind', () => {
   const work = workWith(SIX.flatMap((row) => pair(row)));
   const r = report(work);
@@ -62,8 +88,8 @@ test('table: per arm solve rate, regression rate, median wall time and total cos
   assert.deepEqual(cohort.groups.map((g) => [g.by, g.value, g.pairs]), [['all', null, 6], ['sizeClass', 'M', 3], ['sizeClass', 'L', 3], ['kind', 'code', 4], ['kind', 'docs', 2]]);
 
   const all = group(cohort, 'all');
-  assert.deepEqual(all.arms.harness, { model: 'claude/m1', effort: 'high', cards: 6, solveRate: 5 / 6, regressionRate: 1 / 6, medianWallSeconds: 350, totalCostUsd: 21 });
-  assert.deepEqual(all.arms.direct, { model: 'claude/m1', effort: 'high', cards: 6, solveRate: 2 / 6, regressionRate: 1 / 6, medianWallSeconds: 65, totalCostUsd: 4.25 });
+  assert.deepEqual(all.arms.harness, { model: 'claude/m1', effort: 'high', cards: 6, solveRate: 5 / 6, regressionRate: 1 / 6, medianWallSeconds: 350, totalCostUsd: 21, unknownCosts: 0 });
+  assert.deepEqual(all.arms.direct, { model: 'claude/m1', effort: 'high', cards: 6, solveRate: 2 / 6, regressionRate: 1 / 6, medianWallSeconds: 65, totalCostUsd: 4.25, unknownCosts: 0 });
   // Harness minus direct per task: 1, 0, 0, 1, 1, 0.
   assert.equal(all.difference.mean, 0.5);
   const [low, high] = all.difference.interval95;
@@ -71,8 +97,8 @@ test('table: per arm solve rate, regression rate, median wall time and total cos
   assert.equal(all.evidence, 'sufficient');
 
   const m = group(cohort, 'sizeClass', 'M');
-  assert.deepEqual(m.arms.harness, { model: 'claude/m1', effort: 'high', cards: 3, solveRate: 2 / 3, regressionRate: 1 / 3, medianWallSeconds: 200, totalCostUsd: 6 });
-  assert.deepEqual(m.arms.direct, { model: 'claude/m1', effort: 'high', cards: 3, solveRate: 1 / 3, regressionRate: 0, medianWallSeconds: 50, totalCostUsd: 1.25 });
+  assert.deepEqual(m.arms.harness, { model: 'claude/m1', effort: 'high', cards: 3, solveRate: 2 / 3, regressionRate: 1 / 3, medianWallSeconds: 200, totalCostUsd: 6, unknownCosts: 0 });
+  assert.deepEqual(m.arms.direct, { model: 'claude/m1', effort: 'high', cards: 3, solveRate: 1 / 3, regressionRate: 0, medianWallSeconds: 50, totalCostUsd: 1.25, unknownCosts: 0 });
   assert.equal(m.difference.mean, 1 / 3);
   const l = group(cohort, 'sizeClass', 'L');
   assert.deepEqual([l.arms.harness.solveRate, l.arms.direct.solveRate, l.arms.direct.regressionRate, l.difference.mean], [1, 1 / 3, 1 / 3, 2 / 3]);

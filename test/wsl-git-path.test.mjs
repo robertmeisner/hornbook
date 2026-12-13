@@ -8,18 +8,49 @@ import { run } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 test('only WSL remote Git commands skip Windows drive folders', { skip: process.platform !== 'linux' }, (t) => {
-  fs.writeFileSync(path.join(TEST_TMP, 'git'), '#!/bin/sh\nprintf "%s %s" "$1" "$PATH"\n', { mode: 0o755 });
+  const cwd = TEST_TMP;
+  run('git', ['init', '--template=', '-q'], { cwd });
+  const config = path.join(cwd, '.git/config');
+  const base = fs.readFileSync(config, 'utf8') + '[gc]\n auto = 0\n[maintenance]\n auto = false\n';
+  const reads = path.join(cwd, 'reads');
+  fs.writeFileSync(reads, '');
+  fs.writeFileSync(path.join(cwd, 'git'), `#!/bin/sh
+if [ "$1" = config ]; then
+  printf x >> reads
+  PATH=/usr/bin exec git "$@"
+fi
+printf "%s %s" "$1" "$PATH"
+`, { mode: 0o755 });
   const env = { PATH: `${TEST_TMP}:/mnt/c/Program Files:/usr/bin::/mnt/D/bin:/mnt/cache/bin` };
   const filtered = `${TEST_TMP}:/usr/bin::/mnt/cache/bin`;
   let kernel = '5.15.0-microsoft-standard-WSL2';
   t.mock.method(os, 'release', () => kernel);
-  const check = (command, expected) => {
-    const options = { env, encoding: 'utf8' };
+  const check = (command, expected, overrides) => {
+    const options = { cwd, env: { ...env, ...overrides }, encoding: 'utf8' };
     assert.equal(spawnGit([command], options).stdout, `${command} ${expected}`);
     assert.equal(run('git', [command], options).stdout, `${command} ${expected}`);
   };
   const original = env.PATH;
-  for (const command of ['fetch', 'push', 'ls-remote']) check(command, filtered);
+  for (const [settings, overrides] of [
+    ['[core]\n sshCommand = ssh.exe'],
+    ['[credential]\n helper = manager.exe'],
+    ['[credential "https://github.com"]\n helper = !helper.EXE get'],
+    ['', { GIT_SSH_COMMAND: 'ssh.exe' }],
+    ['', { GIT_SSH: 'ssh.exe' }],
+    ['', { GIT_ASKPASS: 'prompt.exe' }],
+    ['', { SSH_ASKPASS: 'prompt.exe' }],
+    ['[core]\n askPass = prompt.exe'],
+    [''],
+  ]) {
+    fs.writeFileSync(config, base + settings + '\n');
+    for (const command of ['fetch', 'push', 'ls-remote']) check(command, settings || overrides ? original : filtered, overrides);
+  }
+  fs.writeFileSync(config, base + '[credential "https://github.com"]\n helper = !/usr/bin/gh auth git-credential\n');
+  for (const command of ['fetch', 'push', 'ls-remote']) {
+    const before = fs.statSync(reads).size;
+    check(command, filtered);
+    assert.equal(fs.statSync(reads).size - before, 2, 'one config read per launcher');
+  }
   check('status', original);
   kernel = '6.8.0-generic';
   check('fetch', original);

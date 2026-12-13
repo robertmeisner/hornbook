@@ -463,7 +463,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   };
   // A start that fails is tried once more when retry() says so; the other results are final. `quiet` suppresses the
   // generic NEEDS COORDINATOR line: a refused retry of a deferred build is recorded and named once, in a later cycle.
-  const started = (what, workflow, task, retry, receipt, quiet = false, subject) => launch(async waited => {
+  const started = (...args) => launch(waited => dispatch(waited, ...args));
+  const dispatch = async (waited, what, workflow, task, retry, receipt, quiet = false, subject) => {
     deferredReason = null;
     startError = null;
     if (!waited && placeTaken()) return FULL;
@@ -497,7 +498,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (!s?.noWork) startError = why;
     if (!quiet && !s?.noWork && !conflicts.has(task)) need(`start:${workflow}:${task}`, `the ${what} of ${task} did not start: ${why.slice(0, 300)}`);
     return false;
-  });
+  };
   // A build usually fails to start because its branch still names an older release. hb task refresh merges origin's
   // integration branch into such a branch and does nothing for any other, so it is asked once after a failed start,
   // never while a run of the task is live (that run's own publish refuses a branch that moved). True when it pushed.
@@ -989,36 +990,38 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     // A groom hold (DH-1627) is on the list row, so a held task costs no status read; the fresh read below catches a new one.
     const holdOf = (x) => x?.groomHold && tell(`groom-hold:${t.id}:${x.groomHold.reason}`, `${t.id} is held from grooming (${x.groomHold.reason}); this pump grooms it once hb task groom-hold ${t.id} --clear --reason <why> is recorded`);
     if (t.groomHold) { holdOf(t); continue; }
-    if (!mineToStart(t.id, 'its groom') || held(t.id, 'groom')) continue;
-    // The list was read at the start of the cycle, and starting the runs before this one can take minutes: a task the
-    // PO approved meanwhile is no longer REFINING, so its stage is read again here. An unreadable stage starts nothing.
-    let fresh;
-    try { fresh = io.status(t.id); } catch (e) { tell(`status:${t.id}`, `${t.id}'s stage could not be read again (${e.message.slice(0, 200)}); this pump starts no groom of it now`); continue; }
-    if (fresh?.stage !== 'REFINING' || fresh.condition) {
-      tell(`stage:${t.id}:${fresh?.stage}:${fresh?.condition ?? ''}`, `${t.id} is ${fresh?.stage ?? 'of no known stage'}${fresh?.condition ? ` and ${fresh.condition}` : ''} now, no longer REFINING with no condition as this cycle's list said; this pump skips its groom`);
-      continue;
-    }
-    if (fresh.groomHold) { holdOf(fresh); continue; }
-    // A confirmed lane skips grooming when only the PO's approval is missing.
-    const ready = fresh.gates?.find((gate) => gate.into === 'READY');
-    if (fresh.fastLane?.selected && ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') continue;
-    if (fresh.fastLaneProposal?.eligible) {
-      need(`fast-lane:${t.id}`, `inspect the fast-lane proposal for ${t.id}, then confirm with ${fresh.fastLaneProposal.command}`);
-      continue;
-    }
-    // A groom now would find the code a declared dependency adds missing (DH-1307); said once per task and list.
-    if (fresh.dependencyWaits?.length) {
-      const list = fresh.dependencyWaits.join(', ');
-      tell(`dependency-wait:${t.id}:${list}`, `${t.id} waits (${list}); this pump grooms it once each dependency is DONE or overridden with hb task override ${t.id} --dependency <id> --reason <why>`);
-      continue;
-    }
-    // The read takes seconds; a hand launch may have begun meanwhile.
-    if (held(t.id, 'groom')) continue;
-    once(key);
-    const prior = last('hornbook-groom', t.id);
-    if (prior && redraft(t, prior)) tell(`declined:${t.id}:${t.declined}`, `${t.id}: the PO declined the version its last groom (run ${prior.id}) produced, at ${t.declined}; grooming it again`);
-    else if (stopped.has(t.id)) say(`${t.id}'s last groom (run ${stopped.get(t.id)}) was stopped from outside and recorded as interrupted; this pump grooms ${t.id} again`);
-    const result = await started('groom', 'hornbook-groom', t.id);
+    const result = await launch(() => {
+      if (!mineToStart(t.id, 'its groom') || held(t.id, 'groom')) return HELD;
+      // The list was read at the start of the cycle, and starting the runs before this one can take minutes: a task the
+      // PO approved meanwhile is no longer REFINING, so its stage is read again here. An unreadable stage starts nothing.
+      let fresh;
+      try { fresh = io.status(t.id); } catch (e) { tell(`status:${t.id}`, `${t.id}'s stage could not be read again (${e.message.slice(0, 200)}); this pump starts no groom of it now`); return HELD; }
+      if (fresh?.stage !== 'REFINING' || fresh.condition) {
+        tell(`stage:${t.id}:${fresh?.stage}:${fresh?.condition ?? ''}`, `${t.id} is ${fresh?.stage ?? 'of no known stage'}${fresh?.condition ? ` and ${fresh.condition}` : ''} now, no longer REFINING with no condition as this cycle's list said; this pump skips its groom`);
+        return HELD;
+      }
+      if (fresh.groomHold) { holdOf(fresh); return HELD; }
+      // A confirmed lane skips grooming when only the PO's approval is missing.
+      const ready = fresh.gates?.find((gate) => gate.into === 'READY');
+      if (fresh.fastLane?.selected && ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') return HELD;
+      if (fresh.fastLaneProposal?.eligible) {
+        need(`fast-lane:${t.id}`, `inspect the fast-lane proposal for ${t.id}, then confirm with ${fresh.fastLaneProposal.command}`);
+        return HELD;
+      }
+      // A groom now would find the code a declared dependency adds missing (DH-1307); said once per task and list.
+      if (fresh.dependencyWaits?.length) {
+        const list = fresh.dependencyWaits.join(', ');
+        tell(`dependency-wait:${t.id}:${list}`, `${t.id} waits (${list}); this pump grooms it once each dependency is DONE or overridden with hb task override ${t.id} --dependency <id> --reason <why>`);
+        return HELD;
+      }
+      // The read takes seconds; a hand launch may have begun meanwhile.
+      if (held(t.id, 'groom')) return HELD;
+      once(key);
+      const prior = last('hornbook-groom', t.id);
+      if (prior && redraft(t, prior)) tell(`declined:${t.id}:${t.declined}`, `${t.id}: the PO declined the version its last groom (run ${prior.id}) produced, at ${t.declined}; grooming it again`);
+      else if (stopped.has(t.id)) say(`${t.id}'s last groom (run ${stopped.get(t.id)}) was stopped from outside and recorded as interrupted; this pump grooms ${t.id} again`);
+      return dispatch(false, 'groom', 'hornbook-groom', t.id);
+    });
     if (result === true) ng++;
     if (result === WAITING || result === HELD || result === FULL) memo.tried.delete(key);
   }

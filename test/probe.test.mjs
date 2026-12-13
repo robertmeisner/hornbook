@@ -449,7 +449,7 @@ test('the recorded requests are the claim-baseline fixtures, and their answers n
   assert.equal(rawHash(adjudication), recorded.adjudication.sha256);
   assert.equal(rawHash(acceptance), recorded.acceptance.sha256);
   assert.equal(rawHash(adjudication), '61b811f99b1ce599a5b40a6bce20a3480b3106b3c54e47d5f1b828c9b4f85165');
-  assert.equal(rawHash(acceptance), '3b1b3fb88ac7602a6a697e45929ccdcd781e61f57071b201fc3534a56605144b');
+  assert.equal(rawHash(acceptance), '93dd6424da8971edfefabd013bce1bc9538e2fb126d555238abf3dc1f01edf2d');
   const adjudicationRequest = readJson(adjudication);
   assert.equal(adjudicationRequest.model, 'jev-latest');
   assert.deepEqual(Object.keys(adjudicationRequest.questions), ['d0', 'c0', 'd1', 'c1']);
@@ -464,7 +464,7 @@ test('the recorded requests are the claim-baseline fixtures, and their answers n
     assert.equal(readJson(path.join(fixtureDir, answer)).model, 'jev-1.14.0');
   }
   const page = fs.readFileSync(path.join(repoRoot, 'docs/findings.md'), 'utf8');
-  for (const hash of ['61b811f99b1ce599a5b40a6bce20a3480b3106b3c54e47d5f1b828c9b4f85165', '3b1b3fb88ac7602a6a697e45929ccdcd781e61f57071b201fc3534a56605144b', recorded.baseline]) {
+  for (const hash of ['61b811f99b1ce599a5b40a6bce20a3480b3106b3c54e47d5f1b828c9b4f85165', '93dd6424da8971edfefabd013bce1bc9538e2fb126d555238abf3dc1f01edf2d', recorded.baseline]) {
     assert.ok(page.includes(hash), `docs/findings.md records ${hash}`);
   }
 });

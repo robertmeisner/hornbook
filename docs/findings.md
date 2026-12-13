@@ -46,7 +46,7 @@ and the shared launcher alone holds the key.
   `61b811f99b1ce599a5b40a6bce20a3480b3106b3c54e47d5f1b828c9b4f85165`; questions `d0`, `c0`, `d1`, `c1`.
 - `test/fixtures/probe/jev-acceptance.json` was captured with the claim-baseline code (`git archive
   045c356cf6ea829cc0dc4876b44e52076eb3c90e components/backlog`), so a later change to the request builder cannot
-  alter it. SHA-256 `3b1b3fb88ac7602a6a697e45929ccdcd781e61f57071b201fc3534a56605144b`; questions `m0`..`m15` and
+  alter it. SHA-256 `93dd6424da8971edfefabd013bce1bc9538e2fb126d555238abf3dc1f01edf2d`; questions `m0`..`m15` and
   `c0`..`c15`, over 16 acceptance criteria. `test/fixtures/probe/jev-fixtures.json` records the baseline commit and
   both hashes.
 

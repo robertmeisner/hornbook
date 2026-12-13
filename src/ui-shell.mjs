@@ -83,6 +83,7 @@ const BASE_STYLE = `
 :root[data-theme=green]{${GREEN}}
 @media (prefers-color-scheme: dark){:root[data-theme=green]{${GREEN_DARK}}}
 *{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--muted) 45%,transparent) transparent}
+html{scroll-padding-top:80px}
 html,body{margin:0;min-height:100%}
 body{background:var(--bg);color:var(--text);font:var(--text-md)/1.5 var(--font-text);-webkit-font-smoothing:antialiased}
 h1,h2{font-family:var(--font-title)}
@@ -137,7 +138,7 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 @keyframes hb-rise-1{to{transform:translate3d(0,-16vmax,0)}}
 @keyframes hb-rise-3{to{transform:translate3d(0,-34vmax,0)}}
 @keyframes hb-stretch{to{transform:scaleX(1.7)}}
-@keyframes hb-reveal{from{opacity:0;transform:translate3d(0,22px,0) scale(.985);filter:blur(6px)}}
+@keyframes hb-reveal{from,to{transform-origin:top}from{opacity:0;transform:translate3d(0,22px,0) scale(.985);filter:blur(6px)}}
 @media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){
 :where(:root:not([data-theme=green])) .topbar::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--chroma);transform-origin:0 50%;transform:scaleX(0);animation:hb-grow linear both;animation-timeline:scroll(root)}
 :where(:root:not([data-theme=green])) .view-photo{animation:hb-photo linear both;animation-timeline:scroll(root);animation-range:0 380px}

@@ -226,7 +226,9 @@ const TEXT_READERS = [
   [/^(?:CONTRIBUTING\.md|CHANGELOG\.md|\.github\/ISSUE_TEMPLATE\/.+|docs\/guide\/maintainers\.md)$/, 'community-files'],
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],
   ['AGENTS.md', 'dh-837-integration-main dh-996-backlog-thinning groom-facts'],
-  ['bin/hb.mjs', 'delivery-entry dh-455-cli-identity dh-787-cli-first-run hornbook-store next-step person-name probe promote readme-quickstart release-command run-message run-settled-check trust uninstall-records'],
+  [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session|identity|cli-origin|session|dashboard-status|brief))\.mjs$/, 'hb-help-light'],
+  ['test/fixtures/hb-help-light.json', 'hb-help-light'],
+  [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session))\.mjs$/, 'delivery-entry dh-455-cli-identity dh-787-cli-first-run hornbook-store next-step person-name probe promote readme-quickstart release-command run-message run-settled-check trust uninstall-records'],
   ['components/backlog/task.mjs', 'backlog-landed backlog-run backlog-settings-owner next-step'],
   ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-51-brief dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report'],
   [/^components\/(?:authoring|delivery\/skills)\/hb-archon\/SKILL\.md$/, 'dh-776-node-policy'],
@@ -612,7 +614,20 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const env = isolatedEnv(process.env, runDir);
   // The results and durations files are the reporters' destinations; the tests, and the nested runs they start, must not write them too.
   const durations = durationsFile({ env, args, root, now: new Date(), pid: process.pid });
-  const reporters = resultsReporters(env, durations);
+  const results = env.HB_TEST_RESULTS && path.resolve(env.HB_TEST_RESULTS);
+  const pending = results && results + '.pending';
+  const reporters = resultsReporters({ ...env, HB_TEST_RESULTS: pending }, durations);
+  if (results) {
+    for (const file of [results, pending]) fs.rmSync(file, { force: true });
+    fs.writeFileSync(results + '.live', '[]');
+  }
+  // The lane supervisor signals the whole group. Stay alive to drain registered detached descendants.
+  const draining = results && process.env.HB_LANE_WATCH && results + '.running';
+  let interrupted = false;
+  if (draining) {
+    fs.writeFileSync(draining, registry);
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => { interrupted = true; });
+  }
   const stallDir = stallDumpDir(env);
   if (stallDir) env.HB_TEST_STALL_DIR = stallDir;
   delete env.HB_TEST_RESULTS;
@@ -655,9 +670,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (held) removeSuite(held);
   const leaks = await collectLeaks(registry);
   for (const leak of leaks) console.error('leaked Node process from ' + leak.owner + ' (pid ' + leak.pid + (leak.stopped ? ', stopped)' : ', could not stop safely)'));
+  const stopped = leaks.every(leak => leak.stopped);
+  if (draining && stopped) fs.unlinkSync(draining);
+  if (pending && fs.existsSync(pending)) {
+    if (!interrupted && result.status != null && !leaks.length) fs.renameSync(pending, results);
+    else fs.unlinkSync(pending);
+  }
   // A folder that stays locked is named, and does not fail a run that passed (removeSuite does the same for an entry).
-  try { fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10 }); } catch (e) { console.error(`cannot remove ${runDir}: ${e.message}`); }
+  if (stopped) try { fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10 }); } catch (e) { console.error(`cannot remove ${runDir}: ${e.message}`); }
   // Released once the test process and what it left are ended; a tree that cannot be confirmed stopped keeps the slot.
   try { await slot?.release(); } catch (e) { console.error(`heavy checks: slot ${slot.slot ?? '?'} could not be released: ${e.message}`); }
-  process.exitCode = leaks.length ? 1 : exitCodeOf(result);
+  process.exitCode = interrupted || leaks.length ? 1 : exitCodeOf(result);
 }

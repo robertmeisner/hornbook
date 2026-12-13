@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
+import { shell } from '../src/ui-shell.mjs';
 import { criterionLine } from '../src/ui-components.mjs';
 import { PANE_SCRIPT, TASKS_VIEW, tasksBoard, tasksHref, tasksView } from '../src/ui-tasks.mjs';
 
@@ -451,8 +452,8 @@ test('DH-1698 bare board: the first click on a board with no task open wraps the
 });
 
 // DH-1749: the route's bare board under the switch and Find bar, with the results of `?find=title` above the board.
-test('DH-1749 bare board: the first click wraps the board and the Find results beside the pane, and the Find bar stays above them', async () => {
-  const to = tasksHref('shop', { task: 'DH-6' });
+test('DH-1749 bare board: the first click wraps the board below the Find results, and the Find bar stays above them', async () => {
+  const to = tasksHref('shop', { task: 'DH-6', find: 'title' });
   const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('find=title'), ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => pageRead(args) });
   const page = live(body, '/p/shop/tasks?find=title', { [to]: boardPage('DH-6') });
   const bar = page.doc.querySelector('.tasks-bar'), results = page.doc.querySelector('.find-results'), box = bar.parentNode;
@@ -463,8 +464,8 @@ test('DH-1749 bare board: the first click wraps the board and the Find results b
   assert.equal(page.paneTitle(), 'DH-6 Title of DH-6');
   const view = page.doc.querySelector('.tasks-view');
   assert.equal(bar.parentNode, box, 'the bar stays where it was');
-  assert.equal(box.children.indexOf(view), box.children.indexOf(bar) + 1, 'the tasks view follows it');
-  assert.equal(results.parentNode, view.querySelector('.board-col'), 'the results sit above the board in its column');
+  assert.equal(box.children.indexOf(results), box.children.indexOf(bar) + 1, 'the results follow it');
+  assert.equal(box.children.indexOf(view), box.children.indexOf(results) + 1, 'the results stay above both board and pane');
   assert.ok(bar.querySelector('.task-find'), 'the Find form stays in the bar');
 });
 
@@ -573,4 +574,60 @@ test('DH-1841 waiting line: a decision keeps its question; only the task title i
   const body = tasksView({ ...project, needsYou: [decision] }, { read, selected: 'DH-5', ctx: { now: 0 }, href: (over) => tasksHref('shop', { task: 'DH-5', list: true, ...over }) });
   const row = /<ul class="pane-facts">([\s\S]*?)<\/ul>/.exec(body)?.[1] ?? '';
   assert.ok(row.includes('waits on human:robert for a decision: Which layout should we pick?'), row);
+});
+
+test('Find leaves the pane and results clear of the sticky bar at 390 px', async () => {
+  const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('task=DH-5&find=title'),
+    ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => pageRead(args) });
+  const html = shell([project], project, 'tasks', body, { views: [TASKS_VIEW], pagePort: 4000, running: 0 });
+  const css = /<style>([\s\S]*?)<\/style>/.exec(html)[1];
+  const [, breakpoint, bar] = /@media \(max-width:(\d+)px\)\{\.app\{--bar:(\d+)px/.exec(css);
+  assert.ok(390 <= Number(breakpoint));
+  const padding = Number(/html\{[^}]*scroll-padding-top:(\d+)px/.exec(css)?.[1] ?? 0);
+  for (const target of ['task-pane', 'find-results']) {
+    assert.ok(body.includes('class="' + target + '"'));
+    const margin = Number(new RegExp('\\.' + target + '\\{[^}]*scroll-margin-top:(\\d+)px').exec(css)?.[1] ?? 0);
+    assert.ok(padding + margin >= Number(bar), target + ' needs clearance below the ' + bar + ' px bar');
+  }
+});
+
+test('Find keeps page two through opening, Back, Close and layout changes', async () => {
+  const tasks = Array.from({ length: 21 }, (_, i) => ({ id: `DH-${i + 1}`, title: 'A & B', stage: 'READY' }));
+  const render = (url) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URL(url, 'http://shop').searchParams,
+    ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => args[0] === 'list' ? { tasks } : pageRead(args) });
+  for (const layout of ['', 'layout=list&']) {
+    const query = layout + 'find=A+%26+B&page=2';
+    const bare = '/p/shop/tasks?' + query, to = '/p/shop/tasks?task=DH-21&' + query;
+    const body = await render(bare);
+    const { doc, calls, win } = live(body, bare, { [bare]: body, [to]: await render(to) });
+    const results = doc.querySelector('.find-results');
+    const open = async () => {
+      const link = results.querySelector('.find-link');
+      assert.equal(link.getAttribute('href'), to);
+      assert.ok(fire(link, 'click'));
+      await settle();
+      assert.equal(doc.querySelector('.task-pane').scrolled, 1);
+      assert.equal(doc.querySelector('.pane-close').getAttribute('href'), bare);
+      assert.equal(doc.querySelector('.connections-link').getAttribute('href'), '/p/shop/tasks?task=DH-21&links=1&find=A+%26+B&page=2');
+      for (const tab of doc.querySelector('.tabs').children) {
+        const params = new URL(tab.getAttribute('href'), 'http://shop').searchParams;
+        assert.deepEqual(['find', 'page', 'task'].map((key) => params.get(key)), ['A & B', '2', 'DH-21']);
+      }
+    };
+    await open();
+    [win.location.pathname, win.location.search] = bare.split(/(?=\?)/);
+    win.listeners.popstate({});
+    await settle();
+    assert.equal(doc.querySelector('.pane-close'), null);
+    assert.deepEqual(calls.pushed, [to]);
+    assert.equal(results.scrolled, 1, 'Back reveals the range');
+    await open();
+    assert.ok(fire(doc.querySelector('.pane-close'), 'click'));
+    await settle();
+    assert.equal(doc.querySelector('.pane-close'), null);
+    assert.equal(doc.querySelector('.find-results'), results);
+    assert.equal(results.scrolled, 2, 'Close reveals the range again');
+    assert.deepEqual(calls.pushed, [to, to, bare]);
+    assert.deepEqual(calls.assigned, []);
+  }
 });

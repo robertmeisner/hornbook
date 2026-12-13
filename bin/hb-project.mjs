@@ -1,0 +1,149 @@
+import path from 'node:path';
+import fs from 'node:fs';
+import { listRuns } from '../src/pump.mjs';
+import { noHarnessProject, NO_HARNESS_LINE } from '../src/brief.mjs';
+import { hbId, thisHb, touchProject } from '../src/changes.mjs';
+import { activatedAt, orientation, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
+import { builderRoot, startEnv } from '../src/identity.mjs';
+import { hbOrigin } from '../src/cli-origin.mjs';
+import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { readActive, verify } from '../src/project.mjs';
+import { hostPath, hostRelease, verifyHost } from '../src/host.mjs';
+import { manifestName, STATE_DIRS, statePath, stateRel } from '../src/names.mjs';
+import { exists } from '../src/util.mjs';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { guardSplitRouting, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, unroutedCommand, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { parseTaskArgs, taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
+import { guardActor, guardProject, withLocalGit } from './hb-gates.mjs';
+
+// On a private workflow route every command runs except the ones that cannot tell the two remotes apart (unroutedCommand
+// in components/backlog/lib/remotes.mjs, DH-1076). The commands that only replace or inspect the installed release
+// still run when that release is older than the split-routing marker, so a project can be moved onto a current one.
+const RELEASE_WAY_OUT = new Set(['apply', 'upgrade', 'install', 'activate', 'rollback', 'build', 'validate', 'diff', 'changes', 'guide', 'doctor', 'host', 'outdated', 'extract', 'init']);
+
+// Gate 1 lets a project behind this hb keep working with a notice. An older hb or a checkout missing its integration
+// branch's release made by this hb still refuses. Gate 2 advises on reads and refuses writes until an agent session
+// runs hb start on this hb and release. The command also updates the user store's project list (hb projects).
+export function orientationGate(projectDir, name, rest, flags, called = process.argv.slice(2), personOnly = false) {
+  return withLocalGit(() => localOrientationGate(projectDir, name, rest, flags, called, personOnly));
+}
+
+export function localOrientationGate(projectDir, name, rest, flags, called, personOnly, metricProject) {
+  const session = guardActor(projectDir, name, called);
+  if (personOnly) return;
+  let active;
+  try { active = metricProject ? metricProject.active : readActive(projectDir); } catch { return; }
+  if (!active?.release) return;
+  const me = metricProject ? metricProject.identity() : thisHb();
+  if (!metricProject) {
+    const listError = touchProject(projectDir, { me });
+    if (listError) console.error(`hb: ${listError}; the command goes on`);
+  }
+  let gateIdentity = me;
+  if (['run', 'deliver', 'lane'].includes(name)) {
+    try {
+      const bound = hostRelease(projectDir);
+      const snapshot = hostPath(bound.builder);
+      if (fs.realpathSync(builderRoot) === fs.realpathSync(snapshot)) {
+        verifyHost(snapshot, bound.builder);
+        gateIdentity = bound.builder;
+      }
+    } catch { /* An unverified host keeps the ordinary diagnostic. */ }
+  }
+  const gate = releaseGate({
+    project: projectDir, active, cmd: name, args: rest, opts: flags, me: gateIdentity, as: flags.as,
+    origin: () => hbOrigin(projectDir),
+    agent: () => !!session && !session.unknown,
+    writeFree: !!metricProject,
+  });
+  for (const line of gate.lines) console.error(line);
+  if (gate.refuse) process.exit(1);
+  // The way out of gate 1 passes gate 2 too (there the hb run forms that wait for, check or cancel a run count as reads),
+  // or an agent could neither update the project nor orient.
+  if (name !== 'run' && wayOut(name, rest, flags)) return;
+  const check = orientation({ project: projectDir, release: active.release, activated: activatedAt(active), hb: hbId(me), reads: readsOnly(name, rest, flags), as: flags.as, session });
+  for (const line of check.lines) console.error(line);
+  if (check.refuse) process.exit(1);
+  return { state: gate.state, active: JSON.stringify(active) };
+}
+
+// A drift entry (`modified: <path>`) for the task script or a rule: a path under either state folder.
+export const inStateScripts = (p) => STATE_DIRS.some((d) => p.includes(`${d}/bin/`) || p.includes(`${d}/rules/`));
+
+export function guardStagedGitContext() {
+  try { guardWorkflowGitContext(process.env); }
+  catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
+}
+
+// On a private route the installed task script must carry the split-routing marker before hb runs it (DH-1076).
+function guardInstalledScript(project, config) {
+  if (config.alias === 'origin' || !exists(statePath(project, 'bin/task.mjs'))) return;
+  guardSplitRouting(statePath(project, 'bin/lib/remotes.mjs'), `the active release's task script in ${stateRel(project, 'bin')}`);
+}
+
+export function guardStagedWorkflow(project, command, writesRefs = false) {
+  try {
+    const config = workflowConfig(project, routeGit);
+    if (writesRefs) guardWorkflowWrite(config);
+    guardWorkflowRemote(config.alias, command, !unroutedCommand(command));
+    // The task script works from the checkout root on a private route; a project below it would get another state folder.
+    if (config.alias !== 'origin' && fs.realpathSync(project) !== fs.realpathSync(config.checkout)) {
+      throw new Error(`workflowRemote routing refused: hb ${command} runs from the checkout root on a private workflow route; select it with --project ${config.checkout}`);
+    }
+    if (!RELEASE_WAY_OUT.has(command)) guardInstalledScript(project, config);
+  }
+  catch (e) { console.error(`hb: ${e.message}`); process.exit(1); }
+}
+
+// hb task forwards to the project's pinned script, after checking it against the installed release.
+export async function forwardTask(taskAt) {
+  // --project may come before or after `task`; it is hb's option, so it is not passed on.
+  const called = process.argv.slice(2);
+  const flag = process.argv.indexOf('--project');
+  const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
+  if (flag > taskAt) process.argv.splice(flag, 2);
+  // The installed script owns usage errors. Only a parsed help request skips ordinary startup.
+  let help = false;
+  try {
+    const opts = parseTaskArgs(process.argv.slice(taskAt + 1));
+    help = opts.help || opts._[0] === 'help';
+  } catch { /* Leave malformed arguments to the installed script. */ }
+  if (!help) await import('./hb-main.mjs');
+  guardProject(projectDir);
+  const staged = !['help', '--help'].includes(process.argv[taskAt + 1]);
+  if (staged) guardStagedGitContext();
+  const script = statePath(projectDir, 'bin/task.mjs');
+  orientationGate(projectDir, 'task', [], {}, called, true);
+  const hasScript = exists(script);
+  if (hasScript) {
+    // The release gate uses local evidence and can refuse without discovering a route.
+    const asAt = process.argv.findIndex((a) => a === '--as' || a.startsWith('--as='));
+    const asArg = asAt > 0 ? process.argv[asAt] : '';
+    orientationGate(projectDir, 'task', process.argv.slice(taskAt + 1), { help: process.argv.includes('--help'), as: asAt > 0 ? (asArg === '--as' ? process.argv[asAt + 1] : asArg.slice(5)) : undefined }, called);
+  }
+  if (staged) guardStagedWorkflow(projectDir, 'task', taskWritesWorkflowRefs(process.argv.slice(taskAt + 1)));
+  if (!hasScript) {
+    if (noHarnessProject(projectDir)) { console.error(NO_HARNESS_LINE); process.exit(1); }
+    console.error(`hb: this project has no backlog component; add it to ${manifestName(projectDir)} and activate`); process.exit(1);
+  }
+  const drift = verify(projectDir).filter(inStateScripts);
+  if (drift.length) { console.error(`hb: the task script differs from the active release:\n  ${drift.join('\n  ')}`); process.exit(1); }
+  // HB_PROJECT pins the script to the project whose release was just verified.
+  const env = { ...process.env, HB_PROJECT: projectDir };
+  // hb task direct refuses a task in a run that has not ended, which only Archon knows. The list goes to the verified
+  // script in this process, as an option no environment variable can set.
+  if (process.argv[taskAt + 1] === 'direct' && !process.argv.includes('--help')) {
+    let live;
+    try { live = [...new Set(listRuns(projectDir).filter((r) => !['completed', 'failed', 'cancelled'].includes(r.status)).map((r) => r.task).filter(Boolean))]; }
+    catch (e) { console.error(`hb: cannot read this project's runs from Archon (${e.message}); nothing recorded`); process.exit(1); }
+    const { run: runTask } = await import(pathToFileURL(script).href);
+    const res = await runTask(process.argv.slice(taskAt + 1), { project: projectDir, env, cwd: process.cwd(), live, stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s) });
+    await new Promise((resolve) => process.stdout.write('', () => process.stderr.write('', resolve)));
+    process.exit(res.status);
+  }
+  const res = spawnSync(process.execPath, [script, ...process.argv.slice(taskAt + 1)], { stdio: 'inherit', cwd: projectDir, env, ...startEnv(env), windowsHide: true });
+  process.exit(res.status ?? 1);
+}
+
+export { noHarnessProject };

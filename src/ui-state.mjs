@@ -9,12 +9,7 @@ import { readJson } from './util.mjs';
 // The exact command that starts the page for this project; the person runs it, the session only proposes it.
 export const uiStartCommand = (project) => `hb ui --project ${path.resolve(project)}`;
 
-// One line for hb brief and hb report: the live page and its pid, or the command that starts it.
-export function uiStateText(state) {
-  if (!state) return 'ui: unknown';
-  if (state.state === 'live') return `ui: running at ${state.url} (pid ${state.pid})`;
-  return `ui: not running; ${state.proposal}`;
-}
+export { uiStateText } from './dashboard-status.mjs';
 
 // The record a running `hb ui` keeps in each named project's state folder; the console's own record is ui.json.
 export const pageRecordPath = (project) => statePath(project, 'ui-page.json');

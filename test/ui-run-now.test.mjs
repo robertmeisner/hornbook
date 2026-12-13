@@ -35,7 +35,7 @@ const passed = (b) => [1, 2, 3].map((n) => ({
 
 // One run in progress: `runs` maps its id to { status, workflow, step (the running step), startMin (minutes before the
 // page clock; none: no step runs), done ([step, start minutes before, duration minutes]), wait (metadata.wait) }.
-async function start(t, runs) {
+async function start(t, runs, now = () => new Date(NOW)) {
   const b = box('now');
   const dir = install(shop());
   const checkout = fs.realpathSync(dir);
@@ -43,18 +43,19 @@ async function start(t, runs) {
   writeJournal(dir, b, [...Object.entries(runs).map(([run, r]) => ({ run, task: 'DH-1', workflow: r.workflow })), ...passed(b)]);
   const codebase = { id: 'cb1' };
   const objectOf = (id, r) => {
-    const o = runObject({ id, status: r.status, workflow: r.workflow, origin: checkout, codebase, startedAt: -90 * MIN });
+    const o = runObject({ id, status: r.status, workflow: r.workflow, origin: checkout, codebase, startedAt: (r.start ?? -90) * MIN });
     return r.wait ? { ...o, metadata: { ...o.metadata, wait: r.wait } } : o;
   };
   const runList = async () => ({ runs: Object.entries(runs).map(([id, r]) => objectOf(id, r)) });
   const runRead = async (d, id) => {
     const r = runs[id];
+    if (r.unreadable) throw new Error('archon exited 1');
     const done = (r.done ?? []).map(([nodeId, ago, ms]) => ({ nodeId, state: 'completed', startedAt: iso(60 * MIN - ago * MIN), durationMs: ms * MIN }));
-    return { ...objectOf(id, r), nodes: [...done, ...(r.step ? [{ nodeId: r.step, state: 'running', startedAt: iso(60 * MIN - r.startMin * MIN), durationMs: null }] : [])] };
+    return { ...objectOf(id, r), nodes: [...done, ...(r.step ? [{ nodeId: r.step, state: r.state ?? 'running', startedAt: iso(60 * MIN - r.startMin * MIN), durationMs: null }] : [])] };
   };
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi([dir], optionsFor(b, out, { signals, port: null, version: null, extra: { now: () => new Date(NOW), runList, runRead } }));
+  const promise = openUi([dir], optionsFor(b, out, { signals, port: null, version: null, extra: { now, runList, runRead } }));
   promise.catch(() => {});
   t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
   return pageUrl(out);
@@ -62,6 +63,74 @@ async function start(t, runs) {
 
 const blockOf = (body) => { const at = body.indexOf('<section class="run-now"'); return at < 0 ? '' : body.slice(at).split('</section>')[0]; };
 const before = [['load', 40, 4], ['implement', 36, 20], ['review-r1', 16, 6], ['fix-r1', 10, 4]];
+
+test('a late run with a recent step needs no intervention', async (t) => {
+  const url = await start(t, { [ID(1)]: { status: 'running', start: -78, step: 'review-r2', startMin: 2, done: before } });
+  const body = await page(url, `/p/shop/workflows/run/${ID(1)}`);
+  const card = body.slice(body.indexOf('id="outcome"'), body.indexOf('<details class="wf-fold">'));
+  assert.match(card, /running for <time[^>]+>2 h 18 min/);
+  assert.equal(card.match(/over usual by 38 min 00 s/g)?.length, 1);
+  const block = blockOf(card);
+  assert.match(block, /2 min 00 s of usual 10 min 00 s/);
+  assert.match(block, /Last movement<\/dt><dd><time[^>]+>2 min ago/);
+  assert.match(block, /What to do<\/dt><dd>Nothing/);
+});
+
+test('the coordinator sees the question at a decision wait', async (t) => {
+  const wait = { ...WAIT, message: 'Keep <draft>?' };
+  const url = await start(t, { [ID(1)]: { status: 'paused', step: wait.nodeId, startMin: 5, wait } });
+  const block = blockOf(await page(url, `/p/shop/workflows/run/${ID(1)}`));
+  assert.match(block, /What to do<\/dt><dd>.*coordinator.*answer.*Keep &lt;draft&gt;\?/i);
+});
+
+test('a pause in run detail takes effect while the list still shows running', async (t) => {
+  let clock = NOW;
+  const runs = { [ID(1)]: { status: 'running' }, [ID(2)]: { status: 'running' } };
+  const url = await start(t, runs, () => new Date(clock));
+  await page(url, '/p/shop/workflows');
+  clock += 6000;
+  runs[ID(1)] = { status: 'paused', step: 'implement', startMin: 5, wait: { kind: 'quota', nodeId: 'implement' } };
+  runs[ID(2)] = { status: 'paused', step: WAIT.nodeId, startMin: 5, wait: WAIT };
+  const quota = blockOf(await page(url, `/p/shop/workflows/run/${ID(1)}`));
+  const decision = blockOf(await page(url, `/p/shop/workflows/run/${ID(2)}`));
+  assert.match(quota, /Wait.*Archon retries automatically/);
+  assert.doesNotMatch(quota, /--answer/);
+  assert.match(decision, /coordinator.*answer.*decide/);
+  assert.match(decision, /--answer/);
+});
+
+test('a parallel step ends after the current step started', async (t) => {
+  const url = await start(t, { [ID(1)]: { status: 'running', step: 'review-r2', startMin: 12, done: [['notes', 3, 2]] } });
+  const block = blockOf(await page(url, `/p/shop/workflows/run/${ID(1)}`));
+  assert.match(block, /12 min 00 s of usual/);
+  assert.match(block, /Last movement<\/dt><dd><time[^>]+>1 min ago/);
+});
+
+for (const status of ['running', 'paused']) test(`unreadable steps direct the coordinator to the log when ${status}`, async (t) => {
+  const url = await start(t, { [ID(1)]: { status, unreadable: true } });
+  const block = blockOf(await page(url, `/p/shop/workflows/run/${ID(1)}`));
+  assert.match(block, /Last movement<\/dt><dd>Unknown/);
+  assert.match(block, /What to do<\/dt><dd>.*coordinator.*run log/i);
+  assert.doesNotMatch(block, /answer|question/i);
+  assert.doesNotMatch(block, /no step has started yet/);
+});
+
+for (const [scenario, detail, resumeAt] of [
+  ['failed', { state: 'failed' }, '2026-12-01T14:00:00Z'],
+  ['waiting', {}],
+  ['invalid reset', {}, 'invalid'],
+  ['unreadable', { unreadable: true }, '2026-12-01T15:00:00+01:00'],
+]) test(`quota pause with ${scenario} step tells people to wait`, async (t) => {
+  const wait = { kind: 'quota', nodeId: 'implement', resumeAt };
+  const url = await start(t, { [ID(1)]: { status: 'paused', step: wait.nodeId, startMin: 5, wait, ...detail } });
+  const body = await page(url, `/p/shop/workflows/run/${ID(1)}`);
+  const card = body.slice(body.indexOf('id="outcome"'), body.indexOf('<details class="wf-fold">'));
+  assert.doesNotMatch(card, /answer|question/i);
+  assert.match(card, /outcome-paused[^]*?provider limit/i);
+  assert.match(card, /What to do<\/dt><dd>Wait.*Archon retries automatically/i);
+  assert.match(card, scenario === 'waiting' || scenario === 'invalid reset' ? /retry time is unknown/i : /2026-12-01 14:00.*UTC/);
+  if (!detail.state && !detail.unreadable) assert.doesNotMatch(body, /waiting for an answer/i);
+});
 
 test('now and next', async (t) => {
   const url = await start(t, { [ID(1)]: { status: 'running', step: 'review-r2', startMin: 6, done: before } });
@@ -112,6 +181,7 @@ test('commands', async (t) => {
     assert.ok(fold, `run ${id.slice(0, 8)} has its command list inside a fold`);
     assert.equal(fold[1], ' class="more"', 'the shared fold, closed');
     assert.equal(fold[2], 'Commands', 'with the summary Commands');
+    assert.match(block, /Use your hb name to wait until the run pauses or finishes and record a result only when it finishes\.<div><code class="now-cmd">hb run --wait/);
     assert.ok(command(block, `hb run --wait ${id} --as &lt;you&gt;`), `run ${id.slice(0, 8)} shows its wait command with a copy button`);
     assert.ok(command(block, `hb run --cancel ${id}`), `run ${id.slice(0, 8)} shows its cancel command with a copy button`);
   }

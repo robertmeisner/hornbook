@@ -22,8 +22,7 @@ import { checkSourcePayload, ownCheckout, prepareSource, prepareSourceManifest, 
 export { builderIdentity, builderRoot };
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
 
-// `hb --version`'s one line: the revision is unknown when builderIdentity has none (dirty identity files or no HEAD).
-export const versionLine = (identity) => `hb ${identity.version} revision ${identity.revision ?? 'unknown'}`;
+export { versionLine } from './identity.mjs';
 
 export const BASES_FILE = 'bases.json';
 

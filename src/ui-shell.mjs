@@ -431,6 +431,7 @@ setInterval(function(){fetch('/hb-ui/release').then(function(r){return r.json()}
 // as its refresh tag does, and stops at 0s.
 const CLOCK_SCRIPT = `(function(){var duration=${duration},loaded=Date.now();
 function tick(){var t=document.querySelectorAll('time.ticking'),now=Date.now();for(var i=0;i<t.length;i++){var d=duration(now-Date.parse(t[i].getAttribute('datetime')));t[i].setAttribute('aria-live','off');if(d!==null)t[i].textContent=d}
+for(const flag of document.querySelectorAll('[data-old-at]')){if(now>Number(flag.getAttribute('data-old-at'))&&!flag.textContent)flag.textContent='Old · '}
 var c=document.querySelectorAll('time.countdown');for(var j=0;j<c.length;j++){var m=/^PT(\\d+)S$/.exec(c[j].getAttribute('datetime')||'');c[j].setAttribute('aria-live','off');if(m)c[j].textContent=duration(Math.max(0,m[1]*1000-(now-loaded)))}}
 tick();setInterval(tick,1000);})();`;
 // Only a page holding a ticking clock or a countdown carries the script, so the other pages keep no timer.
@@ -534,9 +535,9 @@ ${stop ? `<span id="stop-status" class="stop-status" role="status"></span><scrip
 </div>
 </aside>
 <div class="content">
-<header class="topbar">${crumb === undefined ? `<p class="breadcrumb"><a href="${overview}">${place}</a></p>` : ''}${live ? LIVE_STATUS : ''}${load}${counters}</header>
+<header class="topbar"><div class="bar-leading">${crumb === undefined ? `<p class="breadcrumb"><a href="${overview}">${place}</a></p>` : ''}${live ? LIVE_STATUS : ''}${load}</div>${counters}</header>
 ${notice ? releaseBanner(notice) : ''}<main class="main">${viewPhoto(family)}${content}</main>
 </div>
 </div>
-${TICKING.test(content) || live ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${live ? `<script id="live-update">${LIVE_SCRIPT}</script>\n` : ''}${boot ? `<script id="release-reload">${reloadScript(boot)}</script><script id="release-restart">${restartScript(boot)}</script>` : ''}</body></html>`;
+${TICKING.test(content) || live || load ? `<script id="live-clocks">${CLOCK_SCRIPT}</script>\n` : ''}${live ? `<script id="live-update">${LIVE_SCRIPT}</script>\n` : ''}${boot ? `<script id="release-reload">${reloadScript(boot)}</script><script id="release-restart">${restartScript(boot)}</script>` : ''}</body></html>`;
 }

@@ -148,3 +148,6 @@ export function unknownWhy(me, built, repo = builderRoot) {
   if (!git(repo, 'cat-file', '-e', `${built.revision}^{commit}`).ok) return `${at}, and this hb's repository does not have commit ${built.revision.slice(0, 12)} that built the release (a shallow clone, or a commit made in another clone)`;
   return `${at} on commits ${built.revision.slice(0, 12)} and ${me.revision.slice(0, 12)}, neither of which contains the other here (different branches, or history a shallow clone cut short)`;
 }
+
+// `hb --version`'s one line: the revision is unknown when builderIdentity has none (dirty identity files or no HEAD).
+export const versionLine = (identity) => `hb ${identity.version} revision ${identity.revision ?? 'unknown'}`;

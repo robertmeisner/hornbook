@@ -6,18 +6,19 @@
 // release.after commands run, then hb task refresh for each claimed task with no live run, one more line for each.
 import fs from 'node:fs';
 import path from 'node:path';
+import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { applySetup, changedPaths } from './apply.mjs';
 import { taskScript } from './archon.mjs';
-import { blocking, journals, permission, targetLock, withLock } from './integrate.mjs';
+import { admittedEnv, blocking, journals, permission, targetLock, withLock } from './integrate.mjs';
 import { laneStatus } from './lane.mjs';
 import { checkLimitSeconds, loadManifest } from './manifest.mjs';
 import { lockName, manifestName, statePath, stateRel } from './names.mjs';
 import { readActive, releasePath, rollback } from './project.mjs';
 import { listRuns } from './pump.mjs';
 import { ownCheckout, restoreReleaseFiles, saveReleaseFiles, sourceCheckout, sourceVersionRecords } from './source-release.mjs';
-import { goalReviewRefusal, readGoals, upgrade } from './upgrade.mjs';
+import { goalReviewRefusal, readGoals, upgrade, validationLines } from './upgrade.mjs';
 import { git, readJson, run } from './util.mjs';
 
 const tail = (text, lines = 20, chars = 2000) => String(text ?? '').trimEnd().split('\n').slice(-lines).join('\n').slice(-chars);
@@ -275,17 +276,38 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
   // The release stages and commits once in commit(); a staged setup here would break its rollback paths.
   try { result = await x.upgrade(project, { bump, locked: true, stageSetup: false }); } catch (e) { abandon('upgrade', e.message); return steps; }
   if (result?.upToDate) { step('upgrade', 'unchanged', `nothing was released: ${result.message}`); return steps; }
-  if (result?.activated !== true) { abandon('upgrade', result?.message ?? 'the upgrade activated no release'); return steps; }
+  if (result?.activated !== true) {
+    abandon('upgrade', [result?.message ?? 'the upgrade activated no release', ...validationLines(result?.failed)].join('\n'));
+    return steps;
+  }
   step('upgrade', 'ok', `${result.release} is active; ${p.previous} was active`);
 
   const timings = [];
-  for (const [name, command] of Object.entries(p.checks)) {
-    const t = performance.now();
-    let r;
-    try { r = await x.check(command, { cwd: project, seconds: p.limit }); } catch (e) { r = { ok: false, output: e.message }; }
-    const seconds = ((performance.now() - t) / 1000).toFixed(1);
-    if (!r.ok) { abandon('checks', `${name} (${command}) ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s; end of its output:\n${tail(r.output)}`); return steps; }
-    timings.push(`${name} ${seconds} s`);
+  const checks = Object.entries(p.checks);
+  if (checks.length) {
+    let slot, queued = false;
+    const log = (message) => {
+      // waitedMs includes the first scan even when a slot is immediately free.
+      if (message.startsWith('waiting for a slot')) queued = true;
+      console.error(`heavy checks: ${message}`);
+    };
+    try { slot = acquireHeavyCheckSync({ project, run: result.release, short: true, log }); }
+    catch (e) { abandon('checks', e.message); return steps; }
+    try {
+      const wait = queued ? `waited ${(slot.waitedMs / 1000).toFixed(1)} s` : '';
+      if (wait) timings.push(wait);
+      const env = admittedEnv(slot);
+      for (const [name, command] of checks) {
+        const t = performance.now();
+        let r;
+        try { r = await x.check(command, { cwd: project, seconds: p.limit, env }); } catch (e) { r = { ok: false, output: e.message }; }
+        const seconds = ((performance.now() - t) / 1000).toFixed(1);
+        if (!r.ok) { abandon('checks', `${wait ? wait + ', ' : ''}${name} (${command}) ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s; end of its output:\n${tail(r.output)}`); return steps; }
+        timings.push(`${name} ${seconds} s`);
+      }
+    } finally {
+      slot.releaseSync();
+    }
   }
   step('checks', 'ok', timings.join(', ') || 'none set in release.checks');
 

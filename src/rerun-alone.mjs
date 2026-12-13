@@ -17,29 +17,49 @@ export function resultsList(file) {
 }
 export const loadSensitiveOf = (records) => (records ?? []).flatMap((c) => (c.loadSensitive ?? []).map((x) => x.id));
 export const loadSensitiveLine = (ids) => `load-sensitive: ${ids.join(' ')} failed in the whole suite and passed alone; each is a flaky test to fix with a task of its own`;
+export const repeatFailure = result => result.listed === 'failed' && !result.timedOut && result.exitCode !== 0;
 export const MAX_ALONE = 20;
 // The leak attribution lives in the module the build gate ships too (DH-1810), so the lane and the build keep one rule.
 export { directLeakOwners, LEAK_GUARD, realpathOrNull, unrunnable } from '../components/backlog/lib/leak-owners.mjs';
 
 // One test file run alone through singleTest in `cwd`, with its own results file beside `results` and the check's time
 // limit; keepOutput keeps its output. Shared by rerunAlone and the integrate host check's rerun at the target (DH-1420).
-export function soloRun(project, run, id, { results, singleTest, cwd, execution, keepOutput, env = process.env }) {
+export function soloAttempt(project, run, id, { results, singleTest, cwd, execution, keepOutput, env = process.env }) {
   const ms = Math.max(1, Math.min(0x7fffffff, Math.ceil(execution.limitSeconds * 1000)));
   const own = path.join(path.dirname(results), `results-${randomBytes(8).toString('hex')}.json`), argv = singleTest.map((x) => (x === '{test}' ? id : x));
   const t = performance.now();
+  const options = { cwd, env: { ...env, HB_TEST_RESULTS: own }, timeout: ms, maxBuffer: 1 << 28 };
+  function finish(res) {
+    const durationMs = Math.round(performance.now() - t), bytes = Buffer.from(`${res.stdout}${res.stderr}`), { output } = keepOutput(project, run, bytes);
+    // listed: the file's own entry in its results list, 'passed' or 'failed', or null when it has none.
+    const listed = resultsList(own)?.find((x) => x.id === id)?.status ?? null, passed = res.status === 0 && listed === 'passed';
+    return { passed, listed, exitCode: res.status, timedOut: res.status === null, durationMs, output, outputSha256: sha256(bytes) };
+  }
+  return { argv, options, finish };
+}
+
+export function soloRun(project, run, id, settings) {
+  const { argv, options, finish } = soloAttempt(project, run, id, settings);
   let res;
-  try { res = runTimed(argv[0], argv.slice(1), { cwd, env: { ...env, HB_TEST_RESULTS: own }, timeout: ms, maxBuffer: 1 << 28 }); } catch (e) { res = { status: null, stdout: '', stderr: String(e.message) }; }
-  const durationMs = Math.round(performance.now() - t), bytes = Buffer.from(`${res.stdout}${res.stderr}`), { output } = keepOutput(project, run, bytes);
-  // listed: the file's own entry in its results list, 'passed' or 'failed', or null when it has none.
-  const listed = resultsList(own)?.find((x) => x.id === id)?.status ?? null, passed = res.status === 0 && listed === 'passed';
-  return { passed, listed, exitCode: res.status, timedOut: res.status === null, durationMs, output, outputSha256: sha256(bytes) };
+  try { res = runTimed(argv[0], argv.slice(1), options); } catch (e) { res = { status: null, stdout: '', stderr: String(e.message) }; }
+  return finish(res);
 }
 
 // Each selected file runs alone through singleTest in the check's worktree, with its own results file and the check's
 // time limit; keepOutput(project, run, bytes) keeps its output. Recovery requires every selected file to pass and every
 // guard hook failure to have a usable owner.
-export function rerunAlone(project, run, record, { results, singleTest, cwd, execution, notes, log, keepOutput, env = process.env }) {
+export function rerunAlone(project, run, record, { results, singleTest, cwd, execution, notes, log, keepOutput, env = process.env, progress }) {
   if (!singleTest) return record;
+  const early = new Map(progress?.retries);
+  const reruns = [];
+  function observe(id, { passed, timedOut, durationMs, output }) {
+    notes.push(`  ${id}: ${passed ? 'passed' : 'failed'} alone in ${Math.round(durationMs / 1000)} s; output ${output}`);
+    reruns.push({ id: randomBytes(16).toString('hex'), durationMs, outcome: passed ? 'passed' : timedOut ? 'timed-out' : 'failed' });
+  }
+  for (const [id, result] of early) observe(id, result);
+  if (early.size) record = { ...record, reruns };
+  if (progress?.interrupted || progress?.cleanupConfirmed === false) return record;
+  if (progress?.confirmed) return { ...record, failedAlone: progress.confirmed };
   const list = resultsList(results);
   if (!list) return record;
   let failed = list.filter((x) => x.status === 'failed').map((x) => x.id);
@@ -56,12 +76,14 @@ export function rerunAlone(project, run, record, { results, singleTest, cwd, exe
       .filter((id) => !attribution.rejected.has(id));
   }
   if (!failed.length || failed.length > MAX_ALONE || failed.some(unrunnable)) return record;
-  const loadSensitive = [], reruns = [];
+  if (new Set([...early.keys(), ...failed]).size > MAX_ALONE) return record;
+  const loadSensitive = [];
   for (const id of failed) {
-    const { passed, timedOut, durationMs, output, outputSha256 } = soloRun(project, run, id, { results, singleTest, cwd, execution, keepOutput, env });
-    notes.push(`  ${id}: ${passed ? 'passed' : 'failed'} alone in ${Math.round(durationMs / 1000)} s; output ${output}`);
-    // DH-1167: each actual rerun keeps its time and outcome, also when recovery fails; the verdict never reads it.
-    reruns.push({ id: randomBytes(16).toString('hex'), durationMs, outcome: passed ? 'passed' : timedOut ? 'timed-out' : 'failed' });
+    const result = early.get(id) ?? soloRun(project, run, id, { results, singleTest, cwd, execution, keepOutput, env });
+    if (!early.has(id)) observe(id, result);
+    const { passed, durationMs, output, outputSha256 } = result;
+    // An inconclusive lane retry cannot identify a breaking merge.
+    if (progress && !passed && !repeatFailure(result)) return { ...record, reruns };
     // DH-1420: failedAlone names the file, so the integrate host check can run it once more at the target.
     if (!passed) return { ...record, reruns, failedAlone: id };
     loadSensitive.push({ id, durationMs, output, outputSha256 });

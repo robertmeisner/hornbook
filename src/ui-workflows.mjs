@@ -18,9 +18,14 @@ import { artifactView, DETAIL_STYLE, runDetail, runSources, runStop } from './ui
 import { FOLD_AT, RUN_HEADERS, RUN_LIST_STYLE, counts, runCells, runHref, runList, settledRow, workflowName } from './ui-run-row.mjs';
 import { roundResults } from './ui-round-results.mjs';
 import { nowNext } from './ui-run-now.mjs';
-import { readDefinition, readDefinitions } from './workflow-definitions.mjs';
+import { parseDefinition, readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { closedLanes } from './lane.mjs';
 import { landedPrefix } from './metrics-landings.mjs';
+import { releasePath } from './project.mjs';
+import { rewriteEffort, runArtifactsOf } from './archon.mjs';
+import { EFFORTS } from './models.mjs';
+import { hashFile, sha256 } from './util.mjs';
+import { variantFile, variantText } from './provider-profiles.mjs';
 import { currentWorkflow } from './names.mjs';
 import { percent, tokens as tokenCount } from './ui-numbers.mjs';
 import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderStepCard, renderStepPanel, renderTimeBlock, stateIcon } from './ui-flow.mjs';
@@ -38,7 +43,7 @@ const stamp = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : null);
 // ---- the run journal and its records (recorded history, no console needed) ----
 
 export function readJournal(dir) {
-  const out = { verdicts: [], launches: new Map(), launched: new Set(), homes: new Set(), unreadable: 0, missing: false, error: null };
+  const out = { verdicts: [], profiles: new Map(), launches: new Map(), launched: new Set(), homes: new Set(), unreadable: 0, missing: false, error: null };
   let content;
   try { content = readRunJournal(dir); } catch (e) { out.error = e.message; return out; }
   if (content === null) { out.missing = true; return out; }
@@ -47,6 +52,8 @@ export function readJournal(dir) {
     if (invalid) { out.unreadable++; continue; }
     if (!isObject(row) || typeof row.run !== 'string') continue;
     out.launched.add(row.run);
+    // The host can write the profile separately from the launch receipt.
+    if (row.profile?.id && !out.profiles.has(row.run)) out.profiles.set(row.run, row.profile);
     // DH-1693: the Archon homes the project's runs ran under, read beside the default one.
     if (typeof row.archonHome === 'string' && row.archonHome) out.homes.add(row.archonHome);
     if (row.verdict) latest.set(`${row.run}#${row.attempt ?? 0}`, row);
@@ -233,6 +240,9 @@ function recordFacts(record) {
   return facts;
 }
 
+const QUOTA_REASON = 'the provider limit to reset';
+const quotaWait = (status, wait) => status === 'paused' && wait?.kind === 'quota' ? wait : null;
+
 export function buildGraph({ definition, events, run, record, now }) {
   const meta = objectMeta(run);
   const defined = (Array.isArray(definition?.nodes) ? definition.nodes : []).filter((n) => isObject(n) && typeof n.id === 'string');
@@ -283,6 +293,7 @@ export function buildGraph({ definition, events, run, record, now }) {
     const def = byId.get(id) ?? {};
     const s = steps.get(id) ?? { state: 'pending' };
     const d = s.d ?? {};
+    const binding = d.binding ?? record?.nodeBindings?.[id];
     const f = facts.get(id) ?? {};
     let state = s.state;
     if (state === 'running' && settled) state = 'stopped';
@@ -290,30 +301,29 @@ export function buildGraph({ definition, events, run, record, now }) {
     else if (state === 'running' && run?.status === 'paused') state = 'waiting';
     const tokens = unknown(d.spend?.tokens) ?? (isObject(d.tokens) ? d.tokens : null);
     const cost = unknown(d.spend?.costUsd) ?? (typeof d.cost_usd === 'number' ? d.cost_usd : undefined);
-    const model = d.binding?.model;
+    const model = binding?.model;
+    const recorded = unknown(model?.resolved) ?? model?.requested ?? (typeof model === 'string' ? model : null) ?? d.model ?? f.model;
     const t = isObject(times[id]) ? times[id] : {};
     const started = stamp(d.timing?.startedAt ?? d.attempt?.startedAt ?? d.invocation?.startedAt ?? t.startedAt);
     const duration = d.timing?.durationMs ?? d.duration_ms ?? (state === 'running' && started !== null && now ? Math.max(0, now - started) : t.durationMs ?? f.durationMs);
     const hot = ['failed', 'stopped', 'waiting'].includes(state);
-    const kind = d.node?.kind ?? def.kind ?? (f.provider ? 'agent' : null);
+    const kind = d.node?.kind ?? def.kind ?? (binding?.provider || f.provider || recorded ? 'agent' : null);
     // DH-1839: the definition's `# hb:gate` makes a gate from the run's first second; the record's `gates` still count.
     const gate = gates.has(id) || def.gate === true || def.kind === 'approval';
     const reason = state === 'failed' ? String(d.error ?? errors[id] ?? 'failed, with no error reported')
       : state === 'stopped' ? `the run ${run?.status}${cancel ? ` (${cancel})` : ''} while this step was running`
-        : state === 'waiting' ? `waiting for an answer${def.wait?.attention ? ` (${def.wait.attention})` : ''}`
+        : state === 'waiting' ? quotaWait(run?.status, meta.wait) ? `waiting for ${QUOTA_REASON}` : `waiting for an answer${def.wait?.attention ? ` (${def.wait.attention})` : ''}`
           : state === 'skipped' ? skipWhy(d) : s.prior ? 'kept from an earlier attempt of this run' : null;
     return {
       id, state, hot, reason: reason === null ? null : reason.slice(0, 600),
       round: ROUND.test(id) ? Number(id.match(ROUND)[2]) : null,
       deps: (Array.isArray(def.depends_on) ? def.depends_on : []).filter((x) => typeof x === 'string'),
       trigger: def.trigger_rule ?? null, when: def.when ?? null, kind, gate, bookkeeping: SCRIPT.has(kind) && !gate && QUIET.has(state), pass: s.pass ?? null, passDone: s.passDone ?? null, max: s.max ?? def.loop?.max_iterations ?? null,
-      provider: d.binding?.provider ?? d.provider ?? f.provider ?? null,
-      model: unknown(model?.resolved) ?? model?.requested ?? (typeof model === 'string' ? model : null) ?? d.model ?? f.model ?? null,
-      effort: d.binding?.effort ?? d.effort ?? f.effort ?? null, tokens: isObject(tokens) ? tokens : f.tokens ?? null,
+      provider: binding?.provider ?? d.provider ?? f.provider ?? null,
+      model: recorded ?? def.model ?? null,
+      effort: binding?.effort ?? d.effort ?? f.effort ?? (recorded ? null : def.effort ?? null), tokens: isObject(tokens) ? tokens : f.tokens ?? null,
       cost: typeof cost === 'number' ? cost : f.cost ?? null, durationMs: Number.isFinite(duration) ? duration : null, startedAt: started,
       about: def.about ?? null, lane: def.lane ?? null,
-      // DH-1767: the model and effort the definition gives, which both pages show on the step.
-      defined: byId.has(id) ? { model: def.model ?? null, effort: def.effort ?? null } : null,
     };
   });
   return { nodes, differs: Boolean(planned && defined.length && defined.some((n) => !planned.includes(n.id))), fromEvents: !defined.length };
@@ -434,6 +444,52 @@ function runPanel(project, { title, row, summary }) {
     ['Elapsed', counts(row) ? ticking(row.started, row.elapsed) : row?.elapsed ? esc(row.elapsed) : dash(row?.elapsedWhy ?? 'no start or end time recorded')], ['Verdict', verdictChip(row?.verdict)], ['Task', TASK.test(row?.task ?? '') ? taskPart(project.key, row.task) : taskLink(project, row?.task)]];
   return panel(title, `${howLink(project.key, 'workflows', 'the-run-panel')}<dl class="panel-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
 <h3>Step timings</h3>${nodes.length ? `${bars ? `<ul class="timings">${bars}</ul>` : ''}${fold}` : '<p class="muted">No step timings: the step graph was not read.</p>'}`, 'run-panel', { 'data-panel': row?.run ?? '' });
+}
+
+function runProvenance(sources, id) {
+  if (!sources?.dir) return null;
+  try {
+    const file = path.join(sources.dir, 'provenance.json');
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > 1024 * 1024) return null;
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return data?.run === id ? data : null;
+  } catch { return null; }
+}
+
+function profileDefinition(project, workflow, release, profile, fallback) {
+  if (!profile) return fallback;
+  const safe = (x) => typeof x === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(x);
+  const { id, variant, source } = profile;
+  if (safe(id) && safe(workflow) && (safe(release) || variant)) {
+    let releases = [release];
+    if (!release) {
+      try {
+        releases = fs.readdirSync(releasePath(project.dir, '.'), { withFileTypes: true })
+          .filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+      } catch { releases = []; }
+    }
+    for (const name of releases.filter(safe)) {
+      try {
+        const dir = releasePath(project.dir, name);
+        if (variant && hashFile(variantFile(dir, id, workflow)) !== variant) continue;
+        const text = variantText(dir, id, workflow);
+        // The variant predates any task override. Only the launched source proves effort.
+        let verified = source === sha256(text) ? text : null;
+        const from = text.match(/^effort:\s*(\S+)/m)?.[1];
+        if (!verified && source && from) {
+          for (const to of EFFORTS) {
+            const rewritten = rewriteEffort(text, { from, to });
+            if (sha256(rewritten) === source) { verified = rewritten; break; }
+          }
+        }
+        const definition = parseDefinition(verified ?? text, workflow);
+        if (!verified) for (const node of definition.nodes) node.effort = null;
+        if (definition.nodes.length) return definition;
+      } catch { /* Missing or unreadable variant. */ }
+    }
+  }
+  return fallback && { ...fallback, nodes: fallback.nodes.map((n) => ({ ...n, model: null, effort: null })) };
 }
 
 // DH-1423: the project's installed definition is canonical; the console's is drawn only when that file cannot be read,
@@ -700,7 +756,7 @@ function usualLine(spent, usualMs) {
 // and what to do next, from its own records (runStop); then for a settled run where the time went (`wallMs`; DH-1885: a run
 // in progress has only partial step times, so it leaves it out), and for a run in progress Now and next (`now`) as its lower part. DH-1684: a run in progress that is not paused shows its steps done, a counting clock
 // and its time against the usual time (`usual`).
-function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, state, summary, row, heading, usual, wallMs, now }) {
+function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, state, summary, row, heading, usual, wallMs, now, items, quota }) {
   const nodes = summary?.graph.nodes ?? [];
   const start = stamp(first?.record?.startedAt) ?? stamp(found?.started_at) ?? stamp(inProgress?.started_at);
   const paused = state === 'paused';
@@ -713,11 +769,10 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, sources, rec
     first ? `cost ${first.usd === null ? dash('no cost was recorded') : esc(money(first.usd))}` : null].filter(Boolean).join(', ');
   const task = row?.task ?? first?.task ?? null;
   const waiting = nodes.find((n) => n.state === 'waiting');
-  const items = Array.isArray(record?.decisionWait?.items) ? record.decisionWait.items.filter((x) => typeof x === 'string' && x.trim()) : [];
-  const what = items.length ? `a decision on ${items.join('; ')}` : waiting ? `an answer at ${waiting.id}` : null;
-  const pause = paused ? `<p class="outcome-paused">Paused since ${at(waiting?.startedAt ?? stamp(first?.at))}, waiting for ${what ? esc(what) : dash('the run records nothing it waits for')}</p>` : '';
+  const what = quota ? QUOTA_REASON : items.length ? `a decision on ${items.join('; ')}` : waiting ? `an answer at ${waiting.id}` : null;
+  const pause = paused ? `<p class="outcome-paused">Paused since ${at(stamp(quota?.waitingSince) ?? waiting?.startedAt ?? stamp(first?.at))}, waiting for ${what ? esc(what) : dash('the run records nothing it waits for')}</p>` : '';
   const node = nodes.find((n) => n.state === 'failed') ?? nodes.find((n) => n.state === 'stopped');
-  const stop = stopped || paused ? runStop(sources, node ? `${node.state} at ${node.id}: ${node.reason}` : null) : null;
+  const stop = stopped || (paused && !quota) ? runStop(sources, node ? `${node.state} at ${node.id}: ${node.reason}` : null) : null;
   const facts = [stopped && ['Why it stopped', stop.why ?? dash('the run records no reason')], stop && (stopped || stop.next) && ['What next', stop.next ?? dash('the run records no next step')]].filter(Boolean);
   return `<section class="run-outcome-box${stopped ? ' stopped' : ''}" id="outcome" aria-label="Run">
 <p class="run-summary">${runSummary(project, { workflow: heading, task, id, going, summary })}</p>${live ? stepsBar(summary) : ''}
@@ -728,7 +783,11 @@ ${going ? '' : renderTimeBlock(summary?.graph, { wallMs })}${now}</section>`;
 // DH-1763: a `workflow get` answer's nodes as the run record's step states (`nodes`) and times (`nodeTimes`) buildGraph reads.
 function archonNodes(detail) {
   const nodes = (Array.isArray(detail.nodes) ? detail.nodes : []).filter((n) => typeof n?.nodeId === 'string');
-  return { nodes: Object.fromEntries(nodes.map((n) => [n.nodeId, n.state])), nodeTimes: Object.fromEntries(nodes.map((n) => [n.nodeId, { startedAt: n.startedAt, durationMs: n.durationMs }])) };
+  return {
+    nodes: Object.fromEntries(nodes.map((n) => [n.nodeId, n.state])),
+    nodeTimes: Object.fromEntries(nodes.map((n) => [n.nodeId, { startedAt: n.startedAt, durationMs: n.durationMs }])),
+    nodeBindings: Object.fromEntries(nodes.map((n) => [n.nodeId, n.execution?.binding])),
+  };
 }
 
 async function runView(project, ctx, id, q, query) {
@@ -741,8 +800,7 @@ async function runView(project, ctx, id, q, query) {
   if (!settled.length && !found && !inProgress && !journal.launched.has(id)) return null;
   const first = settled[0];
   const workflow = first?.workflow ?? found?.workflow_name ?? inProgress?.workflow_name ?? journal.launches.get(id)?.workflow ?? null;
-  // DH-1423: the graph is the installed definition and the record runSources accepts, so it reads no console; a listed
-  // run adds its live state. A refused record keeps only its gates, as the journal's record gave them before.
+  // A refused record keeps only its gates. Live provenance uses the same run and checkout checks.
   const sources = first ? runSources(project, id, verdictRow(journal, id), readRecord) : null;
   const record = sources?.record ?? (first?.record ? { gates: first.record.gates } : null);
   const listed = drawnById.get(id) ?? (found && !live.legacy ? withDefinition(project, await drawRun(live, found, cache), workflow) : null);
@@ -750,8 +808,16 @@ async function runView(project, ctx, id, q, query) {
   const state = !listed && inProgress && ctx.runState ? await ctx.runState(project, id) : null;
   const detail = state?.detail;
   const errors = [...(sources?.refused ? [{ source: 'Run record', reason: sources.refused }] : []), ...(state?.error ? [{ source: "Archon's run state", reason: state.error }] : [])];
-  const drawn = listed ?? withDefinition(project, { run: detail ? { ...detail, workflow_name: detail.workflow_name ?? workflow } : { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
+  const drawn = listed ?? withDefinition(project, { run: detail ? { ...detail, workflow_name: detail.workflow_name ?? workflow } : inProgress?.status === 'paused' ? inProgress : { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
     definition: null, errors }, workflow);
+  const artifacts = !first && (runArtifactsOf(drawn.run, id) ?? runArtifactsOf(found ?? inProgress, id));
+  const evidence = artifacts ? runSources(project, id, { artifacts }, readRecord) : sources;
+  const provenance = record?.provenance?.profile ? record.provenance : runProvenance(evidence, id);
+  const launch = journal.profiles.get(id);
+  const pinned = provenance?.profile ?? record?.profile ?? launch;
+  const profile = pinned && { ...(launch?.id === pinned.id && launch), ...(record?.profile?.id === pinned.id && record.profile), ...pinned };
+  const release = provenance?.release ?? record?.provenance?.release ?? verdictRow(journal, id)?.release ?? journal.launches.get(id)?.release;
+  drawn.definition = profileDefinition(project, workflow, release, profile, drawn.definition);
   const summary = summarize(drawn, ctx, detail ? { ...record, ...archonNodes(detail) } : record);
   // The run's own row: its active row, else its newest verdict row.
   const row = [...activeRows(project, ctx, active.filter((x) => x.id === id), drawnById, journal), ...settledRows(settled, liveById)][0];
@@ -768,14 +834,16 @@ async function runView(project, ctx, id, q, query) {
   const card = page.step && !summary.graph?.nodes?.some((n) => n.id === page.step) ? renderStepCard(summary.graph, page.step) : '';
   const heading = workflow ?? 'Workflow run';
   const title = row?.task ?? first?.task ?? heading;
-  const runState = runStateWord(first?.verdict, found?.status ?? inProgress?.status, summary && !summary.unread ? summary.graph.nodes : []);
+  const runState = runStateWord(first?.verdict, drawn.run?.status ?? found?.status ?? inProgress?.status, summary && !summary.unread ? summary.graph.nodes : []);
   const usual = workflow ? usualFigures(journal, readRecord, [workflow], ctx).get(workflow) : undefined;
-  const now = inProgressState(runState) ? nowNext({ id, status: runState, workflow, drawn, summary, journal, readRecord, ctx }) : '';
+  const quota = quotaWait(runState, objectMeta(drawn.run).wait);
+  const items = !quota && Array.isArray(record?.decisionWait?.items) ? record.decisionWait.items.filter((x) => typeof x === 'string' && x.trim()) : [];
+  const now = inProgressState(runState) ? nowNext({ id, status: runState, workflow, drawn, summary, quota, hasDecisionItems: items.length > 0, journal, readRecord, ctx }) : '';
   // A finishing run is still in motion, so its badge takes the running sign.
   const badge = runState === 'finishing' ? sign('running', 'Finishing') : runState ? sign(runState) : '';
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / ${esc(title)}</p>
 <h1>${esc(heading)}${badge ? ` ${badge}` : ''}</h1>${howLink(project.key, 'workflows', 'a-runs-page')}
-${outcomeBlock(project, ctx, { id, first, found, inProgress, sources, record, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now })}
+${outcomeBlock(project, ctx, { id, first, found, inProgress, sources, state: runState, summary, row, heading, usual, wallMs: page.wallMs, now, items, quota })}
 <details class="wf-fold"><summary>About this workflow</summary>${aboutLine(drawn.definition?.about, usual)}</details>
 <details class="run-id"><summary>Run id and stable link</summary><p>Run <code>${esc(id)}</code></p>${lifecycle(drawn)}${stableLink(runHref(project, id))}</details>
 ${notes(live)}${card}${graph}

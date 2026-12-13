@@ -16,7 +16,7 @@ import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs'
 import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBaseView } from './archon-gitconfig.mjs';
 import { timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
-import { capsLine, capStop, chargeMode, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
+import { capsLine, capStop, chargeMode, dailyListing, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts, renderProfileCosts } from './costs.mjs';
 import { runAttribution } from './runs.mjs';
 import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
@@ -33,11 +33,11 @@ import { preserveDeliverables, referenceLines } from './deliverables.mjs';
 import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, runGitEnv, settleLaunch } from './integrate.mjs';
-import { announceDownloads, enabledTools, installTool, pinnedRtk, toolInstalled, toolPath, toolSize } from './tools.mjs';
+import { announceDownloads, enabledTools, installTool, providerPlan, pinnedRtk, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, claudeConfigFiles, stepEnv, stepPath } from './node-env.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
 import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
-import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, keepRunRecords, planProviderRegistration, withArchonHome } from './archon-home.mjs';
+import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, keepRunRecords, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { ACTIVE, RUN_ID, beginTaskAttempt, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
@@ -404,7 +404,7 @@ function provenEmpty(project, entry, listing, limit, timeout) {
 
 // The listings of the homes as one, each row tagged with `_home`. null when a required home could not be read or a list
 // was short, so a caller that needs the whole inventory does not act on part of it.
-function mergeListings(listings) {
+export function mergeListings(listings) {
   let total = 0;
   const runs = [];
   for (const entry of listings) {
@@ -430,7 +430,7 @@ export function allRunsListing(project, { limit = 1000, save } = {}) {
 // this process is blocked in a synchronous call. `wait()` awaits the children; `take()` waits for their files without
 // the event loop, for a synchronous caller. Both then apply the checks allRunsListing applies, and answer or throw as it
 // does; a failure to start is thrown by both.
-export function startRunsListing(project, { limit = 1000, timeout = LIST_MS, homes = [] } = {}) {
+export function startRunsListing(project, { limit = 1000, timeout = LIST_MS, homes = [], separate = false } = {}) {
   let entries, dir, children;
   try {
     entries = withSaved(project, listingEntries(project, undefined, homes), limit, false);
@@ -454,12 +454,13 @@ export function startRunsListing(project, { limit = 1000, timeout = LIST_MS, hom
       try {
         // The child's answer read as archonTry reads one; a child that wrote none gives no answer.
         const answer = (file) => { try { const r = JSON.parse(fs.readFileSync(file, 'utf8')); return tryAnswer(r, listArgs(limit)); } catch { return null; } };
-        result = { value: mergeListings(usedListings(project, entries.map(({ entry, marks, saved }, i) => {
+        const listings = usedListings(project, entries.map(({ entry, marks, saved }, i) => {
           if (saved) return { ...entry, listing: saved };
           const listing = provenEmpty(project, entry, answer(children[i].out), limit, timeout);
           saveListing(project, entry, limit, marks, listing);
           return { ...entry, listing };
-        }))) };
+        }));
+        result = { value: separate ? listings : mergeListings(listings) };
       } catch (error) { result = { error }; }
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -513,26 +514,20 @@ export async function installTools(project, { exec = run, onProvider = () => {},
   await announceDownloads(tools, announce, size);
   const done = {};
   for (const [name, tool] of tools) done[name] = await installTool(name, tool);
-  // Providers belong to the selected engine's home (DH-1152): a matching receipt is reused, a community provider is left
-  // alone and a mixed or ambiguous destination is refused before anything is written.
-  const version = release.tools?.archon?.version;
+  if (done.archon) registerProviders(project, release, release.tools.archon.version, done.archon, exec, onProvider);
+  return done;
+}
+
+export function registerProviders(project, release, version, bin, exec = run, onProvider = () => {}) {
   const home = engineHome(version);
-  // The union of the conventional render's providers and every allowed profile's required providers (DH-1169), deduplicated
-  // after the bundle is verified against its hashed authority.
-  const profiles = release.providerProfiles ? providerProfileFacts(release, releasePath(project, release.id), {}) : null;
-  const profiled = (profiles?.profiles ?? []).flatMap((profile) => profile.providers ?? []);
-  const configured = [...new Set([...(release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : [])), ...profiled])];
-  const plan = done.archon ? planProviderRegistration({ home, version, configured }) : { add: [] };
+  const plan = providerPlan(project, release, version);
   if (plan.refuse) throw new Error(`provider registration refused: ${plan.refuse}`);
-  if (done.archon) {
-    fs.mkdirSync(home, { recursive: true });
-    keepRunRecords(home, version);
-  }
+  fs.mkdirSync(home, { recursive: true });
+  keepRunRecords(home, version);
   for (const provider of plan.add) {
-    exec(done.archon, ['provider', 'add', provider], { env: archonEnv(release), cwd: project });
+    exec(bin, ['provider', 'add', provider], { env: { ...archonEnv(version), ARCHON_HOME: home }, cwd: project });
     onProvider(provider);
   }
-  return done;
 }
 
 // Archon calls added for stopping runs: never throw and never hang. null is no answer: a non-zero exit, a timeout,
@@ -1860,8 +1855,11 @@ export const taskScript = (project, args, { exec = run, script, ...opts } = {}) 
   const res = exec(process.execPath, [script ?? statePath(project, 'bin/task.mjs'), ...args], {
     cwd: project, allowFail: true, ...opts, ...(script && { env }), ...startEnv(env),
   });
-  if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim() || (res.status === null ? 'stopped before it finished' : `exited ${res.status}`)}`);
-  return args.includes('--json') ? JSON.parse(res.stdout) : res.stdout;
+  const result = (res) => {
+    if (!res.ok) throw new Error(`task ${args[0]}: ${res.stderr.trim() || (res.status === null ? 'stopped before it finished' : `exited ${res.status}`)}`);
+    return args.includes('--json') ? JSON.parse(res.stdout) : res.stdout;
+  };
+  return res instanceof Promise ? res.then(result) : result(res);
 };
 
 // A filing's task-script call is bounded, so a stalled script ends that filing and never the run: its Jev call ends by the
@@ -3101,17 +3099,17 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (brokenCli) throw new Error(brokenCli);
   // A task launch's guard has just read the selected home's run lists; a read with the same arguments takes that answer
   // instead of asking Archon again (DH-1493).
-  const answered = (args) => guardedTaskLaunch?.listings?.get(JSON.stringify(args));
+  const answered = (limit) => guardedTaskLaunch?.listings?.get(JSON.stringify(['workflow', 'runs', '--limit', String(limit)]));
   if (kind === 'hornbook-task') {
     const file = path.join(releasePath(project, release.id), 'task-run-limit.json');
-    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => answered(['workflow', 'runs', '--limit', String(limit)]) ?? archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release));
+    const warning = taskRunLimitCheck(exists(file) ? readJson(file) : undefined, (limit) => answered(limit) ?? archonJson(project, ['workflow', 'runs', '--limit', String(limit)], undefined, release));
     if (warning) console.error(warning);
   }
   // The run starts in the selected engine's home; a row from the other known home still counts for the day's spend.
-  const listings = engineListings(project, { limit: 1000, release, timeout: queryTimeout, selectedListing: answered(['workflow', 'runs', '--limit', '1000']) });
-  const selectedListing = listings.find((e) => e.selected)?.listing;
-  if (!Array.isArray(selectedListing?.runs)) throw new Error('Archon did not answer with this project\'s run list; nothing launched');
-  const listing = selectedListing;
+  const listings = engineListings(project, { limit: 1000, release, timeout: queryTimeout, selectedListing: answered(1000) });
+  const selected = listings.find((e) => e.selected);
+  const listing = selected?.listing;
+  if (!Array.isArray(listing?.runs)) throw new Error(`daily spend unavailable: an Archon home could not be read (${selected?.home ?? plain.ARCHON_HOME}); nothing launched`);
   // A route is held by a quota wait this project's run list shows, a fresh failure it recorded, or an uncleared credits
   // hold. A launch waits when one of the workflow's own step routes is held; other workflows start as before.
   const held = holdsForWorkflow(project, workflow, {
@@ -3124,7 +3122,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // The limits of the active release, the one this run starts on; today's spend is read once, before the run.
   const limits = releaseLimits(releasePath(project, release.id));
   const billings = runBillings(project);
-  const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged', deepseekReader(project)));
+  const dayBefore = withProtectedSpend(project, homeDay(project, listings, (id) => billings.get(id) ?? 'charged', deepseekReader(project), { timeout: queryTimeout, answered }));
   const refusal = dayRefusal(dayBefore, limits);
   if (refusal) throw new Error(refusal);
   // DH-1552: a launch that makes a worktree (an integration always does) checks the free space where Archon makes it,
@@ -4178,32 +4176,38 @@ function finishRecord(project, { result, record, retro, stepsError, suggestions,
   } : result;
 }
 
-// Today's spend of this project against the active release's daily limits, for hb doctor.
 // Today's spend across both known homes, or `unavailable` when a required home cannot be read: a check that could not
 // be made is not zero spend.
-export function homeDay(project, listings, billingOf = () => 'charged', deepseekOf = () => null) {
-  const tagged = listings.map((e) => (Array.isArray(e.listing?.runs)
-    ? { ...e.listing, runs: e.listing.runs.map((r) => ({ ...r, _home: e.home })) }
-    : e.listing));
-  const day = daySpend(tagged, (id, home) => runDetailAt(project, id, home), undefined, billingOf, deepseekOf);
-  const failed = listings.filter((e) => !Array.isArray(e.listing?.runs)).map((e) => e.home);
-  return failed.length ? { ...day, unavailable: `an Archon home could not be read (${failed.join(', ')})` } : day;
+export function homeDay(project, listings, billingOf = () => 'charged', deepseekOf = () => null, { get, limit, answered, timeout = LIST_MS } = {}) {
+  const now = new Date();
+  const tagged = [];
+  for (const entry of listings) {
+    const listing = dailyListing(entry, now, (n) => {
+      const cached = entry.selected ? answered?.(n) : undefined;
+      return cached ?? archonTry(entry.bin ?? archonBin(project), project, listArgs(n), timeout, listEnv(entry));
+    }, limit);
+    if (listing.unavailable) return { unavailable: listing.unavailable };
+    if (!listing.scopeFallback) tagged.push({ runs: listing.runs.map((r) => ({ ...r, _home: entry.home })) });
+  }
+  return daySpend(tagged, get ?? ((id, home) => runDetailAt(project, id, home)), now, billingOf, deepseekOf);
 }
 
-// `listing` and `get` let a caller that already read Archon's runs (hb brief) reuse them; without them both known homes are read.
-export function todaySpend(project, { listing, get } = {}) {
+// The brief retains each home's original answer independently of its merged display rows.
+export function todaySpend(project, { listings, listing, get, limit } = {}) {
   const release = activeRelease(project);
   const limits = releaseLimits(releasePath(project, release.id));
   const billings = runBillings(project);
   const billingOf = (id) => billings.get(id) ?? 'charged';
-  const deepseekOf = deepseekReader(project);
-  const day = listing
-    ? daySpend(listing, get ?? ((id) => archonJson(project, ['workflow', 'get', id, '--verbose'])), undefined, billingOf, deepseekOf)
-    : homeDay(project, engineListings(project, { limit: 1000, release }), billingOf, deepseekOf);
+  const version = release.tools?.archon?.version;
+  const homes = listings ?? (listing
+    ? [{ home: boundHome() ?? engineHome(version), version, listing }]
+    : engineListings(project, { release }));
+  const day = homeDay(project, homes, billingOf, deepseekReader(project), { get, limit });
   return { ...withProtectedSpend(project, day), dayUsd: limits.dayUsd, dayTokens: limits.dayTokens };
 }
 
 export function withProtectedSpend(project, day, now = new Date()) {
+  if (day.unavailable) return day;
   const today = now.toDateString();
   const out = { ...day, chargedUsd: day.chargedUsd ?? day.usd ?? 0, estimateUsd: day.estimateUsd ?? 0 };
   out.usd = day.usd ?? out.chargedUsd + out.estimateUsd;

@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
+import { parse } from './ui-live-dom.mjs';
 import { pathToFileURL } from 'node:url';
 import test, { after, before, describe } from 'node:test';
 import { setup, snapshot } from './backlog-helpers.mjs';
@@ -21,22 +23,65 @@ const hostLoadModule = () => import('../src/host-load.mjs');
 const page = (hostLoad) => shell([project], project, 'overview', '', { views: [], pagePort: 4000, running: 0, hostLoad });
 const topbar = (html) => /<header class="topbar">([\s\S]*?)<\/header>/.exec(html)[1];
 const menu = (html) => /<div class="side-body" id="side-body">([\s\S]*?)<\/aside>/.exec(html)[1];
-const readout = (html) => /<p class="host-load"[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1];
-const hover = (html) => /<p class="host-load" title="([^"]*)"/.exec(html)?.[1];
+const readout = (html) => /<summary>.*?<span class="load-values">(.*?)<\/span>/.exec(html)?.[1];
+const fold = (html) => /<details class="host-load">([\s\S]*?)<\/details>/.exec(html)?.[1];
 
-test('the top bar shows CPU, graphics, disk and free space with a hover text, and leaves out a number not read', () => {
+test('the keyboard fold explains the whole computer reading and names missing numbers', () => {
   const full = page({ cpu: 58, gpu: 65, disk: 10, freeBytes: 364 * GB, at: AT });
   assert.equal(readout(topbar(full)), 'CPU 58% · GPU 65% · Disk 10% · 364 GB free');
-  const title = hover(topbar(full));
-  for (const word of [/CPU: /, /GPU: /, /Disk: /, /Free: /, /read at \d\d:\d\d/]) assert.match(title, word, `the hover text says ${word}`);
+  const info = fold(topbar(full));
+  assert.match(info, /^<summary><span class="sr-only">Computer load/);
+  for (const word of [/whole computer/, /CPU: .*processor.*all cores/,
+    /GPU: .*busiest graphics engine on Windows and WSL/, /Linux.*highest reported GPU use across devices/,
+    /Disk: .*time.*busy/, /Free: .*first project’s drive.*all views/, /WSL.*limited by free space on the Windows system drive/, /read at \d\d:\d\d/]) assert.match(info, word);
+  assert.equal(fold(menu(full)), info);
   assert.equal(readout(menu(full)), readout(topbar(full)), 'the opened menu carries the same readout for a phone');
 
   const noGpu = page({ cpu: 7, disk: 0, freeBytes: 5.5 * GB, at: AT });
   assert.equal(readout(topbar(noGpu)), 'CPU 7% · Disk 0% · 5.5 GB free');
-  assert.doesNotMatch(hover(topbar(noGpu)), /GPU/, 'no hover line for a number not read');
+  assert.match(fold(topbar(noGpu)), /GPU: missing/);
   assert.equal(readout(topbar(page({ freeBytes: 2 * GB, at: AT }))), '2.0 GB free');
 
   for (const none of [null, undefined, { at: AT }]) assert.doesNotMatch(page(none), /class="host-load"/, 'nothing read shows no readout');
+});
+
+test('load age comes from the sample, with a strict three-minute cutoff and Windows cap explained', async () => {
+  const { hostLoadHtml, fromWindows } = await hostLoadModule();
+  const sample = { ...fromWindows('{"cpu":130}'), at: AT };
+  const old = hostLoadHtml(sample, AT + 240000);
+  assert.match(old, /4 min 00 s<\/time> ago/);
+  assert.match(old, /Old.*<\/summary>/);
+  assert.equal(readout(old), 'CPU 100%');
+  assert.match(old, /Windows.*rated speed.*100%/);
+  assert.doesNotMatch(hostLoadHtml(sample, AT + 180000), /Old/);
+});
+
+test('a static page marks the sample old without another request', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: AT + 180000 });
+  const html = page({ cpu: 7, at: AT });
+  const script = /<script id="live-clocks">([\s\S]*?)<\/script>/.exec(html);
+  assert.ok(script, 'the readout has a ticking clock');
+  const document = parse(topbar(html));
+  let tick;
+  vm.runInNewContext(script[1], { document, Date, setInterval(fn) { tick = fn; } });
+  assert.doesNotMatch(document.querySelector('summary').textContent, /Old/);
+  t.mock.timers.tick(1000);
+  tick();
+  assert.match(document.querySelector('summary').textContent, /Old/);
+  assert.equal(document.querySelector('time').textContent, '3 min 01 s');
+});
+
+test('the load overlay opens below the numbers without growing the top bar', () => {
+  const style = /<style>([\s\S]*?)<\/style>/.exec(page({ cpu: 1, at: AT }))[1];
+  assert.ok(style.includes('.topbar .host-load{position:relative}'), 'anchor to the reading');
+  const bar = topbar(page({ cpu: 1, at: AT }));
+  assert.match(bar, /<div class="bar-leading">.*?<details class="host-load">[\s\S]*?<\/details><\/div><div class="counters"/, 'measure only the space before counters');
+  assert.match(/\.bar-leading\{([^}]*container-type[^}]*)\}/.exec(style)?.[1] ?? '', /flex:1;container-type:inline-size/);
+  const panel = /\.topbar \.load-info\{([^}]*)\}/.exec(style)?.[1] ?? '';
+  for (const rule of ['position:absolute', 'top:100%', 'right:0', 'width:min(22rem,30vw)', 'max-width:calc(100cqw - 440px)']) {
+    assert.ok(panel.split(';').includes(rule), rule);
+  }
+  assert.ok(style.includes('.side-body .host-load summary{min-height:32px'), 'menu tap target');
 });
 
 test('below 1200 px the readout sits in the left menu in balanced lines, so the header keeps its one row', () => {

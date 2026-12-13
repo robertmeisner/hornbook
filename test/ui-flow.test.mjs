@@ -546,3 +546,41 @@ test('unreached sources stay dashed through folded steps and reached joins', () 
     assert.match(timeOf(html), /data-time-from="start" data-time-to="join"/);
   }
 });
+
+function runningGroom() {
+  const definition = parseDefinition(fs.readFileSync('.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml', 'utf8'), 'hornbook-groom');
+  const graph = buildGraph({ definition, events: [], now: 0, run: { id: 'groom', status: 'running' },
+    record: { nodes: { provenance: 'completed', load: 'completed', 'baseline-check': 'completed', 'split-state': 'completed',
+      'context-pack': 'completed', 'draft-r1': 'running' }, gates: { provenance: 'completed', 'baseline-check': 'completed', 'split-state': 'completed' } } });
+  for (const n of graph.nodes) if (n.state !== 'pending') n.durationMs = 1000;
+  return renderFlow(graph);
+}
+
+const grooming = runningGroom();
+for (const mode of ['flow', 'time']) {
+  const chart = mode === 'flow' ? flowOf(grooming) : timeOf(grooming);
+  const paths = [...chart.matchAll(/<g class="edge" [^>]*from="([^"]+)" [^>]*to="([^"]+)"><path [^>]*? d="([^"]+)"([^>]*)/g)];
+  test(`${mode} separates long groom branches while draft-r1 runs`, () => {
+    const unit = trackOf(chart, mode) / 100;
+    const tracks = [];
+    assert.ok(paths.some(([, , to]) => to === 'integrity'));
+    for (const [, from, to, path] of paths) {
+      let [, x, y] = path.match(/^M([\d.]+) ([\d.]+)/);
+      for (const [, axis, value] of path.matchAll(/([HV])([\d.]+)/g)) {
+        if (axis === 'V') { y = value; continue; }
+        const lo = Math.min(x, value), hi = Math.max(x, value);
+        for (const s of tracks) if (s.y === y) {
+          const shared = (Math.min(hi, s.hi) - Math.max(lo, s.lo)) * unit;
+          assert.ok(shared < 17, `${from} → ${to} shares ${shared}px with ${s.link}`);
+        }
+        tracks.push({ y, lo, hi, link: from + ' → ' + to });
+        x = value;
+      }
+    }
+  });
+  test(`${mode} distinguishes incoming groom branches even from busy forks`, () => {
+    const join = paths.filter(([, , to]) => to === 'grill-risk-fresh-r2');
+    assert.equal(join.length, mode === 'flow' ? 3 : 2);
+    assert.equal(new Set(join.map(m => m[4].match(/--chroma-\d/)[0])).size, join.length);
+  });
+}

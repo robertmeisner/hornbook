@@ -44,6 +44,7 @@ async function start(t, runs, now = () => new Date(NOW)) {
   const codebase = { id: 'cb1' };
   const objectOf = (id, r) => {
     const o = runObject({ id, status: r.status, workflow: r.workflow, origin: checkout, codebase, startedAt: (r.start ?? -90) * MIN });
+    if (r.log) o.transcript_path = r.log;
     return r.wait ? { ...o, metadata: { ...o.metadata, wait: r.wait } } : o;
   };
   const runList = async () => ({ runs: Object.entries(runs).map(([id, r]) => objectOf(id, r)) });
@@ -63,6 +64,24 @@ async function start(t, runs, now = () => new Date(NOW)) {
 
 const blockOf = (body) => { const at = body.indexOf('<section class="run-now"'); return at < 0 ? '' : body.slice(at).split('</section>')[0]; };
 const before = [['load', 40, 4], ['implement', 36, 20], ['review-r1', 16, 6], ['fix-r1', 10, 4]];
+
+test('Last movement follows the newest step or log write on refresh', async (t) => {
+  const id = ID(1);
+  const workspace = path.join(process.env.ARCHON_HOME, 'workspaces', 'movement');
+  const log = path.join(workspace, 'logs', id + '.jsonl');
+  fs.mkdirSync(path.join(workspace, 'artifacts', 'runs', id), { recursive: true });
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  const url = await start(t, { [id]: { status: 'running', step: 'implement', startMin: 10, log } });
+  const movement = async () => blockOf(await page(url, '/p/shop/workflows/run/' + id))
+    .match(/Last movement<\/dt><dd><time[^>]+>([^<]+)/)?.[1];
+  assert.equal(await movement(), '10 min ago');
+  fs.writeFileSync(log, '');
+  for (const [minutes, expected] of [[15, '10 min ago'], [1, '1 min ago']]) {
+    const written = new Date(NOW - minutes * MIN);
+    fs.utimesSync(log, written, written);
+    assert.equal(await movement(), expected);
+  }
+});
 
 test('a late run with a recent step needs no intervention', async (t) => {
   const url = await start(t, { [ID(1)]: { status: 'running', start: -78, step: 'review-r2', startMin: 2, done: before } });

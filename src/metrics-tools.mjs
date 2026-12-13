@@ -217,31 +217,41 @@ function normalizePath(p) {
 
 // Locate and validate a run's Archon workspace log inside `<workspace>/logs/<runId>.jsonl` before opening; `onPath` is told
 // that path before it is looked at.
-export function readArchonLog(artifactsDir, runId, workflow, workingPath, onPath) {
-  if (typeof artifactsDir !== 'string' || !artifactsDir.trim()) return { status: 'missing', rows: [], skipped: 0 };
-  if (!bareFileName(runId) || runId.includes('\0')) return { status: 'mismatched', rows: [], skipped: 0 };
+export function archonLogFile(artifactsDir, runId, onPath) {
+  if (typeof artifactsDir !== 'string' || !artifactsDir.trim()) return { status: 'missing' };
+  if (!bareFileName(runId) || runId.includes('\0')) return { status: 'mismatched' };
   const absArtifacts = path.resolve(artifactsDir);
   if (path.basename(absArtifacts) !== runId
     || path.basename(path.dirname(absArtifacts)) !== 'runs'
     || path.basename(path.dirname(path.dirname(absArtifacts))) !== 'artifacts') {
-    return { status: 'missing', rows: [], skipped: 0 };
+    return { status: 'missing' };
   }
   const logsRoot = path.join(path.dirname(path.dirname(path.dirname(absArtifacts))), 'logs');
   const candidate = path.join(logsRoot, `${runId}.jsonl`);
   onPath?.(candidate);
   let realLogsRoot;
   try { realLogsRoot = fs.realpathSync.native(logsRoot); }
-  catch (e) { return { status: e.code === 'ENOENT' ? 'missing' : 'unreadable', rows: [], skipped: 0 }; }
+  catch (e) { return { status: e.code === 'ENOENT' ? 'missing' : 'unreadable' }; }
   try { fs.lstatSync(candidate); }
-  catch (e) { return { status: e.code === 'ENOENT' ? 'missing' : 'unreadable', rows: [], skipped: 0 }; }
+  catch (e) { return { status: e.code === 'ENOENT' ? 'missing' : 'unreadable' }; }
   let realCandidate;
   try { realCandidate = fs.realpathSync.native(candidate); }
-  catch (e) { return { status: e.code === 'ENOENT' ? 'missing' : 'unreadable', rows: [], skipped: 0 }; }
-  if (!isInsideDir(realCandidate, realLogsRoot)) return { status: 'mismatched', rows: [], skipped: 0 };
+  catch (e) { return { status: e.code === 'ENOENT' ? 'missing' : 'unreadable' }; }
+  if (!isInsideDir(realCandidate, realLogsRoot)) return { status: 'mismatched' };
+  try {
+    const stat = fs.statSync(realCandidate);
+    if (!stat.isFile()) return { status: 'unreadable' };
+    fs.accessSync(realCandidate, fs.constants.R_OK);
+    return { file: realCandidate, mtimeMs: stat.mtimeMs };
+  } catch { return { status: 'unreadable' }; }
+}
+
+export function readArchonLog(artifactsDir, runId, workflow, workingPath, onPath) {
+  const { file, status } = archonLogFile(artifactsDir, runId, onPath);
+  if (!file) return { status, rows: [], skipped: 0 };
   let text;
   try {
-    if (!fs.statSync(realCandidate).isFile()) return { status: 'unreadable', rows: [], skipped: 0 };
-    text = fs.readFileSync(realCandidate, 'utf8');
+    text = fs.readFileSync(file, 'utf8');
   } catch { return { status: 'unreadable', rows: [], skipped: 0 }; }
 
   const rows = [];

@@ -22,7 +22,10 @@ const ICONS = {
   menu: '<svg class="icon glyph-menu" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>',
   board: '<svg class="icon glyph-board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M6 2.75v10.5M10 2.75v10.5"/></svg>',
 };
-const BRAND = `<span class="brand"><img class="brand-mark" src="${BRAND_MARK}" alt="" width="24" height="24">Hornbook</span>`;
+function sidebarBrand({ name, logo } = {}) {
+  const fallback = logo ? ` onerror="this.onerror=null;this.src=document.querySelector('link[rel=icon]').href"` : '';
+  return `<span class="brand"><img class="brand-mark" src="${logo || BRAND_MARK}" alt="" width="24" height="24"${fallback}>${escape(name || 'Hornbook')}</span>`;
+}
 
 // The MIT notice for the visual design this page reuses. It stays in the page source, as the Scope requires.
 const NOTICE = `<!--
@@ -153,9 +156,9 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 .app{position:relative;z-index:1;display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
 .sidebar{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:var(--glass);border-right:1px solid var(--glass-line);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5);padding:18px 12px 14px;display:flex;flex-direction:column;gap:18px}
 :root[data-theme=green] .sidebar{background:var(--band);color:var(--band-text);color-scheme:dark;--text:var(--band-text);--muted:var(--band-muted);--accent:var(--band-text);--accent-soft:var(--band-soft);--panel:var(--band);--panel-2:var(--band-soft);--glass:var(--band);--glass-2:var(--band-soft);--glass-line:var(--band-line);--chroma-soft:var(--band-soft);--badge-bg:var(--band-line);--line:var(--band-line)}
-.brand{display:flex;align-items:center;gap:9px;padding:0 8px;font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;letter-spacing:-.01em;color:var(--brand);background:var(--brand-text);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.brand{display:flex;flex:none;overflow-wrap:anywhere;align-items:center;gap:9px;padding:0 8px;font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;letter-spacing:-.01em;color:var(--brand);background:var(--brand-text);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
 @media (forced-colors: active){.brand{background:none;-webkit-text-fill-color:currentColor}}
-.brand-mark{flex:none;width:24px;height:24px}
+.brand-mark{object-fit:contain;flex:none;width:24px;height:24px}
 .side-body{display:contents}
 .menu-button{display:none;align-items:center;gap:6px;min-height:36px;padding:4px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel);color:var(--text);font:inherit;font-weight:600;cursor:pointer}
 .project-switcher{display:flex;flex-direction:column;gap:5px;padding:0 4px;font-size:var(--text-xs);font-weight:var(--weight-strong);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
@@ -518,7 +521,7 @@ ${REST_SCRIPT}
 <aside class="sidebar">
 <button class="menu-button" type="button" aria-expanded="false" aria-controls="side-body" onclick="var o=this.parentNode.classList.toggle('open');this.setAttribute('aria-expanded',o);this.querySelector('.menu-label').textContent=o?'Close':'Menu'">${ICONS.menu} <span class="menu-label">Menu</span></button>
 <div class="side-body" id="side-body">
-${BRAND}
+${sidebarBrand(all ? undefined : current.brand)}
 ${switcher(projects, current, view, views, all)}
 <nav class="sections" aria-label="Views">
 ${nav(views, view, key, all, all ? {} : navCues(current, running, landing))}

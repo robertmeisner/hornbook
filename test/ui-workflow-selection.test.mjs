@@ -260,6 +260,12 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
       assert.equal((await send('Page.getFrameTree')).frameTree.frame.url, new URL(href, url).href);
     });
   }
+  const tall = records.at(-5);
+  const steps = Array.from({ length: 10 }, (_, i) => 'step-' + i);
+  fs.writeFileSync(path.join(tall.rowExtra.artifacts, 'run-record.json'), JSON.stringify({
+    run: tall.run, nodes: Object.fromEntries(steps.map(step => [step, 'completed'])),
+    nodeTimes: Object.fromEntries(steps.map(step => [step, { durationMs: MIN }])),
+  }));
   writeJournal(dir, b, records.slice(-6));
   clock += MIN;
   for (const width of [1440, 390]) {
@@ -277,6 +283,15 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
       await evaluate('answer(1)');
       assert.deepEqual(await evaluate('snapshot()'), expected(49, 'done-'));
       assert.equal(await evaluate('scrollY'), before, 'last row stays put after loading at ' + width);
+
+      await evaluate('pick(1).click(); answer(2)');
+      assert.equal(await evaluate('snapshot()[3]'), 'step-0');
+      const position = await evaluate('scrollBy(0, rows()[5].getBoundingClientRect().top - 240); scrollY');
+      await evaluate('rows()[5].querySelector(".run-elapsed").click()');
+      assert.equal(await evaluate('scrollY'), position);
+      await evaluate('answer(3)');
+      assert.deepEqual(await evaluate('snapshot()'), expected(49, 'done-'));
+      assert.equal(await evaluate('scrollY'), position, 'shorter graph keeps the last row in place at ' + width);
     });
   }
 });

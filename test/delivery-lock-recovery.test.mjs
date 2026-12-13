@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import childProcess, { spawnSync } from 'node:child_process';
 import { setup, git, task, clone } from './backlog-helpers.mjs';
 import { surfaceFiles } from '../src/project.mjs';
 import { hashFile, treeHash, writeJson } from '../src/util.mjs';
@@ -286,11 +287,10 @@ test('the final retirement operation preserves identical and readable replacemen
   t.mock.method(fs, 'unlinkSync', file => { swap(file); unlinkSync(file); });
   t.mock.method(fs, 'renameSync', (from, to) => { swap(from); renameSync(from, to); });
   t.mock.method(fs, 'linkSync', (from, to) => {
-    if (denyLink && to === lock) throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    if (denyLink && to === lock) throw Object.assign(new Error(denyLink), { code: denyLink });
     linkSync(from, to);
   });
-  for (contents of ['broken', '{"host":"other","pid":123}']) {
-    denyLink = contents === 'broken';
+  for ([contents, denyLink] of [['broken', 'EPERM'], ['broken', 'ENOSPC'], ['{"host":"other","pid":123}', null]]) {
     fs.writeFileSync(lock, 'broken');
     const { token } = recoverDeliveryLock(project, actor);
     assert.throws(() => recoverDeliveryLock(project, actor, token, true), /replaced/);
@@ -318,4 +318,28 @@ test('rollback preserves both a captured replacement and a newer arrival', t => 
   assert.equal(fs.readFileSync(saved, 'utf8'), 'first');
   assert.equal(fs.readFileSync(lock, 'utf8'), 'second');
   assert.ok(fs.existsSync(lock + '.recovery'));
+});
+
+test('unavailable no-clobber move stops recovery before the shared entry can be displaced', t => {
+  const { project, lock } = isolated(t);
+  fs.writeFileSync(lock, 'broken');
+  const { token } = recoverDeliveryLock(project, actor);
+  const original = fs.statSync(lock);
+  const spawn = childProcess.spawnSync;
+  const mock = t.mock.method(childProcess, 'spawnSync', (command, args, options) => {
+    if (command === '/bin/mv' || args.some(arg => arg.includes('[IO.File]::Move')))
+      return { status: 1, stderr: 'move unavailable' };
+    return spawn(command, args, options);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const link = fs.linkSync;
+  t.mock.method(fs, 'linkSync', (from, to) => {
+    if (to === lock) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+    link(from, to);
+  });
+  assert.throws(() => recoverDeliveryLock(project, actor, token, true), /move unavailable|cannot verify/);
+  assert.equal(fs.statSync(lock).ino, original.ino);
+  assert.equal(fs.statSync(lock).nlink, 1);
+  assert.equal(fs.readFileSync(lock, 'utf8'), 'broken');
 });

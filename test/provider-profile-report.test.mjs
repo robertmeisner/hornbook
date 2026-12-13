@@ -46,7 +46,7 @@ const calls = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').split('\n
 const reset = () => fs.rmSync(LOG, { force: true });
 
 const folder = (name, ...marks) => {
-  const dir = path.join(ROOT, name);
+  const dir = path.join(HOME, name);
   fs.mkdirSync(dir, { recursive: true });
   for (const m of marks) fs.writeFileSync(path.join(dir, m), '');
   return dir;
@@ -63,14 +63,14 @@ const variant = (m) => `name: demo\nnodes:\n  - id: plan\n    provider: ${m.prov
 const CLAUDE = pick('claude', 'opus');
 // id, the one mapped step, and the account references the compiled roster records for it.
 const PROFILES = [
-  ['sub', CLAUDE, { claude: { claudeConfigDir: SUB } }],
+  ['sub', CLAUDE, { claude: { claudeConfigDir: '~/claude-sub' } }],
   ['out', CLAUDE, { claude: { claudeConfigDir: OUT } }],
   ['gone', CLAUDE, { claude: { claudeConfigDir: MISSING } }],
   ['slow', CLAUDE, { claude: { claudeConfigDir: SLOW } }],
   ['odd', CLAUDE, { claude: { claudeConfigDir: ODD } }],
   ['work', pick('claude', 'sonnet', 'ANTHROPIC_API_KEY'), { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: 'WORK_CLAUDE_KEY' } } } }],
   ['unkeyed', pick('claude', 'sonnet', 'ANTHROPIC_API_KEY'), { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: 'UNSET_CLAUDE_KEY' } } } }],
-  ['cx', pick('codex', 'gpt-test'), { codex: { codexHome: CODEX } }],
+  ['cx', pick('codex', 'gpt-test'), { codex: { codexHome: '~/codex-home' } }],
   ['pi', pick('pi', 'openai/gpt-test', 'OPENAI_API_KEY'), { pi: { apiKeyEnv: { openai: { child: 'OPENAI_API_KEY', source: 'WORK_OPENAI_KEY' } } } }],
   ['local', pick('pi', 'ollama/llama'), {}],
   ['ds', pick('claude', 'deepseek-flash', 'DEEPSEEK_API_KEY'), {}],

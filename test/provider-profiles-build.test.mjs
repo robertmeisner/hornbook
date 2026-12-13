@@ -11,7 +11,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { buildRelease, checkGateRules, checkSessionRules, recoverRelease } from '../src/build.mjs';
 import { providerProfileFacts, releaseFacts } from '../src/host.mjs';
-import { loadManifest } from '../src/manifest.mjs';
+import { checkProviderProfiles, loadManifest } from '../src/manifest.mjs';
 import { compileProfiles, parseNodes } from '../src/models.mjs';
 import { install } from '../src/project.mjs';
 import { statePath } from '../src/names.mjs';
@@ -122,7 +122,16 @@ test('profile manifest: the roster compiles the allowed account references, and 
     assert.equal(err.message.includes(secret), false, 'the refusal omits the supplied value');
     return true;
   });
-  refuses(withProfile({ modelSet: 'claude-only', accounts: { claude: { claudeConfigDir: 'relative/.claude' } } }), /must be an absolute folder path/);
+  for (const [provider, field] of [['claude', 'claudeConfigDir'], ['codex', 'codexHome']]) {
+    for (const value of ['/fixture/$USER', 'relative/.claude', '.claude', './x', '~', '~name/x', '$HOME/x', '~/${USER}']) {
+      const policy = withProfile({ modelSet: 'claude-only', accounts: { [provider]: { [field]: value } } });
+      assert.throws(() => checkProviderProfiles(policy), (err) => {
+        assert.ok(err.message.includes(`accounts.${provider}.${field} must be an absolute folder path or start with ~/`), err.message);
+        assert.equal(err.message.endsWith('~/'), true);
+        return true;
+      }, value);
+    }
+  }
   refuses(withProfile({ modelSet: 'claude-only', accounts: { claude: { claudeConfigDir: '/a', apiKeyEnv: { anthropic: 'A_B' } } } }), /sets both claudeConfigDir and apiKeyEnv/);
   refuses(withProfile({ modelSet: 'claude-only' }, { allowed: [] }), /providerProfiles\.allowed must be a nonempty ordered list/);
   refuses(withProfile({ modelSet: 'claude-only' }, { allowed: ['nope'] }), /providerProfiles\.allowed\[0\] names "nope", which is not a defined profile/);
@@ -246,7 +255,7 @@ test('profile rendering: both valid variants pass validation, only the conventio
       first: { modelSet: 'claude-only', accounts: { claude: { claudeConfigDir: path.join(ACCOUNTS, 'first') } } },
       second: {
         mapping: { default: 'codex/gpt-6.2-sol high', 'fixture-flow.follow': 'claude/opus high' },
-        accounts: { codex: { codexHome: path.join(ACCOUNTS, 'second') }, claude: { claudeConfigDir: path.join(ACCOUNTS, 'second-claude') } },
+        accounts: { codex: { codexHome: '~/.codex-x' }, claude: { claudeConfigDir: '~/.claude-x' } },
       },
     },
     allowed: ['first', 'second'],
@@ -258,6 +267,8 @@ test('profile rendering: both valid variants pass validation, only the conventio
   assert.deepEqual(validFacts.profiles.map((p) => p.id), ['first', 'second']);
   // The second profile maps the continued node to another provider, so its render starts it fresh and records the fact.
   const second = validFacts.profiles[1];
+  assert.deepEqual(second.accounts, validPolicy().profiles.second.accounts);
+  assert.deepEqual(validRelease.providerProfiles.profiles[1].accounts, second.accounts);
   assert.deepEqual(second.sessionFallbacks['fixture-flow'], [{ node: 'follow', source: 'plan' }]);
   assert.match(read(path.join(valid.dir, 'provider-profiles/second/fixture-flow.yaml')), /- id: follow\n    provider: claude\n    model: "opus"\n    effort: high\n    depends_on: \[plan\]\n    context: fresh/);
   assert.equal(validFacts.profiles[0].sessionFallbacks['fixture-flow'], undefined, 'the first profile keeps its one bindings');

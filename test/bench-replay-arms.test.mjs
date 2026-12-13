@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixtures, git, tmp } from './backlog-helpers.mjs';
+import { deliverThrowaway } from '../src/bench.mjs';
 import { standInBin } from './bench-replay-standins.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
@@ -21,7 +22,7 @@ fs.mkdirSync(CLAUDE_HOME);
 const PROFILES = {
   profiles: {
     'codex-sol': { modelSet: 'codex-sol', accounts: { codex: { codexHome: path.join(PROFILE_HOME, 'codex') } } },
-    'claude-opus': { mapping: { default: 'claude/opus' }, accounts: { claude: { claudeConfigDir: CLAUDE_HOME } } },
+    'claude-opus': { mapping: { default: 'claude/opus' }, accounts: { claude: { claudeConfigDir: '~/claude' } } },
   },
   allowed: ['codex-sol', 'claude-opus'],
 };
@@ -204,7 +205,7 @@ test('surface: an overlay that removes an installed hb-* skill stops the run nam
 const flag = (call) => (call.argv.includes('--profile') ? call.argv[call.argv.indexOf('--profile') + 1] : null);
 test('profiles: two harness arms on two provider profiles, with no direct arm, launch on their own profile and wait without one', () => {
   const arms = armsFile([{ name: 'sol', kind: 'harness', profile: 'codex-sol' }, { name: 'opus', kind: 'harness', profile: 'claude-opus' }]);
-  const res = run(fixture().one, arms, { HB_REPLAY_FIXTURE_TRUST: JSON.stringify([CLAUDE_HOME]) }, 'codex/gpt-6.2-sol');
+  const res = run(fixture().one, arms, { HOME: PROFILE_HOME, HB_REPLAY_FIXTURE_TRUST: JSON.stringify([CLAUDE_HOME]) }, 'codex/gpt-6.2-sol');
   assert.equal(res.status, 0, res.stderr + res.stdout);
   const runs = res.calls.filter((c) => c.prog === 'hb' && c.argv[0] === 'run');
   for (const [arm, profile, provider] of [['sol', 'codex-sol', 'codex'], ['opus', 'claude-opus', 'claude']]) {
@@ -261,4 +262,14 @@ test('classes: arms whose models for one step differ in class are refused before
   const report = hb(['report', '--work', crossed.work]);
   assert.equal(report.status, 0, report.stderr + report.stdout);
   assert.match(fs.readFileSync(path.join(crossed.work, 'report.md'), 'utf8'), /^- Cross-class: /m);
+});
+
+test('invalid replay folders are refused before writing trust', () => {
+  const dir = tmp();
+  const claudeConfigDir = path.join(dir, '$USER');
+  const definition = { accounts: { claude: { claudeConfigDir } } };
+  const { arm } = deliverThrowaway({ dir, checkout() {}, env: { HOME: dir }, hb: 'missing-fixture-hb',
+    armSetup: { profile: { id: 'invalid', definition } } });
+  assert.match(arm.reason, /claudeConfigDir must be an absolute folder path or start with ~/);
+  assert.equal(fs.existsSync(claudeConfigDir), false);
 });

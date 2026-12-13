@@ -483,12 +483,17 @@ export async function laneRecheck(project, { actor, profile, start = (s) => star
   return { ok: !failed.length, lane: lane.id, started: owed.map((s) => s.task), skipped, results, failed, lines };
 }
 
-// A tier of the release's check-tiers.json (afterFix, quick), as [name, command] pairs; none when it names none or is unreadable.
-function tierOf(project, release, tier) {
-  try {
-    const map = readJson(sharedWorkflowFile(releasePath(project, release), 'check-tiers.json'), {})?.[tier];
-    return map && typeof map === 'object' ? Object.entries(map).filter(([, c]) => typeof c === 'string' && c.trim()) : [];
-  } catch { return []; }
+function tierCommands(map) {
+  return map && typeof map === 'object' ? Object.entries(map).filter(([, c]) => typeof c === 'string' && c.trim()) : [];
+}
+
+function quickCoverage(results, list, record) {
+  if (record.suiteExitCode || record.timedOut) return 'no direct pass';
+  let plan;
+  try { plan = readJson(`${results}.expected`); } catch { return 'missing or unreadable quick plan'; }
+  if (!Array.isArray(plan) || !plan.length || new Set(plan).size !== plan.length) return 'empty or ambiguous quick plan';
+  const passed = new Set(list?.filter(x => x.status === 'passed').map(x => x.id));
+  return list?.length === plan.length && plan.every(id => passed.has(id)) ? null : 'incomplete or invalid quick coverage';
 }
 
 // A test file by its base name: x.test.<ext>, x.spec.<ext>, test_x.<ext> or x_test.<ext>, with one extension (DH-1895).
@@ -542,7 +547,12 @@ export function laneCheck(project) {
       const execution = checkExecution(project, release);
       if (!execution) throw new Error(`release ${release} has no valid check limit`);
       const env = runGitEnv(project, release);
+      for (const key of ['HB_QUICK_PASS_TREE', 'HB_CHANGED_BASE', 'HB_FULL_PASS_HEAD', 'HB_CHANGED_WHOLE_SUITE']) delete env[key];
       const singleTest = singleTestOf(project, release);
+      const tiersFile = sharedWorkflowFile(releasePath(project, release), 'check-tiers.json');
+      let tiers;
+      try { tiers = readJson(tiersFile, {}); } catch { /* unreadable tiers leave the full checks in place */ }
+      const quick = tierCommands(tiers?.quick), afterFix = tierCommands(tiers?.afterFix);
       const candidate = steps.at(-1).merge;
       // The recheck is asked for before the suite is spent; it can be made while the checks run.
       for (const s of steps) {
@@ -572,7 +582,24 @@ export function laneCheck(project) {
         }
         // The results files, and the stall dumps beside them, are kept with the raw outputs under host-checks/<lane>.
         const hostFolder = path.resolve(statePath(project, 'integration/host-checks', lane.id));
-        // Each passed check's accepted results list, by tier and name, for the coverage line only (DH-1622).
+        const base = steps[0].base;
+        let tree, withheld = !afterFix.length || !quick.length ? 'no quick tier' : null;
+        if (!withheld && (Array.isArray(tiers.quick) || quick.length !== Object.keys(tiers.quick).length)) withheld = 'invalid quick contract';
+        // Once uncertain, later commands cannot restore proof for this attempt.
+        const proofProblem = () => {
+          try {
+            if (readActive(project).release !== release || !isDeepStrictEqual(readJson(tiersFile), tiers)
+              || !isDeepStrictEqual(checksOf(project, release), checks) || !isDeepStrictEqual(setupOf(project, release), checkSetup)
+              || !isDeepStrictEqual(checkExecution(project, release), execution)) return 'check contract changed';
+            const [head, current, parent] = out(wt, 'rev-parse', 'HEAD', 'HEAD^{tree}', `${steps[0].merge}^1`).split('\n');
+            if (head !== candidate || !current || (tree && current !== tree)) return 'HEAD or tree changed';
+            if (parent !== base || !git(wt, 'merge-base', '--is-ancestor', base, candidate).ok) return 'invalid first merge base';
+            if (out(wt, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none')) return 'dirty checkout';
+            tree = current;
+            return null;
+          } catch { return 'candidate or contract probe failed'; }
+        };
+        // Each passed check's accepted results list, by tier and name, for the coverage line (DH-1622).
         const lists = { quick: new Map(), afterFix: new Map(), full: new Map() };
         // DH-1485: a file that failed alone runs at the lane's base, then at each merge in order; the first merge it
         // fails at is the suspect. A file missing at a commit does not fail there; a checkout or run that cannot be
@@ -624,6 +651,10 @@ export function laneCheck(project) {
             lines.push(...failure.split('\n').filter((l) => /^\s*(✖|not ok|FAIL|Error)/.test(l)).slice(0, 15).map((l) => `  ${l.trim()}`));
           }
           const list = r.exitCode === 0 && resultsList(results);
+          if (tier === 'quick' && !withheld && r.exitCode === 0) {
+            const reason = quickCoverage(results, list, r);
+            if (reason) withheld = `${name}: ${reason}`;
+          }
           if (list) lists[tier].set(name, list);
           return list && whole && fs.existsSync(whole) ? { ...r, timing: { ...r.timing, wholeSuite: true } } : r;
         };
@@ -655,12 +686,16 @@ export function laneCheck(project) {
           }
         }
         // DH-1819: a quick command is printed only when it passes; one equal to its full command is that check, not run twice.
-        for (const [name, command] of failure === null ? tierOf(project, release, 'quick').filter(([n, c]) => c !== checks[n]) : []) {
+        for (const [name, command] of failure === null ? quick : []) {
+          if (command === checks[name]) { withheld ??= `${name} skipped because it equals full`; continue; }
+          withheld ??= proofProblem();
           const r = check(name, command, 'quick');
           if (failure !== null) { records.push(r); quickFailed = true; break; }
         }
-        for (const [name, command] of failure === null ? tierOf(project, release, 'afterFix') : []) {
-          changed.push(check(name, command, 'afterFix', { HB_CHANGED_BASE: steps[0].base }));
+        for (const [name, command] of failure === null ? afterFix : []) {
+          withheld ??= proofProblem();
+          lines.push(`changed check ${name}: quick proof ${withheld ? 'withheld: ' + withheld : 'supplied'}`);
+          changed.push(check(name, command, 'afterFix', { HB_CHANGED_BASE: base, ...(!withheld && { HB_QUICK_PASS_TREE: tree }) }));
           if (failure !== null) { records.push(...changed); changedFailed = true; break; }
         }
         for (const [name, command] of failure === null ? list : []) {

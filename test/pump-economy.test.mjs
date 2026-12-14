@@ -20,9 +20,11 @@ const POOL = { total: 5, roles: { build: 2, 'small-fix': 1, refine: 1 } };
 const run = (id, workflow, task) => ({ id, workflow: `hornbook-${workflow}`, task, status: 'running', stale: false, live: true, started: NOW - 600000, ended: NOW - 600000 });
 
 // A fresh pool folder under the test folder, with one live waiting record per role given (this process is alive).
+const pools = fs.mkdtempSync(path.join(TEST_TMP, 'economy-pools-'));
+test.after(() => fs.rmSync(pools, { recursive: true, force: true }));
 let folders = 0;
 function pool(...roles) {
-  const dir = path.join(TEST_TMP, `pool-${++folders}`);
+  const dir = path.join(pools, `pool-${++folders}`);
   fs.mkdirSync(dir, { recursive: true });
   roles.forEach((role, i) => fs.writeFileSync(path.join(dir, `wait-${String(NOW + i).padStart(15, '0')}-${String(process.pid).padStart(10, '0')}.json`),
     JSON.stringify({ version: 1, pid: process.pid, run: `waiting-${i}`, node: 'implement', role, provider: 'claude' })));
@@ -30,7 +32,7 @@ function pool(...roles) {
 }
 
 // The facts and actions of one project. A started run joins the run list the next cycle reads, with no pool record.
-function fake({ runs = [], ready = [], refining = [], fastLane = [], launches = () => ({ tasks: [], unnamed: [] }), dir = pool() } = {}) {
+function fake({ runs = [], ready = [], refining = [], fastLane = [], launches = () => ({ tasks: [], unnamed: [] }), dir = pool(), more = {} } = {}) {
   const calls = [], lines = [], inventory = [...runs];
   const io = {
     runs: () => [...inventory],
@@ -52,6 +54,7 @@ function fake({ runs = [], ready = [], refining = [], fastLane = [], launches = 
     launches,
     poolWaiting: () => poolWaiting(dir),
     max: () => 3,
+    ...more,
   };
   const memo = { said: new Set(), tried: new Set() };
   const cycle = (economy = POOL) => pumpCycle({ actor: ACTOR, builds: 3, grooms: 2, economy, io, memo, now: NOW, say: (l) => lines.push(l) });
@@ -69,6 +72,23 @@ test('build places: a started build holds its place before it reaches its agent 
   await waiting.cycle();
   assert.deepEqual(waiting.actions(), []);
   assert.ok(waiting.lines.some((l) => l.includes('a build step waits in the pool')), waiting.lines.join('\n'));
+});
+
+test('build places: the build that follows a conflict repair waits for a free build place', async () => {
+  // A delivered conflict repair of VERIFY task T whose merge still fails a check asks for one build of T (DH-1789).
+  const repaired = { ...run('fix-t', 'conflict', 'T'), status: 'completed', live: false, started: NOW - 60000, ended: NOW - 30000 };
+  const more = {
+    conflicts: () => [{ task: 'T', at: new Date(NOW - 120000).toISOString() }],
+    verifying: () => [{ id: 'T', condition: null }],
+    repairBuild: () => ({ check: 'changed' }),
+    status: () => ({ stage: 'VERIFY', condition: null, claim: { actor: { id: ACTOR } } }),
+  };
+  const full = fake({ runs: [run('run-a', 'task', 'A'), run('run-b', 'task', 'B'), repaired], more });
+  await full.cycle();
+  assert.deepEqual(full.actions(), [], full.lines.join('\n'));
+  const free = fake({ runs: [run('run-a', 'task', 'A'), repaired], more });
+  await free.cycle();
+  assert.deepEqual(free.actions(), ['start hornbook-task T'], free.lines.join('\n'));
 });
 
 test('a small fix starts on the small-fix place while every build place is taken', async () => {

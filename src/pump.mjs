@@ -669,7 +669,11 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     const from = advice ? Date.parse(s.groomedAt) + ADVICE_WAIT_MS : NaN;
     if (now < from) return `its groom left ${advice} advice finding(s); the pump approves it from ${new Date(from).toISOString().slice(0, 19).replace('T', ' ')} UTC unless it is held`;
     const channel = `approved by hb pump --land under the ledger setting pumpConfirm: the READY gate of ${id} missed only the PO approval of version ${roles.version}; READY recorded by ${actor} as the PO of ${id} or a PO delegate it recorded`;
-    try { await io.ready(id, roles.version, channel); } catch (e) { return `READY was refused: ${String(e.message).slice(0, 300)}`; }
+    try { await io.ready(id, roles.version, channel); } catch (e) {
+      // A hold recorded after the status read above is refused by the write itself (--unless-held, DH-2160).
+      const hold = String(e.message).match(new RegExp(`${id} is held: ([\\s\\S]*?)(?: \\(until \\S+ is DONE\\))?; nothing recorded`));
+      return hold ? `it is held: ${hold[1]}` : `READY was refused: ${String(e.message).slice(0, 300)}`;
+    }
     say(`recorded READY for ${id} under pumpConfirm: its groom left only the PO approval missing`);
     return true;
   };
@@ -921,7 +925,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     try { roles = io.roles(id); } catch (e) { return `its roles could not be read: ${e.message}`; }
     if (!poOf(id, roles)) return `${actor} is neither the PO of ${id} (${roles?.po || 'none'}) nor a PO delegate it recorded`;
     let held = null;
-    try { held = io.status?.(id)?.startHold; } catch { /* an unreadable status holds nothing: the READY write still checks the task */ }
+    try { held = io.status?.(id)?.startHold; } catch { /* an unreadable status holds nothing here: the READY write itself refuses a hold (--unless-held) */ }
     if (held) return `it is held: ${held.reason}`;
     let out;
     try { out = await io.check(run.id); } catch (e) { return `it could not be read: ${e.message}`; }
@@ -1749,6 +1753,8 @@ export function proposalOf(reply) {
   return { ids: reply.tasks.map((t) => t.id), free: reply.free, waits, ...(holds.length && { holds }), ...(held.length && { held }) };
 }
 
+// The pump's READY write; --unless-held goes last, so an older task script that lacks it records nothing (DH-2160).
+export const readyArgs = (id, version, channel, actor) => ['ready', id, '--channel', channel, '--expect-version', version, '--as', actor, '--json', '--unless-held'];
 export const startArgs = (workflow, task, actor, profile, subject) => ['run', workflow, ...(task === undefined ? [] : ['--task', task]), '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', subject ?? 'task'] : workflow === 'hornbook-recheck' ? ['--subject', 'code'] : []), ...(profile === undefined ? [] : ['--profile', profile])];
 
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
@@ -1951,7 +1957,7 @@ export function projectIo(project, actor) {
         return taskScript(project, ['refresh', id, '--as', actor, '--json'], { timeout: 5 * 60000 });
       } finally { release(); }
     },
-    ready: (id, version, channel) => taskScript(project, ['ready', id, '--channel', channel, '--expect-version', version, '--as', actor, '--json'], { exec: runAsync }),
+    ready: (id, version, channel) => taskScript(project, readyArgs(id, version, channel, actor), { exec: runAsync }),
     // The brief is the cycle's first read of the ledger and fetches it; the list then reads the same snapshot.
     brief: () => taskScript(project, ['brief', '--json']),
     refining: () => taskScript(project, ['list', '--status', 'REFINING', '--no-fetch', '--json']).tasks,

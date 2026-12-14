@@ -2992,6 +2992,9 @@ const commands = {
       if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused; a PO decision counts only after the task is resumed`);
       // A bound decision names the version it approves; a task edited since then is decided again.
       if (opts.expectVersion !== undefined && t.version !== opts.expectVersion) throw refuse(`${id} is at version ${t.version}, not the expected ${opts.expectVersion}; nothing recorded`);
+      // The pump's approval refuses a start hold in the ledger this write is built on, re-read on each retried write (DH-2160).
+      const hold = opts.unlessHeld && !opts.decline && model.derived(id).startHold;
+      if (hold) throw refuse(`${startHoldText(id, hold)}; nothing recorded`);
       const { chars, budget, over, largest } = sizeOf(t, model.hb);
       if (over && !opts.decline) throw refuse(`${id} run text is ${chars} characters, over the budget of ${budget}; largest sections: ${largest.map((s) => `${s.section} ${s.chars}`).join(', ')}; tighten it or split it`);
       const finding = taskCheckFinding(t, model.hb);
@@ -4717,6 +4720,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        record a confirmed hornbook-recheck proposal (coordinator)
   ready <id> --channel "<PO words>" [--decline]
   ready <id> ... --expect-version V    refuses, writing nothing, if the task is no longer at version V
+  ready <id> ... --unless-held         refuses an approval, writing nothing, if the task is under a start hold
   ready|accept|reject|resume <id> ... --person human:<name> --words "<their words>" --source "<where and when>"
                                        the task's coordinator records a person's decision from the chat; it counts as that
                                        person's when the recorder holds the coordinator role on the task (limit a) and the

@@ -16,6 +16,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { BRANCH } from '../components/backlog/lib/ledger.mjs';
+import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import { commonDir, isId } from '../components/backlog/lib/cache.mjs';
 import { openQuestions } from '../components/backlog/lib/format.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
@@ -1001,7 +1002,13 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // routes goes on while the READY tasks wait.
     if ((economy || builds > 0) && heldRoutes('hornbook-task').length) noneReady = true;
     else if ((economy || nb < builds) && !memo.tried.has('build-start-failed')) {
-      if (quotaBlocked('hornbook-task')) {
+      let journal = null;
+      try { io.journal?.(); } catch (e) { journal = e.message; }
+      if (journal) {
+        // Every build launch refuses a damaged run journal (DH-2157), so no READY task is claimed; grooms go on.
+        need(`journal:${journal}`, `builds wait for the run journal recovery: ${journal}; this pump claims and starts no new build until the journal reads again, and grooms go on`);
+        noneReady = true;
+      } else if (quotaBlocked('hornbook-task')) {
         // The build's own account is limited; no task is claimed, and grooms whose own accounts allow still run.
         noneReady = true;
       } else {
@@ -1786,6 +1793,8 @@ export function projectIo(project, actor) {
       return () => clearInterval(timer);
     },
     runs: () => inventoryRuns(project),
+    // The project-wide read hb deliver runs before a claim; it throws its refusal unchanged.
+    journal: () => { readRunJournal(project); },
     // Read afresh each cycle, and recorded in the project's state folder each cycle.
     quota: () => ({ readings: readQuota({ env: process.env }).rows, workflows: releaseWorkflowAccounts(project) }),
     handoffs: () => handoffSources(project),

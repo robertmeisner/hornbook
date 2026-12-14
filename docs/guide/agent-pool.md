@@ -55,6 +55,16 @@ Each launch points Archon at a small wrapper in place of the real Claude Code an
 
 Each agent step that took a place appends one line to `agent-pool.jsonl` in its run's artifacts folder: `role`, `node`, `provider`, `taken` and `given` (times), `waitMs` and `givenBack` (`exit N`, `signal NAME` or `start failed`). A launch whose workspace folder does not exist yet writes no line.
 
+## Seeing the waits and what fresh starts cost
+
+`hb metrics` and `hb metrics --json` read these lines and report, for each model cohort and never across cohorts (DH-2143):
+
+- **Pool wait by role**: the places given out, the median wait and the total wait of each role, each row labelled by its role.
+- **First-request cache of fresh steps**: by workflow and step, the tokens the first request of each fresh session read from the prompt cache and wrote to it. A Claude step's figures come from its own transcript; a Codex step's come from the first usage event of the session log its session id names, under `sessions` in `CODEX_HOME` or in `~/.codex/sessions`, and only the day folders of the run are looked at. A Codex log without a cache write figure reads `not reported`, and a log that cannot be found reads `unknown`.
+- **Spend per completed task**: the reported USD of the cohort's runs over the tasks of that cohort completed in the window; with no completed task there is no figure.
+
+A run's page shows the same figures for each AI step: its pool wait or `not pooled`, whether it started `fresh`, `continued` or `unknown`, and the first request of each fresh session (see [the Workflows view](ui-workflows.md)). Only numbers are read from the logs; no message text. The measures are listed in [runs](runs.md#time-spent-on-checks-and-workflow-steps).
+
 ## Claude Code named only in Archon's files
 
 The wrapper needs to know which Claude Code executable to run. When `CLAUDE_BIN_PATH` is unset in the environment that starts hb and the executable is named only in Archon's own files, a launch with the pool on is refused, nothing is launched, and the message asks you to set `CLAUDE_BIN_PATH` to that executable in the environment that starts hb. When neither names it, the `claude` found on `PATH` is used. Codex is wrapped when `CODEX_BIN_PATH` names it.

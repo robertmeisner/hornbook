@@ -647,9 +647,9 @@ const renderedCaps = (stepCaps) => (stepCaps ? Object.fromEntries(Object.entries
 
 // DH-1051: the project's run journal with only the newest line of each run, newest last, because a resumed run appends
 // lines of its own and only its newest says how the run ended.
-function journalRuns(dir) {
+function journalRuns(file) {
   let text;
-  try { text = fs.readFileSync(statePath(dir, 'runs.jsonl'), 'utf8'); } catch { return []; }
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
   const runs = new Map();
   for (const line of text.split('\n')) {
     let row;
@@ -659,6 +659,23 @@ function journalRuns(dir) {
     runs.set(row.run, row);
   }
   return [...runs.values()];
+}
+
+// DH-2154: the run journal the caps learn from. runs.jsonl is ignored local state, so a linked worktree has none of its
+// own; there the same project folder in the main checkout is read. `file` is null when neither exists; `tried` lists the
+// paths looked at for the warning, and is empty outside a linked worktree, where a missing journal is a fresh project.
+function runJournal(dir) {
+  const own = statePath(path.resolve(dir), 'runs.jsonl');
+  if (exists(own)) return { file: own, tried: [] };
+  const r = git(dir, 'rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir', '--show-toplevel');
+  const [gitDir, common, top] = r.ok ? r.stdout.trim().split('\n') : [];
+  if (!top || gitDir === common) return { file: null, tried: [] };
+  let main;
+  try {
+    const project = path.join(path.dirname(common), path.relative(fs.realpathSync(top), fs.realpathSync(dir)));
+    main = statePath(project, 'runs.jsonl');
+  } catch { return { file: null, tried: [] }; }
+  return { file: exists(main) ? main : null, tried: [own, main] };
 }
 
 // The measured samples a workflow's steps get, from the newest STEP_CAP_RUNS passed runs of that workflow whose record is
@@ -1103,7 +1120,10 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     // into the limits file, whose hash the second render's core digest carries. A recovery rebuild reproduces the record
     // its release was built with (or none, for a release built before derived caps), never deriving from later runs.
     // With deriveStepCaps false no run is read, so every step records its configured cap with no sample (DH-1645).
-    const runs = limits.deriveStepCaps ? journalRuns(dir) : [];
+    const journal = limits.deriveStepCaps ? runJournal(dir) : { file: null, tried: [] };
+    const runs = journal.file ? journalRuns(journal.file) : [];
+    if (!recovery && journal.file) console.error(`hb: step caps learned from ${journal.file} (${runs.length} runs)`);
+    else if (!recovery && journal.tried.length) console.error(`hb: no run journal at ${journal.tried.join(' or ')}; every capped step keeps its configured cap (stepUsd ${limits.stepUsd} USD)`);
     if (stepCaps === undefined) {
       const configured = renderWorkflows(manifest, tmp, renderTokens(), mapping, agents, limits.stepUsd, node.text, { write: false }).steps;
       stepCaps = Object.fromEntries(Object.entries(configured).map(([workflow, steps]) => [workflow, capsForSteps(steps, measuredSamples(runs, workflow), limits.stepUsd)]));

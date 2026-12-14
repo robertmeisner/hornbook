@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
-import { taskRuns } from '../components/backlog/lib/groom.mjs';
+import { runRows, taskRuns } from '../components/backlog/lib/groom.mjs';
 import { fetchLedger, git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { dropUnrunBranch } from '../components/backlog/lib/run-refs.mjs';
 import { refusalOf, refusalRoutes } from '../components/backlog/lib/provider-refusal.mjs';
@@ -3846,7 +3846,11 @@ export function retireSettledRun(project, { runId, actor, reason, runs, now = Da
   const mine = journalLines(project).filter((row) => row.run === id);
   const oldRetirement = (row) => settledRunLine(row)?.verdict === 'retired' && row.archonStatus === undefined;
   const again = TERMINAL_RUN.includes(run.status) && mine.length > 0 && oldRetirement(mine.at(-1));
-  for (const row of mine) {
+  // A finished run that runRows reads as started again after its last end is judged only from that last start (DH-2168).
+  const open = (rows) => { const st = runRows(rows).runs.get(id); return Boolean(st?.started && !st.ended); };
+  let from = 0;
+  if (TERMINAL_RUN.includes(run.status) && open(mine)) for (from = mine.length; from > 0 && open(mine.slice(0, from)); from--);
+  for (const row of mine.slice(from)) {
     const settled = settledRunLine(row);
     if (!settled || (again && oldRetirement(row))) continue;
     throw new Error(settled.verdict === 'retired'

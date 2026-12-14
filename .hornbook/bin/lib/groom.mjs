@@ -526,6 +526,9 @@ export function readyPathCounts(model) {
   return counts;
 }
 
+// Why a READY task under a start hold (DH-2146) is not proposed; the pump reads this form back (proposalOf).
+export const startHoldText = (id, h) => `${id} is held: ${h.reason}${h.until ? ` (until ${h.until} is DONE)` : ''}`;
+
 export function proposeSet(model, actor, n, { max, exclusive, running }) {
   const claims = pathHolders(model);
   const { inFlight, noRun } = buildPlaces(model, running);
@@ -535,6 +538,7 @@ export function proposeSet(model, actor, n, { max, exclusive, running }) {
   for (const { task: t, unblocks, priority, chars } of proposalOrder(model)) {
     const d = model.derived(t.id);
     if (d.claim || d.stage !== 'READY') continue;
+    if (d.startHold) { skipped.push({ id: t.id, reason: startHoldText(t.id, d.startHold) }); continue; }
     try {
       const proposed = tasks.map((p) => ({ id: p.id, paths: p.paths, by: 'proposed in this set' }));
       const shared = claimChecks(model, t, actor, [...claims, ...proposed], exclusive);
@@ -575,6 +579,7 @@ export function passedOver(model, actor, exclusive, { refused = new Map(), cappe
     let reason;
     if (model.children.has(id)) reason = check(t);
     else if (d.claim) reason = `${id} is claimed by ${d.claim.actor.id} since ${d.claim.at}`;
+    else if (d.startHold && d.stage === 'READY') reason = startHoldText(id, d.startHold);
     else if (!ready.ok) reason = `${id} is ${d.stage}, not READY: ${ready.reasons[0]}${ready.reasons.length > 1 ? `, and ${ready.reasons.length - 1} more` : ''}`;
     else reason = check(t) ?? (refused.has(id) ? withId(id, refused.get(id)) : capped && d.stage === 'READY' ? 'no free slot' : `${id} is ${d.stage} with no active claim`);
     lines.push({ id, reason });

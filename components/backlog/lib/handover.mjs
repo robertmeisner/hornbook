@@ -62,6 +62,8 @@ export function handoverProblems(r) {
   const selection = r.selection, tasks = idList(selection?.tasks), requested = idList(selection?.requested);
   if (!taskId(r.task) || r.scope !== r.task) problems.push('handover must be bound to one task');
   if (!selection || !/^[0-9a-f]{40,64}$/.test(selection.ledger ?? '') || !tasks || !selection.tasks.length || !tasks.unique || !tasks.ids || !tasks.set.has(r.task)) problems.push('handover needs a frozen task selection and ledger revision');
+  // A selection that names a stored list holds only its own task inline; the model checks the list itself (DH-2140).
+  else if ('list' in selection && (!/^[0-9a-f]{64}$/.test(selection.list ?? '') || selection.tasks.length !== 1)) problems.push('a handover that names a stored task list holds only its own task');
   if (!requested || !selection.requested.length || !requested.idsOrStar || requested.set.has('*') && selection.requested.length !== 1) problems.push('handover needs its original selectors');
   if (!problems.length && !requested.set.has('*') && tasks.sorted !== requested.sorted) problems.push('frozen selection does not match the explicit selectors');
   if (!problems.length && r.request !== handoverRequest(r.authorization, selection.requested)) problems.push('handover request does not match its authorization and selectors');
@@ -78,4 +80,17 @@ export function freezeSelection(model, requested) {
   if (!tasks.length) throw new Error('handover selected no existing tasks');
   for (const id of tasks) if (!model.tasks.has(id)) throw new Error('handover selected unknown task ' + id);
   return { ledger: model.commit, tasks, requested: [...new Set(requested)].sort() };
+}
+
+// An all-task handover stores its frozen list once, as handover-selections/<sha256 of the text>.json, and each receipt
+// names it in selection.list, so a handover adds a fixed amount per task instead of the whole list per task (DH-2140).
+export const selectionRecord = (tasks) => { const text = canonical({ tasks }); return { hash: sha256(text), text, path: `handover-selections/${sha256(text)}.json` }; };
+export const SELECTION_RECORD = /^handover-selections\/([0-9a-f]{64})\.json$/;
+// The task ids of a stored list when its text hashes to its name and holds a nonempty unique list of task ids, else null.
+export function recordTasks(hash, text) {
+  if (typeof text !== 'string' || sha256(text) !== hash) return null;
+  let tasks;
+  try { tasks = JSON.parse(text)?.tasks; } catch { return null; }
+  const m = idList(tasks);
+  return m && tasks.length && m.unique && m.ids ? { tasks, set: m.set } : null;
 }

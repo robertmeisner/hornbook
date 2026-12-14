@@ -8,7 +8,7 @@
 
 - every live, paused or stale run of the project, of any workflow, also one started by hand and an integration run;
 - every active run that cannot be attributed to a repository;
-- every task hb's records show being launched (a launch proof with no run, or a launch line from the last five minutes) that no counted run names;
+- every task hb's records show being launched (a launch proof with no run, or a launch line from the last five minutes whose run the run list does not yet show ended) that no counted run names;
 - each pending build or groom the pump started, even before a launch record appears. A matching launch record, child log or live run uses the same place. The pump claims tasks one at a time and starts builds first. With two free places it can start two tasks together, up to four when space allows.
 - every other launch Archon has not named yet;
 - every start or handoff this cycle whose answer is held (below).

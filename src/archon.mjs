@@ -1511,13 +1511,14 @@ function recordInterrupted(project, runId, detail, actor, { cause, signal }) {
     } catch { /* the journal line still records the interrupted verdict */ }
   }
   const rows = journalLines(project).filter(row => row.run === runId);
+  const cancelledBy = cancellationCaller(rows);
   if (!rows.some(row => row.verdict === 'interrupted')) {
-    const cancelledBy = cancellationCaller(rows);
     appendRunsLine(project, { run: runId, workflow, verdict: 'interrupted', ...(release && { release }), cause, ...(signal && { signal }), by: actor,
       ...(cancelledBy && { cancelledBy }),
       at: detail.completed_at ?? new Date().toISOString(), ...(artifacts && { artifacts }) });
   }
-  const reason = `run ${runId} was stopped from outside${signal ? ` (${signal})` : ''}: ${cause}`;
+  // The run's own cancel request ended it (DH-2165): name the cancel and who asked, not an outside stop.
+  const reason = `run ${runId} was stopped ${cancelledBy ? `by hb run --cancel, requested by ${cancelledBy}` : 'from outside'}${signal ? ` (${signal})` : ''}: ${cause}`;
   return { run: runId, workflow, status: detail.status, verdict: 'interrupted', interrupted: true,
     cause, ...(signal && { signal }), problems: [reason], reason, exitCode: 1, recorded: null,
     message: `hb: ${reason}; recorded as interrupted and left out of the pass rate`, ...(artifacts && exists(artifacts) && { artifacts }) };

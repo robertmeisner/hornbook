@@ -691,6 +691,37 @@ test('a proven failed or completed status says the run had ended, and still exit
   for (const status of ['running', 'pending', 'paused', null]) assert.throws(() => cancelOutcome(UUID, status), /^Error: Archon reports .*process cleanup unconfirmed; to look for leftovers run: .*; check run/);
 });
 
+// DH-2165: a supervisor that stopped the run with the cancel marks its `failed` answer, and binds the mark with a proof of
+// its own; the status-only proof stays as it is, so an older caller still verifies the answer and keeps the old words.
+test('a proven cancel mark says the cancel stopped the run, and a mark the proof does not cover is refused', async (t) => {
+  const token = randomBytes(12).toString('hex');
+  const address = process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
+  const sign = (text) => createHmac('sha256', token).update(text).digest('hex');
+  let forge = false;
+  const answers = [];
+  const fake = net.createServer((socket) => { socket.on('data', (data) => {
+    const { challenge } = JSON.parse(String(data)); const status = 'failed';
+    const answer = { status, cleanup: 'process cleanup confirmed: no process hb can read has /w as its working folder', proof: sign(`${challenge}:${status}`),
+      stoppedByCancel: true, cancelProof: forge ? 'wrong' : sign(`${challenge}:${status}:stopped-by-cancel`) };
+    answers.push({ challenge, answer });
+    socket.end(JSON.stringify(answer));
+  }); });
+  await new Promise((resolve, reject) => { fake.once('error', reject); fake.listen(address, resolve); });
+  t.after(() => fake.close());
+  fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify({ launch: 'owned', run: UUID, host: os.hostname(), token }) + '\n');
+  const { cancelDetached } = await import('../src/detach.mjs');
+  await assert.rejects(cancelDetached(p, UUID), (err) => {
+    assert.equal(err.message, `the cancel stopped run ${UUID}: Archon reports it failed, not cancelled; process cleanup confirmed: no process hb can read has /w as its working folder`);
+    return true;
+  });
+  // A marked answer still verifies under today's status-only check, so an older caller reads it as before.
+  const [{ challenge, answer }] = answers;
+  assert.equal(answer.proof, sign(`${challenge}:failed`));
+  forge = true;
+  await assert.rejects(cancelDetached(p, UUID), /^Error: cannot confirm supervisor cancellation: /);
+  assert.equal(calls('cancel').length, 0);
+});
+
 test('a signal before the run id is printed saves the generated task branch proof', async () => {
   const { project } = setup();
   fs.cpSync(path.join(p, '.harness/releases/test'), path.join(project, '.harness/releases/test'), { recursive: true });

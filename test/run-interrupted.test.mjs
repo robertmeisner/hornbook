@@ -14,6 +14,7 @@ const OTHER = '00000000-0000-4000-8000-000000000192';
 const SPENT = '00000000-0000-4000-8000-000000000193';
 const SOURCE = '00000000-0000-4000-8000-000000000194';
 const ADOPTER = '00000000-0000-4000-8000-000000000195';
+const CANCELLED = '00000000-0000-4000-8000-000000000196';
 const ACTOR = 'claude:coord';
 const originalEnv = Object.fromEntries(['HB_HOME', 'ARCHON_HOME', 'NODE_OPTIONS', 'HB_READONLY'].map((k) => [k, process.env[k]]));
 afterEach(() => {
@@ -53,6 +54,8 @@ test('a process_terminated run is recorded once as interrupted with Archon cause
   const { project: p, lines } = project(R, terminated);
   const first = await checkRun(p, R, ACTOR);
   assert.equal(first.verdict, 'interrupted');
+  // DH-2165: with no cancel-request line in the journal the reason keeps naming an outside stop.
+  assert.equal(first.reason, `run ${R} was stopped from outside (SIGTERM): Process terminated (SIGTERM)`);
   const once = lines();
   assert.equal(once.length, 1, JSON.stringify(once));
   assert.equal(once[0].verdict, 'interrupted');
@@ -66,6 +69,19 @@ test('a process_terminated run is recorded once as interrupted with Archon cause
   // A second check of the same run adds no line.
   assert.equal((await checkRun(p, R, ACTOR)).verdict, 'interrupted');
   assert.equal(lines().length, 1, JSON.stringify(lines()));
+});
+
+// DH-2165: a run whose journal holds the cancel-request line for its launch was stopped by hb run --cancel, and the
+// recorded reason names it and its requester; the journal line keeps its fields.
+test('a process_terminated run its own cancel request stopped is recorded as stopped by hb run --cancel', async () => {
+  const { project: p, lines } = project(CANCELLED, terminated);
+  appendRunsLine(p, { launch: 'cancelled-launch', run: CANCELLED, at: '2026-11-29T09:58:00Z' });
+  appendRunsLine(p, { run: CANCELLED, cancelLaunch: 'cancelled-launch', cancelledBy: 'human:pat', at: '2026-11-29T09:59:00Z' });
+  const result = await checkRun(p, CANCELLED, ACTOR);
+  assert.equal(result.verdict, 'interrupted', JSON.stringify(result));
+  assert.equal(result.reason, `run ${CANCELLED} was stopped by hb run --cancel, requested by human:pat (SIGTERM): Process terminated (SIGTERM)`);
+  assert.ok(!result.message.includes('stopped from outside'), result.message);
+  assert.deepEqual(lines().map((row) => [row.verdict, row.signal, row.cancelledBy]), [['interrupted', 'SIGTERM', 'human:pat']]);
 });
 
 test('a detail with another stop reason is not recorded by the interrupted path', async () => {

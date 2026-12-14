@@ -15,7 +15,7 @@ const project = () => {
   fs.writeFileSync(path.join(statePath(dir), 'runs.jsonl'), '');
   return dir;
 };
-const child = () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { stdio: 'ignore' });
+const child = () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e9)'], { stdio: 'ignore', windowsHide: true });
 
 // Windows has no ps, so the start time cannot be read there and the log counts while the process is alive, as before.
 test('an old log whose process number now names a newer program holds no place', { skip: process.platform === 'win32' && 'no start time on Windows' }, () => {

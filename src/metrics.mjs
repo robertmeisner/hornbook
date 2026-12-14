@@ -15,8 +15,11 @@ import { costMeasures, costRows, receiptLinks, runUsage, taskId } from './metric
 import { cohortSummary, cohortWindow, observedKind, readCohorts, recordedProfile, sliceWindow } from './metrics-cohorts.mjs';
 import { LATER_FIX_MEASURES } from './metrics-later-fixes.mjs';
 import { headline, releasesIn } from './metrics-headline.mjs';
+import { poolCatalogue, poolRows, readRunPool, spendLine, spendPerTask } from './metrics-pool.mjs';
+import { codexSessionsDir } from './quota.mjs';
 import { readRunJournal, rounds, runJournalRows, runRecordReader } from './runs.mjs';
 import { bareFileName } from './util.mjs';
+import { sharedTranscriptReads } from './evidence.mjs';
 import { activeWallMs } from './run-wall.mjs';
 
 export const NS_PER_MS = 1000000n;
@@ -103,7 +106,7 @@ export const evidenceCodeHash = () => {
   }
   if (evidenceCode === undefined) {
     try {
-      evidenceCode = createHash('sha256').update(['./metrics-tools.mjs', './evidence.mjs', './names.mjs', './util.mjs']
+      evidenceCode = createHash('sha256').update(['./metrics-tools.mjs', './metrics-pool.mjs', './evidence.mjs', './names.mjs', './util.mjs']
         .map(f => fs.readFileSync(new URL(f, import.meta.url), 'utf8')).join('\0')).digest('hex');
     } catch { evidenceCode = null; }
   }
@@ -249,20 +252,24 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     const claudeConfig = claudeConfigByRun.get(entry.run) ?? (object(entry.claudeConfig) ? entry.claudeConfig : null);
     let recordStat = null;
     try { const s = fs.statSync(path.join(artifactsDir, 'run-record.json')); recordStat = [s.size, s.mtimeMs]; } catch { /* not kept */ }
-    const key = recordStat && evidenceCodeHash() && JSON.stringify([evidenceCodeHash(), entry.attempt ?? null, recordStat, claudeConfig?.dir ?? null, home ?? os.homedir(), workflow, task, artifactsDir]);
-    let toolEvidence = key ? kept.get(entry.run, key) : undefined;
-    if (!Array.isArray(toolEvidence?.steps) || !object(toolEvidence.sourceStats)) {
+    const codexSessions = codexSessionsDir(process.env, home ?? os.homedir());
+    const key = recordStat && evidenceCodeHash() && JSON.stringify([evidenceCodeHash(), entry.attempt ?? null, recordStat, claudeConfig?.dir ?? null, home ?? os.homedir(), codexSessions, workflow, task, artifactsDir]);
+    // The tool evidence and the pool reading (DH-2143) of a finished run are kept together: its files no longer change.
+    let stored = key ? kept.get(entry.run, key) : undefined;
+    if (!Array.isArray(stored?.steps) || !object(stored.sourceStats) || !object(stored.pool)) {
       const paths = new Map();
-      toolEvidence = collectRunToolEvidence({
-        run: entry.run, workflow, task, artifacts: artifactsDir, record, claudeConfig,
-        ...(home !== undefined && { home }), onPath: kept.track(paths),
-      });
-      if (key) kept.put(entry.run, key, paths, toolEvidence);
+      const onPath = kept.track(paths);
+      stored = sharedTranscriptReads(() => ({
+        ...collectRunToolEvidence({ run: entry.run, workflow, task, artifacts: artifactsDir, record, claudeConfig, ...(home !== undefined && { home }), onPath }),
+        pool: readRunPool({ artifacts: artifactsDir, record, claudeConfig, ...(home !== undefined && { home }), codexSessions, onPath }),
+      }));
+      if (key) kept.put(entry.run, key, paths, stored);
     }
+    const { pool, ...toolEvidence } = stored;
     const provenanceTask = typeof record.provenance?.task === 'string' ? record.provenance.task.match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] : null;
     const usage = runUsage(record, [...launchTasks.get(entry.run) ?? [], ...receipts.links.get(entry.run) ?? [], provenanceTask]);
     const wallMs = completedAt !== null && completedAt > startedAt ? activeWallMs(record) : null;
-    runs.push({ run: entry.run, profile, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: object(record.bindings) ? record.bindings : null, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, usage, wallMs,
+    runs.push({ run: entry.run, profile, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: object(record.bindings) ? record.bindings : null, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, pool, usage, wallMs,
       timing: readBuildTiming(artifactsDir, entry.run), steps: readStepTiming(record, usage.nodes),
       // Review rounds and the check-inapplicability declaration are read here, so the build measures share runs report's rule.
       rounds: rounds(workflow, record), checkApplicable: record.checksNotApplicable?.state !== 'not-applicable' });
@@ -335,6 +342,7 @@ export const metricCatalogue = {
   ...reliabilityCatalogue,
   ...qualityCatalogue,
   ...timingCatalogue,
+  ...poolCatalogue,
 };
 
 // The start of the UTC day, or the Monday-starting UTC week, that holds `time`.
@@ -390,6 +398,7 @@ export function countWindow(sources, [since, until], by) {
   rows.push(...qualityRows(sources, [since, until], by, { DAY, floorDiv, iso, timestamp }));
   const timing = computeTiming(sources, [since, until], by, { groupKeyOf, groupDimensionsOf });
   rows.push(...timingRows(timing));
+  rows.push(...poolRows(entries));
   const toolWindow = aggregateToolWindow(sources, [since, until], by, { groupKeyOf, groupDimensionsOf });
   rows.push(...toolWindow.catalogueRows);
   return {
@@ -413,6 +422,9 @@ export function metricsReport(projects, windows, by) {
     const keys = [...new Set([...current.cohorts, ...previous.cohorts])];
     current.headline = headline(sources, windows.current, keys);
     previous.headline = headline(sources, windows.previous, keys);
+    // DH-2143: beside the headline's median USD per task, each cohort's run USD over its tasks completed in the window.
+    current.spendPerTask = spendPerTask(sources, windows.current, keys);
+    previous.spendPerTask = spendPerTask(sources, windows.previous, keys);
     return { project, coverage: sources.coverage, ...cohortSummary(sources, [previous, current]), releases: releasesIn(sources.activations, [windows.previous[0], windows.current[1]]), current, previous };
   }) };
 }
@@ -446,6 +458,7 @@ function baseCells({ measureId, dimensions: d, value, sampleSize, eligibleCount,
   }
   const parts = [];
   if (Object.hasOwn(d, 'task')) parts.push(['Task', d.task ?? 'unattributed']);
+  if (Object.hasOwn(d, 'role')) parts.push(['Role', d.role]);
   if (Object.hasOwn(d, 'node')) parts.push(['Step', `${d.workflow} ${d.node}`]);
   else if (d.workflow) parts.push(['Workflow', d.workflow]);
   if (Object.hasOwn(d, 'provider')) parts.push(['Model', d.provider === null ? 'unattributed' : `${d.provider} ${d.model} effort ${d.effort}`]);
@@ -571,7 +584,8 @@ export function formatMetrics(report) {
       for (const key of keys) {
         const entry = p.cohorts.find(c => c.key === key);
         const classes = entry?.steps?.length ? `; classes ${entry.steps.map(s => `${s.step} ${s.class}`).join(', ')}` : '';
-        lines.push(`Cohort ${textLabel(key)}${classes}`, ...windowLines(sliceWindow(w, key)));
+        const spend = spendLine(w.spendPerTask?.[key]);
+        lines.push(`Cohort ${textLabel(key)}${classes}`, ...(spend ? [spend] : []), ...windowLines(sliceWindow(w, key)));
       }
     }
   }

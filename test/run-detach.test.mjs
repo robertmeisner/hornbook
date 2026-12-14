@@ -982,7 +982,12 @@ for (const cancel of [true, false]) {
     const r = await launch();
     assert.ok(r.started, JSON.stringify(r));
     const run = await peer('run');
-    if (cancel) await assert.rejects(cancelDetached(p, UUID, { actor: 'human:pat' }), /already ended as failed/);
+    // DH-2165: the cancel stopped the run mid-step, and the answer says so rather than that the run had already ended.
+    if (cancel) await assert.rejects(cancelDetached(p, UUID, { actor: 'human:pat' }), (err) => {
+      assert.ok(err.message.startsWith(`the cancel stopped run ${UUID}`), err.message);
+      assert.ok(!err.message.includes('had already ended'), err.message);
+      return true;
+    });
     else process.kill(run.pid, 'SIGTERM');
     const row = await until(() => verdictLines()[0], 'interrupted verdict');
     assert.equal(row.verdict, 'interrupted');

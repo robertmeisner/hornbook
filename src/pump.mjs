@@ -60,6 +60,9 @@ const IDLE_MS = 15 * 60000;
 // After hb task scope-change --regrill the PO edits and saves the text; a groom started sooner would be refused whole
 // when it is recorded, so the pump waits this long after the scope-change before it grooms the task again.
 const REGRILL_WAIT_MS = 10 * 60 * 1000;
+// After a groom that left advice findings, the pump waits this long from its newest grill before it approves READY, so
+// the PO can write guidance first (DH-2146).
+const ADVICE_WAIT_MS = 3 * 60 * 1000;
 // A task whose launch line is this recent is still being launched: the cycle's Archon list may not show its run yet.
 const LAUNCH_HOLD_MS = 5 * 60000;
 // Under pump.release a landed lane's conflict repairs wait at most this long for the release after the landing (DH-1856).
@@ -159,7 +162,8 @@ export function launchOutcomes(project) {
 //   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?, profile?, subject?) -> { run } | { noWork } | refusal
 //   propose(n) -> { ids, free, waits }: up to n READY tasks hb task next would claim, the ledger's free places, and the
 //   READY tasks it passed over for a dependency as [{ id, list }] (proposalOf; waits may be missing from a fake), and
-//   holds?: those held back by a claimed task's overlapping paths as [{ id, other, paths }]
+//   holds?: those held back by a claimed task's overlapping paths as [{ id, other, paths }], and held?: those under a start
+//   hold as [{ id, reason, until }]
 //   rolesBatch?(ids) -> roles in request order, with an empty object for each unreadable task
 //   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task
 //   refresh(id) -> the reply of hb task refresh: { outcome, release: { from, to } }, or throws its refusal
@@ -614,6 +618,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     let s, roles, drafts, accepted;
     try { s = io.status(id); roles = io.roles(id); drafts = io.splitDrafts?.(id, roles.version); accepted = io.acceptedBlockers?.(id, roles.version) ?? []; } catch (e) { return `it could not be read: ${String(e.message).slice(0, 200)}`; }
     if (['READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE', 'DONE', 'CLOSED'].includes(s?.stage)) return null;
+    if (s?.startHold) return `it is held: ${s.startHold.reason}`;
     const reasons = s?.gates?.find((g) => g.into === 'READY')?.reasons ?? [];
     if (s?.stage !== 'REFINING' || s.condition || reasons.length !== 1 || reasons[0] !== 'no PO approval for the current version') return `its READY gate needs more: ${reasons.join('; ') || s?.stage}`;
     if (s.open?.task?.length) return 'it has open task findings';
@@ -623,6 +628,10 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     // An accepted finding is a fault the text still holds until a new version or a later groom round (DH-1971).
     if (accepted.length) return `its counted adjudication accepted the blocker finding${accepted.length === 1 ? '' : 's'} ${accepted.map((f) => `${f.receipt}#${f.finding}`).join(', ')}, which no new version or groom has addressed; groom ${id} again (hb run hornbook-groom --task ${id} --as <coordinator>) or approve READY by hand`;
     if (!poOf(id, roles)) return `${actor} is neither the PO of ${id} (${roles?.po || 'none'}) nor a PO delegate it recorded`;
+    // The advice wait (DH-2146) runs on this cycle's clock from the newest grill at the current version (groomedAt).
+    const advice = s.advice?.length ?? 0;
+    const from = advice ? Date.parse(s.groomedAt) + ADVICE_WAIT_MS : NaN;
+    if (now < from) return `its groom left ${advice} advice finding(s); the pump approves it from ${new Date(from).toISOString().slice(0, 19).replace('T', ' ')} UTC unless it is held`;
     const channel = `approved by hb pump --land under the ledger setting pumpConfirm: the READY gate of ${id} missed only the PO approval of version ${roles.version}; READY recorded by ${actor} as the PO of ${id} or a PO delegate it recorded`;
     try { await io.ready(id, roles.version, channel); } catch (e) { return `READY was refused: ${String(e.message).slice(0, 300)}`; }
     say(`recorded READY for ${id} under pumpConfirm: its groom left only the PO approval missing`);
@@ -636,7 +645,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (d.kind !== 'acceptance') waits.add(d.task);
     if (why === true) continue;
     const what = d.kind === 'po-approval' ? 'READY approval' : d.kind === 'acceptance' ? 'acceptance' : 'an owner answer';
-    ask(`${d.kind}:${d.task}`, d.task, what, `${d.kind}:${d.task}`, d.kind === 'po-approval' ? `approve READY for ${d.task}: hb task ready ${d.task} --channel "<approval>" --as <po>${why ? ` (not approved by the pump: ${why})` : ''}`
+    const kind = typeof why !== 'string' ? '' : why.startsWith('it is held: ') ? ':held' : why.startsWith('its groom left ') ? ':advice' : '';
+    ask(`${d.kind}:${d.task}`, d.task, what, `${d.kind}:${d.task}${kind}`, d.kind === 'po-approval' ? `approve READY for ${d.task}: hb task ready ${d.task} --channel "<approval>" --as <po>${why ? ` (not approved by the pump: ${why})` : ''}`
       : d.kind === 'acceptance' ? `${d.task} waits for acceptance: ${d.text}` : `${d.task} has an open question for the owner: ${d.text}`);
   }
   // The pump's own claim that waits for a build and has been quiet for IDLE_MS: at IMPLEMENTING, or at REVIEW for want of
@@ -866,6 +876,9 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     let roles;
     try { roles = io.roles(id); } catch (e) { return `its roles could not be read: ${e.message}`; }
     if (!poOf(id, roles)) return `${actor} is neither the PO of ${id} (${roles?.po || 'none'}) nor a PO delegate it recorded`;
+    let held = null;
+    try { held = io.status?.(id)?.startHold; } catch { /* an unreadable status holds nothing: the READY write still checks the task */ }
+    if (held) return `it is held: ${held.reason}`;
     let out;
     try { out = await io.check(run.id); } catch (e) { return `it could not be read: ${e.message}`; }
     let proposal;
@@ -967,6 +980,10 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
             need(`ready-wait:${w.id}:${dep}:${list}`, `${w.id} is READY and waits on ${dep}, which cannot move: ${why}; decide the order: override the dependency with hb task override ${w.id} --dependency ${dep} --reason <why>, or clear the hold or resume ${dep}`);
           }
           if (!stuck) tell(`ready-wait:${w.id}:${list}`, `${w.id} is READY and waits (${list}); this pump builds it once each dependency is DONE or overridden with hb task override ${w.id} --dependency <dep> --reason <why>`);
+        }
+        // A READY task under a start hold (DH-2146) is said once per hold; hb task next proposes it again once the hold lifts.
+        for (const h of proposed.held ?? []) {
+          tell(`start-hold:${h.id}:${h.reason}:${h.until ?? ''}`, `${h.id} is READY and held (${h.reason}); this pump builds it once ${h.until ? `${h.until} is DONE` : `hb task start-hold ${h.id} --clear --reason <why> is recorded`}`);
         }
         // A READY task held back because its paths overlap a claimed task's is said once per hold; a hold the reply no longer
         // lists is forgotten, so one that comes back, or names another task or other paths, is said again (DH-1966).
@@ -1662,7 +1679,13 @@ export function proposalOf(reply) {
       const paths = m ? m[2].split('; ').map((pair) => pair.match(/^([\s\S]*) \(\S+\) and [\s\S]* \(\S+\)$/)?.[1]).filter(Boolean) : [];
       return paths.length ? [{ id: s.id, other: m[1], paths: [...new Set(paths)] }] : [];
     }));
-  return { ids: reply.tasks.map((t) => t.id), free: reply.free, waits, ...(holds.length && { holds }) };
+  // held: the READY tasks under a start hold (`<id> is held: <reason>[ (until <task> is DONE)]`) as { id, reason, until } (DH-2146).
+  const held = skipped.filter((s) => s.reason?.startsWith(`${s.id} is held: `)).map((s) => {
+    const text = s.reason.slice(`${s.id} is held: `.length);
+    const m = text.match(/^([\s\S]*) \(until (\S+) is DONE\)$/);
+    return { id: s.id, reason: m ? m[1] : text, until: m ? m[2] : null };
+  });
+  return { ids: reply.tasks.map((t) => t.id), free: reply.free, waits, ...(holds.length && { holds }), ...(held.length && { held }) };
 }
 
 export const startArgs = (workflow, task, actor, profile, subject) => ['run', workflow, ...(task === undefined ? [] : ['--task', task]), '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', subject ?? 'task'] : workflow === 'hornbook-recheck' ? ['--subject', 'code'] : []), ...(profile === undefined ? [] : ['--profile', profile])];

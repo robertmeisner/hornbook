@@ -233,11 +233,19 @@ export function readLedger(repo, commit, cache) {
   return snap;
 }
 
-// The text of each blob in `blobs` into `known`, by one cat-file --batch; returns what `settings` (a blob id or undefined)
-// holds as hb.json, a diagnostic placeholder when it is not valid UTF-8 or cannot be read.
+// Blobs per cat-file --batch, so one answer stays well below the 256 MB buffer however large the ledger grows (DH-2139).
+const BLOB_CHUNK = 500;
+
+// The text of each blob in `blobs` into `known`, by one cat-file --batch per BLOB_CHUNK blobs; returns what `settings` (a
+// blob id or undefined) holds as hb.json, a diagnostic placeholder when it is not valid UTF-8 or cannot be read.
 function catBlobs(repo, blobs, settings, known) {
   let settingsText;
-  if (!blobs.length) return settingsText;
+  for (let i = 0; i < blobs.length; i += BLOB_CHUNK) settingsText = catChunk(repo, blobs.slice(i, i + BLOB_CHUNK), settings, known) ?? settingsText;
+  return settingsText;
+}
+
+function catChunk(repo, blobs, settings, known) {
+  let settingsText;
   const buf = spawnGit(['cat-file', '--batch'], { cwd: repo, input: `${blobs.join('\n')}\n`, maxBuffer: 1 << 28, env: callEnv, windowsHide: true }).stdout;
   let pos = 0;
   for (const blob of blobs) {

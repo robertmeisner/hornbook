@@ -3,7 +3,7 @@
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
 import { documents } from './lib/documents.mjs';
 import { authorizationProblems, authorizationStatement, freezeSelection, handoverRequest, recordTasks, selectionRecord } from './lib/handover.mjs';
-import { fastLaneSettings, fastLaneDiff, fastLaneCriteriaProblem, fastLaneHarnessProblem, fastLaneProposal } from './lib/fast-lane.mjs';
+import { fastLaneSettings, fastLaneDiff, fastLaneCriteriaProblem, fastLaneEmptyFields, fastLaneHarnessProblem, fastLaneProposal } from './lib/fast-lane.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -2768,8 +2768,11 @@ const commands = {
         if (!proposal?.eligible) throw refuse(proposal?.reasons.join('; ') || 'no eligible fast lane proposal for this task version');
       } else {
         if (opts.attest !== 'observable') throw refuse('use --attest observable after inspecting every criterion');
-        const problem = fastLaneCriteriaProblem(t) ?? fastLaneHarnessProblem(t, call.project);
-        if (problem) throw refuse(problem);
+        // Every problem in one line, so one pass fixes the card: a choice made before the fields are filled is dropped
+        // when they are, since filling them makes a new task version (DH-2149).
+        const empty = fastLaneEmptyFields(t);
+        const problems = [fastLaneCriteriaProblem(t), empty.length && `required fields are empty: ${empty.join(', ')}`, fastLaneHarnessProblem(t, call.project)].filter(Boolean);
+        if (problems.length) throw refuse(problems.join('; ') + (empty.length ? `; fill them, save the task with hb task save ${id}, then run this command again` : ''));
       }
       // Older task scripts recognize observable selections and tolerate an extra basis field.
       return { message: `Select fast lane for ${id}`, changes: [newReceipt('fast-lane', id, {

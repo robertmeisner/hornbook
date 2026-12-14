@@ -346,3 +346,16 @@ test('split\'s role rule refuses an agent-pool default for a pool role a person 
   assert.equal(handedOverRoleValue({ ...role, current: 'human:taker', original: 'pool:any', parentValue: 'pool:any', draft: 'pool:any', replacement: 'pool:any' }), 'pool:any');
   assert.equal(handedOverRoleValue({ original: 'codex:old', parentValue: 'codex:old', draft: 'codex:old', replacement: 'codex:old', current: 'claude:new' }), null);
 });
+
+// DH-2162: one damaged runs.jsonl line (NUL bytes, as a cut write leaves) no longer hides the recorded groom run.
+test('split skips a damaged run-history line and still finds or misses the named run', () => {
+  const p = setup(1);
+  prepareParent(p.project, 'DH-1');
+  const version = task(p.project, ['status', 'DH-1', '--json']).version;
+  fs.appendFileSync(path.join(p.project, '.harness/runs.jsonl'), '\0\0\0\0{"run":\n');
+  refuses(p, ['split', 'DH-1', '--run', 'no-such-run'], /cannot find hornbook-groom run no-such-run/);
+  const good = writeRun(p.project, 'DH-1', { version });
+  const out = task(p.project, ['split', 'DH-1', '--run', good.run], { as: PO });
+  assert.ok(out.includes('DH-2') && out.includes('DH-3'), out);
+  for (const id of ['DH-2', 'DH-3']) assert.ok(task(p.project, ['show', id, '--json']).raw.includes('parent_task_id: DH-1'), id);
+});

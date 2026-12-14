@@ -2005,8 +2005,9 @@ const commands = {
       // The run must be the exact hornbook-groom run runs.jsonl recorded, with its artifacts and no problems.
       let line = null;
       try {
-        const lines = fs.readFileSync(statePath(call.project, 'runs.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse);
-        line = lines.filter((r) => r.run === run && currentWorkflow(r.workflow) === 'hornbook-groom' && r.artifacts).at(-1);
+        // Each line on its own, as runRows reads them: one damaged line must not hide the run (DH-2162).
+        const lines = fs.readFileSync(statePath(call.project, 'runs.jsonl'), 'utf8').split('\n').map((l) => { try { return JSON.parse(l); } catch { return null; } });
+        line = lines.filter((r) => r?.run === run && currentWorkflow(r.workflow) === 'hornbook-groom' && r.artifacts).at(-1);
       } catch { /* reported below */ }
       if (!line) throw refuse(`cannot find hornbook-groom run ${run} in ${stateRel(call.project, 'runs.jsonl')}; nothing written`);
       const artifacts = line.artifacts;

@@ -8,7 +8,7 @@
 hb pump --as claude:coordinator --economy --land --continuous
 ```
 
-The pump reads `agentPool` once, when it starts; a changed setting takes effect when the pump starts again. Its start line says `economy` with the pool's total and role caps, and its status file (`monitor/pump-status.json`) records `economy: true`. A pump that re-executes on a release or hb change, finite or `--continuous`, keeps `--economy`.
+The pump reads `agentPool` once, when it starts; a changed setting takes effect when the pump starts again. Its start line says `economy` with the pool's total and role caps, and its status file (`monitor/pump-status.json`) records `economy: true` with the pool's caps. While it runs, `hb brief` names the pool on its `pump:` line in the start line's words (for example `economy: agent pool total 5, build 2, small-fix 1, refine 1, landing`) in place of builds and grooms, and its build move counts the build role's places. A pump that re-executes on a release or hb change, finite or `--continuous`, keeps `--economy`.
 
 **How it counts places.** An agent holds a pool place only while one of its steps runs, so the pump counts runs, not pool records. Before each start, claim and handoff of a build or groom it counts afresh, as [`--total`](pump-total.md) does, each run or launch once:
 

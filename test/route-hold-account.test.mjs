@@ -200,8 +200,9 @@ test('a launch through hb on the other login starts, and the limited login is re
   assert.ok(refusal.startsWith(`nothing launched: ${route} is held`), refusal);
   assert.ok(refusal.includes('until 2099-01-01T09:00:00.000Z'), refusal);
   assert.ok(refusal.includes(`account ${A.slice(0, 12)}`), refusal);
+  assert.equal(refusal.includes(A), false, 'the refusal names only the digest prefix');
+  assert.equal(JSON.parse(storedText(p))[route].account, A, 'route-holds.json keeps the digest under the route key');
   for (const text of [refusal, storedText(p)]) {
-    assert.equal(text.includes(A), false, 'only the digest prefix is named');
     for (const folder of Object.values(folders)) assert.equal(text.includes(folder), false, text);
   }
   noPrivate([refusal, storedText(p)]);

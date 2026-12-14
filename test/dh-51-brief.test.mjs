@@ -495,7 +495,7 @@ describe('hb brief: the whole project', () => {
     ]) });
     assert.deepEqual(result.runs.active, [
       { id: '11111111', workflow: 'hornbook-task', task: 'DH-7', status: 'running', currentStep: 'implement', elapsed: '1h 30m' },
-      { id: '22222222', workflow: 'hornbook-adjudicate', task: 'Look', status: 'pending', currentStep: null, elapsed: '5m' },
+      { id: '22222222', workflow: 'hornbook-adjudicate', task: null, status: 'pending', currentStep: null, elapsed: '5m' },
       { id: '33333333', workflow: 'hornbook-task', task: null, status: 'paused', currentStep: null, elapsed: null },
     ]);
     assert.match(briefText(result), /runs in progress\n {2}11111111 hornbook-task DH-7 running step implement elapsed 1h 30m/);

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { NORMATIVE_SECTIONS, STATUSES, parseTask, parseYaml, sha256, taskVersion } from './format.mjs';
 import { commonDir, historyAnswers, isId, keptReplay } from './cache.mjs';
 import { BRANCH } from './ledger.mjs';
+import { SELECTION_RECORD } from './handover.mjs';
 import { patchId as computePatchId } from './patch-id.mjs';
 import { resolveWorkflowRoute, workflowConfig } from './remotes.mjs';
 import {
@@ -110,6 +111,7 @@ const isRelevantPath = (p) => (
   || p === 'hb.json'
   || p.startsWith('hb.json/')
   || /^versions\/[0-9a-f]{64}\.json$/.test(p)
+  || SELECTION_RECORD.test(p)
   || /^tasks\/[^/]+\.md$/.test(p)
   || /^receipts\/[^/]+\/[^/]+\.json$/.test(p)
 );
@@ -343,7 +345,7 @@ function replayPoint(commitIndex, configTextLog, taskPointLog) {
 }
 
 // The tip model's fields that are data; the others are readers and caches a reused replay builds anew.
-const MODEL_DATA = ['tasks', 'receipts', 'errors', 'taskErrors', 'newer', 'versions', 'versionRaw', 'config', 'hb', 'hbError', 'defaults',
+const MODEL_DATA = ['tasks', 'receipts', 'errors', 'taskErrors', 'newer', 'versions', 'versionRaw', 'handoverLists', 'config', 'hb', 'hbError', 'defaults',
   'parents', 'children', 'linkProblems', 'parentLoops'];
 // The tip model with its readers and empty caches, as the replay builds it.
 const tipModelOf = (data, ask, point, route) => ({
@@ -485,15 +487,16 @@ function replayLedger(project, answers, kept) {
   const { configTextLog = [], taskPointLog = new Map() } = saved ?? {};
   const point = replayPoint(commitIndex, configTextLog, taskPointLog);
 
-  const { tasks = new Map(), receipts = new Map(), versions = new Set(), versionRaw = new Map() } = saved?.model ?? {};
+  const { tasks = new Map(), receipts = new Map(), versions = new Set(), versionRaw = new Map(), handoverLists = new Map() } = saved?.model ?? {};
   let { config = {}, defaults = {}, hb = {}, hbError = null } = saved?.model ?? {};
   const { fileToTaskId = new Map(), fileToReceipt = new Map(), receiptOrder = new Map(),
     versionUsers = new Map(), hbSubPaths = new Set(), brokenPaths = new Set(),
     prevStage = new Map(), trackers = new Map() } = state;
   let { nextReceiptIndex = 0, configText = '', defaultsError = false, openDataGapStart = null } = state;
 
+  // versionUsers: the tasks whose receipts name a hash, a version snapshot's or a handover's stored task list.
   const trackReceiptVersions = (taskId, data) => {
-    for (const v of [data.from, data.to, data.taskVersion]) {
+    for (const v of [data.from, data.to, data.taskVersion, data.selection?.list]) {
       if (typeof v === 'string' && v.length === 64) {
         let set = versionUsers.get(v);
         if (!set) { set = new Set(); versionUsers.set(v, set); }
@@ -527,6 +530,7 @@ function replayLedger(project, answers, kept) {
     newer: [],
     versions,
     versionRaw,
+    handoverLists,
     config,
     hb,
     hbError,
@@ -751,6 +755,16 @@ function replayLedger(project, answers, kept) {
         }
         model.versionValues?.delete(ver);
         const users = versionUsers.get(ver);
+        if (users) for (const tid of users) dirtyTasks.add(tid);
+      } else if (SELECTION_RECORD.test(p)) {
+        // A handover's stored task list (DH-2140), kept as versionRaw is so a list from an earlier commit still resolves.
+        const hash = p.slice(20, -5);
+        if (ch.status === 'D') handoverLists.delete(hash);
+        else if (!ORDINARY_MODES.has(ch.mode) || missingBlobs.has(ch.oid)) {
+          brokenPaths.add(p);
+          handoverLists.delete(hash);
+        } else handoverLists.set(hash, blobTexts.get(ch.oid));
+        const users = versionUsers.get(hash);
         if (users) for (const tid of users) dirtyTasks.add(tid);
       } else if (/^tasks\/[^/]+\.md$/.test(p)) {
         const prevId = fileToTaskId.get(p);

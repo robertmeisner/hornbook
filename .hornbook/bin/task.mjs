@@ -2,7 +2,7 @@
 // hb task: backlog management on the hb/backlog ledger branch. Zero dependencies; shipped inside the pinned release.
 // Run it as a program, or call runSync() or run() to run one command in the calling process.
 import { documents } from './lib/documents.mjs';
-import { authorizationProblems, authorizationStatement, freezeSelection, handoverRequest } from './lib/handover.mjs';
+import { authorizationProblems, authorizationStatement, freezeSelection, handoverRequest, recordTasks, selectionRecord } from './lib/handover.mjs';
 import { fastLaneSettings, fastLaneDiff, fastLaneCriteriaProblem, fastLaneHarnessProblem, fastLaneProposal } from './lib/fast-lane.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -3711,21 +3711,29 @@ const commands = {
         && countedReceipts(model, r.task).valid.some((v) => v.file === r.file));
       if (recorded) {
         if (recorded.request !== request) throw refuse('this owner statement already has a frozen selection and roles; use the original request or new explicit owner words and source');
-        const frozen = canonical(recorded.selection);
-        const missing = recorded.selection.tasks.filter((id) => !model.tasks.has(id) || !countedReceipts(model, id).valid.some((r) =>
-          r.type === 'handover' && r.request === request && canonical(r.selection) === frozen));
+        // A receipt that names a stored list is compared by its list and revision, an inline one by its whole selection.
+        const { list, ledger } = recorded.selection, frozen = canonical(recorded.selection);
+        const same = list === undefined ? (r) => canonical(r.selection) === frozen : (r) => r.selection.list === list && r.selection.ledger === ledger;
+        const tasks = list === undefined ? recorded.selection.tasks : recordTasks(list, model.handoverLists.get(list))?.tasks ?? [];
+        const missing = tasks.filter((id) => !model.tasks.has(id) || !countedReceipts(model, id).valid.some((r) =>
+          r.type === 'handover' && r.request === request && same(r)));
         if (missing.length) throw refuse('handover has missing or ineffective evidence for ' + missing.join(', ') + '; nothing recorded; inspect the frozen batch without recreating historical appointments');
-        selection = recorded.selection; return null;
+        selection = { ...recorded.selection, tasks }; return null;
       }
       selection ??= freezeSelection(model, opts._);
+      // Every task of an all-task handover names the list, stored once (DH-2140); explicit task IDs stay inline.
+      const record = selection.requested[0] === '*' ? selectionRecord(selection.tasks) : null;
+      if (record) selection.list = record.hash;
       for (const id of selection.tasks) {
         const t = withOwner(model, task(model, id));
         if (!authorization.tasks.includes('*') && !authorization.tasks.includes(id)) throw refuse('owner authorization does not cover ' + id + '; nothing recorded');
         if (!handoverAuthority(roleReceipts(model, t), t, authorization)) throw refuse('owner authorization for ' + id + ' does not name its human owner; nothing recorded');
       }
-      const changes = selection.tasks.map((id) => newReceipt('handover', id, { scope: id, authorization, selection, request }, actor, 'appointee'));
+      const receipts = selection.tasks.map((id) => newReceipt('handover', id, { scope: id, authorization, selection: record ? { ...selection, tasks: [id] } : selection, request }, actor, 'appointee'));
+      // A list already on the ledger under its hash is reused; one whose text does not match makes the receipts not count.
+      const changes = record && !model.handoverLists.has(record.hash) ? [...receipts, [record.path, record.text]] : receipts;
       return { message: 'Owner-authorized handover of ' + selection.tasks.join(', ') + ' to ' + actor.id, changes, check: (after) => {
-        for (const [file, text] of changes) {
+        for (const [file, text] of receipts) {
           const id = JSON.parse(text).task;
           if (!countedReceipts(after, id).valid.some((r) => r.file === file)) throw refuse('handover of ' + id + ' did not count; nothing recorded');
           const beforeState = model.derived(id), afterState = after.derived(id);

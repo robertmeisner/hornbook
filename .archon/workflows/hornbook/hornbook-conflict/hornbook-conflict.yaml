@@ -13,14 +13,14 @@ nodes:
     bash: |
       set -euo pipefail
       held=$(node --input-type=module -e "import fs from 'node:fs';import {STATE_DIRS} from './.archon/workflows/hornbook/.shared/names.mjs';const d=STATE_DIRS.find((d)=>fs.existsSync(d+'/ledger.json'));process.stdout.write(d?String(JSON.parse(fs.readFileSync(d+'/ledger.json','utf8')).release):'')")
-      if [ "$held" = "hornbook-0.12.504" ]; then
-        node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.504 7ab44d1d756b881f3e6d38dda9a42dc2c9c8ca49898b749a6863d854a5a08191
+      if [ "$held" = "hornbook-0.12.505" ]; then
+        node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.505 4a8c0b2f0b70b7be5d9516ed29ea902c3c2f244ed1e256313354dc92fd5dbcab
         node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS"
       else
         head=$(git rev-parse --verify "${HB_WORKFLOW_REFS:-refs/remotes/origin}/${HB_INTEGRATION_BRANCH:?HB_INTEGRATION_BRANCH is not set}^{commit}")
         mkdir -p "$ARTIFACTS_DIR/release-gate"
         git archive "$head" .archon/workflows/hornbook/.shared | tar -x -C "$ARTIFACTS_DIR/release-gate"
-        node "$ARTIFACTS_DIR/release-gate/.archon/workflows/hornbook/.shared/gate.mjs" verify hornbook-0.12.504 7ab44d1d756b881f3e6d38dda9a42dc2c9c8ca49898b749a6863d854a5a08191 "$head"
+        node "$ARTIFACTS_DIR/release-gate/.archon/workflows/hornbook/.shared/gate.mjs" verify hornbook-0.12.505 4a8c0b2f0b70b7be5d9516ed29ea902c3c2f244ed1e256313354dc92fd5dbcab "$head"
         node "$ARTIFACTS_DIR/release-gate/.archon/workflows/hornbook/.shared/gate.mjs" provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS" "$head"
       fi
 

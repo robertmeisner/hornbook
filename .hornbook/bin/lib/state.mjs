@@ -1,7 +1,7 @@
 // Backlog model, receipt validation and derived state. Gates read only the model and the git objects receipts name.
 import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, sectionHashes, settleLine, sha256, taskVersion } from './format.mjs';
 import { isId } from './cache.mjs';
-import { HANDOVER_ROLES, handoverProblems } from './handover.mjs';
+import { HANDOVER_ROLES, handoverProblems, recordTasks, SELECTION_RECORD } from './handover.mjs';
 import { git, gitEnv } from './ledger.mjs';
 import { patchId as computePatchId } from './patch-id.mjs';
 import { fastLaneDiff, fastLaneSettings } from './fast-lane.mjs';
@@ -167,6 +167,8 @@ export function buildModel(files, order, store = null, blobs = null) {
   // Snapshot text, kept by version and parsed only when a path-change receipt needs values for a version no task file
   // holds any more. A large ledger reads with the same cost as before.
   const versionRaw = new Map();
+  // The stored task lists of all-task handovers, text by hash, checked only when a receipt names one (DH-2140).
+  const handoverLists = new Map();
   let config = {}, hb = {}, hbError = [...files.keys()].some((name) => name.startsWith('hb.json/')) ? 'hb.json must be a file containing an object' : null;
   let seq = order.size;
   for (const [name, text] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
@@ -183,6 +185,7 @@ export function buildModel(files, order, store = null, blobs = null) {
         versions.add(version);
         versionRaw.set(version, text);
       }
+      else if (SELECTION_RECORD.test(name)) handoverLists.set(name.slice(20, -5), text);
       else if (/^tasks\/[^/]+\.md$/.test(name)) {
         const blob = store && blobs?.get(name);
         const hit = blob ? store.get(blob, storedTask) : undefined;
@@ -227,7 +230,7 @@ export function buildModel(files, order, store = null, blobs = null) {
   for (const list of receipts.values()) list.sort((a, b) => a.order - b.order);
   let defaults = {};
   try { defaults = roleDefaults(files); } catch { /* an invalid setting names nobody */ }
-  return { tasks, receipts, errors, taskErrors, newer, versions, versionRaw, config, hb, hbError, defaults, pointState: newPointState(receipts), ...linkTasks(tasks) };
+  return { tasks, receipts, errors, taskErrors, newer, versions, versionRaw, handoverLists, config, hb, hbError, defaults, pointState: newPointState(receipts), ...linkTasks(tasks) };
 }
 
 export function admissionSetting(model) {
@@ -762,15 +765,31 @@ export function versionAt(model, commit, id) {
   return cache.get(commit).get(id) ?? null;
 }
 
+// The checked task list a handover names, kept per hash while the model holds the same text for it; null when the model
+// holds no such list or its text does not hash to its name.
+function storedList(model, hash) {
+  const text = model.handoverLists?.get(hash);
+  if (text === undefined) return null;
+  const memo = (model.handoverListMemo ??= new Map());
+  let m = memo.get(hash);
+  if (m?.text !== text) memo.set(hash, m = { text, list: recordTasks(hash, text) });
+  return m.list;
+}
+
 function handoverSelectionHolds(model, r) {
   if (!(model.point || model.history)) return false;
   const cache = (model.handoverSelections ??= new Map());
-  const key = canonical(r.selection);
+  // A stored list is checked at the frozen revision once per list and revision, an inline one once per selection.
+  const list = r.selection.list;
+  const key = list === undefined ? canonical(r.selection) : `${list}:${r.selection.ledger}`;
   try {
     if (r.commit && (!model.ask || model.ask.isAncestor(r.selection.ledger, r.commit) !== true)) return false;
+    const stored = list === undefined ? null : storedList(model, list);
+    if (list !== undefined && !stored?.set.has(r.task)) return false;
+    const tasks = stored?.tasks ?? r.selection.tasks;
     if (!cache.has(key)) {
-      if (model.point) pointRead(model, r.selection.tasks.map((id) => ({ kind: 'v', commit: r.selection.ledger, id, file: model.tasks.get(id)?.file })), true);
-      cache.set(key, r.selection.tasks.every((id) => versionAt(model, r.selection.ledger, id) !== null));
+      if (model.point) pointRead(model, tasks.map((id) => ({ kind: 'v', commit: r.selection.ledger, id, file: model.tasks.get(id)?.file })), true);
+      cache.set(key, tasks.every((id) => versionAt(model, r.selection.ledger, id) !== null));
     }
     return cache.get(key);
   } catch { cache.set(key, false); return false; }

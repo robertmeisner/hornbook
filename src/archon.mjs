@@ -3799,9 +3799,34 @@ function retirePending(project, run, id, by, why, now) {
   archonTry(bin, project, ['workflow', 'abandon', id], STATUS_READ_MS, env);
   const status = archonTry(bin, project, ['workflow', 'get', id, '--json'], STATUS_READ_MS, env)?.status ?? null;
   if (!TERMINAL_RUN.includes(status)) throw new Error(`run ${id} was asked to abandon, but Archon reports it ${status ?? 'unreadably'}, not settled; nothing recorded; run hb run --retire again once Archon reports it cancelled`);
-  const line = { run: id, workflow: run.workflow_name ?? run.workflow ?? detail.workflow_name ?? null, retired: true, reason: why, by, retiredAt: new Date().toISOString() };
+  const line = { run: id, workflow: run.workflow_name ?? run.workflow ?? detail.workflow_name ?? null, retired: true, reason: why, by, retiredAt: new Date().toISOString(), archonStatus: status };
   appendRunsLine(project, line);
   return line;
+}
+
+// Why a settled run's working folder cannot be retired away (DH-2163), or null: a linked run worktree holding uncommitted or
+// untracked files, or commits no branch other than the one it has checked out (local or remote-tracking) contains, or one
+// git cannot read. A missing folder holds nothing; a main checkout (a --no-worktree run) holds the person's work, not the run's.
+function unsavedWork(project, id, wt) {
+  if (!wt || !exists(wt)) return null;
+  const save = 'commit them to another branch, push them, or copy them out, then run hb run --retire again; nothing recorded';
+  const unreadable = `run ${id}'s working folder ${wt} cannot be read with git, so work kept only there is unknown; ${save}`;
+  const dirs = ['--git-dir', '--git-common-dir'].map((flag) => git(wt, 'rev-parse', '--path-format=absolute', flag));
+  if (!dirs.every((r) => r.ok)) return unreadable;
+  const [own, common] = dirs.map((r) => r.stdout.trim());
+  if (own === common || fs.realpathSync(wt) === fs.realpathSync(project)) return null;
+  const dirty = git(wt, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all');
+  if (!dirty.ok) return unreadable;
+  const files = dirty.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
+  if (files.length) return `run ${id}'s working folder ${wt} holds ${files.length} uncommitted file${files.length === 1 ? '' : 's'} (${files.slice(0, 20).join(', ')}${files.length > 20 ? ', …' : ''}); ${save}`;
+  const branch = git(wt, 'branch', '--show-current');
+  if (!branch.ok) return unreadable;
+  const name = branch.stdout.trim();
+  const ahead = git(wt, 'rev-list', '--count', 'HEAD', '--not', ...(name ? [`--exclude=${name}`] : []), '--branches', '--remotes');
+  if (!ahead.ok) return unreadable;
+  const count = Number(ahead.stdout.trim());
+  if (count) return `run ${id}'s working folder ${wt} holds ${count} commit${count === 1 ? '' : 's'} on ${name ? `branch ${name}` : 'a detached HEAD'} that no other branch contains; ${save}`;
+  return null;
 }
 
 export function retireSettledRun(project, { runId, actor, reason, runs, now = Date.now(), stageOf = (task) => taskScript(project, ['show', task, '--json']).derived?.stage } = {}) {
@@ -3815,10 +3840,12 @@ export function retireSettledRun(project, { runId, actor, reason, runs, now = Da
   const paused = run.status === 'paused';
   const pending = neverStarted(run, now);
   if (!TERMINAL_RUN.includes(run.status) && !paused && !pending) throw new Error(`run ${id} is ${run.status}, not settled; only a completed, failed or cancelled run, a paused run of a DONE or CLOSED task, or a pending run that never started (no execution owner, no current step, started over ${NEVER_STARTED_MS / 60000} minutes ago) can be retired; nothing recorded`);
+  // A settled run retired only by an older hb, without archonStatus, is retired once more to record it (DH-2163).
+  const terminal = TERMINAL_RUN.includes(run.status);
   for (const row of journalLines(project)) {
     if (row.run !== id) continue;
     const settled = settledRunLine(row);
-    if (!settled) continue;
+    if (!settled || (terminal && settled.verdict === 'retired' && row.archonStatus === undefined)) continue;
     throw new Error(settled.verdict === 'retired'
       ? `run ${id} is already retired; nothing recorded`
       : `run ${id} is already recorded with verdict ${settled.verdict}; nothing recorded`);
@@ -3839,7 +3866,10 @@ export function retireSettledRun(project, { runId, actor, reason, runs, now = Da
   let detail;
   try { detail = withRunHome(project, id, () => archonJson(project, ['workflow', 'get', id, '--verbose'], STATUS_READ_MS)); }
   catch (e) { throw new Error(`run ${id} cannot be read from Archon (${e.message}); nothing recorded`); }
-  if (!detail?.transcript_path) throw new Error(`run ${id} has no transcript_path, so its artifacts cannot be located; nothing recorded`);
+  if (!TERMINAL_RUN.includes(detail?.status)) throw new Error(`run ${id} is ${detail?.status ?? 'unreadable'} in Archon, not completed, failed or cancelled; nothing recorded`);
+  if (!detail.transcript_path) throw new Error(`run ${id} has no transcript_path, so its artifacts cannot be located; nothing recorded`);
+  const unsaved = unsavedWork(project, id, typeof detail.working_path === 'string' ? detail.working_path : '');
+  if (unsaved) throw new Error(unsaved);
   const artifacts = runArtifacts(detail, id);
   const provenance = (() => { try { return readJson(path.join(artifacts, 'provenance.json'), null); } catch { return null; } })();
   let problems = [];
@@ -3848,7 +3878,7 @@ export function retireSettledRun(project, { runId, actor, reason, runs, now = Da
     if (checked.release) throw new Error(`run ${id} has a readable provenance.json at ${artifacts}; its result can be checked: hb run --check ${id} --as ${by}; nothing recorded`);
     problems = checked.problems;
   }
-  const line = { run: id, workflow: run.workflow ?? detail.workflow_name ?? null, retired: true, reason: problems.length ? `${why} (hb run --check cannot verify its release: ${problems.join('; ')})` : why, by, retiredAt: new Date().toISOString() };
+  const line = { run: id, workflow: run.workflow ?? detail.workflow_name ?? null, retired: true, reason: problems.length ? `${why} (hb run --check cannot verify its release: ${problems.join('; ')})` : why, by, retiredAt: new Date().toISOString(), archonStatus: detail.status };
   appendRunsLine(project, line);
   return line;
 }

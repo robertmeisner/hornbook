@@ -289,3 +289,64 @@ test('a retired task build run is not cleared', t => {
   const { launch, retire } = retiredGroom(p, { launch: { workflow }, retire: { workflow } });
   refuses(p, file, prefix, cli, [launch, retire], /Unresolved journal launch/);
 });
+
+// DH-2163: old finished runs retired with the final status Archon reports (archonStatus) settle for the review, whatever
+// their workflow, also when the journal shows them paused or their launch names no task.
+const historical = { retired: true, reason: 'finished under an older release', by: coordinator, retiredAt: '2026-11-21T00:00:00.000Z' };
+function supervisorLaunch(p, run, wf, n, { task: named, exited = false } = {}) {
+  const name = `last-run-${n}-2-abcdef0${n}.log`, log = path.join(p, '.harness', name);
+  fs.writeFileSync(log, 'supervisor-pid 2147483647\n' + (exited ? 'archon exited 0\n' : ''));
+  return { launch: `${n}-2-abcdef0${n}`, run, workflow: wf, host: 'fixture', token: 'fixture', log, ...(named && { task: named }), at: '2026-11-10T00:00:00.000Z' };
+}
+const ids = { build: '11111111-2222-4333-8444-555555555551', groom: '11111111-2222-4333-8444-555555555552',
+  again: '11111111-2222-4333-8444-555555555553', merge: '11111111-2222-4333-8444-555555555554' };
+const listed = (root, runs) => writeJsonFile(root, 'listing', { total: runs.length, runs });
+
+test('old finished runs retired with a matching Archon status no longer block review and confirmation', t => {
+  const { p, root, file, recover } = fixture(t);
+  const lines = [
+    // A build later marked paused, whose supervisor was killed: its log has no archon exited line.
+    supervisorLaunch(p, ids.build, workflow, 3, { task: id }),
+    { run: ids.build, workflow, verdict: 'paused', at: '2026-11-11T00:00:00.000Z' },
+    { run: ids.build, workflow, ...historical, archonStatus: 'failed' },
+    // A refinement under the old name whose launch names no task.
+    supervisorLaunch(p, ids.groom, 'harness-groom', 4, { exited: true }),
+    { run: ids.groom, workflow: 'harness-groom', ...historical, archonStatus: 'completed' },
+    // A build launched, blocked, then started again with no later end.
+    supervisorLaunch(p, ids.again, workflow, 5, { task: id }),
+    { run: ids.again, workflow, verdict: 'blocked', at: '2026-11-12T00:00:00.000Z' },
+    supervisorLaunch(p, ids.again, workflow, 6, { task: id }),
+    { run: ids.again, workflow, ...historical, archonStatus: 'cancelled' },
+    // An integration with only its launch log line.
+    { run: ids.merge, workflow: 'harness-integrate', log: supervisorLaunch(p, ids.merge, 'harness-integrate', 7).log },
+    { run: ids.merge, workflow: 'harness-integrate', ...historical, archonStatus: 'completed' },
+  ];
+  for (const line of lines) appendRunsLine(p, line);
+  listed(root, [
+    { id: ids.build, workflow_name: 'harness-task', status: 'failed', user_message: 'Backlog task DH-1 (version old)' },
+    { id: ids.groom, workflow_name: 'harness-groom', status: 'completed' },
+    { id: ids.again, workflow_name: 'harness-task', status: 'cancelled', user_message: 'Backlog task DH-1 (version old)' },
+    { id: ids.merge, workflow_name: 'harness-integrate', status: 'completed' },
+  ]);
+  const before = fs.readFileSync(file);
+  const { acknowledgement } = recover();
+  assert.ok(fs.existsSync(acknowledgement));
+  assert.deepEqual(fs.readFileSync(file), before);
+});
+
+test('a retired run Archon lists otherwise, or not at all, or that started again, still blocks', t => {
+  const { p, root, file, prefix, cli } = fixture(t);
+  const launch = supervisorLaunch(p, ids.build, workflow, 3, { task: id });
+  const retire = { run: ids.build, workflow, ...historical, archonStatus: 'failed' };
+  const named = new RegExp(`retired run ${ids.build}`);
+  listed(root, [{ id: ids.build, workflow_name: workflow, status: 'cancelled', user_message: 'Backlog task DH-1 (version old)' }]);
+  refuses(p, file, prefix, cli, [launch, retire], named);
+  listed(root, []);
+  refuses(p, file, prefix, cli, [launch, retire], named);
+  listed(root, [{ id: ids.build, workflow_name: workflow, status: 'failed', user_message: 'Backlog task DH-1 (version old)' }]);
+  refuses(p, file, prefix, cli, [launch, retire, { ...launch, at: '2026-11-22T00:00:00.000Z' }], /Unresolved journal launch/);
+  // A refinement retired with a status is held to Archon's listing too.
+  const { launch: groomLaunch, retire: groomRetire } = retiredGroom(p);
+  listed(root, []);
+  refuses(p, file, prefix, cli, [groomLaunch, { ...groomRetire, archonStatus: 'completed' }], new RegExp(`retired run ${uuid}`));
+});

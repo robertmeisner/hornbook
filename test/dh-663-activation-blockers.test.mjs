@@ -82,7 +82,7 @@ test('a list Archon could not scope to the project counts only runs of this chec
   assert.deepEqual(held.map((line) => line.split(' ').slice(0, 3).join(' ')), ['integration run ours', 'run here (hornbook-task)']);
 });
 
-test('a launch Archon has not named holds while its process lives, however old, and says where to look', () => {
+test('a launch Archon has not named holds while its process lives and started before the log, and says where to look', () => {
   const dir = fresh('launch');
   const harness = path.join(dir, '.harness');
   fs.mkdirSync(harness);
@@ -92,7 +92,7 @@ test('a launch Archon has not named holds while its process lives, however old, 
   };
   log(`last-run-${process.pid}.log`, 'starting\n');                                       // a foreground launch of a live process
   log('last-run-1-2-aaaa.log', `supervisor-pid ${process.pid}\nheartbeat t now\n`);        // a supervisor that is alive
-  log('last-run-1-2-eeee.log', `supervisor-pid ${process.pid}\n`, 6 * 3600000);            // alive and silent for hours: still holds
+  log('last-run-1-2-eeee.log', `supervisor-pid ${process.pid}\n`, process.uptime() * 1000); // alive and silent since it started: still holds (DH-2150)
   log(`last-run-1-${process.pid}-ffff.log`, '');                                           // its supervisor has not written yet; its hb process lives
   log('last-run-1-2-bbbb.log', `supervisor-pid ${GONE}\n`);                                // its supervisor is gone
   log(`last-run-${GONE}.log`, 'starting\n');                                              // its hb run is gone

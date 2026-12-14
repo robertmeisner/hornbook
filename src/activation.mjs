@@ -2,6 +2,7 @@
 // the worktree holds that release's workflows and task script at the run's start commit, provenance.json names the
 // release, and the run is checked with that release's installed copy and the host recorded for it. So an activation
 // beside such a run is safe and is not held. Two kinds of run are not pinned that way, and they hold it until they end.
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,6 +24,24 @@ const holding = (status) => status === 'paused' || ACTIVE.includes(status);
 // last-run-<ms>-<hb pid>-<hex>.log (a supervised launch, whose supervisor writes its own pid into the log first).
 const LAUNCH_LOG = /^last-run-(?:\d+-)?(\d+)(?:-[0-9a-f]+)?\.log$/;
 
+// When a live process started, in ms, or null when it cannot be read: on Linux the boot time plus the start ticks
+// (USER_HZ is 100 for every Linux user-space ABI), elsewhere ps. Windows has no ps, so it answers null.
+function startedAt(pid) {
+  if (process.platform === 'linux') {
+    try {
+      const btime = Number(fs.readFileSync('/proc/stat', 'utf8').match(/^btime (\d+)$/m)?.[1]);
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const ticks = Number(stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/)[19]);
+      return btime > 0 && Number.isSafeInteger(ticks) ? btime * 1000 + ticks * 10 : null;
+    } catch { return null; }
+  }
+  const r = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
+  const at = r.status === 0 ? Date.parse(r.stdout.trim()) : NaN;
+  return Number.isFinite(at) ? at : null;
+}
+// A wall-clock step after a launch started moves its computed start by the step, so a start this close to the log counts.
+const CLOCK_SLACK_MS = 60_000;
+
 // Launches hb has started that Archon has not named yet, as { name, pid }. hb opens last-run-<launch>.log in the state folder
 // before it starts Archon, so the log is there before the run is in Archon's list; a run that has been named is found
 // in that list instead. A log is named when it holds Archon's run id or a line of the state folder's runs.jsonl points at it.
@@ -30,6 +49,7 @@ const LAUNCH_LOG = /^last-run-(?:\d+-)?(\d+)(?:-[0-9a-f]+)?\.log$/;
 // has written its pid, before that the hb process in the log's name. A log whose process is gone belongs to a launch
 // that has ended; a run it started is in Archon's list. So does a log that records Archon's end (the supervisor's
 // `archon exited <code>` line, anywhere in the log), even while its pid lives: that pid may now be an unrelated program.
+// So does a log last written before its live process started (DH-2150): the launch ended and its pid was reused.
 export function launchesInProgress(project, { protectedOnly = false } = {}) {
   const dir = statePath(project);
   let names;
@@ -52,7 +72,9 @@ export function launchesInProgress(project, { protectedOnly = false } = {}) {
       if (RUN_ID.test(text)) continue;
       const pid = Number(text.match(/^supervisor-pid (\d+)$/m)?.[1] ?? name.match(LAUNCH_LOG)[1]);
       // The whole log is read only for a live pid; the exit line is written last, past the start a long log keeps.
-      if (!gone(pid) && !/^archon exited /m.test(fs.readFileSync(path.join(dir, name), 'utf8'))) found.push({ name, pid });
+      if (gone(pid) || /^archon exited /m.test(fs.readFileSync(path.join(dir, name), 'utf8'))) continue;
+      const start = startedAt(pid);
+      if (start === null || start <= fs.statSync(path.join(dir, name)).mtimeMs + CLOCK_SLACK_MS) found.push({ name, pid });
     } catch { /* a log that went away while it was read */ }
   }
   return found;

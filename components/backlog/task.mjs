@@ -2968,10 +2968,11 @@ const commands = {
     const said = chatWords(opts);
     const channel = opts.channel ?? said?.source;
     if (!channel) throw new Error('ready needs --channel with the PO\'s words and where they were said');
-    let sizeWarning, goalFitMissing;
+    let sizeWarning, goalFitMissing, approved;
     let observations = [];
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
+      approved = null;
       if (!opts.decline) observations = taskObservations(model, id);
       // A refused decision writes nothing. The order: a parent, the actor, a paused task, then the run-text budget.
       const kids = model.children.get(id);
@@ -2996,6 +2997,11 @@ const commands = {
       // The pump's approval refuses a start hold in the ledger this write is built on, re-read on each retried write (DH-2160).
       const hold = opts.unlessHeld && !opts.decline && model.derived(id).startHold;
       if (hold) throw refuse(`${startHoldText(id, hold)}; nothing recorded`);
+      // An approval that already stands for this version is not given twice; the call names it and writes nothing (DH-2161).
+      if (!opts.decline && model.derived(id).gates.find((g) => g.into === 'READY')?.ok) {
+        const standing = countedReceipts(model, id).valid.filter((r) => r.type === 'po-decision' && versionContinues(model, id, r.taskVersion)).at(-1);
+        if (standing?.outcome === 'approve') { approved = { receipt: standing, version: t.version }; observations = []; return null; }
+      }
       const { chars, budget, over, largest } = sizeOf(t, model.hb);
       if (over && !opts.decline) throw refuse(`${id} run text is ${chars} characters, over the budget of ${budget}; largest sections: ${largest.map((s) => `${s.section} ${s.chars}`).join(', ')}; tighten it or split it`);
       const finding = taskCheckFinding(t, model.hb);
@@ -3016,6 +3022,10 @@ const commands = {
       };
       return { message: `PO decision on ${id}`, check, changes: [newReceipt('po-decision', id, { outcome: opts.decline ? 'decline' : 'approve', taskVersion: t.version, channel, ...(said && { said }) }, actor, 'po')] };
     });
+    if (approved) {
+      const { receipt: r, version } = approved;
+      return print(opts, { id, version, unchanged: true, approval: r.file }, `${id} is already approved at version ${version.slice(0, 12)} by ${decider(r).id} in ${r.file} (${r.at}); nothing recorded`);
+    }
     if (sizeWarning) out('stderr', `warning: ${id} ${sizeWarning}\n`);
     if (goalFitMissing) out('stderr', `warning: ${goalFitMissingText(id)}\n`);
     if (observations.length) out('stderr', `note: ${id}: ${observationLines(observations).join('\n')}\n`);

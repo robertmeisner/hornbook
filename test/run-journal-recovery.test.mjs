@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { appendRunsLine, prepareRun, removeMessageFile } from '../src/archon.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
-import { git, task, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, git, task, writeJsonFile } from './backlog-helpers.mjs';
 import { deliverProject, supervisorEnded, writeDeliveryArchonShim } from './deliver-fixture.mjs';
 
 const coordinator = 'claude:coord', actor = 'codex:w1', id = 'DH-1', workflow = 'hornbook-task';
@@ -369,4 +369,47 @@ test('a retired run hb clean moved to cancelled settles for the review; another 
   const { acknowledgement } = recover();
   assert.ok(fs.existsSync(acknowledgement));
   assert.deepEqual(fs.readFileSync(file), before);
+});
+
+// DH-2171: old task results whose run record hb marked unfinished with one of the two reasons it writes settle for the
+// review only while the ledger shows the task their host launch names as DONE or CLOSED. One result is recorded under the
+// older workflow name harness-task, as issue 240's are.
+function unfinishedResults(p, root, { task: named = id, reasons = ['receipts not recorded', 'delivery or receipts refused'], recorded = {} } = {}) {
+  return [[ids.build, 'harness-task', 'passed', 3], [ids.again, workflow, 'blocked', 5]].flatMap(([run, wf, verdict, n], i) => {
+    const artifacts = path.join(root, 'artifacts/runs', run);
+    fs.mkdirSync(artifacts, { recursive: true });
+    writeJsonFile(artifacts, 'run-record.json', { run, verdict, unfinished: reasons[i], provenance: { criteriaSnapshot: { id: named } }, ...recorded });
+    return [{ ...supervisorLaunch(p, run, wf, n, { exited: true }), deliveryLaunch: { task: named, branch: 'hb/task/' + named } },
+      { run, workflow: wf, verdict, artifacts, at: '2026-11-11T00:00:00.000Z' }];
+  });
+}
+const settles = (p, file, prefix, recover, lines) => {
+  fs.writeFileSync(file, prefix);
+  for (const line of lines) appendRunsLine(p, line);
+  const before = fs.readFileSync(file);
+  const { acknowledgement } = recover();
+  assert.ok(fs.existsSync(acknowledgement));
+  assert.deepEqual(fs.readFileSync(file), before);
+};
+const conflicting = /Conflicting local task result or stop/;
+
+test('unfinished task results of a task not finished, or not in the ledger, still block', t => {
+  const { p, root, file, prefix, cli } = fixture(t);
+  refuses(p, file, prefix, cli, unfinishedResults(p, root), conflicting);
+  refuses(p, file, prefix, cli, unfinishedResults(p, root, { task: 'DH-99' }), conflicting);
+});
+
+test('unfinished task results of a DONE task settle; another reason or a differing verdict still blocks', t => {
+  const { p, root, file, prefix, cli, recover } = fixture(t);
+  advance(p, id, 'DONE');
+  refuses(p, file, prefix, cli, unfinishedResults(p, root, { reasons: ['receipts not recorded', 'something else'] }), conflicting);
+  refuses(p, file, prefix, cli, unfinishedResults(p, root, { recorded: { verdict: 'failed' } }), conflicting);
+  settles(p, file, prefix, recover, unfinishedResults(p, root));
+});
+
+test('unfinished task results of a CLOSED task settle', t => {
+  const { p, root, file, prefix, recover } = fixture(t);
+  task(p, ['release', id, '--reason', 'finished elsewhere'], { as: actor });
+  task(p, ['close', id, '--kind', 'obsolete', '--reason', 'Not needed now.'], { as: 'human:robert' });
+  settles(p, file, prefix, recover, unfinishedResults(p, root));
 });

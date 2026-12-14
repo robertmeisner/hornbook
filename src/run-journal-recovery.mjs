@@ -4,17 +4,27 @@ import { randomUUID } from 'node:crypto';
 import { runRows } from '../components/backlog/lib/groom.mjs';
 import { journalIdentity, journalReview, reviewText, scanJournal } from '../components/backlog/lib/run-journal.mjs';
 import { workflowStep } from './agent-session.mjs';
-import { archonJson, isOperatorStop, operatorStops, otherEngineTaskRows, settledRunLine, TERMINAL_RUN } from './archon.mjs';
+import { archonJson, isOperatorStop, operatorStops, otherEngineTaskRows, settledRunLine, taskScript, TERMINAL_RUN } from './archon.mjs';
 import { authorize, directory, readRegular, windowsPrivacy } from './delivery-lock-recovery.mjs';
 import { blocking, journalFiles, lockDir } from './integrate.mjs';
 import { launchesOf } from './quota-failover.mjs';
-import { currentWorkflow, statePath } from './names.mjs';
+import { currentWorkflow, stateRel, statePath } from './names.mjs';
 import { ACTIVE, RUN_ID, lockProcess, lockRecord, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, sha256 } from './util.mjs';
 
 const checks = 'Independently reconcile original host launches, Archon history, run and stop records and ledger decisions. '
   + 'Stop all writers across checkouts, hosts and containers. Keep work blocked if any evidence is uncertain.';
 const conflict = reason => { throw new Error(reason + '. ' + checks); };
+// The two reasons hb itself marks a task result unfinished with (src/archon.mjs); a finished task settles them (DH-2171).
+const SETTLED_UNFINISHED = ['receipts not recorded', 'delivery or receipts refused'];
+
+// The task's stage through the installed task reader that authorize has just verified; null when it cannot be read.
+function taskStage(project, id) {
+  try {
+    return taskScript(project, ['show', id, '--json'],
+      { script: path.join(project, stateRel(project, 'bin/task.mjs')), env: { ...process.env, HB_FETCH_WINDOW: '0' } })?.derived?.stage ?? null;
+  } catch { return null; }
+}
 
 function snapshot(project, actor) {
   const file = statePath(project, 'runs.jsonl');
@@ -106,7 +116,7 @@ function reconcile(project, { review, rows }, held) {
   const retired = new Set([...retiredRefinements(rows), ...historical.keys()]);
   if (intents.size || [...runs].some(([id, run]) => run.started && !run.ended && !retired.has(id)))
     conflict('Unresolved journal launch');
-  const settled = new Set(), launches = new Map(), logs = new Map(), results = new Map();
+  const settled = new Set(), launches = new Map(), logs = new Map(), results = new Map(), unfinished = new Set();
   for (const row of rows) {
     if (row.deliveryLaunch && (!row.deliveryLaunch.task || !row.deliveryLaunch.branch)) conflict('Incomplete launch evidence');
     if ((row.launch || row.log || row.stopped || row.operatorStop || row.verdict) && !row.run) conflict('Unnamed launch or stop');
@@ -136,10 +146,12 @@ function reconcile(project, { review, rows }, held) {
       if (row.verdict === 'passed' && fs.lstatSync(path.join(row.artifacts, 'implement-stop.json'), { throwIfNoEntry: false }))
         conflict('Unexpected implementation stop');
     } catch { conflict('Cannot verify local task result'); }
-    if (record?.run !== id || record.verdict !== row.verdict || record.unfinished ||
+    if (record?.run !== id || record.verdict !== row.verdict || (record.unfinished && !SETTLED_UNFINISHED.includes(record.unfinished)) ||
         record.provenance?.criteriaSnapshot?.id !== launches.get(id) || (record.operatorStop && !record.operatorStopResolution))
       conflict('Conflicting local task result or stop');
+    if (record.unfinished) unfinished.add(launches.get(id));
   }
+  for (const task of unfinished) if (!['DONE', 'CLOSED'].includes(taskStage(project, task))) conflict('Conflicting local task result or stop');
   let inventory;
   try {
     inventory = taskLaunchInventory(project, null, (dir, args) => {

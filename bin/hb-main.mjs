@@ -1515,12 +1515,18 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
           }
           retainedDetail = selected.detail;
           snapshot = await verifiedHost(selected.bound);
-          // Finished historical grooms, ordinary failed-task checks and completed task runs whose retained host refuses the
-          // committed active release's tools (DH-1712) use the verified reader. Other older runs keep their recorded host;
-          // unqualified engine or inconsistent historical evidence refuses before recording.
-          const ordinary = !args.length && !['wait', 'digest', 'reconcile', 'close', 'reverify', 'detach', 'preflight', 'task', 'branch', 'no-worktree', 'subject', 'head'].some((k) => opts[k] !== undefined);
-          const taskRun = selected.detail.id === opts.check && currentWorkflow(selected.detail.workflow_name) === 'hornbook-task' && selected.provenance.run === opts.check && selected.provenance.workflow === selected.detail.workflow_name;
-          const recoverTask = taskRun && (selected.detail.status === 'failed' || (selected.detail.status === 'completed' && selected.bound.release.id !== readActive(project).release && await retainedToolsRefusal(snapshot, selected.query) !== null));
+          // Finished historical grooms, ordinary failed-task checks and ended task runs whose retained host refuses the
+          // committed active release's tools (DH-1712; failed or cancelled ones and a plain --wait too, DH-2152) use the
+          // verified reader. Other older runs keep their recorded host; unqualified engine or inconsistent historical
+          // evidence refuses before recording.
+          const ordinary = !args.length && !['digest', 'reconcile', 'close', 'reverify', 'detach', 'preflight', 'task', 'branch', 'no-worktree', 'subject', 'head'].some((k) => opts[k] !== undefined);
+          const taskRun = selected.detail.id === runId && currentWorkflow(selected.detail.workflow_name) === 'hornbook-task' && selected.provenance.run === runId && selected.provenance.workflow === selected.detail.workflow_name;
+          const refused = async () => selected.bound.release.id !== readActive(project).release && await retainedToolsRefusal(snapshot, selected.query) !== null;
+          const { status } = selected.detail;
+          // A plain --wait takes this route only when the retained host refuses; --check keeps a failed run's own route.
+          const recoverTask = taskRun && (opts.wait !== undefined
+            ? ordinary && ['completed', 'failed', 'cancelled'].includes(status) && await refused()
+            : status === 'failed' || (['completed', 'cancelled'].includes(status) && await refused()));
           if (selected.bound.release.id !== readActive(project).release && currentWorkflow(selected.detail.workflow_name) === 'hornbook-groom' && (selected.detail.id !== runId || selected.provenance.run !== runId || selected.provenance.workflow !== selected.detail.workflow_name)) throw new Error(`run ${runId} has inconsistent provenance; restore its recorded artifacts and retry`);
           const finishedGroom = selected.detail.id === runId && currentWorkflow(selected.detail.workflow_name) === 'hornbook-groom' && ['completed', 'failed'].includes(selected.detail.status) && selected.provenance.run === runId && selected.provenance.workflow === selected.detail.workflow_name;
           if (finishedGroom && selected.bound.release.id !== readActive(project).release) {
@@ -1538,13 +1544,13 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
             };
             recovery = { ...boundReader({ ...binding, verify }), workflow: selected.detail.workflow_name, status: selected.detail.status };
           } else if (recoverTask && selected.bound.release.id !== readActive(project).release) {
-            if (!ordinary) throw new Error('historical recovery supports only ordinary --check and --as');
+            if (!ordinary) throw new Error('historical recovery supports only ordinary --check, --wait and --as');
             const active = readActive(project);
             const found = readRelease(project, active.release);
             if (found.missing || found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) throw new Error('active query engine release is missing or changed');
             const reader = boundReader(recoveryBinding(project, selected.query, found, selected.bound));
-            const detail = reader.read(['workflow', 'get', opts.check, '--verbose']);
-            if (detail.id !== opts.check || detail.workflow_name !== selected.detail.workflow_name || detail.status !== selected.detail.status || selected.provenance.run !== opts.check || selected.provenance.workflow !== selected.detail.workflow_name) throw new Error('historical run evidence changed before recording');
+            const detail = reader.read(['workflow', 'get', runId, '--verbose']);
+            if (detail.id !== runId || detail.workflow_name !== selected.detail.workflow_name || detail.status !== selected.detail.status || selected.provenance.run !== runId || selected.provenance.workflow !== selected.detail.workflow_name) throw new Error('historical run evidence changed before recording');
             const workflow = workflowFile(selected.bound.dir, detail.workflow_name);
             if (!exists(workflow)) throw new Error('historical recovery cannot verify the recorded workflow contract');
             const workflowText = fs.readFileSync(workflow, 'utf8');
@@ -1553,9 +1559,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
             const task = message.match(/^Backlog task (\S+) /)?.[1];
             const journal = statePath(project, 'runs.jsonl');
             const launches = exists(journal) ? fs.readFileSync(journal, 'utf8').split('\n').flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } }) : [];
-            const proof = launches.filter((row) => row.run === opts.check && row.workflow === detail.workflow_name && row.deliveryLaunch).at(-1)?.deliveryLaunch;
+            const proof = launches.filter((row) => row.run === runId && row.workflow === detail.workflow_name && row.deliveryLaunch).at(-1)?.deliveryLaunch;
             if (!opts.as && !process.env.HB_ACTOR) throw new Error('historical recovery needs --as host:name');
-            const fullMessage = workflowText.includes('gate.mjs run-message') ? recordedFullMessage(runArtifacts(detail, opts.check), message) : message;
+            const fullMessage = workflowText.includes('gate.mjs run-message') ? recordedFullMessage(runArtifacts(detail, runId), message) : message;
             // Name each launch-evidence field that differs, with its recorded and proof values. An adoption proof carries
             // the source run's baseline, so only an ordinary proof's baseline must equal the run's own provenance baseline.
             const shown = (value) => (value === undefined ? 'nothing' : JSON.stringify(value));

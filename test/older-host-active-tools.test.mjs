@@ -199,7 +199,7 @@ test('waits: the current hb records a cancelled older run its retained host cann
   assert.equal(written.provenance.release, old.release);
   const lines = fs.readFileSync(journal, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   const verdict = lines.find((row) => row.run === cancelledId && row.verdict);
-  assert.ok(verdict, 'runs.jsonl holds a verdict line for the cancelled run');
+  assert.equal(verdict?.verdict, 'blocked', 'runs.jsonl holds a blocked verdict line for the cancelled run');
   assert.equal(verdict.artifacts, path.dirname(cancelledRecord));
 });
 

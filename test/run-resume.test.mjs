@@ -5,13 +5,15 @@
 // failure followed by a successful attempt, and a check racing a recovery through the run's record lock.
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 import { checkRun, journalLines, lastAttemptOf, runRoute } from '../src/archon.mjs';
 import { recoverRun } from '../src/detach.mjs';
 import { engineHome } from '../src/archon-home.mjs';
@@ -516,4 +518,68 @@ test('a released claim cannot be continued, and recovery does not create one', a
   await assert.rejects(recover('resume', r.run), /DH-1 is not claimed; recovery does not create or transfer a claim/);
   assert.equal(attempts(r.run).length, 0);
   assert.equal(calls('resume').length, 0);
+});
+
+// DH-2173: before each case fresh() ends the processes earlier cases recorded and clears their record locks at once, and a
+// lock that another live process keeps fails one case and then fails the next at once instead of waiting for it again.
+describe('fresh() clears the record locks earlier cases left', () => {
+  const RECORD = 'refs/hb/record/00000000-0000-4000-8000-0000000000fe';
+  // The holder blob in the form withRecordLock in src/archon.mjs writes it.
+  const plant = (pid) => {
+    const sha = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, encoding: 'utf8', windowsHide: true, input: `${JSON.stringify({ host: os.hostname(), pid, token: 't', at: new Date().toISOString() })}\n` }).stdout.trim();
+    git(p, 'update-ref', RECORD, sha);
+  };
+  const held = () => git(p, 'for-each-ref', '--format=%(refname)', 'refs/hb/record');
+  const drop = () => { try { git(p, 'update-ref', '-d', RECORD); } catch { /* gone already */ } };
+  // A live process that holds nothing itself; given a file, it records its own pid and start time there as a supervisor does.
+  const holder = (file) => spawn(process.execPath, ['-e', `const [file] = process.argv.slice(1);
+if (file) import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => require('fs').writeFileSync(file, JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) })));
+setInterval(() => {}, 60000);`, ...(file ? [file] : [])], { stdio: 'ignore', windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
+  const running = (pid) => { try { process.kill(pid, 0); return true; } catch (err) { return err.code !== 'ESRCH'; } };
+  const end = async (child) => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const exited = once(child, 'exit');
+    child.kill('SIGKILL');
+    await exited;
+  };
+
+  test('a lock whose holder has ended is cleared at once', async () => {
+    await fresh();
+    try {
+      plant(DEAD_PID);
+      await fresh({ waitMs: 0 });
+      assert.equal(held(), '');
+    } finally { drop(); }
+  });
+
+  test('a lock held by a process an earlier case recorded is cleared once fresh() has ended that process', async () => {
+    await fresh();
+    const file = path.join(STATE, 'supervisor-holder.pid');
+    const child = holder(file);
+    try {
+      await within(() => { try { return JSON.parse(fs.readFileSync(file, 'utf8')).pid === child.pid; } catch { return false; } }, 'the holder to record itself');
+      plant(child.pid);
+      await fresh({ waitMs: 0 });
+      assert.equal(running(child.pid), false, 'the recorded holder was ended');
+      assert.equal(held(), '');
+    } finally { await end(child); drop(); }
+  });
+
+  test('a lock another live process keeps fails one case, and the next case fails at once naming the earlier wait', async () => {
+    await fresh();
+    const child = holder();
+    try {
+      plant(child.pid);
+      await assert.rejects(fresh({ waitMs: 0 }), new RegExp(`process ${child.pid}\\b`));
+      await assert.rejects(fresh(), (err) => {
+        assert.match(err.message, new RegExp(`process ${child.pid}\\b`));
+        assert.match(err.message, /an earlier fresh\(\) already waited for it and failed: record lock still held/);
+        return true;
+      });
+      assert.equal(running(child.pid), true, 'a holder no case recorded is left running');
+    } finally { await end(child); }
+    // Once that holder has ended, the next fresh() clears its lock as usual, so the cases after this one start clean.
+    await fresh({ waitMs: 0 });
+    assert.equal(held(), '');
+  });
 });

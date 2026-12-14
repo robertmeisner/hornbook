@@ -350,3 +350,23 @@ test('a retired run Archon lists otherwise, or not at all, or that started again
   listed(root, []);
   refuses(p, file, prefix, cli, [groomLaunch, { ...groomRetire, archonStatus: 'completed' }], new RegExp(`retired run ${uuid}`));
 });
+
+// DH-2167: hb clean's abandon of a retired failed run restates the retirement as cancelled, with the status it came from.
+// The review accepts that line while Archon lists the run cancelled; any other listing still refuses, naming the run.
+test('a retired run hb clean moved to cancelled settles for the review; another status still blocks', t => {
+  const { p, root, file, prefix, cli, recover } = fixture(t);
+  const launch = supervisorLaunch(p, ids.build, workflow, 3, { task: id });
+  const retire = { run: ids.build, workflow, ...historical, archonStatus: 'failed' };
+  const moved = { ...retire, archonStatus: 'cancelled', archonStatusFrom: 'failed', abandonedBy: 'hb clean', abandonedAt: '2026-11-22T00:00:00.000Z' };
+  const archon = (status) => listed(root, [{ id: ids.build, workflow_name: workflow, status, user_message: 'Backlog task DH-1 (version old)' }]);
+  archon('completed');
+  refuses(p, file, prefix, cli, [launch, retire, moved], new RegExp(`retired run ${ids.build}`));
+  archon('cancelled');
+  refuses(p, file, prefix, cli, [launch, retire], new RegExp(`retired run ${ids.build}`));
+  fs.writeFileSync(file, prefix);
+  for (const line of [launch, retire, moved]) appendRunsLine(p, line);
+  const before = fs.readFileSync(file);
+  const { acknowledgement } = recover();
+  assert.ok(fs.existsSync(acknowledgement));
+  assert.deepEqual(fs.readFileSync(file), before);
+});

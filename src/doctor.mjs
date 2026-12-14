@@ -45,7 +45,7 @@ import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, providerTable, rea
 import { RTK_SKIP, isConfigBlockSkip, lineEndingCopies, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, readPending, releasePath, shellArg, trackedCodexHook, verify } from './project.mjs';
 import { sourceAgrees, sourceCheckout } from './source-release.mjs';
 import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
-import { builderTools, hostPlatform, pinnedRtk, platformRefusal, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
+import { builderTools, hostPlatform, pinnedRtk, platformRefusal, providerGap, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, treeHash, userHome } from './util.mjs';
 import { gitVersion } from './git-version.mjs';
 import { localRemoteLine, localRemoteStatus } from './local-remote-status.mjs';
@@ -565,6 +565,7 @@ export function doctorProbe(project, env = process.env, { home = userHome(env), 
     claudeHook: once(() => (claude().error ? null : claudeRtk(claude().dir, versionOf))),
     local: once(() => readLocal(project)),
     toolInstalled: (name, tool) => toolInstalled(name, tool, env),
+    providerGap: (release) => providerGap(project, release, env),
     jevLauncher: once(() => { const file = launcher(env); return file && exists(file) ? file : null; }),
     codexHookTracked: once(() => trackedCodexHook(project)),
   };
@@ -646,6 +647,9 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
   for (const [id, tool] of unsupported ? [] : tools) {
     if (!probe.toolInstalled(id, tool)) items.push(nextStep(`tool-${id}`, `pinned tool ${id} is not installed`, `the release pins ${id} and its runs use it`, 'agent', 'hb tools', `${id} row says installed=true`));
   }
+  // An installed Archon whose engine home lacks a provider the release binds: a run refuses until hb tools registers it.
+  const gap = !unsupported && probe.providerGap?.(release);
+  if (gap) items.push(nextStep('archon-providers', `the Archon home ${gap.home} holds no provider for ${gap.missing.join(', ')}`, 'the release runs on these providers, and a run refuses to start without them', 'agent', 'hb tools', 'hb doctor no longer lists archon-providers'));
   const jevItem = jevStep(jev, probe);
   if (jevItem) items.push(jevItem);
   if (plugins.length && probe.onPath('claude')) {

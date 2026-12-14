@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { baseManifestPath, LOCK_NAMES, statePath } from './names.mjs';
 import { bareFileName, exists, git, readJson, run, sha256, storeDir } from './util.mjs';
-import { engineHome, planProviderRegistration } from './archon-home.mjs';
+import { boundHome, engineHome, engineTag, planProviderRegistration, providerReceipts } from './archon-home.mjs';
 import { providerProfileFacts } from './models.mjs';
-import { builderRoot } from './identity.mjs';
+import { builderRoot, compareVersions } from './identity.mjs';
 
 const platform = () => `${process.platform}-${process.arch}`;
 export const hostPlatform = platform;
@@ -111,6 +111,38 @@ export function providerPlan(project, release, version) {
   const configured = [...new Set([...(release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : [])), ...profiled])];
   return planProviderRegistration({ home: engineHome(version), version, configured });
 }
+
+// Every provider the release can run on: its default and configured providers plus each provider its step mapping and
+// its checked provider profiles name, so a provider a workflow's steps use is seeded even when archon.providers does not
+// list it. `profiles` is the verified bundle (providerProfileFacts), never an unchecked copy.
+export function releaseProviders(release, profiles = release.providerProfiles) {
+  const archon = release.archon ?? {};
+  const mapped = Object.values(archon.models ?? {}).flatMap((nodes) => Object.values(nodes ?? {}).map((pick) => pick?.provider));
+  const profiled = (profiles?.profiles ?? []).flatMap((profile) => profile.providers ?? []);
+  return [...new Set([...(archon.providers ?? []), archon.provider, ...mapped, ...profiled].filter((id) => typeof id === 'string' && id))];
+}
+
+// The engine from which hb reads provider receipts (PROVIDER_RECEIPTS); an older engine, the legacy one or a stand-in
+// version such as `test` is not checked.
+const RECEIPT_ENGINE = '0.19.0';
+
+// The providers a launch on this release runs on that the engine home it uses holds no receipt for (issue #232), with
+// the one message preflight, launch and doctor print, or null. Nothing is registered here; hb tools does that.
+export function providerGap(project, release, env = process.env) {
+  const tool = release?.tools?.archon;
+  if (!tool || release.components?.archon?.enabled === false || !toolInstalled('archon', tool, env)) return null;
+  if (!/^\d+\.\d+\.\d+/.test(tool.version) || compareVersions(tool.version, RECEIPT_ENGINE) < 0) return null;
+  // The verified profile bundle, as validate seeds; an unverifiable one is refused by the profile check, so it adds none here.
+  let profiles = null;
+  try { profiles = release.providerProfiles ? providerProfileFacts(release, statePath(project, 'releases', release.id), {}) : null; } catch { /* refused elsewhere */ }
+  const home = boundHome(env) ?? engineHome(tool.version, env);
+  const held = new Set(providerReceipts(home).filter((r) => r.tag === engineTag(tool.version)).map((r) => r.id));
+  const missing = releaseProviders(release, profiles).filter((id) => !held.has(id));
+  return missing.length ? { home, missing, message: providerGapMessage(home, missing, tool.version) } : null;
+}
+
+const providerGapMessage = (home, missing, version) =>
+  `providers: the Archon home ${home} holds no ${engineTag(version)} provider for ${missing.join(', ')}, which this release runs on; register them with: hb tools`;
 
 export function toolReady(project, release, name, tool) {
   if (!toolInstalled(name, tool)) return false;

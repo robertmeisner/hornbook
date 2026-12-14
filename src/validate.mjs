@@ -10,7 +10,7 @@ import { parseNodes } from './models.mjs';
 import { workflowLayout } from './names.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { install, verify } from './project.mjs';
-import { toolInstalled, toolPath } from './tools.mjs';
+import { releaseProviders, toolInstalled, toolPath } from './tools.mjs';
 import { git, readJson, runAsync, sha256 } from './util.mjs';
 
 // The checks validation runs at once: each is a separate CLI process, and more would only crowd a busy machine.
@@ -47,16 +47,6 @@ function reuseProvider(receipt, intoHome) {
     fs.cpSync(path.join(filesRoot, file.path), destination, { recursive: true });
   }
   return true;
-}
-
-// Every provider the release can run on: its default and configured providers plus each provider its step mapping and
-// its checked provider profiles name, so a provider a workflow's steps use is seeded even when archon.providers does not
-// list it. `profiles` is the verified bundle (providerProfileFacts), never an unchecked copy.
-export function releaseProviders(release, profiles = release.providerProfiles) {
-  const archon = release.archon ?? {};
-  const mapped = Object.values(archon.models ?? {}).flatMap((nodes) => Object.values(nodes ?? {}).map((pick) => pick?.provider));
-  const profiled = (profiles?.profiles ?? []).flatMap((profile) => profile.providers ?? []);
-  return [...new Set([...(archon.providers ?? []), archon.provider, ...mapped, ...profiled].filter((id) => typeof id === 'string' && id))];
 }
 
 // The candidate's providers for its own tag, verified and copied from the selected engine's home into the disposable

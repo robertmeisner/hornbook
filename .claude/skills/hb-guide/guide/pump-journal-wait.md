@@ -21,12 +21,12 @@ Review the damage as [When the journal blocks work](run-records.md#when-the-jour
 - Builds of tasks already claimed (a deferred retry, idle-claim recovery or a repair build) start or fail as before; they claim nothing new.
 - Grooms, adjudications, rechecks and conflict repairs start as before.
 
-## Builds wait for provider registration
+## Launches wait for provider registration
 
-The pump also takes no READY task while the active release runs on a provider the Archon home has not registered, the same gap every build launch refuses on (DH-2166). The check runs right after the journal read, and the wait leaves the same work alone. While a provider is missing, the pump says once:
+The pump also takes no READY task while the active release runs on a provider the Archon home has not registered (DH-2166). Grooms, adjudications and the pump's other runs wait too, because `hb run` refuses every launch on the same gap (DH-2172); runs already in flight are still watched and recorded. While a provider is missing, the pump says once:
 
 ```
-NEEDS COORDINATOR: builds wait for provider registration: <gap>; this pump claims and starts no new build until the providers are registered, and grooms go on
+NEEDS COORDINATOR: launches wait for provider registration: <gap>; this pump claims and starts no new run until the providers are registered
 ```
 
-`<gap>` names the Archon home and each missing provider and ends with what to run: `hb tools`, which registers them. Once they are registered, the next cycle claims READY tasks as before; the pump needs no restart.
+`<gap>` names the Archon home and each missing provider and ends with what to run: `hb tools`, which registers them. Once they are registered, the next cycle claims READY tasks and starts runs as before; the pump needs no restart.

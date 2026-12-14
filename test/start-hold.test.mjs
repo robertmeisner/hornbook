@@ -59,5 +59,5 @@ test('hb task next and the brief skip a held READY task until the task it waits 
   task(project, ['close', 'DH-2', '--kind', 'obsolete', '--reason', 'not needed'], { as: 'human:robert' });
   assert.equal('startHold' in status(project, 'DH-1'), false);
   assert.deepEqual(next().tasks.map((t) => t.id), ['DH-1']);
-  assert.deepEqual(task(project, ['brief', '--json']).held, []);
+  assert.equal('held' in task(project, ['brief', '--json']), false);
 });

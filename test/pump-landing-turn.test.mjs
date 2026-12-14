@@ -19,7 +19,7 @@ fs.writeFileSync(script, `
   const ready = file.endsWith('task.mjs');
   const id = ready ? args[1] : args[2];
   const action = ['--check', '--answer', '--handoff'].includes(args[1]);
-  const expected = ready ? ['ready', id, '--channel', 'approved', '--expect-version', 'v', '--as', 'claude:po', '--json']
+  const expected = ready ? ['ready', id, '--channel', 'approved', '--expect-version', 'v', '--as', 'claude:po', '--json', '--unless-held']
     : ['run', ...(args[1] === 'hornbook-task' ? ['hornbook-task', '--task', args[3]] : [args[1], id]),
        '--as', 'claude:po', ...(action ? ['--json'] : []), '--project', process.cwd()];
   assert.deepEqual(args, expected);

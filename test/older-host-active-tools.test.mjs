@@ -15,6 +15,7 @@ import { placeStandIn } from './stand-in-binary.mjs';
 
 // DH-1712: a completed hornbook-task run of an older release whose retained host refuses the active release's tools
 // (a wrapper-folder bin such as pi/pi) is recorded by the current hb through the historical-recovery route.
+// DH-2152: a failed or cancelled one is too, with a plain --wait or --check.
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'older-host-tools-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -60,7 +61,7 @@ const active = JSON.parse(fs.readFileSync(path.join(project, '.harness/active.js
 const dir = path.join(project, '.harness/releases', active.release);
 try { releaseTools(JSON.parse(fs.readFileSync(path.join(dir, 'release.json'), 'utf8')), dir); }
 catch (e) { console.error(e.message); process.exit(1); }
-console.log('retained host checked ' + argv[argv.indexOf('--check') + 1]);
+console.log('retained host checked ' + argv[argv.indexOf(argv.includes('--wait') ? '--wait' : '--check') + 1]);
 `,
 };
 for (const [file, text] of Object.entries(files)) {
@@ -113,14 +114,14 @@ const pointer = `${message.split('\n')[0]}\nRun message: sha256 ${messageHash} a
 const proof = { task: 'DH-1', branch, actor: 'codex:w1', baseline, release: old.release, claimBaseline: claim.baseline, version: shown.version, messageHash };
 const journal = path.join(project, '.harness/runs.jsonl');
 const details = {};
-// A completed run of the old release with its provenance, message and launch proof.
-const completedRun = (id, launchProof) => {
+// A run of the old release, completed unless another Archon status is named, with its provenance, message and launch proof.
+const completedRun = (id, launchProof, status = 'completed') => {
   const art = path.join(root, 'archon/artifacts/runs', id);
   fs.mkdirSync(art, { recursive: true });
   fs.writeFileSync(path.join(art, 'message.md'), message);
   fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: id, workflow: 'harness-task', task: pointer, branch, baseline, release: old.release, lockFingerprint: old.lockFingerprint, builder, claimBaseline: claim.baseline, criteriaSnapshot: { id: 'DH-1', version: shown.version.slice(0, 12) } }));
   fs.appendFileSync(journal, JSON.stringify({ run: id, workflow: 'harness-task', deliveryLaunch: launchProof }) + '\n');
-  details[id] = { id, workflow_name: 'harness-task', status: 'completed', user_message: pointer, working_path: wt, checkout_baseline: { commit: baseline }, transcript_path: path.join(root, 'archon/logs', `${id}.jsonl`), nodes: [{ nodeId: 'implement', state: 'completed' }], started_at: '2026-11-01T00:00:00Z', completed_at: '2026-11-01T00:01:00Z' };
+  details[id] = { id, workflow_name: 'harness-task', status, user_message: pointer, working_path: wt, checkout_baseline: { commit: baseline }, transcript_path: path.join(root, 'archon/logs', `${id}.jsonl`), nodes: [{ nodeId: 'implement', state: 'completed' }], started_at: '2026-11-01T00:00:00Z', completed_at: '2026-11-01T00:01:00Z' };
   fs.writeFileSync(detailsFile, JSON.stringify(details));
   return path.join(art, 'run-record.json');
 };
@@ -128,10 +129,22 @@ const runId = 'abcdef01-2345-4789-abcd-ef0123456789';
 const record = completedRun(runId, proof);
 const changedId = '11111111-2222-4333-8444-555566667777';
 const changedRecord = completedRun(changedId, { ...proof, version: 'f'.repeat(64) });
+const cancelledId = '22222222-3333-4444-8555-666677778888';
+const cancelledRecord = completedRun(cancelledId, proof, 'cancelled');
+const checkedCancelledId = '33333333-4444-4555-8666-777788889999';
+const checkedCancelledRecord = completedRun(checkedCancelledId, proof, 'cancelled');
+const failedId = '44444444-5555-4666-8777-88889999aaaa';
+const failedRecord = completedRun(failedId, proof, 'failed');
+const acceptedId = '55555555-6666-4777-8888-9999aaaabbbb';
+const acceptedRecord = completedRun(acceptedId, proof, 'cancelled');
+const changedCancelledId = '66666666-7777-4888-8999-aaaabbbbcccc';
+const changedCancelledRecord = completedRun(changedCancelledId, { ...proof, version: 'f'.repeat(64) }, 'cancelled');
 
 const env = { ...process.env, HB_HOME: home, ARCHON_HOME: path.join(root, 'isolated-archon-home'), ...(standalone ? {} : { NODE_OPTIONS: `--require=${JSON.stringify(shim)}` }) };
 delete env.HB_TEST_RETAINED_ACCEPTS;
-const hb = (id, extraEnv = {}) => spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'run', '--check', id, '--as', 'test:me', '--project', project, '--json'], { encoding: 'utf8', env: { ...env, ...extraEnv }, windowsHide: true });
+const hbRun = (args, extraEnv = {}) => spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'run', ...args, '--as', 'test:me', '--project', project], { encoding: 'utf8', env: { ...env, ...extraEnv }, windowsHide: true });
+const hb = (id, extraEnv = {}) => hbRun(['--check', id, '--json'], extraEnv);
+const wait = (id, extra = [], extraEnv = {}) => hbRun(['--wait', id, ...extra], extraEnv);
 
 test('delegates: a completed older run whose retained host accepts the active tools is handed to that host', () => {
   const result = hb(runId, { HB_TEST_RETAINED_ACCEPTS: '1' });
@@ -160,4 +173,48 @@ test('records: the current hb records a completed older run its retained host ca
   const written = JSON.parse(fs.readFileSync(record, 'utf8'));
   assert.equal(written.provenance.release, old.release);
   assert.equal(written.baseline, baseline);
+});
+
+test('waits: an older hb that accepts the active tools still handles the wait of a cancelled run', () => {
+  const result = wait(acceptedId, [], { HB_TEST_RETAINED_ACCEPTS: '1' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, new RegExp(`retained host checked ${acceptedId}`));
+  assert.equal(fs.existsSync(acceptedRecord), false);
+});
+
+test('waits: a cancelled run with a changed launch proof is refused before anything is recorded', () => {
+  const result = wait(changedCancelledId);
+  assert.equal(result.status, 1);
+  assert.doesNotMatch(result.stderr, /unsafe executable name/);
+  assert.match(result.stdout + result.stderr, /historical recovery requires matching original task and project launch evidence/);
+  assert.match(result.stdout + result.stderr, /task version/);
+  assert.equal(fs.existsSync(changedCancelledRecord), false);
+});
+
+test('waits: the current hb records a cancelled older run its retained host cannot check', () => {
+  const result = wait(cancelledId, ['--json']);
+  assert.doesNotMatch(result.stderr, /unsafe executable name/);
+  assert.equal(JSON.parse(result.stdout).status, 'cancelled');
+  const written = JSON.parse(fs.readFileSync(cancelledRecord, 'utf8'));
+  assert.equal(written.provenance.release, old.release);
+  const lines = fs.readFileSync(journal, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const verdict = lines.find((row) => row.run === cancelledId && row.verdict);
+  assert.ok(verdict, 'runs.jsonl holds a verdict line for the cancelled run');
+  assert.equal(verdict.artifacts, path.dirname(cancelledRecord));
+});
+
+test('checks: the current hb records a cancelled older run its retained host cannot check', () => {
+  const result = hb(checkedCancelledId);
+  assert.doesNotMatch(result.stderr, /unsafe executable name/);
+  const output = JSON.parse(result.stdout);
+  assert.equal(output.status, 'cancelled');
+  assert.equal(output.recorded.task, 'DH-1');
+  assert.equal(fs.existsSync(checkedCancelledRecord), true);
+});
+
+test('waits: the current hb records a failed older run its retained host cannot check', () => {
+  const result = wait(failedId);
+  assert.doesNotMatch(result.stderr, /unsafe executable name/);
+  const written = JSON.parse(fs.readFileSync(failedRecord, 'utf8'));
+  assert.equal(written.provenance.release, old.release);
 });

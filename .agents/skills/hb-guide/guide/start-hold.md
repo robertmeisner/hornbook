@@ -25,7 +25,7 @@ While a REFINING or READY task is held, `hb task status <id> --json` carries `st
 ## What it skips
 
 - `hb task next` and `hb task next --parallel <n>` propose no held READY task. `--parallel` names it in `skipped` as `<id> is held: <reason>`, followed by ` (until <task> is DONE)` when `until` is set. The brief's claim plan (`plan.claim` and `plan.parallel`) leaves it out.
-- `hb pump --land` records no READY for a held REFINING task: its `NEEDS COORDINATOR: approve READY ...` line ends with `(not approved by the pump: it is held: <reason>)`. A held task's task adjudication that rejects every finding is not confirmed by the pump either, and stays with the coordinator.
+- `hb pump --land` records no READY for a held REFINING task: its `NEEDS COORDINATOR: approve READY ...` line ends with `(not approved by the pump: it is held: <reason>)`. The pump's own READY write passes `hb task ready <id> ... --unless-held`, which refuses an approval, writing nothing, while the ledger the write is built on holds a start hold (`<id> is held: <reason>[ (until <task> is DONE)]; nothing recorded`); the write re-reads the ledger when it retries, so a hold recorded at any time before that write lands stops it, and the line reads the same. A hold recorded after the READY write has landed leaves the task READY; the pump still does not claim it. A held task's task adjudication that rejects every finding is not confirmed by the pump either, and stays with the coordinator. When the hold lands after the pump has confirmed such an adjudication but before its READY write, the confirmation stays recorded and READY is refused: the line says `the adjudication is confirmed, but READY was refused: ...`.
 - The pump claims no held READY task and says once per hold: `<id> is READY and held (<reason>); this pump builds it once hb task start-hold <id> --clear --reason <why> is recorded`, or `once <task> is DONE` when `until` is set. It claims the task in the first cycle after the hold lifts.
 
 ## The advice wait
@@ -34,6 +34,6 @@ Under `--land`, a groom that left advice findings (the `advice` list of `hb task
 
 ## What it leaves alone
 
-- No record written by hand is held: `hb task claim`, `hb task ready`, `hb deliver <id>` and a hand-started `hb run` work as before.
+- No record written by hand is held: `hb task claim`, `hb task ready` without `--unless-held`, `hb deliver <id>` and a hand-started `hb run` work as before.
 - What `pumpConfirm` approves, apart from the hold and the advice wait, is unchanged.
 - The groom hold, pause and resume, dependencies and `hb task override` are unchanged. The "cannot move" check of the pump's [dependency waits](pump-ready-waits.md) still counts only a groom hold or a pause.

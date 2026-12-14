@@ -222,3 +222,70 @@ test('foreground integration log agrees with the completed journal and inventory
   fs.writeFileSync(log, 'logs/' + uuid.replace('a', 'b') + '.jsonl\n');
   cli(preview, /launch log/i);
 });
+
+// DH-2138: a detached hornbook-groom launch as src/detach.mjs writes it, its ended launch log, and a complete retirement.
+const groom = 'hornbook-groom';
+function retiredGroom(p, { launch = {}, retire = {} } = {}) {
+  const name = 'last-run-1-2-abcdef01.log', log = path.join(p, '.harness', name);
+  fs.writeFileSync(log, 'supervisor-pid 2147483647\narchon exited 0\n');
+  return {
+    launch: { launch: '1-2-abcdef01', run: uuid, workflow: groom, host: 'fixture', token: 'fixture', log, task: id, at: '2026-01-01T00:00:00.000Z', ...launch },
+    retire: { run: uuid, workflow: groom, retired: true, reason: 'superseded by a new groom', by: coordinator, retiredAt: '2026-01-02T00:00:00.000Z', ...retire },
+  };
+}
+function refuses(p, file, prefix, cli, lines, cause) {
+  fs.writeFileSync(file, prefix);
+  for (const line of lines) appendRunsLine(p, line);
+  const before = fs.readFileSync(file);
+  cli(preview, cause);
+  assert.deepEqual(fs.readFileSync(file), before);
+}
+
+test('a verified retired refinement no longer blocks review and confirmation', t => {
+  const { p, file, recover } = fixture(t);
+  const { launch, retire } = retiredGroom(p);
+  appendRunsLine(p, launch);
+  appendRunsLine(p, retire);
+  const before = fs.readFileSync(file);
+  const { acknowledgement } = recover();
+  assert.ok(fs.existsSync(acknowledgement));
+  assert.deepEqual(fs.readFileSync(file), before);
+});
+
+test('incomplete, stale or conflicting retirement evidence still blocks', t => {
+  const { p, file, prefix, cli } = fixture(t);
+  const { launch, retire } = retiredGroom(p);
+  for (const lines of [
+    [launch, { ...retire, retired: 'true' }],
+    [launch, { ...retire, reason: ' ' }],
+    [launch, { ...retire, by: '' }],
+    [launch, { ...retire, retiredAt: undefined }],
+    [launch, { ...retire, retiredAt: 'not a time' }],
+    [retire, launch],
+    [launch, { ...retire, workflow: 'hornbook-task' }],
+    [{ ...launch, task: undefined }, retire],
+    [launch, { ...launch, task: 'DH-2' }, retire],
+    [launch, { ...retire, run: uuid.replace('a', 'b') }],
+  ]) refuses(p, file, prefix, cli, lines, /Unresolved journal launch/);
+});
+
+test('every other reason to wait still blocks after a verified retirement', t => {
+  const { p, root, file, prefix, cli } = fixture(t);
+  const { launch, retire } = retiredGroom(p);
+  for (const [line, cause] of [
+    [{ ...launch, at: '2026-01-03T00:00:00.000Z' }, /Unresolved journal launch/],
+    [{ run: uuid, workflow: groom, verdict: 'paused', at: '2026-01-03T00:00:00.000Z' }, /Unresolved journal launch/],
+    [{ run: uuid, workflow: groom, operatorStop: { reason: 'outcome_unknown', occurrence: 'one' } }, /Unresolved operator stop/],
+    [{ run: uuid, recovery: 'resume', state: 'starting', at: '2026-01-03T00:00:00.000Z' }, /Unresolved journal launch/],
+  ]) refuses(p, file, prefix, cli, [launch, retire, line], cause);
+  refuses(p, file, prefix, cli, [launch, { run: uuid, workflow: groom, verdict: 'paused', at: '2026-01-01T12:00:00.000Z' }, retire],
+    /Unresolved (journal launch|run or stop)/);
+  writeJsonFile(root, 'listing', { total: 1, runs: [{ id: uuid, workflow_name: groom, status: 'running' }] });
+  refuses(p, file, prefix, cli, [launch, retire], /Unresolved journal launch|Active or uncertain Archon run/);
+});
+
+test('a retired task build run is not cleared', t => {
+  const { p, file, prefix, cli } = fixture(t);
+  const { launch, retire } = retiredGroom(p, { launch: { workflow }, retire: { workflow } });
+  refuses(p, file, prefix, cli, [launch, retire], /Unresolved journal launch/);
+});

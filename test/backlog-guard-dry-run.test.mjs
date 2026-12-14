@@ -128,7 +128,7 @@ describe('dry run', () => {
       [['save', 'DH-3'], 'claude:coord'],
       [['record', 'DH-1', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], 'claude:reviewer'],
       [['record-batch', '--file', batch], 'claude:coord'],
-      [['ready', 'DH-1', '--channel', 'c'], 'human:robert'],
+      [['ready', 'DH-1', '--channel', 'c'], 'human:robert', 'dry run: nothing to write (unchanged)'],
       [['claim', 'DH-1'], 'codex:w1'],
       [['next'], 'codex:w1'],
       [['heartbeat', 'DH-2'], 'codex:w2'],

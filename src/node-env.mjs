@@ -210,7 +210,7 @@ export function agentPoolEnv(project, env, { workflow, fastLane, artifacts, rtk,
     throw new Error('agentPool is on, but the Claude Code executable is named only in Archon\'s own files (assistants.claude.claudeBinaryPath in its config, or CLAUDE_BIN_PATH in its .env), so the agent pool cannot wrap it; nothing launched. Set CLAUDE_BIN_PATH to that executable in the environment that starts hb');
   }
   if (!env.CLAUDE_BIN_PATH && !fs.statSync(claude, { throwIfNoEntry: false })?.isFile()) {
-    const found = spawnSync('which', ['claude'], { encoding: 'utf8', env });
+    const found = spawnSync('which', ['claude'], { encoding: 'utf8', env, windowsHide: true });
     claude = (found.status === 0 && String(found.stdout).split(/\r?\n/)[0].trim()) || claude;
   }
   const real = { claude, ...(env.CODEX_BIN_PATH && { codex: env.CODEX_BIN_PATH }) };

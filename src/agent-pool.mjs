@@ -148,7 +148,7 @@ function nodeOf(env) {
 function runReal(real, args, env) {
   return new Promise((resolve) => {
     const [cmd, argv] = /\.[cm]?js$/.test(real) ? ['node', [real, ...args]] : [real, args];
-    const child = spawn(cmd, argv, { stdio: 'inherit', env });
+    const child = spawn(cmd, argv, { stdio: 'inherit', env, windowsHide: true });
     const forward = SIGNALS.map((s) => { const h = () => { try { child.kill(s); } catch { /* gone */ } }; process.on(s, h); return [s, h]; });
     const done = (result) => { for (const [s, h] of forward) process.off(s, h); resolve(result); };
     child.once('error', (e) => done({ error: e }));

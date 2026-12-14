@@ -27,7 +27,7 @@ process.stdin.on('end', () => process.exit(0));
 `, { mode: 0o755 });
 
 const git = (cwd, ...args) => {
-  const r = spawnSync('git', ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args], { cwd, encoding: 'utf8' });
+  const r = spawnSync('git', ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args], { cwd, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
 };
 // A scratch repository whose hornbook.json holds `pool` (none when undefined); with `worktree` also a second worktree.
@@ -50,7 +50,7 @@ const started = [];
 // Starts one agent step through the shim of `provider` in env, as Archon would, with the node identity Archon sets.
 function step(env, provider, node, run = `run-${++seq}`) {
   const shim = provider === 'claude' ? env.CLAUDE_BIN_PATH : env.CODEX_BIN_PATH;
-  const child = spawn(shim, [node], { env: { ...env, WORKFLOW_ID: run, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: run, path: node }) }, stdio: 'pipe' });
+  const child = spawn(shim, [node], { env: { ...env, WORKFLOW_ID: run, ARCHON_NODE_EXECUTION: JSON.stringify({ runId: run, path: node }) }, stdio: 'pipe', windowsHide: true });
   const out = { stdout: '', stderr: '' };
   for (const name of ['stdout', 'stderr']) child[name].on('data', (d) => { out[name] += d; child.emit('text'); });
   const exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
@@ -133,7 +133,7 @@ test('caps: a full role waits across worktrees, a full pool holds every role, an
   const r1 = step(taskB, 'claude', 'review');
   await r1.waiting();
   // A version probe takes no place.
-  const probe = spawnSync(taskA.CLAUDE_BIN_PATH, ['--version'], { env: taskA, encoding: 'utf8', input: '' });
+  const probe = spawnSync(taskA.CLAUDE_BIN_PATH, ['--version'], { env: taskA, encoding: 'utf8', input: '', windowsHide: true });
   assert.equal(probe.status, 0);
   assert.match(probe.stdout, /^started --version/);
   assert.doesNotMatch(b3.out.stdout + r1.out.stdout, /started/);

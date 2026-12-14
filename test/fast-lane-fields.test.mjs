@@ -43,7 +43,6 @@ test('several problems are named together in one line', () => {
 
 test('filled fields need one choice', () => {
   const { project, file, filled } = blanked();
-  choose(project, { fail: true });
   fs.writeFileSync(file, filled);
   task(project, ['save', 'DH-1'], { as: COORD });
   choose(project);

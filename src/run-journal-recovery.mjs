@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { runRows } from '../components/backlog/lib/groom.mjs';
 import { journalIdentity, journalReview, reviewText, scanJournal } from '../components/backlog/lib/run-journal.mjs';
 import { workflowStep } from './agent-session.mjs';
-import { archonJson, isOperatorStop, operatorStops, otherEngineTaskRows, settledRunLine } from './archon.mjs';
+import { archonJson, isOperatorStop, operatorStops, otherEngineTaskRows, settledRunLine, TERMINAL_RUN } from './archon.mjs';
 import { authorize, directory, readRegular, windowsPrivacy } from './delivery-lock-recovery.mjs';
 import { blocking, journalFiles, lockDir } from './integrate.mjs';
 import { launchesOf } from './quota-failover.mjs';
@@ -94,7 +94,7 @@ function historicalRetirements(rows) {
   const last = new Map();
   for (const row of rows) if (typeof row.run === 'string' && row.run) last.set(row.run, row);
   return new Map([...last].filter(([, row]) => settledRunLine(row)?.verdict === 'retired' &&
-    Number.isFinite(Date.parse(row.retiredAt)) && ['completed', 'failed', 'cancelled'].includes(row.archonStatus)));
+    Number.isFinite(Date.parse(row.retiredAt)) && TERMINAL_RUN.includes(row.archonStatus)));
 }
 
 function reconcile(project, { review, rows }, held) {

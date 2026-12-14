@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { runRows } from '../components/backlog/lib/groom.mjs';
 import { journalIdentity, journalReview, reviewText, scanJournal } from '../components/backlog/lib/run-journal.mjs';
 import { workflowStep } from './agent-session.mjs';
-import { archonJson, isOperatorStop, operatorStops, otherEngineTaskRows } from './archon.mjs';
+import { archonJson, isOperatorStop, operatorStops, otherEngineTaskRows, settledRunLine } from './archon.mjs';
 import { authorize, directory, readRegular, windowsPrivacy } from './delivery-lock-recovery.mjs';
 import { blocking, journalFiles, lockDir } from './integrate.mjs';
 import { launchesOf } from './quota-failover.mjs';
@@ -68,12 +68,32 @@ function checkHandoffs(rows, settled) {
   }
 }
 
+// Refinement runs settled by a complete retirement (DH-2138): launched for one task as hornbook-groom, never paused, and
+// retired by the last line that names the run, with a valid time. Any other or partial evidence leaves the run open.
+function retiredRefinements(rows) {
+  const byRun = Map.groupBy(rows.filter(row => typeof row.run === 'string' && row.run), row => row.run);
+  const retired = new Set();
+  for (const [run, named] of byRun) {
+    const last = named.at(-1);
+    const launches = named.slice(0, -1).filter(row => (row.token && row.log) || row.deliveryLaunch || row.task);
+    const tasks = new Set(launches.map(row => row.deliveryLaunch?.task ?? row.task));
+    const [task] = tasks;
+    if (settledRunLine(last)?.verdict === 'retired' && Number.isFinite(Date.parse(last.retiredAt)) &&
+        (last.workflow == null || currentWorkflow(last.workflow) === 'hornbook-groom') &&
+        launches.length && launches.every(row => currentWorkflow(row.workflow) === 'hornbook-groom') &&
+        tasks.size === 1 && typeof task === 'string' && task.trim() && !named.some(row => row.verdict === 'paused'))
+      retired.add(run);
+  }
+  return retired;
+}
+
 function reconcile(project, { review, rows }, held) {
   const integrations = checkWriters(project, review, held);
   const stops = operatorStops(project, rows);
   if ([...stops.values()].some(row => !['abandoned', 'resumed'].includes(row.operatorStopResolution))) conflict('Unresolved operator stop');
   const { runs, intents } = runRows(rows);
-  if (intents.size || [...runs.values()].some(run => run.started && !run.ended))
+  const retired = retiredRefinements(rows);
+  if (intents.size || [...runs].some(([id, run]) => run.started && !run.ended && !retired.has(id)))
     conflict('Unresolved journal launch');
   const settled = new Set(), launches = new Map(), logs = new Set(), results = new Map();
   for (const row of rows) {
@@ -88,7 +108,7 @@ function reconcile(project, { review, rows }, held) {
     }
     if (row.run && row.verdict) results.set(row.run, row);
     if (row.log && row.run) logs.add(row.log);
-    if (row.run && (['passed', 'blocked', 'interrupted', 'failed'].includes(row.verdict) || row.retired)) settled.add(row.run);
+    if (row.run && (['passed', 'blocked', 'interrupted', 'failed'].includes(row.verdict) || retired.has(row.run))) settled.add(row.run);
   }
   checkHandoffs(rows, settled);
   for (const [id, run] of runs) {

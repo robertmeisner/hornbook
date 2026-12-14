@@ -14,7 +14,7 @@ const ASKED = 'NEEDS COORDINATOR: DH-5 is REVIEW';
 
 // One project's facts as plain values; `state` holds what a test changes between cycles: the stage of DH-5, the tasks at
 // VERIFY and the brief's next list.
-function pumpFake({ runs = [], state, roles = { coordinator: ACTOR, po: 'human:po' }, total }) {
+function pumpFake({ runs = [], state, roles = { coordinator: ACTOR, po: 'human:po' }, total, extra = {} }) {
   const calls = [], lines = [];
   let n = 0;
   const io = {
@@ -30,7 +30,7 @@ function pumpFake({ runs = [], state, roles = { coordinator: ACTOR, po: 'human:p
     roles: () => roles,
     refining: () => [],
     status: () => ({ stage: state.stage, condition: null }),
-    brief: () => ({ claims: [], decisions: [], next: state.next ?? [] }),
+    brief: () => ({ claims: [], decisions: [], next: state.next ?? [], settings: state.settings }),
     running: () => [],
     launches: () => ({ tasks: [], unnamed: [] }),
     max: () => 3,
@@ -40,6 +40,7 @@ function pumpFake({ runs = [], state, roles = { coordinator: ACTOR, po: 'human:p
       if (sub === 'status') return { lane: null };
       throw new Error(`unexpected lane command ${sub}`);
     },
+    ...extra,
   };
   const memo = { said: new Set(), tried: new Set() };
   const cycle = async (now) => {
@@ -99,4 +100,20 @@ test('not the pump\'s task: a repair another actor started keeps the NEEDS COORD
   assert.ok(p.lines.includes(`NEEDS COORDINATOR: DH-5 is REVIEW: ${UNCOVERED}`), p.lines.join('\n'));
   assert.equal(p.plain(), 0, p.lines.join('\n'));
   assert.equal(p.starts('hornbook-recheck', 'DH-5'), 0, p.lines.join('\n'));
+});
+
+test('confirmed recheck: the cycle in which the pump confirms its own recheck asks the coordinator nothing', async () => {
+  const confirmed = [];
+  const extra = {
+    check: async (run) => ({ verdict: 'passed', proposal: { digest: `digest-${run}`, text: JSON.stringify({ subject: 'code', selected: [], newFindings: [] }) } }),
+    confirm: async (run, digest) => { confirmed.push(`${run} ${digest}`); },
+  };
+  const p = pumpFake({ state: { ...atReview, settings: { pumpConfirm: { value: true } } }, runs: [repair()], extra });
+  await p.cycle(NOW);
+  const rc = p.runs.find((r) => r.workflow === 'hornbook-recheck');
+  Object.assign(rc, { status: 'completed', live: false, ended: NOW + MIN });
+  await p.cycle(NOW + 2 * MIN);
+  assert.deepEqual(confirmed, [`${rc.id} digest-${rc.id}`], p.lines.join('\n'));
+  assert.equal(p.plain(), 1, p.lines.join('\n'));
+  assert.equal(p.asked(), 0, p.lines.join('\n'));
 });

@@ -87,15 +87,26 @@ function retiredRefinements(rows) {
   return retired;
 }
 
+// Old finished runs settled by a complete retirement that kept Archon's final status (DH-2163): the last line naming the run
+// is a retirement with a valid time and a terminal archonStatus, whatever its workflow, pause or task. Returns run -> line;
+// the review still holds each to Archon's listing.
+function historicalRetirements(rows) {
+  const last = new Map();
+  for (const row of rows) if (typeof row.run === 'string' && row.run) last.set(row.run, row);
+  return new Map([...last].filter(([, row]) => settledRunLine(row)?.verdict === 'retired' &&
+    Number.isFinite(Date.parse(row.retiredAt)) && ['completed', 'failed', 'cancelled'].includes(row.archonStatus)));
+}
+
 function reconcile(project, { review, rows }, held) {
   const integrations = checkWriters(project, review, held);
   const stops = operatorStops(project, rows);
   if ([...stops.values()].some(row => !['abandoned', 'resumed'].includes(row.operatorStopResolution))) conflict('Unresolved operator stop');
   const { runs, intents } = runRows(rows);
-  const retired = retiredRefinements(rows);
+  const historical = historicalRetirements(rows);
+  const retired = new Set([...retiredRefinements(rows), ...historical.keys()]);
   if (intents.size || [...runs].some(([id, run]) => run.started && !run.ended && !retired.has(id)))
     conflict('Unresolved journal launch');
-  const settled = new Set(), launches = new Map(), logs = new Set(), results = new Map();
+  const settled = new Set(), launches = new Map(), logs = new Map(), results = new Map();
   for (const row of rows) {
     if (row.deliveryLaunch && (!row.deliveryLaunch.task || !row.deliveryLaunch.branch)) conflict('Incomplete launch evidence');
     if ((row.launch || row.log || row.stopped || row.operatorStop || row.verdict) && !row.run) conflict('Unnamed launch or stop');
@@ -107,15 +118,15 @@ function reconcile(project, { review, rows }, held) {
       launches.set(row.run, row.deliveryLaunch.task);
     }
     if (row.run && row.verdict) results.set(row.run, row);
-    if (row.log && row.run) logs.add(row.log);
+    if (row.log && row.run) logs.set(row.log, row.run);
     if (row.run && (['passed', 'blocked', 'interrupted', 'failed'].includes(row.verdict) || retired.has(row.run))) settled.add(row.run);
   }
   checkHandoffs(rows, settled);
   for (const [id, run] of runs) {
-    if (run.paused || (run.started && !settled.has(id))) conflict('Unresolved run or stop');
+    if ((run.paused && !historical.has(id)) || (run.started && !settled.has(id))) conflict('Unresolved run or stop');
   }
   for (const [id, row] of results) {
-    if (currentWorkflow(row.workflow) !== 'hornbook-task') continue;
+    if (currentWorkflow(row.workflow) !== 'hornbook-task' || historical.has(id)) continue;
     if (!launches.has(id)) conflict('Task result lacks host launch evidence');
     if (!row.artifacts) conflict('Cannot verify the task run record');
     let record;
@@ -137,13 +148,18 @@ function reconcile(project, { review, rows }, held) {
       return result;
     }).concat(otherEngineTaskRows(project, null));
   } catch { conflict('Cannot verify Archon inventory'); }
+  for (const [id, row] of historical) {
+    const listed = inventory.find(run => run.id === id);
+    if (!listed) conflict(`Archon does not list retired run ${id}`);
+    if (listed.status !== row.archonStatus) conflict(`Archon lists retired run ${id} as ${listed.status}, not ${row.archonStatus} as retired`);
+  }
   for (const run of inventory) {
     if (ACTIVE.includes(run.status) || run.status === 'paused' || run.possibleConflict) conflict('Active or uncertain Archon run');
     const stop = stops.get(run.id);
     if (isOperatorStop(run) || (stop && currentWorkflow(stop.workflow) !== currentWorkflow(run.workflow_name)) ||
         (stop?.operatorStopResolution === 'abandoned' && run.status !== 'cancelled'))
       conflict('Unresolved or conflicting Archon operator stop');
-    if (currentWorkflow(run.workflow_name) === 'hornbook-task' &&
+    if (currentWorkflow(run.workflow_name) === 'hornbook-task' && !historical.has(run.id) &&
         (!launches.has(run.id) || !settled.has(run.id) || taskIdInRun(run.user_message) !== launches.get(run.id)))
       conflict('Archon build lacks a matching host launch and result');
   }
@@ -157,13 +173,14 @@ function reconcile(project, { review, rows }, held) {
       const [id] = ids;
       const journal = integrations.get(id);
       const run = inventory.find(r => r.id === id);
-      if (!run || run.attributionUnknown || !settled.has(id) || currentWorkflow(results.get(id)?.workflow) !== currentWorkflow(run.workflow_name)
+      if (!run || run.attributionUnknown || !settled.has(id) || currentWorkflow((results.get(id) ?? historical.get(id))?.workflow) !== currentWorkflow(run.workflow_name)
           || (currentWorkflow(run.workflow_name) === 'hornbook-integrate' && (!journal?.message || journal.message !== run.user_message)))
         conflict('Unresolved foreground launch log');
       continue;
     }
     const pid = Number(text.match(/^supervisor-pid (\d+)$/m)?.[1]);
-    if (!logs.has(log) || !/^archon exited /m.test(text) || !Number.isSafeInteger(pid) || pid <= 0 || lockProcess(pid).state !== 'dead')
+    // A historically retired run's supervisor may have been killed before it wrote its exit line; a dead one suffices.
+    if (!logs.has(log) || (!/^archon exited /m.test(text) && !historical.has(logs.get(log))) || !Number.isSafeInteger(pid) || pid <= 0 || lockProcess(pid).state !== 'dead')
       conflict('Unresolved host launch log');
   }
 }

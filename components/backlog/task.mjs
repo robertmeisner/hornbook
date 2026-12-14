@@ -16,6 +16,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, ch
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, outsideRepository, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, startHoldText, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
+import { buildSplits, defaultsSplit, defaultsWarning, splitText, splitWarning } from './lib/build-split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, repairDue, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, continuingVersions, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from './lib/adjudicate.mjs';
@@ -1285,6 +1286,9 @@ export function briefOf(model) {
   const held = ordered.flatMap((t) => { const h = model.derived(t.id).startHold; return h ? [{ task: t.id, ...h }] : []; });
   const heldLine = (h) => `${startHoldText(h.task, h)}; clear with hb task start-hold ${h.task} --clear --reason "<why>"`;
   const mismatches = [...new Set([...plan.claim, ...plan.parallel])].flatMap((id) => branchMismatches(model, model.tasks.get(id)));
+  // READY tasks the pump and hb deliver would start but cannot, as no coordinator or PO may also build them (DH-2153).
+  const buildSplit = buildSplits(model, ordered.map((t) => t.id), { readyOnly: true });
+  const stoppedCount = buildSplit.reduce((n, g) => n + g.tasks.length, 0);
   const decisions = briefDecisions(model, ordered);
   const rows = receiptsInOrder(model);
   const delegations = rows.filter(({ r }) => r.type === 'delegation')
@@ -1309,6 +1313,7 @@ export function briefOf(model) {
     'next', ...(next.length ? next.map((n) => `  ${n.id} ${n.stage}${n.route ? ' (direct)' : ''} ${n.action}`) : ['  none']),
     'plan', `  claim ${ids(plan.claim)}`, `  parallel ${ids(plan.parallel)}`, `  refine ${ids(plan.refine)}`,
     ...mismatches.map((m) => `  warning: ${mismatchText(m)}`),
+    ...(buildSplit.length ? ['builds stopped', ...buildSplit.map((g) => `  ${splitText(g)}`)] : []),
     ...(held.length ? ['held', ...held.map((h) => `  ${heldLine(h)}`)] : []),
     ...(hotFiles.length ? ['hot files', ...hotFiles.map((h) => `  ${shareLine(h)}`)] : []),
     'decisions', ...(decisions.length ? decisions.flatMap((d) => [`  ${d.task} ${d.kind}: ${d.text}`, ...(d.settle ? [`    settle: ${d.settle}`] : [])]) : ['  none']),
@@ -1321,13 +1326,14 @@ export function briefOf(model) {
     shortLine('next', next.map((n) => `${n.id} ${n.action}`)),
     `plan: ${planCount}${planCount ? ` — ${planText}` : ''}`,
     ...mismatches.map((m) => `warning: ${mismatchText(m)}`),
+    ...(buildSplit.length ? [shortLine('builds stopped', buildSplit.map(splitText), stoppedCount)] : []),
     ...(held.length ? [shortLine('held', held.map((h) => startHoldText(h.task, h)))] : []),
     shortLine('decisions', decisions.map((d) => `${d.task} ${d.kind}`)),
     shortLine('claims', claims.map((c) => `${c.task} ${c.actor.id}${c.expired ? ' EXPIRED' : ''}`)),
     shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
   return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), ...(held.length && { held }), decisions, delegations, runs, text, short,
-    ...(direct.length && { direct }), ...(hotFiles.length && { hotFiles }) };
+    ...(direct.length && { direct }), ...(hotFiles.length && { hotFiles }), ...(buildSplit.length && { buildSplit }) };
 }
 
 // --- the next step, for the actor who asks (lib/next-step.mjs holds the table) ---
@@ -1912,6 +1918,10 @@ const commands = {
     });
     print(opts, { ledger: res.commit }, `updated role default ${pairs.map(([r]) => r).join(', ')}`);
     if (!opts.json && !opts.out) out('stdout', 'next: tasks created from now on get these roles; tasks created before keep theirs (and an approval given stays); hb start --as <host>:<name> shows who holds what\n');
+    if (pairs.some(([role]) => role !== 'owner') && res.after) {
+      const split = defaultsSplit(res.after, res.after.defaults ?? {});
+      if (split) out('stderr', `${defaultsWarning(split)}\n`);
+    }
   },
 
   new(opts) {
@@ -3751,7 +3761,10 @@ const commands = {
         }
       } };
     });
-    print(opts, { ledger: res.commit, selection, delegate: actor.id, roles: authorization.roles, unchanged: res.unchanged }, (res.unchanged ? 'handover already recorded for ' : 'recorded task-bound handover for ') + selection.tasks.join(', ') + ' to ' + actor.id);
+    // Recorded either way; a result that leaves no one able to build is named at once (DH-2153).
+    const buildSplit = buildSplits(res.after ?? load({ ...opts, noFetch: true }), selection.tasks);
+    print(opts, { ledger: res.commit, selection, delegate: actor.id, roles: authorization.roles, unchanged: res.unchanged, buildSplit }, (res.unchanged ? 'handover already recorded for ' : 'recorded task-bound handover for ') + selection.tasks.join(', ') + ' to ' + actor.id);
+    for (const g of buildSplit) out('stderr', `${splitWarning(g)}\n`);
   },
   'appoint-coordinator'(opts) {
     const scope = opts._[0], actor = makeActor(opts, call.env);

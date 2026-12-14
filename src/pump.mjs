@@ -999,7 +999,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     let noneReady = builds === 0;
     // A held build route fills no place, so it neither claims a READY task nor keeps the grooms back: work on the free
     // routes goes on while the READY tasks wait.
-    if (builds > 0 && heldRoutes('hornbook-task').length) noneReady = true;
+    if ((economy || builds > 0) && heldRoutes('hornbook-task').length) noneReady = true;
     else if ((economy || nb < builds) && !memo.tried.has('build-start-failed')) {
       if (quotaBlocked('hornbook-task')) {
         // The build's own account is limited; no task is claimed, and grooms whose own accounts allow still run.

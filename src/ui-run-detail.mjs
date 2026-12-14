@@ -7,7 +7,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { archonBase } from './archon-home.mjs';
-import { isInsideDir } from './evidence.mjs';
+import { isInsideDir, sharedTranscriptReads } from './evidence.mjs';
+import { readRunPool } from './metrics-pool.mjs';
 import { claudeHookOutcome, claudeLoads, claudeSources, collectRunToolEvidence, normalizeArchonStep, readArchonLog, readClaudeStep, resolveStepBinding } from './metrics-tools.mjs';
 import { checkoutOf } from './report.mjs';
 import { ago, chip, dash, escapeHtml as esc, howLink, panel, table } from './ui-components.mjs';
@@ -232,7 +233,10 @@ export function claudeEntries(step, rows) {
 
 const coverage = (status) => (status === 'complete' ? 'complete' : status === 'partial' ? 'partial' : 'unavailable');
 
-export function readDetail(sources, id) {
+// The run's transcripts are read once for all its readers.
+export const readDetail = (sources, id) => sharedTranscriptReads(() => readRunDetail(sources, id));
+
+function readRunDetail(sources, id) {
   const { dir, record } = sources;
   const bindings = object(record?.bindings) ? record.bindings : {};
   const reported = object(record?.steps) ? record.steps : {};
@@ -258,6 +262,8 @@ export function readDetail(sources, id) {
     steps, bindings, reported, entries, evidence: new Map(evidence.steps.filter((s) => s.step).map((s) => [s.step, s])),
     reads: [{ source: 'Archon log', status: log.status, coverage: coverage(log.status), skipped: log.skipped, missing: 0 }, ...reads],
     usage: object(record?.stepUsage) ? record.stepUsage : {},
+    // DH-2143: each AI step's pool wait, start and first-request cache figures, numbers only.
+    pool: readRunPool({ artifacts: dir, record, claudeConfig: sources.claudeConfig }).steps,
   };
 }
 
@@ -395,17 +401,29 @@ const callLine = (e) => `<li data-call="${esc(e.tool)}"${e.failed ? ' class="fai
 // A command longer than a phone line, or over several lines, repeats in full inside its log entry.
 const LONG_CALL = 40;
 
+// DH-2143: an AI step's wait for a pool place, whether it started fresh or continued an earlier conversation, and the
+// cache read and write of each fresh session's first request.
+const figure = (v) => (typeof v === 'number' ? many(v) : esc(v));
+function startFacts(p) {
+  if (!p) return '';
+  const wait = p.waitMs === null ? 'not pooled' : `pool wait ${esc(took(p.waitMs))}${p.places > 1 ? ` over ${p.places} places` : ''}`;
+  const start = p.origin === 'fresh' ? 'fresh' : p.origin === 'resumed' ? 'continued' : 'unknown';
+  const first = p.sessions.map((x) => `<span data-fact="first-request">first request${p.sessions.length > 1 ? ` <code>${esc(x.id.slice(0, 8))}</code>` : ''}: cache read ${figure(x.read)}, cache write ${figure(x.write)}</span>`);
+  return `<p class="step-facts"><span data-fact="wait">${wait}</span> · <span data-fact="start">${start}</span>${first.map((f) => ` · ${f}`).join('')}</p>`;
+}
+
 function stepSections(project, id, detail, attached, steps) {
   return detail.steps.map((s) => {
     const ev = detail.evidence.get(s);
     const own = detail.entries.filter((e) => e.step === s);
     const calls = own.filter((e) => e.kind === 'tool');
     const files = attached.filter(([, step]) => step === s);
-    if (!ev && !calls.length && !files.length) return '';
+    const facts = startFacts(detail.pool?.[s]);
+    if (!ev && !calls.length && !files.length && !facts) return '';
     steps.add(s);
     const source = ev ? `${ev.sourceKind === 'claude-transcript' ? 'Claude transcript' : 'Archon log'}, ${ev.sourceCoverage}${ev.skippedLines ? `, ${ev.skippedLines} unreadable lines` : ''}${ev.missingSessions ? `, ${ev.missingSessions} sessions missing` : ''}` : 'no tool evidence';
     return `<details class="step-detail" id="step-${esc(s)}" data-step="${esc(s)}"><summary>${esc(s)} <span class="muted">${esc(source)}</span></summary>
-${toolRows(ev)}${calls.length ? `<ol class="calls">${calls.map(callLine).join('')}</ol>` : ''}${componentRows(ev)}
+${facts}${toolRows(ev)}${calls.length ? `<ol class="calls">${calls.map(callLine).join('')}</ol>` : ''}${componentRows(ev)}
 ${files.length ? `<p class="attached">Artifacts: ${files.map(([rel]) => `<a href="${esc(artifactHref(project, id, rel))}">${esc(rel)}</a>`).join(' ')}</p>` : ''}</details>`;
   }).join('');
 }
@@ -590,7 +608,7 @@ table.detail-steps,table.detail-tools,table.detail-components,table.detail-artif
 .calls>li{padding:2px 0}
 .calls pre{margin:4px 0;padding:8px 10px;background:var(--panel-2);border:1px solid var(--glass-line);border-radius:var(--radius-sm);white-space:pre-wrap;overflow-wrap:anywhere;font:var(--text-xs)/1.5 var(--font-mono);max-height:480px;overflow:auto}
 .calls summary,.why-list .more>summary{cursor:pointer}.why-list .more>summary{max-width:100%}.why-list{margin:4px 0 0;padding-left:20px}.why-list .more pre{white-space:pre-wrap;overflow-wrap:anywhere;font:var(--text-xs)/1.5 var(--font-mono);max-height:320px;overflow:auto}.calls li.failed code,.o-blocked,.o-failed{color:var(--bad)}.o-rewrote{color:var(--accent)}
-.loaded,.attached{font-size:var(--text-sm);margin:6px 0}
+.loaded,.attached,.step-facts{font-size:var(--text-sm);margin:6px 0}.step-facts{font-variant-numeric:tabular-nums}
 .sources{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-wrap:wrap;gap:6px;font-size:var(--text-xs)}.sources li{padding:2px 10px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2)}.sources li.unavailable{margin:0;border-color:transparent}
 .search{display:flex;gap:8px;margin:0 0 10px}.search input{flex:1;min-width:0;max-width:420px;padding:6px 14px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2);color:var(--text);font:inherit}
 .search button{padding:6px 16px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--chroma-soft),var(--glass-2);color:var(--text);font:inherit;font-weight:600;cursor:pointer;transition:box-shadow .2s,border-color .2s}

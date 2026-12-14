@@ -18,7 +18,23 @@ export const transcriptFolder = (workingPath, claudeDir = path.join(os.homedir()
 
 // Rows of one session's transcript. Enforces bare session IDs and resolved containment inside `folder` before opening.
 // A line that does not parse is skipped and counted, never echoed. `onPath` is told the transcript's path before it is looked at.
-export function readTranscript(folder, sessionId, { validateSession = false, onPath } = {}) {
+// DH-2143: inside `fn` each transcript is read once and its result shared, so the tool evidence and the pool reading of
+// one run open a transcript once. Within one scope the first read has already told its `onPath`.
+let shared = null;
+export function sharedTranscriptReads(fn) {
+  const outer = shared;
+  shared ??= new Map();
+  try { return fn(); } finally { shared = outer; }
+}
+
+export function readTranscript(folder, sessionId, options = {}) {
+  if (!shared) return readTranscriptOnce(folder, sessionId, options);
+  const key = JSON.stringify([folder, sessionId, options.validateSession === true]);
+  if (!shared.has(key)) shared.set(key, readTranscriptOnce(folder, sessionId, options));
+  return shared.get(key);
+}
+
+function readTranscriptOnce(folder, sessionId, { validateSession = false, onPath } = {}) {
   if (!folder) return { rows: [], problem: 'missing', skipped: 0 };
   if (!bareFileName(sessionId) || sessionId.includes('\0')) return { rows: [], problem: 'mismatched', skipped: 0 };
   const file = path.join(folder, `${sessionId}.jsonl`);

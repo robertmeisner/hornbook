@@ -140,9 +140,12 @@ function rowOf(account, reading, now) {
 // The readings for both subscription accounts, unknown for anything that cannot be read; never throws. The row set is
 // the accounts hb can run on (QUOTA_ACCOUNTS), so brief and doctor show the same rows whatever the release maps; the
 // pump considers only the accounts a workflow's own steps use (workflowAccounts).
+// The Codex sessions folder: `sessions` under CODEX_HOME, else under ~/.codex.
+export const codexSessionsDir = (env = process.env, home = os.homedir()) => (env.CODEX_HOME ? path.join(env.CODEX_HOME, 'sessions') : path.join(home, '.codex/sessions'));
+
 export function readQuota({ env = process.env, now = Date.now() } = {}) {
   let codex = null;
-  try { codex = codexReading(env.CODEX_HOME ? path.join(env.CODEX_HOME, 'sessions') : path.join(os.homedir(), '.codex/sessions'), now); } catch { /* unknown */ }
+  try { codex = codexReading(codexSessionsDir(env), now); } catch { /* unknown */ }
   let claude = null;
   try { claude = claudeReading(path.join(folderInForce(env).dir, 'projects'), now); } catch { /* unknown */ }
   return {

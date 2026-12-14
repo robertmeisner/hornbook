@@ -169,7 +169,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     the lane rechecks of --land included;
     --land (off by default) also records READY for a groom whose only missing gate is the PO approval, when the pump's
     actor is the task's PO or a PO delegate and pumpConfirm is on, and lands the tasks at VERIFY through hb lane prep,
-    check and land, waiting for the suite; it never accepts a task;
+    check and land, waiting for the suite; it never accepts a task; it approves and claims no task under
+    hb task start-hold, and approves a groom that left advice findings 3 minutes after its newest grill at the earliest;
+    docs/guide/start-hold.md
     --lane N (1 to 30, only with --land) lands at most N tasks in one batch, over hornbook.json's pump.lane (default 5);
     --continuous runs with no cycle limit, not with --cycles or --once, and re-executes as a continuous pump on a
     release or hb change; docs/guide/pump-continuous.md

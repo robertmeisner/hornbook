@@ -266,7 +266,7 @@ describe('ledger cache', () => {
     const batches = [];
     setGitSpawn({ spawn: (command, args, options) => {
       if (args[0] === 'cat-file' && args[1] === '--batch' && options.cwd === project) batches.push(options.input.split('\n').filter(Boolean).length);
-      return spawnSync(command, args, options);
+      return spawnSync(command, args, { ...options, windowsHide: true });
     } });
     let snap;
     try { snap = readLedger(project, tip, null); } finally { setGitSpawn(); }

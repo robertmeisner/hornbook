@@ -147,6 +147,8 @@ export function observePump(project, actor, options = {}) {
       builds: options.builds ?? null, grooms: options.grooms ?? GROOMS, land: options.land === true,
       flowWarnedAt: typeof prior?.flowWarnedAt === 'string' ? prior.flowWarnedAt : null,
       held: [], holdsRead: null, landingSince: null, endedReason: null, ...(profiled && { profile: options.profile }), ...(continuous && { continuous: true }),
+      // DH-2144: a pump that starts work by the agent pool's role places.
+      ...(options.economy && { economy: true }),
     };
     write();
     return (...rest) => {

@@ -937,7 +937,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     components[cid] = { kind: c.kind, enabled, version: entry.version, license: entry.license, blockedBy: c.blockedBy };
     for (const f of COMPONENT_TEXTS) if (c[f] !== undefined) components[cid][f] = c[f];
     if (c.kind === 'tool') {
-      tools[cid] = { version: entry.version, assets: entry.assets, bin: c.bin, repo: c.source.repo, tag: entry.tag };
+      tools[cid] = { version: entry.version, assets: entry.assets, bin: c.bin, repo: c.source.repo, tag: entry.tag, commit: entry.commit };
       continue;
     }
     if (!enabled) continue;

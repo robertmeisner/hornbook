@@ -124,8 +124,9 @@ export function projectRuns(runs, project, { isGone, host } = {}) {
 // The tasks hb's run records show being launched: a build launch proof (a line with deliveryLaunch and no run) that no
 // later line with a run binds, paired by task and branch as runningTasks pairs them, or a launch line naming the task
 // whose time is not before `since`. A missing file shows none; any other read error throws. `workflows`, when given, is
-// filled with the workflow of each recent launch row that names one, for hb pump --economy (DH-2144).
-export function launchingTasks(project, since, workflows) {
+// filled with the workflow of each recent launch row that names one, for hb pump --economy (DH-2144). `ended(run, at)`,
+// when given, says a launch row's own run has ended since the row's time `at` (ms); such a row holds nothing (DH-2151).
+export function launchingTasks(project, since, workflows, ended) {
   let text = '';
   try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   const proofs = new Map(), recent = new Set();
@@ -137,7 +138,7 @@ export function launchingTasks(project, since, workflows) {
     const proof = row.deliveryLaunch ? `${task}\n${row.deliveryLaunch.branch}` : null;
     if (typeof row.run !== 'string') { if (proof) proofs.set(proof, task); continue; }
     if (proof) proofs.delete(proof);
-    if (row.launch && Date.parse(row.at) >= since) { recent.add(task); if (typeof row.workflow === 'string') workflows?.set(task, row.workflow); }
+    if (row.launch && Date.parse(row.at) >= since && !ended?.(row.run, Date.parse(row.at))) { recent.add(task); if (typeof row.workflow === 'string') workflows?.set(task, row.workflow); }
   }
   // A launch proof no run row binds has no readable workflow.
   for (const task of proofs.values()) workflows?.delete(task);
@@ -174,7 +175,7 @@ export function launchOutcomes(project) {
 //   refining() -> [{ id, condition, priority, regrill, declined, groomHold }] in the ledger's order (priority, regrill, declined and groomHold are missing from the
 //   rows of an older task script)    brief() -> the ledger's brief
 //   running(options?) -> the tasks hb's own run records list as running, or null when those records are not known
-//   launches(since) -> { tasks, unnamed, workflows }: launchingTasks(since), the launches Archon has not named yet as { name, pid },
+//   launches(since, ended?) -> { tasks, unnamed, workflows }: launchingTasks(since, ended), the launches Archon has not named yet as { name, pid },
 //   and Map(task -> workflow) of the recent launch rows that name one (optional; a launch without one has no readable workflow)
 //   under economy only: poolWaiting() -> the roles of the live waiting records in the agent pool folder, or throws when unreadable
 //   holds?(workflow) -> the provider-route holds that workflow uses, [] when none; optional, and without it nothing is held
@@ -255,7 +256,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   // that records Archon's exit is no longer listed); its hold is said once, and so is the end of a hold that was said.
   const starts = pumpStarts(io, profile);
   const held = (id, kind) => {
-    const { tasks = [], unnamed: logs = [] } = io.launches(now - LAUNCH_HOLD_MS) ?? {};
+    const { tasks = [], unnamed: logs = [] } = io.launches(now - LAUNCH_HOLD_MS, endedIn(runs)) ?? {};
     const unnamed = logs.filter(starts.external);
     if (starts.has(id)) return true;
     if (tasks.includes(id)) {
@@ -305,6 +306,9 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   const heldAnswers = new Map(); // task or name -> { label, workflow } of the holder, for the rest of this cycle
   const holdAnswer = (task, label, workflow) => { if (total !== undefined || economy) heldAnswers.set(task ?? label, { label, workflow }); };
   const occupying = (r) => r.live || r.stale || r.status === 'paused';
+  // A launch row stops holding once the list shows its own run ended after the row's time; a resume of an ended run
+  // reuses its id, so it holds until the list shows that run again (DH-2151).
+  const endedIn = (list) => (id, at) => list.some((r) => r.id === id && !occupying(r) && r.ended >= at);
   const holdersOf = (list, launching, except) => {
     const named = new Set(), out = [];
     for (const r of list.filter(occupying)) { out.push(`run ${r.id}`); if (r.task) named.add(r.task); }
@@ -320,7 +324,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     if (total === undefined) return false;
     if (full) return true;
     let holders;
-    try { holders = holdersOf(runs, io.launches(now - LAUNCH_HOLD_MS) ?? {}); } catch (e) { holders = [`the pending launches could not be read (${String(e.message).slice(0, 200)})`]; full = true; }
+    try { holders = holdersOf(runs, io.launches(now - LAUNCH_HOLD_MS, endedIn(runs)) ?? {}); } catch (e) { holders = [`the pending launches could not be read (${String(e.message).slice(0, 200)})`]; full = true; }
     if (holders.length >= total) full = true;
     if (!full) return false;
     const text = holders.join(', ');
@@ -332,7 +336,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   const retryFree = (task) => {
     if (total === undefined) return true;
     let fresh, launching;
-    try { fresh = io.runs(); launching = io.launches(now - LAUNCH_HOLD_MS) ?? {}; } catch { return false; }
+    try { fresh = io.runs(); launching = io.launches(now - LAUNCH_HOLD_MS, endedIn(fresh)) ?? {}; } catch { return false; }
     if (fresh.some((r) => r.task === task && occupying(r)) || (launching.tasks ?? []).includes(task)) return false;
     return holdersOf(fresh, launching, task).length < total;
   };
@@ -348,7 +352,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   const roleFull = (role, kind) => {
     let holders, waiting, why = null;
     try {
-      holders = economyHolders({ runs, launching: io.launches(now - LAUNCH_HOLD_MS) ?? {}, starting: [...starts.jobs()], fastLane,
+      holders = economyHolders({ runs, launching: io.launches(now - LAUNCH_HOLD_MS, endedIn(runs)) ?? {}, starting: [...starts.jobs()], fastLane,
         answers: [...heldAnswers].map(([task, a]) => ({ task, ...a })) });
     } catch (e) { why = `the pending launches could not be read (${String(e.message).slice(0, 200)})`; }
     try { waiting = io.poolWaiting(); } catch (e) { waiting = null; why ??= `the agent pool folder could not be read (${String(e.message).slice(0, 200)})`; }
@@ -1949,7 +1953,7 @@ export function projectIo(project, actor) {
     // One task's current stage and condition, from the same local ledger the list read.
     status: (id) => taskScript(project, ['status', id, '--no-fetch', '--json']),
     running: (options) => runningTasks(project, options)?.running ?? null,
-    launches: (since) => { const workflows = new Map(); return { tasks: launchingTasks(project, since, workflows), unnamed: launchesInProgress(project), workflows }; },
+    launches: (since, ended) => { const workflows = new Map(); return { tasks: launchingTasks(project, since, workflows, ended), unnamed: launchesInProgress(project), workflows }; },
     poolWaiting: () => poolWaiting(poolDir(project)),
     // The same holds hb run admits against: this project's state folder and Archon's own run list, read for one workflow.
     holds(workflow) {

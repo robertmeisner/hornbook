@@ -8,6 +8,7 @@ export function pumpStarts(io, profile) {
     count: workflow => [...pending.values()].filter(job => job.workflow === workflow).length,
     full: () => pending.size >= 4,
     tasks: () => pending.keys(),
+    jobs: () => [...pending].map(([task, job]) => ({ task, workflow: job.workflow })),
     has: task => pending.has(task),
     external({ name }) {
       // Detached logs name the launcher, which may be the retained host spawned by hb.

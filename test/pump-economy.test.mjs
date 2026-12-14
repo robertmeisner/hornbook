@@ -1,0 +1,152 @@
+// hb pump --economy (DH-2144): the pump starts builds, small fixes and grooms by the agent pool's role places.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { launchingTasks, pumpCycle, reexecPump } from '../src/pump.mjs';
+import { reexecContinuous } from '../src/pump-continuous.mjs';
+import { economyOptions, poolWaiting } from '../src/pump-economy.mjs';
+import { statePath } from '../src/names.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const NOW = Date.parse('2026-12-14T12:00:00Z');
+const ACTOR = 'claude:coordinator';
+const ACTIONS = /^(start|claim|handoff) /;
+const POOL = { total: 5, roles: { build: 2, 'small-fix': 1, refine: 1 } };
+
+const run = (id, workflow, task) => ({ id, workflow: `hornbook-${workflow}`, task, status: 'running', stale: false, live: true, started: NOW - 600000, ended: NOW - 600000 });
+
+// A fresh pool folder under the test folder, with one live waiting record per role given (this process is alive).
+let folders = 0;
+function pool(...roles) {
+  const dir = path.join(TEST_TMP, `pool-${++folders}`);
+  fs.mkdirSync(dir, { recursive: true });
+  roles.forEach((role, i) => fs.writeFileSync(path.join(dir, `wait-${String(NOW + i).padStart(15, '0')}-${String(process.pid).padStart(10, '0')}.json`),
+    JSON.stringify({ version: 1, pid: process.pid, run: `waiting-${i}`, node: 'implement', role, provider: 'claude' })));
+  return dir;
+}
+
+// The facts and actions of one project. A started run joins the run list the next cycle reads, with no pool record.
+function fake({ runs = [], ready = [], refining = [], fastLane = [], launches = () => ({ tasks: [], unnamed: [] }), dir = pool() } = {}) {
+  const calls = [], lines = [], inventory = [...runs];
+  const io = {
+    runs: () => [...inventory],
+    recorded: () => new Map(),
+    decision: () => ({ decision: false }),
+    check(id) { calls.push(`check ${id}`); return { verdict: 'passed' }; },
+    start(workflow, task) {
+      calls.push(`start ${workflow} ${task}`);
+      inventory.push(run(`new-${task}`, workflow.replace('hornbook-', ''), task));
+      return { run: `new-${task}` };
+    },
+    propose: (n) => ({ ids: ready.filter((id) => !calls.includes(`claim ${id}`)).slice(0, n), free: n }),
+    claim(id) { calls.push(`claim ${id}`); return `receipt-${id}`; },
+    roles: () => ({ coordinator: ACTOR, po: 'human:po' }),
+    refining: () => refining.map((id) => ({ id, condition: null })),
+    status: (id) => ({ stage: 'REFINING', condition: null, fastLane: fastLane.includes(id) ? { selected: true } : null }),
+    brief: () => ({ claims: [], decisions: [], next: [] }),
+    running: () => [],
+    launches,
+    poolWaiting: () => poolWaiting(dir),
+    max: () => 3,
+  };
+  const memo = { said: new Set(), tried: new Set() };
+  const cycle = (economy = POOL) => pumpCycle({ actor: ACTOR, builds: 3, grooms: 2, economy, io, memo, now: NOW, say: (l) => lines.push(l) });
+  return { cycle, lines, actions: () => calls.filter((c) => ACTIONS.test(c)) };
+}
+
+test('build places: a started build holds its place before it reaches its agent step, and a waiting build step holds back the next', async () => {
+  const p = fake({ runs: [run('run-a', 'task', 'A')], ready: ['B', 'C', 'D'] });
+  await p.cycle();
+  await p.cycle();
+  assert.deepEqual(p.actions(), ['claim B', 'start hornbook-task B']);
+  assert.ok(p.lines.some((l) => l.startsWith('no build place is free in the agent pool (build 2, held by run run-a, ')), p.lines.join('\n'));
+
+  const waiting = fake({ ready: ['B'], dir: pool('build') });
+  await waiting.cycle();
+  assert.deepEqual(waiting.actions(), []);
+  assert.ok(waiting.lines.some((l) => l.includes('a build step waits in the pool')), waiting.lines.join('\n'));
+});
+
+test('a small fix starts on the small-fix place while every build place is taken', async () => {
+  const p = fake({ runs: [run('run-a', 'task', 'A'), run('run-b', 'task', 'B')], ready: ['F', 'S'], fastLane: ['S'] });
+  await p.cycle();
+  assert.deepEqual(p.actions(), ['claim S', 'start hornbook-task S']);
+});
+
+test('work whose kind is unclear or uncapped never runs past the pool', async (t) => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'economy-'));
+  fs.mkdirSync(statePath(project), { recursive: true });
+  const journal = (...rows) => fs.writeFileSync(statePath(project, 'runs.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
+  const fromJournal = (since) => { const workflows = new Map(); return { tasks: launchingTasks(project, since, workflows), unnamed: [], workflows }; };
+  const recheck = { launch: 'l1', run: 'r1', workflow: 'hornbook-recheck', task: 'X', at: new Date(NOW - 60000).toISOString() };
+  const roles = { total: 5, roles: { build: 2, refine: 1 } };
+
+  await t.test('a groom starts beside a recent named recheck launch', async () => {
+    journal(recheck);
+    const p = fake({ refining: ['G'], launches: fromJournal });
+    await p.cycle(roles);
+    assert.deepEqual(p.actions(), ['start hornbook-groom G']);
+  });
+  await t.test('no groom starts beside an unnamed launch or a build launch proof with no run row', async () => {
+    const unnamed = fake({ refining: ['G'], launches: () => ({ tasks: [], unnamed: [{ name: 'last-run-1-999999.log', pid: 999999 }], workflows: new Map() }) });
+    await unnamed.cycle(roles);
+    assert.deepEqual(unnamed.actions(), []);
+    journal(recheck, { workflow: 'hornbook-task', deliveryLaunch: { task: 'P', branch: 'hb/task/P' } });
+    const proof = fake({ refining: ['G'], launches: fromJournal });
+    await proof.cycle(roles);
+    assert.deepEqual(proof.actions(), []);
+    assert.ok(proof.lines.some((l) => l.startsWith('no refine place is free in the agent pool (refine 1, held by launching P)')), proof.lines.join('\n'));
+  });
+  await t.test('with refine uncapped, the three roles together stay within total', async () => {
+    const live = [run('run-a', 'task', 'A'), run('run-b', 'task', 'B')];
+    const full = fake({ runs: live, refining: ['G'] });
+    await full.cycle({ total: 2, roles: { build: 2 } });
+    assert.deepEqual(full.actions(), []);
+    const room = fake({ runs: live, refining: ['G'] });
+    await room.cycle({ total: 3, roles: { build: 2 } });
+    assert.deepEqual(room.actions(), ['start hornbook-groom G']);
+  });
+  fs.rmSync(project, { recursive: true, force: true });
+});
+
+// A child process double that emits spawn on the next turn.
+function child() {
+  const c = new EventEmitter();
+  c.unref = () => {};
+  setImmediate(() => c.emit('spawn'));
+  return c;
+}
+
+test('the economy options', async () => {
+  const refused = (opts, setting, words) => assert.throws(() => economyOptions({ economy: true, ...opts }, setting), (e) => e.exitCode === 2 && words.test(e.message));
+  refused({}, undefined, /agentPool/);
+  refused({}, { total: 5 }, /agentPool/);
+  refused({}, { total: 5, roles: { review: 1 } }, /agentPool/);
+  refused({}, { total: 0 }, /agentPool/);
+  for (const flag of ['builds', 'grooms', 'total']) refused({ [flag]: '1' }, POOL, new RegExp(`--${flag}`));
+  assert.deepEqual(economyOptions({ economy: true, land: true }, { total: 5, roles: { build: 2, 'small-fix': 1, review: 1, refine: 1 } }), POOL);
+  assert.equal(economyOptions({ land: true }, POOL), undefined);
+
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'economy-cli-'));
+  const env = { ...process.env };
+  delete env.HB_READONLY;
+  const cli = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
+  const out = spawnSync(process.execPath, [cli, 'pump', '--as', 'x:y', '--economy', '--project', project], { cwd: project, env, encoding: 'utf8', windowsHide: true });
+  fs.rmSync(project, { recursive: true, force: true });
+  assert.equal(out.status, 2, out.stderr);
+  assert.match(out.stderr, /--economy needs agentPool in hornbook.json/);
+
+  const argv = [];
+  const spawn = (cmd, a) => { argv.push(a); return child(); };
+  await reexecPump('/p', { actor: ACTOR, builds: 3, grooms: 2, economy: POOL, cycles: 2, land: true }, spawn);
+  await reexecContinuous('/p', { actor: ACTOR, builds: 3, grooms: 2, economy: POOL, land: true }, spawn);
+  assert.equal(argv.length, 2);
+  for (const a of argv) {
+    assert.ok(a.includes('--economy') && a.includes('--land'), a.join(' '));
+    assert.ok(!a.includes('--builds') && !a.includes('--grooms'), a.join(' '));
+  }
+});

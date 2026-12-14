@@ -83,7 +83,8 @@ import { optimiseReview, reviewText } from '../src/optimise-review.mjs';
 import { calibrate, calibrateText } from '../src/judge.mjs';
 import { trustReport } from '../src/trust.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
-import { manifestName, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
+import { manifestName, manifestPath, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
+import { economyOptions } from '../src/pump-economy.mjs';
 import { exists, run } from '../src/util.mjs';
 import { formatRelease, release as releaseProject } from '../src/release.mjs';
 import { formatUpgrade, updateReport, upgrade, upgradeExitCode } from '../src/upgrade.mjs';
@@ -1004,6 +1005,12 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       };
       const limits = { builds: count('builds', 0), grooms: count('grooms', 0), total: count('total', 1), cycles: count('cycles', 1), once: opts.once };
       if (limits.total !== undefined && opts.land) throw new Error("--total cannot go with --land: a lane's rechecks start runs the pump does not count");
+      // DH-2144: --economy reads agentPool once, here; a changed setting takes effect when the pump starts again.
+      if (opts.economy) {
+        let pool;
+        try { pool = JSON.parse(fs.readFileSync(manifestPath(project), 'utf8')).agentPool; } catch { /* no readable setting */ }
+        limits.economy = economyOptions(opts, pool);
+      }
       for (const flag of ['cycles', 'once']) if (opts.continuous && opts[flag] !== undefined) throw new Error(`--continuous cannot go with --${flag}: a continuous pump has no cycle limit`);
       // DH-1725: --lane sets the landing batch size for this pump, over pump.lane in hornbook.json.
       const lane = opts.lane === undefined ? undefined : /^\d+$/.test(opts.lane) ? Number(opts.lane) : NaN;
@@ -1017,7 +1024,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         // The chain's first pump carries its own agent session; a successor carries the one it was given (DH-1606).
         const own = opts['carry-session'] === undefined && agentSession();
         const carried = opts['carry-session'] !== undefined ? parseSession(opts['carry-session']) : own?.pid || own?.pseudo ? own : null;
-        await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, total: limits.total, profile: opts.profile, land: opts.land === true, lane,
+        await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, total: limits.total, economy: limits.economy, profile: opts.profile, land: opts.land === true, lane,
           startup: opts.startup, carried, expectRelease: opts['expect-release'], expectHb: opts['expect-hb'] });
       }
       else await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true, lane });

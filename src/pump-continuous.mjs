@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { GROOMS } from './pump.mjs';
+import { GROOMS, pumpLimitArgs } from './pump.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fenceSuccessor, handOver, sessionArg } from './pump-handoff.mjs';
@@ -11,8 +11,8 @@ import { observePump } from './pump-status.mjs';
 
 // Hands over to `hb pump --continuous` on the hb now on disk, as reexecPump does for a finite pump, with no --cycles,
 // and with the release, hb and session the successor must find (DH-1606).
-export async function reexecContinuous(project, { actor, builds, grooms, total, profile, land, lane, expectRelease, expectHb, carried }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true })) {
-  const child = start(process.execPath, [process.argv[1], 'pump', '--as', actor, '--builds', String(builds), '--grooms', String(grooms), '--continuous',
+export async function reexecContinuous(project, { actor, builds, grooms, total, economy, profile, land, lane, expectRelease, expectHb, carried }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true })) {
+  const child = start(process.execPath, [process.argv[1], 'pump', '--as', actor, ...pumpLimitArgs({ builds, grooms, economy }), '--continuous',
     ...(total === undefined ? [] : ['--total', String(total)]), ...(profile === undefined ? [] : ['--profile', profile]), ...(land ? ['--land'] : []), ...(lane === undefined ? [] : ['--lane', String(lane)]), '--project', project,
     ...(expectRelease === undefined ? [] : ['--expect-release', expectRelease]), ...(expectHb === undefined ? [] : ['--expect-hb', expectHb]),
     ...(sessionArg(carried) ? ['--carry-session', sessionArg(carried)] : [])], { stdio: 'inherit' });

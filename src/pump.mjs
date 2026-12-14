@@ -39,6 +39,7 @@ import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
 import { readRetroFacts, RETRO, retroDue } from './retro-due.mjs';
 import { flowLines, flowPart } from './flow-pace.mjs';
+import { buildRoles, economyFull, economyHolders, economyStartWords, poolDir, poolWaiting } from './pump-economy.mjs';
 
 const HB = path.join(builderRoot, 'bin/hb.mjs');
 const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
@@ -119,8 +120,9 @@ export function projectRuns(runs, project, { isGone, host } = {}) {
 
 // The tasks hb's run records show being launched: a build launch proof (a line with deliveryLaunch and no run) that no
 // later line with a run binds, paired by task and branch as runningTasks pairs them, or a launch line naming the task
-// whose time is not before `since`. A missing file shows none; any other read error throws.
-export function launchingTasks(project, since) {
+// whose time is not before `since`. A missing file shows none; any other read error throws. `workflows`, when given, is
+// filled with the workflow of each recent launch row that names one, for hb pump --economy (DH-2144).
+export function launchingTasks(project, since, workflows) {
   let text = '';
   try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   const proofs = new Map(), recent = new Set();
@@ -132,8 +134,10 @@ export function launchingTasks(project, since) {
     const proof = row.deliveryLaunch ? `${task}\n${row.deliveryLaunch.branch}` : null;
     if (typeof row.run !== 'string') { if (proof) proofs.set(proof, task); continue; }
     if (proof) proofs.delete(proof);
-    if (row.launch && Date.parse(row.at) >= since) recent.add(task);
+    if (row.launch && Date.parse(row.at) >= since) { recent.add(task); if (typeof row.workflow === 'string') workflows?.set(task, row.workflow); }
   }
+  // A launch proof no run row binds has no readable workflow.
+  for (const task of proofs.values()) workflows?.delete(task);
   return [...new Set([...proofs.values(), ...recent])];
 }
 
@@ -166,7 +170,9 @@ export function launchOutcomes(project) {
 //   refining() -> [{ id, condition, priority, regrill, declined, groomHold }] in the ledger's order (priority, regrill, declined and groomHold are missing from the
 //   rows of an older task script)    brief() -> the ledger's brief
 //   running(options?) -> the tasks hb's own run records list as running, or null when those records are not known
-//   launches(since) -> { tasks, unnamed }: launchingTasks(since), and the launches Archon has not named yet as { name, pid }
+//   launches(since) -> { tasks, unnamed, workflows }: launchingTasks(since), the launches Archon has not named yet as { name, pid },
+//   and Map(task -> workflow) of the recent launch rows that name one (optional; a launch without one has no readable workflow)
+//   under economy only: poolWaiting() -> the roles of the live waiting records in the agent pool folder, or throws when unreadable
 //   holds?(workflow) -> the provider-route holds that workflow uses, [] when none; optional, and without it nothing is held
 //   quota() -> { readings, workflows } or absent (no pacing): the subscription rows and the accounts each workflow uses
 //   saveQuota(readings) -> records the readings in the project state folder
@@ -196,7 +202,7 @@ export function launchOutcomes(project) {
 // holds each request said from the ledger's brief, so the cycle whose brief no longer lists it says it handled once.
 // pump() sets memo.handover while it waits to hand over (DH-1965): no landing or review starts then, and memo.olderHb
 // is set when a launch met a release built by a newer hb.
-export async function pumpCycle({ actor, builds, grooms, total, land = false, lane: laneSize, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
+export async function pumpCycle({ actor, builds, grooms, total, economy, land = false, lane: laneSize, io, say, memo = { said: new Set(), tried: new Set(), refused: new Map() }, now = Date.now(), profile }) {
   // A landing can finish during a start. Leave the next lane to the next cycle.
   const landingAtEntry = memo.landing;
   const refused = (memo.refused ??= new Map());
@@ -292,8 +298,8 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
   // handoff. A run takes a place while live, paused or stale; a launching task no counted run names, an unnamed launch
   // and an answer held this cycle (a start with no run and no noWork, a handoff not started) take one each. An
   // unreadable read takes every place. Without a total every place is free and nothing more is read.
-  const heldAnswers = new Map(); // task or name -> the holder's label, for the rest of this cycle
-  const holdAnswer = (task, label) => { if (total !== undefined) heldAnswers.set(task ?? label, label); };
+  const heldAnswers = new Map(); // task or name -> { label, workflow } of the holder, for the rest of this cycle
+  const holdAnswer = (task, label, workflow) => { if (total !== undefined || economy) heldAnswers.set(task ?? label, { label, workflow }); };
   const occupying = (r) => r.live || r.stale || r.status === 'paused';
   const holdersOf = (list, launching, except) => {
     const named = new Set(), out = [];
@@ -302,7 +308,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     for (const t of launching.tasks ?? []) if (!named.has(t)) { named.add(t); out.push(`launching ${t}`); }
     for (const task of starts.tasks()) if (!named.has(task)) { named.add(task); out.push(`starting ${task}`); }
     for (const l of (launching.unnamed ?? []).filter(starts.external)) out.push(`launch ${l.name}`);
-    for (const [key, label] of heldAnswers) if (key !== except && !named.has(key)) out.push(label);
+    for (const [key, { label }] of heldAnswers) if (key !== except && !named.has(key)) out.push(label);
     return out;
   };
   let full = false;
@@ -326,6 +332,31 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (fresh.some((r) => r.task === task && occupying(r)) || (launching.tasks ?? []).includes(task)) return false;
     return holdersOf(fresh, launching, task).length < total;
   };
+  // --economy (DH-2144): each role's places in the agent pool, counted afresh before each start, claim and handoff of a
+  // build, small fix or groom; they replace the builds and grooms limits and the grooms-to-builds rule. A task's fast lane
+  // is read once per cycle. An unreadable launch read or pool folder fills every role. Each full role is named once per
+  // change of what holds it.
+  const lanes = new Map();
+  const fastLane = (task) => {
+    if (!lanes.has(task)) { let s = null; try { s = io.status(task); } catch { /* unread: both build roles */ } lanes.set(task, s ? !!s.fastLane?.selected : null); }
+    return lanes.get(task);
+  };
+  const roleFull = (role, kind) => {
+    let holders, waiting, why = null;
+    try {
+      holders = economyHolders({ runs, launching: io.launches(now - LAUNCH_HOLD_MS) ?? {}, starting: [...starts.jobs()], fastLane,
+        answers: [...heldAnswers].map(([task, a]) => ({ task, ...a })) });
+    } catch (e) { why = `the pending launches could not be read (${String(e.message).slice(0, 200)})`; }
+    try { waiting = io.poolWaiting(); } catch (e) { waiting = null; why ??= `the agent pool folder could not be read (${String(e.message).slice(0, 200)})`; }
+    const out = why ? { full: true } : economyFull(economy, role, holders, waiting);
+    const said = (memo.economyFull ??= new Map());
+    if (!out.full) { said.delete(role); return false; }
+    const text = why ?? `${out.cap ? `${role} ${out.cap}` : `total ${economy.total}`}, held by ${out.held.join(', ') || 'nothing'}${out.queued ? `, and a ${role} step waits in the pool` : ''}`;
+    if (said.get(role) !== text) { said.set(role, text); say(`no ${role} place is free in the agent pool (${text}); this pump starts no ${kind} now`); }
+    return true;
+  };
+  // Whether a build of the task may start now: under economy its role (by its fast lane) has a free place.
+  const buildFree = (task) => (economy ? !buildRoles(fastLane(task)).some((r) => roleFull(r, r === 'build' ? 'build' : 'small fix')) : live('hornbook-task').length < builds);
   for (const id of runs.unattributed ?? []) tell(`unattributed:${id}`, `run ${id} is active but cannot be attributed to a repository (its checkout may be gone); this pump does not count it, and a launch of a task it may name is refused until it ends; inspect it with hb run --check ${id} --as ${actor}`);
   const recorded = io.recorded();
   // An interrupted run is not settled: it is checked like any ended run, and its groom counts as no groom (DH-1821).
@@ -476,7 +507,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     }
     const start = () => io.start(workflow, task, receipt, profile, subject);
     let s = 'answer' in detail ? detail.answer : await start();
-    if (!s?.run && !s?.noWork) holdAnswer(task, `the ${what} of ${task} that answered without a run`);
+    if (!s?.run && !s?.noWork) holdAnswer(task, `the ${what} of ${task} that answered without a run`, workflow);
     if (retry && !s?.run && !s?.noWork && !s?.olderHb && !s?.deferred && !s?.claimChanged && retryFree(task)) {
       const next = retry();
       if (next === HELD) return HELD;
@@ -696,7 +727,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (!evidence.every((e) => e?.classification === 'known' || fresh(e))) return false;
     const status = readStatus(n.id)?.claim;
     const receipt = status?.actor?.id === actor && status.at === claim.since ? status.receipt : undefined;
-    if (!receipt || !mine(n.id, 'its build') || live('hornbook-task').length >= builds || placeTaken() || held(n.id, 'build') || heldRoutes('hornbook-task').length || quotaBlocked('hornbook-task')) return false;
+    if (!receipt || !mine(n.id, 'its build') || !buildFree(n.id) || placeTaken() || held(n.id, 'build') || heldRoutes('hornbook-task').length || quotaBlocked('hornbook-task')) return false;
     retriedClassified.add(n.id);
     const result = await started('build', 'hornbook-task', n.id, { receipt });
     if (result === FULL) retriedClassified.delete(n.id);
@@ -716,19 +747,21 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       const wf = src.workflow;
       if (!['hornbook-task', 'hornbook-groom', 'hornbook-adjudicate'].includes(wf) || memo.tried.has(`handoff:${src.run}`)) continue;
       if (src.task && !mine(src.task, `the handoff of run ${src.run}`)) continue;
-      if (live(wf).length >= (wf === 'hornbook-task' ? builds : grooms) || heldRoutes(wf).length || quotaBlocked(wf)) continue;
+      const free = !economy || wf === 'hornbook-adjudicate' ? live(wf).length < (wf === 'hornbook-task' ? builds : grooms)
+        : wf === 'hornbook-task' ? buildFree(src.task) : !roleFull('refine', 'groom');
+      if (!free || heldRoutes(wf).length || quotaBlocked(wf)) continue;
       if (placeTaken()) break;
       memo.tried.add(`handoff:${src.run}`);
       let out;
       try {
         out = await launch(() => io.handoff(src.run));
         if (out === FULL) { memo.tried.delete(`handoff:${src.run}`); break; }
-      } catch (e) { holdAnswer(src.task, `the handoff of run ${src.run}`); need(`handoff:${src.run}:error`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and its handoff failed: ${String(e.message).slice(0, 300)}; inspect it with hb run --handoff ${src.run} --as ${actor}`); continue; }
+      } catch (e) { holdAnswer(src.task, `the handoff of run ${src.run}`, wf); need(`handoff:${src.run}:error`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and its handoff failed: ${String(e.message).slice(0, 300)}; inspect it with hb run --handoff ${src.run} --as ${actor}`); continue; }
       if (out?.state === 'started' && out.successor) {
         say(`run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and was continued as run ${out.successor}${out.reason ? ` (${out.reason})` : ''}`);
         runs.push({ id: out.successor, workflow: wf, task: src.task ?? null, status: 'running', live: true, stale: false, started: now, ended: now });
       } else {
-        holdAnswer(src.task, `the handoff of run ${src.run}`);
+        holdAnswer(src.task, `the handoff of run ${src.run}`, wf);
         need(`handoff:${src.run}:${createHash('sha256').update(String(out?.reason ?? '')).digest('hex').slice(0, 12)}`, `run ${src.run}${src.task ? ` of ${src.task}` : ''} stopped on a usage limit and was not continued: ${String(out?.reason ?? 'no reason given').slice(0, 400)}; nothing was started for it`);
       }
     }
@@ -746,7 +779,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     if (!r || r.live || r.stale || r.status === 'paused') continue;
     const verdict = recorded.get(r.id);
     if (verdict === 'passed') {
-      if (busy(task) || live('hornbook-task').length >= builds || !mine(task, 'its build after the conflict repair') || held(task, 'build') || heldRoutes('hornbook-task').length) continue;
+      if (busy(task) || !buildFree(task) || !mine(task, 'its build after the conflict repair') || held(task, 'build') || heldRoutes('hornbook-task').length) continue;
       const result = await started('build', 'hornbook-task', task, { receipt: entry.receipt });
       // A refused start has said its line; a deferred, paced or placeless one is tried again in a later cycle.
       if (result === true || result === false || result === CLAIM_CHANGED) claimRepairs.delete(task);
@@ -798,6 +831,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
         const listed = records(n.id, pending.fromReady);
         const why = !Number.isFinite(since) ? 'its claim time cannot be read'
           : listed === 'listed' ? "hb's run records list a run of it"
+          : economy ? (buildFree(n.id) ? null : 'no place of its role is free in the agent pool')
           : occupying >= builds ? `no build place (${occupying} of ${builds} running)` : null;
         const ours = mine(n.id, 'its build');
         if (ours && why) { tell(`deferred-wait:${n.id}:${pending.receipt}:${why}`, `deferred build of ${n.id} is not retried yet: ${why}`); continue; }
@@ -812,7 +846,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     // under the claim's receipt and within the build limit, places, pacing and holds, without idle()'s wait (DH-1972). A
     // start that waits is tried again in a later cycle; a refused one is named once.
     const lastBuild = buildPending(n) && holders.get(n.id) === actor ? last('hornbook-task', n.id) : null;
-    if (lastBuild && released(lastBuild) && !memo.tried.has(`restart:${lastBuild.id}`) && mine(n.id, 'its build') && live('hornbook-task').length < builds
+    if (lastBuild && released(lastBuild) && !memo.tried.has(`restart:${lastBuild.id}`) && mine(n.id, 'its build') && buildFree(n.id)
       && !placeTaken() && !quotaBlocked('hornbook-task') && !held(n.id, 'build') && !heldRoutes('hornbook-task').length) {
       once(`restart:${lastBuild.id}`);
       const claim = readStatus(n.id)?.claim;
@@ -830,7 +864,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     // build that ended keeps the last-build line below, the existing failure handling.
     if (n.stage === 'REVIEW' && n.action?.startsWith('repair:') && holders.get(n.id) === actor) {
       const build = last('hornbook-task', n.id), weighed = last('hornbook-adjudicate', n.id);
-      if ((!build || weighed?.started > build.started) && live('hornbook-task').length < builds && mine(n.id, 'its repair build')
+      if ((!build || weighed?.started > build.started) && buildFree(n.id) && mine(n.id, 'its repair build')
         && !held(n.id, 'build') && !heldRoutes('hornbook-task').length && once(`repair:${n.id}`)) {
         const result = await started('repair build', 'hornbook-task', n.id);
         if (result === true) continue;
@@ -840,7 +874,7 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     }
     // An idle claim gets its first build, once per pump and within the build limit; a started build is a live run that
     // step (c) and the grooms count, and a task not started keeps the line below.
-    if (idle(n) && mine(n.id, 'its build') && live('hornbook-task').length < builds && !memo.tried.has(`idle:${n.id}`)
+    if (idle(n) && mine(n.id, 'its build') && buildFree(n.id) && !memo.tried.has(`idle:${n.id}`)
       && !placeTaken() && !quotaBlocked('hornbook-task')) {
       if (held(n.id, 'build') || heldRoutes('hornbook-task').length) continue;
       once(`idle:${n.id}`);
@@ -944,13 +978,14 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
     // A held build route fills no place, so it neither claims a READY task nor keeps the grooms back: work on the free
     // routes goes on while the READY tasks wait.
     if (builds > 0 && heldRoutes('hornbook-task').length) noneReady = true;
-    else if (nb < builds && !memo.tried.has('build-start-failed')) {
+    else if ((economy || nb < builds) && !memo.tried.has('build-start-failed')) {
       if (quotaBlocked('hornbook-task')) {
         // The build's own account is limited; no task is claimed, and grooms whose own accounts allow still run.
         noneReady = true;
       } else {
         let proposed = { ids: [], free: 0 }, read = false;
-        try { proposed = io.propose(builds - nb); read = true; } catch (e) { need(`next:${e.message}`, `the next READY tasks could not be read: ${e.message.slice(0, 300)}`); }
+        // Under economy up to agentPool.total proposals, so a full role's task is skipped and the next one of a free role is taken.
+        try { proposed = io.propose(economy ? economy.total : builds - nb); read = true; } catch (e) { need(`next:${e.message}`, `the next READY tasks could not be read: ${e.message.slice(0, 300)}`); }
         noneReady = proposed.ids.length < Math.min(builds - nb, proposed.free);
         // A READY task passed over for a dependency is said once per wait (DH-1898); a dependency held from grooming or
         // paused cannot move, so that one asks the coordinator to order the tasks. A wait changes no claim or start.
@@ -983,10 +1018,10 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
         readyIds = proposed.ids;
         for (const id of readyIds) {
           if (starts.full()) await starts.drain();
-          if (memo.tried.has('build-start-failed') || nb + starts.count('hornbook-task') >= builds) break;
+          if (memo.tried.has('build-start-failed') || (!economy && nb + starts.count('hornbook-task') >= builds)) break;
           if (quotaBlocked('hornbook-task')) break; // a warn account keeps at most one live run of the workflow
           if (placeTaken()) break;
-          if (!mineToStart(id, 'its build') || held(id, 'build')) continue;
+          if ((economy && !buildFree(id)) || !mineToStart(id, 'its build') || held(id, 'build')) continue;
           let receipt;
           try { receipt = io.claim(id); } catch (e) { need(`claim:${id}`, `${id} could not be claimed: ${e.message.slice(0, 300)}`); continue; }
           // The claim takes seconds; a hand launch may have begun meanwhile. A held task keeps its claim.
@@ -1000,11 +1035,12 @@ export async function pumpCycle({ actor, builds, grooms, total, land = false, la
       }
     }
 
-    // (d) Grooms: up to the limit, and never more grooms than builds unless nothing is READY to build.
+    // (d) Grooms: up to the limit, and never more grooms than builds unless nothing is READY to build (economy: see below).
     for (const t of refining) {
-      if (starts.full() || ng + starts.count('hornbook-groom') >= grooms) await starts.drain();
+      if (starts.full() || (!economy && ng + starts.count('hornbook-groom') >= grooms)) await starts.drain();
       const grooming = ng + starts.count('hornbook-groom');
-      if (grooming >= grooms || !(nb + starts.count('hornbook-task') > grooming || noneReady)) break;
+      // Under economy the refine role's places replace the grooms limit and the grooms-to-builds rule.
+      if (economy ? roleFull('refine', 'groom') : grooming >= grooms || !(nb + starts.count('hornbook-task') > grooming || noneReady)) break;
       if (heldRoutes('hornbook-groom').length) break;
       if (placeTaken() || quotaBlocked('hornbook-groom')) break;
       // A task groomed before is not groomed again here: what follows a groom is a coordinator's decision. A regrill asks
@@ -1876,7 +1912,8 @@ export function projectIo(project, actor) {
     // One task's current stage and condition, from the same local ledger the list read.
     status: (id) => taskScript(project, ['status', id, '--no-fetch', '--json']),
     running: (options) => runningTasks(project, options)?.running ?? null,
-    launches: (since) => ({ tasks: launchingTasks(project, since), unnamed: launchesInProgress(project) }),
+    launches: (since) => { const workflows = new Map(); return { tasks: launchingTasks(project, since, workflows), unnamed: launchesInProgress(project), workflows }; },
+    poolWaiting: () => poolWaiting(poolDir(project)),
     // The same holds hb run admits against: this project's state folder and Archon's own run list, read for one workflow.
     holds(workflow) {
       let steps;
@@ -1946,12 +1983,15 @@ export function hbDrift(seen, now) {
 
 // Hands over to `hb pump` on the hb now on disk: starts it with stdio inherited, in this process group (not detached),
 // and returns once it has started, so this process can exit and leave one pump. A failure to start is thrown.
-export async function reexecPump(project, { actor, builds, grooms, total, profile, cycles, land, lane }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true })) {
-  const child = start(process.execPath, [process.argv[1], 'pump', '--as', actor, '--builds', String(builds), '--grooms', String(grooms), '--cycles', String(cycles),
+export async function reexecPump(project, { actor, builds, grooms, total, economy, profile, cycles, land, lane }, start = (cmd, argv, options) => spawn(cmd, argv, { ...options, windowsHide: true })) {
+  const child = start(process.execPath, [process.argv[1], 'pump', '--as', actor, ...pumpLimitArgs({ builds, grooms, economy }), '--cycles', String(cycles),
     ...(total === undefined ? [] : ['--total', String(total)]), ...(profile === undefined ? [] : ['--profile', profile]), ...(land ? ['--land'] : []), ...(lane === undefined ? [] : ['--lane', String(lane)]), '--project', project], { stdio: 'inherit' });
   await once(child, 'spawn'); // rejects with the child's `error` (spawn ENOENT)
   child.unref();
 }
+
+// The limit arguments a handed-over pump gets: --economy alone, since it refuses --builds and --grooms (DH-2144).
+export const pumpLimitArgs = ({ builds, grooms, economy }) => (economy ? ['--economy'] : ['--builds', String(builds), '--grooms', String(grooms)]);
 
 export function pumpSleep(ms, wake) {
   return new Promise((resolve) => {
@@ -1964,7 +2004,7 @@ export function pumpSleep(ms, wake) {
 // cycle after the first it hands over to a new pump, with the cycles left, when the active release or the hb code changed,
 // and returns without waiting for it.
 export async function pump(project, actor, {
-  builds, grooms = GROOMS, total, cycles = CYCLES, once = false, profile, land = false, lane, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
+  builds, grooms = GROOMS, total, economy, cycles = CYCLES, once = false, profile, land = false, lane, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
   say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = pumpSleep,
   drift = () => hbState(project), reexec = (args) => reexecPump(project, args), now = Date.now,
 } = {}) {
@@ -1984,7 +2024,7 @@ export async function pump(project, actor, {
     builds ??= io.max();
     const limit = once ? 1 : cycles;
     const memo = { said: new Set(), tried: new Set(), refused: new Map() };
-    say(`pump started for ${limit} cycle${limit === 1 ? '' : 's'} (builds ${builds}, grooms ${grooms}${total === undefined ? '' : `, total ${total}`}${land ? ', approving clean grooms under pumpConfirm and landing the tasks at VERIFY' : ''})`);
+    say(`pump started for ${limit} cycle${limit === 1 ? '' : 's'} (${economy ? economyStartWords(economy, builds) : `builds ${builds}, grooms ${grooms}`}${total === undefined ? '' : `, total ${total}`}${land ? ', approving clean grooms under pumpConfirm and landing the tasks at VERIFY' : ''})`);
     const seen = drift();
     let places = { builds: null, grooms: null }, why = null;
     let scheduled = limit;
@@ -2004,12 +2044,12 @@ export async function pump(project, actor, {
         held = false;
         await release();
         // The new pump prints its own lines and refusals on the inherited terminal; this one ends here.
-        await reexec({ actor, builds, grooms, profile, cycles: left, ...(land && { land }), ...(lane !== undefined && { lane }), ...(total !== undefined && { total }) });
+        await reexec({ actor, builds, grooms, profile, cycles: left, ...(land && { land }), ...(lane !== undefined && { lane }), ...(total !== undefined && { total }), ...(economy && { economy }) });
         return;
       }
       memo.handover = !!why;
       memo.olderHb = false;
-      try { places = await pumpCycle({ actor, builds, grooms, total, land, lane, io, say, memo, profile, now: now() }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
+      try { places = await pumpCycle({ actor, builds, grooms, total, economy, land, lane, io, say, memo, profile, now: now() }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
       // A hand-over that is due waits for no interval.
       if (c < scheduled && !(why && (memo.olderHb || !memo.landing))) {
         const wake = Promise.withResolvers();

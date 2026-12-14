@@ -23,6 +23,7 @@ import { parseSession } from '../src/pump-handoff.mjs';
 import { handoffRun, releaseCustody } from '../src/quota-handoff.mjs';
 import { clearHold } from '../src/route-hold.mjs';
 import { parkers, recordPark } from '../src/run-park.mjs';
+import { readIssues } from '../src/brief-issues.mjs';
 import { brief, briefMonitor, briefText, noHarnessProject, NO_HARNESS_TEXT, NO_START, OLDER_RELEASE, POINTER_LINES, prefetchedArchon, recentRuns, recentText } from '../src/brief.mjs';
 import { uiState } from '../src/ui-state.mjs';
 import { watch, watchAll } from '../src/waiting.mjs';
@@ -1343,10 +1344,14 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const harness = !noHarnessProject(project);
       // DH-1386: Archon's run list is read from now on, beside the ui read and the task script inside brief().
       const archon = harness ? prefetchedArchon(project) : undefined;
+      // DH-2158: the open GitHub issues, read beside the whole brief and awaited after it (none under --no-fetch).
+      const issues = harness ? readIssues(project, { fetch: !opts['no-fetch'] }) : null;
       const ui = harness ? await uiState(project) : undefined;
       // DH-1597: the pump monitor's line, read like ui; it reuses the brief's Archon client for the runs.
       const monitor = harness ? await briefMonitor(project, { archon }) : undefined;
-      const result = brief(project, { fetch: !opts['no-fetch'], now, as: opts.as ?? (process.env.HB_ACTOR || null), ui, monitor, archon });
+      const result = brief(project, { fetch: !opts['no-fetch'], now, as: opts.as ?? (process.env.HB_ACTOR || null), ui, monitor, archon, issues });
+      if (result.issues) result.issues = await result.issues;
+      if (!result.issues) delete result.issues;
       if (opts.json) show(result);
       else console.log(briefText(result, now));
     },

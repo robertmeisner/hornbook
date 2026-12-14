@@ -25,6 +25,7 @@ import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
 import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
 import { movesLines, nextMoves } from './brief-moves.mjs';
 import { economyStartWords } from './pump-economy.mjs';
+import { issuesLines, issuesPart } from './brief-issues.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -626,7 +627,7 @@ function profilesOf(project, env) {
   catch (e) { return { profiles: { status: 'unavailable', reason: firstLine(e.message) } }; }
 }
 
-export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui, monitor, env = process.env } = {}) {
+export function brief(project, { fetch = true, now = new Date().toISOString(), archon, as, ui, monitor, issues, env = process.env } = {}) {
   // The no-harness state has nothing to read: one block, before the fetch, the Archon client and the snapshot.
   if (noHarnessProject(project)) return { noHarness: true, text: NO_HARNESS_TEXT };
   // One fetch of the remote that holds the project's Hornbook refs (origin, or the private workflow route), so release
@@ -697,6 +698,13 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     flow, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,
     laneSetting: readJson(manifestPath(project), null)?.pump?.lane, you: you?.unavailable ? null : you, as, pump: monitor,
   }, { age: (since) => elapsed(since, now) }));
+  // DH-2158: `issues` is readIssues' answer, or the pending read itself so gh runs beside this whole synchronous read; the
+  // caller awaits a pending part. An empty answer (a quiet project) adds no key. Coverage uses this brief's ledger and titles.
+  const issueInputs = issues && {
+    ledger: backlog.unavailable ? { unavailable: backlog.unavailable } : backlog.ledger,
+    titles: part(() => read(LIST_ALL).tasks.map((t) => t.title)),
+  };
+  const issuesOf = (answer) => answer && part(() => issuesPart(project, answer, issueInputs));
   return {
     appWorktrees: part(() => recentFirst(appWorktrees(project, { route, env }))),
     nextMoves: moves,
@@ -714,6 +722,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     ...(you && { you }),
     ...(ui && { uiState: ui }),
     ...(monitor && { monitor }),
+    ...(typeof issues?.then === 'function' ? { issues: issues.then(issuesOf) } : issues && { issues: issuesOf(issues) }),
   };
 }
 
@@ -898,6 +907,7 @@ export function briefText(result, now = new Date().toISOString()) {
   section(lines, 'task branches on another release', staleRows(result.staleBranches));
   if (result.backlog?.unavailable) lines.push(`unavailable: ${result.backlog.unavailable}`);
   else lines.push(result.backlog?.text ?? 'unavailable: the backlog part is missing');
+  if (result.issues) section(lines, 'issues', issuesLines(result.issues, (since) => elapsed(since, now)));
   if (result.flow) section(lines, 'flow', unavailableRows(result.flow) ?? flowLines(result.flow).map((l) => `  ${l}`));
   section(lines, 'changed', changedRows(result.changed));
   section(lines, 'spend', spendRows(result.spend));

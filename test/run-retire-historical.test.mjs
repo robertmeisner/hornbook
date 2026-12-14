@@ -57,6 +57,7 @@ const RUNS = {
   older: ['bbbbbbbb-2222-4222-8222-222222222222', 'completed', worktree('older')],
   dirty: ['cccccccc-3333-4333-8333-333333333333', 'cancelled', worktree('dirty')],
   ahead: ['dddddddd-4444-4444-8444-444444444444', 'completed', worktree('ahead')],
+  again: ['eeeeeeee-5555-4555-8555-555555555555', 'failed', worktree('again')],
 };
 const rows = Object.fromEntries(Object.entries(RUNS).map(([k, [id, status, wt]]) => [k, { id, workflow_name: 'hornbook-selftest', status,
   metadata: {}, nodes: [], working_path: wt, transcript_path: path.join(root, 'logs', `${id}.jsonl`), checkout_baseline: { commit: baseline } }]));
@@ -113,6 +114,33 @@ test('two older retirements with nothing after them are completed by one appende
   const all = lines();
   assert.equal(all.length, 3, 'one appended line');
   assert.equal(all[2].archonStatus, 'completed');
+});
+
+// DH-2168 (issue 239): a task launch, a blocked result, then the same run launched again for the same task.
+const launchLine = (id, at) => ({ launch: true, run: id, workflow: 'hornbook-task', token: `t-${at}`, log: path.join(root, 'logs', `${at}.log`),
+  task: 'APP-1', deliveryLaunch: { task: 'APP-1', branch: 'hb/task/APP-1' }, at });
+const blockedLine = (id) => ({ run: id, workflow: 'hornbook-task', verdict: 'blocked', artifacts: path.join(root, 'artifacts/runs', id), at: '2026-11-16T12:40:04Z' });
+const writeJournal = (...rowsOut) => fs.writeFileSync(journal, rowsOut.map((r) => `${JSON.stringify(r)}\n`).join(''));
+
+test('a finished run started again after an earlier result is retired with Archon\'s final status (DH-2168)', () => {
+  const id = rows.again.id;
+  writeJournal(launchLine(id, '2026-11-16T12:38:50Z'), blockedLine(id), launchLine(id, '2026-11-16T13:54:20Z'));
+  const before = fs.readFileSync(journal);
+  retire(rows.again);
+  const after = fs.readFileSync(journal);
+  assert.deepEqual(after.subarray(0, before.length), before, 'the earlier bytes are unchanged');
+  const added = after.subarray(before.length).toString().trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(added.length, 1, 'one appended line');
+  assert.deepEqual([added[0].run, added[0].retired, added[0].archonStatus], [id, true, 'failed']);
+  assert.throws(() => retire(rows.again), /is already retired; nothing recorded/, 'the retirement after the last start still refuses another');
+});
+
+test('a run whose last line is a result is still refused (DH-2168)', () => {
+  const id = rows.again.id;
+  writeJournal(launchLine(id, '2026-11-16T12:38:50Z'), blockedLine(id));
+  const before = fs.readFileSync(journal);
+  assert.throws(() => retire(rows.again), new RegExp(`run ${id} is already recorded with verdict blocked; nothing recorded`));
+  assert.deepEqual(fs.readFileSync(journal), before, 'the journal is byte for byte the same');
 });
 
 test('a run whose worktree holds unsaved work is refused, naming the folder and how to save it', () => {

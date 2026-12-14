@@ -26,8 +26,10 @@ export function writeDeliveryArchonShim(shim, fixture, { listing, launches } = {
     const fixture = ${JSON.stringify(fixture)};
     const listing = ${JSON.stringify(listing)};
     const launches = ${JSON.stringify(launches)};
-    if (mode === 'runs' && listing && fs.existsSync(listing)) {
-      fs.writeSync(1, fs.readFileSync(listing));
+    // An optional listing-all file answers the all-projects read alone, so a run can be listed outside this project's scope.
+    const listed = listing && workflow === '--all' && fs.existsSync(listing + '-all') ? listing + '-all' : listing;
+    if (mode === 'runs' && listed && fs.existsSync(listed)) {
+      fs.writeSync(1, fs.readFileSync(listed));
       process.exit(0);
     }
     const detail = JSON.parse(fs.readFileSync(fixture, 'utf8'));

@@ -7,6 +7,9 @@ import path from 'node:path';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { sha256, storeDir } from './util.mjs';
 import { builderRoot, compareVersions, compiled, startEnv } from './identity.mjs';
+import { agentPoolProblem, POOL_ENV } from './agent-pool.mjs';
+import { manifestPath } from './names.mjs';
+import { commonDir } from '../components/backlog/lib/cache.mjs';
 
 const CLI = path.join(builderRoot, 'bin/hb.mjs');
 export const pathKey = (env) => Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
@@ -20,7 +23,11 @@ export const pathKey = (env) => Object.keys(env).find((k) => k.toUpperCase() ===
 // It lies under the home of the environment it is given (HB_HOME there, else the user's home), never another one.
 // Under Bun the start helper decides the switch: a compiled hb is started as a command (the binary with hb's arguments)
 // without BUN_BE_BUN, whatever the step's shell holds; an hb run from source under Bun is a script started with it.
-export function hbShimDir(env = process.env, { cli = CLI, node = process.execPath, rtk, preview, bun, compiled: binary = compiled } = {}) {
+// With `agents` ({ claude, codex }: the real executables) it also holds the agent pool's wrapper shims (DH-2142), each
+// named by the executable it starts and naming it itself, so a process that inherits the shim but not the pool's
+// settings still reaches the real executable.
+export const agentShimName = (provider, real) => `hb-agent-${provider}-${sha256(real).slice(0, 12)}`;
+export function hbShimDir(env = process.env, { cli = CLI, node = process.execPath, rtk, preview, bun, compiled: binary = compiled, agents = {} } = {}) {
   const rtkFile = rtk && toolInstalled('rtk', rtk, env) ? toolPath('rtk', rtk, env) : null;
   const runtime = startEnv({}, { script: !binary, bun }).env;
   const mode = !runtime ? null : runtime.BUN_BE_BUN ? 'set' : 'unset';
@@ -32,6 +39,7 @@ export function hbShimDir(env = process.env, { cli = CLI, node = process.execPat
   const files = {
     hb: `#!/bin/sh\n${shPre}exec ${shHb} "$@"\n`, ...(win && { 'hb.cmd': `${cmdPre}@${cmdHb} %*\r\n` }),
     ...(rtkFile && { 'hb-rtk': `#!/bin/sh\nexec ${sh(rtkFile)} "$@"\n`, ...(win && { 'hb-rtk.cmd': `@"${rtkFile}" %*\r\n` }) }),
+    ...Object.fromEntries(Object.entries(agents).map(([provider, real]) => [agentShimName(provider, real), `#!/bin/sh\n${shPre}exec ${shHb} __agent-pool ${provider} ${sh(real)} "$@"\n`])),
   };
   if (!preview) fs.mkdirSync(dir, { recursive: true });
   for (const [name, text] of Object.entries(files)) {
@@ -178,4 +186,40 @@ export function agentCliProblem(steps, { spawn, env = process.env, configFiles =
   }
   if (!spawn) probedOk.add(target);
   return null;
+}
+
+// The Archon environment of a launch with the agent pool on (DH-2142), or `env` unchanged when the project's own
+// hornbook.json sets no agentPool. CLAUDE_BIN_PATH and CODEX_BIN_PATH point at the pool's wrapper shims, which name the
+// real executables; the pool's settings, folder, the workflow, the fast-lane flag and the folder of the project's run
+// artifacts go to the wrapper in POOL_ENV. A bad setting refuses the launch; on Windows the pool stays off with one
+// line. A Claude Code executable named only in Archon's own files cannot be wrapped, so that launch is refused.
+// `fastLane` may be a function, asked only when the pool is on. A CODEX_BIN_PATH hb did not find is left to Archon.
+export function agentPoolEnv(project, env, { workflow, fastLane, artifacts, rtk, configFiles = [], platform = process.platform, warn = (line) => console.error(line), shimOptions = {} } = {}) {
+  const file = manifestPath(project);
+  let setting;
+  try { setting = JSON.parse(fs.readFileSync(file, 'utf8')).agentPool; } catch { return env; }
+  if (setting === undefined) return env;
+  const problem = agentPoolProblem(setting);
+  if (problem) throw new Error(`${file}: ${problem}; nothing launched`);
+  if (platform === 'win32') {
+    warn('hb: warning: agentPool is not offered on Windows (win32), so the agent pool stays off for this run');
+    return env;
+  }
+  let claude = claudeBinary(env, configFiles);
+  if (claude === 'configured') {
+    throw new Error('agentPool is on, but the Claude Code executable is named only in Archon\'s own files (assistants.claude.claudeBinaryPath in its config, or CLAUDE_BIN_PATH in its .env), so the agent pool cannot wrap it; nothing launched. Set CLAUDE_BIN_PATH to that executable in the environment that starts hb');
+  }
+  if (!env.CLAUDE_BIN_PATH && !fs.statSync(claude, { throwIfNoEntry: false })?.isFile()) {
+    const found = spawnSync('which', ['claude'], { encoding: 'utf8', env, windowsHide: true });
+    claude = (found.status === 0 && String(found.stdout).split(/\r?\n/)[0].trim()) || claude;
+  }
+  const real = { claude, ...(env.CODEX_BIN_PATH && { codex: env.CODEX_BIN_PATH }) };
+  const dir = hbShimDir(env, { rtk, agents: real, ...shimOptions });
+  const shim = (provider) => path.join(dir, agentShimName(provider, real[provider]));
+  return {
+    ...env, CLAUDE_BIN_PATH: shim('claude'), ...(real.codex && { CODEX_BIN_PATH: shim('codex') }),
+    [POOL_ENV.setting]: JSON.stringify(setting), [POOL_ENV.dir]: path.join(commonDir(project) ?? path.join(project, '.git'), 'hb', 'agent-pool'),
+    [POOL_ENV.workflow]: workflow ?? '', [POOL_ENV.fastLane]: (typeof fastLane === 'function' ? fastLane() : fastLane) ? '1' : '',
+    [POOL_ENV.artifacts]: artifacts ?? '',
+  };
 }

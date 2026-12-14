@@ -1,0 +1,196 @@
+// The agent pool (DH-2142): a project's fixed number of places in which Claude Code and Codex processes may work at once,
+// with an optional cap per role. hb points CLAUDE_BIN_PATH and CODEX_BIN_PATH of the Archon process at wrapper shims
+// (`hb __agent-pool <provider> <real> ...`); the wrapper takes a place before it starts the real executable and gives it
+// back when that process ends. The places sit under <git common dir>/hb/agent-pool/, so all worktrees share them, and a
+// place or a waiter whose process is gone is reclaimed by the next waiter. Node built-ins and two small helpers only: the
+// wrapper starts once per agent process.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { processStart, withSlotGuard } from '../components/backlog/lib/heavy-checks.mjs';
+
+export const POOL_ROLES = ['build', 'small-fix', 'review', 'refine'];
+export const POOL_ENV = {
+  setting: 'HB_AGENT_POOL', dir: 'HB_AGENT_POOL_DIR', workflow: 'HB_AGENT_POOL_WORKFLOW',
+  fastLane: 'HB_AGENT_POOL_FAST_LANE', artifacts: 'HB_AGENT_POOL_ARTIFACTS',
+};
+export const POLL_MS = 200;
+export const REPORT_MS = 5 * 60 * 1000;
+
+// Why an agentPool value is refused, or null. Each message names agentPool.
+export function agentPoolProblem(value) {
+  if (value === undefined) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return 'agentPool must be an object such as { "total": 5, "roles": { "build": 2 } }';
+  const extra = Object.keys(value).filter((k) => k !== 'total' && k !== 'roles');
+  if (extra.length) return `agentPool has unknown key ${extra[0]}; it takes total and roles`;
+  const { total, roles } = value;
+  if (!Number.isInteger(total) || total < 1 || total > 64) return 'agentPool.total must be a whole number from 1 to 64';
+  if (roles === undefined) return null;
+  if (!roles || typeof roles !== 'object' || Array.isArray(roles)) return 'agentPool.roles must be an object of role to number';
+  for (const [role, n] of Object.entries(roles)) {
+    if (!POOL_ROLES.includes(role)) return `agentPool.roles has unknown role ${role}; the roles are ${POOL_ROLES.join(', ')}`;
+    if (!Number.isInteger(n) || n < 1 || n > total) return `agentPool.roles.${role} must be a whole number from 1 to total (${total})`;
+  }
+  return null;
+}
+
+// The default role map. A build step of a fast-lane task is a small fix; an unknown workflow or node is `other`.
+const BUILD = { 'hornbook-task': ['implement', 'implement-continue', 'fix'], 'hornbook-conflict': ['resolve', 'repair'] };
+const REVIEW = { 'hornbook-task': ['review'], 'hornbook-recheck': ['review'], 'hornbook-adjudicate': ['propose'], 'hornbook-judge': ['judge'] };
+export function roleOf(workflow, node, fastLane) {
+  if (!workflow || !node) return 'other';
+  const step = node.replace(/-r\d+$/, '');
+  if (BUILD[workflow]?.includes(step)) return fastLane ? 'small-fix' : 'build';
+  if (REVIEW[workflow]?.includes(step)) return 'review';
+  return workflow === 'hornbook-groom' ? 'refine' : 'other';
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+// A record's process is gone when its pid is not alive, or on Linux when that pid now has another start time. Off Linux
+// there is no start time, so liveness alone decides. shortcut: a reused pid off Linux keeps a place, upgrade if seen.
+export function recordGone(record) {
+  if (!Number.isInteger(record?.pid) || record.pid <= 0) return true;
+  if (!alive(record.pid)) return true;
+  if (!Number.isFinite(record.start)) return false;
+  const now = processStart(record.pid);
+  return Number.isFinite(now) && now !== record.start;
+}
+
+const readRecord = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+function writeNew(file, record) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(record));
+  try { fs.linkSync(tmp, file); } finally { fs.rmSync(tmp, { force: true }); }
+}
+
+// One look at the pool under its guard: reclaim places and drop waiters whose process is gone, then serve waiters in
+// arrival order across roles. A freed place goes to the earliest waiter whose own role still has room; a waiter held
+// back by its role cap is skipped and never blocks later waiters. Returns the place file taken for `me`, or false when it
+// must wait (also when another process holds the guard). shortcut: a guard left by a process killed inside this short
+// section is reclaimed on Linux only (heavy-checks.mjs), upgrade if seen elsewhere.
+export function tryTake(dir, setting, me, log = () => {}) {
+  return withSlotGuard(path.join(dir, 'queue'), () => {
+    const places = [], waiters = [];
+    for (const name of fs.readdirSync(dir).sort()) {
+      const kind = /^place-\d+\.json$/.test(name) ? places : /^wait-.+\.json$/.test(name) ? waiters : null;
+      if (!kind) continue;
+      const file = path.join(dir, name);
+      const record = readRecord(file);
+      // Records are written whole (writeNew), so one that cannot be read is damaged and counts as gone.
+      if (!record || recordGone(record)) {
+        fs.rmSync(file, { force: true });
+        if (kind === places) log(`reclaimed ${name} of process ${record?.pid ?? 'unknown'} (run ${record?.run ?? 'unknown'}, ${record?.role ?? 'unknown'})`);
+        continue;
+      }
+      kind.push({ name, role: record.role });
+    }
+    const held = {};
+    for (const p of places) held[p.role] = (held[p.role] ?? 0) + 1;
+    let free = setting.total - places.length;
+    for (const w of waiters) {
+      if (free <= 0) return false;
+      const cap = setting.roles?.[w.role];
+      if (cap !== undefined && (held[w.role] ?? 0) >= cap) continue;
+      if (w.name === me.wait) {
+        const used = new Set(places.map((p) => p.name));
+        for (let n = 1; n <= setting.total + places.length; n++) {
+          const name = `place-${n}.json`;
+          if (used.has(name)) continue;
+          writeNew(path.join(dir, name), me.record);
+          fs.rmSync(path.join(dir, me.wait), { force: true });
+          return path.join(dir, name);
+        }
+      }
+      free--;
+      held[w.role] = (held[w.role] ?? 0) + 1;
+    }
+    return false;
+  }) || false;
+}
+
+const SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGQUIT'];
+const pad = (n, w) => String(n).padStart(w, '0');
+
+// Waits for a place: writes the waiting record, looks again every POLL_MS and reports on stderr at once and every
+// REPORT_MS. Resolves with the place file. A signal while waiting drops the waiting record and ends the process.
+async function waitForPlace(dir, setting, record, { now = Date.now, stderr = process.stderr } = {}) {
+  fs.mkdirSync(dir, { recursive: true });
+  const wait = `wait-${pad(now(), 15)}-${pad(process.pid, 10)}.json`;
+  writeNew(path.join(dir, wait), record);
+  const drop = (signal) => { fs.rmSync(path.join(dir, wait), { force: true }); process.kill(process.pid, signal); };
+  const handlers = SIGNALS.map((s) => { const h = () => { for (const [n, f] of handlers) process.off(n, f); drop(s); }; process.on(s, h); return [s, h]; });
+  const log = (line) => stderr.write(`hb agent pool: ${line}\n`);
+  let reported = -Infinity;
+  try {
+    for (;;) {
+      const taken = tryTake(dir, setting, { wait, record }, log);
+      if (taken) return taken;
+      if (now() - reported >= REPORT_MS) {
+        reported = now();
+        log(`waiting for a ${record.role} place (total ${setting.total}${setting.roles?.[record.role] ? `, ${record.role} ${setting.roles[record.role]}` : ''}), run ${record.run ?? 'unknown'} node ${record.node ?? 'unknown'}`);
+      }
+      await new Promise((r) => setTimeout(r, POLL_MS));
+    }
+  } finally {
+    for (const [s, h] of handlers) process.off(s, h);
+  }
+}
+
+function nodeOf(env) {
+  try {
+    const n = JSON.parse(env.ARCHON_NODE_EXECUTION);
+    return { run: typeof n?.runId === 'string' ? n.runId : env.WORKFLOW_ID ?? null, node: typeof n?.path === 'string' ? n.path.replace(/-r\d+$/, '') : null };
+  } catch { return { run: env.WORKFLOW_ID ?? null, node: null }; }
+}
+
+// Starts the real executable with this process's arguments and standard streams, forwards signals, and resolves with
+// how it ended. A JavaScript file is started with node, as the Claude Agent SDK would.
+function runReal(real, args, env) {
+  return new Promise((resolve) => {
+    const [cmd, argv] = /\.[cm]?js$/.test(real) ? ['node', [real, ...args]] : [real, args];
+    const child = spawn(cmd, argv, { stdio: 'inherit', env, windowsHide: true });
+    const forward = SIGNALS.map((s) => { const h = () => { try { child.kill(s); } catch { /* gone */ } }; process.on(s, h); return [s, h]; });
+    const done = (result) => { for (const [s, h] of forward) process.off(s, h); resolve(result); };
+    child.once('error', (e) => done({ error: e }));
+    child.once('exit', (code, signal) => done({ code, signal }));
+  });
+}
+
+function finish({ code, signal, error }, real) {
+  if (error) { process.stderr.write(`hb agent pool: cannot start ${real}: ${error.message}\n`); process.exit(127); }
+  if (signal) {
+    // Ends this process by the same signal; the timer only covers a signal the platform does not deliver.
+    process.kill(process.pid, signal);
+    setTimeout(() => process.exit(1), 5000);
+    return new Promise(() => {});
+  }
+  process.exit(code ?? 1);
+}
+
+// The wrapper: `hb __agent-pool <provider> <real executable> [args...]`. With no pool in its environment (a nested
+// process, a test, a version probe) it runs the real executable straight through, without a place and without a line.
+export async function agentPoolMain([provider, real, ...args], env = process.env) {
+  // The agent gets neither the pool's settings, so a process it starts through a shim runs straight through, nor a
+  // BUN_BE_BUN the hb shim set for hb itself, which would turn a Bun-built agent CLI into Bun.
+  const own = Object.fromEntries(Object.entries(env).filter(([k]) => !Object.values(POOL_ENV).includes(k) && k !== 'BUN_BE_BUN'));
+  let setting = null;
+  try { setting = JSON.parse(env[POOL_ENV.setting] ?? 'null'); } catch { /* no pool */ }
+  if (!real || !setting || agentPoolProblem(setting) || !env[POOL_ENV.dir] || args.includes('--version')) return finish(await runReal(real, args, own), real);
+  const dir = env[POOL_ENV.dir];
+  const { run, node } = nodeOf(env);
+  const role = roleOf(env[POOL_ENV.workflow], node, env[POOL_ENV.fastLane] === '1');
+  const record = { version: 1, pid: process.pid, start: processStart(process.pid), run, node, role, provider };
+  const asked = Date.now();
+  const place = await waitForPlace(dir, setting, record);
+  const takenAt = Date.now();
+  const result = await runReal(real, args, own);
+  fs.rmSync(place, { force: true });
+  const givenAt = Date.now();
+  const artifacts = env[POOL_ENV.artifacts];
+  if (artifacts && run && /^[\w-]+$/.test(run)) {
+    const how = result.error ? 'start failed' : result.signal ? `signal ${result.signal}` : `exit ${result.code}`;
+    const line = { role, node, provider, taken: new Date(takenAt).toISOString(), given: new Date(givenAt).toISOString(), waitMs: takenAt - asked, givenBack: how };
+    try { fs.mkdirSync(path.join(artifacts, run), { recursive: true }); fs.appendFileSync(path.join(artifacts, run, 'agent-pool.jsonl'), `${JSON.stringify(line)}\n`); } catch { /* the line is evidence, never a reason to fail the step */ }
+  }
+  return finish(result, real);
+}

@@ -37,7 +37,8 @@ import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, runGitEnv, settleLaunch } from './integrate.mjs';
 import { announceDownloads, enabledTools, installTool, providerPlan, pinnedRtk, toolInstalled, toolPath, toolSize } from './tools.mjs';
-import { agentCliProblem, claudeConfigFiles, stepEnv, stepPath } from './node-env.mjs';
+import { agentCliProblem, agentPoolEnv, claudeConfigFiles, stepEnv, stepPath } from './node-env.mjs';
+import { workspaceFolders } from './run-records.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
 import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, keepRunRecords, withArchonHome } from './archon-home.mjs';
@@ -3244,7 +3245,8 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // Written last, after every refusal: the view holds the private URL until the worktree is cut (restoreBaseView).
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
   // The view numbers its GIT_CONFIG entry after those of the run environment it is merged into (DH-1551).
-  const runEnv = runGitEnv(project, release.id, stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath));
+  const runEnv = agentPoolEnv(project, runGitEnv(project, release.id, stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath)),
+    { workflow: kind, fastLane: () => taskFastLane(project, task), artifacts: poolArtifacts(project, env.ARCHON_HOME || plain.ARCHON_HOME), rtk: pinnedRtk(release), configFiles: claudeConfigFiles(project, archonHomeDir) });
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip, runEnv, !!launchId) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target, runEnv, !!launchId) : null;
   const prep = { engine: release.tools?.archon?.version, message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runEnv, gitConfig,
     route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
@@ -3517,9 +3519,23 @@ const recoveryRefused = (message) => new Error(`${message}; nothing launched`);
 // The environment a continued run's nodes get: the run's own release, its route's readonly value, the task's integration
 // branch and the release's pinned rtk and LFS setting. Recovery and the decision answer both continue a run this way, so
 // Archon's process runs the rest of the workflow in the environment the run's nodes expect (DH-1175).
-function continuedEnv(project, release, env, route, integration, bin) {
-  return runGitEnv(project, release.id, stepEnv(runChildEnv(env, readOnlyValue(project, route), integration, route.prefix, bin), { rtk: pinnedRtk(release) }));
+// With the agent pool on (DH-2142) the continuation's agents take places under the run's recorded workflow and lane.
+function continuedEnv(project, release, env, route, integration, bin, pool) {
+  return agentPoolEnv(project, runGitEnv(project, release.id, stepEnv(runChildEnv(env, readOnlyValue(project, route), integration, route.prefix, bin), { rtk: pinnedRtk(release) })),
+    { ...pool, rtk: pinnedRtk(release), configFiles: claudeConfigFiles(project, env.ARCHON_HOME || archonBase(env)) });
 }
+
+// The agent pool's facts of a run (DH-2142): whether its task is on the fast lane (false when the task cannot be read),
+// and the folder holding the project's run artifacts in an Archon home. shortcut: a project with no workspace folder in
+// that home yet (its first run there) gets none, so that run writes no agent-pool.jsonl lines; upgrade if it matters.
+function taskFastLane(project, task) {
+  if (!task) return false;
+  try { return !!taskScript(project, ['show', task, '--no-fetch', '--json'])?.derived?.fastLane?.selected; } catch { return false; }
+}
+const poolArtifacts = (project, home) => {
+  const [folder] = home ? workspaceFolders(project, [{ home }]) : [];
+  return folder ? path.join(folder, 'artifacts', 'runs') : '';
+};
 
 // Everything a continuation needs, read before anything is written or started. Every refusal names the route that
 // remains. The caller runs this again under the run lock, so a state that moved while it waited is refused there.
@@ -3721,7 +3737,8 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
     proof, adoptProof, artifacts, detail, release: current.id, bin, plain, env, billing, ...(deepseek && { deepseek: true }), claudeConfig: claude.config, claudeLine: claude.line,
     sessions: release?.sessions?.[detail.workflow_name] ?? {},
     ...(recordedProfile && { profile: recordedProfile }),
-    envForRun: continuedEnv(project, release, env, route, integration, bin), gitConfig: harnessGitConfig(process.env),
+    envForRun: continuedEnv(project, release, env, route, integration, bin,
+      { workflow: currentWorkflow(detail.workflow_name ?? ''), fastLane: () => !!show.derived?.fastLane?.selected, artifacts: path.dirname(artifacts) }), gitConfig: harnessGitConfig(process.env),
     limits, dayBefore, ledgerBefore: ledgerTip(project, route),
     before: {
       status: detail.status, completedAt: detail.completed_at ?? null, startedAt: detail.started_at ?? null,
@@ -4967,7 +4984,8 @@ async function answerRunInHome(project, runId, actor, {
   }
   // Archon runs the nodes after the wait in this answering process, so it gets the run's own environment, not hb's
   // (DH-1175). Built before anything is written, so a missing provider key refuses with nothing recorded.
-  const env = { ...continuedEnv(project, current, account.env, runRoute(project), status.liveIntegration || status.meta?.integration || 'main', bin ?? archonBin(project)), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
+  const env = { ...continuedEnv(project, current, account.env, runRoute(project), status.liveIntegration || status.meta?.integration || 'main', bin ?? archonBin(project),
+    { workflow: 'hornbook-task', fastLane: !!status.derived?.fastLane?.selected, artifacts: path.dirname(artifacts) }), GIT_CONFIG_GLOBAL: harnessGitConfig(process.env) };
   // A merge the coordinator made in the run's worktree (DH-1711): one of the integration ref the run's commits gate
   // compares against is recorded for that gate; any other merge can never pass it, so the answer refuses now.
   let answered = [];

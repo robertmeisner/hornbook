@@ -16,6 +16,9 @@ const WORKFLOW_PUSH_GUARD = 2;
 // marker may read --profile for hb run only and would drop it here, so hb deliver refuses before handing it over.
 const DELIVER_PROFILE = 1;
 
+// The agent pool's wrapper (DH-2142) passes Claude Code's and Codex's own arguments on, so it runs before hb parses any.
+if (process.argv[2] === '__agent-pool') await (await import('../src/agent-pool.mjs')).agentPoolMain(process.argv.slice(3));
+
 process.stdout.on('error', (e) => {
   if (e.code === 'EPIPE') process.exit(process.exitCode || 0);
   console.error(`hb: stdout: ${e.message.replace(/[\r\n]+/g, ' ')}`);

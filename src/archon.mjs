@@ -36,7 +36,7 @@ import { preserveDeliverables, referenceLines } from './deliverables.mjs';
 import { boundRunMessage } from './run-message-binding.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
 import { INTEGRATE, Refusal, bindLaunch, cancelLaunch, closeIntegrate, finishIntegrate, launchIntegrate, protectedTarget, runGitEnv, settleLaunch } from './integrate.mjs';
-import { announceDownloads, enabledTools, installTool, providerPlan, pinnedRtk, toolInstalled, toolPath, toolSize } from './tools.mjs';
+import { announceDownloads, enabledTools, installTool, providerGap, providerPlan, pinnedRtk, toolInstalled, toolPath, toolSize } from './tools.mjs';
 import { agentCliProblem, agentPoolEnv, claudeConfigFiles, stepEnv, stepPath } from './node-env.mjs';
 import { workspaceFolders } from './run-records.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
@@ -2766,6 +2766,9 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   // The launch's disk check, read in the Archon home a launch on this release uses (DH-1552).
   const disk = kind === INTEGRATE || !noWorktree ? diskCheck(releasePath(project, release.id), path.join(archonEnv(release).ARCHON_HOME, 'workspaces'), env) : null;
   if (disk) lines.push(disk.ok ? disk.line : `unmet: ${disk.line}`);
+  // The providers a launch needs in the engine home it uses (issue #232); the launch refuses on the same message.
+  const providers = providerGap(project, release, env);
+  if (providers) lines.push(`unmet: ${providers.message}`);
   let launchOk = true;
   try {
     refuseObsoleteWorkflow(project, workflow);
@@ -2795,7 +2798,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
     // The unusable-folder refusal is printed above; the launch check throws the same text with the brief pointer after it.
     if (!(refusal && err.message.startsWith(refusal))) lines.push(`unmet: ${err.message}`);
   }
-  return { ok: launchOk && !refusal && (disk?.ok ?? true) && [...needs.values()].every((n) => n.present), lines };
+  return { ok: launchOk && !refusal && !providers && (disk?.ok ?? true) && [...needs.values()].every((n) => n.present), lines };
 }
 
 // The task's size class, when the ledger records one; a preflight without --task has none.
@@ -3064,6 +3067,11 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (requireStepBoundary) return prepareProtectedRun(project, workflow, { task, subject, head, branch, noWorktree, claimed, message, launchId });
   refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });
+  // A missing provider refuses before the task guard, admission or a stale-run read starts Archon (issue #232).
+  // A project with no readable release is refused below, where the refusal is recorded.
+  let gap = null;
+  try { gap = providerGap(project, activeRelease(project)); } catch { /* refused in the preparation below */ }
+  if (gap) throw new Error(`${gap.message}; nothing launched`);
   if (guardedTaskLaunch?.check) {
     try { requireRunActor(kind, task, actor); } catch (error) { throw briefPointer(error); }
     guardedTaskLaunch.check();

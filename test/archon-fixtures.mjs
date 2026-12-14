@@ -42,3 +42,11 @@ export function requirePrepared(file, what) {
   if (fs.existsSync(file)) return file;
   throw new Error(`${what} is required at ${file}; run node scripts/ci-prepare.mjs`);
 }
+
+// A stand-in provider receipt in an Archon home, where hb tools leaves one (PROVIDER_RECEIPTS/provider-<id>/receipt.json),
+// with only the fields hb reads: the provider id and the engine tag it was registered for.
+export function writeProviderReceipt(home, id, tag) {
+  const dir = path.join(home, ...PROVIDER_RECEIPTS, `provider-${id}`);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'receipt.json'), JSON.stringify({ descriptor: { id }, tag }));
+}

@@ -24,6 +24,9 @@ test('a coordinator holds a READY task until another one, anyone reads the hold,
   assert.ok(Date.parse(held.at));
   assert.equal(row(project, 'DH-1').startHold.reason, 'R');
   assert.equal(task(project, ['show', 'DH-1', '--json']).derived.startHold.until, 'DH-2');
+  // Two holds that name each other end without a loop; each still holds.
+  task(project, ['start-hold', 'DH-2', '--reason', 'R2', '--until', 'DH-1'], { as: COORD });
+  assert.deepEqual(task(project, ['list', '--json']).tasks.map((r) => r.startHold?.until), ['DH-2', 'DH-1']);
   task(project, ['start-hold', 'DH-1', '--clear', '--reason', 'C'], { as: COORD });
   assert.equal('startHold' in status(project, 'DH-1'), false);
   assert.equal(row(project, 'DH-1').startHold, null);

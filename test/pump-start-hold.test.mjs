@@ -49,6 +49,23 @@ test('after a groom with advice the pump approves only 3 minutes after its newes
   assert.deepEqual(late.approve(), []);
 });
 
+test('the pump confirms no adjudication of a held task', async () => {
+  const lines = [], calls = [];
+  const run = (id, workflow) => ({ id, workflow: `hornbook-${workflow}`, task: 'DH-1', status: 'completed', stale: false, live: false, started: NOW - 60000, ended: NOW - 60000 });
+  const io = {
+    runs: () => [run('groom', 'groom'), run('adj', 'adjudicate')], recorded: () => new Map([['groom', 'passed'], ['adj', 'passed']]),
+    status: () => groomed({ startHold: { reason: 'R', until: null, by: PO, at: ago(1) } }),
+    check: (id) => { calls.push(`check ${id}`); return { verdict: 'passed', proposal: { text: JSON.stringify({ subject: 'task', taskVersion: V, findings: [{ receipt: 'g', finding: 'F1', disposition: 'rejected' }] }), digest: 'd'.repeat(64) } }; },
+    confirm: (id) => { calls.push(`confirm ${id}`); }, ready: (id) => { calls.push(`ready ${id}`); },
+    roles: () => ({ po: PO, coordinator: PO, version: V }), refining: () => [{ id: 'DH-1', condition: null }],
+    brief: () => ({ claims: [], decisions: [], next: [], delegations: [], settings: { pumpConfirm: { value: true, source: 'default' } } }),
+    propose: () => ({ ids: [], free: 0 }), start: () => { throw new Error('unexpected launch'); }, claim() {},
+  };
+  await pumpCycle({ actor: PO, builds: 0, grooms: 0, io, memo: { said: new Set(), tried: new Set() }, now: NOW, say: (l) => lines.push(l) });
+  assert.deepEqual(calls, []);
+  assert.ok(lines.some((l) => l.startsWith('NEEDS COORDINATOR: the adjudication of DH-1 ended') && l.includes('(not confirmed by the pump: it is held: R)')), lines.join('\n'));
+});
+
 test('the pump claims no READY task under a start hold and says so once per hold', async () => {
   const reply = (until) => ({ tasks: [], free: 1, skipped: [{ id: 'DH-1', reason: `DH-1 is held: waits (for DH-3)${until ? ` (until ${until} is DONE)` : ''}` }] });
   assert.deepEqual(proposalOf(reply('DH-2')).held, [{ id: 'DH-1', reason: 'waits (for DH-3)', until: 'DH-2' }]);

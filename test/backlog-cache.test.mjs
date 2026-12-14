@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as cacheModule from '../components/backlog/lib/cache.mjs';
 import { commonDir, openCache } from '../components/backlog/lib/cache.mjs';
-import { addedOrder, casWrite, fetchLedger, readLedger, readTree, refs, staleRefs } from '../components/backlog/lib/ledger.mjs';
+import { addedOrder, casWrite, fetchLedger, readLedger, readTree, refs, setGitSpawn, staleRefs } from '../components/backlog/lib/ledger.mjs';
 import { clone, fixtures, git, makeProject, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -250,6 +250,33 @@ describe('ledger cache', () => {
     };
     assert.ok(cmdsFrom('from-side', side).includes('ls-tree'));
     assert.ok(!cmdsFrom('from-main', main).includes('ls-tree'));
+  });
+
+  test('a whole read of more than 500 blobs reads them in chunks of at most 500 and gets every file right (DH-2139)', () => {
+    const { root, remote, project } = fixtures.tasks(1);
+    const other = clone(root, remote, 'big');
+    git(other, 'checkout', '-q', '--detach', 'origin/hb/backlog');
+    const notes = Array.from({ length: 1203 }, (_, i) => [`notes/n${String(i).padStart(4, '0')}.txt`, `note ${i}\n`]);
+    fs.mkdirSync(path.join(other, 'notes'));
+    for (const [p, text] of notes) fs.writeFileSync(path.join(other, p), text);
+    git(other, 'add', 'notes');
+    git(other, 'commit', '-qm', 'many notes');
+    git(other, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
+    const tip = fetchLedger(project);
+    const batches = [];
+    setGitSpawn({ spawn: (command, args, options) => {
+      if (args[0] === 'cat-file' && args[1] === '--batch' && options.cwd === project) batches.push(options.input.split('\n').filter(Boolean).length);
+      return spawnSync(command, args, options);
+    } });
+    let snap;
+    try { snap = readLedger(project, tip, null); } finally { setGitSpawn(); }
+    const blobs = new Set(git(project, 'ls-tree', '-r', tip).split('\n').map((l) => l.split(/\s/)[2]));
+    assert.ok(batches.length > 1 && batches.every((n) => n <= 500), `cat-file --batch names per process: ${batches}`);
+    assert.equal(batches.reduce((a, n) => a + n, 0), blobs.size);
+    assert.deepEqual(snap.files.map(([p]) => p).filter((p) => p.startsWith('notes/')), notes.map(([p]) => p));
+    // The clone's checkout is the tip, so each file's text, hb.json's settings among them, is what the read must give.
+    for (const [p, , text] of snap.files) assert.equal(text, fs.readFileSync(path.join(other, p), 'utf8'), p);
+    assert.ok(snap.files.some(([p]) => p === 'hb.json'));
   });
 
   test('the ref listing read from loose and packed ref files, or from git for reftable, equals for-each-ref', () => {

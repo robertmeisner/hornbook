@@ -798,6 +798,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       need(`claim-repair:${task}:${entry.receipt}`, `${task} stays claimed by ${actor} without a build: the ${CONFLICT_RUN} run ${r.id} of its conflict with main ${verdict === 'blocked' ? 'was recorded blocked' : r.status}, its conflict-handoff.json says why, and this pump starts nothing more for this claim; ${handSteps(task)}`);
     }
   }
+  // The REVIEW tasks whose request waits for repairConflicts(), and the repair run whose recheck this pump starts, by task.
+  const afterRepairs = [], recheckedBy = new Map();
   for (const n of brief.next ?? []) {
     if (!['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(n.stage) || busy(n.id)) continue;
     // A claim whose conflict repair this pump follows is left to that repair.
@@ -896,6 +898,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     }
     const build = n.stage === 'IMPLEMENTING' || n.action?.startsWith('repair:') ? last('hornbook-task', n.id) : null;
     if (build && await retryClassified(n, build)) continue;
+    // A REVIEW task with a completed conflict repair is asked after repairConflicts(), which may start its recheck (DH-2147).
+    if (n.stage === 'REVIEW' && !build && last(CONFLICT_RUN, n.id)?.status === 'completed') { afterRepairs.push(n); continue; }
     ask(`next:${n.stage}:${n.id}`, n.id, `the coordinator at ${n.stage}`, `${n.stage}:${n.id}:${build?.id ?? ''}`, `${n.id} is ${n.stage}${build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
   }
 
@@ -1194,6 +1198,11 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   let releaseOn, activation, waiting, limited;
   let prepared = false;
   await repairConflicts();
+  for (const n of afterRepairs) {
+    const r = recheckedBy.get(n.id);
+    if (r) tell(`repair-recheck-line:${r}`, `${n.id} is REVIEW after its conflict repair ${r}; this pump starts its code recheck`);
+    else ask(`next:${n.stage}:${n.id}`, n.id, `the coordinator at ${n.stage}`, `${n.stage}:${n.id}:`, `${n.id} is ${n.stage}: ${n.action}`);
+  }
   if (land && !landingAtEntry && !memo.landing && !memo.handover) {
     memo.landing = landing().catch((e) => say(`landing stopped: ${e.message}`)).finally(() => {
       memo.landing = null;
@@ -1370,6 +1379,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (busy(task) || !mine(task, 'its recheck') || held(task, 'code recheck') || !once(key)) return;
       const result = await started('code recheck', 'hornbook-recheck', task);
       if (result === WAITING || result === QUOTA || result === HELD || result === FULL) memo.tried.delete(key);
+      // Started, or waiting for a free place, quota or hb: the coordinator need not start it (DH-2147).
+      if ([true, WAITING, QUOTA, FULL].includes(result)) recheckedBy.set(task, r.id);
       return;
     }
     if (rc.status === 'failed') return need(`repair-recheck:${rc.id}`, `the recheck ${rc.id} of ${task} after the ${CONFLICT_RUN} run ${r.id} failed; inspect it with hb run --check ${rc.id} --as ${actor}, then recheck the head with hb run hornbook-recheck --task ${task} --subject code`);

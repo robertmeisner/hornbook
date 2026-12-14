@@ -3756,12 +3756,11 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   };
 }
 
-// The task a run works on: the id after "Backlog task" in its message, else the message's first word, else null.
+// The task a run works on: the id after "Backlog task" in its message, else its first word when that has the task-id
+// form (taskIdInRun, as launch reads it), else null, so a run with no task such as a retrospective names none.
 export function taskOf(run) {
-  const message = String(run.user_message ?? '').trim();
-  const named = message.match(/Backlog task (\S+)/);
-  if (named) return named[1];
-  return message ? message.split(/\s+/)[0] : null;
+  const named = String(run.user_message ?? '').match(/Backlog task (\S+)/);
+  return named ? named[1] : taskIdInRun(run.user_message);
 }
 
 // Retire a settled run whose recorded artifacts are gone, so the brief stops asking for a check that cannot work. The

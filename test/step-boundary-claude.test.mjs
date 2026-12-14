@@ -339,6 +339,8 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const SOURCE = path.join(ROOT, 'components/workflows');
 const WORKFLOW = 'hornbook-recheck';
 const tool = JSON.parse(fs.readFileSync(path.join(ROOT, 'hornbook.lock.json'))).components.archon;
+// The tool as a build records it in release.json (src/build.mjs), not the whole locked entry.
+const builtTool = { version: tool.version, assets: tool.assets, bin: { 'linux-x64': tool.assets['linux-x64'].name }, repo: tool.source.repo, tag: tool.tag, commit: tool.commit };
 
 function claudeProject() {
   const { root, project } = fixtures.claimed();
@@ -368,7 +370,7 @@ function claudeProject() {
   const content = releaseContent(dir);
   const files = { ...ledgerFiles(dir), ...Object.fromEntries(walk(path.join(state, 'bin')).map((p) => [`.harness/bin/${p}`, hashFile(path.join(state, 'bin', p))])) };
   writeJsonFile(dir, 'release.json', { id, content, lockFingerprint: fingerprint, builder, skills: {},
-    components: { archon: { ...tool, enabled: true } }, ...facts, tools: { archon: { ...tool, bin: { 'linux-x64': tool.assets['linux-x64'].name } } },
+    components: { archon: { ...tool, enabled: true } }, ...facts, tools: { archon: builtTool },
     archon: { provider: 'claude', model: 'opus', models: { [WORKFLOW]: { review: { provider: 'claude', model: 'opus' } } } } });
   writeJsonFile(state, 'active.json', { release: id, content, lockFingerprint: fingerprint, builder });
   writeJsonFile(state, 'ledger.json', { release: id, files, preexisting: {}, reused: {} });

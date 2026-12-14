@@ -26,6 +26,8 @@ const PIN_DIR = process.env.HB_STEP_BOUNDARY_TEST_PIN_DIR;
 const ACTOR = 'claude:coord';
 const receiptPath = 'plugins/installed/coleam00/Archon/plugins/provider-codex/receipt.json';
 const tool = JSON.parse(fs.readFileSync(path.join(ROOT, 'hornbook.lock.json'))).components.archon;
+// The tool as a build records it in release.json (src/build.mjs), not the whole locked entry.
+const builtTool = { version: tool.version, assets: tool.assets, bin: { 'linux-x64': tool.assets['linux-x64'].name }, repo: tool.source.repo, tag: tool.tag, commit: tool.commit };
 const model = 'gpt-5.4';
 
 test('protected admission refuses an ordinary profile, unsupported providers and unsupported platforms', () => {
@@ -276,7 +278,7 @@ function installRelease(project, env) {
   const files = { ...ledgerFiles(dir), ...Object.fromEntries(walk(path.join(state, 'bin')).map((p) => [`.harness/bin/${p}`, hashFile(path.join(state, 'bin', p))])) };
   writeJsonFile(dir, 'release.json', { id, content, lockFingerprint: fingerprint, builder, skills: {},
     components: { archon: { ...tool, enabled: true } },
-    ...facts, tools: { archon: { ...tool, bin: { 'linux-x64': tool.assets['linux-x64'].name } } },
+    ...facts, tools: { archon: builtTool },
     archon: { provider: 'codex', model, models: { [WORKFLOW]: { review: { provider: 'codex', model } } } } });
   writeJsonFile(state, 'active.json', { release: id, content, lockFingerprint: fingerprint, builder });
   writeJsonFile(state, 'ledger.json', { release: id, files, preexisting: {}, reused: {} });

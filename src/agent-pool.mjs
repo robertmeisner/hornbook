@@ -136,6 +136,13 @@ async function waitForPlace(dir, setting, record, { now = Date.now, stderr = pro
   }
 }
 
+// A helper call starts no agent session, so it takes no place and writes no line: Archon's Claude provider runs
+// `claude plugin list --json` before every step, and a helper that waited would fail the step after Archon's time limit.
+const HELPERS = { claude: ['plugin', 'mcp', 'config', 'doctor', 'update'], codex: ['version', 'help', 'login', 'mcp'] };
+export function isHelperCall(provider, args) {
+  return HELPERS[provider]?.includes(args[0]) || args.some((a) => a === '--version' || a === '--help' || a === '-h');
+}
+
 function nodeOf(env) {
   try {
     const n = JSON.parse(env.ARCHON_NODE_EXECUTION);
@@ -168,14 +175,14 @@ function finish({ code, signal, error }, real) {
 }
 
 // The wrapper: `hb __agent-pool <provider> <real executable> [args...]`. With no pool in its environment (a nested
-// process, a test, a version probe) it runs the real executable straight through, without a place and without a line.
+// process, a test, a helper call such as a version probe) it runs the real executable straight through, without a place and without a line.
 export async function agentPoolMain([provider, real, ...args], env = process.env) {
   // The agent gets neither the pool's settings, so a process it starts through a shim runs straight through, nor a
   // BUN_BE_BUN the hb shim set for hb itself, which would turn a Bun-built agent CLI into Bun.
   const own = Object.fromEntries(Object.entries(env).filter(([k]) => !Object.values(POOL_ENV).includes(k) && k !== 'BUN_BE_BUN'));
   let setting = null;
   try { setting = JSON.parse(env[POOL_ENV.setting] ?? 'null'); } catch { /* no pool */ }
-  if (!real || !setting || agentPoolProblem(setting) || !env[POOL_ENV.dir] || args.includes('--version')) return finish(await runReal(real, args, own), real);
+  if (!real || !setting || agentPoolProblem(setting) || !env[POOL_ENV.dir] || isHelperCall(provider, args)) return finish(await runReal(real, args, own), real);
   const dir = env[POOL_ENV.dir];
   const { run, node } = nodeOf(env);
   const role = roleOf(env[POOL_ENV.workflow], node, env[POOL_ENV.fastLane] === '1');

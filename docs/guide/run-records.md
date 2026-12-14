@@ -58,7 +58,7 @@ A damaged entry anywhere in `.hornbook/runs.jsonl` (legacy `.harness/runs.jsonl`
 
 Leave the journal and branch untouched. Give the coordinator only the location and size. Keep raw lines, parser messages and launch logs out of chat and tickets. The coordinator should wait for writers to finish, check file access and compare the original host’s launch records privately with Workflows in `hb ui`. The tail check below covers only the last line. A clean tail cannot clear an earlier refusal.
 
-If a task launch still lacks a run ID, check for the original run before retrying. Keep work on hold while its identity or the history remains uncertain. Delivery waits for a run ID before claiming a READY task. A journal refusal also stops quota handoff before it records custody or delivers the stopped build’s work.
+If a task launch still lacks a run ID, check for the original run before retrying. Keep work on hold while its identity or the history remains uncertain. Delivery waits for a run ID before claiming a READY task. While the journal refuses, `hb pump` claims no READY task and says once that [builds wait for the run journal recovery](pump-journal-wait.md). A journal refusal also stops quota handoff before it records custody or delivers the stopped build’s work.
 
 ### Review a gap without changing history
 

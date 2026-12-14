@@ -48,6 +48,18 @@ export function fastLaneCriteriaProblem(task) {
 }
 
 const plannedPaths = (task) => (Array.isArray(task.meta.paths) ? task.meta.paths.filter((file) => file.trim()) : []);
+
+const REQUIRED_META = ['po', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'permissions'];
+// Every field the fast-lane READY gate refuses empty, so one observable choice is enough once they are filled (DH-2149).
+export function fastLaneEmptyFields(task) {
+  const { description, scope, acceptance } = task.sections;
+  return [
+    ...[['description', description], ['scope', scope]].filter(([, text]) => !String(text ?? '').trim()).map(([key]) => key),
+    ...(acceptance?.some((c) => c.text.trim()) ? [] : ['acceptance']),
+    ...REQUIRED_META.filter((key) => !String(task.meta[key] ?? '').trim()),
+    ...(plannedPaths(task).length ? [] : ['paths']),
+  ];
+}
 const harnessReason = (file) => `planned path is harness-managed: ${file}`;
 
 function plannedClass(file, project) {
@@ -70,12 +82,13 @@ export function fastLaneProposal(task, limits, { project, stage, condition, clai
   if (checksNone) reasons.push('the active release declares checks: none');
   const criteria = fastLaneCriteriaProblem(task);
   if (criteria) reasons.push(criteria);
-  const missing = ['po', 'coordinator', 'implementer', 'baseline', 'integration', 'environment', 'permissions'].filter((key) => !String(task.meta[key] ?? '').trim());
+  const empty = fastLaneEmptyFields(task);
+  const missing = empty.filter((key) => REQUIRED_META.includes(key));
   if (missing.length) reasons.push(`required fields are empty: ${missing.join(', ')}`);
   if (openQuestions(task).some((q) => q.material)) reasons.push('a material question is open');
 
   const paths = plannedPaths(task);
-  if (!paths.length) reasons.push('field paths is empty');
+  if (empty.includes('paths')) reasons.push('field paths is empty');
   const files = { source: 0, support: 0 };
   for (const file of paths) {
     const kind = plannedClass(file, project);

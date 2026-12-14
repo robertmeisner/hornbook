@@ -798,7 +798,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       need(`claim-repair:${task}:${entry.receipt}`, `${task} stays claimed by ${actor} without a build: the ${CONFLICT_RUN} run ${r.id} of its conflict with main ${verdict === 'blocked' ? 'was recorded blocked' : r.status}, its conflict-handoff.json says why, and this pump starts nothing more for this claim; ${handSteps(task)}`);
     }
   }
-  // The REVIEW tasks whose request waits for repairConflicts(), and the repair run whose recheck this pump starts, by task.
+  // The REVIEW tasks whose request waits for repairConflicts(), and the repair run whose recheck this pump starts, by task
+  // (null once this pump confirmed that recheck).
   const afterRepairs = [], recheckedBy = new Map();
   for (const n of brief.next ?? []) {
     if (!['IMPLEMENTING', 'REVIEW', 'VERIFY'].includes(n.stage) || busy(n.id)) continue;
@@ -1200,6 +1201,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   await repairConflicts();
   for (const n of afterRepairs) {
     const r = recheckedBy.get(n.id);
+    if (r === null) continue;
     if (r) tell(`repair-recheck-line:${r}`, `${n.id} is REVIEW after its conflict repair ${r}; this pump starts its code recheck`);
     else ask(`next:${n.stage}:${n.id}`, n.id, `the coordinator at ${n.stage}`, `${n.stage}:${n.id}:`, `${n.id} is ${n.stage}: ${n.action}`);
   }
@@ -1393,7 +1395,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     once(confirmKey);
     const read = await readRecheck({ task, run: rc.id, blockers: true });
     const why = typeof read === 'string' ? read : await confirmRecheck(read);
-    if (why === true) memo.conflicts.delete(task);
+    // A confirmed recheck covers the head this cycle's brief still lists as uncovered: nothing is asked for it.
+    if (why === true) { memo.conflicts.delete(task); recheckedBy.set(task, null); }
     else need(confirmKey, `the recheck ${rc.id} of ${task} is not confirmed by this pump: ${why}`);
   }
 

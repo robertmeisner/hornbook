@@ -57,7 +57,7 @@ function fake({ runs = [], ready = [], refining = [], fastLane = [], launches = 
     ...more,
   };
   const memo = { said: new Set(), tried: new Set() };
-  const cycle = (economy = POOL) => pumpCycle({ actor: ACTOR, builds: 3, grooms: 2, economy, io, memo, now: NOW, say: (l) => lines.push(l) });
+  const cycle = (economy = POOL, opts = {}) => pumpCycle({ actor: ACTOR, builds: 3, grooms: 2, economy, io, memo, now: NOW, say: (l) => lines.push(l), ...opts });
   return { cycle, lines, actions: () => calls.filter((c) => ACTIONS.test(c)) };
 }
 
@@ -89,6 +89,16 @@ test('build places: the build that follows a conflict repair waits for a free bu
   const free = fake({ runs: [run('run-a', 'task', 'A'), repaired], more });
   await free.cycle();
   assert.deepEqual(free.actions(), ['start hornbook-task T'], free.lines.join('\n'));
+});
+
+test('a held build route stops the claim when the caller passes no build count, as a host supervisor does', async () => {
+  const HOLD = { route: 'claude/claude-sonnet-5-5', credits: false, until: '2026-12-15T00:00:00.000Z', error: 'provider usage limit' };
+  const held = fake({ ready: ['B'], more: { holds: (wf) => (wf === 'hornbook-task' ? [HOLD] : []) } });
+  await held.cycle(POOL, { builds: undefined });
+  assert.deepEqual(held.actions(), [], held.lines.join('\n'));
+  const free = fake({ ready: ['B'], more: { holds: () => [] } });
+  await free.cycle(POOL, { builds: undefined });
+  assert.deepEqual(free.actions(), ['claim B', 'start hornbook-task B'], free.lines.join('\n'));
 });
 
 test('a small fix starts on the small-fix place while every build place is taken', async () => {

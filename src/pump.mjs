@@ -479,8 +479,17 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     if (profileRefusal) need(`profile:${profile}:${profileRefusal}`, `this pump starts no claim or run: ${profileRefusal.slice(0, 300)}; restore the profile in the active release, or start the pump again with another --profile`);
     return !!profileRefusal;
   };
+  // Every launch refuses while a provider the active release runs on is not registered (DH-2156), so this pump claims
+  // and starts no run of any workflow then (DH-2172); read once per cycle, before the first claim or start. An unreadable
+  // release or receipt is left to the launch's own refusal.
+  let providerGap;
+  const providersBlocked = () => {
+    if (providerGap === undefined) { try { providerGap = io.providers?.() ?? null; } catch { providerGap = null; } }
+    if (providerGap) need(`providers:${providerGap}`, `launches wait for provider registration: ${providerGap}; this pump claims and starts no new run until the providers are registered`);
+    return !!providerGap;
+  };
   const quotaBlocked = (workflow) => {
-    if (profileBlocked()) return true;
+    if (profileBlocked() || providersBlocked()) return true;
     const accounts = quota?.workflows?.[workflow] ?? [];
     const paced = accounts.length ? pacingOf(quota.readings ?? [], accounts, now) : null;
     if (!paced) return false;
@@ -1008,20 +1017,15 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // routes goes on while the READY tasks wait.
     if ((economy || builds > 0) && heldRoutes('hornbook-task').length) noneReady = true;
     else if ((economy || nb < builds) && !memo.tried.has('build-start-failed')) {
-      let journal = null, providers = null;
+      let journal = null;
       try { io.journal?.(); } catch (e) { journal = e.message; }
-      // An unreadable release or receipt is left to the launch's own refusal.
-      if (!journal) try { providers = io.providers?.() ?? null; } catch { /* refused at launch */ }
       if (journal) {
         // Every build launch refuses a damaged run journal (DH-2157), so no READY task is claimed; grooms go on.
         need(`journal:${journal}`, `builds wait for the run journal recovery: ${journal}; this pump claims and starts no new build until the journal reads again, and grooms go on`);
         noneReady = true;
-      } else if (providers) {
-        // Every build launch refuses while a provider the release runs on is not registered (DH-2156); grooms go on.
-        need(`providers:${providers}`, `builds wait for provider registration: ${providers}; this pump claims and starts no new build until the providers are registered, and grooms go on`);
-        noneReady = true;
       } else if (quotaBlocked('hornbook-task')) {
-        // The build's own account is limited; no task is claimed, and grooms whose own accounts allow still run.
+        // No task is claimed: the build's own account is limited (grooms whose own accounts allow still run), or a provider
+        // is missing and nothing starts (DH-2172).
         noneReady = true;
       } else {
         let proposed = { ids: [], free: 0 }, read = false;

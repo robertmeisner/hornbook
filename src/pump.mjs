@@ -171,7 +171,8 @@ export function launchOutcomes(project) {
 //   holds?: those held back by a claimed task's overlapping paths as [{ id, other, paths }], and held?: those under a start
 //   hold as [{ id, reason, until }]
 //   rolesBatch?(ids) -> roles in request order, with an empty object for each unreadable task
-//   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task
+//   claim(id) -> claims the task for the actor and returns the receipt    roles(id) -> { coordinator, po } of the task,
+//   with leads?: the coordinator and PO actors hb task show lists, recorded delegates included
 //   refresh(id) -> the reply of hb task refresh: { outcome, release: { from, to } }, or throws its refusal
 //   refining() -> [{ id, condition, priority, regrill, declined, groomHold }] in the ledger's order (priority, regrill, declined and groomHold are missing from the
 //   rows of an older task script)    brief() -> the ledger's brief
@@ -278,7 +279,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     }
     return unnamed.length > 0;
   };
-  // The pump acts on a task only as its coordinator or PO, the rule hb deliver applies to its actor; any other task
+  // The pump acts on a task only as its coordinator or PO, or a recorded delegate of either, the rule hb deliver applies
+  // to its actor (DH-2159); any other task
   // is named and left alone: no run of it is recorded, and it is not claimed, groomed or adjudicated here. The roles are
   // read afresh in each cycle that considers the task, so a task left alone is looked at again once its roles change; the
   // line is said once for the roles it shows.
@@ -287,7 +289,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     let roles = read.get(id);
     if (!roles) { try { roles = io.roles(id); } catch { roles = {}; } }
     read.set(id, roles);
-    return [roles?.coordinator, roles?.po, ...(roles?.coordinators ?? [])].includes(actor);
+    return [roles?.coordinator, roles?.po, ...(roles?.coordinators ?? []), ...(roles?.leads ?? [])].includes(actor);
   };
   const mine = (id, what) => {
     if (holdsRole(id)) return true;
@@ -1776,7 +1778,7 @@ export function projectIo(project, actor) {
   const show = (id) => ['show', id, '--no-fetch', '--json'];
   // Use effective holders after handover, falling back to file fields for older scripts.
   const rolesOf = (t) => {
-    return { ...t.meta, po: t.roles?.po?.holder ?? t.meta.po, coordinator: t.roles?.coordinator?.holder ?? t.meta.coordinator, coordinators: t.coordinators, version: t.version, material: openQuestions(t).filter((q) => q.material).length };
+    return { ...t.meta, po: t.roles?.po?.holder ?? t.meta.po, coordinator: t.roles?.coordinator?.holder ?? t.meta.coordinator, coordinators: t.coordinators, leads: [...(t.roles?.coordinator?.actors ?? []), ...(t.roles?.po?.actors ?? [])], version: t.version, material: openQuestions(t).filter((q) => q.material).length };
   };
   const hb = (exec, args, timeout, env, onSpawn) => exec(process.execPath, [HB, ...args, '--project', project], { cwd: project, allowFail: true, timeout, env, onSpawn, ...startEnv(env) });
   return {

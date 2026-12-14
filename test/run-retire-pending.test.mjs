@@ -116,7 +116,7 @@ describe('a pending run that never started', () => {
     assert.equal(statusOf(ELIGIBLE), 'cancelled');
     const mine = lines().filter((l) => l.run === ELIGIBLE);
     assert.equal(mine.length, 1, 'exactly one line');
-    assert.deepEqual([mine[0].retired, mine[0].by, mine[0].workflow], [true, BY, 'hornbook-task']);
+    assert.deepEqual([mine[0].retired, mine[0].by, mine[0].workflow, mine[0].archonStatus], [true, BY, 'hornbook-task', 'cancelled']);
     assert.ok(!('verdict' in mine[0]), 'no verdict is invented');
 
     const out = brief(p, { fetch: false, now: NOW, archon: client });

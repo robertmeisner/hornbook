@@ -98,6 +98,23 @@ test('a retirement an older hb wrote without archonStatus is completed by one ap
   assert.equal(lines().length, 2);
 });
 
+test('an older retirement followed by a later line naming the run is not retired again (DH-2164)', () => {
+  const older = { run: rows.older.id, workflow: 'hornbook-selftest', retired: true, reason: 'retired by 0.12.517', by: BY, retiredAt: '2026-11-20T00:00:00.000Z' };
+  fs.writeFileSync(journal, `${JSON.stringify(older)}\n${JSON.stringify({ run: rows.older.id, log: path.join(root, 'logs/relaunch.log') })}\n`);
+  const before = fs.readFileSync(journal);
+  assert.throws(() => retire(rows.older), /run bbbbbbbb-2222-4222-8222-222222222222 is already retired; nothing recorded/);
+  assert.deepEqual(fs.readFileSync(journal), before, 'the journal is byte for byte the same');
+});
+
+test('two older retirements with nothing after them are completed by one appended line (DH-2164)', () => {
+  const older = (at) => ({ run: rows.older.id, workflow: 'hornbook-selftest', retired: true, reason: 'retired by 0.12.517', by: BY, retiredAt: at });
+  fs.writeFileSync(journal, `${JSON.stringify(older('2026-11-20T00:00:00.000Z'))}\n${JSON.stringify(older('2026-11-21T00:00:00.000Z'))}\n`);
+  retire(rows.older);
+  const all = lines();
+  assert.equal(all.length, 3, 'one appended line');
+  assert.equal(all[2].archonStatus, 'completed');
+});
+
 test('a run whose worktree holds unsaved work is refused, naming the folder and how to save it', () => {
   const [, , dirtyWt] = RUNS.dirty;
   fs.writeFileSync(path.join(dirtyWt, 'notes.md'), 'unsaved\n');

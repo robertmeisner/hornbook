@@ -3522,7 +3522,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
 
 // A full run id: the forms hb records, never a prefix that could name a different run between the check and the launch.
 const RUN_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const TERMINAL_RUN = ['completed', 'failed', 'cancelled'];
+export const TERMINAL_RUN = ['completed', 'failed', 'cancelled'];
 const recoveryRefused = (message) => new Error(`${message}; nothing launched`);
 
 // The environment a continued run's nodes get: the run's own release, its route's readonly value, the task's integration
@@ -3841,12 +3841,14 @@ export function retireSettledRun(project, { runId, actor, reason, runs, now = Da
   const paused = run.status === 'paused';
   const pending = neverStarted(run, now);
   if (!TERMINAL_RUN.includes(run.status) && !paused && !pending) throw new Error(`run ${id} is ${run.status}, not settled; only a completed, failed or cancelled run, a paused run of a DONE or CLOSED task, or a pending run that never started (no execution owner, no current step, started over ${NEVER_STARTED_MS / 60000} minutes ago) can be retired; nothing recorded`);
-  // A settled run retired only by an older hb, without archonStatus, is retired once more to record it (DH-2163).
-  const terminal = TERMINAL_RUN.includes(run.status);
-  for (const row of journalLines(project)) {
-    if (row.run !== id) continue;
+  // A settled run retired only by an older hb, without archonStatus, is retired once more to record it (DH-2163),
+  // but only while that old retirement is the last line naming the run (DH-2164).
+  const mine = journalLines(project).filter((row) => row.run === id);
+  const oldRetirement = (row) => settledRunLine(row)?.verdict === 'retired' && row.archonStatus === undefined;
+  const again = TERMINAL_RUN.includes(run.status) && mine.length > 0 && oldRetirement(mine.at(-1));
+  for (const row of mine) {
     const settled = settledRunLine(row);
-    if (!settled || (terminal && settled.verdict === 'retired' && row.archonStatus === undefined)) continue;
+    if (!settled || (again && oldRetirement(row))) continue;
     throw new Error(settled.verdict === 'retired'
       ? `run ${id} is already retired; nothing recorded`
       : `run ${id} is already recorded with verdict ${settled.verdict}; nothing recorded`);

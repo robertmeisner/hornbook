@@ -23,11 +23,11 @@ import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs'
 import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
-import { ACTIVE, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, releaseStaleRun, resolveTaskLaunch, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
+import { ACTIVE, activeRelease, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, releaseStaleRun, resolveTaskLaunch, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
 import { taskReads } from './task-reads.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
-import { toolReady, toolWaitLine } from './tools.mjs';
+import { providerGap, toolReady, toolWaitLine } from './tools.mjs';
 import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
@@ -1008,11 +1008,17 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // routes goes on while the READY tasks wait.
     if ((economy || builds > 0) && heldRoutes('hornbook-task').length) noneReady = true;
     else if ((economy || nb < builds) && !memo.tried.has('build-start-failed')) {
-      let journal = null;
+      let journal = null, providers = null;
       try { io.journal?.(); } catch (e) { journal = e.message; }
+      // An unreadable release or receipt is left to the launch's own refusal.
+      if (!journal) try { providers = io.providers?.() ?? null; } catch { /* refused at launch */ }
       if (journal) {
         // Every build launch refuses a damaged run journal (DH-2157), so no READY task is claimed; grooms go on.
         need(`journal:${journal}`, `builds wait for the run journal recovery: ${journal}; this pump claims and starts no new build until the journal reads again, and grooms go on`);
+        noneReady = true;
+      } else if (providers) {
+        // Every build launch refuses while a provider the release runs on is not registered (DH-2156); grooms go on.
+        need(`providers:${providers}`, `builds wait for provider registration: ${providers}; this pump claims and starts no new build until the providers are registered, and grooms go on`);
         noneReady = true;
       } else if (quotaBlocked('hornbook-task')) {
         // The build's own account is limited; no task is claimed, and grooms whose own accounts allow still run.
@@ -1803,6 +1809,8 @@ export function projectIo(project, actor) {
     runs: () => inventoryRuns(project),
     // The project-wide read hb deliver runs before a claim; it throws its refusal unchanged.
     journal: () => { readRunJournal(project); },
+    // The provider gap every launch refuses on (DH-2156): its message, or null when the release's providers are registered.
+    providers: () => providerGap(project, activeRelease(project))?.message ?? null,
     // Read afresh each cycle, and recorded in the project's state folder each cycle.
     quota: () => ({ readings: readQuota({ env: process.env }).rows, workflows: releaseWorkflowAccounts(project) }),
     handoffs: () => handoffSources(project),

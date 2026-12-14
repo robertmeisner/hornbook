@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
-import { activeRelease, allRunsJson, archonBin, archonEnv, engineListings, engineOf, gone, isOperatorStop, operatorStops, runHomeFor, settledRunLine } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, engineListings, appendRunsLine, engineOf, gone, isOperatorStop, journalLines, operatorStops, runHomeFor, settledRunLine } from './archon.mjs';
 import { exists, git, run, storeDir, tempOwnerLive } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
@@ -741,9 +741,19 @@ function abandonRun(project, id, dir) {
   let out;
   try { out = JSON.parse(r.stdout); } catch { return { ok: false, stderr: `archon workflow abandon ${id} did not print JSON` }; }
   if (out?.ok !== true || out?.status !== 'cancelled') return { ok: false, stderr: `archon workflow abandon ${id} did not cancel the run (status ${out?.status ?? 'unknown'})` };
+  try { recordCancel(project, id); } catch (e) { return { ok: false, stderr: `archon workflow abandon cancelled run ${id}, but the move to cancelled was not recorded in the run journal: ${e.message}` }; }
   const released = Array.isArray(out.releasedWorktrees) ? out.releasedWorktrees : [];
   if (!released.some((w) => typeof w?.path === 'string' && key(w.path) === key(dir))) return { ok: false, stderr: `archon workflow abandon ${id} did not confirm retiring the worktree` };
   return { ok: true, stdout: r.stdout, stderr: r.stderr, status: r.status };
+}
+
+// DH-2167: a run retired as failed (the status clean abandons) that Archon has now cancelled gets its retirement restated
+// with the new status, so the review, which holds a retirement to Archon's listing, accepts it. Any other last line stays.
+function recordCancel(project, id) {
+  const last = journalLines(project).filter((r) => r.run === id).at(-1);
+  if (settledRunLine(last)?.verdict !== 'retired' || last.archonStatus !== 'failed') return;
+  const { run, workflow, retired, reason, by, retiredAt } = last;
+  appendRunsLine(project, { run, workflow, retired, reason, by, retiredAt, archonStatus: 'cancelled', archonStatusFrom: 'failed', abandonedBy: 'hb clean', abandonedAt: new Date().toISOString() });
 }
 
 // DH-1934: archon complete, through the engine whose home holds the worktree (Archon finds a branch only in its own

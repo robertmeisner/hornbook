@@ -94,8 +94,12 @@ test('AC4: the previous release reads the new receipts and counts them', () => {
 function replayMatches(p, label) {
   const { tipModel } = readLedgerHistory(p.project);
   assert.equal(tipModel.tasks.size, N, label);
+  // Nothing changes the remote between these reads, so they reuse the handover's own fetch.
+  const tip = git(p.project, 'rev-parse', 'refs/remotes/origin/hb/backlog');
   for (const id of tipModel.tasks.keys()) {
-    assert.deepEqual(effectiveRoles(tipModel, tipModel.tasks.get(id)), show(p, id).roles, `${label} replay roles of ${id}`);
+    const live = task(p.project, ['show', id, '--json'], { env: { HB_FETCH_WINDOW: '3600' } });
+    assert.equal(live.ledger, tip, 'the live read is of the replayed tip');
+    assert.deepEqual(effectiveRoles(tipModel, tipModel.tasks.get(id)), live.roles, `${label} replay roles of ${id}`);
   }
 }
 

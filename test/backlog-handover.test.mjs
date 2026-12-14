@@ -172,8 +172,10 @@ test('wildcard expands once and CAS retry never grants authority to a task creat
     const receipt = JSON.parse(git(p.remote, 'show', result.ledger + ':' + rows[0].receipt));
     assert.equal(receipt.task, id);
     assert.equal(receipt.scope, id);
-    assert.deepEqual(receipt.selection, result.selection);
+    assert.deepEqual(receipt.selection, { ...result.selection, tasks: [id] });
   }
+  // The frozen list is stored once and every receipt names it (DH-2140).
+  assert.deepEqual(JSON.parse(git(p.remote, 'show', `${result.ledger}:handover-selections/${result.selection.list}.json`)).tasks, result.selection.tasks);
   assert.equal(show(p.project, 'DH-3').roles.po.holder, old);
   assert.equal(history(p.project, '*').history.some((r) => r.type === 'handover'), false);
   const retried = passed(handover(p.project, ['*'], { tasks: ['*'], words: 'Appoint codex:new to these roles for all current tasks.' }));

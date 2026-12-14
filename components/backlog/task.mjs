@@ -14,7 +14,7 @@ import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from './
 import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, fullTaskFileName, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, outsideRepository, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, withAdditive, withId } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, outsideRepository, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, startHoldText, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, repairDue, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, continuingVersions, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
@@ -1189,7 +1189,7 @@ function claimable(model) {
   for (const t of byOrdinal(model)) {
     if (model.children.has(t.id)) continue;
     const d = model.derived(t.id);
-    if (d.stage !== 'READY' || d.claim || d.condition === 'PAUSED') continue;
+    if (d.stage !== 'READY' || d.claim || d.condition === 'PAUSED' || d.startHold) continue;
     if (d.gates.find((g) => g.into === 'IMPLEMENTING')?.reasons.some((r) => r.startsWith('dependency'))) continue;
     out.push(t);
   }
@@ -1281,6 +1281,9 @@ export function briefOf(model) {
   // Tasks delivered outside the workflows (hb task direct), DONE ones included, counted on a line of their own.
   const direct = ordered.filter((t) => model.derived(t.id).route === 'direct').map((t) => t.id);
   const plan = briefPlan(model);
+  // The tasks under a start hold (DH-2146): the plan leaves them out, and each is named once here.
+  const held = ordered.flatMap((t) => { const h = model.derived(t.id).startHold; return h ? [{ task: t.id, ...h }] : []; });
+  const heldLine = (h) => `${startHoldText(h.task, h)}; clear with hb task start-hold ${h.task} --clear --reason "<why>"`;
   const mismatches = [...new Set([...plan.claim, ...plan.parallel])].flatMap((id) => branchMismatches(model, model.tasks.get(id)));
   const decisions = briefDecisions(model, ordered);
   const rows = receiptsInOrder(model);
@@ -1306,6 +1309,7 @@ export function briefOf(model) {
     'next', ...(next.length ? next.map((n) => `  ${n.id} ${n.stage}${n.route ? ' (direct)' : ''} ${n.action}`) : ['  none']),
     'plan', `  claim ${ids(plan.claim)}`, `  parallel ${ids(plan.parallel)}`, `  refine ${ids(plan.refine)}`,
     ...mismatches.map((m) => `  warning: ${mismatchText(m)}`),
+    ...(held.length ? ['held', ...held.map((h) => `  ${heldLine(h)}`)] : []),
     ...(hotFiles.length ? ['hot files', ...hotFiles.map((h) => `  ${shareLine(h)}`)] : []),
     'decisions', ...(decisions.length ? decisions.flatMap((d) => [`  ${d.task} ${d.kind}: ${d.text}`, ...(d.settle ? [`    settle: ${d.settle}`] : [])]) : ['  none']),
     'delegations', ...(delegations.length ? delegations.map((d) => `  ${d.role} ${d.delegate} scope ${d.scope} by ${d.actor} at ${d.at}`) : ['  none']),
@@ -1317,11 +1321,12 @@ export function briefOf(model) {
     shortLine('next', next.map((n) => `${n.id} ${n.action}`)),
     `plan: ${planCount}${planCount ? ` — ${planText}` : ''}`,
     ...mismatches.map((m) => `warning: ${mismatchText(m)}`),
+    ...(held.length ? [shortLine('held', held.map((h) => startHoldText(h.task, h)))] : []),
     shortLine('decisions', decisions.map((d) => `${d.task} ${d.kind}`)),
     shortLine('claims', claims.map((c) => `${c.task} ${c.actor.id}${c.expired ? ' EXPIRED' : ''}`)),
     shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
-  return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), decisions, delegations, runs, text, short,
+  return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), ...(held.length && { held }), decisions, delegations, runs, text, short,
     ...(direct.length && { direct }), ...(hotFiles.length && { hotFiles }) };
 }
 
@@ -1672,7 +1677,7 @@ const RECORD_EXAMPLES = {
 };
 const RECORD_EXAMPLE_TYPES = Object.keys(RECORD_EXAMPLES).join(', ');
 // A resume carries the owner in force (ownerInForce), which only hb task resume may write.
-const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'fixes', 'resume', 'answer', 'handover', 'landing', 'groom-hold', 'evidence'];
+const OWN_COMMANDS = ['claim', 'heartbeat', 'release', 'po-decision', 'owner-decision', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'direct', 'goal-fit', 'fixes', 'resume', 'answer', 'handover', 'landing', 'groom-hold', 'start-hold', 'evidence'];
 
 // --- refreshing a task branch after a release ---
 
@@ -3030,6 +3035,7 @@ const commands = {
       for (const { task: t } of proposalOrder(model)) {
         const d = model.derived(t.id);
         if (d.claim || STAGE[d.stage] > STAGE.READY) continue;
+        if (d.startHold) continue; // passedOver names the hold
         try {
           const plan = claimPlan(model, t.id, actor, settings);
           ({ shared, restart, note } = plan);
@@ -3805,6 +3811,29 @@ const commands = {
     });
     print(opts, { id, type: 'groom-hold', reason, cleared }, cleared ? `cleared the groom hold of ${id}` : `${id} is held from grooming (${reason}); clear it with hb task groom-hold ${id} --clear --reason "<why>"`);
   },
+  // A start hold (DH-2146): the pump's READY approval and the automatic choice of the next task to claim (hb task next, the
+  // brief's claim plan) leave a held REFINING or READY task alone until --clear, or until the --until task is DONE or CLOSED.
+  'start-hold'(opts) {
+    const id = opts._[0];
+    const reason = typeof opts.reason === 'string' ? scrub(opts.reason).replace(/\s+/g, ' ').trim() : '';
+    if (!id || !reason || opts.until === '') throw new Error('usage: start-hold <id> --reason "<why>" [--until <task>] [--clear] --as <coordinator or PO>');
+    const cleared = !!opts.clear;
+    const until = cleared || opts.until === undefined ? undefined : String(opts.until);
+    const actor = makeActor(opts, call.env);
+    write(opts, actor, (model) => {
+      const d = model.derived(task(model, id).id);
+      // A receipt written while the task is paused would not count (validReceipts), so none is written.
+      if (d.condition === 'PAUSED') throw refuse(`${id} is paused; a start hold is recorded only after its PO resumes it with hb task resume ${id} --channel "<words>" --as <po>`);
+      // A hold is lifted at any stage, so one left from before a claim never outlives the reason for it.
+      if (!cleared && !['REFINING', 'READY'].includes(d.stage)) throw refuse(`${id} is ${d.stage}; a start hold is recorded only on a REFINING or READY task`);
+      if (until === id) throw refuse(`${id} cannot be held until itself`);
+      if (until !== undefined && !model.tasks.has(until)) throw refuse(`--until names no task ${until}`);
+      decides(model, id, actor, ['coordinator', 'po'], 'hold the start of');
+      return { message: `${cleared ? 'Clear the start hold of' : 'Hold the start of'} ${id}`, changes: [newReceipt('start-hold', id, { reason, ...(until !== undefined && { until }), ...(cleared && { cleared: true }) }, actor, coordinatorFor(model, task(model, id), actor.id) ? 'coordinator' : 'po')] };
+    });
+    print(opts, { id, type: 'start-hold', reason, until: until ?? null, cleared }, cleared ? `cleared the start hold of ${id}`
+      : `${id} is held from the pump's READY approval and the automatic claim (${reason})${until ? ` until ${until} is DONE` : ''}; clear it with hb task start-hold ${id} --clear --reason "<why>"`);
+  },
   override(opts) { control(opts, 'dependency-override', (model, id, actor) => { decides(model, id, actor, ['coordinator', 'po'], 'override'); return { dependency: opts.dependency, reason: opts.reason, channel: opts.channel }; }); },
 
   list(opts) {
@@ -3812,7 +3841,7 @@ const commands = {
     const row = (t, depth) => {
       const d = model.derived(t.id);
       return { id: t.id, title: t.meta.title, stage: d.stage, condition: d.condition, priority: priorityOf(t), regrill: d.regrill ?? null, declined: d.declined ?? null, ordinal: t.meta.ordinal ?? null, claimant: d.claim?.actor.id ?? null, coordinator: d.roles?.coordinator?.holder || null,
-        labels: [].concat(t.meta.labels ?? []), parent: d.parent, parent_task_id: String(t.meta.parent_task_id ?? '').trim() || null, dependencies: [].concat(t.meta.dependencies ?? []), references: [].concat(t.meta.references ?? []), children: d.children.map((c) => c.id), goalFit: hasGoalFit(model, t.id), groomHold: d.groomHold ?? null, depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
+        labels: [].concat(t.meta.labels ?? []), parent: d.parent, parent_task_id: String(t.meta.parent_task_id ?? '').trim() || null, dependencies: [].concat(t.meta.dependencies ?? []), references: [].concat(t.meta.references ?? []), children: d.children.map((c) => c.id), goalFit: hasGoalFit(model, t.id), groomHold: d.groomHold ?? null, startHold: d.startHold ?? null, depth, done: d.children.filter((c) => c.stage === 'DONE').length, ...(d.route && { route: d.route }) };
     };
     // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.
     const tree = (t, depth) => [row(t, depth), ...(model.children.get(t.id) ?? []).flatMap((c) => tree(model.tasks.get(c), depth + 1))];
@@ -4702,6 +4731,10 @@ const HELP = `usage: task.mjs <command> [args]
   groom-hold <id> --reason "<why>" [--clear]
                                        the coordinator or PO holds a REFINING task from automatic grooming (hb pump, hb deliver,
                                        the brief's refine plan) until --clear; it blocks no record written by hand
+  start-hold <id> --reason "<why>" [--until <task>] [--clear]
+                                       the coordinator or PO holds a REFINING or READY task from the pump's READY approval
+                                       and the automatic claim (hb pump, hb task next, the brief's claim plan) until
+                                       --clear or until the --until task is DONE or CLOSED; it blocks no record written by hand
   fast-lane <id> --attest observable | --attest signs | --full
                                        coordinator or PO selects after inspecting criteria (observable), selects an eligible
                                        proposal under auto (signs), or returns to the full route

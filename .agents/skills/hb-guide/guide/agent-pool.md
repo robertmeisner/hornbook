@@ -34,7 +34,7 @@ A loop step gives its place back at the end of each iteration and takes one agai
 
 - Pi steps: only the Claude Code and Codex executables are wrapped.
 - Protected runs started with `--require-step-boundary`.
-- `--version` probes of an agent executable run at once, without taking a place.
+- Helper calls that start no agent session run at once, without taking a place and without a line in `agent-pool.jsonl`: Claude Code's `plugin`, `mcp`, `config`, `doctor` and `update` commands, Codex's `version`, `help`, `login` and `mcp` commands, and any call with `--version`, `--help` or `-h`. Archon runs `claude plugin list --json` before every Claude step, so this probe never waits behind a full role.
 - Windows: turning the pool on prints one warning line naming the platform, and the pool stays off for that run. The pool works on Linux and macOS.
 
 ## Where places live

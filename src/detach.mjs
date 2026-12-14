@@ -20,6 +20,7 @@ import { withProgress } from './progress.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { runSpend, spendStop } from './limits.mjs';
 import { accounting } from './costs.mjs';
+import { interruptedOf } from './run-interrupted.mjs';
 import { boundaryCommand, boundaryExec, boundaryRunEnv, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
 import { KEY_VAR, startKeyHelper } from './step-boundary-claude.mjs';
 import { builderRoot, compiled, startEnv } from './identity.mjs';
@@ -34,6 +35,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const CONFIRM_MS = 300000;
 const endpoint = (token) => process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
 const proof = (token, challenge, status) => createHmac('sha256', token).update(`${challenge}:${status}`).digest('hex');
+// The mark that the cancel itself stopped the run has a proof of its own, so the status-only proof above stays exactly as
+// an older caller checks it (DH-2165).
+const cancelProof = (token, challenge, status) => createHmac('sha256', token).update(`${challenge}:${status}:stopped-by-cancel`).digest('hex');
 
 // When no supervisor answers, a run Archon shows as running whose process is gone gets the one step that works
 // (DH-1969); any other run, or one that cannot be read, keeps the reason.
@@ -67,9 +71,11 @@ export async function cancelDetached(project, run, { actor = '<you>' } = {}) {
       try {
         const result = JSON.parse(response);
         if (result.proof !== proof(token, challenge, result.status)) throw new Error('cancellation was not confirmed');
+        const stopped = result.stoppedByCancel === true;
+        if (stopped && result.cancelProof !== cancelProof(token, challenge, result.status)) throw new Error('cancellation was not confirmed');
         // The text, like the cleanup line, is the supervisor's own words: kept only as a string of a bounded size.
         resolve(cancelOutcome(run, result.status, /^process cleanup (?:(?:confirmed|incomplete): |unconfirmed; to look for leftovers run: )[\s\S]*$/.test(result.cleanup) ? result.cleanup : undefined,
-          typeof result.text === 'string' && result.text.length <= 4000 ? result.text : undefined));
+          typeof result.text === 'string' && result.text.length <= 4000 ? result.text : undefined, stopped));
       } catch (err) { reject(err.ended ? err : new Error(`cannot confirm supervisor cancellation: ${err.message}`)); }
     });
   });
@@ -80,9 +86,13 @@ export async function cancelDetached(project, run, { actor = '<you>' } = {}) {
 // cancellation). A run Archon still reports active, or no status at all, is the unconfirmed case; the supervisor's advice
 // text (what it saved, what is left, what abandon does, DH-934) follows its message, and an empty text adds nothing. A
 // confirmed cancellation carries the delivery note of the commits its run branch held, when the supervisor gave one.
-export function cancelOutcome(run, status, result, text) {
+// A proven `stopped` mark on a `failed` answer is the cancel's own stop mid-step (DH-2165): it says so, and still fails.
+export function cancelOutcome(run, status, result, text, stopped = false) {
   const cleanup = result ?? unconfirmedCleanup();
   if (status === 'cancelled') return { run, status, cleanup: result ?? 'unknown', ...(text ? { text } : {}) };
+  if (stopped && status === 'failed') {
+    throw Object.assign(new Error(`the cancel stopped run ${run}: Archon reports it failed, not cancelled; ${cleanup}`), { ended: true });
+  }
   if (status === 'failed' || status === 'completed') {
     throw Object.assign(new Error(`the run had already ended as ${status}: Archon reports run ${run} ${status}, not cancelled; ${cleanup}`), { ended: true });
   }
@@ -787,6 +797,8 @@ export async function supervise() {
     if (limited) out(`${appendAdvice(`hb: spend stop requested for run ${runId}; Archon reports it ${status ?? 'without a status'}; ${cleanup ?? unconfirmedCleanup()}`, text)}\n`);
     // The status the recording below reads; the diagnostic uses it too.
     const detail = !boundary && runId ? await readAsync(bin, ['workflow', 'get', runId, '--verbose', '--json'], plain, timing.readMs) : null;
+    // A cancel request is taken only while Archon runs, so a run that then ends `process_terminated` was stopped by it.
+    const stoppedByCancel = !boundary && clients.length > 0 && status === 'failed' && interruptedOf(detail) !== null;
     if (!boundary && !limited && !clients.length && runId) {
       const check = `hb run --check ${runId} --as <you> to verify and record the result`;
       if (detail?.status === 'failed') {
@@ -806,7 +818,8 @@ export async function supervise() {
     if (!['win32', 'linux'].includes(process.platform)) { try { fs.unlinkSync(endpoint(token)); } catch {} }
     // Answer a cancel caller before a recording that may take minutes.
     await Promise.race([
-      Promise.all(clients.map(({ socket, challenge }) => new Promise((resolve) => socket.end(JSON.stringify({ status, cleanup, text, proof: proof(token, challenge, status) }), resolve)))),
+      Promise.all(clients.map(({ socket, challenge }) => new Promise((resolve) => socket.end(JSON.stringify({ status, cleanup, text, proof: proof(token, challenge, status),
+        ...(stoppedByCancel && { stoppedByCancel, cancelProof: cancelProof(token, challenge, status) }) }), resolve)))),
       new Promise((resolve) => setTimeout(resolve, 2000)),
     ]);
     // A run Archon reports ended records its own result through the verified check, with the launch's actor when given.

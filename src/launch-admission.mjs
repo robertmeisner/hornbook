@@ -8,7 +8,7 @@ import { workflowLayout } from './names.mjs';
 import { releasePath } from './project.mjs';
 import { piChildVars, profileEnv, resolveRunProfile, variantText } from './provider-profiles.mjs';
 import { readQuota, workflowAccounts } from './quota.mjs';
-import { holdsForWorkflow, launchHoldDomain, routeKey } from './route-hold.mjs';
+import { claudeAccount, holdsForWorkflow, launchHoldDomain, routeKey } from './route-hold.mjs';
 
 // The selected profile's facts for one workflow, as prepareRunBody resolves them: its compiled variant steps (with the
 // pick keys profileSteps adds), their routes, the quota domain of the profiled environment and that environment.
@@ -54,7 +54,7 @@ export function profileAdmission(io, project, profile, options = {}) {
     try { f = resolve(project, workflow, profile, env); } catch { return io.holds(workflow); }
     const runs = options.runs ? options.runs() : archonJson(project, ['workflow', 'runs', '--limit', '1000']).runs;
     const readDetail = options.readDetail ?? ((id) => archonJson(project, ['workflow', 'get', id, '--verbose']));
-    const found = holdsForWorkflow(project, workflow, { steps: f.steps, domain: f.domain, runs, readDetail, now: options.now });
+    const found = holdsForWorkflow(project, workflow, { steps: f.steps, domain: f.domain, account: claudeAccount(f.selection?.accounts), runs, readDetail, now: options.now });
     return Object.defineProperty(found, 'scope', { value: { profile, routes: f.routes, domain: f.domain ?? null } });
   };
   adapter.quota = () => {

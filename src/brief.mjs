@@ -24,6 +24,7 @@ import { parkSuffix, readParks } from './run-park.mjs';
 import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
 import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
 import { movesLines, nextMoves } from './brief-moves.mjs';
+import { economyStartWords } from './pump-economy.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -607,8 +608,10 @@ function pumpLine(m) {
   if (m.unavailable) return `pump: unavailable (${m.unavailable})`;
   const line = `pump: ${m.pump.state} (${m.pump.reason})`;
   if (['stopped', 'unavailable'].includes(m.pump.state) || !m.settings) return line;
-  const { builds, grooms, land } = m.settings;
-  return `${line}; builds ${builds ?? 'unknown'}, grooms ${grooms}, ${land ? 'landing' : 'not landing (started without --land)'}`;
+  const { builds, grooms, land, pool } = m.settings;
+  // DH-2148: an Economy pump runs by the agent pool's places, named as its start line names them.
+  const pace = pool ? economyStartWords(pool) : `builds ${builds ?? 'unknown'}, grooms ${grooms}`;
+  return `${line}; ${pace}, ${land ? 'landing' : 'not landing (started without --land)'}`;
 }
 
 // --- the brief ---

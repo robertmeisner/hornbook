@@ -404,7 +404,9 @@ export async function monitorStatus(project, { io = defaultIo, now = Date.now(),
   const pump = classifyPump(status, holder, 'runs' in read.unavailable ? null : { runs: read.runs }, limits, now);
   const known = status && !(status instanceof Error) ? status : null;
   // DH-1758: how the pump was started, for the brief's pump line; null without a status file that records it.
-  const settings = known && 'builds' in known ? { builds: known.builds, grooms: known.grooms, land: known.land === true } : null;
+  // DH-2148: an Economy pump's pool caps, with builds its build role's places (capped, or else the pool total).
+  const pool = known?.economy === true && Number.isInteger(known.pool?.total) && known.pool.roles ? known.pool : null;
+  const settings = known && 'builds' in known ? { builds: pool ? pool.roles.build ?? pool.total : known.builds, grooms: known.grooms, land: known.land === true, ...(pool && { pool }) } : null;
   return { monitor, pump, lastCycleAt: known?.lastCycleAt ?? null, lastOutput: known?.lastOutput ?? null, settings };
 }
 

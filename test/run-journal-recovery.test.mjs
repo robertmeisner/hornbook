@@ -413,3 +413,26 @@ test('unfinished task results of a CLOSED task settle', t => {
   task(p, ['close', id, '--kind', 'obsolete', '--reason', 'Not needed now.'], { as: 'human:robert' });
   settles(p, file, prefix, recover, unfinishedResults(p, root));
 });
+
+// DH-2174: in an Archon home several projects share, another project's finished build that hb cannot attribute (listed only
+// by the all-projects read, with no working path or workflow origin) is left out when the task it names is not in this
+// ledger. One naming a task this ledger holds, or no task, could be this project's and still blocks.
+const other = '11111111-2222-4333-8444-555555555555';
+function sharedHome(p, root, message) {
+  const ours = { id: ids.build, workflow_name: workflow, status: 'failed', user_message: 'Backlog task DH-1 (version old)' };
+  listed(root, [ours]);
+  writeJsonFile(root, 'listing-all', { total: 2, runs: [ours, { id: other, workflow_name: workflow, status: 'completed', user_message: message }] });
+  return [supervisorLaunch(p, ids.build, workflow, 3, { task: id }), { run: ids.build, workflow, ...historical, archonStatus: 'failed' }];
+}
+const unmatched = /Archon build lacks a matching host launch and result/;
+
+test("another project's finished build naming a task this ledger does not hold no longer blocks review and confirmation", t => {
+  const { p, root, file, prefix, recover } = fixture(t);
+  settles(p, file, prefix, recover, sharedHome(p, root, 'Backlog task OTHER-5 (version other)'));
+});
+
+test('an unattributed finished build naming a task this ledger holds, or no task, still blocks', t => {
+  const { p, root, file, prefix, cli } = fixture(t);
+  refuses(p, file, prefix, cli, sharedHome(p, root, 'Backlog task DH-1 (version other)'), unmatched);
+  refuses(p, file, prefix, cli, sharedHome(p, root, 'Run the nightly build'), unmatched);
+});

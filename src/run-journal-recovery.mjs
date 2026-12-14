@@ -26,6 +26,15 @@ function taskStage(project, id) {
   } catch { return null; }
 }
 
+// Every task id the ledger holds, read once through the same verified task reader; null when it cannot be read (DH-2174).
+function ledgerTaskIds(project) {
+  try {
+    const { tasks } = taskScript(project, ['list', '--all', '--json'],
+      { script: path.join(project, stateRel(project, 'bin/task.mjs')), env: { ...process.env, HB_FETCH_WINDOW: '0' } });
+    return new Set(tasks.map(task => task.id));
+  } catch { return null; }
+}
+
 function snapshot(project, actor) {
   const file = statePath(project, 'runs.jsonl');
   const identity = journalIdentity(file);
@@ -165,7 +174,14 @@ function reconcile(project, { review, rows }, held) {
     if (!listed) conflict(`Archon does not list retired run ${id}`);
     if (listed.status !== row.archonStatus) conflict(`Archon lists retired run ${id} as ${listed.status}, not ${row.archonStatus} as retired`);
   }
+  let ledgerIds;
   for (const run of inventory) {
+    // Another project's finished build in a shared Archon home: hb cannot attribute it and the ledger lacks its task (DH-2174).
+    const named = taskIdInRun(run.user_message);
+    if (named && TERMINAL_RUN.includes(run.status) && run.attributionUnknown && !run.possibleConflict && currentWorkflow(run.workflow_name) === 'hornbook-task') {
+      if (ledgerIds === undefined) ledgerIds = ledgerTaskIds(project);
+      if (ledgerIds && !ledgerIds.has(named)) continue;
+    }
     if (ACTIVE.includes(run.status) || run.status === 'paused' || run.possibleConflict) conflict('Active or uncertain Archon run');
     const stop = stops.get(run.id);
     if (isOperatorStop(run) || (stop && currentWorkflow(stop.workflow) !== currentWorkflow(run.workflow_name)) ||

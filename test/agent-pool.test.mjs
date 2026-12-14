@@ -189,3 +189,36 @@ test('projects and settings: separate projects keep separate pools, and a bad se
     assert.match(agentPoolProblem(pool), /^agentPool/);
   }
 });
+
+// Archon's Claude provider runs `claude plugin list --json` through CLAUDE_BIN_PATH before every agent step; a helper
+// call like that starts no session, so it must not wait for a place (the owner's rejection of 2026-12-14).
+function helperCall(env, provider, args) {
+  const shim = provider === 'claude' ? env.CLAUDE_BIN_PATH : env.CODEX_BIN_PATH;
+  const child = spawn(shim, args, { env: { ...env, WORKFLOW_ID: 'run-helper', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'run-helper', path: 'implement' }) }, stdio: 'pipe', windowsHide: true });
+  const out = { stdout: '', stderr: '' };
+  child.stdout.on('data', (d) => { out.stdout += d; });
+  child.stdin.write('exit 3\n');
+  return new Promise((resolve) => {
+    child.stderr.on('data', (d) => { out.stderr += d; if (/hb agent pool: waiting for a/.test(out.stderr)) { child.kill('SIGKILL'); resolve({ waited: true, ...out }); } });
+    child.once('exit', (code) => resolve({ waited: false, code, ...out }));
+  });
+}
+
+test('caps: helper calls that start no session run straight through while every place is held', posixOnly, async () => {
+  const [dir] = project({ total: 1, roles: { build: 1 } });
+  const env = poolEnv(dir, 'hornbook-task');
+  const holder = step(env, 'claude', 'implement');
+  await holder.started();
+  const helpers = [['claude', ['plugin', 'list', '--json']], ['claude', ['mcp', 'list']], ['claude', ['config', 'get', 'x']], ['claude', ['doctor']], ['claude', ['update']], ['claude', ['--help']],
+    ['codex', ['--version']], ['codex', ['version']], ['codex', ['help']], ['codex', ['login', 'status']], ['codex', ['mcp', 'list']]];
+  for (const [provider, args] of helpers) {
+    const r = await helperCall(env, provider, args);
+    assert.deepEqual({ waited: r.waited, code: r.code, stdout: r.stdout }, { waited: false, code: 3, stdout: `started ${args.join(' ')}\n` }, `${provider} ${args.join(' ')}`);
+  }
+  assert.ok(!fs.existsSync(path.join(TEST_TMP, 'artifacts', 'run-helper')), 'a helper call writes no agent-pool.jsonl line');
+  // A session call of the same role still waits.
+  const session = step(env, 'claude', 'fix');
+  await session.waiting();
+  holder.exit(0);
+  await session.started();
+});

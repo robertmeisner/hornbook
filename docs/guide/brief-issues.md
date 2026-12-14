@@ -24,7 +24,7 @@ issues
 
 **Quiet cases.** The brief shows no `issues` section, and its JSON has no `issues` key, when:
 
-- the `origin` remote is not a github.com URL (`https://github.com/...`, `git@github.com:...` and `ssh://git@github.com/...` are); gh is then never started;
+- the `origin` remote is not a github.com address: an `https://github.com/` address counts, and so does an SSH address of github.com, in its short `git` user form or its `ssh://` form; gh is then never started;
 - the gh program is not installed;
 - the brief runs with `--no-fetch`, which reads nothing from the network.
 

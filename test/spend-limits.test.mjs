@@ -21,7 +21,8 @@ import { statePath } from '../src/names.mjs';
 import { transcriptFolder } from '../src/evidence.mjs';
 import { deepseekPrice } from '../src/deepseek.mjs';
 import { guideText } from './guide-text.mjs';
-import { preparedProviderReceipt, requirePrepared } from './archon-fixtures.mjs';
+import { engineHome, engineTag } from '../src/archon-home.mjs';
+import { preparedProviderReceipt, requirePrepared, writeProviderReceipt } from './archon-fixtures.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -1176,6 +1177,8 @@ nodes:
       await apply();
       assert.deepEqual(readJson(path.join(dir, '.archon/workflows/hornbook/.shared/limits.json')), { ...DEFAULT_LIMITS, stepCaps: { w: {} } });
       const active = fs.readFileSync(statePath(dir, 'active.json'), 'utf8');
+      // The release pins the repository's Archon and binds claude, so its engine home holds that receipt (DH-2156).
+      writeProviderReceipt(engineHome(repoArchon.version), 'claude', engineTag(repoArchon.version));
 
       put('listing.json', { runs: [today('a', 1500)] });
       put('final.json', detail('completed', [gate]));

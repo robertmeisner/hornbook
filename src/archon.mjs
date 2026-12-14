@@ -3068,7 +3068,9 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });
   // A missing provider refuses before the task guard, admission or a stale-run read starts Archon (issue #232).
-  const gap = providerGap(project, activeRelease(project));
+  // A project with no readable release is refused below, where the refusal is recorded.
+  let gap = null;
+  try { gap = providerGap(project, activeRelease(project)); } catch { /* refused in the preparation below */ }
   if (gap) throw new Error(`${gap.message}; nothing launched`);
   if (guardedTaskLaunch?.check) {
     try { requireRunActor(kind, task, actor); } catch (error) { throw briefPointer(error); }

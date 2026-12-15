@@ -11,6 +11,8 @@ import { releasePath } from '../src/project.mjs';
 import { sharedWorkflowFile, statePath } from '../src/names.mjs';
 import { writeJson } from '../src/util.mjs';
 
+// The packet's commands take a short heavy-check slot (DH-2206): keep it in a private store, never the person's.
+process.env.HB_HOME = fs.mkdtempSync(path.join(TEST_TMP, 'dh-1398-home-'));
 const VERIFY = 'receipts/DH-1/verify/01.json';
 const DELEGATION = 'receipts/_global/delegation/01.json';
 const git = (cwd, ...args) => {

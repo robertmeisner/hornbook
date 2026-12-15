@@ -6,12 +6,12 @@
 // release.after commands run, then hb task refresh for each claimed task with no live run, one more line for each.
 import fs from 'node:fs';
 import path from 'node:path';
-import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
+import { ADMITTED_ENV, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { applySetup, changedPaths } from './apply.mjs';
 import { taskScript } from './archon.mjs';
-import { admittedEnv, blocking, journals, permission, targetLock, withLock } from './integrate.mjs';
+import { blocking, journals, permission, targetLock, withLock } from './integrate.mjs';
 import { laneStatus } from './lane.mjs';
 import { checkLimitSeconds, loadManifest } from './manifest.mjs';
 import { lockName, manifestName, statePath, stateRel } from './names.mjs';
@@ -285,28 +285,17 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
   const timings = [];
   const checks = Object.entries(p.checks);
   if (checks.length) {
-    let slot, queued = false;
-    const log = (message) => {
-      // waitedMs includes the first scan even when a slot is immediately free.
-      if (message.startsWith('waiting for a slot')) queued = true;
-      console.error(`heavy checks: ${message}`);
-    };
-    try { slot = acquireHeavyCheckSync({ project, run: result.release, short: true, log }); }
-    catch (e) { abandon('checks', e.message); return steps; }
-    try {
-      const wait = queued ? `waited ${(slot.waitedMs / 1000).toFixed(1)} s` : '';
-      if (wait) timings.push(wait);
-      const env = admittedEnv(slot);
-      for (const [name, command] of checks) {
-        const t = performance.now();
-        let r;
-        try { r = await x.check(command, { cwd: project, seconds: p.limit, env }); } catch (e) { r = { ok: false, output: e.message }; }
-        const seconds = ((performance.now() - t) / 1000).toFixed(1);
-        if (!r.ok) { abandon('checks', `${wait ? wait + ', ' : ''}${name} (${command}) ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s; end of its output:\n${tail(r.output)}`); return steps; }
-        timings.push(`${name} ${seconds} s`);
-      }
-    } finally {
-      slot.releaseSync();
+    // DH-2206: release checks are short and every launch waits on them, so they take no slot and never queue; they run
+    // as admitted, so the project's test command inside them takes none either, and carry no other check's custody.
+    // An undefined value drops the inherited custody marker from the child's environment.
+    const env = { [ADMITTED_ENV]: '1', [CUSTODY_ENV]: undefined };
+    for (const [name, command] of checks) {
+      const t = performance.now();
+      let r;
+      try { r = await x.check(command, { cwd: project, seconds: p.limit, env }); } catch (e) { r = { ok: false, output: e.message }; }
+      const seconds = ((performance.now() - t) / 1000).toFixed(1);
+      if (!r.ok) { abandon('checks', `${name} (${command}) ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s; end of its output:\n${tail(r.output)}`); return steps; }
+      timings.push(`${name} ${seconds} s`);
     }
   }
   step('checks', 'ok', timings.join(', ') || 'none set in release.checks');

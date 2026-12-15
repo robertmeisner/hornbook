@@ -129,6 +129,9 @@ test('a refused build resumes', async () => {
   assert.ok(third.calls.includes('start hornbook-groom DH-5'), third.calls.join('\n'));
   const resumed = third.lines.filter((l) => l.startsWith('launches resume'));
   assert.equal(resumed.length, 1, third.lines.join('\n'));
+  // DH-2216: the passing probe leaves a row that ends the stop for hb brief, even when nothing launches after it.
+  assert.deepEqual(p.rows.filter((r) => 'launchResumed' in r),
+    [{ launchResumed: 'workflow-plugins', workflow: 'hornbook-task', task: 'DH-1', actor: ACTOR, at: new Date(NOW).toISOString() }]);
   assert.ok(!p.lines.some((l) => l.includes('claims no further task')), p.lines.join('\n'));
   // A later block is said again.
   p.state.answer = () => refusedStart();
@@ -136,6 +139,19 @@ test('a refused build resumes', async () => {
   p.refining.push('DH-6');
   const fourth = await p.cycle({ builds: 1 });
   assert.equal(blockLines(fourth.lines).length, 1, fourth.lines.join('\n'));
+});
+
+// DH-2216: a list that only timed out is a busy machine, not a setup fault: the pump says it checks again, not hb trust.
+test('a refusal whose plugin list only timed out says the pump checks again', async () => {
+  const timedOut = workflowPluginsProblem(checkout, { archon: {}, plugins: [plugin] }, [plugin], {
+    noWorktree: true, env: {}, list: () => ({ ok: false, status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawnSync claude ETIMEDOUT'), { code: 'ETIMEDOUT' }) }),
+  }).message;
+  const p = fake({ refining: ['DH-5'], answer: () => pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: ${timedOut}\n` }) });
+  const first = await p.cycle();
+  const said = blockLines(first.lines);
+  assert.equal(said.length, 1, first.lines.join('\n'));
+  assert.ok(said[0].includes('timed out after 30 s') && said[0].includes('checks again each cycle'), said[0]);
+  assert.ok(!said[0].includes('hb trust') && !said[0].includes('commit and push'), said[0]);
 });
 
 test('other refusals keep their line', async () => {

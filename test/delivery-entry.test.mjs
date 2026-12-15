@@ -2197,6 +2197,40 @@ test('a digest with no ended weighing run, or with no open findings, confirms no
   assert.deepEqual(settled.confirmations, []);
 });
 
+// DH-2180: a run started on a provider profile carries a `Provider profile: <id> <variant>` line after `<id> <subject>`.
+const PROFILE_LINE = `Provider profile: claude-subscription ${'9'.repeat(64)}`;
+const profiled = (f, first) => { for (const r of f.deps.runs().runs) r.user_message = `${first}\n${PROFILE_LINE}`; };
+
+test('a weighing run started on a provider profile is confirmed with the printed digest', async () => {
+  const f = weighingFixture();
+  const shown = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  profiled(f, 'DH-1 code');
+  const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, digest: shown.proposal.digest });
+  assert.doesNotMatch(String(result.reason), /no weighing run/);
+  assert.deepEqual(f.confirmations, [{ runId: 'weigh-1', actor: 'codex:worker', digest: shown.proposal.digest }]);
+});
+
+test('an unconfirmed weighing run started on a provider profile is reused, not launched again', async () => {
+  const f = weighingFixture();
+  await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  profiled(f, 'DH-1 code');
+  const again = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+  assert.equal(again.run, 'weigh-1');
+  assert.deepEqual(f.calls, ['hornbook-adjudicate']);
+});
+
+test('a profile run of another task or subject is not taken for the weighing', async () => {
+  for (const first of ['DH-1 task', 'DH-2 code']) {
+    const f = weighingFixture();
+    const shown = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    profiled(f, first);
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', { ...f.deps, digest: shown.proposal.digest });
+    assert.equal(result.outcome, 'blocked', first);
+    assert.match(result.reason, /no weighing run of DH-1 \(code\) has ended/, first);
+    assert.deepEqual(f.confirmations, [], first);
+  }
+});
+
 test('a weighing run that failed or left no readable proposal ends blocked naming the run, recording and launching nothing more', async () => {
   for (const weighing of [
     { verdict: 'failed', problems: ['node propose failed'], proposal: null },

@@ -57,7 +57,7 @@ test('a VERIFY task three releases behind that conflicts passes the task branch 
   assert.equal(spawnSync('git', ['merge-tree', '--write-tree', `origin/${BRANCH}`, 'origin/main'], { cwd: project, windowsHide: true }).status, 1);
   const { result, error } = attempt(() => checkTaskBranch(project, ID, { integration: 'main', actor: ACTOR, behind: 'allow' }));
   assert.equal(error, undefined, error?.message);
-  assert.deepEqual(result, { ref: `origin/${BRANCH}`, release: 'rel-A', behind: true });
+  assert.deepEqual(result, { ref: `refs/remotes/origin/${BRANCH}`, release: 'rel-A', behind: true });
   // Without behind: 'allow' (a build) the same branch is still refused as stale.
   assert.equal(attempt(() => checkTaskBranch(project, ID, { integration: 'main', actor: ACTOR })).error?.refusal, 'stale-task-branch');
 });

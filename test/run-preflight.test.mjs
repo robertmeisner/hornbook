@@ -66,7 +66,7 @@ function commit(dir, msg) {
 // hold older release source. `.harness/.gitignore` names releases/ as hb writes it, so only `git add -f` entries count.
 // Each set of options is built once per file; every test gets its own copy.
 const setup = (opts = {}) => snapshot(`preflight ${JSON.stringify(opts)}`, () => build(opts));
-function build({ ownCommit = false, claim = ACTOR, integration = '', roles = true, releaseSource = [], cut = 'a', stage = null, owed = [], settingsOnly = false, conflictYaml = null } = {}) {
+function build({ ownCommit = false, claim = ACTOR, integration = '', roles = true, releaseSource = [], cut = 'a', stage = null, owed = [], settingsOnly = false, conflictYaml = null, names = null } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-preflight-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
@@ -105,11 +105,15 @@ function build({ ownCommit = false, claim = ACTOR, integration = '', roles = tru
     commit(other, 'own work');
     git(other, 'push', '-q', 'origin', BRANCH);
   }
-  // The task branch's own hornbook-conflict workflow, as its release rendered it.
+  // The task branch's own hornbook-conflict workflow and names.mjs, as its release rendered them.
   if (conflictYaml !== null) {
     const file = path.join(other, '.archon/workflows/hornbook/hornbook-conflict/hornbook-conflict.yaml');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, conflictYaml);
+    if (names !== null) {
+      fs.mkdirSync(path.join(other, '.archon/workflows/hornbook/.shared'), { recursive: true });
+      fs.writeFileSync(path.join(other, '.archon/workflows/hornbook/.shared/names.mjs'), names);
+    }
     commit(other, 'release A workflow');
     git(other, 'push', '-q', 'origin', BRANCH);
   }
@@ -459,18 +463,20 @@ test('when origin/<integration> does not hold the active release, neither route 
 });
 
 // DH-1364: a conflict run merges origin/<integration> into the task branch and checks the release on the merged tree, so
-// a branch one release behind is taken when its own workflow carries that check (the marker line); others stay refused.
+// a branch on an older release is taken. Since DH-2198 the run's own (active) workflow decides, not the branch's copy: only a
+// branch whose names.mjs lacks STATE_DIRS, which that workflow's provenance node imports before the merge, stays refused.
 const conflictRun = (project) => preflightRun(project, 'hornbook-conflict', '', { task: ID, actor: ACTOR });
 const CONFLICT_MARKER = 'name: hornbook-conflict\nnodes:\n  # hb:conflict-merged-release-check\n';
+const NAMES = "export const STATE_DIRS = ['.hornbook', '.harness'];\n";
 
 test('hornbook-conflict takes a task branch one release behind whose own workflow carries the merged-release check', () => {
-  const { project } = setup({ conflictYaml: CONFLICT_MARKER });
+  const { project } = setup({ conflictYaml: CONFLICT_MARKER, names: NAMES });
   const { base, message } = conflictRun(project);
   assert.equal(base, BRANCH);
   assert.equal(message, ID);
 });
 
-test('hornbook-conflict keeps the stale refusal for a behind branch whose workflow lacks the marker, or has none', () => {
+test('hornbook-conflict keeps the stale refusal for a behind branch without a names.mjs exporting STATE_DIRS', () => {
   for (const conflictYaml of ['name: hornbook-conflict\nnodes:\n', null]) {
     const { project } = setup({ conflictYaml, ownCommit: conflictYaml === null });
     const msg = refusal(() => conflictRun(project));
@@ -486,7 +492,7 @@ test('hornbook-conflict keeps the stale refusal for a behind branch whose workfl
 // checked on origin/<integration>; a file origin/<integration> lacks too is still refused.
 test('hornbook-conflict checks a behind branch\'s release files on origin/<integration>, not the task branch', () => {
   for (const onMain of [true, false]) {
-    const { project } = setup({ conflictYaml: CONFLICT_MARKER });
+    const { project } = setup({ conflictYaml: CONFLICT_MARKER, names: NAMES });
     fs.writeFileSync(path.join(project, '.harness/ledger.json'), `${JSON.stringify({ release: 'rel-B', files: { 'release-owned.txt': 'x' } })}\n`);
     if (onMain) {
       fs.writeFileSync(path.join(project, 'release-owned.txt'), 'owned\n');

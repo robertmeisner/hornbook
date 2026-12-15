@@ -2037,15 +2037,15 @@ function deliver(project, trustedId, provenanceId, status, head, runBranch, runI
 // A refusal the retrospective records under refusal:<code>; the message is unchanged.
 const refused = (msg, refusal) => Object.assign(new Error(msg), { refusal });
 
-// The line a hornbook-conflict workflow carries when its finish gate checks the merged tree against the release the
-// integration branch holds (DH-1364).
-const CONFLICT_RELEASE_MARKER = /^\s*# hb:conflict-merged-release-check\s*$/m;
+// The active release's hornbook-conflict reads only STATE_DIRS from a stale worktree before its merge (the provenance
+// node); a branch whose names.mjs lacks that export (before DH-804) would fail there, so it keeps the stale refusal.
+const STATE_DIRS_EXPORT = /^export const STATE_DIRS\b/m;
 
 // A task branch made with another harness release fails the run's provenance check; refuse before any paid work.
 // Throws the user-facing message with a fix route, or returns when the task branch holds the active release. With
-// `behind: 'allow'` (hornbook-conflict only) it also returns `{ ref, release, behind: true }` for a branch on another
-// release when origin/<integration> holds the active one and the branch's own conflict workflow carries the marker line:
-// that run merges the integration branch and checks the merged tree, not the stale one.
+// `behind: 'allow'` (hornbook-conflict only) it also returns `{ ref, release, behind: true }` for a branch on any older
+// release when origin/<integration> holds the active one: that run uses the active release's conflict workflow, merges the
+// integration branch and checks the merged tree, not the stale one (DH-1701, DH-2198).
 export function checkTaskBranch(project, id, { integration = 'main', actor, route = originRoute, behind } = {}) {
   const active = readActive(project).release;
   if (!active) throw new Error('no active harness in this project');
@@ -2069,8 +2069,8 @@ export function checkTaskBranch(project, id, { integration = 'main', actor, rout
       `Commit and push the activation of ${active} to ${integration}${route.key ? ` on ${remote}` : ''}, or bring this checkout to the release ${remote}/${integration} holds, then run again.`].join('\n'));
   }
   if (behind === 'allow') {
-    const shown = git(project, 'show', `${task.ref}:.archon/workflows/hornbook/${CONFLICT}/${CONFLICT}.yaml`);
-    if (shown.ok && CONFLICT_RELEASE_MARKER.test(shown.stdout)) return { ref: task.ref, release: task.release, behind: true };
+    const names = git(project, 'show', `${task.ref}:.archon/workflows/hornbook/.shared/names.mjs`);
+    if (names.ok && STATE_DIRS_EXPORT.test(names.stdout)) return { ref: task.ref, release: task.release, behind: true };
   }
   const tmp = `"${path.join(os.tmpdir(), `hb-fix-${id}`).replace(/\\/g, '/')}"`;
   // One command does the merge alternative below (DH-644); the hand route stays as the fallback.

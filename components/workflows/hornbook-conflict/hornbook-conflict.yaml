@@ -5,10 +5,10 @@ provider: {{provider}}
 model: {{model}}
 effort: {{effort}}
 nodes:
-  # A task branch one release behind holds older gate scripts than this workflow (DH-1701): the integration head's own
+  # A task branch on an older release holds older gate scripts than this workflow (DH-1701): the integration head's own
   # .shared folder, extracted under $ARTIFACTS_DIR, checks the release that head holds and records it as integrationHead.
   - id: provenance # hb:gate
-    # hb:about Checks that the harness is the release this run started on, so the run can be traced. On a branch one release behind it checks the integration head's release, and records it in provenance.json.
+    # hb:about Checks that the harness is the release this run started on, so the run can be traced. On a branch on an older release it checks the integration head's release, and records it in provenance.json.
     # hb:lane Prepare
     bash: |
       set -euo pipefail
@@ -67,8 +67,8 @@ nodes:
   # check fails with an exit code in time is committed for a build here and prints `merged` (conflict-build.json, DH-1853);
   # any other refusal writes conflict-handoff.json
   # and fails here. conflict-finish checks the merged tree against the release origin/<integration>
-  # holds, not this run's release, so hb run starts this workflow on a task branch one release behind when the branch's
-  # own copy carries the line below.
+  # holds, not this run's release, so hb run starts this workflow (the active release's copy) on a task branch on any older
+  # release (DH-2198); hb 0.12.x releases before DH-2198 asked for the line below in the branch's own copy.
   # hb:conflict-merged-release-check
   - id: check # hb:gate
     # hb:about Checks the resolved merge and saves it when the checks pass. Refuses edits outside the allowed files, conflict markers or another release; a merge failing a check stays open for repair.

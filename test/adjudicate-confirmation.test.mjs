@@ -78,7 +78,7 @@ describe('hornbook-adjudicate confirmation', () => {
     assert.equal(dry.command, 'adjudicate');
     assert.deepEqual(dry.receipts.map((r) => r.receipt.type), ['adjudication']);
     assert.equal(tip(p), before);
-    task(p, ['delegate', 'DH-1', '--role', 'coordinator', '--delegate', 'codex:d', '--channel', 'x'], { as: 'claude:coord' });
+    assert.match(task(p, ['delegate', 'DH-1', '--role', 'coordinator', '--delegate', 'codex:d', '--channel', 'x'], { as: 'claude:coord', fail: true }), /would count on no task.*nothing recorded/);
     assert.match(confirm(p, a, 'codex:d', { fail: true }), /not the coordinator/, 'only a human coordinator can delegate');
     task(p, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
     assert.match(confirm(p, a, 'claude:coord', { fail: true }), /paused/);

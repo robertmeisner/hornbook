@@ -131,7 +131,7 @@ test('hb brief --as names the role from the ledger: the coordinator, no role, an
 
 test('a delegation the agent made for itself names no role; a role default names the coordinator before any task is open', () => {
   const { project } = fixtures.ready();
-  task(project, ['delegate', '*', '--role', 'coordinator', '--delegate', 'claude:x', '--channel', 'chat: self'], { as: 'claude:x' });
+  assert.match(task(project, ['delegate', '*', '--role', 'coordinator', '--delegate', 'claude:x', '--channel', 'chat: self'], { as: 'claude:x', fail: true }), /hb task handover '\*' --authorization <file> --as claude:x/);
   assert.doesNotMatch(you(project, 'claude:x')[1], /coordinator/);
   const fresh = installSkills(fixtures.tasks(0).project);
   task(fresh, ['role-default', 'coordinator', 'claude:coord'], { as: 'human:robert' });

@@ -3916,10 +3916,11 @@ const commands = {
     const said = chatWords(opts);
     let receipt = null, tasks = [];
     write(opts, actor, (model) => {
+      let holder = '';
       if (scope !== '*') {
         const t = task(model, scope);
         chatLimits(model, scope, actor, said);
-        const holder = said && roleHolder(roleReceipts(model, t), role, withOwner(model, t));
+        holder = roleHolder(roleReceipts(model, t), role, withOwner(model, t));
         if (said && said.person !== holder) throw refuse(`limit (b): ${said.person} may not delegate the ${role} role of ${scope}; only its holder (${holder || 'unset'}) may; nothing recorded`);
       } else if (said && !namesDelegate(said, opts.delegate)) throw refuse(`the delegate ${opts.delegate} is not named in the words or source: a delegation for every task recorded from a person's words names the one it is given to, by its id or its name after the colon; nothing recorded`);
       receipt = newReceipt('delegation', scope === '*' ? '*' : scope, { role, delegate: opts.delegate, scope, channel: opts.channel ?? said?.source, ...(said && { said }) }, actor, role);
@@ -3931,14 +3932,15 @@ const commands = {
         }).map((t) => t.id).sort(idOrder);
         // A words-form delegation that grants nothing would still read as the person's words, so it is refused.
         if (said && !tasks.length) throw refuse(`${scope === '*' ? `limits (a) and (b): the delegation would count on no task: ${actor.id} holds the coordinator role on no task where ${said.person} holds the ${role} role` : `limit (a): the delegation would count on no task: ${actor.id} holds no coordinator role on ${scope} by the receipts before it`}; nothing recorded`);
+        // DH-2200: one that grants nothing is refused, except a person's * delegation, which counts once they hold the role.
+        if (!tasks.length && !(actor.kind === 'human' && scope === '*')) throw refuse(grantsNothing(scope, role, actor, opts.delegate, holder));
       } };
     });
     const effective = tasks.length > 0;
-    const route = `a delegation counts only from the person who holds the role, as a human (hb task delegate ${scope === '*' ? "'*'" : scope} --role ${role} --delegate ${opts.delegate} --channel "<words>" --as human:<holder>)${role === 'coordinator' ? ' or from an owner-backed appointment (hb task appoint-coordinator)' : ''}`;
     const shown = tasks.length > 10 ? `${tasks.slice(0, 10).join(', ')} and ${tasks.length - 10} more` : tasks.join(', ');
-    print(opts, { id: scope, type: 'delegation', effective, tasks, ...(effective ? {} : { route }) }, effective
+    print(opts, { id: scope, type: 'delegation', effective, tasks }, effective
       ? `recorded delegation for ${scope}: effective, ${opts.delegate} acts as ${role} on ${shown}${scope === '*' ? ' (applies only to the tasks where the delegating person holds the role)' : ''}`
-      : `recorded delegation for ${scope}, but it grants no authority: ${actor.id} ${scope === '*' ? 'holds the role on no task' : `does not hold the ${role} role of ${scope}`} as a person; ${route}`);
+      : `recorded delegation for ${scope}: it counts on no current task, only on the tasks where ${actor.id} comes to hold the ${role} role`);
   },
   // A groom hold (DH-1627): the pump, hb deliver and the brief's refine plan leave a held REFINING task alone until --clear.
   // hb task redact (DH-2191): each string of --strings replaced by <private-n> in every commit of the ledger, with every
@@ -4700,6 +4702,15 @@ function decides(model, id, actor, roles, verb) {
 
 // A person's decision recorded from the chat (DH-1114): --person, --words and --source come together, or not at all; the
 // words and source are kept as given, as evidence. Null when none is given.
+// The refusal of a delegation that would count on no task (DH-2200): an agent appointing itself is sent to the handover,
+// anyone else to the holder's own delegation or the words form; never to acting as a person.
+function grantsNothing(scope, role, actor, delegate, holder) {
+  const arg = scope === '*' ? "'*'" : scope, of = scope === '*' ? 'on any task' : `of ${scope}`;
+  if (delegate === actor.id) return `the delegation would count on no task: ${actor.id} may not give itself the ${role} role ${of}; a delegation counts only from the person who holds the role. With that person's written authorization, record it with hb task handover ${arg} --authorization <file> --as ${actor.id}; nothing recorded`;
+  const person = /^human:\S+$/.test(holder) ? holder : 'human:<holder>';
+  return `the delegation would count on no task: ${actor.id} does not hold the ${role} role ${of} as a person${/^human:/.test(holder) ? ` (${holder} holds it)` : ''}; only the person who holds it delegates it. A coordinator records that person's words with hb task delegate ${arg} --role ${role} --delegate ${delegate} --person ${person} --words "<their exact words>" --source "<where and when>" --as <the coordinator>${role === 'coordinator' ? '; or record an owner-backed appointment with hb task appoint-coordinator' : ''}; nothing recorded`;
+}
+
 function chatWords(opts) {
   const given = ['person', 'words', 'source'].filter((k) => opts[k] !== undefined);
   if (!given.length) return null;

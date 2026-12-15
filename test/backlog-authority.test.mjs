@@ -82,7 +82,10 @@ describe('backlog authority and pauses', () => {
     s = status(project, 'DH-1');
     assert.equal(s.condition, null);
     // A delegation counts only from the role holder, here the PO human:robert.
-    task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'claude:x', '--channel', 'x'], { as: 'human:mallory' });
+    // DH-2200: one from someone else would count on no task, so it is refused and writes nothing.
+    const beforeMallory = git(project, 'rev-parse', 'origin/hb/backlog');
+    assert.match(task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'claude:x', '--channel', 'x'], { as: 'human:mallory', fail: true }), /would count on no task.*human:robert holds it.*nothing recorded/);
+    assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), beforeMallory);
     task(project, ['delegate', '*', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: you may approve'], { as: 'human:robert' });
     addTask(p, 'DH-2', { grill: true });
     task(project, ['ready', 'DH-2', '--channel', 'deputy approval'], { as: 'claude:deputy' });
@@ -189,17 +192,21 @@ describe('backlog authority and pauses', () => {
 
   describe('delegation feedback and coordinators', () => {
     const delegate = (project, scope, who, as) => task(project, ['delegate', scope, '--role', 'coordinator', '--delegate', who, '--channel', 'chat: delegate', '--json'], { as });
+    // DH-2200: a delegation that would count on no task is refused, writes nothing and names no --as human: route.
+    const refusedDelegate = (project, scope, who, as, role = 'coordinator') => {
+      const before = git(project, 'rev-parse', 'origin/hb/backlog');
+      const text = task(project, ['delegate', scope, ...(role ? ['--role', role] : []), '--delegate', who, '--channel', 'chat: delegate', '--json'], { as, fail: true });
+      assert.equal(git(project, 'rev-parse', 'origin/hb/backlog'), before, 'a refused delegation writes nothing');
+      assert.doesNotMatch(text, /--as human:|undefined/);
+      return text;
+    };
     const coordinators = (project, id) => read(project, ['show', id, '--json']).coordinators;
     const twoTasks = () => sharedSnapshot('authority two tasks', () => state([{ id: 'DH-1', meta: { coordinator: 'human:lead' } }, { id: 'DH-2' }])).project;
 
-    test('an agent delegation is recorded, reported as granting no authority, and lists no coordinator', () => {
+    test('an agent delegation is refused, names the holder, the words form and the appointment, and lists no coordinator', () => {
       const project = twoTasks();
-      const r = delegate(project, 'DH-1', 'codex:deputy', 'claude:coord');
-      assert.equal(r.effective, false);
-      assert.deepEqual(r.tasks, []);
-      assert.match(r.route, /as human:<holder>.*appoint-coordinator/);
-      const text = task(project, ['delegate', 'DH-1', '--role', 'coordinator', '--delegate', 'codex:deputy', '--channel', 'chat: again'], { as: 'claude:coord' });
-      assert.match(text, /recorded delegation for DH-1, but it grants no authority.*hb task delegate DH-1.*appoint-coordinator/);
+      const text = refusedDelegate(project, 'DH-1', 'codex:deputy', 'claude:coord');
+      assert.match(text, /would count on no task.*human:lead holds it.*hb task delegate DH-1 --role coordinator --delegate codex:deputy --person human:lead --words .*appoint-coordinator.*nothing recorded/);
       assert.deepEqual(coordinators(project, 'DH-1'), []);
     });
 
@@ -216,12 +223,12 @@ describe('backlog authority and pauses', () => {
       assert.deepEqual(coordinators(project, 'DH-2'), []);
     });
 
-    test('a delegation by a person who does not hold the role is reported ineffective and lists nothing', () => {
+    test('a delegation by a person who does not hold the role is refused for a task, recorded ineffective for *, and lists nothing', () => {
       const project = twoTasks();
-      const r = delegate(project, 'DH-1', 'codex:deputy', 'human:mallory');
-      assert.deepEqual([r.effective, r.tasks], [false, []]);
+      assert.match(refusedDelegate(project, 'DH-1', 'codex:deputy', 'human:mallory'), /human:mallory does not hold the coordinator role of DH-1/);
       const wide = delegate(project, '*', 'codex:deputy', 'human:mallory');
       assert.deepEqual([wide.effective, wide.tasks], [false, []]);
+      assert.equal(wide.route, undefined);
       assert.deepEqual(coordinators(project, 'DH-1'), []);
     });
 
@@ -239,17 +246,15 @@ describe('backlog authority and pauses', () => {
       const ok = run('human:lead', 'codex:deputy');
       assert.deepEqual([ok.effective, ok.tasks], [true, ['DH-1']]);
       assert.deepEqual(coordinators(project, 'DH-1'), ['codex:deputy']);
-      const bad = run('claude:coord', 'codex:other');
-      assert.equal(bad.effective, false);
-      assert.match(bad.route, /--role coordinator /);
-      assert.doesNotMatch(JSON.stringify(bad), /undefined/);
+      assert.match(refusedDelegate(project, 'DH-1', 'codex:other', 'claude:coord', null), /the coordinator role of DH-1.*--role coordinator .*appoint-coordinator/);
     });
 
     test('an agent that holds the role itself cannot delegate it; an appointee who is also the coordinator field stays listed', () => {
       const project = twoTasks();
-      assert.equal(delegate(project, 'DH-2', 'codex:x', 'claude:coord').effective, false, 'the agent holds the coordinator role of DH-2, but only a person delegates');
-      refine(project, 'DH-2', 'claude:coord', { coordinator: 'codex:deputy' });
+      refusedDelegate(project, 'DH-2', 'codex:x', 'claude:coord'); // the agent holds the coordinator role of DH-2, but only a person delegates
+      // The refusal writes nothing, so the owner's delegation is the write that checks out backlog/ for refine.
       task(project, ['delegate', 'DH-2', '--role', 'owner', '--delegate', 'codex:deputy', '--channel', 'chat: delegated'], { as: 'human:robert' });
+      refine(project, 'DH-2', 'claude:coord', { coordinator: 'codex:deputy' });
       task(project, ['appoint-coordinator', 'DH-2', '--delegate', 'codex:deputy', '--channel', 'chat: appointed'], { as: 'codex:deputy' });
       assert.deepEqual(coordinators(project, 'DH-2'), ['codex:deputy']);
     });
@@ -258,8 +263,7 @@ describe('backlog authority and pauses', () => {
       const { project } = fixtures.tasks(1);
       const r = task(project, ['delegate', 'DH-1', '--role', 'owner', '--delegate', 'codex:x', '--channel', 'c', '--json'], { as: 'human:robert' });
       assert.deepEqual([r.effective, r.tasks], [true, ['DH-1']]);
-      const bad = task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'codex:x', '--channel', 'c', '--json'], { as: 'claude:coord' });
-      assert.equal(bad.effective, false);
+      assert.match(refusedDelegate(project, 'DH-1', 'codex:x', 'claude:coord', 'po'), /would count on no task.*--person human:robert/);
     });
   });
 });

@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { plainTextFindings } from './lib/plain-text.mjs';
+import { maskValue, privateEmails } from './lib/private-email.mjs';
 import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from './lib/fixes.mjs';
 import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, fullTaskFileName, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
@@ -35,6 +36,8 @@ import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, origi
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
+// The review records workflow runs write: a private e-mail address in their text is masked, not refused (DH-2187).
+const MASKED_TYPES = new Set(['draft', 'grill', 'review', 'recheck', 'adjudication', 'run', 'verify']);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 // The state of the call in progress, set by runSync() or run() and null between calls:
@@ -286,6 +289,7 @@ function callerIdentity() {
 }
 
 function newReceipt(type, taskId, fields, actor, role, at = new Date().toISOString()) {
+  if (MASKED_TYPES.has(type)) fields = maskValue(fields);
   // `caller` comes after the supplied fields, so a caller a payload names is replaced by the script's own.
   const data = { at, harness: harness(), ...fields, ...(type === 'adjudication' && fields.subject === 'code' ? { repairEvidenceRule: 1 } : {}), caller: callerIdentity(), task: taskId, type, actor, role };
   const problems = validateReceipt(data);
@@ -524,6 +528,7 @@ function write(opts, actor, prepare, saved) {
     if (guard.refused.length) {
       throw new Error(`refused: ${guard.refused.map((r) => `this write would move ${r.task} from ${r.from} to ${r.to}${r.types.length ? ` (${r.types.join(', ')})` : ''}`).join('; ')}; reopen it with reject or scope-change, or change the task`);
     }
+    refusePrivateEmails(files, model, after, changes);
     last = { files, changes, after, plan, stages: guard.changes, viewed };
     return { ...plan, changes };
   };
@@ -550,6 +555,68 @@ function write(opts, actor, prepare, saved) {
   res.after = last?.after ?? null;
   res.viewed = last?.viewed ?? new Set();
   return res;
+}
+
+// Refuses a write that adds a private e-mail address to the backlog (DH-2187), naming where it is but never the address.
+// An address counts as added when the file's base content lacks it; a version snapshot or a card may also hold what its
+// task's card, or its parent's, held at the base, so tasks that already hold one stay workable until it is removed.
+function refusePrivateEmails(files, model, after, changes) {
+  const card = (f) => /^tasks\/[^/]+\.md$/.test(f);
+  const idOf = (c) => { try { return parseTask(c).meta.id; } catch { return null; } };
+  const ids = new Set();
+  for (const [f, c] of changes) {
+    if (!c) continue;
+    if (f.startsWith('receipts/')) ids.add(JSON.parse(c).task);
+    else if (card(f)) ids.add(idOf(c));
+  }
+  const cardAtBase = (id) => model.tasks.get(id)?.raw ?? '';
+  const held = (id) => `${cardAtBase(id)}\n${cardAtBase(after.tasks.get(id)?.meta.parent_task_id)}`;
+  const kind = (f, c) => {
+    if (card(f)) return call.cmd === 'record-batch' ? 'the groomed proposal' : call.cmd === 'split' ? 'a split draft' : 'the task card';
+    if (f.startsWith('versions/')) return call.cmd === 'record-batch' ? 'a round snapshot' : call.cmd === 'split' ? 'a split draft' : 'a task version snapshot';
+    if (f.startsWith('receipts/')) return `the ${JSON.parse(c).type} receipt`;
+    return `the ${f.split('/')[0]} file`;
+  };
+  for (const [f, c] of changes) {
+    if (typeof c !== 'string') continue;
+    let known = privateEmails(files.get(f) ?? '');
+    if (f.startsWith('versions/')) known = new Set([...known, ...privateEmails([...ids].map(held).join('\n'))]);
+    if (card(f)) known = new Set([...known, ...privateEmails(held(idOf(c)))]);
+    const added = [...privateEmails(c)].filter((e) => !known.has(e));
+    if (!added.length) continue;
+    const field = emailField(f, c, (text) => [...privateEmails(text)].some((e) => added.includes(e)));
+    throw refuse(emailRefusal(kind(f, c), field));
+  }
+}
+
+const emailRefusal = (kind, field) => `refused: ${kind}${field ? `, ${field},` : ''} holds a private e-mail address; remove it, or write a public one such as name@example.com, and try again; nothing written`;
+
+// Where in a backlog file the matching text sits: a card's front-matter key or section, or a JSON file's field path.
+function emailField(f, c, holds) {
+  if (f.endsWith('.md')) {
+    try {
+      const t = parseTask(c);
+      const key = Object.keys(t.meta).find((k) => holds(JSON.stringify(t.meta[k] ?? '')));
+      if (key) return `front-matter key ${key}`;
+      const section = Object.keys(SECTIONS).find((k) => holds(JSON.stringify(t.sections[k])));
+      if (section) return `section ${SECTIONS[section].title}`;
+    } catch { /* an unreadable card is named without a field */ }
+    return null;
+  }
+  try {
+    const walk = (v, at) => {
+      if (typeof v === 'string') return holds(v) ? at : null;
+      if (v && typeof v === 'object') {
+        for (const [k, x] of Object.entries(v)) {
+          const found = walk(x, Array.isArray(v) ? at : at ? `${at}.${k}` : k);
+          if (found !== null) return found;
+        }
+      }
+      return null;
+    };
+    const found = walk(JSON.parse(c), '');
+    return found ? `field ${found}` : null;
+  } catch { return null; }
 }
 
 // What a dry run prints: the files, receipts, refs and stage changes the write would make. `last` is null when unchanged.
@@ -2205,6 +2272,8 @@ const commands = {
 
   // A lesson: one dated line in a task's Implementation Notes, or a new improvement idea without --task.
   lesson(opts) {
+    // Checked before the scrub, which would mask the address: a typed private address is refused, not written masked.
+    if (privateEmails(opts._.join(' ')).size) throw refuse(emailRefusal(opts.task ? 'the task card' : 'the new idea', opts.task ? 'section Implementation Notes' : 'section Description'));
     const text = scrub(opts._.join(' ')).replace(/\s+/g, ' ').trim();
     if (!text) throw new Error('usage: lesson <text> [--task ID] --as A');
     const actor = makeActor(opts, call.env);
@@ -2467,6 +2536,8 @@ const commands = {
   // Writes several receipts in one commit, skipping receipts that already exist for the same run and node.
   'record-batch'(opts) {
     const batch = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
+    // Masked as newReceipt masks them, so a run recorded again compares equal to its receipts already written.
+    if (Array.isArray(batch.receipts)) batch.receipts = batch.receipts.map((r) => (MASKED_TYPES.has(r?.type) ? maskValue(r) : r));
     const actor = makeActor(opts, call.env);
     // Set by the write below when it applies a groomed proposal to a claimed task; the write may run more than once.
     let groomedWhileClaimed = null;

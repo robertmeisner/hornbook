@@ -424,9 +424,11 @@ test('delegate feedback evaluates the recorded grant against the complete curren
   const p = fixtures.ready(), delegatedActor = 'codex:later';
   passed(handover(p.project, ['DH-1'], { roles: ['po'] }));
   for (const delegate of [delegatedActor, next]) {
-    const result = task(p.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', delegate, '--channel', 'former holder grant', '--json'], { as: 'human:robert' });
-    assert.equal(result.effective, false, 'a retired holder grants nothing, even to someone who already holds the role');
-    assert.deepEqual(result.tasks, []);
+    // A retired holder grants nothing, even to someone who already holds the role, so it is refused and writes nothing (DH-2200).
+    const before = git(p.project, 'rev-parse', 'origin/hb/backlog');
+    const refused = task(p.project, ['delegate', 'DH-1', '--role', 'po', '--delegate', delegate, '--channel', 'former holder grant', '--json'], { as: 'human:robert', fail: true });
+    assert.match(refused, /would count on no task: human:robert does not hold the po role of DH-1/);
+    assert.equal(git(p.project, 'rev-parse', 'origin/hb/backlog'), before);
   }
   assert.equal(show(p.project).roles.po.actors.includes(delegatedActor), false);
   assert.equal(show(p.project).roles.po.holder, next);

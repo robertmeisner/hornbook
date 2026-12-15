@@ -27,7 +27,7 @@ const trustMove = (m) => m.command.startsWith('hb trust') || /workspace trust/.t
 
 test('the pump refusal newest in runs.jsonl puts the trust step first', () => {
   const { moves, text } = movesWith(launched, blocked);
-  assert.equal(moves[0].command, "hb trust '/work/demo project'");
+  assert.equal(moves[0]?.command, "hb trust '/work/demo project'");
   assert.match(`${moves[0].action} ${moves[0].reason}`, /workspace trust/);
   assert.match(moves[0].reason, /hornbook-groom of DH-5/);
   assert.ok(text.includes(`1. ${moves[0].action}`), text);

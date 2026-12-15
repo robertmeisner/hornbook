@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { pumpCycle, pumpProbeResult, pumpStartResult } from '../src/pump.mjs';
+import * as pump from '../src/pump.mjs';
 import { workflowPluginsProblem } from '../src/workflow-plugins.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -20,11 +20,14 @@ const plugin = { id: 'read-guard', name: 'hb-read-guard', dir: 'hb-read-guard' }
 const { message } = workflowPluginsProblem(checkout, { archon: {}, plugins: [plugin] }, [plugin], {
   noWorktree: true, env: {}, list: () => ({ ok: false, status: 1, stdout: '', stderr: 'workspace not trusted' }),
 });
+const { pumpCycle, pumpStartResult } = pump;
 const refusedStart = () => pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: ${message}\nRun hb brief to see the current claims, runs and next steps.\n` });
 const otherRefusal = () => pumpStartResult({ ok: false, status: 1, stdout: '', stderr: 'hb: DH-5 has no product owner yet. Nothing launched.\n' });
-// What hb run <workflow> --preflight prints while the same check still fails, and once it passes.
-const probeRefused = () => pumpProbeResult({ ok: false, status: 1, stderr: '', stdout: `preflight hornbook-groom for DH-5\nunmet: ${message}\nRun hb brief to see the current claims, runs and next steps.\n` });
-const probePassed = () => pumpProbeResult({ ok: true, status: 0, stderr: '', stdout: 'preflight hornbook-groom for DH-5\nlaunch checks: Archon run-state checks unknown without an Archon process\n' });
+// What hb run <workflow> --preflight prints while the same check still fails, and once it passes, as the pump reads it.
+const REPORT_REFUSED = { ok: false, status: 1, stderr: '', stdout: `preflight hornbook-groom for DH-5\nunmet: ${message}\nRun hb brief to see the current claims, runs and next steps.\n` };
+const REPORT_PASSED = { ok: true, status: 0, stderr: '', stdout: 'preflight hornbook-groom for DH-5\nlaunch checks: Archon run-state checks unknown without an Archon process\n' };
+const probeRefused = () => ({ error: message, launchBlocked: 'workflow-plugins' });
+const probePassed = () => ({});
 
 function fake({ ready = [], refining = [], answer = () => refusedStart() } = {}) {
   const calls = [], lines = [], rows = [], claimed = new Set();
@@ -73,8 +76,9 @@ const blockLines = (lines) => lines.filter((l) => l.startsWith(NEEDS) && l.inclu
 test('the preflight refusal is marked, its text kept, and the preflight report read the same way', () => {
   assert.match(message, /^Workflow plugins are not ready: claude plugin list --json is unreadable/);
   assert.deepEqual(refusedStart(), { error: message, launchBlocked: 'workflow-plugins' });
-  assert.equal(probeRefused().launchBlocked, 'workflow-plugins');
-  assert.equal(probePassed().launchBlocked, undefined);
+  assert.equal(typeof pump.pumpProbeResult, 'function');
+  assert.deepEqual(pump.pumpProbeResult(REPORT_REFUSED), probeRefused());
+  assert.deepEqual(pump.pumpProbeResult(REPORT_PASSED), probePassed());
   assert.equal(otherRefusal().launchBlocked, undefined);
 });
 

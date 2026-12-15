@@ -864,3 +864,37 @@ test('hb reading it now case: the code is named a fingerprint and an hb newer or
     }
   }, { doctor });
 });
+
+// DH-2190: one line under the heading names the project's folder and its origin remote, a web address as a link
+// without its user info; with no origin the line names the folder alone.
+test('where case: the line under the heading names the folder and the origin address, a web address as a link without its user info', async (t) => {
+  const origins = { web: 'https://example.test/acme/web.git', secret: 'https://user:secret@example.test/acme/repo', scp: 'git@example.test:acme/scp.git', bare: null };
+  const dirs = Object.keys(origins).map((name) => project(name, { release: RELEASES.shop }));
+  // hb ui fetches each ledger from origin when it starts, so the remotes change only after its start reads; Setup reads
+  // the origin on its first visit, and no refresh or idle read fetches during the test.
+  await withPage(t, dirs, async ({ at, out }) => {
+    await until(() => out.said.some((l) => l.startsWith('hb: ui start reads done')), 'the start reads', 60000);
+    Object.values(origins).forEach((url, i) => (url ? git(dirs[i], 'remote', 'set-url', 'origin', url) : git(dirs[i], 'remote', 'remove', 'origin')));
+    const whereOf = async (name) => {
+      const res = await get(at(`/p/${name}/setup`));
+      assert.equal(res.status, 200, `${name}: the page answers`);
+      const body = main(res.body);
+      const m = /<h1>Setup<\/h1>[\s\S]*?(<p class="setup-where">[\s\S]*?<\/p>)/.exec(body);
+      assert.ok(m, `${name}: a line sits under the heading`);
+      assert.ok(body.indexOf(m[1]) < body.indexOf('class="setup-contents"'), `${name}: the line comes before the contents bar`);
+      return { body, line: m[1] };
+    };
+    const dirOf = (name) => dirs[Object.keys(origins).indexOf(name)];
+    const web = await whereOf('web');
+    assert.ok(text(web.line).includes(dirOf('web')), 'the line holds the folder path');
+    assert.ok(web.line.includes(`<a href="${origins.web}">${origins.web}</a>`), 'a web address is a link to it');
+    const secret = await whereOf('secret');
+    assert.ok(secret.line.includes('<a href="https://example.test/acme/repo">https://example.test/acme/repo</a>'), 'the address is shown without its user info');
+    assert.ok(!secret.body.includes('secret') && !secret.body.includes('user:'), 'the password never reaches the page');
+    const scp = await whereOf('scp');
+    assert.ok(text(scp.line).includes(origins.scp) && !scp.line.includes('<a '), 'any other form is plain text');
+    const bare = await whereOf('bare');
+    assert.equal(text(bare.line), `Folder ${dirOf('bare')}`, 'with no origin the line names the folder alone');
+    assert.ok(partOf(bare.body, 'release'), 'the rest of the page still renders');
+  }, {}, { refreshMs: 3_600_000, idleMs: 3_600_000 });
+});

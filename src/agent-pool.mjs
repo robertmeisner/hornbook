@@ -12,8 +12,12 @@ import { processStart, withSlotGuard } from '../components/backlog/lib/heavy-che
 export const POOL_ROLES = ['build', 'small-fix', 'review', 'refine'];
 export const POOL_ENV = {
   setting: 'HB_AGENT_POOL', dir: 'HB_AGENT_POOL_DIR', workflow: 'HB_AGENT_POOL_WORKFLOW',
-  fastLane: 'HB_AGENT_POOL_FAST_LANE', artifacts: 'HB_AGENT_POOL_ARTIFACTS',
+  fastLane: 'HB_AGENT_POOL_FAST_LANE', artifacts: 'HB_AGENT_POOL_ARTIFACTS', firstOutput: 'HB_AGENT_POOL_FIRST_OUTPUT_MS',
 };
+// Archon's first-output limit for a Claude step, and the largest delay a timer takes (a larger one fires at once).
+export const FIRST_OUTPUT = 'ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS';
+export const MAX_TIMER_MS = 2147483647;
+const KILL_GRACE_MS = 5000;
 export const POLL_MS = 200;
 export const REPORT_MS = 5 * 60 * 1000;
 
@@ -137,7 +141,7 @@ async function waitForPlace(dir, setting, record, { now = Date.now, stderr = pro
 }
 
 // A helper call starts no agent session, so it takes no place and writes no line: Archon's Claude provider runs
-// `claude plugin list --json` before every step, and a helper that waited would fail the step after Archon's time limit.
+// `claude plugin list --json` before every step, and a helper that waited would hold that step behind a full role.
 const HELPERS = { claude: ['plugin', 'mcp', 'config', 'doctor', 'update'], codex: ['version', 'help', 'login', 'mcp'] };
 export function isHelperCall(provider, args) {
   return HELPERS[provider]?.includes(args[0]) || args.some((a) => a === '--version' || a === '--help' || a === '-h');
@@ -151,20 +155,40 @@ function nodeOf(env) {
 }
 
 // Starts the real executable with this process's arguments and standard streams, forwards signals, and resolves with
-// how it ended. A JavaScript file is started with node, as the Claude Agent SDK would.
-function runReal(real, args, env) {
+// how it ended. A JavaScript file is started with node, as the Claude Agent SDK would. With `limit` (a pooled Claude
+// step, DH-2209) its standard output is passed through a pipe, and an agent that writes nothing on it within `limit` ms
+// of its start is stopped (SIGTERM, then SIGKILL) with one line on standard error; the result then has `timedOut`.
+// shortcut: the first byte stops the timer, while Archon waits for the first SDK message; upgrade if agents hang between.
+function runReal(real, args, env, limit = 0) {
   return new Promise((resolve) => {
     const [cmd, argv] = /\.[cm]?js$/.test(real) ? ['node', [real, ...args]] : [real, args];
-    const child = spawn(cmd, argv, { stdio: 'inherit', env, windowsHide: true });
+    const child = spawn(cmd, argv, { stdio: limit ? ['inherit', 'pipe', 'inherit'] : 'inherit', env, windowsHide: true });
     const forward = SIGNALS.map((s) => { const h = () => { try { child.kill(s); } catch { /* gone */ } }; process.on(s, h); return [s, h]; });
-    const done = (result) => { for (const [s, h] of forward) process.off(s, h); resolve(result); };
+    const timers = [];
+    let timedOut = false;
+    const done = (result) => { for (const t of timers) clearTimeout(t); for (const [s, h] of forward) process.off(s, h); resolve({ ...result, ...(timedOut && { timedOut }) }); };
     child.once('error', (e) => done({ error: e }));
-    child.once('exit', (code, signal) => done({ code, signal }));
+    if (!limit) { child.once('exit', (code, signal) => done({ code, signal })); return; }
+    timers.push(setTimeout(() => {
+      timedOut = true;
+      process.stderr.write(`hb agent pool: the agent wrote nothing on its standard output within ${limit} ms of its start (ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS), so it was stopped\n`);
+      child.kill('SIGTERM');
+      timers.push(setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS));
+    }, limit));
+    child.stdout.once('data', () => clearTimeout(timers[0]));
+    // A reader that went away reaches the agent as it would without the pipe.
+    process.stdout.on('error', () => child.stdout.destroy());
+    child.stdout.pipe(process.stdout);
+    // Ends once the agent's output has ended and been written on; a process the agent left holding its output gets 5 s.
+    const end = (code, signal) => process.stdout.write('', () => done({ code, signal }));
+    child.once('close', end);
+    child.once('exit', (code, signal) => timers.push(setTimeout(() => end(code, signal), KILL_GRACE_MS)));
   });
 }
 
-function finish({ code, signal, error }, real) {
+function finish({ code, signal, error, timedOut }, real) {
   if (error) { process.stderr.write(`hb agent pool: cannot start ${real}: ${error.message}\n`); process.exit(127); }
+  if (timedOut) process.exit(1);
   if (signal) {
     // Ends this process by the same signal; the timer only covers a signal the platform does not deliver.
     process.kill(process.pid, signal);
@@ -179,7 +203,9 @@ function finish({ code, signal, error }, real) {
 export async function agentPoolMain([provider, real, ...args], env = process.env) {
   // The agent gets neither the pool's settings, so a process it starts through a shim runs straight through, nor a
   // BUN_BE_BUN the hb shim set for hb itself, which would turn a Bun-built agent CLI into Bun.
+  // It gets back the first-output limit hb handed over in place of Archon's, so a nested Archon call keeps that limit.
   const own = Object.fromEntries(Object.entries(env).filter(([k]) => !Object.values(POOL_ENV).includes(k) && k !== 'BUN_BE_BUN'));
+  if (env[POOL_ENV.firstOutput]) own[FIRST_OUTPUT] = env[POOL_ENV.firstOutput];
   let setting = null;
   try { setting = JSON.parse(env[POOL_ENV.setting] ?? 'null'); } catch { /* no pool */ }
   if (!real || !setting || agentPoolProblem(setting) || !env[POOL_ENV.dir] || isHelperCall(provider, args)) return finish(await runReal(real, args, own), real);
@@ -190,12 +216,13 @@ export async function agentPoolMain([provider, real, ...args], env = process.env
   const asked = Date.now();
   const place = await waitForPlace(dir, setting, record);
   const takenAt = Date.now();
-  const result = await runReal(real, args, own);
+  const limit = Number(env[POOL_ENV.firstOutput]);
+  const result = await runReal(real, args, own, provider === 'claude' ? (Number.isInteger(limit) && limit > 0 ? Math.min(limit, MAX_TIMER_MS) : 180000) : 0);
   fs.rmSync(place, { force: true });
   const givenAt = Date.now();
   const artifacts = env[POOL_ENV.artifacts];
   if (artifacts && run && /^[\w-]+$/.test(run)) {
-    const how = result.error ? 'start failed' : result.signal ? `signal ${result.signal}` : `exit ${result.code}`;
+    const how = result.error ? 'start failed' : result.timedOut ? 'no output in time' : result.signal ? `signal ${result.signal}` : `exit ${result.code}`;
     const line = { role, node, provider, taken: new Date(takenAt).toISOString(), given: new Date(givenAt).toISOString(), waitMs: takenAt - asked, givenBack: how };
     try { fs.mkdirSync(path.join(artifacts, run), { recursive: true }); fs.appendFileSync(path.join(artifacts, run, 'agent-pool.jsonl'), `${JSON.stringify(line)}\n`); } catch { /* the line is evidence, never a reason to fail the step */ }
   }

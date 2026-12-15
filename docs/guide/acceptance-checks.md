@@ -1,6 +1,8 @@
 # Hornbook guide: Acceptance checks
 
-`hb acceptance <id>` prints the test commands to run before you accept a delivered task: one command per test file its Acceptance Criteria name, for the commit its integration verified. It is the list the acceptance packet of `hb deliver` shows, without starting a delivery, so a coordinator accepting a task the pump landed never has to read the files off the task card or run the whole suite.
+`hb acceptance <id>` prints the test commands to run before you accept a delivered task: one per test file its Acceptance Criteria name, for the commit its integration verified, without starting a delivery or running the whole suite.
+
+It is the list the acceptance packet of `hb deliver` shows, so a coordinator accepting a task the pump landed never reads the files off the task card.
 
 ## The command
 

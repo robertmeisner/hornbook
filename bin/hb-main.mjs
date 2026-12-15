@@ -9,7 +9,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitCommand, waitRun } from '../src/archon.mjs';
+import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, TERMINAL_RUN, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitCommand, waitRun } from '../src/archon.mjs';
 import { journalLines, operatorStopResult, operatorStops, runBillings, settledRunLine, storedRunVerdict, withRecordLock } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
@@ -287,7 +287,14 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     const baseline = detail.checkout_baseline?.commit;
     if (!baseline || provenance.baseline !== baseline) throw new Error(`run ${id} has missing or mismatched baseline evidence; restore its recorded artifacts and retry`);
     // A hornbook-conflict run on a branch one release behind is bound to the integration head it merged (DH-1701).
-    const bound = hostRelease(project, { baseline, provenance, ...conflictAnchor(project, id, detail) });
+    let bound;
+    try { bound = hostRelease(project, { baseline, provenance, ...conflictAnchor(project, id, detail) }); }
+    catch (e) {
+      // An ended run whose release or baseline commit is gone is settled by retiring it (DH-1532, DH-2201). Only the text
+      // changes: no detail is attached, so --check records nothing.
+      if (e.retirable && TERMINAL_RUN.includes(detail.status)) e.message += `; run ${id} is ${detail.status}, so it can be settled without its release: hb run --retire ${id} --reason "<why>" --as <you>`;
+      throw e;
+    }
     return { bound, detail, provenance, query };
   }
 

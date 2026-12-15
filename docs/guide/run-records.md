@@ -104,3 +104,13 @@ console.log({size: after.size, modified: after.mtimeMs, inode: after.ino, change
 
 3. If either read fails, resolve the path or access problem first. If anything changes, or a writer might still be active, wait and repeat both inspections. Stable results alone cannot prove writers have stopped. Note the unreadable count from `hb runs report`. After a failed append, check Workflows and the run's own records for an existing result before considering a retry. If the outcome is uncertain, preserve the evidence and escalate to the coordinator.
 4. Let the next authorized operation record its run normally. Once writers are idle, repeat the inspection. Expect a larger file ending in a line feed. Verify the new verdict in Workflows and compare the unreadable count in `hb runs report`. A complete previous verdict remains visible without a new warning. A torn JSON fragment still contributes one unreadable line. If the new verdict is missing or the count grew, stop and investigate before further writes.
+
+## When a run's release or baseline cannot be found
+
+`hb run --check` and `hb run --wait` read a run against the release it started on and the activation recorded at its baseline commit. When that is not possible they refuse, say what they could not find, and end with `restore the recorded release and its baseline before retrying`:
+
+- `release <id> is missing`: no folder of that release is installed.
+- `release <id> folder <state folder>/releases/<id> has no release.json (it holds ...)`: the folder is there but lost its release record; the refusal lists up to ten of the files it still holds.
+- `run baseline commit <commit> is not in this checkout`: the run started on a commit this checkout does not have.
+
+For a run Archon reports completed, failed or cancelled, these refusals also name the way out that needs no old release: `hb run --retire <run-id> --reason "<why>" --as <you>` writes one retirement line, and the brief then stops listing the run as one to record. Nothing is recorded by the refused check itself. Restore the release instead when its result still matters.

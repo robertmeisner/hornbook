@@ -143,6 +143,7 @@ for (const success of [true, false]) {
     const check = (name, code) => `node "${probe}" "${path.join(home, name)}" ${code}`;
     configure(p, { checks: { first: check('first', 0), second: check('second', success ? 0 : 1) } });
     const steps = await go({ acceptReleaseCommands: true });
+    Atomics.wait.mock.restore(); // the holders' own release waits for their custody to settle
     assert.equal(steps[2].step, 'checks');
     assert.equal(steps.at(-1).step, success ? 'push' : 'rollback', steps[2].detail);
     assert.equal(steps.at(-1).status, 'ok');

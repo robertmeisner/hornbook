@@ -2876,10 +2876,12 @@ function grillRoute(outDir, raw) {
 
 // The session choice of round n (n > 1), recorded in rounds/<n>/route.json: `resume` only when round n-1's reviewers and
 // synthesis ran as the standard nodes (round 1, or a round that itself chose resume) and its draft was not refused; otherwise
-// `fresh`, which every later round also takes, so a resume source is always a node that ran (DH-744).
+// `fresh`, which every later round also takes, so a resume source is always a node that ran (DH-744). A round n-1 that did not
+// save every review its grill route ran had a reviewer fail, which left no session to continue: `fresh` too (DH-2189).
 function resumeChoice(outDir, n) {
   if (fs.existsSync(path.join(outDir, 'refusals', `${n - 1}.txt`))) return 'fresh';
-  if (n - 1 === 1) return fs.existsSync(path.join(outDir, 'rounds', '1')) ? 'resume' : 'fresh';
+  if (!roundGrills(outDir, n - 1).every((g) => fs.existsSync(path.join(outDir, 'rounds', String(n - 1), `${g}.json`)))) return 'fresh';
+  if (n - 1 === 1) return 'resume';
   try { return readJson(path.join(outDir, 'rounds', String(n - 1), 'route.json')).choice === 'resume' ? 'resume' : 'fresh'; } catch { return 'fresh'; }
 }
 

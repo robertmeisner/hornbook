@@ -1,5 +1,6 @@
 // DH-1987: the read guard, which Claude workflow steps load, refuses a find from the root folder without -xdev or -mount, because
-// it crosses into mounted drives (/mnt/c under WSL) and can hold a step open long after its answer.
+// it crosses into mounted drives (/mnt/c under WSL) and can hold a step open long after its answer. DH-2207: it also refuses a
+// find from the home folder or a folder above it, -xdev or not, which reads every project and run record on the machine.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -10,15 +11,18 @@ const PLUGIN = path.resolve(import.meta.dirname, '../components/hb-read-guard');
 const HOOKS = JSON.parse(fs.readFileSync(path.join(PLUGIN, 'hooks/hooks.json'), 'utf8')).hooks.PreToolUse;
 const bash = HOOKS.find((g) => g.matcher === 'Bash');
 
-// Runs the program hooks.json names for Bash, as Claude Code would.
+const HOME = '/home/someone';
+const PROJECT = `${HOME}/project`;
+
+// Runs the program hooks.json names for Bash, as Claude Code would, with a fixed home folder.
 function run(input) {
   assert.ok(bash, 'the read guard\'s hooks.json names no Bash program');
   const { command, args } = bash.hooks[0];
   assert.equal(command, 'node');
   const argv = args.map((a) => a.replace('${CLAUDE_PLUGIN_ROOT}', PLUGIN));
-  return spawnSync(process.execPath, argv, { input, encoding: 'utf8', windowsHide: true });
+  return spawnSync(process.execPath, argv, { input, encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME } });
 }
-const call = (command) => run(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } }));
+const call = (command) => run(JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: PROJECT, tool_input: { command } }));
 
 function assertDenies(res, command) {
   assert.equal(res.status, 0, res.stderr);
@@ -28,6 +32,15 @@ function assertDenies(res, command) {
   assert.equal(out.permissionDecision, 'deny', command);
   assert.match(out.permissionDecisionReason, /-xdev/);
   assert.match(out.permissionDecisionReason, /folder/);
+}
+function assertDeniesHome(command) {
+  const res = call(command);
+  assert.equal(res.status, 0, res.stderr);
+  assert.notEqual(res.stdout, '', `no refusal for ${command}`);
+  const out = JSON.parse(res.stdout).hookSpecificOutput;
+  assert.equal(out.permissionDecision, 'deny', command);
+  assert.match(out.permissionDecisionReason, /home folder/);
+  assert.ok(out.permissionDecisionReason.includes(`find ${PROJECT} -name x`), out.permissionDecisionReason);
 }
 function assertSilent(res, what) {
   assert.equal(res.status, 0, res.stderr);
@@ -44,6 +57,17 @@ test('any other find, find / only mentioned in quotes, and malformed input are n
   for (const command of ['find . -name x', 'find /etc -name x', 'find / -xdev -name x', 'find / -mount -name x', 'echo "find / -name x"',
     "echo 'ls; find / -name x'", 'git status']) assertSilent(call(command), command);
   for (const input of ['', 'not json', 'null', '{}', '{"tool_input":{"command":7}}']) assertSilent(run(input), input);
+});
+
+test('a find of the whole home folder or a folder above it is refused, -xdev or not, naming the project folder', () => {
+  for (const command of ['find ~ -name x', 'find $HOME -xdev -name x', `find ${HOME} -xdev -name x`, 'find "${HOME}" -name x',
+    `find ${HOME}/ -name x`, 'find ~/ -mount -name x', 'find /home -xdev -name x', `ls; rtk find ${HOME} -name x`, 'find ~/.. -name x',
+    `find ${PROJECT} ~ -name x`]) assertDeniesHome(command);
+});
+
+test('a find inside the home folder runs as before', () => {
+  for (const command of [`find ${PROJECT} -name x`, 'find . -name x', 'find ~/project -name x', 'find $HOME/project -xdev -name x',
+    `find ${HOME}x -name x`, 'find /homework -name x', 'find ~user -name x', 'echo "find ~ -name x"']) assertSilent(call(command), command);
 });
 
 test('hooks.json filters the Bash handler to commands holding find and keeps the Read entry', () => {

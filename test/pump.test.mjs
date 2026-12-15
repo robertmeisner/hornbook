@@ -1540,6 +1540,22 @@ test('pump profile forwarding: build, groom, adjudication and a deferred build c
   assert.deepEqual(p.boundStarts, [{ task: id, receipt: 'original' }], 'the deferred launch is bound to its original claim receipt');
 });
 
+// DH-2194: a run-start command the pump prints for the coordinator carries the pump's own profile, so a copied command
+// runs where the pump's runs do; a pump without a profile prints it as before.
+test('pump profile in printed commands: a failed groom names the pump profile in its start-again command, and none without one', async () => {
+  const groomNeed = async (profile) => {
+    const p = fake({ profile, runs: [run('old-groom', 'groom', 'DH-43', 'completed')], recorded: { 'old-groom': 'blocked' }, refining: ['DH-43'], checkProfile: () => {} });
+    await p.cycle(0, 1);
+    return p.needs();
+  };
+  assert.deepEqual(await groomNeed('claude-personal'), [
+    `NEEDS COORDINATOR: the groom of DH-43 did not pass (run old-groom); read it with hb run --check old-groom --as ${ACTOR}, fix the cause, then start it again with hb run hornbook-groom --task DH-43 --profile claude-personal --as ${ACTOR}`,
+  ]);
+  assert.deepEqual(await groomNeed(undefined), [
+    `NEEDS COORDINATOR: the groom of DH-43 did not pass (run old-groom); read it with hb run --check old-groom --as ${ACTOR}, fix the cause, then start it again with hb run hornbook-groom --task DH-43 --as ${ACTOR}`,
+  ]);
+});
+
 test('pump profile default: without the option no profile reaches a start, so hb run selects its own default', async () => {
   const p = fake({ ready: ['DH-10'], refining: ['DH-51'], free: 1 });
   await p.cycle(1, 1);

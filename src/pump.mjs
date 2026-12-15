@@ -23,6 +23,7 @@ import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs'
 import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
+import { runsElsewhere } from './run-elsewhere.mjs';
 import { ACTIVE, activeRelease, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, releaseStaleRun, resolveTaskLaunch, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
 import { taskReads } from './task-reads.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
@@ -376,6 +377,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   // Whether a build of the task may start now: under economy its role (by its fast lane) has a free place.
   const buildFree = (task) => (economy ? !buildRoles(fastLane(task)).some((r) => roleFull(r, r === 'build' ? 'build' : 'small fix')) : live('hornbook-task').length < builds);
   for (const id of runs.unattributed ?? []) tell(`unattributed:${id}`, `run ${id} is active but cannot be attributed to a repository (its checkout may be gone); this pump does not count it, and a launch of a task it may name is refused until it ends; inspect it with hb run --check ${id} --as ${actor}`);
+  for (const { id, project: folder } of runs.elsewhere ?? []) tell(`elsewhere:${id}`, `run ${id} is active in another project, ${folder}, whose run records name it; this pump ignores it`);
   const recorded = io.recorded();
   // An interrupted run is not settled: it is checked like any ended run, and its groom counts as no groom (DH-1821).
   const interrupted = new Set();
@@ -1796,10 +1798,15 @@ function releaseWorkflowAccounts(project) {
 
 // This project's runs from Archon's scoped and all-projects lists. An active run no repository can be proven for (its
 // checkout was moved or deleted, perhaps in another project) is not counted but listed in `unattributed`: one leftover
-// must not stop every cycle, and the launcher still refuses a task such a run may name.
-export function inventoryRuns(project, read = archonJson) {
+// must not stop every cycle, and the launcher still refuses a task such a run may name. Such a run that another known
+// project's run log records is listed in `elsewhere` with that project instead, and holds no place here (DH-2215).
+export function inventoryRuns(project, read = archonJson, elsewhere = (ids) => runsElsewhere(project, ids)) {
   const rows = taskLaunchInventory(project, null, read);
-  return Object.assign(projectRuns(rows.filter((row) => !row.attributionUnknown), project), { unattributed: rows.filter((row) => row.possibleConflict).map((row) => row.id) });
+  const unplaced = rows.filter((row) => row.possibleConflict).map((row) => row.id);
+  const owners = unplaced.length ? elsewhere(unplaced) : new Map();
+  return Object.assign(projectRuns(rows.filter((row) => !row.attributionUnknown), project), {
+    unattributed: unplaced.filter((id) => !owners.has(id)), elsewhere: [...owners].map(([id, folder]) => ({ id, project: folder })),
+  });
 }
 
 // The decision a paused run's Archon detail describes: its task from the message, its items from the artifacts, and the

@@ -73,7 +73,8 @@ function project({ priorities = {}, verify = ['DH-1'], lane = null, roles = {}, 
     lane(sub, tasks = []) {
       calls.push(['lane', sub, ...tasks].join(' '));
       if (sub === 'status') return { lane: current?.id ?? null, steps: current?.steps ?? [] };
-      if (sub === 'prep' && preps.length) { const next = preps.shift(); if (next instanceof Error) throw next; return next; }
+      // DH-2199: an answer with contained tasks opens the lane, as hb lane prep does.
+      if (sub === 'prep' && preps.length) { const next = preps.shift(); if (next instanceof Error) throw next; if (next?.contained?.length) current = { id: 'lane-1', steps: next.steps ?? [], contained: next.contained }; return next; }
       if (sub === 'prep') { current = { id: 'lane-1', steps: tasks.map((task) => ({ task, reviewedHead: heads[task], ...(differs.length && { samePatch: !differs.includes(task) }) })) }; return { ok: true, steps: current.steps, missing: [], lines: [] }; }
       // A recheck started beside the check settles only once the check has been called.
       if (sub === 'check') {
@@ -87,7 +88,7 @@ function project({ priorities = {}, verify = ['DH-1'], lane = null, roles = {}, 
       }
       if (sub === 'land' && lands.length) throw lands.shift();
       if (sub === 'refresh') { if (refresh) throw refresh; return { ok: true, steps: current.steps, lines: ['lane head rebuilt; next: hb lane check'] }; }
-      if (sub === 'land') { const ids = current.steps.map((s) => s.task); current = null; return { ok: true, tasks: ids, integration: 'main', integrated: 'f'.repeat(40), lines: [] }; }
+      if (sub === 'land') { const ids = [...current.steps, ...(current.contained ?? [])].map((s) => s.task); current = null; return { ok: true, tasks: ids, integration: 'main', integrated: 'f'.repeat(40), lines: [] }; }
       if (sub === 'drop') { if (drop) throw drop; current = null; return { ok: true, lines: ['lane lane-1 removed'] }; }
       throw new Error(`unknown lane command ${sub}`);
     },
@@ -637,6 +638,23 @@ test('a task held after its lane\'s checks failed is not offered again with an u
   p.fastLanes['DH-1'] = null;
   await p.cycle(true);
   assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane check', 'lane drop']);
+});
+
+// DH-2199: a task whose reviewed head origin's branch already holds joins the lane as a contained task: a lane of such
+// tasks only is checked and landed, not dropped with the task held; a contained task whose patch differs gets its recheck.
+test('the pump lands a lane of contained tasks only instead of holding the task', async () => {
+  const p = project({ preps: [{ ok: true, steps: [], contained: [{ task: 'DH-1', reviewedHead: 'DH-1-head', samePatch: true }], missing: [], lines: [] }] });
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane check', 'lane land']);
+  assert.equal(p.lines.some((l) => l.includes('could not join the lane')), false, p.lines.join('\n'));
+  assert.ok(p.lines.some((l) => l.startsWith('landed DH-1 ')), p.lines.join('\n'));
+});
+
+test('the pump starts the recheck a contained task whose patch differs needs', async () => {
+  const p = project({ preps: [{ ok: true, steps: [], contained: [{ task: 'DH-1', reviewedHead: 'DH-1-head', samePatch: false }], missing: [], lines: [] }] });
+  await p.cycle(true);
+  assert.ok(p.calls.includes('laneAsync recheck'), p.calls.join('\n'));
+  assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane check', 'lane land']);
 });
 
 // DH-1529: under the setting pump.release, in a Hornbook source checkout, the landing's last step syncs the checkout's

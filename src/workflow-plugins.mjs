@@ -10,6 +10,11 @@ const listPlugins = (cwd, env, timeout) => run('claude', ['plugin', 'list', '--j
 // The opening of every workflow plugin refusal; the pump reads a start or probe answer by it (DH-2197).
 export const WORKFLOW_PLUGINS_NOT_READY = 'Workflow plugins are not ready:';
 
+// The sentence that marks a refusal whose only problem is a plugin list that timed out (DH-2216): a busy machine, not
+// untrusted folders, so no trust or commit step follows it and the pump and hb brief offer the retry instead.
+const ONLY_TIMED_OUT = 'The plugin list only timed out, so the state of the plugins is unknown';
+export const pluginListTimedOut = (text) => String(text ?? '').includes(ONLY_TIMED_OUT);
+
 // The main checkout a workflow plugin refusal names, or null when it names none.
 export function refusalCheckout(text) {
   const m = /main checkout ("(?:[^"\\]|\\.)*")/.exec(String(text ?? ''));
@@ -40,9 +45,10 @@ export function workflowPluginsProblem(project, release, plugins, { base, baseRe
   const problems = [];
   let pluginName;
   let rows;
+  let timedOut = false;
   try {
     const result = list(checkout, lookup === undefined ? chosen : { ...chosen, [key]: lookup });
-    if (result.error?.code === 'ETIMEDOUT') throw new Error('timed out after ' + timeoutMs / 1000 + ' s');
+    if (result.error?.code === 'ETIMEDOUT') { timedOut = true; throw new Error('timed out after ' + timeoutMs / 1000 + ' s'); }
     if (!result.ok) throw new Error(result.error?.message || result.stderr?.trim() || 'command exited ' + result.status);
     try { rows = JSON.parse(result.stdout); } catch { throw new Error('output is not JSON'); }
     if (!Array.isArray(rows)) throw new Error('output is not an array');
@@ -59,7 +65,8 @@ export function workflowPluginsProblem(project, release, plugins, { base, baseRe
     };
     if (!plugin.dir) { fail(': release plugin folder is missing'); continue; }
     const entry = rows?.find((row) => row?.id === name);
-    if (!entry || entry.enabled !== true || entry.errors?.length) fail(' is missing, disabled or reports errors');
+    // A list that timed out says nothing about a plugin, so it gets no verdict.
+    if (!timedOut && (!entry || entry.enabled !== true || entry.errors?.length)) fail(' is missing, disabled or reports errors');
     if (!noWorktree) {
       // baseRef is the base on the run's workflow route (DH-1074); origin's tracking ref otherwise.
       const ref = base ? baseRef ?? 'origin/' + base : 'origin/<no base branch>';
@@ -68,6 +75,12 @@ export function workflowPluginsProblem(project, release, plugins, { base, baseRe
     }
   }
   if (!problems.length) return null;
+  if (timedOut && problems.length === 1) {
+    const message = WORKFLOW_PLUGINS_NOT_READY + ' ' + problems[0] + '. Claude config folder: ' + (config?.dir ?? 'default') + '. '
+      + ONLY_TIMED_OUT + ': run the same command again, and a pump checks again on its next cycle. '
+      + 'Or opt out with archon.workflowPlugins: []. Nothing launched.';
+    return { message, pluginName };
+  }
   const folders = plugins.map((plugin) => plugin.dir).filter(Boolean);
   const message = WORKFLOW_PLUGINS_NOT_READY + ' ' + problems.join('; ') + '. Claude config folder: ' + (config?.dir ?? 'default') + '. '
     + 'Accept Claude Code workspace trust once in the main checkout ' + JSON.stringify(checkout) + ' under this folder: start '

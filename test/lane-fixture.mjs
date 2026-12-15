@@ -13,8 +13,9 @@ const BOTH = PARAGRAPH.replace('one long line', 'one very long line').replace('n
 // one long line of that file. `third` adds DH-3; `third: 'edits'` has it change other words of that line too. `mark` has
 // DH-2's change bring a conflict marker into the line. `adds` maps a task to files ({ path: text }) its branch adds
 // in place of its src/dh-N/DH-N.txt, so the fixture check passes there only with FAKE_CHECK_PASS. `lock` is the text of a
-// harness.lock.json the fixture commit holds, so every task branch is cut from it (DH-1901).
-function build({ file = null, second = COORD, third = false, mark = false, adds = {}, lock = null } = {}) {
+// harness.lock.json the fixture commit holds, so every task branch is cut from it (DH-1901). `base` maps more files the
+// fixture commit holds ({ path: text }), so a task's `adds` can change one (DH-2184).
+function build({ file = null, second = COORD, third = false, mark = false, adds = {}, lock = null, base = {} } = {}) {
   const p = setup(third ? 3 : 2);
   const { project } = p;
   if (second !== COORD) refine(project, 'DH-2', COORD, { coordinator: second });
@@ -36,7 +37,11 @@ process.exit(pass && !process.env.FAKE_CHECK_FAIL ? 0 : 3);
   const files = new Set(['guide.md', 'app.mjs', file].filter(Boolean));
   for (const f of files) fs.writeFileSync(path.join(project, f), `# Guide\n\n${PARAGRAPH}\n`);
   if (lock !== null) fs.writeFileSync(path.join(project, 'harness.lock.json'), lock);
-  git(project, 'add', 'harness.json', ...files, ...(lock === null ? [] : ['harness.lock.json']));
+  for (const [f, text] of Object.entries(base)) {
+    fs.mkdirSync(path.dirname(path.join(project, f)), { recursive: true });
+    fs.writeFileSync(path.join(project, f), text);
+  }
+  git(project, 'add', 'harness.json', ...files, ...Object.keys(base), ...(lock === null ? [] : ['harness.lock.json']));
   git(project, 'commit', '-qm', 'fixture');
   git(project, 'push', '-q', 'origin', 'main');
   const edits = { 'DH-1': ['one long line', 'one very long line'], 'DH-2': ['never touch', mark ? 'do not touch <<<<<<< ours' : 'do not touch'], ...(third === 'edits' ? { 'DH-3': ['the way the guide', 'as the guide'] } : {}) };

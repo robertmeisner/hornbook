@@ -22,8 +22,8 @@ const ADDS = { 'DH-1': { 'test/dh-1-helper.mjs': 'export {};\n', 'test/dh-1.test
 const node = (file) => `"${process.execPath.replaceAll('\\', '/')}" "${file.replaceAll('\\', '/')}"`;
 
 // The lane of DH-1 and DH-2 on a release whose check-tiers.json names counting quick and afterFix commands and singleTest.
-function lane() {
-  const p = fixture({ adds: ADDS });
+function lane(opts = { adds: ADDS }) {
+  const p = fixture(opts);
   const rel = path.join(p.project, '.harness/releases/test'), shared = path.join(rel, 'archon/hornbook/.shared');
   const counter = (name) => {
     fs.writeFileSync(path.join(rel, `${name}.cjs`), `require('fs').appendFileSync(${JSON.stringify(path.join(p.root, `${name}.count`))}, 'x');\n`);
@@ -109,4 +109,43 @@ test('the own test file runs under the lane\'s slot', () => {
   }
   assert.equal(checked.ok, true, checked.lines.join('\n'));
   assert.deepEqual(own(p).map((e) => [e.id, e.admitted]), [[FILE, '1']]);
+});
+
+// DH-2184: with no checkSetup the own test file may run with nothing set up, so its unknown and failed lines say so.
+const HINT = 'docs/guide/checks.md "Check setup"';
+const withSetup = (p) => fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/check-setup.json'), JSON.stringify([process.execPath, '-e', '0']));
+
+test('an unknown own test file names the check setup only when the release sets none', () => {
+  const p = lane();
+  const line = (checked) => checked.lines.find((l) => l.startsWith(`own test file ${FILE} (DH-2): unknown, exit 2 `));
+  const bare = line(checkWith(p, 'none'));
+  assert.ok(bare.endsWith(`; it listed no results, so it may not have started for want of a check setup (${HINT})`), bare);
+  withSetup(p);
+  const set = line(checkWith(p, 'none'));
+  assert.match(set, /; output \S+$/);
+  assert.ok(!set.includes('Check setup'), set);
+});
+
+test('an own test file that already fails at the lane\'s base names the missing check setup', () => {
+  const OLD = 'test/old.test.mjs';
+  const bisectLine = `bisected: ${OLD} already fails alone at the lane's base`;
+  for (const setup of [false, true]) {
+    const p = lane({ base: { [OLD]: 'export {};\n' }, adds: { 'DH-2': { [OLD]: 'export const x = 1;\n' } } });
+    if (setup) withSetup(p);
+    const checked = checkWith(p, 'fail');
+    const text = checked.lines.join('\n');
+    assert.equal(checked.ok, false, text);
+    assert.deepEqual(checked.suspects, [], text);
+    const stop = checked.lines.indexOf(`the own test file ${OLD} failed, so the quick tier, the changed tier and the whole suite did not run`);
+    assert.ok(stop >= 0, text);
+    const bisected = checked.lines.find((l) => l.startsWith(bisectLine));
+    const missing = `the lane ran ${OLD} with no check setup, so the failure can be a missing setup rather than the code (${HINT})`;
+    if (setup) {
+      assert.ok(bisected.endsWith('; the failure predates the lane, so no task of the lane is named'), text);
+      assert.ok(!text.includes('Check setup'), text);
+    } else {
+      assert.equal(checked.lines[stop + 1], missing, text);
+      assert.ok(bisected.endsWith(`; the failure predates the lane, so no task of the lane is named; ${missing}`), text);
+    }
+  }
 });

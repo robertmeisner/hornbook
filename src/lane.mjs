@@ -36,6 +36,7 @@ const stateFile = (project) => path.join(home(project), 'current.json');
 const folder = (project, lane) => path.join(home(project), lane.id);
 const now = () => new Date().toISOString();
 const short = (sha) => String(sha ?? 'none').slice(0, 12);
+const SETUP_DOC = 'docs/guide/checks.md "Check setup"';
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 const head = (lane) => lane.steps.at(-1)?.merge ?? lane.base;
 const singletonFailureAdvice = (task) => 'A one-task lane cannot be split; fix the cause and run hb lane check again, or remove the lane with hb lane drop and rebuild it with hb lane prep ' + task;
@@ -673,7 +674,9 @@ export function laneCheck(project) {
           for (const { file, task } of own) {
             const r = soloRun(project, lane.id, file, { results: path.join(hostFolder, 'own.json'), singleTest, cwd: wt, execution, keepOutput, env: { ...env, ...admitted } });
             const verdict = r.timedOut ? 'unknown' : r.listed ?? 'unknown';
-            lines.push(`own test file ${file} (${task}): ${verdict}, exit ${r.exitCode ?? 'none'} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}`);
+            // DH-2184: with no checkSetup, a project that links its dependencies in its tier commands has none here yet.
+            const hint = verdict === 'unknown' && !checkSetup ? `; it listed no results, so it may not have started for want of a check setup (${SETUP_DOC})` : '';
+            lines.push(`own test file ${file} (${task}): ${verdict}, exit ${r.exitCode ?? 'none'} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}${hint}`);
             if (verdict !== 'failed') continue;
             records.push(hostCheckRecord({
               name: 'own tests', command: singleTest.map((x) => (x === '{test}' ? file : x)), candidate, execution, exitCode: r.exitCode || 1, durationMs: r.durationMs,
@@ -725,7 +728,8 @@ export function laneCheck(project) {
       const ok = records.length === list.length && records.every((r) => r.exitCode === 0);
       const sensitive = loadSensitiveOf(records);
       if (sensitive.length) lines.push(loadSensitiveLine(sensitive));
-      if (ownFailed) lines.push(`the own test file ${ownFailed} failed, so the quick tier, the changed tier and the whole suite did not run`);
+      const noSetup = ownFailed && !checkSetup ? `the lane ran ${ownFailed} with no check setup, so the failure can be a missing setup rather than the code (${SETUP_DOC})` : null;
+      if (ownFailed) lines.push(`the own test file ${ownFailed} failed, so the quick tier, the changed tier and the whole suite did not run`, ...(noSetup ? [noSetup] : []));
       if (quickFailed) lines.push('the quick tier failed, so the changed tier and the whole suite did not run');
       if (changedFailed) lines.push('the changed tier (afterFix) failed, so the whole suite did not run');
       // The suspects: the first merge that fails the file run alone (none when it fails at the base), else the tasks whose
@@ -735,7 +739,7 @@ export function laneCheck(project) {
       const suspects = bisect ? (bisect.task ? [bisect.task] : [])
         : failure === null ? [] : steps.filter((s) => out(project, 'diff', '--name-only', s.base, s.merge).split('\n').some((f) => f && failure.includes(f))).map((s) => s.task);
       if (bisect) lines.push(bisect.task ? `bisected: ${bisect.file} passes alone at the lane's base and fails first at the merge of ${bisect.task} (${short(bisect.merge)})`
-        : `bisected: ${bisect.file} already fails alone at the lane's base ${short(bisect.base)}; the failure predates the lane, so no task of the lane is named`);
+        : `bisected: ${bisect.file} already fails alone at the lane's base ${short(bisect.base)}; the failure predates the lane, so no task of the lane is named${noSetup ? `; ${noSetup}` : ''}`);
       // Each suspect's claimant and the route that repairs it, printed and never started (DH-1291). A lane's task is at
       // VERIFY, which hb run hornbook-task refuses, so the route sends it back first (DH-1444).
       for (const id of suspects) {

@@ -70,9 +70,11 @@ export function fenceSuccessor(project, { expectRelease, expectHb, carried }, re
 }
 
 // DH-1607: after the release and the one spawn, whether the spawned child took over: one line, printed and never written,
-// since the status file now belongs to whoever holds the lock. Proof is the lock holder answering with the child's pid
-// and the status naming that pid and the expected release; the child's exit, another holder or TAKEOVER_MS end it.
-async function takeover(project, child, release, { say, clock, sleep, probe, readStatus }) {
+// since the status file now belongs to whoever holds the lock. Proof (DH-2204) is the lock answering with the child's pid
+// or the status naming the child's pid, whatever its release or phase: only the lock holder writes the status, and the
+// child's fence refused a wrong release before its lock, so a child too busy to answer the probe still counts. The
+// child's exit, another pid answering the lock or TAKEOVER_MS end it.
+async function takeover(project, child, { say, clock, sleep, probe, readStatus }) {
   const deadline = clock() + TAKEOVER_MS;
   const pid = child.pid;
   let exited = child.exitCode ?? child.signalCode ?? null;
@@ -84,10 +86,7 @@ async function takeover(project, child, release, { say, clock, sleep, probe, rea
     if (holder && !(holder instanceof Error) && holder.pid !== null && holder.pid !== pid) {
       return needs(`pump ${holder.pid} holds the project's pump lock, not the successor pump ${pid} this pump started`);
     }
-    if (holder?.pid === pid) {
-      const status = readStatus(project);
-      if (status?.pid === pid && status.release === release) return say(`handed over to pump ${pid}`);
-    }
+    if (holder?.pid === pid || readStatus(project)?.pid === pid) return say(`handed over to pump ${pid}`);
     if (clock() >= deadline) return needs(`the successor pump ${pid} did not take over within ${TAKEOVER_MS / 60000} minutes`);
     await sleep(TAKEOVER_CHECK_MS);
   }
@@ -111,7 +110,7 @@ export async function handOver(project, args, held, {
         ended = true;
         await held.end({ phase: 'handoff', endedReason: 'handoff', unmet: null, ...expect });
         const child = await spawn({ ...args, ...expect, carried });
-        await takeover(project, child, expect.expectRelease, { say, clock, sleep, probe, readStatus });
+        await takeover(project, child, { say, clock, sleep, probe, readStatus });
         return;
       }
       if (clock() >= deadline) {

@@ -113,7 +113,7 @@ test('the own test file runs under the lane\'s slot', () => {
 
 // DH-2184: with no checkSetup the own test file may run with nothing set up, so its unknown and failed lines say so.
 const HINT = 'docs/guide/checks.md "Check setup"';
-const withSetup = (p) => fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/check-setup.json'), JSON.stringify([process.execPath, '-e', '']));
+const withSetup = (p) => fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/check-setup.json'), JSON.stringify([process.execPath, '-e', '0']));
 
 test('an unknown own test file names the check setup only when the release sets none', () => {
   const p = lane();

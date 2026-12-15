@@ -55,6 +55,8 @@ Best next moves
   2. record run 1a2b3c4d of DH-9 (3 finished runs wait to be recorded; this hornbook-task run ended completed 5h 00m ago): hb run --check 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d --as <you>
 ```
 
+While the pump's workflow plugin refusal is the newest launch outcome in `runs.jsonl`, the move `accept Claude Code's workspace trust in the main checkout` with `hb trust <main checkout>` comes before every kind below (see [When workspace trust stops every pump start](pump-plugin-refusal.md)).
+
 **The ranking.** The first applicable kinds come first, and the list stops at three:
 
 1. Landing is the bottleneck (the `bottleneck: landing` line above) and no lane is open: `hb lane prep <ids>` with the tasks at VERIFY the pump's lane would take: highest priority first, ledger order within a priority, paused tasks skipped, up to `pump.lane` in `hornbook.json` (default 5). When landing is not the bottleneck, the same move comes first while a pump runs without landing (working or idle, started without `--land`), no lane is open and a finished task has waited 2 hours or more at VERIFY (`oldestVerify` above). Its reason names that task and its wait, and says that `hb pump --land` lands such tasks itself, for example `land 2 tasks at VERIFY in one lane (DH-2 has waited 3h 00m at VERIFY and the pump is idle without landing; hb pump --land lands such tasks itself): hb lane prep DH-2 DH-3`. A stopped pump, a pump that lands, or a pump whose settings are unknown gets no such move.

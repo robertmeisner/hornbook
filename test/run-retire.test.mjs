@@ -11,7 +11,7 @@ import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { publishStandInState, standInSource } from './archon-stand-in.mjs';
 import { retireSettledRun } from '../src/archon.mjs';
-import { brief, briefText } from '../src/brief.mjs';
+import { brief, briefText, toRecordOf } from '../src/brief.mjs';
 import { projectRuns } from '../src/pump.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
@@ -159,5 +159,26 @@ describe('a settled run whose provenance names a release hb cannot verify', () =
     assert.equal(rest.length, 0, 'exactly one line');
     assert.ok(written.reason.startsWith('too old to check'), written.reason);
     assert.match(written.reason, /release gone-1\.0\.0 named in provenance\.json is not installed/);
+  });
+
+  test('a failed run whose release folder holds files but no release.json is retired and leaves the brief', () => {
+    const REMNANT = 'eeeeeeee-5555-4555-8555-555555555555';
+    const remnant = path.join(p, '.harness/releases/remnant-0.1.7');
+    fs.mkdirSync(remnant, { recursive: true });
+    fs.writeFileSync(path.join(remnant, 'harness.lock.json'), '{}');
+    fs.writeFileSync(path.join(remnant, 'harness-settings.json'), '{}');
+    const failed = { ...row, id: REMNANT, workflow_name: 'hornbook-task', status: 'failed', transcript_path: path.join(root, 'logs', `${REMNANT}.jsonl`) };
+    publishStandInState(fs, STATE, { runs: [row, failed] });
+    const dir = path.join(root, 'artifacts/runs', REMNANT);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify({ release: 'remnant-0.1.7', lockFingerprint, builder, baseline }));
+    const listed = () => toRecordOf({ project: p, listing: [failed], backlog: { runs: [] } }).map((r) => r.run);
+    assert.deepEqual(listed(), [REMNANT], 'the brief lists it before the retirement');
+    const line = retireSettledRun(p, { runId: REMNANT, actor: BY, reason: 'too old to check', runs: [failed] });
+    assert.equal(line.retired, true);
+    const mine = lines(p).filter((l) => l.run === REMNANT);
+    assert.equal(mine.length, 1, 'exactly one line');
+    assert.match(mine[0].reason, /release remnant-0\.1\.7 named in provenance\.json is not installed/);
+    assert.deepEqual(listed(), [], 'the brief no longer lists it');
   });
 });

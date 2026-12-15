@@ -435,7 +435,9 @@ export function releaseJev(dir, release) {
 export function readRelease(project, id) {
   const dir = releasePath(project, id);
   // The id can come from a run's own files, so it must name a folder directly under releases.
-  if (!/^[\w+-][\w.+-]*$/.test(id) || !exists(path.join(dir, 'release.json'))) return { missing: true };
+  if (!/^[\w+-][\w.+-]*$/.test(id)) return { missing: true };
+  // A folder that lost its release.json is still missing, but its top-level entries say what is left (DH-2201).
+  if (!exists(path.join(dir, 'release.json'))) return fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() ? { missing: true, entries: fs.readdirSync(dir).sort() } : { missing: true };
   const release = readJson(path.join(dir, 'release.json'));
   // A release with the built-in guide leaves its skills/hb-guide out of the hash, as buildRelease does. Older releases
   // hash every file, including a component's own skill named hb-guide, which has a component entry.

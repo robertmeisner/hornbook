@@ -96,7 +96,7 @@ test('selects a release and host from the recorded run baseline', () => {
   assert.throws(() => hostRelease(project), /active release differs/);
   assert.deepEqual(hostRelease(project, { baseline, provenance }).builder, active.builder);
   fs.renameSync(path.join(rel, 'release.json'), path.join(project, 'saved-release.json'));
-  assert.throws(() => hostRelease(project, { baseline, provenance }), /release test is missing/);
+  assert.throws(() => hostRelease(project, { baseline, provenance }), /release test folder \.harness\/releases\/test has no release\.json/);
   fs.renameSync(path.join(project, 'saved-release.json'), path.join(rel, 'release.json'));
   fs.writeFileSync(path.join(rel, 'extra'), 'tampering');
   assert.throws(() => hostRelease(project, { baseline, provenance }), /release test is altered/);

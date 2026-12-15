@@ -10,7 +10,7 @@ import { ledgerProblems, readActive, readRelease } from './project.mjs';
 import { lockFingerprint } from './resolve.mjs';
 import { toolBinPath, toolPath } from './tools.mjs';
 import { copyFile, git, hashFile, sha256, storeDir, treeHash, walk } from './util.mjs';
-import { RELEASE_LOCK, showState, workflowLayout } from './names.mjs';
+import { RELEASE_LOCK, showState, stateRel, workflowLayout } from './names.mjs';
 
 const hostFiles = (root) => walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
 const required = ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json'];
@@ -232,9 +232,11 @@ export function releaseAnchor(project, { baseline, provenance, integrationRef, h
 
 // Bind the host to the activation at the run's own Git baseline (or its release anchor), not the unhashed release.json builder.
 export function hostRelease(project, { baseline = 'HEAD', provenance, query = false, integrationRef, head } = {}) {
-  const refuse = (why) => { throw new Error(`${why}; restore the recorded release and its baseline before retrying`); };
+  // `retirable` marks a refusal hb run --retire settles for an ended run: its release or baseline commit is not here.
+  const refuse = (why, retirable = false) => { throw Object.assign(new Error(`${why}; restore the recorded release and its baseline before retrying`), retirable ? { retirable } : {}); };
   if (baseline !== 'HEAD' && !/^[a-f0-9]{40,64}$/.test(baseline ?? '')) refuse('run baseline is missing or ambiguous');
   const anchor = provenance ? releaseAnchor(project, { baseline, provenance, integrationRef, head }) : baseline;
+  if (anchor !== 'HEAD' && !git(project, 'cat-file', '-e', `${anchor}^{commit}`).ok) refuse(`run baseline commit ${anchor} is not in this checkout`, true);
   const at = (file) => {
     const result = showState((spec) => git(project, 'show', spec), anchor, `${file}.json`);
     if (!result.ok) refuse(`run baseline has no ${file} record`);
@@ -250,7 +252,11 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
   }
   let found;
   try { found = readRelease(project, active.release); } catch { refuse(`release ${active.release} is altered or unreadable`); }
-  if (found.missing) refuse(`release ${active.release} is missing`);
+  if (found.missing) {
+    const { entries } = found;
+    const held = entries && (entries.length ? `it holds ${entries.slice(0, 10).join(', ')}${entries.length > 10 ? ` and ${entries.length - 10} more` : ''}` : 'it is empty');
+    refuse(entries ? `release ${active.release} folder ${stateRel(project, `releases/${active.release}`)} has no release.json (${held})` : `release ${active.release} is missing`, true);
+  }
   if (found.mismatch || found.release.id !== active.release || found.release.content !== active.content || found.release.lockFingerprint !== active.lockFingerprint) refuse(`release ${active.release} is altered`);
   const problems = ledgerProblems(found.release, found.dir, ledger, project);
   if (problems.length) refuse(`release ${active.release} differs from the baseline ledger: ${problems.join(', ')}`);

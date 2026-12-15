@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { sha256 } from './format.mjs';
+import { outsideRepository } from './groom.mjs';
 import { gitEnv, spawnGit } from './ledger.mjs';
 import { DISPOSITIONS, STAGE } from './state.mjs';
 
@@ -67,9 +68,41 @@ export function checkProposal(bytes, { run, task, subject, taskVersion, selectio
   return { proposal, digest, problems };
 }
 
+// The git checkouts beside the project that a task's paths name (DH-2195), as [{ label, dir }]: a path resolved from the
+// main checkout that lies in another checkout (`../cori-schema/...`), or one whose first folder is missing in the main
+// checkout while a checkout of that name sits beside it (`cori-schema/...` with `../cori-schema`).
+export function siblingCheckouts(project, paths) {
+  const top = (dir) => {
+    // A path the task has yet to create is looked up from its nearest existing folder.
+    while (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory() && path.dirname(dir) !== dir) dir = path.dirname(dir);
+    const res = spawnGit(['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', env: gitEnv(), windowsHide: true }, { allowFail: true });
+    return res.status === 0 ? fs.realpathSync(res.stdout.trim()) : null;
+  };
+  const own = top(project), found = new Map();
+  for (const p of Array.isArray(paths) ? paths.filter((x) => typeof x === 'string' && x) : []) {
+    let dir = null;
+    if (outsideRepository(project, p)) dir = top(path.resolve(project, p));
+    else {
+      const first = p.split(/[\\/]/)[0], beside = path.resolve(path.dirname(project), first);
+      if (first && first !== '.' && !fs.existsSync(path.join(project, first)) && fs.existsSync(beside) && top(beside) === fs.realpathSync(beside)) dir = top(beside);
+    }
+    if (dir && dir !== own) found.set(dir, { label: path.basename(dir), dir });
+  }
+  return [...found.values()];
+}
+
 // Evidence references are run artifacts ("evidence/<file>") or git blobs ("<commit>:<path>[:<line>]"); each must resolve.
-export function evidenceProblems(proposal, { artifacts, repo }) {
+// A blob is looked up in the repository, then, given the main checkout as project, in each sibling checkout the task's
+// paths in the run's evidence/task.json name.
+export function evidenceProblems(proposal, { artifacts, repo, project }) {
   const problems = [];
+  let places;
+  const lookIn = () => {
+    if (places) return places;
+    let paths = [];
+    if (project) try { paths = JSON.parse(fs.readFileSync(path.join(artifacts, 'evidence', 'task.json'), 'utf8')).meta?.paths; } catch { /* no task copy: the project only */ }
+    return (places = [{ label: 'the project', dir: repo }, ...(project ? siblingCheckouts(project, paths) : [])]);
+  };
   for (const f of proposal.findings ?? []) for (const ref of Array.isArray(f.evidence) ? f.evidence : []) {
     const where = `${key(f)}: evidence ${ref}`;
     if (typeof ref !== 'string') { problems.push(`${key(f)}: evidence must be strings`); continue; }
@@ -80,8 +113,12 @@ export function evidenceProblems(proposal, { artifacts, repo }) {
     }
     const m = ref.match(/^([0-9a-f]{7,64}):([^:]+?)(?::(\d+))?$/);
     if (!m) { problems.push(`${where} is neither evidence/<file> nor <commit>:<path>[:<line>]`); continue; }
-    const blob = spawnGit(['cat-file', 'blob', `${m[1]}:${m[2]}`], { cwd: repo, maxBuffer: 1 << 28, env: gitEnv(), windowsHide: true }, { allowFail: true });
-    if (blob.status !== 0) problems.push(`${where} does not resolve`);
+    let blob = null;
+    for (const { dir } of lookIn()) {
+      const res = spawnGit(['cat-file', 'blob', `${m[1]}:${m[2]}`], { cwd: dir, maxBuffer: 1 << 28, env: gitEnv(), windowsHide: true }, { allowFail: true });
+      if (res.status === 0) { blob = res; break; }
+    }
+    if (!blob) problems.push(`${where} does not resolve in ${lookIn().map((p) => p.label).join(' or in ')}`);
     else if (m[3] && (Number(m[3]) < 1 || Number(m[3]) > blob.stdout.toString('utf8').split('\n').length)) problems.push(`${where}: line ${m[3]} is past the end of the file`);
   }
   return problems;

@@ -252,19 +252,23 @@ export function takeActivationLock(project, actor = 'activation', { waitMs = 300
 // The scoped read supplies attribution when the run's original checkout has gone. The all-projects read covers
 // registrations made from linked worktrees with a different Archon project ID.
 // An unregistered project gets a fallback run list; with a task id the refusal names the run that registers it (DH-1326).
-export const inventoryRefusal = (res, id) => `cannot establish complete Archon run inventory; nothing launched${res?.scopeFallback === true && id ? `; ${registerHint(id)}` : ''}`;
+export const INVENTORY_REFUSAL = 'cannot establish complete Archon run inventory; nothing launched';
+export const inventoryRefusal = (res, id) => `${INVENTORY_REFUSAL}${res?.scopeFallback === true && id ? `; ${registerHint(id)}` : ''}`;
 
 export function taskLaunchInventory(project, id, read, { scopedOnly = false } = {}) {
   const own = repositoryOf(path.resolve(project));
   if (!own) throw new Error('cannot verify repository identity for Archon run inventory; nothing launched');
   const list = (all) => {
     let res;
-    for (let limit = 1000; limit <= 100000; limit *= 10) {
-      res = undefined;
-      try { res = read(project, ['workflow', 'runs', ...(all ? ['--all'] : []), '--limit', String(limit)]); } catch { /* refuse below */ }
-      if (!Array.isArray(res?.runs) || !Number.isSafeInteger(res.total) || res.total < res.runs.length) break;
-      if (res.runs.length === res.total && new Set(res.runs.map((row) => row?.id)).size === res.total) return res;
-      if (res.runs.length < limit) break;
+    // A failed or incomplete listing is read whole once more before the refusal: one slow read under load (DH-2205).
+    for (let pass = 0; pass < 2; pass++) {
+      for (let limit = 1000; limit <= 100000; limit *= 10) {
+        res = undefined;
+        try { res = read(project, ['workflow', 'runs', ...(all ? ['--all'] : []), '--limit', String(limit)]); } catch { /* refuse below */ }
+        if (!Array.isArray(res?.runs) || !Number.isSafeInteger(res.total) || res.total < res.runs.length) break;
+        if (res.runs.length === res.total && new Set(res.runs.map((row) => row?.id)).size === res.total) return res;
+        if (res.runs.length < limit) break;
+      }
     }
     throw new Error(inventoryRefusal(res, id));
   };

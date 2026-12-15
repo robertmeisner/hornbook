@@ -11,7 +11,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runMessageRoute, STATUS_READ_MS, unconfirmedCleanup, withRecordLock, withRunHome, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
+import { withArchonHome } from './archon-home.mjs';
 import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
@@ -40,11 +41,16 @@ const proof = (token, challenge, status) => createHmac('sha256', token).update(`
 const cancelProof = (token, challenge, status) => createHmac('sha256', token).update(`${challenge}:${status}:stopped-by-cancel`).digest('hex');
 
 // When no supervisor answers, a run Archon shows as running whose process is gone gets the one step that works
-// (DH-1969); any other run, or one that cannot be read, keeps the reason.
+// (DH-1969); a paused run keeps the reason and gains its ways out (DH-2185); any other run, or one that cannot be read,
+// keeps the reason.
 function noSupervisor(project, run, actor, reason) {
-  let detail = null;
-  try { detail = withRunHome(project, run, () => archonJson(project, ['workflow', 'get', run], STATUS_READ_MS)); } catch { /* the reason alone */ }
-  return new Error(detail?.status === 'running' && ownerGone(detail) ? goneAnswer(run, detail.workflow_name, actor) : reason);
+  try {
+    const found = runHomeFor(project, run);
+    const detail = found ? withArchonHome(found, () => archonJson(project, ['workflow', 'get', run], STATUS_READ_MS)) : archonJson(project, ['workflow', 'get', run], STATUS_READ_MS);
+    if (detail?.status === 'running' && ownerGone(detail)) return new Error(goneAnswer(run, detail.workflow_name, actor));
+    if (detail?.status === 'paused') return new Error(pausedAnswer(project, run, detail, found, actor, reason));
+  } catch { /* the reason alone */ }
+  return new Error(reason);
 }
 
 // A live connection, rather than a PID, identifies the supervisor even if an old PID has been reused. A run continued by

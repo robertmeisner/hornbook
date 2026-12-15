@@ -15,6 +15,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { listenOn, socketAddress } from './socket-address.mjs';
 import { armStallDump } from './stall-dump.mjs';
 import { runWorkflow, staleRuns, unconfirmedCleanup } from '../src/archon.mjs';
+import { engineHome } from '../src/archon-home.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
@@ -655,6 +656,24 @@ test('cancellation refuses a stale supervisor identity without signalling its re
   assert.ok(alive(process.pid));
 });
 
+
+// DH-2185: a paused run whose supervisor has gone keeps the reason and names the ways out, for the home that holds it.
+test('cancelling a paused run whose supervisor does not answer names check, its worktree, the abandon command for its home and retire', async (t) => {
+  const engine = engineHome('test');
+  fs.mkdirSync(engine, { recursive: true });
+  t.after(() => fs.rmSync(engine, { recursive: true, force: true }));
+  const wt = path.join(root, 'paused-worktree');
+  state([{ id: UUID, workflow_name: 'hornbook-task', status: 'paused', working_path: wt }]);
+  fs.writeFileSync(path.join(p, '.harness/runs.jsonl'), JSON.stringify({ launch: 'gone', run: UUID, host: os.hostname(), token: randomBytes(12).toString('hex') }) + '\n');
+  const { cancelDetached } = await import('../src/detach.mjs');
+  await assert.rejects(cancelDetached(p, UUID, { actor: 'claude:coord' }), (err) => {
+    assert.match(err.message, /^cannot confirm supervisor cancellation/);
+    for (const part of [`hb run --check ${UUID} --as claude:coord`, wt, `ARCHON_HOME="${engine}" "${bin}" workflow abandon ${UUID}`, `hb run --retire ${UUID}`]) assert.ok(err.message.includes(part), `${part} in: ${err.message}`);
+    return true;
+  });
+  assert.equal(calls('abandon').length, 0);
+  assert.equal(calls('cancel').length, 0);
+});
 
 test('a stale endpoint cannot impersonate a supervisor acknowledgement', async (t) => {
   const token = randomBytes(12).toString('hex');

@@ -191,30 +191,44 @@ export function engineOf(project, dir) {
 }
 
 // A confirmed launch home settles the route. Otherwise check every known home for ambiguity.
+// A home outside the known ones, which only the launch line records, is tried last when its folder exists (DH-2185).
 export function runHomeFor(project, runId, { timeout = STATUS_READ_MS } = {}) {
   if (boundBin() && boundHome()) return { home: boundHome(), bin: boundBin(), version: null };
   const homes = engineHomes();
   let recorded;
   if (homes.length > 1) {
-    try { recorded = launchLine(project, row => row.run === runId && row.archonHome)?.archonHome; }
-    catch { /* An unreadable journal leaves discovery to the engines. */ }
+    recorded = recordedHome(project, runId);
     const index = homes.findIndex(h => h.home === recorded);
     if (index > 0) homes.unshift(...homes.splice(index, 1));
   }
   const matches = [];
   for (const { home, version } of homes) {
-    const bin = engineBinFor(project, version);
-    if (!bin) continue;
-    const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], timeout, { ...archonEnv(version), ARCHON_HOME: home });
-    if (detail?.id !== runId) continue;
-    const match = { home, bin, version, detail };
+    const match = runAtHome(project, runId, home, version, timeout);
+    if (!match) continue;
     if (home === recorded) return match;
     matches.push(match);
   }
   if (matches.length > 1) {
     throw new Error(`run ${runId} is recorded in more than one Archon home (${matches.map((m) => m.home).join(', ')}); the owning route is ambiguous, so nothing was read`);
   }
-  return matches[0] ?? null;
+  if (matches[0]) return matches[0];
+  if (homes.length <= 1) recorded = recordedHome(project, runId);
+  if (!recorded || homes.some((h) => path.resolve(h.home) === path.resolve(recorded))) return null;
+  try { if (!fs.statSync(recorded).isDirectory()) return null; } catch { return null; }
+  const version = path.basename(path.dirname(recorded)) === ENGINE_DIR ? path.basename(recorded) : LEGACY_ENGINE;
+  return runAtHome(project, runId, recorded, version, timeout);
+}
+
+// The Archon home a run's launch line records, or undefined; an unreadable journal leaves discovery to the engines.
+function recordedHome(project, runId) {
+  try { return launchLine(project, row => row.run === runId && row.archonHome)?.archonHome; } catch { return undefined; }
+}
+
+function runAtHome(project, runId, home, version, timeout) {
+  const bin = engineBinFor(project, version);
+  if (!bin) return null;
+  const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], timeout, { ...archonEnv(version), ARCHON_HOME: home });
+  return detail?.id === runId ? { home, bin, version, detail } : null;
 }
 
 // Whether a project has used another engine's home: a row it started there, or an installed (active or historical)
@@ -4430,7 +4444,10 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
       if (recovery) throw e;
       const hold = operatorStops(project).get(runId);
       if (hold && !hold.operatorStopResolution) return { result: operatorStopResult(project, hold, actor) };
-      throw e;
+      if (boundHome()) throw e;
+      // No home answered the run (DH-2185): say so, name the home its launch recorded, and keep Archon's own words.
+      const recorded = recordedHome(project, runId);
+      throw new Error(`run ${runId} is in no Archon home in use${recorded ? `; its launch recorded the Archon home ${recorded}` : ''}: ${e.message}`);
     }
     if (recovery && (detail.id !== runId || detail.workflow_name !== (recovery.workflow ?? 'hornbook-task') || detail.status !== (recovery.status ?? 'failed'))) throw new Error('historical run changed before recording');
     if (reconcile && currentWorkflow(detail.workflow_name) !== INTEGRATE) throw new Error(`--reconcile applies only to ${INTEGRATE} runs; ${runId} is ${detail.workflow_name}`);
@@ -4862,6 +4879,16 @@ export function staleReport(project, runId, detail, { bin, env, readMs = 30000 }
   const owner = detail.metadata?.execution_owner;
   const { text } = abandonAdvice(bin, project, runId, env, readMs);
   return appendAdvice(`run ${runId} (${detail.workflow_name}) is marked ${detail.status} but its owner, process ${owner.pid} on this machine, has gone; release it with: ${releaseCommand(bin, runId, env)}`, text);
+}
+// The answer to a cancel no supervisor confirmed, for a run Archon reports paused (DH-2185): the reason, then the ways out
+// for the home that holds it (found by runHomeFor, else the selected route). It only reads and tells; nothing is abandoned.
+export function pausedAnswer(project, runId, detail, found, actor, reason) {
+  const bin = found?.bin ?? archonBin(project);
+  const env = found ? { ...archonEnv(found.version), ARCHON_HOME: found.home } : archonEnv();
+  const wt = detail.working_path ? ` ${detail.working_path}` : '';
+  return `${reason}; run ${runId} (${detail.workflow_name}) is paused: hb run --check ${runId} --as ${actor} records the pause and names how it goes on. ` +
+    `To give it up, copy the uncommitted files out of its worktree${wt} first, then run: ${releaseCommand(bin, runId, env)}. ${ABANDON_EFFECT} ` +
+    `A run whose task is DONE or CLOSED is settled with hb run --retire ${runId} --as ${actor} --reason "<why>" instead.`;
 }
 export async function waitRun(project, runId, actor, options = {}) {
   // Follow the run in the home that owns it, so a pre-routing 0.14.0 run is still polled and settled after cutover.

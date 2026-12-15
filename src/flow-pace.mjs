@@ -7,12 +7,12 @@ const DAY = 24 * 3600 * 1000;
 const DAYS = 3;
 const OPEN = ['READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY'];
 
-// Each task's first receipt of the given types, in ms.
-function firsts(rows, types) {
+// Each task's first receipt of the given types (and that `keep` accepts), in ms.
+function firsts(rows, types, keep = () => true) {
   const first = new Map();
   for (const r of rows) {
     const at = Date.parse(r.at);
-    if (!types.includes(r.type) || !Number.isFinite(at)) continue;
+    if (!types.includes(r.type) || !keep(r) || !Number.isFinite(at)) continue;
     if (!(first.get(r.task) <= at)) first.set(r.task, at);
   }
   return [...first.values()];
@@ -56,6 +56,36 @@ export function flowFacts(historyRows, tasks, now) {
     : { days: Math.ceil(open / rate.perDay), ...(open < rate.perDay ? { hours: Math.ceil((open * 24) / rate.perDay) } : {}), open, perDay: rate.perDay, rate: which };
   return { days: DAYS, now, started, landed, stages, open, verify, behind, bottleneck, estimate, oldestVerify: oldestVerify(historyRows, tasks) };
 }
+
+// DH-2196: the receipt that moves a task on from each in-flight stage; VERIFY's is flowFacts' landed.
+const LEAVES = {
+  REFINING: [['po-decision'], (r) => r.outcome === 'approve'],
+  READY: [['claim']],
+  IMPLEMENTING: [['run']],
+  REVIEW: [['review', 'recheck'], (r) => r.type === 'review' || r.subject === 'code'],
+  VERIFY: [['verify', 'direct']],
+  ACCEPTANCE: [['owner-decision']],
+};
+
+// The stage where work piles up, `{ stage, note }`, or null: of the stages holding at least 3 waiting tasks (not paused,
+// no children) and more than a day of them at the pace tasks left the stage in the last 3 days, VERIFY when flowFacts
+// names landing the bottleneck, else the most days, then the most waiting, then the later stage.
+export function pileUp(historyRows, tasks, now) {
+  const facts = flowFacts(historyRows, tasks, now);
+  const end = Date.parse(now);
+  const piles = Object.entries(LEAVES).map(([stage, [types, keep]], order) => {
+    const waiting = tasks.filter((t) => t.stage === stage && t.condition !== 'PAUSED' && !t.children?.length).length;
+    const left = pace(firsts(historyRows, types, keep), end).total;
+    return { stage, order, waiting, left, days: left ? (waiting * DAYS) / left : Infinity };
+  }).filter((p) => p.waiting >= 3 && p.days > 1);
+  const verify = facts.bottleneck && piles.find((p) => p.stage === 'VERIFY');
+  const top = verify || piles.sort((a, b) => b.days - a.days || b.waiting - a.waiting || b.order - a.order)[0];
+  if (!top) return null;
+  return { stage: top.stage, note: `${top.waiting} waiting, ${top.left ? `about ${Math.ceil(top.days)} days at this pace` : `none moved on in ${DAYS} days`}` };
+}
+
+// The project's ledger history at the page's revision, the read hb ui's Overview and Pipeline share.
+export const ledgerHistory = (p) => ['history', '--ref', p.ledger, '--no-fetch'];
 
 export function flowLines(f) {
   const [n, unit] = f.estimate.hours ? [f.estimate.hours, 'hour'] : [f.estimate.days, 'day'];

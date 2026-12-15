@@ -8,11 +8,11 @@ Pipeline reads the task list, lane state files and review records. Decisions are
 
 ### What it shows
 
-See where the tasks stand, what the open lane holds and which reviewed tasks wait to land. The stage strip, the same as on the project's Overview: one tile per open [stage](glossary.md#stage) from IDEA to ACCEPTANCE with its task count; done and closed tasks are left out. The stages where work is in flight, REFINING to ACCEPTANCE, each carry a bar scaled to the largest of their counts, and the fullest of them says `piles up here`. Each tile is a link to that stage's column on the Tasks board.
+See where the tasks stand, what the open lane holds and which reviewed tasks wait to land. The stage strip, the same as on the project's Overview: one tile per open [stage](glossary.md#stage) from IDEA to ACCEPTANCE with its task count; done and closed tasks are left out. The stages where work is in flight, REFINING to ACCEPTANCE, each carry a bar scaled to the largest of their counts, and the stage where work waits longest says `piles up here` with its reason, such as `8 waiting, about 12 days at this pace`. Each tile is a link to that stage's column on the Tasks board.
 
 ### The rule
 
-The counts come from the task list at the page's ledger revision, the same list the Tasks view shows. On a tie for the fullest stage, the later stage piles up, since it is closer to landing.
+The counts come from the task list at the page's ledger revision, the same list the Tasks view shows. A stage piles up only when it holds at least 3 waiting tasks, not paused and not parents, and they would take more than a day at the pace tasks left that stage in the last 3 days (approved, claimed, built, reviewed, landed or accepted). A full stage that keeps moving is not marked. Of several, VERIFY is marked when the Overview's flow line names landing the bottleneck; otherwise the one with the most days of waiting work, then the most waiting tasks, then the later stage, since it is closer to landing. When no stage piles up, or the ledger history cannot be read, no tile is marked.
 
 ### How to use it
 

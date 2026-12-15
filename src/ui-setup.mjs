@@ -100,7 +100,7 @@ const currentShape = (result) => list(obj(obj(result).profiles).profiles).every(
 function doctorFields(report) {
   const d = obj(report), q = obj(d.quota), p = obj(d.profiles);
   return {
-    ...pick(d, ['previous']), versions: pick(d.versions, ['hb']),
+    ...pick(d, ['previous']), versions: pick(d.versions, ['hb', 'order', 'note']),
     components: list(d.components).map((c) => pick(c, ['id', 'installed', 'active', 'authenticated'])),
     quota: { unavailable: Boolean(q.unavailable), rows: list(q.rows).map((r) => pick(r, ['account', 'unknown', 'atLimit', 'usedPercent', 'reset'])) },
     ...(d.profiles && { profiles: { ...pick(p, ['status', 'reason', 'default', 'selectable']), allowed: list(p.allowed).map(prim),
@@ -225,7 +225,7 @@ const facts = (rows) => `<dl class="facts">${rows.map(([k, v]) => `<dt>${esc(k)}
 const table = (head, rows, cls = '') => `<div class="setup-table-wrap${cls ? ` ${cls}` : ''}"><table class="setup-table"><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td data-label="${esc(head[i] ?? '')}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 const SET = 'key found';
 const NOT_SET = 'key not found';
-const TONE = { 'signed in': 'ok', present: 'ok', ready: 'ok', [SET]: 'ok', 'Pi runtime ready': 'ok', 'signed out': 'bad', 'Pi runtime unavailable': 'bad', missing: 'bad', unavailable: 'bad', [NOT_SET]: 'bad', problem: 'bad' };
+const TONE = { 'signed in': 'ok', present: 'ok', ready: 'ok', [SET]: 'ok', 'Pi runtime ready': 'ok', 'signed out': 'bad', 'Pi runtime unavailable': 'bad', missing: 'bad', unavailable: 'bad', [NOT_SET]: 'bad', problem: 'bad', 'older than the builder': 'bad' };
 const state = (text, title) => chip(text, `state${TONE[text] ? ` ${TONE[text]}` : ''}`, title);
 const dash = '<span class="none">&mdash;</span>';
 const COMPUTING = 'being computed';
@@ -283,6 +283,15 @@ function updatesRow(status) {
   return `${parts.length ? `${state('newer')} ${parts.join(' and ')}` : state('current')}${checkedAt(entry.checkedAt)}`;
 }
 
+// DH-2181: the code hbId puts in brackets is a fingerprint of hb's files, not a commit, so it is named; an hb newer or
+// older than the release's builder is marked, with doctor's note on what that means as the mark's title.
+const ORDER_MARK = { newer: 'newer than the builder', older: 'older than the builder' };
+function readingRow(v) {
+  const [, version, code] = /^(.*) \(([^()]+)\)$/.exec(plain(v.hb)) ?? [];
+  const value = code ? `${esc(version)} <span class="none">fingerprint ${esc(code)}</span>` : shown(v.hb);
+  return ORDER_MARK[v.order] ? `${value} ${state(ORDER_MARK[v.order], plain(v.note))}` : value;
+}
+
 function releasePart(project, { release, doctor, updates, change }) {
   const r = obj(release.value);
   const v = obj(doctor.value?.versions);
@@ -291,7 +300,7 @@ function releasePart(project, { release, doctor, updates, change }) {
     rows.push(['Release version', shown(r.version)], [change ? 'Snapshot builder' : 'Built by hb', shown(obj(r.builder).version)]);
     if (plain(obj(r.builder).revision)) rows.push(['Builder revision', esc(plain(r.builder.revision))]);
   }
-  if (doctor.value) rows.push(['Previous release', shown(doctor.value.previous ?? 'none')], ['hb reading it now', shown(v.hb)]);
+  if (doctor.value) rows.push(['Previous release', shown(doctor.value.previous ?? 'none')], ['hb reading it now', readingRow(v)]);
   else if (doctor.pending) rows.push(['Previous release', computing], ['hb reading it now', computing]);
   if (updates) rows.push(['Updates on GitHub', updatesRow(updates)]);
   return part(project, { id: 'release', title: change ? 'Release and builder at startup' : 'Release and builder', sources: [release, doctor], body: facts(rows) });

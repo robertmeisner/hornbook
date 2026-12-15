@@ -68,7 +68,7 @@ When the profile runs use cannot run, start the next run on the profile the next
 
 ### What it shows
 
-The active release, its version, the hb version and revision that built it, the previous release, the hb version reading it now, and Updates on GitHub: whether the GitHub origin of the hb source checkout has a newer release, newer source, both, or neither (current), or why it could not be checked, with when it was checked. When the lookup needs sign-in, the row says how to check by hand with `git ls-remote` where you are signed in to GitHub.
+The active release, its version, the hb version and revision that built it, the previous release, the hb version reading it now with the fingerprint of its files (a twelve-character code, not a git commit), a mark when that hb is newer or older than the builder, and Updates on GitHub: whether the GitHub origin of the hb source checkout has a newer release, newer source, both, or neither (current), or why it could not be checked, with when it was checked. When the lookup needs sign-in, the row says how to check by hand with `git ls-remote` where you are signed in to GitHub.
 
 ### The rule
 
@@ -76,7 +76,7 @@ The release facts come from the active release's own record and the previous rel
 
 ### How to use it
 
-Check that the active release is the one you expect after an activation, and name it when you report a problem. To look for newer pinned versions, follow the update guide its row in Sources and guides links to (`hb outdated`).
+Check that the active release is the one you expect after an activation, and name it when you report a problem. A release built by an older hb keeps working: the project's coordinator takes the newer hb with a new release (`hb upgrade --bump patch`). An hb older than the builder refuses every command but the way out until hb itself is updated. To look for newer pinned versions, follow the update guide its row in Sources and guides links to (`hb outdated`).
 
 ## Components
 

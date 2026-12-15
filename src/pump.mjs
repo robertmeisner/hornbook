@@ -1191,7 +1191,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         runs.push({ id: s.run, workflow: RETRO, task: null, status: 'running', live: true, stale: false, started: now, ended: now });
       } else if (!s?.noWork) {
         holdAnswer(null, 'the delivery retrospective that answered without a run');
-        need(`start:${RETRO}:${due.since}`, `the delivery retrospective did not start: ${String(s?.error ?? 'no reason given').slice(0, 300)}; start it with hb run ${RETRO} --as ${actor}`);
+        need(`start:${RETRO}:${due.since}`, `the delivery retrospective did not start: ${String(s?.error ?? 'no reason given').slice(0, 300)}; start it with hb run ${RETRO}${onProfile} --as ${actor}`);
       }
     }
   }

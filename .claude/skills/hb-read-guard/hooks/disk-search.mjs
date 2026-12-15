@@ -1,7 +1,8 @@
-// DH-1987: refuses a Bash find from the root folder without -xdev or -mount, which crosses into mounted drives (/mnt/c under
-// WSL) and can hold a workflow step open long after its answer. DH-2207: also refuses one from the home folder or a folder above
-// it, -xdev or not, which reads every project and run record on the machine. hooks.json runs it only for commands holding `find `. It exits 0
-// on every path and prints nothing for any other command, so malformed input never blocks.
+// DH-1987: refuses a Bash find from the root folder, which crosses into mounted drives (/mnt/c under WSL) and can hold a workflow
+// step open long after its answer. DH-2207: also refuses one from the home folder or a folder above it, -xdev or not, which reads
+// every project and run record on the machine. DH-2211: a find from / reads the home folder too, so -xdev or -mount no longer lets
+// it through. hooks.json runs it only for commands holding `find `. It exits 0 on every path and prints nothing for any other
+// command, so malformed input never blocks.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -26,7 +27,7 @@ function commands(text) {
   return out;
 }
 
-const ROOT = 'hb: refused, because `find /` searches every mounted drive (under WSL the whole Windows disk at /mnt/c) and can hold this step open long after your answer. Name the folder you mean, for example `find . -name x` or `find /usr -name x`, or stay on this disk with `find / -xdev -name x`.';
+const root = (project) => `hb: refused, because a find from the top of the disk reads your whole home folder, every project and run record on this machine, -xdev or not, and without it every mounted drive too (under WSL the whole Windows disk at /mnt/c), so it can hold this step open long after your answer. Name the folder you mean, for example \`find ${project} -name x\`, a system folder such as \`find /usr -name x\`, or a folder below your home folder.`;
 const clean = (p) => path.posix.normalize(p).replace(/(.)\/+$/, '$1');
 const HOME = clean(process.env.HOME || '/');
 
@@ -37,18 +38,17 @@ function aboveHome(start) {
   return HOME !== '/' && p.startsWith('/') && p !== '/' && (p === HOME || HOME.startsWith(`${p}/`));
 }
 
-// The refusal for one simple command when it is a find from / without -xdev or -mount, or from the home folder or above it.
+// The refusal for one simple command when it is a find from /, or from the home folder or above it, -xdev or not.
 function refusal(words, project) {
   let i = 0;
   while (/^\w+=/.test(words[i] ?? '')) i++;
   if (/^(hb-)?rtk$/.test(words[i] ?? '')) i += words[i + 1] === 'proxy' ? 2 : 1;
   if (!/(^|\/)find$/.test(words[i] ?? '')) return '';
   const args = words.slice(i + 1);
-  const xdev = args.includes('-xdev') || args.includes('-mount');
   let j = 0;
   while (/^-([HLP]|O\d|D)$/.test(args[j] ?? '')) j += args[j] === '-D' ? 2 : 1;
   for (; j < args.length && !/^[-(!]/.test(args[j]); j++) {
-    if (/^\/+$/.test(args[j]) && !xdev) return ROOT;
+    if (clean(args[j]) === '/') return root(project);
     if (aboveHome(args[j])) return `hb: refused, because \`find ${args[j]}\` reads your whole home folder, every project, build folder and run record on this machine, and keeps the disk busy for minutes, -xdev or not. Search inside the project instead, for example \`find ${project} -name x\`, or name a folder below your home folder.`;
   }
   return '';

@@ -83,6 +83,7 @@ import { intakeGithub } from '../src/intake.mjs';
 import { retroFile, retroList, retroText } from '../src/retro-file.mjs';
 import { optimiseReview, reviewText } from '../src/optimise-review.mjs';
 import { calibrate, calibrateText } from '../src/judge.mjs';
+import { acceptanceLookup, acceptanceOutput } from '../src/acceptance-checks.mjs';
 import { trustReport } from '../src/trust.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { manifestName, manifestPath, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
@@ -903,6 +904,14 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (args.length !== 1 || args[0] !== 'calibrate') throw Object.assign(new Error(`usage: ${HELP.judge}`), { exitCode: 2 });
       const r = await calibrate(project, { count: opts.count, profile: opts.profile, sameModel: Boolean(opts['same-model']), actor: opts.as ?? process.env.HB_ACTOR }, { print: toStderr });
       if (opts.json) show(r); else console.log(calibrateText(r));
+    },
+    // The acceptance packet's test commands for a delivered task (DH-2212); takes no lock, writes nothing, runs no test.
+    acceptance() {
+      if (args.length !== 1) throw Object.assign(new Error(`usage: ${HELP.acceptance}`), { exitCode: 2 });
+      const out = acceptanceOutput(acceptanceLookup(project, args[0]), { json: !!opts.json });
+      process.stdout.write(out.stdout);
+      process.stderr.write(out.stderr);
+      if (out.code) process.exitCode = out.code;
     },
     projects() {
       const rows = projectsList();

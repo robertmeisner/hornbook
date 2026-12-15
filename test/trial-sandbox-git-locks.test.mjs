@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
-import { setupSandbox } from '../src/trial-sandbox.mjs';
+import { setupSandbox, sourceBuilderIdentity } from '../src/trial-sandbox.mjs';
 import { lockFingerprint } from '../src/resolve.mjs';
 import { treeHash } from '../src/util.mjs';
 import { RELEASE_LOCK } from '../src/names.mjs';
@@ -46,4 +46,14 @@ test('the source-builder status check takes no git lock and leaves the index unw
   await assert.rejects(setupSandbox({ candidate, source, fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs }), /identities differ/);
   assert.ok((await fs.readFile(index)).equals(before), 'the status check rewrote the source index');
   await assert.rejects(fs.access(path.join(source, '.git/index.lock')), { code: 'ENOENT' });
+});
+
+test('the source-builder identity names HEAD for a clean tree and no revision for a changed one', async () => {
+  const source = await staleIndexSource();
+  const head = git(source, 'rev-parse', 'HEAD').trim();
+  assert.equal((await sourceBuilderIdentity(source, process.env)).revision, head);
+  await fs.writeFile(path.join(source, 'src/a.mjs'), 'export const a = 2;\n');
+  const changed = await sourceBuilderIdentity(source, process.env);
+  assert.equal(changed.revision, null);
+  assert.equal(changed.version, '1.0.0');
 });

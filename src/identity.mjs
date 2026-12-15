@@ -63,7 +63,8 @@ function headOf(root) {
 // editor's swap file, ignored or not) do not count; else 'files:' and a hash of their files (an hb without git, or with
 // uncommitted changes). revision keeps counting untracked code files, as src/host.mjs and the trial sandbox expect.
 function compute({ writeCache }) {
-  const statusCommand = writeCache ? ['status'] : ['-c', 'core.fsmonitor=false', 'status'];
+  // No optional lock: a status stopped mid-way would leave .git/index.lock in a shared hb clone and refuse its update.
+  const statusCommand = writeCache ? ['--no-optional-locks', 'status'] : ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status'];
   const head = git(builderRoot, 'rev-parse', 'HEAD');
   const status = head.ok ? git(builderRoot, ...statusCommand, '--porcelain', '--untracked-files=no', '--', ...SOURCE) : null;
   const tracked = !!status?.ok && status.stdout.trim() === '';

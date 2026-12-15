@@ -20,6 +20,7 @@ import { engineHome } from '../src/archon-home.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { endRecordedPid } from './started-pid.mjs';
+import { alive, clearRecordLocks, recordHolders } from './run-detach-helpers.mjs';
 import { ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { clearStandInFlags, publishStandInState, resetStandInDirectory, standInAdoptedId, standInSource } from './archon-stand-in.mjs';
 import { git, makeReady, setup, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
@@ -83,14 +84,24 @@ const calls = (sub) => {
 const attempts = (run) => journalLines(p).filter((r) => r.run === run && r.recovery && r.state);
 
 // Every test starts from an empty Archon state and run journal; the project, claim and release stay as they are.
-// A supervisor from the previous test may still be recording the ended run, and its git writes race this test's, so
-// wait for the run record locks to clear and then stop whatever a test left running.
-async function fresh() {
-  for (let end = Date.now() + 60000; Date.now() < end && git(p, 'for-each-ref', '--format=%(refname)', 'refs/hb/record').trim();) {
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+// A supervisor from an earlier test may still hold a run record lock (refs/hb/record/<run>), so first end whatever an
+// earlier test recorded and then clear the locks: an ended holder's at once, a live one's within waitMs or fail naming it.
+// A lock still held by a live process a failed wait named fails at once rather than costing every later test the wait.
+let stuck = null;
+async function fresh({ waitMs = 60000 } = {}) {
+  const ended = [];
   for (const f of fs.existsSync(STATE) ? fs.readdirSync(STATE).filter((n) => /\.pid$/.test(n)) : []) {
-    try { const record = JSON.parse(fs.readFileSync(path.join(STATE, f), 'utf8')); await endRecordedPid(record.pid, record.startTime, { graceMs: 0 }); } catch { /* ended already */ }
+    try { const record = JSON.parse(fs.readFileSync(path.join(STATE, f), 'utf8')); if (await endRecordedPid(record.pid, record.startTime, { graceMs: 0 })) ended.push(record.pid); } catch { /* ended already */ }
+  }
+  // SIGKILL is sent, not waited for: give each process a moment to go, so its lock reads as an ended holder's.
+  for (const end = Date.now() + 5000; ended.some(alive) && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 20));
+  const mine = ({ holder }) => holder?.host === os.hostname() && Number.isInteger(holder.pid) && alive(holder.pid);
+  const again = stuck && recordHolders(p).find((h) => mine(h) && stuck.pids.includes(h.holder.pid));
+  if (again) throw new Error(`${again.ref} is still held by process ${again.holder.pid}; an earlier fresh() already waited for it and failed: ${stuck.message}`);
+  stuck = null;
+  try { await clearRecordLocks(p, { waitMs }); } catch (err) {
+    stuck = { pids: recordHolders(p).filter(mine).map((h) => h.holder.pid), message: err.message };
+    throw err;
   }
   resetStandInDirectory(fs, STATE);
   fs.rmSync(journalFile, { force: true });
@@ -279,7 +290,7 @@ describe('refusals land before anything is written or started', () => {
 
   // A recorded answer only refuses the run it answered; an answer for another run leaves the adoption eligible.
   test('an interpretation recorded for another run leaves adopt eligible', async () => {
-    fresh();
+    await fresh();
     flag('adopt.completes');
     const r = sourceRun();
     // Another run of the task holds the stop, and its recorded answer names that run.

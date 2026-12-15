@@ -1,6 +1,8 @@
 # Hornbook guide: When workspace trust stops every pump start
 
-When Claude Code's workspace trust has never been accepted in a project's main checkout, the workflow plugins do not load, and every run's launch check refuses with `Workflow plugins are not ready: ...`. The pump stops at the first such refusal, says once what the person must do, and starts again by itself once the check passes. `hb brief` puts the same step first in its best next moves.
+When every run start is refused because the workflow plugins are not ready, the pump stops, says once what the person must do, and starts again by itself once the check passes; `hb brief` puts that step first.
+
+This happens when Claude Code's workspace trust has never been accepted in the project's main checkout: the workflow plugins do not load, and every run's launch check refuses with `Workflow plugins are not ready: ...`.
 
 **What the pump does.** On the first start refused with that message (a groom, adjudication, build or repair), the pump:
 

@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.539 385024403043cbc6c533a9afc184234c3aac7a984e1cf4037928459a511768c7
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.540 02f2233b85d8c229c7e05fa92fb09e659aca5333ed858ae2c185739f3071889c
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -176,7 +176,7 @@ nodes:
         - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
         - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
         - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-        - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
+        - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
 
         # Project shape
 
@@ -358,7 +358,7 @@ nodes:
       - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
       - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
 
       # Project shape
 
@@ -593,7 +593,7 @@ nodes:
       - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
       - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
 
       # Project shape
 
@@ -775,7 +775,7 @@ nodes:
       - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
       - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
 
       # Project shape
 
@@ -1001,7 +1001,7 @@ nodes:
       - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
       - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
 
       # Project shape
 
@@ -1183,7 +1183,7 @@ nodes:
       - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
       - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
 
       # Project shape
 
@@ -1410,7 +1410,7 @@ nodes:
       - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
       - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
 
       # Project shape
 
@@ -1592,7 +1592,7 @@ nodes:
       - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
       - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
       - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
-      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
 
       # Project shape
 
@@ -1655,7 +1655,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.539 385024403043cbc6c533a9afc184234c3aac7a984e1cf4037928459a511768c7
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.540 02f2233b85d8c229c7e05fa92fb09e659aca5333ed858ae2c185739f3071889c
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

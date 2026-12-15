@@ -108,6 +108,8 @@ test('the index links every heading of every topic file, and the topic file that
   assert.ok(count > 70, `only ${count} headings`);
   assert.deepEqual(missing, []);
   for (const title of ['What it does not promise', 'Where to read more']) assert.ok(generated.includes(`\n## ${title}\n`), title);
+  // DH-2177: a page removal or rename regenerates the list, so its intro forbids only a hand edit.
+  assert.ok(generated.includes('so a change updates its own page and never edits this list by hand.'), 'the intro says the list is never edited by hand');
 });
 
 test('the agent guide says the guide is an index with its topic files under guide/', () => {

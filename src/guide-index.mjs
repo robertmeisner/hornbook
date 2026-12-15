@@ -2,7 +2,7 @@
 // (prepareSource), so a task that adds or changes a page edits only that page and never a hand-kept list.
 import path from 'node:path';
 
-const INTRO = 'The guide is this index and the topic pages under `guide/`. This list is generated from the pages when a release is built: each entry gives a page\'s opening summary and links every section heading on it, so a change updates its own page and never this list.';
+const INTRO = 'The guide is this index and the topic pages under `guide/`. This list is generated from the pages when a release is built: each entry gives a page\'s opening summary and links every section heading on it, so a change updates its own page and never edits this list by hand.';
 const HEADING = /^(#{1,6}) +(.+?) *#* *$/;
 const FENCE = /^\s*```/;
 const ENTRY = /^- \[[^\]]*\]\(guide\/([^)#\s]+\.md)\)/;

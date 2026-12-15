@@ -1,6 +1,7 @@
 // DH-1987: the read guard, which Claude workflow steps load, refuses a find from the root folder without -xdev or -mount, because
 // it crosses into mounted drives (/mnt/c under WSL) and can hold a step open long after its answer. DH-2207: it also refuses a
 // find from the home folder or a folder above it, -xdev or not, which reads every project and run record on the machine.
+// DH-2211: a find from / is refused with -xdev or -mount too, and no refusal suggests a find from /.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -32,6 +33,11 @@ function assertDenies(res, command) {
   assert.equal(out.permissionDecision, 'deny', command);
   assert.match(out.permissionDecisionReason, /-xdev/);
   assert.match(out.permissionDecisionReason, /folder/);
+  assertNoRootHint(out.permissionDecisionReason);
+}
+// A suggestion of a find that starts at / itself, such as `find / -xdev -name x`.
+function assertNoRootHint(reason) {
+  assert.doesNotMatch(reason, /find \/+(\s|`|$)/, reason);
 }
 function assertDeniesHome(command) {
   const res = call(command);
@@ -41,20 +47,24 @@ function assertDeniesHome(command) {
   assert.equal(out.permissionDecision, 'deny', command);
   assert.match(out.permissionDecisionReason, /home folder/);
   assert.ok(out.permissionDecisionReason.includes(`find ${PROJECT} -name x`), out.permissionDecisionReason);
+  assertNoRootHint(out.permissionDecisionReason);
 }
 function assertSilent(res, what) {
   assert.equal(res.status, 0, res.stderr);
   assert.equal(res.stdout, '', `refused ${what}`);
 }
 
-test('a find of the whole disk is refused with a reason naming -xdev and a folder', () => {
+test('a find of the whole disk is refused, -xdev or not, with a reason naming -xdev and the project folder', () => {
   for (const command of ['find / -name x', 'ls; find / -name x', 'rtk find / -name x', 'hb-rtk find / -name x', 'echo $(find / -name x)',
     'ls && find / -name x | head -3', 'find / -path /proc -prune -o -type d -name "archon*" -print 2>/dev/null | head -3',
-    'find -L / -name x', 'find "/" -name x', 'cat <<EOF\nfind / -name x\nEOF']) assertDenies(call(command), command);
+    'find -L / -name x', 'find "/" -name x', 'cat <<EOF\nfind / -name x\nEOF', 'find / -xdev -name x', 'find / -mount -name x',
+    'find -L / -xdev -name x', 'find /. -xdev -name x']) assertDenies(call(command), command);
+  const reason = JSON.parse(call('find / -xdev -name x').stdout).hookSpecificOutput.permissionDecisionReason;
+  assert.ok(reason.includes(`find ${PROJECT} -name x`), reason);
 });
 
 test('any other find, find / only mentioned in quotes, and malformed input are not refused', () => {
-  for (const command of ['find . -name x', 'find /etc -name x', 'find / -xdev -name x', 'find / -mount -name x', 'echo "find / -name x"',
+  for (const command of ['find . -name x', 'find /etc -name x', 'find /usr -name x', `find ${PROJECT} -name x`, 'echo "find / -name x"',
     "echo 'ls; find / -name x'", 'git status']) assertSilent(call(command), command);
   for (const input of ['', 'not json', 'null', '{}', '{"tool_input":{"command":7}}']) assertSilent(run(input), input);
 });

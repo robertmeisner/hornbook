@@ -207,7 +207,7 @@ async function started(state, project, parts) {
 // report still runs (DH-1578).
 async function answer(state, project, parts, query) {
   const own = state.consoleOf?.(project);
-  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, loading: state.starting.has(project) };
+  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, loading: state.starting.has(project), pump: () => state.pumps.get(project)?.latest() ?? null };
   for (const view of state.views) {
     const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects: state.projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
     if (typeof body === 'string' || Buffer.isBuffer(body?.bytes)) return { view, body };
@@ -347,7 +347,7 @@ export async function openUi(named = [], options = {}) {
     archonHome = process.env.ARCHON_HOME || path.join(os.homedir(), '.archon'), legacyConsole = false,
     countMs = 3000, refreshMs = 60000, idleMs = 30000, ledgerTip: tipOf = ledgerTip,
     consolePort = () => freeAnyPort(), views: extraViews = [], metrics = readMetrics, setup = {}, taskRead = runScript, reportRead = spawnScript, runList, runRead,
-    restart = null, updateCheck = {}, updateMs = 60000, startWaitMs, hostLoad = null,
+    restart = null, updateCheck = {}, updateMs = 60000, startWaitMs, hostLoad = null, pump = null,
   } = options;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('usage: hb ui [--project <dir>]... [--port <n>]');
   // A bad or repeated view is refused before anything else starts.
@@ -392,6 +392,9 @@ export async function openUi(named = [], options = {}) {
   // DH-1980: `hostLoad` reads how busy the computer is (src/host-load.mjs's readHostLoad, which hb ui passes); none
   // given, the top bar shows no readout, so a test starts no PowerShell. Its free space is the first project's disk's.
   state.hostLoad = hostLoad && hostLoadReader({ read: ({ signal }) => hostLoad({ dir: projects[0].dir, signal }), now: () => now().getTime(), signal: reads.signal });
+  // DH-2182: `pump` reads a project's pump line (src/ui-pump.mjs's readPump, which hb ui passes) in the background, as
+  // the load is read; a project's Overview asks its reader (`ctx.pump()`) for the last line, null before the first.
+  state.pumps = new Map(pump ? projects.map((p) => [p, hostLoadReader({ read: ({ signal }) => pump({ dir: p.dir, signal }), now: () => now().getTime(), signal: reads.signal })]) : []);
   // Setup already has each startup release. Recheck only the requested project, sharing the first project's banner read.
   const activations = new Map(projects.map(p => [p, { at: release.at, id: p.release }]));
   state.setup.releaseChange = (project) => {

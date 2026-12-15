@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.549 e253f88a2d962a5edd06ea7007b1f9798e95cb1f73b36450af6ce81c3bdfa778
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.550 383d81cd6237efa4d7b7e1b68ee8749f04db4e5cd835ae7e1de3d381bd652bd5
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-adjudicate "$ARGUMENTS"
 
   - id: load
@@ -71,10 +71,10 @@ nodes:
 
       A finding that names no defect in the code is rejected, not accepted: for example a request to run or record checks (lint, typecheck, tests) that the gates already run. An entry with "accepted": true was accepted earlier and has no repair evidence yet: judge it afresh at its head, as if it were new. Reject it, with evidence, when no code repair is needed (the repair is evidence, not code, or the finding was wrong); accept it again only for a real defect in the code.
 
-      Return every finding exactly once, with its receipt and finding id unchanged, a non-empty reason, and evidence as a list of references that exist. Each reference has one of these forms and nothing else:
+      Return every finding exactly once, with `receipt` and `finding` exactly as selection.json lists them (the ledger receipt path, such as receipts/<id>/<file>.json, and the finding id, such as B1), never the `evidence/` copy of the receipt or the finding's text, a non-empty reason, and evidence as a list of references that exist. Each reference has one of these forms and nothing else:
       - "evidence/<file>" for a file under $ARTIFACTS_DIR/evidence/, with no line number.
       - "<commit>:<path>" or "<commit>:<path>:<line>", where <commit> is a commit id in hexadecimal.
-      Cite code at the finding's head or another commit id. Cite a ledger file (a task file, receipt or version, including another task's) as "<ledger>:<path>" or "<ledger>:<path>:<line>", with <ledger> the full "ledger" value in selection.json, or by its copy under evidence/. Never use a branch name, remote ref, tag or HEAD, and write each path in full, exactly as git ls-tree --name-only <commit> <folder> lists it, never shortened. Do not edit anything.
+      Cite code at the finding's head or another commit id. Cite a ledger file (a task file, receipt or version, including another task's) as "<ledger>:<path>" or "<ledger>:<path>:<line>", with <ledger> the full "ledger" value in selection.json, or by its copy under evidence/. Cite a commit of a sibling checkout beside the project that the task's paths name (for example ../<name>/... or <name>/...) as `<commit>:<path>[:<line>]` with the path inside that checkout, not the task path. A file under the run's artifacts folder is cited only as `evidence/<file>`, never under a commit. Never use a branch name, remote ref, tag or HEAD, and write each path in full, exactly as git ls-tree --name-only <commit> <folder> lists it, never shortened. Do not edit anything.
 
   - id: save-proposal
     # hb:about Saves the suggestions once they are complete and well formed. Writes proposal.json when every selected finding appears once with a valid disposition, a reason and evidence that resolves.
@@ -104,7 +104,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.549 e253f88a2d962a5edd06ea7007b1f9798e95cb1f73b36450af6ce81c3bdfa778
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.550 383d81cd6237efa4d7b7e1b68ee8749f04db4e5cd835ae7e1de3d381bd652bd5
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-adjudication "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

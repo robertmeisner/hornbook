@@ -2808,7 +2808,7 @@ const commands = {
     const first = checkProposal(bytes, { run, task: id, subject, taskVersion: null, selection: [] });
     if (first.digest !== digest) throw new Error(`the proposal's sha256 is ${first.digest}, not the inspected ${digest}; inspect it again`);
     if (!first.proposal) throw new Error(first.problems.join('; '));
-    const evidence = evidenceProblems(first.proposal, { artifacts: opts.artifacts, repo: call.project });
+    const evidence = evidenceProblems(first.proposal, { artifacts: opts.artifacts, repo: call.project, project: call.project });
     if (evidence.length) throw new Error(`unavailable evidence: ${evidence.join('; ')}`);
     const sources = (findings) => [...new Map(findings.map((f) => [f.receipt, { receipt: f.receipt, hash: f.hash }])).values()].sort((a, b) => (a.receipt < b.receipt ? -1 : 1));
     const bound = { subject, taskVersion: first.proposal.taskVersion, proposalDigest: digest, sources: sources(first.proposal.findings) };

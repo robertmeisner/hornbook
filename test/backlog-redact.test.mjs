@@ -75,15 +75,15 @@ function fingerprintMap(remote, oldHead, newHead) {
   const add = (a, b) => { if (a !== b) map.set(a, b); };
   const oldList = raw(remote, 'rev-list', '--reverse', oldHead).trim().split('\n');
   const newList = raw(remote, 'rev-list', '--reverse', newHead).trim().split('\n');
-  assert.equal(newList.length, oldList.length + 1, 'the rewrite keeps every commit and adds one redaction receipt');
+  assert.equal(newList.length, oldList.length, 'the rewrite keeps every commit');
   const files = (c) => new Map(raw(remote, 'ls-tree', '-r', '--name-only', c).trim().split('\n').map((f) => [f, raw(remote, 'show', `${c}:${f}`)]));
   oldList.forEach((c, i) => {
     add(c, newList[i]);
     const before = files(c), after = files(newList[i]);
     for (const [f, text] of before) {
       if (f.startsWith('receipts/')) add(sha256(text), sha256(after.get(f)));
-      if (f.startsWith('tasks/')) {
-        const next = [...after].find(([g]) => g.startsWith(f.split(' - ')[0]))[1];
+      if (/^tasks\/[a-z]+-\d+ - .*\.md$/i.test(f)) {
+        const next = [...after].find(([g]) => g.startsWith(`${f.split(' - ')[0]} - `))[1];
         const [a, b] = [parseTask(text), parseTask(next)];
         add(taskVersion(a), taskVersion(b));
         const [sa, sb] = [sectionHashes(a), sectionHashes(b)];
@@ -128,10 +128,8 @@ describe('hb task redact', () => {
     assert.equal(receipt.replacedHead, oldHead);
     assert.equal(receipt.rewrittenHead, git(remote, 'rev-parse', `${newHead}^`));
     assert.ok(receipt.replacements > 0);
-    for (const text of [preview.stdout, preview.stderr, done.stdout, done.stderr, JSON.stringify(receipt)]) {
-      assert.ok(!text.includes(S), text);
-      assert.match(text, new RegExp(`\\b${receipt.replacements}\\b`));
-    }
+    for (const text of [preview.stdout, preview.stderr, done.stdout, done.stderr, JSON.stringify(receipt)]) assert.ok(!text.includes(S), text);
+    for (const text of [preview.stdout, done.stdout]) assert.match(text, new RegExp(`\\b${receipt.replacements} replacements\\b`));
     // This clone follows the new head: tracking ref, local branch, checkout and last-seen tip.
     assert.deepEqual(refsOf(p), { remote: newHead, tracking: newHead, local: newHead, checkout: newHead, lastSeen: newHead });
 

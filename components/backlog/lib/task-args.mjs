@@ -11,7 +11,7 @@ function parse(argv, lists) {
     const a = argv[i];
     if (!a.startsWith('--')) { opts._.push(a); continue; }
     const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all', 'related', 'drift', 'unlessHeld'].includes(key)) { opts[key] = true; continue; }
+    if (['json', 'noFetch', 'adopt', 'regrill', 'decline', 'dryRun', 'judge', 'short', 'help', 'full', 'noPush', 'clear', 'closed', 'all', 'related', 'drift', 'unlessHeld', 'yes'].includes(key)) { opts[key] = true; continue; }
     const value = argv[++i];
     if (value === undefined) throw new Error(`${a} needs a value`);
     if (Array.isArray(opts[key])) opts[key].push(value); else opts[key] = value;
@@ -42,5 +42,6 @@ export function taskWritesWorkflowRefs(args) {
   if (cmd === 'docs') return sub === 'refresh';
   if (cmd === 'goals') return sub === 'review';
   if (cmd === 'evidence') return opts.file.length > 0;
+  if (cmd === 'redact') return !!opts.yes;
   return LEDGER_WRITES.has(cmd);
 }

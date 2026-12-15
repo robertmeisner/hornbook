@@ -319,7 +319,7 @@ function sweep(env) {
 // closes an integration (--reconcile, --close), and the forms that resume, adopt or recover a run: hb start, which
 // orients the session, is always allowed. hb events counts as a read: it writes only its consumer's own bookmark.
 // hb monitor status reads too (DH-1610); hb monitor start and stop write.
-const READS = new Set(['brief', 'watch', 'events', 'start', 'report', 'doctor', 'guide', 'help', 'version', 'diff', 'extract', 'validate', 'outdated', 'runs', 'metrics', 'profile', 'ui', 'changes', 'projects', 'suggestions', 'update', 'promote', 'soak', 'cut']);
+const READS = new Set(['brief', 'watch', 'events', 'start', 'report', 'doctor', 'guide', 'help', 'version', 'diff', 'extract', 'validate', 'outdated', 'runs', 'metrics', 'profile', 'ui', 'changes', 'projects', 'suggestions', 'update', 'promote', 'soak', 'cut', 'acceptance']);
 const TASK_READS = new Set(['list', 'show', 'status', 'who', 'history', 'groom', 'brief', 'start', 'next-step', 'help', 'sizes', 'report', 'path-ownership', 'findings', 'integration-check', 'jev-check', 'recheck-target', 'verify', 'reads']);
 export function readsOnly(cmd, args, opts = {}) {
   if (cmd === 'task') {

@@ -4,7 +4,6 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
-import { criterionTests } from '../components/backlog/lib/criterion-tests.mjs';
 import { repairDue } from '../components/backlog/lib/state.mjs';
 import { nothingToContinue, stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { ACTIVE, archonJson, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
@@ -15,7 +14,8 @@ import { ON_BRANCH } from './limits.mjs';
 import { journals, recoverLaunch, REFUSALS, singleTestOf } from './integrate.mjs';
 import { laneCheck, laneLand, lanePrep, laneStatus } from './lane.mjs';
 import { readActive, shellArg } from './project.mjs';
-import { packetResults, resolveTestFiles } from './packet-commands.mjs';
+import { packetResults } from './packet-commands.mjs';
+import { acceptanceFiles } from './acceptance-checks.mjs';
 import { acquireExclusive } from './launch-reservations.mjs';
 import { acquireDeliveryLock, acquireWaiting, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, readJson } from './util.mjs';
@@ -970,16 +970,9 @@ export async function deliver(project, id, actor, {
     // DH-1348: the test files the criteria name and one command each; the build ran the quick and changed tiers and the lane
     // the whole suite, so acceptance runs only these files.
     const acceptanceChecks = (criteria, release, integrated) => {
-      const texts = Array.isArray(criteria) ? criteria.map((c) => c?.text ?? '') : [String(criteria ?? '')];
-      const named = [...new Set(texts.flatMap(criterionTests))];
-      // DH-1716: a bare name becomes the one path the integrated commit tracks with it, or goes to unresolved.
-      const { files, unresolved } = resolveTestFiles(project, named, integrated);
       const argv = release ? singleTestOf(project, release) : null;
       return {
-        files,
-        unresolved,
-        commands: argv ? files.map((file) => argv.map((x) => (x === '{test}' ? file : x)).map(shellArg).join(' ')) : [],
-        note: 'The build ran the quick and changed tiers and the lane ran the whole suite, so acceptance runs only the files named here; never run the whole suite again.',
+        ...acceptanceFiles(project, { criteria, singleTest: argv, integrated }),
         // DH-1408: each criterion's allowed command, run now on the integrated head; a result changes no stage.
         results: (() => {
           try { return packetResults(project, { criteria, release, integrated, singleTest: argv, runner: acceptanceRunner }); } catch (e) { return [{ criterion: null, command: null, status: 'not run', reason: `the packet run failed: ${e.message}`, exitCode: null, timedOut: false, output: '' }]; }

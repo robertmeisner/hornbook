@@ -330,6 +330,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   optimise review --as host:name [--json]  measure each due optimisation entry, settle it and file the action for a new drop
   judge calibrate --as host:name [--count <n>] [--profile <id>] [--same-model] [--json]
     run the AI judge on accepted tasks whose outcome people know and report how often it agrees; within the day limit
+  acceptance <id> [--json]              print one test command per file a delivered task's acceptance criteria name;
+    exits 1 with the reason and no command when there is none; read only, takes no lock and runs no test
   projects [--json]                     the projects this hb has run in: active release, last hb used, behind or current
   doctor --pointer                    print only the lines that point an AGENTS.md at hb, to append to it
   version, --version`;

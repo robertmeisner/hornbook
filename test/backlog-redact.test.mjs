@@ -27,7 +27,7 @@ const fixture = () => snapshot('redact', () => {
   task(project, ['init', '--prefix', 'DH'], { as: CO });
   task(project, ['role-default', 'coordinator=claude:coord', 'po=claude:coord', 'implementer=pool:agents'], { as: CO });
   task(project, ['new', 'Task 1'], { as: CO });
-  task(project, ['new', 'Task 2'], { as: CO });
+  task(project, ['new', 'Owner’s task 2'], { as: CO }); // a non-ASCII path no string touches
   refine(project, 'DH-1', CO, { description: `Keep ${S} out of the log.` });
   refine(project, 'DH-2', CO);
   const t = tmp();
@@ -76,7 +76,7 @@ function fingerprintMap(remote, oldHead, newHead) {
   const oldList = raw(remote, 'rev-list', '--reverse', oldHead).trim().split('\n');
   const newList = raw(remote, 'rev-list', '--reverse', newHead).trim().split('\n');
   assert.equal(newList.length, oldList.length, 'the rewrite keeps every commit');
-  const files = (c) => new Map(raw(remote, 'ls-tree', '-r', '--name-only', c).trim().split('\n').map((f) => [f, raw(remote, 'show', `${c}:${f}`)]));
+  const files = (c) => new Map(raw(remote, 'ls-tree', '-r', '-z', '--name-only', c).split('\0').filter(Boolean).map((f) => [f, raw(remote, 'show', `${c}:${f}`)]));
   oldList.forEach((c, i) => {
     add(c, newList[i]);
     const before = files(c), after = files(newList[i]);
@@ -141,6 +141,12 @@ describe('hb task redact', () => {
     const adj = JSON.parse(raw(remote, 'show', `${newHead}:${adjudication}`));
     assert.equal(git(remote, 'merge-base', '--is-ancestor', adj.ledger, newHead), '');
     assert.equal(adj.sources[0].hash, sha256(raw(remote, 'show', `${newHead}:${adj.sources[0].receipt}`)));
+
+    // A path no listed string touches keeps its exact bytes, a non-ASCII title included.
+    const paths = (c) => raw(remote, 'ls-tree', '-r', '-z', '--name-only', c).split('\0').filter(Boolean);
+    assert.ok(paths(oldHead).some((f) => f.includes('Owner’s-task-2')));
+    const renamedVersion = (f) => map.has(f.match(/^versions\/([0-9a-f]{64})\.json$/)?.[1]);
+    assert.deepEqual(paths(oldHead).filter((f) => !renamedVersion(f) && !paths(newHead).includes(f)), []);
 
     // 3: the rewritten ledger, with its fence, verifies.
     const verify = task(project, ['verify', '--json'], { anyExit: true, env: { HB_FETCH_WINDOW: '0' } });

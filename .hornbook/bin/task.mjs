@@ -13,9 +13,9 @@ import { plainTextFindings } from './lib/plain-text.mjs';
 import { maskValue, privateEmails } from './lib/private-email.mjs';
 import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from './lib/fixes.mjs';
 import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, fullTaskFileName, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
-import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
+import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip, buildCommit } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
-import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, outsideRepository, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, startHoldText, withAdditive, withId } from './lib/groom.mjs';
+import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, outsideRepository, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, runRows, startHoldText, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
 import { buildSplits, defaultsSplit, defaultsWarning, splitText, splitWarning } from './lib/build-split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, repairDue, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, continuingVersions, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
@@ -32,6 +32,7 @@ import { assertStoreSeparate, lockName, manifestName, showState, stateName, stat
 import { readRunJournal } from './lib/run-journal.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
 import { parseTaskArgs } from './lib/task-args.mjs';
+import { RedactRefusal, readStrings, rewriteHistory, valueMapper } from './lib/redact.mjs';
 import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
@@ -741,6 +742,22 @@ const observationLines = (list) => (list.length ? [`${list.length} observation(s
   ...list.map((o) => `observation ${o.receipt} ${o.criterion}: ${o.outcome}; ${o.evidence}`)] : []);
 
 // --out writes the bytes itself, because shells re-encode redirects (PowerShell 5.1 writes UTF-16).
+// What the rewritten head reads differently from the old one, once the listed strings and changed fingerprints are mapped:
+// its task ids, its ledger errors, and each task's stage, claim and open findings (DH-2191). Names no string.
+function redactionProblems(before, after, mapValue) {
+  const same = (a, b) => canonical(mapValue(a) ?? null) === canonical(b ?? null);
+  const problems = [];
+  const ids = [...before.tasks.keys()].sort();
+  if (!same(ids, [...after.tasks.keys()].sort())) problems.push('the task ids differ');
+  if (!same(before.errors, after.errors)) problems.push(`the ledger errors differ (${before.errors.length} before, ${after.errors.length} after)`);
+  for (const id of ids) {
+    if (!after.tasks.has(id)) continue;
+    const [a, b] = [before.derived(id), after.derived(id)];
+    for (const key of ['stage', 'claim', 'open']) if (!same(a[key], b[key])) problems.push(`${id} ${key === 'open' ? 'open findings' : key} ${key === 'stage' ? `${a.stage} became ${b.stage}` : 'differs'}`);
+  }
+  return problems;
+}
+
 function print(opts, data, text) {
   const bytes = opts.json ? `${JSON.stringify(data, null, 2)}\n` : `${typeof text === 'function' ? text(data) : text ?? JSON.stringify(data, null, 2)}\n`;
   if (opts.out) fs.writeFileSync(opts.out, bytes);
@@ -3896,6 +3913,79 @@ const commands = {
       : `recorded delegation for ${scope}, but it grants no authority: ${actor.id} ${scope === '*' ? 'holds the role on no task' : `does not hold the ${role} role of ${scope}`} as a person; ${route}`);
   },
   // A groom hold (DH-1627): the pump, hb deliver and the brief's refine plan leave a held REFINING task alone until --clear.
+  // hb task redact (DH-2191): each string of --strings replaced by <private-n> in every commit of the ledger, with every
+  // fingerprint that cited the old text carried. A preview without --yes; --yes rewrites the head this clone last fetched
+  // (the one the preview showed), pushes it with a lease on that head and moves this clone's refs and backlog/ to it.
+  // Output names counts, never a string.
+  redact(opts) {
+    const usage = 'usage: redact --strings <file> [--yes] --as <the default coordinator or PO> [--json]';
+    if (typeof opts.strings !== 'string' || opts._.length) throw new Error(usage);
+    const actor = makeActor(opts, call.env);
+    let text;
+    try { text = fs.readFileSync(opts.strings, 'utf8'); } catch (e) { throw new Error(`redact: cannot read the strings file (${e.code ?? e.message}); nothing was changed`); }
+    const strings = readStrings(text);
+    if (opts.yes) guardWorkflowWrite(call);
+    guardWrite();
+    const old = opts.yes ? tip(call.project, call.route) : fetchLedger(call.project, call.route);
+    if (!old) throw new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; nothing was changed`);
+    const before = load({ ...opts, [LEDGER_COMMIT]: old });
+    const defaults = before.defaults ?? {};
+    if (!actor.id || ![defaults.coordinator, defaults.po].filter(Boolean).includes(actor.id)) {
+      throw refuse(`${actor.id} may not redact the ledger: only the project's default coordinator (${defaults.coordinator || 'none'}) or PO (${defaults.po || 'none'}) may; nothing was changed`);
+    }
+    const claimed = [...before.tasks.keys()].filter((id) => before.derived(id).claim);
+    if (claimed.length) throw refuse(`${claimed.join(', ')} ${claimed.length === 1 ? 'is' : 'are'} claimed; a rewrite would move the ledger under the claim. Release or finish the claims first; nothing was changed`);
+    // Every run must have its recorded end: a paused run, or a finished one not yet checked, would write to the old head.
+    const common = commonDir(call.project);
+    const journal = statePath(common && path.basename(common) === '.git' ? path.dirname(common) : call.project, 'runs.jsonl');
+    let lines = [];
+    try { lines = fs.readFileSync(journal, 'utf8').split('\n').filter((l) => l.trim()); } catch (e) {
+      if (e.code !== 'ENOENT') throw refuse(`cannot read the run journal ${stateRel(call.project, 'runs.jsonl')} (${e.code ?? e.message}); nothing was changed`);
+    }
+    const rows = lines.map((l) => { try { return JSON.parse(l); } catch { return undefined; } });
+    if (rows.includes(undefined)) throw refuse(`the run journal ${stateRel(call.project, 'runs.jsonl')} has a line that is not JSON; nothing was changed`);
+    const { runs, intents } = runRows(rows);
+    const open = [...runs].filter(([, st]) => st.started && !st.ended).map(([run]) => run);
+    if (open.length || intents.size) {
+      throw refuse(`${open.length ? `run ${open.join(', run ')} ${open.length === 1 ? 'has' : 'have'} no recorded end` : 'a launch is not yet named'}: finish, stop or check every run with hb run --check <run> first; nothing was changed`);
+    }
+    const dir = path.join(call.project, 'backlog');
+    const checkout = fs.existsSync(path.join(dir, '.git'));
+    // Counted, not named: a task file's name can hold a listed string.
+    const dirty = checkout ? dirtyFiles(dir) : [];
+    if (dirty.length) throw refuse(`backlog/ has ${dirty.length} unsaved ${dirty.length === 1 ? 'edit' : 'edits'}; save or discard ${dirty.length === 1 ? 'it' : 'them'} first; nothing was changed`);
+    let rewritten;
+    try { rewritten = rewriteHistory(call.project, old, strings); } catch (e) { throw e instanceof RedactRefusal ? refuse(e.message) : e; }
+    const after = load({ ...opts, [LEDGER_COMMIT]: rewritten.head });
+    const problems = redactionProblems(before, after, valueMapper(strings, rewritten.map));
+    if (problems.length) throw refuse(`the rewritten head reads differently from the old one (${problems.slice(0, 5).join('; ')}${problems.length > 5 ? '; ...' : ''}); no ref was moved`);
+    const counts = rewritten.counts;
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    const summary = `${plural(counts.replacements, 'replacement')} of ${plural(counts.strings, 'string')} in ${plural(counts.files, 'file')} and ${plural(counts.commits, 'commit')}`;
+    if (!opts.yes) {
+      return print(opts, { preview: true, head: old, ...counts }, `would make ${summary} of ${BRANCH} at ${old.slice(0, 12)}; nothing was changed. Run again with --yes to rewrite and push it; every other clone must then be cloned again.`);
+    }
+    const receipt = newReceipt('redaction', '*', { ...counts, replacedHead: old, rewrittenHead: rewritten.head }, actor, defaults.coordinator === actor.id ? 'coordinator' : 'po');
+    const h = harness();
+    const message = `Redact ${plural(counts.strings, 'string')} from the ledger history\n\nHb-Actor: ${actor.id}\nHb-Release: ${h.release}\nHb-Script: ${h.scriptHash}\n`;
+    const { commit } = buildCommit(call.project, rewritten.head, new Map([receipt]), message);
+    const res = pushWorkflowRefs(call.project, git, ['--porcelain', `--force-with-lease=refs/heads/${BRANCH}:${old}`], [`${commit}:refs/heads/${BRANCH}`], { route: call.route, env: call.env });
+    if (!res.ok) {
+      const why = `${res.err}\n${res.out}`.split('\n').map((l) => l.trim()).find((l) => /rejected|stale|error|fatal/i.test(l)) ?? `exit ${res.status}`;
+      throw refuse(`the push was refused: ${BRANCH} on ${routeName()} moved since ${old.slice(0, 12)}, or does not take a rewrite (${why}); no ref or checkout here was moved. Run the preview again.`);
+    }
+    // This clone follows: the tracking ref, the last-seen tip (so verify reports no rewrite), the local branch and backlog/.
+    git(call.project, ['update-ref', call.route.ref(BRANCH), commit]);
+    const seenFile = ledgerPath(call.project, 'ledger-tip', call.route);
+    fs.mkdirSync(path.dirname(seenFile), { recursive: true });
+    fs.writeFileSync(seenFile, `${commit}\n`);
+    if (checkout) git(dir, ['reset', '-q', '--keep', commit]);
+    else if (git(call.project, ['rev-parse', '-q', '--verify', `refs/heads/${call.route.branch ?? BRANCH}`], { allowFail: true }).ok) git(call.project, ['update-ref', `refs/heads/${call.route.branch ?? BRANCH}`, commit]);
+    clearRefs();
+    print(opts, { head: commit, replacedHead: old, rewrittenHead: rewritten.head, receipt: receipt[0], ...counts },
+      `redacted: ${summary}; ${BRANCH} moved from ${old.slice(0, 12)} to ${commit.slice(0, 12)} (${receipt[0]}). Old copies may remain in other clones and on the remote host: replace any leaked secret, and clone every other clone again before it saves a card.`);
+  },
+
   'groom-hold'(opts) {
     const id = opts._[0];
     const reason = typeof opts.reason === 'string' ? scrub(opts.reason).replace(/\s+/g, ' ').trim() : '';
@@ -4833,6 +4923,9 @@ const HELP = `usage: task.mjs <command> [args]
   groom-hold <id> --reason "<why>" [--clear]
                                        the coordinator or PO holds a REFINING task from automatic grooming (hb pump, hb deliver,
                                        the brief's refine plan) until --clear; it blocks no record written by hand
+  redact --strings <file> [--yes]     the default coordinator or PO replaces line n of the file with <private-n> in every
+                                       commit of the ledger; a preview by count without --yes, a forced push with a lease
+                                       with it; every other clone must then be cloned again (docs/guide/redact.md)
   start-hold <id> --reason "<why>" [--until <task>] [--clear]
                                        the coordinator or PO holds a REFINING or READY task from the pump's READY approval
                                        and the automatic claim (hb pump, hb task next, the brief's claim plan) until
@@ -4901,6 +4994,7 @@ Every write needs --as <host:name> (or HB_ACTOR); optional --session, --model.
 const EXAMPLES = {
   start: 'hb task start --as claude:coordinator',
   'next-step': 'hb task next-step APP-3 --as codex:worker-1',
+  redact: 'hb task redact --strings private-strings.txt --as claude:coordinator',
   'role-default': 'hb task role-default po human:pat --channel "chat 2026-11-11: I am the product owner" --as human:pat',
   who: 'hb task who',
   set: 'hb task set admission auto --channel "chat 2026-11-17: one delivery call builds and integrates" --as human:pat',
@@ -4960,7 +5054,7 @@ function prepare(args, sync) {
   const opts = parseTaskArgs(args);
   // Help is a flag, so it prints the usage in place of a command; an option value equal to --help stays a value.
   if (opts.help) { out('stdout', `${helpOf(opts._[0]) ?? HELP}\n`); return null; }
-  for (const k of ['file', 'out', 'proposal', 'artifacts', 'counts']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
+  for (const k of ['file', 'out', 'proposal', 'artifacts', 'counts', 'strings']) if (typeof opts[k] === 'string') opts[k] = path.resolve(call.cwd, opts[k]);
   const cmd = call.cmd = opts._.shift();
   call.sub = opts._[0];
   // help is asked for, not a mistake: it exits 0; help <command> prints that command alone.

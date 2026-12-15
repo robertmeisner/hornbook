@@ -500,7 +500,7 @@ function leasedRefMoved(repo, output, plan, route) {
 
 // One git fast-import stores the blobs, the tree on top of base and the commit, and prints their ids; it writes no ref.
 // The commit equals the one read-tree, hash-object, update-index, write-tree and commit-tree built with the hb identity.
-function buildCommit(repo, base, changes, message) {
+export function buildCommit(repo, base, changes, message) {
   // fast-import would need these paths quoted; the ledger never writes them.
   for (const p of changes.keys()) if (p.startsWith('"') || /[\n\0]/.test(p)) throw new Error(`cannot store ledger path ${JSON.stringify(p)}`);
   const seconds = Math.floor(Date.now() / 1000);

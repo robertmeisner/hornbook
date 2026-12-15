@@ -357,11 +357,6 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [What the wait leaves alone](guide/pump-journal-wait.md#what-the-wait-leaves-alone)
   - [Launches wait for provider registration](guide/pump-journal-wait.md#launches-wait-for-provider-registration)
 - [`guide/brief-issues.md`](guide/brief-issues.md): `hb brief` has an `issues` section that lists the open issues of the project's GitHub repository that no task covers yet, so an issue someone opens reaches the coordinator at the next brief without anyone passing it on.
-- [`guide/main-trial.md`](guide/main-trial.md): Before review, a build runs the quick tier once more on its change merged with the newest integration branch, so a test that reached main after the claim and fails on the change goes back to the builder instead of failing at landing.
-  - [When it runs](guide/main-trial.md#when-it-runs)
-  - [What a failure means](guide/main-trial.md#what-a-failure-means)
-  - [When it is skipped](guide/main-trial.md#when-it-is-skipped)
-  - [The record](guide/main-trial.md#the-record)
 
 ## Subscription quota
 

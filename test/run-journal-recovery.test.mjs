@@ -436,3 +436,53 @@ test('an unattributed finished build naming a task this ledger holds, or no task
   refuses(p, file, prefix, cli, sharedHome(p, root, 'Backlog task DH-1 (version other)'), unmatched);
   refuses(p, file, prefix, cli, sharedHome(p, root, 'Run the nightly build'), unmatched);
 });
+
+// DH-2178: host launch logs older releases left. A finished run's log passes without the exit line older releases did not
+// write; a journal log under the former .harness folder is the same file in the state folder; a launch that started no run
+// is left out. A log that cannot be shown finished still blocks.
+const hostLog = (p, n, text, dir = '.harness') => {
+  const log = path.join(p, dir, `last-run-${n}-2-abcdef0${n}.log`);
+  fs.writeFileSync(log, text);
+  return log;
+};
+const dead = 'supervisor-pid 2147483647\n', merge = 'hornbook-integrate';
+const unresolved = /Unresolved host launch log/;
+
+test('old host launch logs of finished runs pass without an exit line, also under the former state folder', t => {
+  const { p, file, prefix, recover } = fixture(t);
+  settles(p, file, prefix, recover, [
+    { run: ids.merge, workflow: merge, log: hostLog(p, 3, dead) },
+    { run: ids.merge, workflow: merge, verdict: 'passed', at: '2026-11-10T00:00:00.000Z' },
+  ]);
+  settles(p, file, prefix, recover, [
+    { run: ids.merge, workflow: merge, log: hostLog(p, 3, dead) },
+    { run: ids.merge, workflow: merge, retired: true, reason: 'finished under an older release', by: coordinator, retiredAt: '2026-11-21T00:00:00.000Z' },
+  ]);
+  // The project renamed its state folder: the journal still names the log under .harness.
+  fs.renameSync(path.join(p, '.harness'), path.join(p, '.hornbook'));
+  const moved = path.join(p, '.hornbook/runs.jsonl');
+  hostLog(p, 3, dead + 'archon exited 0\n', '.hornbook');
+  settles(p, moved, prefix, recover, [
+    { run: ids.merge, workflow: merge, log: path.join(p, '.harness', 'last-run-3-2-abcdef03.log') },
+    { run: ids.merge, workflow: merge, verdict: 'passed', at: '2026-11-10T00:00:00.000Z' },
+  ]);
+});
+
+test('a host launch log that started no run is left out; one that cannot be shown finished still blocks', t => {
+  const { p, file, prefix, cli, recover } = fixture(t);
+  const old = (log) => { const then = new Date(Date.now() - 2 * 3600e3); fs.utimesSync(log, then, then); };
+  hostLog(p, 4, dead);
+  old(hostLog(p, 5, ''));
+  settles(p, file, prefix, recover, []);
+  const passed = { run: ids.merge, workflow: merge, verdict: 'passed', at: '2026-11-10T00:00:00.000Z' };
+  for (const [text, lines] of [
+    [dead, [{ run: ids.merge, workflow: merge, log: hostLog(p, 3, dead) }]],
+    [`supervisor-pid ${process.pid}\n`, [{ run: ids.merge, workflow: merge, log: hostLog(p, 3, `supervisor-pid ${process.pid}\n`) }, passed]],
+    [dead + `logs/${ids.build}.jsonl\n`, []],
+    ['', []],
+  ]) {
+    const log = hostLog(p, 3, text);
+    refuses(p, file, prefix, cli, lines, unresolved);
+    fs.rmSync(log);
+  }
+});

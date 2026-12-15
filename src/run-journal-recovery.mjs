@@ -8,7 +8,7 @@ import { archonJson, isOperatorStop, operatorStops, otherEngineTaskRows, settled
 import { authorize, directory, readRegular, windowsPrivacy } from './delivery-lock-recovery.mjs';
 import { blocking, journalFiles, lockDir } from './integrate.mjs';
 import { launchesOf } from './quota-failover.mjs';
-import { currentWorkflow, stateRel, statePath } from './names.mjs';
+import { currentWorkflow, STATE_DIRS, stateRel, statePath } from './names.mjs';
 import { ACTIVE, RUN_ID, lockProcess, lockRecord, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { git, sha256 } from './util.mjs';
 
@@ -137,7 +137,8 @@ function reconcile(project, { review, rows }, held) {
       launches.set(row.run, row.deliveryLaunch.task);
     }
     if (row.run && row.verdict) results.set(row.run, row);
-    if (row.log && row.run) logs.set(row.log, row.run);
+    // A log the journal names under the former state folder is the same file in the current one (DH-2178).
+    if (row.log && row.run) logs.set(path.dirname(row.log) === path.join(project, STATE_DIRS[1]) ? statePath(project, path.basename(row.log)) : row.log, row.run);
     if (row.run && (['passed', 'blocked', 'interrupted', 'failed'].includes(row.verdict) || retired.has(row.run))) settled.add(row.run);
   }
   checkHandoffs(rows, settled);
@@ -207,8 +208,12 @@ function reconcile(project, { review, rows }, held) {
       continue;
     }
     const pid = Number(text.match(/^supervisor-pid (\d+)$/m)?.[1]);
-    // A historically retired run's supervisor may have been killed before it wrote its exit line; a dead one suffices.
-    if (!logs.has(log) || (!/^archon exited /m.test(text) && !historical.has(logs.get(log))) || !Number.isSafeInteger(pid) || pid <= 0 || lockProcess(pid).state !== 'dead')
+    const dead = Number.isSafeInteger(pid) && pid > 0 && lockProcess(pid).state === 'dead';
+    const run = logs.get(log);
+    // A launch that started no run (DH-2178): its log names none, and its supervisor is dead or, with no pid line, it is over an hour old.
+    if (!run && !RUN_ID.test(text) && (dead || (!/^supervisor-pid /m.test(text) && Date.now() - Number(fs.statSync(log).mtimeMs) > 3600e3))) continue;
+    // Older releases wrote no exit line, and a killed supervisor writes none: a dead one and a settled run suffice (DH-2163, DH-2178).
+    if (!run || !dead || (!/^archon exited /m.test(text) && !historical.has(run) && !rows.some(row => row.run === run && settledRunLine(row))))
       conflict('Unresolved host launch log');
   }
 }

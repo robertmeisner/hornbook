@@ -436,3 +436,58 @@ test('an unattributed finished build naming a task this ledger holds, or no task
   refuses(p, file, prefix, cli, sharedHome(p, root, 'Backlog task DH-1 (version other)'), unmatched);
   refuses(p, file, prefix, cli, sharedHome(p, root, 'Run the nightly build'), unmatched);
 });
+
+// DH-2178: host launch logs older releases left. A finished run's log passes without the exit line older releases did not
+// write; a journal log under the former .harness folder is the same file in the state folder; a launch that started no run
+// is left out. A log that cannot be shown finished still blocks.
+const hostLog = (p, n, text, dir = '.harness') => {
+  const log = path.join(p, dir, `last-run-${n}-2-abcdef0${n}.log`);
+  fs.writeFileSync(log, text);
+  return log;
+};
+const dead = 'supervisor-pid 2147483647\n', merge = 'hornbook-integrate';
+const unresolved = /Unresolved host launch log/;
+
+const passedLine = { run: ids.merge, workflow: merge, verdict: 'passed', at: '2026-11-10T00:00:00.000Z' };
+
+test('an old host launch log without an exit line passes when its run passed', t => {
+  const { p, file, prefix, recover } = fixture(t);
+  settles(p, file, prefix, recover, [{ run: ids.merge, workflow: merge, log: hostLog(p, 3, dead) }, passedLine]);
+});
+
+test('an old host launch log without an exit line passes when its run has a complete retirement', t => {
+  const { p, file, prefix, recover } = fixture(t);
+  settles(p, file, prefix, recover, [
+    { run: ids.merge, workflow: merge, log: hostLog(p, 3, dead) },
+    { run: ids.merge, workflow: merge, retired: true, reason: 'finished under an older release', by: coordinator, retiredAt: '2026-11-21T00:00:00.000Z' },
+  ]);
+});
+
+test('a journal log under the former .harness folder is the same log in the renamed state folder', t => {
+  const { p, prefix, recover } = fixture(t);
+  fs.renameSync(path.join(p, '.harness'), path.join(p, '.hornbook'));
+  const ledger = path.join(p, '.hornbook/ledger.json');
+  fs.writeFileSync(ledger, fs.readFileSync(ledger, 'utf8').replaceAll('".harness/', '".hornbook/'));
+  hostLog(p, 3, dead + 'archon exited 0\n', '.hornbook');
+  settles(p, path.join(p, '.hornbook/runs.jsonl'), prefix, recover,
+    [{ run: ids.merge, workflow: merge, log: path.join(p, '.harness', 'last-run-3-2-abcdef03.log') }, passedLine]);
+});
+
+test('a host launch log that started no run is left out; one that cannot be shown finished still blocks', t => {
+  const { p, file, prefix, cli, recover } = fixture(t);
+  const old = (log) => { const then = new Date(Date.now() - 2 * 3600e3); fs.utimesSync(log, then, then); };
+  hostLog(p, 4, dead);
+  old(hostLog(p, 5, ''));
+  settles(p, file, prefix, recover, []);
+  const journaled = { run: ids.merge, workflow: merge, log: path.join(p, '.harness', 'last-run-3-2-abcdef03.log') };
+  for (const [text, lines] of [
+    [dead, [journaled]],
+    [`supervisor-pid ${process.pid}\n`, [journaled, passedLine]],
+    [dead + `logs/${ids.build}.jsonl\n`, []],
+    ['', []],
+  ]) {
+    const log = hostLog(p, 3, text);
+    refuses(p, file, prefix, cli, lines, unresolved);
+    fs.rmSync(log);
+  }
+});

@@ -153,7 +153,7 @@ The declaration never turns a skipped check into a passed one. A task cannot rec
 
 In Claude steps and sessions that load the read guard, a Bash `find` that would read far more of the disk than any check needs is refused before it starts, and the refusal says where to search instead:
 
-- a `find` that starts at `/` without `-xdev` or `-mount`, which crosses every mounted drive (under WSL the whole Windows disk at `/mnt/c`);
+- a `find` that starts at `/`, with or without `-xdev` or `-mount`, which reads the whole home folder and, without `-xdev`, every mounted drive too (under WSL the whole Windows disk at `/mnt/c`); the refusal names the project folder or a system folder such as `/usr` as the place to search;
 - a `find` that starts at the home folder (`~`, `$HOME` or its absolute path) or at a folder above it such as `/home`, with or without `-xdev`, which reads every project, build folder and run record on the machine; the refusal names the project folder as the place to search.
 
-A `find` inside the project, inside a folder below the home folder, or with `-xdev` from `/` runs as before, and so does any other search tool. [Guards in workflow steps](customising.md#guards-in-workflow-steps) says where the guard runs.
+A `find` inside the project, inside a folder below the home folder, or in a system folder such as `/usr` or `/etc` runs as before, and so does any other search tool. [Guards in workflow steps](customising.md#guards-in-workflow-steps) says where the guard runs.

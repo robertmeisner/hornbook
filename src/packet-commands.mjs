@@ -35,9 +35,11 @@ function parseSpan(command, singleTest) {
 }
 
 // DH-1716: the named test files with a bare name (no `/`) replaced by the one path `integrated` tracks with that exact last
-// segment; a bare name with no, several or no readable match goes to `unresolved` and out of `files`. Files stay once each.
+// segment; a bare name with no, several or no readable match goes to `unresolved` and out of `files`. A path with a folder
+// `integrated` does not track goes to `unresolved` too, and is kept as written when the commit cannot be read (DH-2213).
+// Files stay once each.
 export function resolveTestFiles(project, names, integrated) {
-  let paths; // read once, on the first bare name; null when the commit is missing or the listing fails
+  let paths; // read once, on the first name; null when the commit is missing or the listing fails
   const tracked = () => {
     if (paths !== undefined) return paths;
     const found = /^[0-9a-f]{40,64}$/.test(integrated ?? '') && git(project, 'cat-file', '-e', `${integrated}^{commit}`).ok;
@@ -48,9 +50,13 @@ export function resolveTestFiles(project, names, integrated) {
   const unresolved = [];
   const add = (file) => { if (!files.includes(file)) files.push(file); };
   for (const name of names) {
-    if (name.includes('/')) { add(name); continue; }
     if (unresolved.some((u) => u.name === name)) continue;
     const all = tracked();
+    if (name.includes('/')) {
+      if (!all || all.includes(name)) add(name);
+      else unresolved.push({ name, reason: 'no tracked file at this path', matches: [] });
+      continue;
+    }
     const matches = all ? all.filter((p) => p.split('/').at(-1) === name).sort() : [];
     if (!all) unresolved.push({ name, reason: 'the integrated commit is not in the local repository', matches: [] });
     else if (matches.length === 1) add(matches[0]);

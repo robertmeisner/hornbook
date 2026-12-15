@@ -57,7 +57,11 @@ const QUICK_NAMES = [
   'backlog-fetch-window', 'backlog-guard-checkout', 'backlog-guard',
   'backlog-history-upgrade', 'backlog-improvement', 'backlog-manifest', 'backlog-newer-receipt', 'backlog-next-order',
   'backlog-optimisation-race',
+  // DH-2175, a send-back DH-2170 found (DH-2028): 4,152 ms in node --test solo at load 4, 3,861 ms at load 16.9, on 2026-12-15.
+  'backlog-overlap',
   'backlog-priority', 'backlog-ready', 'backlog-record-example', 'backlog-split-parent', 'backlog',
+  // DH-2175's selection checks make one small offline repository; 101 ms in node --test solo at load 1.7 on 2026-12-15.
+  'changed-tier-send-backs',
   // DH-846 requires the CI workflow text test in quick; it reads two files with fs and ran in about 0.1 s solo on 2026-11-17.
   'ci-workflow',
   'continuation', 'costs',
@@ -67,6 +71,8 @@ const QUICK_NAMES = [
   'dh-31-apply', 'dh-829-untracked-release-files',
   // DH-1007's usage-line test starts three hb processes in empty folders and ran in 0.4 s solo on 2026-11-19.
   'dh-849-cli-usage',
+  // DH-2175, a send-back DH-2170 found (DH-2126): 46 ms in node --test solo at load 4, 99 ms at load 13.7, on 2026-12-15.
+  'dh-1432-central-files',
   // DH-1626's Claude Code executable check starts only stand-in scripts and ran in 0.3 s solo on 2026-12-08.
   'dh-1626-claude-bin-path',
   'dh-256-hb-on-path', 'dh-358-status-failure-not-clean', 'dh-432-ui-update', 'dh-624-policy-documentation',
@@ -117,8 +123,12 @@ const QUICK_NAMES = [
   // DH-1349's hook test starts the hook about 25 times on small stdin inputs; it ran in 1.4 s in node --test solo on 2026-12-02.
   'suite-warning',
   'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce',
+  // DH-2175, a send-back DH-2170 named (DH-1737): 742 ms in node --test solo at load 4, 712 ms at load 6.3, on 2026-12-15.
+  'ui-own-runs',
   // DH-1850: the hb ui font floor and phone-width rules over every view; it ran in 301 ms solo at load 25 on 2026-12-10.
   'ui-responsive',
+  // DH-2175, a send-back DH-2170 found (DH-2033): 583 ms in node --test solo at load 4, 731 ms at load 9.7, on 2026-12-15.
+  'ui-run-header',
   // DH-1976: the shared-parts, theme and view-style rules over every hb ui view; they ran in 0.1, 0.1 and 0.3 s solo on 2026-12-12.
   'ui-shared-parts', 'ui-theme', 'ui-view-styles',
   'validate',
@@ -292,8 +302,7 @@ export function importersOf(cwd) {
 // The tests a changed src/, bin/ or components/ module selects directly: the test files whose own text names it in a
 // relative import or export ... from specifier (DH-1239). A test that reaches it only through another module is not
 // selected, and a deleted module still selects its direct importers, because their text still names it.
-function directTests(cwd, roots) {
-  const graph = importersOf(cwd);
+function directTests(cwd, roots, graph = importersOf(cwd)) {
   const tests = new Set();
   for (const root of roots) {
     for (const importer of graph.get(root) ?? []) {
@@ -308,6 +317,8 @@ function directTests(cwd, roots) {
 // tier's own files, each once, except that a proven quick pass on this tree drops them (DH-1239); past two thirds of the
 // suite's test files the whole suite runs instead. The graph is built once, and only when the diff holds a src/, bin/ or
 // components/ `.mjs` file; a deleted module is such a root, and its importers still name it.
+// DH-2175: a test that runs a script as a process imports none of it, so a test whose text names `scripts/<name>.mjs` is
+// selected when that script changes or the graph shows the script importing a changed root directly.
 // The base is the gate's HB_FULL_PASS_HEAD (the head of a proven whole-suite pass of the run), else its HB_CHANGED_BASE (the
 // run's last passing changed-tier head, else the newest merged integration commit, else the claim baseline the gate checked
 // against the host's launch record, DH-969, DH-1239): a base is never the run's start, which a resumed build is past.
@@ -323,11 +334,13 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   const fields = diff.stdout.split('\0');
   const selected = new Set();
   const roots = [];
+  const scripts = new Set();
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const status = fields[i];
     const file = fields[i + 1];
     if (status !== 'D') selected.add(file);
     if (/^(?:src|bin|components)\/.+\.mjs$/.test(file)) roots.push(file);
+    if (/^scripts\/[^/]+\.mjs$/.test(file)) scripts.add(file);
     for (const [input, names] of TEXT_READERS) {
       if (typeof input === 'string' ? input === file : input.test(file)) {
         for (const name of names.split(' ')) selected.add(`test/${name}.test.mjs`);
@@ -337,8 +350,16 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   // DH-1501: tests that start the UI reach every view through src/ui.mjs or the startUi helper, not the view module.
   const viewChanged = roots.some((f) => /^src\/ui(?:-[^/]+)?\.mjs$/.test(f));
   if (viewChanged) roots.push('src/ui.mjs');
-  const imported = roots.length ? [...directTests(cwd, roots)].sort() : [];
+  const graph = roots.length ? importersOf(cwd) : null;
+  const imported = roots.length ? [...directTests(cwd, roots, graph)].sort() : [];
   for (const file of imported) selected.add(file);
+  for (const root of roots) for (const importer of graph.get(root) ?? []) if (/^scripts\/[^/]+\.mjs$/.test(importer)) scripts.add(importer);
+  if (scripts.size) {
+    for (const file of mjsFiles(cwd, 'test').filter(testFile)) {
+      const text = fs.readFileSync(path.join(cwd, file), 'utf8');
+      if ([...scripts].some((script) => text.includes(script))) selected.add(file);
+    }
+  }
   if (viewChanged) {
     for (const file of mjsFiles(cwd, 'test').filter(testFile)) {
       if (/\bstartUi\(/.test(fs.readFileSync(path.join(cwd, file), 'utf8'))) selected.add(file);

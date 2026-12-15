@@ -847,3 +847,20 @@ test('Setup sections rely on the shared scroll padding alone', () => {
   assert.ok(parts.length);
   for (const { decl } of parts) assert.doesNotMatch(decl, /scroll-margin-top\s*:/);
 });
+
+// DH-2181: the code beside hb's version is named a fingerprint, and the row marks an hb newer or older than the release's builder.
+test('hb reading it now case: the code is named a fingerprint and an hb newer or older than the builder is marked', async (t) => {
+  const orders = ['same', 'newer', 'older', 'unknown'];
+  const dirs = orders.map((name) => project(name, { release: RELEASES.shop }));
+  const doctor = async (p) => ({ ...doctorOf('shop'), versions: { hb: '0.12.539 (dcc3634773f4)', order: p.name } });
+  await withPage(t, dirs, async ({ at }) => {
+    for (const order of orders) {
+      const release = partOf(main((await settled(at(`/p/${order}/setup`))).body), 'release');
+      const row = text(release.slice(release.indexOf('hb reading it now'), release.indexOf('</dd>', release.indexOf('hb reading it now'))));
+      assert.match(row, /0\.12\.539 fingerprint dcc3634773f4/, `${order}: the code is named a fingerprint`);
+      assert.ok(!release.includes('(dcc3634773f4)'), `${order}: no bare code in brackets`);
+      assert.equal(/newer than the builder/.test(row), order === 'newer', `${order}: the newer mark`);
+      assert.equal(/older than the builder/.test(row), order === 'older', `${order}: the older mark`);
+    }
+  }, { doctor });
+});

@@ -506,7 +506,7 @@ export async function deliver(project, id, actor, {
       const message = `${id} ${subject}`;
       let mine;
       try {
-        mine = listing().filter((r) => currentWorkflow(r.workflow_name) === 'hornbook-adjudicate' && String(r.user_message ?? '').trim() === message)
+        mine = listing().filter((r) => currentWorkflow(r.workflow_name) === 'hornbook-adjudicate' && String(r.user_message ?? '').split('\n', 1)[0].trim() === message)
           .sort((a, b) => (Date.parse(b.started_at) || 0) - (Date.parse(a.started_at) || 0));
       } catch (e) { return stop(`cannot read the weighing runs of ${id}: ${e.message}; nothing launched`, state); }
       const ended = mine.find((r) => r.status === 'completed');

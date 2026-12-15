@@ -1,0 +1,25 @@
+// DH-2182: the pump line of a project's Overview, from the same read as `hb monitor status` and the brief's pump line,
+// without the Archon run read (the line names only running, stopped or unknown, so it needs no runs in flight).
+import { monitorStatus, probePump, readStatusFile } from './pump-monitor.mjs';
+import { economyStartWords } from './pump-economy.mjs';
+
+const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
+const NOT_READ = () => ({ runs: [], lane: [], unavailable: { runs: 'not read' } });
+
+// monitorStatus's answer (or { unavailable } when the read threw) as one line; the running words are the brief's pace.
+export function pumpLine(m) {
+  if (m.unavailable) return `Pump: unknown (${m.unavailable})`;
+  if (m.pump.state === 'stopped') return 'Pump: stopped';
+  if (m.pump.state === 'unavailable') return `Pump: unknown (${m.pump.reason})`;
+  if (!m.settings) return 'Pump: running';
+  const { builds, grooms, land, pool } = m.settings;
+  const pace = pool ? economyStartWords(pool) : `builds ${builds ?? 'unknown'}, grooms ${grooms}`;
+  return `Pump: running, ${pace}, ${land ? 'landing' : 'not landing (started without --land)'}`;
+}
+
+// The line of the project in `dir`; tests replace the status read and the lock probe through `io`.
+export async function readPump({ dir, io = {} } = {}) {
+  try {
+    return pumpLine(await monitorStatus(dir, { io: { readStatus: readStatusFile, probe: (p) => probePump(p), ...io, readInFlight: NOT_READ } }));
+  } catch (e) { return pumpLine({ unavailable: firstLine(e.message) }); }
+}

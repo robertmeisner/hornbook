@@ -1,6 +1,8 @@
 // hb brief's Best next moves (DH-1759): at most three ranked moves, each with the numbers it rests on and the command to
 // run, from parts the brief already reads. Pure: brief.mjs passes the parts in; the brief only prints the commands.
 import { priorityRank } from '../components/backlog/lib/groom.mjs';
+import { shellFolder } from './claude-config.mjs';
+import { refusalCheckout } from './workflow-plugins.mjs';
 
 const MAX = 3;
 // The pump's lane size when pump.lane is unset (src/pump.mjs LANE and LANE_MAX, DH-1725); a value the pump refuses
@@ -39,9 +41,16 @@ const approvalCommand = (id, you) => (you?.next?.task === id && you.next.lines?.
 // split (DH-1909), tasks waiting only for PO approval, then READY builds; while a pump starts builds (`pump`,
 // briefMonitor's read), the build move says the pump starts them and offers the watch (DH-1919).
 // `age(since)` says how long a run or task waits, or null.
-export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, you, as, pump } = {}, { age = () => null } = {}) {
+export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, you, as, pump, launchBlock } = {}, { age = () => null } = {}) {
   const who = as ?? '<you>';
   const moves = [];
+  // DH-2197: while the pump's workflow plugin refusal is the newest launch outcome, nothing else can start.
+  if (launchBlock) {
+    const checkout = refusalCheckout(launchBlock.text);
+    moves.push({ action: "accept Claude Code's workspace trust in the main checkout",
+      reason: `the pump's ${launchBlock.workflow ?? 'start'}${launchBlock.task ? ` of ${launchBlock.task}` : ''} was refused ${launchBlock.at ?? ''}: workflow plugins are not ready, so it claims and starts nothing; do the Claude Code step hb trust prints there, or commit and push the plugin folders the refusal names`,
+      command: `hb trust ${checkout ? shellFolder(checkout) : '<main checkout>'}` });
+  }
   // A lane already open is finished first (hb lane status); prep would be refused.
   if (flow?.bottleneck && !lane?.lane && Array.isArray(tasks)) {
     const size = laneSize(laneSetting);
@@ -97,6 +106,16 @@ export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, y
       command: `hb task next --parallel ${parallel.length}` });
   }
   return moves;
+}
+
+// The pump's workflow plugin refusal row (DH-2197) while no run launch row follows it in runs.jsonl, else null.
+export function pluginRefusal(rows) {
+  let found = null;
+  for (const row of rows ?? []) {
+    if (row?.launchBlocked === 'workflow-plugins' && typeof row.text === 'string') found = row;
+    else if (typeof row?.launch === 'string' && typeof row.run === 'string') found = null;
+  }
+  return found;
 }
 
 export const nextMoves = (parts, options) => rankMoves(parts, options).slice(0, MAX);

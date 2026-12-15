@@ -9,7 +9,7 @@ By default the agent that sets the harness up is the coordinator and the product
 
 With the coordinator, define concrete goals from the owner’s stated purpose in `docs/goals.md`; reconcile goals authorized elsewhere into it without inventing a purpose or a second store. Maintain it as the authorized outcome changes and check it before shaping or approving work. One actor may do both; resolve material ambiguity with the owner.
 
-Before READY, critically assess demonstrated need, fit to the project's goal, proportionate scope, an observable outcome, and a task written for people: a plain title saying what a person gains, an opening of two to four plain sentences and outcome first criteria. After a passed groom, still decline, narrow, defer or close. Use existing records; the coordinator records goal fit when roles differ.
+Before READY, critically assess demonstrated need, fit to the project's goal, proportionate scope, an observable outcome, and a task written for people: a plain title saying what a person gains, an opening of two to four plain sentences and outcome first criteria. Check that it names accounts by profile or role and holds no person's e-mail address or other private detail. After a passed groom, still decline, narrow, defer or close. Use existing records; the coordinator records goal fit when roles differ.
 
 For owner acceptance, compare evidence with the goal and state conclusions and limits in the handoff or decision record; a checklist alone proves no progress, and acceptance is the owner’s decision.
 

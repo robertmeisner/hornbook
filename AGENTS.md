@@ -119,6 +119,10 @@ Ask for a person's decision in chat, including READY approval, acceptance or rej
 
 If hb still requires the person's own command, the agent must leave it pending without asking the person to run it. Record the gap with `hb task lesson <text> --task <id>` or in a new task so a words form can be added, tell the person in chat what is waiting, and wait. `human:robert` set this follow-up rule in the coordinator session on 2026-11-28. Tracked by DH-1116.
 
+## Owner rule: private details stay out of the backlog
+
+Coordinators, product owners and every other agent name an account by its profile or role, such as the work subscription, never by its e-mail address. People's e-mail addresses, home folder paths and other private details stay out of task text, notes, reasons, the words recorded for a decision, commit messages and committed files; an actor id such as `human:robert` is not a private detail. The shipped policy, the hb-coordinator skill and the hb-po skill state the same rule. `human:robert` set this rule in the Claude Code desktop coordinator session on 2026-12-15, after both subscription addresses were found in this project's task records. Tracked by DH-2186; the check that refuses such addresses is DH-2187 and the removal of those already recorded is DH-2188.
+
 ## Owner rule: offer Hornbook UI when work starts
 
 When the coordinator starts a coordinating session with a human operator, and when it starts each new batch of work the operator delegates, it asks the operator once in chat whether they want to see Hornbook UI (`hb ui`). The offer is optional and non-blocking: already-authorized work goes on while the answer is pending, and the coordinator opens the UI or gives its link only on a yes. It does not ask again for each task in the batch, and a bounded workflow node never asks. The owner set this rule in the Hornbook Codex project chat on 2026-12-05: "coosrdinator isntructions should always ask human operator if he /she wants to see hornbook ui when starting the work". The shipped hb-coordinator skill states the same duty. Tracked by DH-1545.

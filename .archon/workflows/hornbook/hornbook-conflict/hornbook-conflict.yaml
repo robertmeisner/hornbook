@@ -5,22 +5,22 @@ provider: codex
 model: gpt-6.2-sol
 effort: high
 nodes:
-  # A task branch one release behind holds older gate scripts than this workflow (DH-1701): the integration head's own
+  # A task branch on an older release holds older gate scripts than this workflow (DH-1701): the integration head's own
   # .shared folder, extracted under $ARTIFACTS_DIR, checks the release that head holds and records it as integrationHead.
   - id: provenance # hb:gate
-    # hb:about Checks that the harness is the release this run started on, so the run can be traced. On a branch one release behind it checks the integration head's release, and records it in provenance.json.
+    # hb:about Checks that the harness is the release this run started on, so the run can be traced. On a branch on an older release it checks the integration head's release, and records it in provenance.json.
     # hb:lane Prepare
     bash: |
       set -euo pipefail
       held=$(node --input-type=module -e "import fs from 'node:fs';import {STATE_DIRS} from './.archon/workflows/hornbook/.shared/names.mjs';const d=STATE_DIRS.find((d)=>fs.existsSync(d+'/ledger.json'));process.stdout.write(d?String(JSON.parse(fs.readFileSync(d+'/ledger.json','utf8')).release):'')")
-      if [ "$held" = "hornbook-0.12.553" ]; then
-        node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.553 f87457131f578c7f38efe00aa30fa14785ea4cf548f7c027e6b996d2b91be308
+      if [ "$held" = "hornbook-0.12.554" ]; then
+        node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.554 cdd2f4462c6e8f67cb1d28fdd10818479f3d627d5d476e66eb9331c292c700d3
         node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS"
       else
         head=$(git rev-parse --verify "${HB_WORKFLOW_REFS:-refs/remotes/origin}/${HB_INTEGRATION_BRANCH:?HB_INTEGRATION_BRANCH is not set}^{commit}")
         mkdir -p "$ARTIFACTS_DIR/release-gate"
         git archive "$head" .archon/workflows/hornbook/.shared | tar -x -C "$ARTIFACTS_DIR/release-gate"
-        node "$ARTIFACTS_DIR/release-gate/.archon/workflows/hornbook/.shared/gate.mjs" verify hornbook-0.12.553 f87457131f578c7f38efe00aa30fa14785ea4cf548f7c027e6b996d2b91be308 "$head"
+        node "$ARTIFACTS_DIR/release-gate/.archon/workflows/hornbook/.shared/gate.mjs" verify hornbook-0.12.554 cdd2f4462c6e8f67cb1d28fdd10818479f3d627d5d476e66eb9331c292c700d3 "$head"
         node "$ARTIFACTS_DIR/release-gate/.archon/workflows/hornbook/.shared/gate.mjs" provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS" "$head"
       fi
 
@@ -72,8 +72,8 @@ nodes:
   # check fails with an exit code in time is committed for a build here and prints `merged` (conflict-build.json, DH-1853);
   # any other refusal writes conflict-handoff.json
   # and fails here. conflict-finish checks the merged tree against the release origin/<integration>
-  # holds, not this run's release, so hb run starts this workflow on a task branch one release behind when the branch's
-  # own copy carries the line below.
+  # holds, not this run's release, so hb run starts this workflow (the active release's copy) on a task branch on any older
+  # release (DH-2198); hb 0.12.x releases before DH-2198 asked for the line below in the branch's own copy.
   # hb:conflict-merged-release-check
   - id: check # hb:gate
     # hb:about Checks the resolved merge and saves it when the checks pass. Refuses edits outside the allowed files, conflict markers or another release; a merge failing a check stays open for repair.

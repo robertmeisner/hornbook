@@ -142,6 +142,8 @@ export function rewriteHistory(repo, head, strings) {
   const tree = new Map();
   const pathOwner = new Map();
   const renamed = (p) => {
+    // fast-import would need these paths quoted; the ledger never writes them.
+    if (p.startsWith('"') || /[\n\0]/.test(p)) throw new Error('redact: the ledger holds a path git fast-import cannot take unquoted; nothing was changed');
     const next = swapStrings(p).text;
     if (pathOwner.has(next) && pathOwner.get(next) !== p) throw refuse('path');
     pathOwner.set(next, p);

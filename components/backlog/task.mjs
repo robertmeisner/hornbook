@@ -13,7 +13,7 @@ import { plainTextFindings } from './lib/plain-text.mjs';
 import { maskValue, privateEmails } from './lib/private-email.mjs';
 import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from './lib/fixes.mjs';
 import { CHECKLIST, EFFORTS, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, markerGaps, normativeValues, openQuestions, parseTask, renderSkeleton, renderTask, parseYaml, setField, settleLine, sha256, shellArg, stamp, stringifyYaml, fullTaskFileName, taskFileName, runBudget, taskSize, taskCheckFinding, taskVersion } from './lib/format.mjs';
-import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip, buildCommit } from './lib/ledger.mjs';
+import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkLastSeen, checkoutHead, clearRefs, dirtyFiles, ensureCheckout, fetchFailure, fetchLedger, git, isLockRace, ledgerPath, lockRetry, pointReader, readLedger, redactionOf, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip, buildCommit } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, outsideRepository, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, runRows, startHoldText, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
@@ -468,10 +468,35 @@ function guardWrite() {
   }
 }
 
+// DH-2192: before a write, fetches the ledger and, when backlog/ is at or behind a head that a redaction receipt on the
+// fetched tip replaced, moves a clean checkout and this clone's last-seen tip to that tip, or refuses unsaved edits
+// before anything is pushed. Returns the fetched tip, the write's first base.
+function followRedaction() {
+  const head = fetchLedger(call.project, call.route);
+  const dir = path.join(call.project, 'backlog');
+  if (!head || !fs.existsSync(path.join(dir, '.git'))) return head;
+  const at = checkoutHead(call.project, dir);
+  if (at === head || git(call.project, ['merge-base', '--is-ancestor', at, head], { allowFail: true }).ok) return head;
+  const r = redactionOf(call.project, head, at);
+  if (!r) return head;
+  const dirty = dirtyFiles(dir);
+  if (dirty.length) {
+    throw refuse(`refused: backlog/ is at ${at.slice(0, 12)}, which the redaction ${r.file} replaced, and holds unsaved edits: ${dirty.map((f) => `backlog/${f}`).join(', ')}; nothing written. To update: copy those edits aside, run git -C backlog reset --hard ${call.route.ref(BRANCH)}, then reapply them to the new cards and save`);
+  }
+  git(dir, ['reset', '-q', '--keep', head]);
+  staleRefs(call.project);
+  const seenFile = ledgerPath(call.project, 'ledger-tip', call.route);
+  const seen = fs.existsSync(seenFile) ? fs.readFileSync(seenFile, 'utf8').trim() : null;
+  if (!seen || redactionOf(call.project, head, seen)) { fs.mkdirSync(path.dirname(seenFile), { recursive: true }); fs.writeFileSync(seenFile, `${head}\n`); }
+  out('stderr', `note: backlog/ moved from ${at.slice(0, 12)} to ${head.slice(0, 12)}, past the redaction ${r.file}\n`);
+  return head;
+}
+
 // Runs prepare(model, tipFiles) on each attempt; it returns { changes: [[path, content]], result, extraRefs, leases, message }.
 // Every attempt compares the derived stages before and after the write and refuses one that moves a task back without
 // an explicit reopen. With --dry-run the attempt runs once, its report is printed and nothing is written.
-function write(opts, actor, prepare, saved) {
+// `fetched` is the tip a caller's own followRedaction() returned, so the write fetches once.
+function write(opts, actor, prepare, saved, fetched) {
   if (!opts.dryRun) guardWorkflowWrite(call);
   guardWrite();
   let last = null;
@@ -541,7 +566,7 @@ function write(opts, actor, prepare, saved) {
     print(opts, ...dryRunReport(base, last));
     throw Object.assign(new Error('dry run'), { dryRun: true });
   }
-  const res = casWrite(call.project, attempt, { trailers: { 'Hb-Actor': actor.id, 'Hb-Release': harness().release, 'Hb-Script': harness().scriptHash }, cache: cache(), route: call.route });
+  const res = casWrite(call.project, attempt, { trailers: { 'Hb-Actor': actor.id, 'Hb-Release': harness().release, 'Hb-Script': harness().scriptHash }, cache: cache(), route: call.route, fetched: fetched ?? followRedaction() });
   if (!res.unchanged) notes();
   if (res.serverFaultPush) out('stderr', `note: the ledger push answered a server error; written on attempt ${res.serverFaultPush}\n`);
   if (res.trackingError) out('stderr', `note: wrote ${res.commit.slice(0, 12)} to ${BRANCH}, but could not update ${routeRef(BRANCH)}: ${res.trackingError}; backlog/ moves to that commit and the next read fetches the ledger\n`);
@@ -2421,6 +2446,9 @@ const commands = {
     const dir = path.join(call.project, 'backlog');
     if (!fs.existsSync(path.join(dir, '.git'))) throw new Error('no backlog/ checkout; run hb task init');
     assertCheckoutRoute(call.project, call.route);
+    // The checkout follows a redaction, or refuses its unsaved edits, before the card is read (DH-2192).
+    let fetched;
+    if (!opts.dryRun) { guardWorkflowWrite(call); guardWrite(); fetched = followRedaction(); }
     const rel = fs.readdirSync(path.join(dir, 'tasks')).map((f) => `tasks/${f}`).find((f) => f.endsWith('.md') && parseTask(fs.readFileSync(path.join(dir, f), 'utf8')).meta.id === id);
     if (!rel) throw new Error(`no task ${id} in backlog/`);
     const content = fs.readFileSync(path.join(dir, rel), 'utf8').replace(/\r\n/g, '\n');
@@ -2512,7 +2540,7 @@ const commands = {
         changes.push(newReceipt('draft', id, { taskVersion: version }, actor, 'drafter'));
       }
       return { message: `Save ${id}${words}`, changes, result: changed ? version : null, check(after) { parentGuard(model, after); } };
-    }, saved);
+    }, saved, fetched);
     if (res.viewed.has(id)) out('stderr', `note: ${id}: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved\n`);
     print(opts, { id, version: res.result ?? null, ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? `${id} unchanged` : `saved ${id}`);
     if (!res.unchanged) printNext(opts, [id], actor, res.after ?? undefined);
@@ -4478,18 +4506,29 @@ const commands = {
       const date = r.commit && dates.get(r.commit);
       if (date && Math.abs(Date.parse(r.at) - Date.parse(date)) > 10 * 60000) warnings.push(`${r.file}: at ${r.at} is more than 10 minutes from its commit time ${date}`);
     }
-    for (const line of rewrites()) problems.push(`ledger history was rewritten: ${line}`);
+    // A rewrite a redaction receipt on this head records, of a tip at or behind its replaced head, is a note (DH-2192).
+    const notes = [];
+    const redaction = (old) => redactionOf(call.project, commit, old);
+    for (const line of rewrites()) {
+      const r = redaction(line.match(/ (\S+) replaced by /)?.[1]);
+      if (r) notes.push(`ledger history was rewritten by the redaction ${r.file}: ${line}`);
+      else problems.push(`ledger history was rewritten: ${line}`);
+    }
     if (!opts.ref) {
       const seen = checkLastSeen(call.project, commit, call.route);
-      if (!seen.ok) problems.push(`ledger was force-pushed: last seen ${seen.seen.slice(0, 12)} is not an ancestor of ${commit.slice(0, 12)}`);
+      const r = !seen.ok && redaction(seen.seen);
+      if (r) {
+        notes.push(`last seen ${seen.seen.slice(0, 12)} was replaced by the redaction ${r.file}`);
+        fs.writeFileSync(ledgerPath(call.project, 'ledger-tip', call.route), `${commit}\n`);
+      } else if (!seen.ok) problems.push(`ledger was force-pushed: last seen ${seen.seen.slice(0, 12)} is not an ancestor of ${commit.slice(0, 12)}`);
     }
     for (const id of [...model.tasks.keys()].sort()) {
       const t = model.tasks.get(id), d = model.derived(id);
       if (t.meta.status !== d.stage) warnings.push(`${id}: status says ${t.meta.status}, receipts derive ${d.stage}`);
     }
     // The recorded callers are reported beside the verdict; a mismatch is evidence, never a problem, and moves no exit status.
-    print(opts, { ledger: commit, ok: problems.length === 0, problems, warnings, identities: callerGroups(model) },
-      (x) => [x.ok ? `ledger ${commit.slice(0, 12)} verified` : 'ledger problems:', ...x.problems.map((p) => `  ${p}`), ...x.warnings.map((w) => `  warn ${w}`)].join('\n'));
+    print(opts, { ledger: commit, ok: problems.length === 0, problems, warnings, notes, identities: callerGroups(model) },
+      (x) => [x.ok ? `ledger ${commit.slice(0, 12)} verified` : 'ledger problems:', ...x.problems.map((p) => `  ${p}`), ...x.warnings.map((w) => `  warn ${w}`), ...x.notes.map((n) => `  note ${n}`)].join('\n'));
     if (problems.length) call.status = 1;
   },
 

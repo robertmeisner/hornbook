@@ -69,12 +69,27 @@ function readLedgerSettings(project) {
   return JSON.parse(res.stdout);
 }
 
+// DH-2190: the origin remote's fetch address, or null when there is none or Git cannot be read.
+export function readOrigin(project) {
+  const res = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: project.dir, encoding: 'utf8', windowsHide: true });
+  return res.status === 0 ? res.stdout.trim() || null : null;
+}
+
+// The line under the heading: the folder, and the origin address without the user info of a scheme address (a password
+// or token written into it); an http or https address is a link.
+function whereLine(project, origin) {
+  const url = typeof origin === 'string' ? origin.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, '$1') : '';
+  const repo = !url ? '' : /^https?:\/\//i.test(url) ? `<a href="${esc(url)}">${esc(url)}</a>` : `<code>${esc(url)}</code>`;
+  return `<p class="setup-where">Folder <code>${esc(project.dir)}</code>${repo && ` · Repository ${repo}`}</p>`;
+}
+
 // The default readers, with the page's verified task script as `task`; a test passes its own over them.
 const SETUP_READERS = {
   doctor: readDoctor,
   release: (project) => readJson(path.join(releasePath(project.dir, project.release), 'release.json')),
   manifest: (project) => readJson(manifestPath(project.dir)),
   settings: readLedgerSettings,
+  origin: readOrigin,
   // DH-1752: the release's provider profiles (null when it has none) and the run journal's text (null when there is none).
   profiles: (project) => readJson(path.join(releasePath(project.dir, project.release), 'provider-profiles.json'), null),
   journal: (project) => readRunJournal(project.dir),
@@ -161,7 +176,7 @@ function loadSetup(project, readers, signal, now) {
     project.setupScript = entry;
   }
   project.setup ??= (async () => {
-    const [release, manifest, settings, profiles, journal] = await Promise.all([
+    const [release, manifest, settings, profiles, journal, origin] = await Promise.all([
       attempt(`the release record of ${project.release}`, () => readers.release(project)),
       attempt(path.basename(manifestPath(project.dir)), () => readers.manifest(project)),
       attempt(`the ledger's hb.json at ${String(project.ledger).slice(0, 12)}`, () => readers.settings(project)),
@@ -172,8 +187,9 @@ function loadSetup(project, readers, signal, now) {
         for (const { row } of runJournalRows(await readers.journal(project))) if (typeof obj(obj(row).profile).id === 'string' && row.profile.id) newest = { profile: { id: row.profile.id } };
         return newest ? [newest] : [];
       }),
+      attempt('git remote get-url origin', () => readers.origin(project)),
     ]);
-    return { release, manifest, settings, profiles, journal };
+    return { release, manifest, settings, profiles, journal, origin };
   })();
   return project.setup;
 }
@@ -575,6 +591,7 @@ async function setupView(project, readers, signal, now) {
   const all = { ...read, doctor, start, brief, updates, env, work, change };
   const parts = [workPart, accountsPart, modelsPart, profilesPart, releasePart, componentsPart, settingsPart, rolesPart].map((render) => render(project, all));
   return `<h1>Setup</h1>${howLink(project.key, 'setup', 'setup')}
+${whereLine(project, read.origin.value)}
 ${warning}<nav class="setup-contents" aria-label="Setup sections">${CONTENTS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('')}</nav>
 ${waiting.length ? `${REFRESH}${waitingFor('Some parts are still being computed', { since: Math.min(...waiting.map((s) => s.since)), now, cls: 'note' })}\n` : ''}<div class="setup">
 ${parts.map((p) => p.html).join('\n')}
@@ -592,6 +609,8 @@ ${sourcesFold(project, parts)}
 // The container rule names its element: view styles reach every page, and the Setup icon carries the class setup too.
 const SETUP_STYLE = `
 div.setup{display:grid;gap:18px}
+.setup-where{margin:0 0 12px;font-size:var(--text-sm);color:var(--muted);overflow-wrap:anywhere}
+.setup-where code{font:var(--text-xs) var(--font-mono)}
 .setup-contents{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px}
 .setup-contents a{padding:5px 14px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass);box-shadow:var(--glass-hi);font-size:var(--text-sm);font-weight:600;color:var(--accent);text-decoration:none;transition:background .25s var(--ease),box-shadow .25s var(--ease),color .25s}
 .setup-contents a:hover{background:var(--chroma-soft),var(--glass);color:var(--text);box-shadow:var(--glow)}

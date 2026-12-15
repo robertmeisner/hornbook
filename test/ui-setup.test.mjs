@@ -12,7 +12,7 @@ import { setup, snapshot, task } from './backlog-helpers.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, startUi, until } from './ui-page-helpers.mjs';
 import { lockPath, statePath } from '../src/names.mjs';
 import { dateText } from '../src/ui-components.mjs';
-import { SETUP_VIEW } from '../src/ui-setup.mjs';
+import { readOrigin, SETUP_VIEW } from '../src/ui-setup.mjs';
 import { HARNESS_GITIGNORE, readJson, writeJson } from '../src/util.mjs';
 
 const SENTINEL = 'sk-SENTINEL-5f2c9e1a7d';
@@ -866,15 +866,14 @@ test('hb reading it now case: the code is named a fingerprint and an hb newer or
 });
 
 // DH-2190: one line under the heading names the project's folder and its origin remote, a web address as a link
-// without its user info; with no origin the line names the folder alone.
+// without its user info; with no origin the line names the folder alone. hb ui fetches each ledger from origin when it
+// starts, so the page reads the addresses from a stand-in keyed by project; the next case reads them with real Git.
 test('where case: the line under the heading names the folder and the origin address, a web address as a link without its user info', async (t) => {
-  const origins = { web: 'https://example.test/acme/web.git', secret: 'https://user:secret@example.test/acme/repo', scp: 'git@example.test:acme/scp.git', bare: null };
+  const origins = { web: 'https://example.test/acme/web.git', token: 'https://user:secret@example.test/acme/repo', scp: 'git@example.test:acme/scp.git', bare: null };
   const dirs = Object.keys(origins).map((name) => project(name, { release: RELEASES.shop }));
-  // hb ui fetches each ledger from origin when it starts, so the remotes change only after its start reads; Setup reads
-  // the origin on its first visit, and no refresh or idle read fetches during the test.
-  await withPage(t, dirs, async ({ at, out }) => {
-    await until(() => out.said.some((l) => l.startsWith('hb: ui start reads done')), 'the start reads', 60000);
-    Object.values(origins).forEach((url, i) => (url ? git(dirs[i], 'remote', 'set-url', 'origin', url) : git(dirs[i], 'remote', 'remove', 'origin')));
+  const dirOf = (name) => dirs[Object.keys(origins).indexOf(name)];
+  const origin = (p) => { assert.equal(p.dir, dirOf(p.name), 'the reader is asked for the project folder'); return origins[p.name]; };
+  await withPage(t, dirs, async ({ at }) => {
     const whereOf = async (name) => {
       const res = await get(at(`/p/${name}/setup`));
       assert.equal(res.status, 200, `${name}: the page answers`);
@@ -884,17 +883,24 @@ test('where case: the line under the heading names the folder and the origin add
       assert.ok(body.indexOf(m[1]) < body.indexOf('class="setup-contents"'), `${name}: the line comes before the contents bar`);
       return { body, line: m[1] };
     };
-    const dirOf = (name) => dirs[Object.keys(origins).indexOf(name)];
     const web = await whereOf('web');
     assert.ok(text(web.line).includes(dirOf('web')), 'the line holds the folder path');
     assert.ok(web.line.includes(`<a href="${origins.web}">${origins.web}</a>`), 'a web address is a link to it');
-    const secret = await whereOf('secret');
-    assert.ok(secret.line.includes('<a href="https://example.test/acme/repo">https://example.test/acme/repo</a>'), 'the address is shown without its user info');
-    assert.ok(!secret.body.includes('secret') && !secret.body.includes('user:'), 'the password never reaches the page');
+    const token = await whereOf('token');
+    assert.ok(token.line.includes('<a href="https://example.test/acme/repo">https://example.test/acme/repo</a>'), 'the address is shown without its user info');
+    assert.ok(!token.body.includes('secret') && !token.body.includes('user:'), 'the password never reaches the page');
     const scp = await whereOf('scp');
     assert.ok(text(scp.line).includes(origins.scp) && !scp.line.includes('<a '), 'any other form is plain text');
     const bare = await whereOf('bare');
     assert.equal(text(bare.line), `Folder ${dirOf('bare')}`, 'with no origin the line names the folder alone');
     assert.ok(partOf(bare.body, 'release'), 'the rest of the page still renders');
-  }, {}, { refreshMs: 3_600_000, idleMs: 3_600_000 });
+  }, { origin });
+});
+
+test('origin reader case: the address is read with git remote get-url origin in the project folder, and a project with no origin reads none', () => {
+  const dir = project('reader', { release: RELEASES.shop });
+  git(dir, 'remote', 'set-url', 'origin', 'https://user:secret@example.test/acme/repo');
+  assert.equal(readOrigin({ dir }), 'https://user:secret@example.test/acme/repo');
+  git(dir, 'remote', 'remove', 'origin');
+  assert.equal(readOrigin({ dir }), null);
 });

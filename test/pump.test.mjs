@@ -1012,6 +1012,22 @@ test('a passed groom with nothing to adjudicate starts nothing and says nothing'
   assert.deepEqual(p.lines, []);
 });
 
+test('a passed groom that waits only on PO questions starts no adjudication and names the questions once per version (DH-2183)', async () => {
+  const p = fake({ runs: [run('groom', 'groom', 'DH-55', 'completed')], recorded: { groom: 'passed' }, refining: ['DH-55'], stages: { 'DH-55': { open: { task: [], code: [], owed: [] } } }, roles: { 'DH-55': { coordinator: ACTOR, po: 'human:po', version: 'v1', material: 3 } } });
+  await p.cycle(0, 2);
+  await p.cycle(0, 2);
+  assert.deepEqual(p.calls, []);
+  assert.deepEqual(p.needs(), ['NEEDS COORDINATOR: DH-55 waits on 3 open material question(s) for the PO: answer each with hb task answer DH-55 --question <n> --decision <text> --as human:po']);
+});
+
+test('a passed groom with an open material task finding is still adjudicated, and an unreadable status keeps the start (DH-2183)', async () => {
+  const finding = { receipt: 'r1', finding: 1, severity: 'blocker' };
+  const p = fake({ runs: [run('g1', 'groom', 'DH-56', 'completed'), run('g2', 'groom', 'DH-57', 'completed')], recorded: { g1: 'passed', g2: 'passed' }, refining: ['DH-56', 'DH-57'], stages: { 'DH-56': { open: { task: [finding], code: [], owed: [] } }, 'DH-57': new Error('ledger unreadable') }, roles: { 'DH-56': { coordinator: ACTOR, po: 'human:po', material: 2 } } });
+  await p.cycle(0, 2);
+  assert.deepEqual(p.calls, ['start hornbook-adjudicate DH-56', 'start hornbook-adjudicate DH-57']);
+  assert.deepEqual(p.needs(), []);
+});
+
 test('an adjudication that ended is left to the coordinator unless the brief carries pumpConfirm on and the actor is the PO or a PO delegate', async () => {
   const left = (why) => `NEEDS COORDINATOR: the adjudication of DH-52 ended (run adj); hb run --check adj --as ${ACTOR} prints the proposal and its digest, and --digest confirms it; then groom DH-52 again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`;
   const cases = [

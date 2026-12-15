@@ -80,9 +80,10 @@ function readObjects(repo, ids) {
   return found;
 }
 
-// The changed paths of every commit, from one `git diff-tree --stdin`: { mode, sha, path, deleted }.
+// The changed paths of every commit, from one `git diff-tree --stdin`: { mode, sha, path, deleted }. Paths stay latin1,
+// one character per byte, so a non-ASCII name reaches fast-import with its exact bytes.
 function changesOf(repo, commits) {
-  const out = git(repo, ['diff-tree', '--stdin', '-r', '--root', '--always', '--no-renames', '-z'], { input: `${commits.join('\n')}\n`, raw: true }).out;
+  const out = git(repo, ['diff-tree', '--stdin', '-r', '--root', '--always', '--no-renames', '-z'], { input: Buffer.from(`${commits.join('\n')}\n`), bytes: true }).out.toString('latin1');
   const changes = new Map();
   const parts = out.split('\0');
   let current = null;

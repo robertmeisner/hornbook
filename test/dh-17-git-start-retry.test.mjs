@@ -229,7 +229,7 @@ test('a start error that is not a refusal keeps each caller outcome as it was', 
   const unread = acceptanceSources({ repo: dir, verify: { ref: 'verify', receipt: { range: { base: head, head }, checks: [] } } });
   assert.deepEqual([unread.tests, unread.paths], [[], []], 'a missing git reads as no test titles and no paths');
   seamEvery(startError('ENOENT'));
-  assert.deepEqual(evidenceProblems(proposal, { artifacts: TEST_TMP, repo: dir }), [`r#f: evidence ${head}:src/a.mjs does not resolve`]);
+  assert.deepEqual(evidenceProblems(proposal, { artifacts: TEST_TMP, repo: dir }), [`r#f: evidence ${head}:src/a.mjs does not resolve in the project`]);
   seamEvery(startError('ENOENT'));
   assert.deepEqual(resolveCommit(dir, head), { ok: false, cause: `reviewed head ${head} is not available` });
   seamEvery(startError('ENOENT'));

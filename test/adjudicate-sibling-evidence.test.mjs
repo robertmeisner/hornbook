@@ -67,7 +67,9 @@ test('confirmation: task.mjs adjudicate records the adjudication with the siblin
   const r = save(fx, `${fx.sibHead}:tests/a.sql:2`);
   assert.equal(r.res.status, 0, r.res.stderr);
   const out = task(fx.p, ['adjudicate', 'DH-1', '--run', fx.run, '--subject', 'task', '--proposal', r.file, '--digest', sha(r.bytes), '--artifacts', fx.art, '--json'], { as: 'claude:coord' });
-  assert.deepEqual(out.receipts.map((x) => x.receipt.type), ['adjudication']);
+  const recorded = JSON.parse(git(fx.p, 'cat-file', 'blob', `origin/hb/backlog:${out.receipt}`));
+  assert.equal(recorded.type, 'adjudication');
+  assert.deepEqual(recorded.dispositions.map((x) => x.evidence), [[`${fx.sibHead}:tests/a.sql:2`]]);
 });
 
 test('no sibling named: the refusal names the project, and a sibling line past the end is refused as such', () => {

@@ -3027,7 +3027,8 @@ async function checkAdjudication(outDir, bytes) {
   const selection = readJson(path.join(outDir, 'selection.json'));
   const { run } = readJson(path.join(outDir, 'provenance.json'));
   const { proposal, digest, problems } = checkProposal(bytes, { run, task: selection.id, subject: selection.subject, taskVersion: selection.taskVersion, selection: selection.findings });
-  if (proposal && !problems.length) problems.push(...evidenceProblems(proposal, { artifacts: outDir, repo: '.' }));
+  // The main checkout, not this run worktree, finds the sibling checkouts the task's paths name (DH-2195).
+  if (proposal && !problems.length) problems.push(...evidenceProblems(proposal, { artifacts: outDir, repo: '.', project: projectCheckout() }));
   if (problems.length) die(`proposal refused: ${problems.join('; ')}`);
   return digest;
 }

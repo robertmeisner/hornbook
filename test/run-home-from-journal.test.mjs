@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import cp from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
-import { engineHome, withArchonHome } from '../src/archon-home.mjs';
-import { runHomeFor } from '../src/archon.mjs';
+import { engineHome, engineHomes, withArchonHome } from '../src/archon-home.mjs';
+import { checkRun, runHomeFor } from '../src/archon.mjs';
 import { statePath } from '../src/names.mjs';
 import { syncBuiltins } from './runtime-fakes.cjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -57,4 +58,53 @@ test('a known launch home answers alone, otherwise every home is checked for amb
     cp.spawnSync = original;
     syncBuiltins();
   }
+});
+
+// DH-2185: a run started under another Archon home is found in the home its launch line records, once the known homes miss.
+const OUTSIDE = path.join(TEST_TMP, 'other-base', 'hornbook-engines', '0.19.0');
+const stubArchon = (bin, owners, calls) => {
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(program, args, options) {
+    if (program !== bin) return original.call(this, program, args, options);
+    calls.push(options.env.ARCHON_HOME);
+    if (!owners.has(options.env.ARCHON_HOME)) {
+      fs.writeSync(options.stdio[2], `no run ${args[2]}\n`);
+      return { status: 1 };
+    }
+    fs.writeSync(options.stdio[1], JSON.stringify({ id: args[2], workflow_name: 'hornbook-task', status: 'paused' }));
+    return { status: 0 };
+  };
+  syncBuiltins();
+  return () => { cp.spawnSync = original; syncBuiltins(); };
+};
+const recordLaunch = (run, archonHome) => {
+  fs.mkdirSync(statePath(TEST_TMP), { recursive: true });
+  fs.writeFileSync(statePath(TEST_TMP, 'runs.jsonl'), JSON.stringify({ launch: 'start', run, archonHome }) + '\n');
+};
+
+test('a run held only by the existing home its launch recorded, outside the current Archon home, is found there with its version', () => {
+  fs.mkdirSync(OUTSIDE, { recursive: true });
+  recordLaunch('run-2', OUTSIDE);
+  const bin = 'fixture-archon-2';
+  const calls = [];
+  const restore = stubArchon(bin, new Set([OUTSIDE]), calls);
+  try {
+    const found = withArchonHome({ bin }, () => runHomeFor(TEST_TMP, 'run-2'));
+    assert.deepEqual(found, { home: OUTSIDE, bin, version: '0.19.0', detail: { id: 'run-2', workflow_name: 'hornbook-task', status: 'paused' } });
+    assert.deepEqual(calls, [...engineHomes().map((h) => h.home), OUTSIDE]);
+  } finally { restore(); }
+});
+
+test('hb run --check on a run no home holds says it is in no Archon home in use and names the recorded home', async () => {
+  fs.mkdirSync(OUTSIDE, { recursive: true });
+  recordLaunch('run-3', OUTSIDE);
+  const bin = 'fixture-archon-3';
+  const restore = stubArchon(bin, new Set(), []);
+  try {
+    await assert.rejects(withArchonHome({ bin }, () => checkRun(TEST_TMP, 'run-3', 'claude:coord')), (err) => {
+      assert.match(err.message, /^run run-3 is in no Archon home in use/);
+      assert.ok(err.message.includes(OUTSIDE), err.message);
+      return true;
+    });
+  } finally { restore(); }
 });

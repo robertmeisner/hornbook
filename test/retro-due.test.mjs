@@ -75,7 +75,7 @@ test('the journal gives the last passed retrospective, the first run and the pas
 });
 
 // The pump's facts for a cycle with no build or groom place: only the delivery retrospective can start.
-function retroPump(setting) {
+function retroPump(setting, { profile, error } = {}) {
   const runs = [], starts = [], lines = [];
   const io = {
     runs: () => runs.map((r) => ({ ...r })),
@@ -86,12 +86,13 @@ function retroPump(setting) {
     retro: () => ({ setting, lastRetro: null, firstRun: ago(100), accepted: [], landed: [] }),
     start(workflow, task, receipt, profile) {
       starts.push(startArgs(workflow, task, ACTOR, profile));
+      if (error) return { error };
       runs.push({ id: `retro-${starts.length}`, workflow, status: 'running', live: true, stale: false, started: NOW, ended: NOW });
       return { run: `retro-${starts.length}` };
     },
   };
   const memo = { said: new Set(), tried: new Set() };
-  const cycle = (now) => pumpCycle({ actor: ACTOR, builds: 0, grooms: 0, io, memo, now, say: (line) => lines.push(line) });
+  const cycle = (now) => pumpCycle({ actor: ACTOR, builds: 0, grooms: 0, io, memo, now, profile, say: (line) => lines.push(line) });
   return { cycle, starts, lines };
 }
 
@@ -102,6 +103,17 @@ test('a due cycle starts one hornbook-retro run with no task, and none while it 
   await p.cycle(NOW + 3600000);
   assert.equal(p.starts.length, 1);
   assert.ok(p.lines.some((l) => /delivery retrospective started: run retro-1/.test(l)), p.lines.join('\n'));
+});
+
+// DH-2194: the command printed for a refused retrospective start runs on the pump's own profile, and on none without one.
+test('a refused retrospective start names the pump profile in its start command, and none without one', async () => {
+  for (const [profile, option] of [['claude-personal', ' --profile claude-personal'], [undefined, '']]) {
+    const p = retroPump(DEFAULTS, { profile, error: 'refused' });
+    await p.cycle(NOW);
+    assert.deepEqual(p.lines.filter((l) => l.startsWith('NEEDS COORDINATOR:')), [
+      `NEEDS COORDINATOR: the delivery retrospective did not start: refused; start it with hb run hornbook-retro${option} --as ${ACTOR}`,
+    ]);
+  }
 });
 
 test('an off project starts no delivery retrospective', async () => {

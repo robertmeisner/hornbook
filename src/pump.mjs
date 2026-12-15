@@ -1460,7 +1460,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // refresh) that made one, hb lane recheck runs as a process of its own while the check runs, and land
     // waits for both. Read proposals as soon as they arrive, but confirm only after the check passes.
     const checkWithRecheck = async (result) => {
-      const recheck = (result.steps ?? []).some((s) => s.samePatch === false)
+      const recheck = [...(result.steps ?? []), ...(result.contained ?? [])].some((s) => s.samePatch === false)
         ? io.laneAsync('recheck', profile).catch((e) => ({ ok: false, lines: [`hb lane recheck was refused: ${quote(e)}`] })).then(readRechecks) : [];
       let check, error = null;
       try { check = await io.lane('check'); } catch (e) { error = e; }
@@ -1514,7 +1514,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       // An activation that hb upgrade wrote is committed by the coordinator within minutes: wait for it, hold nothing.
       if (String(e.message).includes(ACTIVATION_NOT_COMMITTED)) { tell(`land:activation:${e.message}`, `hb lane prep ${set.join(' ')} waits: ${quote(e)}; this pump tries again each cycle`); return; }
       need(`land:prep:${set.join(' ')}:${e.message}`, `hb lane prep ${set.join(' ')} was refused: ${quote(e)}; nothing was pushed`); return; }
-    const heads = new Map((prep.steps ?? []).map((s) => [s.task, s.reviewedHead]));
+    // A contained task (DH-2199), whose reviewed head origin's branch already holds, joins the lane as a merged one does.
+    const heads = new Map([...(prep.steps ?? []), ...(prep.contained ?? [])].map((s) => [s.task, s.reviewedHead]));
     const hold = (ids) => { for (const id of ids) holds.set(id, { head: heads.get(id) ?? readStatus(id)?.reviewedHead ?? null }); };
     const waiting = Map.groupBy(prep.waiting ?? [], (w) => w.task);
     for (const [id, tools] of waiting) {

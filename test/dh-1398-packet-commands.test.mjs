@@ -220,3 +220,13 @@ test('a bare name and its full path named together give one entry', async () => 
   const f = fixture([{ checked: false, text: '`x.test.mjs` and `test/x.test.mjs` pass.' }]);
   assert.deepEqual((await checksOf(f)).files, ['test/x.test.mjs']);
 });
+
+test('a test path with a folder the integrated commit does not hold is unresolved and gets no command (DH-2213)', async () => {
+  const f = fixture([{ checked: false, text: '`test/real.test.mjs` and `test/sub/missing.test.mjs` pass.' }], { files: { 'test/real.test.mjs': '' }, singleTest: ['npm', 'test', '--', '{test}'] });
+  assert.deepEqual(await checksOf(f), { files: ['test/real.test.mjs'], commands: ['npm test -- test/real.test.mjs'], unresolved: [{ name: 'test/sub/missing.test.mjs', reason: 'no tracked file at this path', matches: [] }] });
+});
+
+test('a test path with a folder is listed as written when the integrated commit is not in the local repository', async () => {
+  const f = fixture([{ checked: false, text: '`test/sub/missing.test.mjs` passes.' }], { integrated: 'a'.repeat(40) });
+  assert.deepEqual(await checksOf(f), { files: ['test/sub/missing.test.mjs'], commands: [], unresolved: [] });
+});

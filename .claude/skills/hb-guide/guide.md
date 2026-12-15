@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.556.
+Applies to builder 0.12.557.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -228,6 +228,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [When the journal blocks work](guide/run-records.md#when-the-journal-blocks-work)
     - [Review a gap without changing history](guide/run-records.md#review-a-gap-without-changing-history)
   - [Inspect the last journal line](guide/run-records.md#inspect-the-last-journal-line)
+  - [When a run's release or baseline cannot be found](guide/run-records.md#when-a-runs-release-or-baseline-cannot-be-found)
 - [`guide/customising.md`](guide/customising.md): This page covers your own workflows and skills, guards, Archon projects and domain harnesses.
   - [Making it yours](guide/customising.md#making-it-yours)
     - [Your own version of a workflow skill](guide/customising.md#your-own-version-of-a-workflow-skill)
@@ -364,6 +365,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [When it refuses](guide/redact.md#when-it-refuses)
   - [After a redaction](guide/redact.md#after-a-redaction)
 - [`guide/pump-plugin-refusal.md`](guide/pump-plugin-refusal.md): When every run start is refused because the workflow plugins are not ready, the pump stops, says once what the person must do, and starts again by itself once the check passes; `hb brief` puts that step first.
+- [`guide/pump-inventory-retry.md`](guide/pump-inventory-retry.md): When a build the pump claimed from READY is refused once because Archon's run list could not be read, the pump keeps the claim and starts that build again in its next cycle; only a second such refusal of the same start stops its claiming.
 
 ## Subscription quota
 

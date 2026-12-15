@@ -367,13 +367,15 @@ function reusable(project, saved, route) {
 }
 
 // saveEvery: new git answers after which the answers file is saved, so a stopped read keeps what it asked.
-export function readLedgerHistory(project, { saveEvery = 2000 } = {}) {
+// keepEvery: new ledger commits past the kept replay's tip after which the replay is written again; reads in between
+// replay those commits in memory, so a read does not rewrite the large kept file each time the ledger moves (DH-2202).
+export function readLedgerHistory(project, { saveEvery = 2000, keepEvery = 200 } = {}) {
   const common = commonDir(project);
   const answers = historyAnswers(common, saveEvery);
-  try { return replayLedger(project, answers, keptReplay(common)); } finally { answers.save(); }
+  try { return replayLedger(project, answers, keptReplay(common), keepEvery); } finally { answers.save(); }
 }
 
-function replayLedger(project, answers, kept) {
+function replayLedger(project, answers, kept, keepEvery) {
   const inRepo = offlineGit(project, ['rev-parse', '--git-common-dir']);
   if (!inRepo.ok || !inRepo.out) return emptyHistory('missing');
 
@@ -1087,7 +1089,7 @@ function replayLedger(project, answers, kept) {
     backwardSpans,
   };
   // A replay that could not read the whole log or every blob is not kept: a later read may read more.
-  if (logRes.ok && !missingBlobs.size) {
+  if (logRes.ok && !missingBlobs.size && (!saved || commits.length >= keepEvery)) {
     // The point log keeps of each task file what a point read uses: its fields and normative sections.
     const pointTask = (t) => t && { meta: t.meta, sections: Object.fromEntries(NORMATIVE_SECTIONS.map((k) => [k, t.sections[k]])) };
     kept.keep({

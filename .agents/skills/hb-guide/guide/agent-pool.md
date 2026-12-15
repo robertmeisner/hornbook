@@ -43,10 +43,12 @@ Places and waiters are small files under `<git common dir>/hb/agent-pool/`, so e
 
 Each launch points Archon at a small wrapper in place of the real Claude Code and Codex executables. The wrapper takes a place, runs the real executable with the same arguments, input and output, passes signals on, gives the place back when the agent exits and exits with the agent's own status.
 
+With the pool on, hb gives Archon the largest first-output limit a timer takes and hands the real one (your `ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS`, else 180000 ms) to the wrapper, so the time a Claude step spends waiting for a place is never counted. The wrapper counts that limit from the moment it starts the real Claude Code agent and passes the agent's standard output on unchanged; an agent that writes nothing on it within the limit is stopped, the wrapper writes one `hb agent pool:` line naming the limit to its standard error, and the step fails. The agent and the processes it starts see the limit you set, not Archon's. Codex steps are not timed this way.
+
 ## Waiting and reclaiming
 
 - Waiters are served in arrival order across all roles. A freed place goes to the earliest waiter whose role has room; a waiter held back by its role cap is skipped and never blocks the waiters behind it.
-- A waiter waits with no time limit. It writes one line to its standard error when it starts waiting and every 5 minutes after, for example `hb agent pool: waiting for a build place (total 5, build 2), run <run> node implement`.
+- A waiter waits with no time limit, and a wait never fails a step: Archon's first-output limit, `ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS`, counts for a Claude step from the moment its agent starts, not from the start of the wait (see below). A pool that never frees a place therefore holds its waiters until it does, and their waiting lines show it. A waiter writes one line to its standard error when it starts waiting and every 5 minutes after, for example `hb agent pool: waiting for a build place (total 5, build 2), run <run> node implement`.
 - A place whose process is gone is reclaimed by the next agent that looks. On Linux a place whose process id now belongs to another process (a different start time) is reclaimed too; elsewhere only a process that is not alive frees its place.
 - A waiter whose process is gone is dropped from the queue.
 - The pool recovers from an abandoned lock by itself. Each look holds a short-lived lock file, `queue.custody-reclaim`, that is always written whole. If a process dies while holding it, the next agent that looks clears it: on Linux once its process is confirmed gone, and on every platform once it is empty or unreadable and more than 5 seconds old. The machine's check slots use the same lock and recover the same way.
@@ -54,7 +56,7 @@ Each launch points Archon at a small wrapper in place of the real Claude Code an
 
 ## The record of each place
 
-Each agent step that took a place appends one line to `agent-pool.jsonl` in its run's artifacts folder: `role`, `node`, `provider`, `taken` and `given` (times), `waitMs` and `givenBack` (`exit N`, `signal NAME` or `start failed`). A launch whose workspace folder does not exist yet writes no line.
+Each agent step that took a place appends one line to `agent-pool.jsonl` in its run's artifacts folder: `role`, `node`, `provider`, `taken` and `given` (times), `waitMs` and `givenBack` (`exit N`, `signal NAME`, `no output in time` or `start failed`). A launch whose workspace folder does not exist yet writes no line.
 
 ## Seeing the waits and what fresh starts cost
 

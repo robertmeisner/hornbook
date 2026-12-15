@@ -7,7 +7,7 @@ import path from 'node:path';
 import { toolInstalled, toolPath } from './tools.mjs';
 import { sha256, storeDir } from './util.mjs';
 import { builderRoot, compareVersions, compiled, startEnv } from './identity.mjs';
-import { agentPoolProblem, POOL_ENV } from './agent-pool.mjs';
+import { agentPoolProblem, FIRST_OUTPUT, MAX_TIMER_MS, POOL_ENV } from './agent-pool.mjs';
 import { manifestPath } from './names.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 
@@ -194,6 +194,8 @@ export function agentCliProblem(steps, { spawn, env = process.env, configFiles =
 // artifacts go to the wrapper in POOL_ENV. A bad setting refuses the launch; on Windows the pool stays off with one
 // line. A Claude Code executable named only in Archon's own files cannot be wrapped, so that launch is refused.
 // `fastLane` may be a function, asked only when the pool is on. A CODEX_BIN_PATH hb did not find is left to Archon.
+// Archon's first-output limit would count a wait for a place (DH-2209), so Archon gets the largest delay a timer takes and
+// the wrapper gets the limit (the person's value, else 180000 ms), which it counts from the agent's start.
 export function agentPoolEnv(project, env, { workflow, fastLane, artifacts, rtk, configFiles = [], platform = process.platform, warn = (line) => console.error(line), shimOptions = {} } = {}) {
   const file = manifestPath(project);
   let setting;
@@ -220,6 +222,6 @@ export function agentPoolEnv(project, env, { workflow, fastLane, artifacts, rtk,
     ...env, CLAUDE_BIN_PATH: shim('claude'), ...(real.codex && { CODEX_BIN_PATH: shim('codex') }),
     [POOL_ENV.setting]: JSON.stringify(setting), [POOL_ENV.dir]: path.join(commonDir(project) ?? path.join(project, '.git'), 'hb', 'agent-pool'),
     [POOL_ENV.workflow]: workflow ?? '', [POOL_ENV.fastLane]: (typeof fastLane === 'function' ? fastLane() : fastLane) ? '1' : '',
-    [POOL_ENV.artifacts]: artifacts ?? '',
+    [POOL_ENV.artifacts]: artifacts ?? '', [POOL_ENV.firstOutput]: env[FIRST_OUTPUT] || '180000', [FIRST_OUTPUT]: String(MAX_TIMER_MS),
   };
 }

@@ -5,6 +5,9 @@
 // recheck is recorded by its reviewer, never by the lane. Each task keeps its
 // own compared range (the lane before its merge .. its merge commit), so the ledger's range check and the independent
 // recheck of a changed patch work per task as they do for hornbook-integrate. The lane never accepts a task.
+// A task whose reviewed head origin's branch already held when the lane started (a merge made by hand) joins as a
+// contained task (DH-2199): no merge of its own, its range is the first-parent commit that brought the head in, and it
+// is verified on the head the lane checks and lands.
 // The state file is an index only: every value that carries authority is read again from git, origin or the ledger.
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -39,6 +42,9 @@ const short = (sha) => String(sha ?? 'none').slice(0, 12);
 const SETUP_DOC = 'docs/guide/checks.md "Check setup"';
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 const head = (lane) => lane.steps.at(-1)?.merge ?? lane.base;
+// The contained tasks (DH-2199); a lane from before them has none.
+const containedOf = (lane) => lane.contained ?? [];
+const holdsTask = (lane) => lane.steps.length > 0 || containedOf(lane).length > 0;
 const singletonFailureAdvice = (task) => 'A one-task lane cannot be split; fix the cause and run hb lane check again, or remove the lane with hb lane drop and rebuild it with hb lane prep ' + task;
 // The refusal of laneLand when origin's branch moved after the lane started; hb pump --land recognizes it by this alone.
 export const MOVED_ORIGIN = /'s \S+ is at [0-9a-f]{12}, the lane starts at [0-9a-f]{12}; nothing is pushed or recorded/;
@@ -297,7 +303,7 @@ function mergeLock(wt, file) {
 // again, so the commit id and every recheck recorded for it stay (a new merge of the same parents would get a new id).
 function addTask(project, lane, task, lines, earlier = []) {
   const skip = (why) => { lines.push(`${task}: left out: ${why}`); };
-  if (lane.steps.some((s) => s.task === task)) return lines.push(`${task}: already on the lane`);
+  if ([...lane.steps, ...containedOf(lane)].some((s) => s.task === task)) return lines.push(`${task}: already on the lane`);
   const show = fresh(project, ['show', task, '--json']);
   const d = show.derived, rh = d.reviewedHead, base = head(lane), wt = lane.worktree;
   // Every git call here that checks files out in the lane worktree runs with the release's run environment (DH-1527, DH-1551).
@@ -311,7 +317,11 @@ function addTask(project, lane, task, lines, earlier = []) {
   const bh = d.inputs.taskBranch;
   const open = openIntegration(project, task);
   if (open) return skip(`it has an unfinished integration ${open.j.run ?? open.j.launch}; finish or close that first`);
-  if (isAncestor(project, rh, base)) return skip(`the lane at ${short(base)} already contains its reviewed head ${short(rh)}`);
+  if (isAncestor(project, rh, lane.base)) return addContained(project, lane, { task, reviewedHead: rh, branchHead: bh }, lines, skip);
+  if (isAncestor(project, rh, base)) {
+    const by = lane.steps.find((s) => isAncestor(project, rh, s.merge));
+    return skip(`the lane at ${short(base)} already contains its reviewed head ${short(rh)} through its merge of ${by.task} (${short(by.merge)})`);
+  }
   // A pin its own change moves to a tool version this machine lacks would leave the lane head unreleasable (DH-1901).
   const release = readJson(path.join(releasePath(project, readActive(project).release), 'release.json'), null);
   const waits = toolWaits(project, { target: base, head: rh, release });
@@ -373,6 +383,31 @@ function addTask(project, lane, task, lines, earlier = []) {
   addStep(project, lane, { task, base, reviewedHead: rh, branchHead: bh, how, files }, lines);
 }
 
+// A task whose reviewed head the lane's start commit already holds (DH-2199): its range is the oldest first-parent commit
+// of the start that contains the head, from that commit's first parent, the range hornbook-integrate would have
+// recorded for that merge. The ledger then asks a recheck where that commit's patch differs from the reviewed one.
+function addContained(project, lane, { task, reviewedHead: rh, branchHead }, lines, skip) {
+  const descendants = new Set(out(project, 'rev-list', '--ancestry-path', `${rh}..${lane.base}`).split('\n'));
+  const oldest = out(project, 'rev-list', '--first-parent', lane.base, `^${rh}`).split('\n').filter((c) => descendants.has(c)).at(-1);
+  const parentOf = (c) => out(project, 'rev-list', '--parents', '-n', '1', c).split(' ')[1];
+  // No such commit, or one whose first parent is the head: the head itself is on the first-parent line (a fast-forward).
+  const merge = !oldest || parentOf(oldest) === rh ? rh : oldest, base = parentOf(merge);
+  if (!base) return skip(`its reviewed head ${short(rh)} is the root commit of ${on(lane)}`);
+  const range = fresh(project, ['integration-check', task, '--base', base, '--head', merge, '--json']);
+  const entry = { task, base, merge, reviewedHead: rh, branchHead, samePatch: range.samePatch === true, how: `already on ${lane.integration} through ${short(merge)}`, files: [] };
+  lane.contained = [...containedOf(lane), entry];
+  lane.result = null;
+  save(project, lane);
+  lines.push(`${task}: contained: ${on(lane)} at the lane start ${short(lane.base)} already holds its reviewed head ${short(rh)} through ${short(merge)} (${out(project, 'log', '-1', '--format=%s', merge)}); it is verified with this lane; the patch ${entry.samePatch ? 'is the reviewed one' : 'differs from the reviewed one'}`);
+  if (range.ok) return;
+  lines.push(`  ${task} cannot land yet: ${range.problems.join('; ')}`);
+  if (entry.samePatch) return;
+  const material = materialOf(project, lane, task);
+  fs.writeFileSync(material, recheckMaterial(project, lane, entry, fresh(project, ['show', task, '--json']).meta.title));
+  lines.push(`  it needs an independent recheck of the commit ${merge}; the checks can run meanwhile. Material: ${material}`,
+    `  the reviewer records it: ${recheckRoute(entry)}`);
+}
+
 // The phrase hb pump --land reads as a wait for the coordinator's commit rather than a refusal to report (DH-1367).
 export const ACTIVATION_NOT_COMMITTED = 'the activation is written but not committed';
 // Builds or extends the lane. Nothing is pushed and nothing is written to the ledger. A lane prepared while the checkout
@@ -426,14 +461,16 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, b
   const left = added.filter((c) => c?.record);
   const waiting = added.flatMap((c) => c?.waiting ?? []);
   // DH-1619: with no task on the lane nothing lands, so the conflicts this prep recorded take the empty-lane route.
-  if (!lane.steps.length) for (const c of left) {
+  if (!holdsTask(lane)) for (const c of left) {
     handOff(project, lane, { ...c, empty: true });
     lines[c.line] = `${leftOut(c.task, c.left)}. Nothing lands: no task joined the lane, so the conflict is with ${on(lane)} itself. Run hb lane drop (it keeps ${c.record} in the lane's record), then hb run hornbook-conflict --task ${c.task} --as <actor> against the unchanged ${lane.integration} (hb pump --land does both), as ${c.record} says`;
   }
-  const missing = tasks.filter((t) => !lane.steps.some((s) => s.task === t));
+  const contained = containedOf(lane);
+  const missing = tasks.filter((t) => ![...lane.steps, ...contained].some((s) => s.task === t));
   const conflicts = (lane.conflicts ?? []).filter((c) => tasks.includes(c.task));
-  lines.push(`lane head ${short(head(lane))}: ${lane.steps.map((s) => s.task).join(' ') || 'no task'}${lane.steps.length ? '; next: hb lane check' : ''}`);
-  return { ok: !missing.length, lane: lane.id, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, conflicts, waiting, lines };
+  const merged = lane.steps.map((s) => s.task).join(' ');
+  lines.push(`lane head ${short(head(lane))}: ${merged || (contained.length ? 'no merge' : 'no task')}${contained.length ? `; contained ${contained.map((c) => c.task).join(' ')}` : ''}${holdsTask(lane) ? '; next: hb lane check' : ''}`);
+  return { ok: !missing.length, lane: lane.id, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, lines };
 }
 
 // shortcut: at most this many recheck runs at once, like LANE in src/pump.mjs; make it a setting when a project needs another.
@@ -463,7 +500,7 @@ export async function laneRecheck(project, { actor, profile, start = (s) => star
   if (!ACTOR.test(actor ?? '') || actor === 'pool:agents') throw new Error('name who starts the rechecks with --as <host>:<name>');
   const lane = load(project);
   const lines = [], owed = [], skipped = [];
-  for (const s of lane.steps) {
+  for (const s of [...lane.steps, ...containedOf(lane)]) {
     const range = fresh(project, ['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json']);
     if (!range.ok && range.problems.some((p) => p.includes('has no recheck'))) owed.push(s);
     else { skipped.push(s.task); lines.push(`${s.task}: no recheck started; the ledger asks none for its merge ${short(s.merge)}`); }
@@ -528,7 +565,7 @@ export function laneCheck(project) {
   return locked(project, () => attempted(project, load(project), (lane) => {
     const lines = [];
     return keepLines(lines, () => {
-      if (!lane.steps.length) throw new Error('the lane holds no task');
+      if (!holdsTask(lane)) throw new Error('the lane holds no task');
       // Where origin holds lane commits, the checks run on the last of them, in a fresh worktree: no lane worktree is
       // needed, so a pushed lane can be checked again after its worktree is gone. Origin unreadable: the lane head.
       const tip = originTip(project, lane);
@@ -554,9 +591,10 @@ export function laneCheck(project) {
       let tiers;
       try { tiers = readJson(tiersFile, {}); } catch { /* unreadable tiers leave the full checks in place */ }
       const quick = tierCommands(tiers?.quick), afterFix = tierCommands(tiers?.afterFix);
-      const candidate = steps.at(-1).merge;
+      // A lane of contained tasks only is checked at its start commit (DH-2199).
+      const candidate = steps.at(-1)?.merge ?? lane.base;
       // The recheck is asked for before the suite is spent; it can be made while the checks run.
-      for (const s of steps) {
+      for (const s of [...steps, ...containedOf(lane)]) {
         const range = fresh(project, ['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json']);
         if (!range.ok) lines.push(`${s.task} cannot land yet: ${range.problems.join('; ')}`);
       }
@@ -583,7 +621,7 @@ export function laneCheck(project) {
         }
         // The results files, and the stall dumps beside them, are kept with the raw outputs under host-checks/<lane>.
         const hostFolder = path.resolve(statePath(project, 'integration/host-checks', lane.id));
-        const base = steps[0].base;
+        const base = steps[0]?.base ?? lane.base;
         let tree, withheld = !afterFix.length || !quick.length ? 'no quick tier' : null;
         if (!withheld && (Array.isArray(tiers.quick) || quick.length !== Object.keys(tiers.quick).length)) withheld = 'invalid quick contract';
         // Once uncertain, later commands cannot restore proof for this attempt.
@@ -592,9 +630,10 @@ export function laneCheck(project) {
             if (readActive(project).release !== release || !isDeepStrictEqual(readJson(tiersFile), tiers)
               || !isDeepStrictEqual(checksOf(project, release), checks) || !isDeepStrictEqual(setupOf(project, release), checkSetup)
               || !isDeepStrictEqual(checkExecution(project, release), execution)) return 'check contract changed';
-            const [head, current, parent] = out(wt, 'rev-parse', 'HEAD', 'HEAD^{tree}', `${steps[0].merge}^1`).split('\n');
+            // A lane with no merge has no first merge to prove.
+            const [head, current, parent] = out(wt, 'rev-parse', 'HEAD', 'HEAD^{tree}', ...(steps.length ? [`${steps[0].merge}^1`] : [])).split('\n');
             if (head !== candidate || !current || (tree && current !== tree)) return 'HEAD or tree changed';
-            if (parent !== base || !git(wt, 'merge-base', '--is-ancestor', base, candidate).ok) return 'invalid first merge base';
+            if (steps.length && (parent !== base || !git(wt, 'merge-base', '--is-ancestor', base, candidate).ok)) return 'invalid first merge base';
             if (out(wt, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none')) return 'dirty checkout';
             tree = current;
             return null;
@@ -750,6 +789,7 @@ export function laneCheck(project) {
         lines.push(`repair: ${id}: rejecting finished work is the owner's or the coordinator's decision; if they send it back, hb task reject ${id} --to IMPLEMENTING --reason "<the failure>" --channel "<where and when the owner said it>" --as <owner>, then ${claimant ? `its claimant ${claimant}` : 'no claimant is recorded, so its coordinator'} runs hb task claim ${id} --as ${as}, hb task refresh ${id} --as ${as} and hb run hornbook-task --task ${id} --as ${as} (printed only; nothing is started)`);
       }
       lines.push(ok ? `the checks passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`
+        : !lane.steps.length ? `the checks failed on ${short(candidate)}, where ${on(lane)} was when the lane started: the lane holds contained tasks only, so ${on(lane)} itself fails its checks and no split removes the failure; nothing is pushed or recorded. Remove the lane with hb lane drop and file a repair task for ${lane.integration}`
         : k ? `the checks failed on ${short(candidate)}, which ${on(lane)} already holds, so the lane cannot be split; fix the cause and run hb lane check again, or give each task's receipt up with hb lane drop --give-up <task> --as <coordinator>`
         : lane.steps.length === 1 ? 'the checks failed on the lane head ' + short(candidate) + '; nothing is pushed. ' + singletonFailureAdvice(lane.steps[0].task)
         : `the checks failed on the lane head ${short(candidate)}; nothing is pushed. ${suspects.length && suspects.length < lane.steps.length
@@ -797,7 +837,7 @@ function holds(project, lane, s) {
 // The end of a landing. The lane is marked recorded before this runs, so a cleanup that fails is only reported and
 // nothing asks for another land: hb lane drop removes what is left.
 function landed(project, lane, lines, actor) {
-  const steps = lane.steps.slice(0, lane.landedSteps ?? lane.steps.length), ids = steps.map((s) => s.task), T = steps.at(-1).merge;
+  const steps = lane.steps.slice(0, lane.landedSteps ?? lane.steps.length), ids = [...steps, ...containedOf(lane)].map((s) => s.task), T = steps.at(-1)?.merge ?? lane.base;
   // A task whose receipt was given up (hb lane drop --give-up) holds none from this lane: the lane steps would all refuse it.
   const given = new Set((lane.givenUp ?? []).map((g) => g.task)), gaveUp = ids.filter((id) => given.has(id)), recorded = ids.filter((id) => !given.has(id));
   let cleaned = true;
@@ -833,13 +873,17 @@ export function laneLand(project, { actor }) {
     const lines = [];
     const route = routeOf(project, lane);
     return keepLines(lines, () => withLock(targetLock(project, lane.integration, route), () => {
-      if (!lane.steps.length && !lane.recorded) throw new Error('the lane holds no task');
+      if (!holdsTask(lane) && !lane.recorded) throw new Error('the lane holds no task');
       const H = head(lane), tip = lane.recorded ? null : targetTip(project, lane.integration, route);
       // The steps are this lane's own merge commits, made in its own worktree: those origin's branch contains were pushed
       // by an earlier call (also one that died before saving that), and only their receipts are owed. They are a prefix
       // of the lane, ending at T; a push is of the whole lane, so T is H whenever this call may push.
       const k = tip ? heldOf(project, lane, tip) : 0;
-      const pushed = k > 0, steps = pushed ? lane.steps.slice(0, k) : lane.steps, T = steps.at(-1)?.merge ?? H, ids = steps.map((s) => s.task);
+      // A lane of contained tasks only (DH-2199) pushes nothing: its tasks are verified on its start commit.
+      const pushed = k > 0, merges = pushed ? lane.steps.slice(0, k) : lane.steps, T = merges.at(-1)?.merge ?? H;
+      const contained = containedOf(lane), noPush = !lane.steps.length;
+      // Every task the lane verifies: its merges, then its contained tasks.
+      const steps = [...merges, ...contained], ids = steps.map((s) => s.task);
       // The ledger commit the latest read saw: reads run one after another, so it is the newest any of them saw. Each
       // validation round fetches once, with its first read, and its other reads (show and integration-check) use that
       // fetch (DH-1770).
@@ -855,13 +899,20 @@ export function laneLand(project, { actor }) {
       const shows = steps.map(readShow);
       if (lane.recorded) return landed(project, lane, [`lane ${lane.id} was landed and recorded before; only its cleanup was left`], actor);
       // Only the steps being landed are read: a later merge origin does not hold may have been pruned.
-      steps.forEach((s, i) => {
-        if (s.base !== (i ? steps[i - 1].merge : lane.base) || out(project, 'rev-list', '--parents', '-n', '1', s.merge) !== `${s.merge} ${s.base} ${sideOf(s)}`) {
+      merges.forEach((s, i) => {
+        if (s.base !== (i ? merges[i - 1].merge : lane.base) || out(project, 'rev-list', '--parents', '-n', '1', s.merge) !== `${s.merge} ${s.base} ${sideOf(s)}`) {
           throw new Error(`${s.task}: its merge ${short(s.merge)} is not the lane's next commit with the task branch head ${short(sideOf(s))} as second parent; remove the lane with hb lane drop and build it again`);
         }
       });
+      for (const c of contained) {
+        if (out(project, 'rev-list', '--parents', '-n', '1', c.merge).split(' ')[1] !== c.base || !isAncestor(project, c.merge, lane.base)) {
+          throw new Error(`${c.task}: its commit ${short(c.merge)} is not on the lane start ${short(lane.base)} with ${short(c.base)} as first parent; remove the lane with hb lane drop and build it again`);
+        }
+      }
       if (tip) note(project, lane, tip, k, lines);
-      if (!pushed && tip !== lane.base) throw new Error(`${on(lane)} is at ${short(tip)}, the lane starts at ${short(lane.base)}; nothing is pushed or recorded. ${REFRESH_ADVICE}`);
+      // A lane with no merge lands also after origin moved on, as long as origin still holds its start commit.
+      if (noPush && tip && !isAncestor(project, lane.base, tip)) throw new Error(`${on(lane)} at ${short(tip)} does not contain the lane start ${short(lane.base)}; nothing is recorded. Remove the lane with hb lane drop and build it again`);
+      if (!pushed && !noPush && tip !== lane.base) throw new Error(`${on(lane)} is at ${short(tip)}, the lane starts at ${short(lane.base)}; nothing is pushed or recorded. ${REFRESH_ADVICE}`);
       // A push is checked as a first landing is: the lane worktree is the lane, and the pass is valid now. Nothing of the
       // lane is on origin before it, so what an earlier landing left unrecorded or gave up no longer applies.
       if (!pushed) {
@@ -890,7 +941,8 @@ export function laneLand(project, { actor }) {
       // After the push a task that already holds this lane's verify receipt, or that was given up, is done: nothing is
       // recorded for it twice.
       const givenUp = new Set((lane.givenUp ?? []).map((g) => g.task));
-      const held = steps.map((s) => pushed && (givenUp.has(s.task) || holds(project, lane, s)));
+      // A contained task's receipt is read on every land, pushed or not, so a land after a recorded write ends cleanly.
+      const held = steps.map((s, i) => (i >= merges.length ? holds(project, lane, s) : pushed && (givenUp.has(s.task) || holds(project, lane, s))));
       // Reads taken at different ledger commits stand together when only other tasks' records moved between them
       // (DH-1699): only a task whose own records moved is read again, in at most 5 rounds with a growing wait. A fence
       // push lost to unrelated writes is built again on the new tip without new reads, up to the limit for those.
@@ -927,7 +979,7 @@ export function laneLand(project, { actor }) {
           for (const i of again) shows[i] = readShow(steps[i]);
           continue;
         }
-        if (pushed) {
+        if (pushed || noPush) {
           // The head is on origin already: a task that cannot take its receipt now does not hold back the others.
           left = why.map((w, k) => w && { task: owed[k].s.task, why: w }).filter(Boolean);
           owed = owed.filter((_, k) => !why[k]);
@@ -981,7 +1033,7 @@ export function laneLand(project, { actor }) {
         return { ok: false, lane: lane.id, integration: lane.integration, integrated: T, tasks: ids, recorded, left, lines };
       }
       // Recorded before the cleanup: from here nothing asks for another land.
-      lane.landedSteps = steps.length;
+      lane.landedSteps = merges.length;
       lane.recorded = now();
       save(project, lane);
       return landed(project, lane, lines, actor);
@@ -994,7 +1046,7 @@ export function laneLand(project, { actor }) {
 // null for no record or one whose head is no step merge of this lane.
 function attemptOf(lane) {
   const c = lane.checking, r = lane.result;
-  if (!c || !lane.steps.some((s) => s.merge === c.head) || (r?.head === c.head && !(r.at < c.at))) return null;
+  if (!c || !(lane.steps.some((s) => s.merge === c.head) || c.head === head(lane)) || (r?.head === c.head && !(r.at < c.at))) return null;
   return liveOwner({ pid: c.pid, identity: c.identity, start: c.identity }) ? 'live' : 'interrupted';
 }
 
@@ -1017,7 +1069,8 @@ function recheckLine(project, lane, s) {
 function stateOf(lane) {
   const H = head(lane), r = lane.result;
   // The checks ran on the lane head, or on the last lane commit origin held when they ran (a pushed prefix).
-  const ran = !!r && lane.steps.some((s) => s.merge === r.head), prefix = ran && r.head !== H;
+  // A lane of contained tasks only is checked at its start commit, its head (DH-2199).
+  const ran = !!r && (lane.steps.some((s) => s.merge === r.head) || r.head === H), prefix = ran && r.head !== H;
   const attempt = attemptOf(lane), c = attempt && lane.checking;
   const checking = c ? { head: c.head, pid: c.pid, at: c.at } : null;
   const checks = attempt === 'live' ? 'checking' : attempt ? 'interrupted' : !ran ? 'not run on this head' : r.records.length === Object.keys(r.checks).length && r.records.every((c) => c.exitCode === 0) ? 'passed' : 'failed';
@@ -1025,17 +1078,18 @@ function stateOf(lane) {
   const next = lane.recorded ? 'hb lane drop (the lane is landed and recorded; only its worktree and state are left)'
     : lane.partial ? `hb lane land --as <coordinator> once what it named for ${lane.partial.left.map((l) => l.task).join(' ')} is settled, or hb lane drop --give-up <task> --as <coordinator> for each`
       : lane.pushed ? 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first), or hb lane drop --give-up <task> --as <coordinator>'
-        : !lane.steps.length ? (conflicts.length ? `nothing lands, as no task joined the lane: hb lane drop (it keeps each hand-off in the lane's record), then against the unchanged ${on(lane)}: ${conflicts.map((c) => `hb run hornbook-conflict --task ${c.task} --as <actor> (hand-off ${c.record})`).join('; ')}` : 'hb lane prep <task>...')
+        : !holdsTask(lane) ? (conflicts.length ? `nothing lands, as no task joined the lane: hb lane drop (it keeps each hand-off in the lane's record), then against the unchanged ${on(lane)}: ${conflicts.map((c) => `hb run hornbook-conflict --task ${c.task} --as <actor> (hand-off ${c.record})`).join('; ')}` : 'hb lane prep <task>...')
           : checks === 'checking' ? `wait for the lane check pid ${c.pid} on ${short(c.head)}, running since ${c.at}; it records its result itself (hb lane status shows it)`
           : checks === 'interrupted' ? `hb lane check (the check pid ${c.pid} on ${short(c.head)}, started ${c.at}, stopped without a result)`
           : checks === 'passed' ? 'hb lane land --as <coordinator>'
+          : checks === 'failed' && !lane.steps.length ? `${on(lane)} itself fails its checks at the lane start ${short(lane.base)}, as the lane holds contained tasks only: hb lane drop, and a repair task for ${lane.integration}`
           : checks === 'failed' ? (prefix || r.onOrigin ? `fix the cause and run hb lane check again, or hb lane drop --give-up <task> --as <coordinator> for each task whose merge ${remoteOf(lane)} holds` : lane.steps.length === 1 ? singletonFailureAdvice(lane.steps[0].task) : 'hb lane split [<task>...] (named tasks are excluded and wait for a later lane; no names keeps the first half, rounded up)') : 'hb lane check';
   // The lane records no push time: a pushed lane is dated by the checks that allowed the push.
   const [stage, since] = lane.recorded ? ['landed', r?.at] : lane.partial ? ['landed in part', lane.partial.at] : lane.pushed ? ['pushed', r?.at]
-    : !lane.steps.length ? ['empty', lane.at] : checks === 'checking' ? ['checking', checking.at] : checks === 'interrupted' ? ['check interrupted', checking.at]
+    : !holdsTask(lane) ? ['empty', lane.at] : checks === 'checking' ? ['checking', checking.at] : checks === 'interrupted' ? ['check interrupted', checking.at]
       : checks === 'passed' ? ['checks passed', r.at] : checks === 'failed' ? ['checks failed', r.at] : ['prepared', lane.at];
   return {
-    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, conflicts, checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, mergeSuffix: lane.mergeSuffix ?? null, preparedBy: lane.preparedBy ?? null, next,
+    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, contained: containedOf(lane), conflicts, checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, mergeSuffix: lane.mergeSuffix ?? null, preparedBy: lane.preparedBy ?? null, next,
     stage, since: since ?? null,
   };
 }
@@ -1054,6 +1108,7 @@ export function laneStatus(project) {
   const { stage, since, ...state } = stateOf(lane);
   const { head: H, conflicts, checks, checking: c, loadSensitive, next } = state, r = lane.result;
   const prefix = !!r && lane.steps.some((s) => s.merge === r.head) && r.head !== H;
+  const contained = containedOf(lane);
   return {
     ...state,
     lines: [
@@ -1061,6 +1116,9 @@ export function laneStatus(project) {
       suffixLine(lane.mergeSuffix),
       ...lane.steps.flatMap((s) => [`  ${s.task}: merge ${short(s.merge)}, ${s.how}; the patch ${s.samePatch ? 'is the reviewed one' : 'differs from the reviewed one'}`,
         ...(s.samePatch ? [] : [recheckLine(project, lane, s)])]),
+      ...contained.flatMap((s) => [`  ${s.task}: contained, on ${lane.integration} through ${short(s.merge)}; the patch ${s.samePatch ? 'is the reviewed one' : 'differs from the reviewed one'}`,
+        ...(s.samePatch ? [] : [recheckLine(project, lane, s)])]),
+      ...(contained.length ? [`tasks: ${lane.steps.length} merged, ${contained.length} contained`] : []),
       ...conflicts.map((c) => `  ${c.task}: left out, ${c.files.join(' ')} conflict; hand-off for its claimant: ${c.record}`),
       ...(lane.partial ? lane.partial.left.map((l) => `  ${l.task}: no verify receipt: ${l.why}`) : []),
       ...(lane.givenUp ?? []).map((g) => `  ${g.task}: its receipt was given up by ${g.by}`),
@@ -1089,7 +1147,7 @@ function laneLanded(project, state) {
   const lanes = [...closedLanes(project).filter((l) => l?.outcome === 'landed'), ...(state?.recorded ? [state] : [])];
   return new Set(lanes.flatMap((l) => {
     const given = new Set((l.givenUp ?? []).map((g) => g.task));
-    return (l.steps ?? []).slice(0, l.landedSteps ?? l.steps?.length).map((s) => s.task).filter((t) => !given.has(t));
+    return [...(l.steps ?? []).slice(0, l.landedSteps ?? l.steps?.length), ...(l.contained ?? [])].map((s) => s.task).filter((t) => !given.has(t));
   }));
 }
 

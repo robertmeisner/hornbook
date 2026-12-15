@@ -28,7 +28,7 @@ import { taskReads } from './task-reads.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
 import { providerGap, toolReady, toolWaitLine } from './tools.mjs';
-import { deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
+import { INVENTORY_REFUSAL, deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -547,7 +547,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   // A start that fails is tried once more when retry() says so; the other results are final. `quiet` suppresses the
   // generic NEEDS COORDINATOR line: a refused retry of a deferred build is recorded and named once, in a later cycle.
   const started = (...args) => launch(waited => dispatch(waited, ...args));
-  const dispatch = async (waited, what, workflow, task, { retry, receipt, quiet, subject, detail = {} } = {}) => {
+  const dispatch = async (waited, what, workflow, task, { retry, receipt, quiet, subject, runList, detail = {} } = {}) => {
     if (!('answer' in detail)) {
       if (!waited && placeTaken()) return FULL;
       if (quotaBlocked(workflow)) return QUOTA;
@@ -561,7 +561,10 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       return BLOCKED;
     }
     if (!s?.run && !s?.noWork) holdAnswer(task, `the ${what} of ${task} that answered without a run`, workflow);
-    if (retry && !s?.run && !s?.noWork && !s?.olderHb && !s?.deferred && !s?.claimChanged && retryFree(task)) {
+    // A READY build refused on the run list (DH-2205) is not refreshed, which cannot help; its first refusal waits a cycle.
+    const runListRefused = runList && s?.error === INVENTORY_REFUSAL;
+    if (runListRefused && runList === 'wait') { detail.runListRefused = true; return WAITING; }
+    if (retry && !runListRefused && !s?.run && !s?.noWork && !s?.olderHb && !s?.deferred && !s?.claimChanged && retryFree(task)) {
       const next = retry();
       if (next === HELD) return HELD;
       if (next) s = await start();
@@ -624,6 +627,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     need(`claim-repair:${task}:${entry.receipt}`, `${task} stays claimed by ${actor} without a build: its branch conflicts with main and the ${CONFLICT_RUN} repair did not start: ${String(detail.startError ?? 'no work').slice(0, 300)}; ${handSteps(task)}`);
   };
   const inTurn = (...args) => dispatch(false, ...args);
+  let runListWait = false;
   const startBuild = async (task, attempt, retrying = false, detail = {}) => {
     const start = attempt.fromReady && !retrying ? inTurn : started;
     const refreshHeld = () => retrying && (!unlisted(task, attempt.fromReady) || held(task, 'build'));
@@ -636,7 +640,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (refreshHeld()) return HELD;
       return true;
     } : undefined;
-    const result = await start('build', 'hornbook-task', task, { retry, receipt: retrying ? attempt.receipt : undefined, quiet: retrying && !attempt.fromReady, detail });
+    const runList = attempt.fromReady ? (attempt.runListRefused ? 'stop' : 'wait') : undefined;
+    const result = await start('build', 'hornbook-task', task, { retry, receipt: retrying ? attempt.receipt : undefined, quiet: retrying && !attempt.fromReady, runList, detail });
     const { deferredReason = null, startError } = detail;
     if (result === BLOCKED) {
       // The build keeps its claim and starts again under its receipt once the stop ends; no refresh, row or stop line.
@@ -645,6 +650,12 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       return result;
     }
     if (result === WAITING || result === HELD || result === FULL) {
+      if (detail.runListRefused) {
+        // The first run-list refusal: no deferred row (a restarted pump finds the claim idle), no claim after it this cycle.
+        attempt.runListRefused = true;
+        runListWait = true;
+        say(`the build of ${task} did not start because Archon's run list could not be read; ${task} stays claimed by ${actor} and this pump starts its build again in its next cycle`);
+      }
       if (attempt.receipt) {
         // A launcher deferral is recorded so a later pump, also a restarted one, starts this claimed build again.
         if (deferredReason !== null) {
@@ -1116,7 +1127,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         readyIds = proposed.ids;
         for (const id of readyIds) {
           if (starts.full()) await starts.drain();
-          if (memo.tried.has('build-start-failed') || (!economy && nb + starts.count('hornbook-task') >= builds)) break;
+          if (memo.tried.has('build-start-failed') || runListWait || (!economy && nb + starts.count('hornbook-task') >= builds)) break;
           if (quotaBlocked('hornbook-task')) break; // a warn account keeps at most one live run of the workflow
           if (placeTaken()) break;
           if ((economy && !buildFree(id)) || !mineToStart(id, 'its build') || held(id, 'build')) continue;

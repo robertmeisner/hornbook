@@ -1,7 +1,8 @@
-// DH-1607: after its one spawn, a continuous pump waits up to 2 minutes on an injected clock for proof that its own
-// successor took over (the lock holder answers with the child's pid and the status names that pid and the expected
-// release), prints one line for the result and never writes the status file. The pump runs with fake io, lock, drift,
-// clock, sleep, spawn and lock probe; the status file is the real one, written by the fixture as a successor would.
+// DH-1607, DH-2204: after its one spawn, a continuous pump waits up to 2 minutes on an injected clock for proof that its
+// own successor took over (the child has not exited, no other pid answers the lock, and either the lock answers with the
+// child's pid or the status names the child's pid, whatever its release or phase), prints one line for the result and
+// never writes the status file. The pump runs with fake io, lock, drift, clock, sleep, spawn and lock probe; the status
+// file is the real one, written by the fixture as a successor (or the predecessor) would.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -80,38 +81,62 @@ function fixture(dir, each = () => {}) {
 const handed = (f) => f.lines.filter((l) => l.startsWith('handed over to pump'));
 const needs = (f) => f.lines.filter((l) => l.startsWith('NEEDS COORDINATOR:'));
 
-test('only a lock holder and a status that both name the child and its release prove the takeover, once', async () => {
+// The status the predecessor left: it names this process, never the child.
+const PREDECESSOR = { pid: process.pid, release: 'hornbook-0.12.395' };
+
+test("the child's own status proves the takeover after no holder, a holder with no pid and a probe error, once", async () => {
   const dir = repo();
   const seen = [];
   const f = fixture(dir, (x) => {
     seen.push(handed(x).length);
-    // Before proof: no holder, a holder with no pid, a probe error, then the child holds the lock while the status is
-    // still the predecessor's, then the child's own status before its first cycle (release null), then both.
+    // Before proof: no holder, a holder with no pid, a probe error, then the predecessor's status; then the child's
+    // own status before its first cycle (release null) while the lock still answers with no pid.
     if (x.sleeps === 1) x.holder = { pid: null };
     if (x.sleeps === 2) x.holder = () => new Error('the pump lock probe failed (EPERM)');
-    if (x.sleeps === 3) x.holder = { pid: CHILD };
+    if (x.sleeps === 3) { x.holder = { pid: null }; x.write(PREDECESSOR); }
     if (x.sleeps === 4) x.write({ pid: CHILD, release: null, phase: 'starting' });
-    if (x.sleeps === 5) x.write({ pid: CHILD, release: RELEASE });
   });
   await f.run();
-  assert.deepEqual(seen, [0, 0, 0, 0, 0], f.lines.join('\n'));
-  assert.equal(f.sleeps, 5);
+  assert.deepEqual(seen, [0, 0, 0, 0], f.lines.join('\n'));
+  assert.equal(f.sleeps, 4);
   assert.deepEqual(handed(f), [`handed over to pump ${CHILD}`]);
   assert.deepEqual(needs(f), []);
   assert.equal(f.started.length, 1);
   assert.deepEqual(fs.readFileSync(statusFile(dir)), f.written);
 });
 
+for (const [name, each] of [
+  // A successor busy in synchronous reads never answers the probe in time, but its status already names it.
+  ['a busy successor whose lock never answers but whose status names it', (x) => {
+    if (x.sleeps === 1) { x.holder = { pid: null }; x.write({ pid: CHILD, release: null, phase: 'starting' }); }
+  }],
+  // A successor whose status write failed still answers the lock with its pid.
+  ['a successor whose status write failed but whose lock answers with its pid', (x) => {
+    if (x.sleeps === 1) { x.holder = { pid: CHILD }; x.write(PREDECESSOR); }
+  }],
+]) {
+  test(`${name}: one handed-over line and no NEEDS COORDINATOR line`, async () => {
+    const dir = repo();
+    const f = fixture(dir, each);
+    await f.run();
+    assert.deepEqual(handed(f), [`handed over to pump ${CHILD}`], f.lines.join('\n'));
+    assert.deepEqual(needs(f), []);
+    assert.equal(f.started.length, 1);
+    assert.equal(f.sleeps, 1);
+    assert.deepEqual(fs.readFileSync(statusFile(dir)), f.written);
+  });
+}
+
 for (const [name, each, pattern] of [
   ['the spawned child exits before proof', (x) => {
-    if (x.sleeps === 1) { x.holder = { pid: CHILD }; x.write({ pid: CHILD, release: null, phase: 'starting' }); }
+    if (x.sleeps === 1) { x.holder = { pid: null }; x.write(PREDECESSOR); }
     if (x.sleeps === 2) x.exit(1);
   }, new RegExp(`successor pump ${CHILD} exited \\(exit code 1\\) before it took over`)],
   ['the lock holder answers with another process id', (x) => {
     if (x.sleeps === 2) { x.holder = { pid: OTHER }; x.write({ pid: OTHER, release: RELEASE }); }
   }, new RegExp(`pump ${OTHER} holds the project's pump lock, not the successor pump ${CHILD}`)],
   ['no proof appears within 2 minutes', (x) => {
-    if (x.sleeps === 1) { x.holder = { pid: CHILD }; x.write({ pid: CHILD, release: null, phase: 'starting' }); }
+    if (x.sleeps === 1) { x.holder = { pid: null }; x.write(PREDECESSOR); }
   }, new RegExp(`successor pump ${CHILD} did not take over within 2 minutes`)],
 ]) {
   test(`${name}: one NEEDS COORDINATOR line, one spawn and the status file untouched`, async () => {

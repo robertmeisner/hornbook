@@ -54,6 +54,62 @@ test('an unreadable task list on the Overview says missing with the reason, neve
   assert.match(html, /<section class="panel ov-stages">[\s\S]*?missing[\s\S]*?list-failure-marker[\s\S]*?<\/section>/);
 });
 
+// DH-2196: both pages over one task list and one ledger history (`history` the rows, or an Error the read throws); the
+// tiles each page marks, with the text of the mark.
+const NOW = Date.parse('2026-12-10T12:00:00Z');
+const hoursAgo = (h) => new Date(NOW - h * 3600_000).toISOString();
+const rows = (k, type, extra = {}, prefix = type) => Array.from({ length: k }, (_, i) => ({ task: `${prefix}-${i + 1}`, type, at: hoursAgo(1 + (i % 60)), ...extra }));
+const at = (stage, k, extra = {}) => Array.from({ length: k }, (_, i) => ({ id: `${stage}-${i + 1}`, title: `Title ${stage} ${i + 1}`, stage, ...extra }));
+async function marked(tasks, history) {
+  const answer = async (_, args) => {
+    if (args[0] !== 'history') return { tasks };
+    if (history instanceof Error) throw history;
+    return { history };
+  };
+  const ctx = { now: NOW, ownRuns: async () => ({ runs: [] }) };
+  const pages = [await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], query: new URLSearchParams(), ctx, projects: [project], read: answer, metrics: async () => ({}) }),
+    await PIPELINE_VIEW.route({ project, parts: ['p', 'shop', 'pipeline'], query: new URLSearchParams(), ctx, read: answer })];
+  const [a, b] = pages.map((p) => strips(p));
+  assert.equal(a.length, 1, 'the Overview draws one strip');
+  assert.equal(b.length, 1, 'Pipeline draws one strip');
+  assert.equal(a[0], b[0], 'both pages draw the same strip');
+  return { tiles: tiles(a[0]), marks: tiles(a[0]).filter((t) => t.inner.includes('piles up here')).map((t) => ({ stage: t.stage, text: t.inner.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() })) };
+}
+
+test('a busy stage that keeps moving is not marked', async () => {
+  const history = [...rows(40, 'po-decision', { outcome: 'approve' }), ...rows(40, 'verify')];
+  const { marks } = await marked([...at('REFINING', 12), ...at('VERIFY', 12)], history);
+  assert.deepEqual(marks, [], '12 waiting at 40 moved on in 3 days is under a day of work: no stage piles up');
+});
+
+test('a stage where work waits is marked with its reason', async () => {
+  const { marks } = await marked(at('VERIFY', 8), rows(2, 'verify'));
+  assert.deepEqual(marks, [{ stage: 'VERIFY', text: 'VERIFY 8 piles up here 8 waiting, about 12 days at this pace' }]);
+});
+
+test('paused tasks and parents do not make a stage pile up, and fewer than 3 waiting tasks never do', async () => {
+  const tasks = [...at('VERIFY', 2), ...at('VERIFY', 2, { condition: 'PAUSED' }).map((t, i) => ({ ...t, id: `P-${i}` })), { ...at('VERIFY', 1, { children: ['C-1'] })[0], id: 'PARENT-1' }];
+  const { marks, tiles: drawn } = await marked(tasks, []);
+  assert.match(drawn.find((t) => t.stage === 'VERIFY').inner, /<span class="strip-count">5<\/span>/, 'VERIFY still counts all 5');
+  assert.deepEqual(marks, [], '2 waiting tasks, nothing landed: no mark');
+});
+
+test('the strip agrees with the flow line when it names landing the bottleneck', async () => {
+  // Claimed and not landed two days running, with VERIFY over a day's landings: flowFacts names landing the bottleneck.
+  const claims = [...rows(3, 'claim', {}, 'A'), ...rows(3, 'claim', {}, 'B').map((r) => ({ ...r, at: hoursAgo(30) }))];
+  const { marks } = await marked([...at('REFINING', 9), ...at('VERIFY', 4)], claims);
+  assert.deepEqual(marks.map((m) => m.stage), ['VERIFY'], 'VERIFY, not the larger REFINING');
+  assert.match(marks[0].text, /4 waiting, none moved on in 3 days$/);
+});
+
+test('when the history cannot be read, both pages keep every count and bar and mark nothing', async () => {
+  const { marks, tiles: drawn } = await marked(TASKS, new Error('history-failure-marker'));
+  assert.deepEqual(drawn.map((t) => t.stage), OPEN);
+  for (const t of drawn) assert.match(t.inner, new RegExp(`<span class="strip-count">${COUNTS[t.stage]}</span>`), `${t.stage} shows its count`);
+  assert.equal(drawn.filter((t) => t.inner.includes('strip-bar')).length, 6, 'REFINING to ACCEPTANCE keep their bars');
+  assert.deepEqual(marks, []);
+});
+
 // The style is read as served; each rule is `selectors{declarations}`.
 const decl = (sel, prop) => [...STAGE_STRIP_STYLE.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
   .filter(([, sels]) => sels.split(',').map((s) => s.trim()).includes(sel))

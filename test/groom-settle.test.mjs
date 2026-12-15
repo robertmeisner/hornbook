@@ -117,7 +117,11 @@ test('the route chooses fresh after a refused round, and for the round after a f
   assert.equal(ok(gate(refused.cwd, ['resume-route', 'art', '3'], as('resume-route-r3'))), 'fresh\n');
 
   const normal = fresh();
-  fs.mkdirSync(path.join(normal.art, 'rounds/1'), { recursive: true });
+  // A standard round saved both reviews of its pair route (DH-2189).
+  for (const r of ['1', '2']) {
+    fs.mkdirSync(path.join(normal.art, 'rounds', r), { recursive: true });
+    for (const g of ['grill-structure', 'grill-risk']) writeJson(path.join(normal.art, 'rounds', r, `${g}.json`), { findings: [] });
+  }
   assert.equal(ok(gate(normal.cwd, ['resume-route', 'art', '2'], as('resume-route-r2'))), 'resume\n');
   assert.equal(ok(gate(normal.cwd, ['resume-route', 'art', '3'], as('resume-route-r3'))), 'resume\n');
   // A refusal of round 2 sends round 3 fresh even though round 1 ran normally.

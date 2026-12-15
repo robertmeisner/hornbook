@@ -63,7 +63,7 @@ describe('other clones after a redaction', () => {
     assert.ok(res.notes.length >= 2 && res.notes.every((n) => /redaction receipts\/_global\/\S+-redaction-/.test(n)), JSON.stringify(res.notes));
     // A last-seen tip outside the replaced history, here a commit on top of the old tip that origin never had, is still a force push.
     const env = { ...process.env, GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z' };
-    const stray = execFileSync('git', ['commit-tree', `${old}^{tree}`, '-p', old, '-m', 'stray'], { cwd: p.behind, encoding: 'utf8', env }).trim();
+    const stray = execFileSync('git', ['commit-tree', `${old}^{tree}`, '-p', old, '-m', 'stray'], { cwd: p.behind, encoding: 'utf8', env, windowsHide: true }).trim();
     fs.writeFileSync(path.resolve(p.behind, git(p.behind, 'rev-parse', '--git-path', 'hb/ledger-tip')), `${stray}\n`);
     const forced = verify(p.behind);
     assert.equal(forced.ok, false);

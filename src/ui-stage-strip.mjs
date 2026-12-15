@@ -1,32 +1,31 @@
 // DH-1886: the stage strip hb ui draws on a project's Overview and in Pipeline's Stages panel, one row of tiles IDEA to
 // ACCEPTANCE, each the stage's task count and a link to that stage's column on the Tasks board. The in-flight stages
-// (REFINING to ACCEPTANCE) carry a bar scaled to the largest of their counts, and the fullest of them (the later on a tie)
-// piles up. The shell adds STAGE_STRIP_STYLE to every page once, so both views draw it alike.
+// (REFINING to ACCEPTANCE) carry a bar scaled to the largest of their counts, and the stage flow-pace's pileUp names piles
+// up with its reason (DH-2196). The shell adds STAGE_STRIP_STYLE to every page once, so both views draw it alike.
 import { STAGES, escapeHtml as esc } from './ui-components.mjs';
 
 const OPEN = STAGES.slice(0, -1);
 const FLIGHT = OPEN.slice(1);
 
 // `list` is the page's task list `{ tasks }`, or `{ error }` when it cannot be read: then the strip says missing with the
-// reason, never zeros.
-export function stageStrip(projectKey, list) {
+// reason, never zeros. `pile` is pileUp's `{ stage, note }`, or null when no stage piles up or the history cannot be read.
+export function stageStrip(projectKey, list, pile = null) {
   if (list.error) return `<p class="strip-none">Tasks per stage: <span class="gap">missing</span> (the task list cannot be read: ${esc(list.error)})</p>`;
   const count = new Map(OPEN.map((s) => [s, 0]));
   for (const t of list.tasks ?? []) if (count.has(t.stage)) count.set(t.stage, count.get(t.stage) + 1);
   const max = Math.max(0, ...FLIGHT.map((s) => count.get(s)));
-  const pile = max ? FLIGHT.findLast((s) => count.get(s) === max) : null;
   const base = `/p/${encodeURIComponent(projectKey)}/tasks#stage-`;
   const tiles = OPEN.map((s) => {
-    const n = count.get(s), on = s === pile;
+    const n = count.get(s), on = s === pile?.stage;
     const bar = FLIGHT.includes(s) ? `<span class="strip-bar"><span style="width:${max ? Math.round((n / max) * 100) : 0}%"></span></span>` : '';
-    return `<li data-stage="${s}" data-key="${esc(`stage:${projectKey}:${s}`)}"><a class="strip-tile${on ? ' strip-pile' : ''}" href="${base}${s}"><span class="strip-name">${s}</span><span class="strip-count">${n}</span>${bar}${on ? '<span class="strip-note">piles up here</span>' : ''}</a></li>`;
+    return `<li data-stage="${s}" data-key="${esc(`stage:${projectKey}:${s}`)}"><a class="strip-tile${on ? ' strip-pile' : ''}" href="${base}${s}"><span class="strip-name">${s}</span><span class="strip-count">${n}</span>${bar}${on ? `<span class="strip-note">piles up here</span><span class="strip-why">${esc(pile.note)}</span>` : ''}</a></li>`;
   });
   return `<ol class="stage-strip" aria-label="Tasks per stage">${tiles.join('')}</ol>`;
 }
 
 // Pipeline's light trail (DH-1857): glass tiles, one hairline through the in-flight stages (each bar's track reaches half
 // the gap past its tile, 12 px padding + 1 px border + 4 px, so neighbours meet), chroma bars and the warning colour on the
-// pile-up; each name is led by its stage-colour dot and each count is in the link colour. A tile is never narrower than its
+// pile-up, its reason wrapping inside the tile rather than widening it; each name is led by its stage-colour dot and each count is in the link colour. A tile is never narrower than its
 // name, a name never breaks, and tiles wrap.
 export const STAGE_STRIP_STYLE = `
 .stage-strip{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
@@ -41,5 +40,6 @@ export const STAGE_STRIP_STYLE = `
 .strip-pile{border-color:var(--warn);box-shadow:inset 0 -3px 0 var(--warn),0 10px 28px -14px var(--warn)}
 .strip-pile .strip-bar>span{background:linear-gradient(90deg,transparent,var(--warn) 60%);box-shadow:0 0 10px color-mix(in srgb,var(--warn) 70%,transparent)}
 .strip-note{font-size:var(--text-xs);font-weight:var(--weight-strong);color:var(--warn)}
+.strip-why{contain:inline-size;font-size:var(--text-xs);color:var(--muted)}
 .strip-none{margin:0;color:var(--muted)}
 `;

@@ -10,6 +10,7 @@ import { readJson } from './util.mjs';
 import { duration } from './ui-numbers.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { stageStrip } from './ui-stage-strip.mjs';
+import { ledgerHistory, pileUp } from './flow-pace.mjs';
 import { laneConflicts, laneState } from './lane.mjs';
 import { priorityRank } from '../components/backlog/lib/groom.mjs';
 
@@ -28,8 +29,13 @@ const MARK = {
   warn: '<svg class="pl-mark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="var(--panel)" stroke="var(--warn)" stroke-width="1.6"/><path d="M8 4.6v4.2M8 11.2v.1" stroke="var(--warn)" stroke-width="1.8" stroke-linecap="round"/></svg>',
 };
 
-// DH-1886: the shared stage strip, IDEA to ACCEPTANCE, under the panel's Stages heading.
-const stagesPanel = (key, tasks) => panel(key, 'Stages', 'stages', stageStrip(key, { tasks }));
+// DH-1886: the shared stage strip, IDEA to ACCEPTANCE, under the panel's Stages heading; DH-2196: the stage that piles up
+// from the ledger history the Overview reads too, none when that read failed.
+function stagesPanel(project, tasks, read, now) {
+  let pile = null;
+  try { pile = pileUp(read(ledgerHistory(project)).history ?? [], tasks, new Date(now).toISOString()); } catch { /* no mark */ }
+  return panel(project.key, 'Stages', 'stages', stageStrip(project.key, { tasks }, pile));
+}
 
 const recheckArgs = (project, id) => [['history', id], ['findings', id, '--subject', 'code']]
   .map((args) => [...args, '--ref', project.ledger, '--no-fetch']);
@@ -161,7 +167,7 @@ export function pipelineView(project, { read, now, state = openLane(project) }) 
   const tasks = read(listArgs(project)).tasks ?? [];
   const conflicts = laneConflicts(project.dir, { now });
   return `<h1>Pipeline</h1>${howLink(project.key, 'pipeline', 'pipeline')}
-${stagesPanel(project.key, tasks)}
+${stagesPanel(project, tasks, read, now)}
 ${lanePanel(project, state, read, now)}
 ${verifyPanel(project.key, tasks, state, conflicts, now)}`;
 }
@@ -177,6 +183,6 @@ export const PIPELINE_VIEW = {
     if (project.error) return errorView(project, project.error);
     const state = openLane(project);
     const reviews = (state.steps ?? []).flatMap((s) => s.samePatch ? [] : recheckArgs(project, s.task));
-    return pipelineView(project, { state, read: await fromMemory(project, read, [listArgs(project), ...reviews]), now: ctx?.now ?? Date.now() });
+    return pipelineView(project, { state, read: await fromMemory(project, read, [listArgs(project), ledgerHistory(project), ...reviews]), now: ctx?.now ?? Date.now() });
   },
 };

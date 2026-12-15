@@ -14,7 +14,7 @@ import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
 import { hasOpenLanding, runLabel } from './ui-own-runs.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { stageStrip } from './ui-stage-strip.mjs';
-import { flowFacts, flowLines } from './flow-pace.mjs';
+import { flowFacts, flowLines, ledgerHistory, pileUp } from './flow-pace.mjs';
 import { taskIdInRun } from './task-launch.mjs';
 import { runRecordReader } from './runs.mjs';
 import { RUN_HEADERS, idTitle, runCells, runList, workflowLink as runLink } from './ui-run-row.mjs';
@@ -91,15 +91,17 @@ async function tasksOf(p, read, running, attempts, all) {
 }
 
 // DH-1737, DH-1886: a project's tasks per open stage, the shared stage strip; an unreadable list is missing, never 0.
-const stageRow = (p, list) => `<section class="panel ov-stages">${stageStrip(p.key, list)}</section>`;
+const stageRow = (p, list, flow) => `<section class="panel ov-stages">${stageStrip(p.key, list, flow.pile)}</section>`;
 
 // DH-1760: a project's flow, hb brief's flow facts (DH-1757), from one kept history read of the page's ledger revision and
-// the kept task list, which holds every open stage; one line saying why when either cannot be read.
-const historyArgs = (p) => ['history', '--ref', p.ledger, '--no-fetch'];
+// the kept task list, which holds every open stage; one line saying why when either cannot be read. `pile` is the stage
+// strip's pile-up from the same rows (DH-2196).
 async function flowOf(p, read, list, now) {
   try {
     if (list.error) throw new Error(list.error);
-    return flowFacts((await read(p, historyArgs(p))).history ?? [], list.tasks, new Date(now).toISOString());
+    const rows = (await read(p, ledgerHistory(p))).history ?? [];
+    const at = new Date(now).toISOString();
+    return { ...flowFacts(rows, list.tasks, at), pile: pileUp(rows, list.tasks, at) };
   } catch (e) {
     return { unavailable: String(e?.message ?? e ?? 'unknown error').split('\n')[0] };
   }
@@ -367,7 +369,7 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const pump = all ? null : ctx.pump?.();
   return `<div data-live="overview"><h1>Overview</h1>${how('overview')}
 ${pump ? `<p class="ov-pump">${esc(pump)}</p>` : ''}${problems(unread)}<section class="panel ov-needs" id="needs-you">${needsHtml}</section>
-${all ? summary : readable.map((p, i) => stageRow(p, lists[i]) + flowRow(flows[i])).join('')}
+${all ? summary : readable.map((p, i) => stageRow(p, lists[i], flows[i]) + flowRow(flows[i])).join('')}
 ${quiet ? '' : `<section class="panel ov-running" id="running-now">${rowsNow.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${age ? `<p class="ov-none">${age}</p>` : ''}${problems(notes)}${rowsNow.length ? runList('ov-table', RUNNING_COLUMNS, rowsNow, { box: 'ov-scroll', key: 'fold:running', limit: Infinity }) : ''}`
     : oneLine('Running now', how('running-now'), age ? `Nothing running. ${age}` : 'Nothing running.')}</section>`}
 <section class="panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}${failed.length ? `<span class="badge ov-failed-badge">${failed.length} failed · ${open} open</span>` : ''}</h2>${how('done-last-24-hours')}${done.length ? runList('ov-table', COLUMNS, done, { box: 'ov-scroll', key: 'fold:done' }) : '<p class="empty">Nothing done in the last 24 hours.</p>'}${failed.length ? `<h3>Failed attempts</h3>${runList('ov-table ov-failed-table', FAILED_COLUMNS, failed, { box: 'ov-scroll', key: 'fold:failed' })}` : ''}</section>

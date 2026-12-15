@@ -96,20 +96,34 @@ const ownRow = (row) => object(row) && (row.run === undefined
   : label(row.run) && row.verdict === 'interrupted');
 
 // The code that turns a run's transcripts and log into tool evidence; a kept read made by other code is not reused, and
-// nothing is kept when that code cannot be read (DH-1924).
+// nothing is kept when that code cannot be read (DH-1924). Of src/util.mjs only the helpers that code uses count, so a
+// release changing another helper keeps the reads (DH-2202). `sources` maps a file name to its text, for tests.
+const EVIDENCE_FILES = ['./metrics-tools.mjs', './metrics-pool.mjs', './evidence.mjs', './names.mjs', './util.mjs'];
+const UTIL_HELPERS = ['bareFileName', 'exists', 'readJson'];
+// A top-level declaration: its first line up to the next line that starts another top-level statement.
+function declaration(text, name) {
+  const lines = text.split('\n');
+  const start = lines.findIndex((l) => l.startsWith(`export const ${name} =`) || l.startsWith(`export function ${name}(`));
+  if (start < 0) throw new Error(`no ${name}`);
+  const end = lines.findIndex((l, i) => i > start && /^[^\s}]/.test(l));
+  return lines.slice(start, end < 0 ? undefined : end).join('\n').trimEnd();
+}
+const evidenceText = (file, text) => (file === './util.mjs' ? UTIL_HELPERS.map((n) => declaration(text, n)).join('\n') : text);
 let evidenceCode;
 /* global HB_METRICS_HASH */
-export const evidenceCodeHash = () => {
+export const evidenceCodeHash = (sources) => {
   // Compiled module URLs point inside Bun's virtual filesystem.
-  if (typeof HB_METRICS_HASH !== 'undefined') {
+  if (!sources && typeof HB_METRICS_HASH !== 'undefined') {
     return typeof HB_METRICS_HASH === 'string' && /^[a-f0-9]{64}$/.test(HB_METRICS_HASH) ? HB_METRICS_HASH : null;
   }
-  if (evidenceCode === undefined) {
+  const hash = () => {
     try {
-      evidenceCode = createHash('sha256').update(['./metrics-tools.mjs', './metrics-pool.mjs', './evidence.mjs', './names.mjs', './util.mjs']
-        .map(f => fs.readFileSync(new URL(f, import.meta.url), 'utf8')).join('\0')).digest('hex');
-    } catch { evidenceCode = null; }
-  }
+      return createHash('sha256').update(EVIDENCE_FILES
+        .map(f => evidenceText(f, sources?.[f] ?? fs.readFileSync(new URL(f, import.meta.url), 'utf8'))).join('\0')).digest('hex');
+    } catch { return null; }
+  };
+  if (sources) return hash();
+  if (evidenceCode === undefined) evidenceCode = hash();
   return evidenceCode;
 };
 

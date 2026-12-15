@@ -14,7 +14,8 @@ import { gitRun, makeLedgerFixture } from './ledger-history-fixture.mjs';
 
 const keptFile = (f) => path.join(f.project, '.git', 'hb', 'cache', 'history-replay-2.bin');
 
-// One read, with the `git log` and `git cat-file --batch` processes it started.
+// One read, with the `git log` and `git cat-file --batch` processes it started. These tests continue the kept replay
+// from every moved tip, so each read keeps its replay (`keepEvery: 1`; DH-2202 sets the step).
 function read(f) {
   const logs = [];
   const batches = [];
@@ -27,7 +28,7 @@ function read(f) {
   };
   syncBuiltinESMExports();
   try {
-    return { history: readLedgerHistory(f.project), logs, batches };
+    return { history: readLedgerHistory(f.project, { keepEvery: 1 }), logs, batches };
   } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
 }
 

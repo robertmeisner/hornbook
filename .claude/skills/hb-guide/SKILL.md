@@ -28,7 +28,7 @@ Every write names you with `--as <host>:<name>`, the name the task's `coordinato
 2. **Refine.** For an unclaimed task, run `hb deliver <id> --as <you>`. At `fast-lane-proposed`, inspect the criteria, use the printed confirmation or decline command, then rerun delivery. Confirmation skips `hornbook-groom`. On the full route, delivery runs, waits for and records the groom. At `approval-required`, follow step 3 after any required `hb task goal-fit`. Do not simulate a reviewer or start another provider.
 3. **Approve.** The PO or a recorded PO delegate runs `hb task ready <id> --channel "<their words and where they said them>" --as <you>`, under its own name.
 4. **Build and integrate.** The coordinator or PO, as an allowed implementer, runs `hb deliver <id> --as <actor>`. Admission defaults to auto: it checks capacity below `parallel.max`; an authorized owner can require a typed instruction and capacity decision with `hb task set admission declared --channel "<why>" --as <owner>`. It claims a READY task nobody holds first. The ID is positional; the actor needs integration authority. Each call starts at most one workflow in declared mode (two under auto), on `hb/task/<id>` in its own worktree, and prints the next action. After a stop, rerun without `--admission` to resume; on `admission-required`, rerun with a fresh one. With open findings the call weighs them: read the proposal in `confirmation-required`, then run the `--digest` command shown. Run one delivery at a time. Respect pauses; never retry a coordinator-blocked task unchanged. Any other claimant runs `hb run hornbook-task --task <id> --as <you>`, then `hb run --wait <run-id> --as <you>`.
-5. **Accept.** `acceptance-required` returns an evidence packet for a checked remote integration candidate, not owner acceptance or an updated checkout. Run the checks the task's Acceptance Criteria and Definition of Done name on that exact result: `packet.acceptanceChecks` lists the test files the criteria name with one command each, and its `results` show `pass`, `fail` or `not run` (with the reason) for each criterion's command, which hb ran on the integrated head when it is `node --test <one test/ file>` or the `singleTest` command for one file (at most 5); run only those files, never the whole suite, which the lane already ran. `packet.openChecks` lists the criteria and Definition of Done lines that start with `after-landing:`, the checks only possible after the merge, for the owner to make before accepting. The owner or existing authorized delegate then checks its exact revision and evidence and records `hb task accept <id> --expect-version <version> --expect-verify <receipt> --channel "<decision>" --as <you>` under its own name, refused if either moved. Before operator or release work, fetch the target and fast-forward only a clean checkout on the right branch whose HEAD is its ancestor; preserve any other work.
+5. **Accept.** `acceptance-required` returns an evidence packet for a checked remote integration candidate, not owner acceptance or an updated checkout. Run the checks the task's Acceptance Criteria and Definition of Done name on that exact result: `packet.acceptanceChecks` lists the test files the criteria name with one command each (`hb acceptance <id>` prints them without a delivery), and its `results` show `pass`, `fail` or `not run` (with the reason) for each criterion's command hb could run on the integrated head (at most 5); run only those files, never the whole suite, which the lane already ran. `packet.openChecks` lists the criteria and Definition of Done lines that start with `after-landing:`, the checks only possible after the merge, for the owner to make before accepting. The owner or existing authorized delegate then checks its exact revision and evidence and records `hb task accept <id> --expect-version <version> --expect-verify <receipt> --channel "<decision>" --as <you>` under its own name, refused if either moved. Before operator or release work, fetch the target and fast-forward only a clean checkout on the right branch whose HEAD is its ancestor; preserve any other work.
 
 A write prints `next:` commands; `hb task next-step <id> --as <you>` repeats them. An actor holding every role gets one `hb deliver` (see `guide.md`). If a command refuses, supply its missing gate and retry. Never work around a gate by editing receipts, `backlog/` or project state, or by taking another route to the same stage.
 
@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.560`.
-- Lock fingerprint: `ad9b48b1c38ecf50b8170a37d3d55488325eebb28478d6a24823d7820163e309`.
-- Builder version: `0.12.560`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.561`.
+- Lock fingerprint: `49fa44fa0db975fa36e6be6e28b10c58332be61b90b8603d764efb1a440b7444`.
+- Builder version: `0.12.561`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -91,7 +91,7 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-b471b2150543, enabled.
 - `backlog`: backlog, version local-172ea34c42b4, enabled.
-- `delivery`: plugin, version local-d49ac6817b73, enabled.
+- `delivery`: plugin, version local-ddc7a9b1e5cd, enabled.
 - `workflows`: workflows, version local-974dd2fd3728, enabled.
 - `authoring`: skills, version local-a28f83c4193a, enabled.
 

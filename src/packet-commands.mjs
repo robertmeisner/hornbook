@@ -4,8 +4,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { acquireHeavyCheckSync, ADMITTED_ENV, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { CLAUDE_STRIPPED } from './claude-config.mjs';
-import { checkExecution, keptHostSetup, runGitEnv, setupOf } from './integrate.mjs';
+import { admittedEnv, checkExecution, keptHostSetup, runGitEnv, setupOf } from './integrate.mjs';
 import { git, markTempOwner, run } from './util.mjs';
 
 export const LIMIT = 5;
@@ -64,7 +65,7 @@ const tail = (text) => {
 };
 
 // The default runner: the bounded supervisor that ends the process tree at the limit.
-const keptRunner = (project, env) => ({ argv, cwd, candidate, run: id, execution }) => {
+const keptRunner = (project) => ({ argv, cwd, candidate, run: id, execution, env }) => {
   const r = keptHostSetup(project, id, { command: argv, cwd, candidate, execution, env });
   let output = '';
   try { output = fs.readFileSync(path.join(project, r.output), 'utf8'); } catch { /* no log: an empty tail */ }
@@ -104,14 +105,23 @@ export function packetResults(project, { criteria, release, integrated, singleTe
         let execution = null;
         try { execution = release ? checkExecution(project, release) : null; } catch { /* no release limit: the cap */ }
         execution = { ...execution, limitSeconds: Math.min(execution?.limitSeconds ?? MAX_SECONDS, MAX_SECONDS) };
-        const call = runner ?? keptRunner(project, env);
-        for (const e of due) {
-          try {
-            const r = call({ argv: e.argv, cwd: wt, candidate: integrated, run: `acceptance-${integrated.slice(0, 12)}`, execution, limitSeconds: execution.limitSeconds });
-            Object.assign(e, { status: r.exitCode === 0 && !r.timedOut ? 'pass' : 'fail', exitCode: r.exitCode ?? null, timedOut: r.timedOut === true, output: tail(r.output) });
-          } catch (error) {
-            e.reason = `the command could not run: ${error.message}`;
+        const call = runner ?? keptRunner(project);
+        const id = `acceptance-${integrated.slice(0, 12)}`;
+        // DH-2206: the commands share one short slot and run as admitted, so the test command inside them waits only for
+        // other short checks, never behind whole suites; an already admitted parent's slot covers them (no second slot).
+        const slot = base[ADMITTED_ENV] || base[CUSTODY_ENV] ? null : acquireHeavyCheckSync({ project, run: id, short: true });
+        try {
+          const admitted = slot ? { ...env, ...admittedEnv(slot) } : env;
+          for (const e of due) {
+            try {
+              const r = call({ argv: e.argv, cwd: wt, candidate: integrated, run: id, execution, limitSeconds: execution.limitSeconds, env: admitted });
+              Object.assign(e, { status: r.exitCode === 0 && !r.timedOut ? 'pass' : 'fail', exitCode: r.exitCode ?? null, timedOut: r.timedOut === true, output: tail(r.output) });
+            } catch (error) {
+              e.reason = `the command could not run: ${error.message}`;
+            }
           }
+        } finally {
+          slot?.releaseSync();
         }
       }
     } catch (error) {

@@ -3,6 +3,7 @@
 // over one fake task list; the board's pick script runs in node:vm on the stub document of test/ui-live-dom.mjs. No
 // server, network, browser or real Archon.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
@@ -15,17 +16,18 @@ import { STAGE_STRIP_STYLE } from '../src/ui-stage-strip.mjs';
 import { TASKS_VIEW } from '../src/ui-tasks.mjs';
 
 const OPEN = ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE'];
-// READY and IMPLEMENTING tie at 3, so the later piles up; IDEA and DONE hold more but are not in flight.
+// With no history, READY and IMPLEMENTING each hold 3 waiting tasks none of which moved on, so the later piles up; IDEA and
+// DONE hold more but are not in flight.
 const COUNTS = { IDEA: 4, REFINING: 1, READY: 3, IMPLEMENTING: 3, REVIEW: 1, VERIFY: 2, ACCEPTANCE: 0, DONE: 5, CLOSED: 1 };
 const TASKS = Object.entries(COUNTS).flatMap(([stage, k]) => Array.from({ length: k }, (_, i) => ({ id: `${stage}-${i + 1}`, title: `Title ${stage} ${i + 1}`, stage })));
 const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir: path.join(TEST_TMP, 'ui-stage-strip-none') };
 const read = async (_, args) => (args[0] === 'history' ? { history: [] } : { tasks: TASKS });
 const overview = () => OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], query: new URLSearchParams(), ctx: { now: Date.parse('2026-12-10T12:00:00Z'), ownRuns: async () => ({ runs: [] }) }, projects: [project], read, metrics: async () => ({}) });
-const pipeline = () => PIPELINE_VIEW.route({ project, parts: ['p', 'shop', 'pipeline'], query: new URLSearchParams(), ctx: { now: Date.parse('2026-12-10T12:00:00Z') }, read: async () => ({ tasks: TASKS }) });
+const pipeline = () => PIPELINE_VIEW.route({ project, parts: ['p', 'shop', 'pipeline'], query: new URLSearchParams(), ctx: { now: Date.parse('2026-12-10T12:00:00Z') }, read });
 const strips = (html) => html.match(/<ol class="stage-strip"[\s\S]*?<\/ol>/g) ?? [];
 const tiles = (strip) => [...strip.matchAll(/<li data-stage="([A-Z]+)"[^>]*><a class="strip-tile[^"]*" href="([^"]*)">([\s\S]*?)<\/a><\/li>/g)].map(([, stage, href, inner]) => ({ stage, href, inner }));
 
-test('a person sees the same stage strip on the Overview and on Pipeline: seven tiles with their counts, the fullest in-flight stage piling up', async () => {
+test('a person sees the same stage strip on the Overview and on Pipeline: seven tiles with their counts, the stage where work waits piling up with its reason', async () => {
   const pages = [await overview(), await pipeline()];
   const [a, b] = pages.map(strips);
   assert.equal(a.length, 1, 'the Overview draws one strip');
@@ -34,7 +36,8 @@ test('a person sees the same stage strip on the Overview and on Pipeline: seven 
   const drawn = tiles(a[0]);
   assert.deepEqual(drawn.map((t) => t.stage), OPEN, 'IDEA to ACCEPTANCE, no DONE or CLOSED');
   for (const t of drawn) assert.match(t.inner, new RegExp(`<span class="strip-count">${COUNTS[t.stage]}</span>`), `${t.stage} shows its count`);
-  assert.deepEqual(drawn.filter((t) => t.inner.includes('piles up here')).map((t) => t.stage), ['IMPLEMENTING'], 'the fullest in-flight stage, the later on a tie');
+  assert.deepEqual(drawn.filter((t) => t.inner.includes('piles up here')).map((t) => t.stage), ['IMPLEMENTING'], 'of two stages where work waits alike, the later');
+  assert.match(drawn.find((t) => t.stage === 'IMPLEMENTING').inner, /3 waiting, none moved on in 3 days/, 'with its reason');
   for (const page of pages) assert.equal(page.split('piles up here').length - 1, 1, 'said once on each page');
   assert.match(pages[1], /<h2>Stages<\/h2>[\s\S]*?<ol class="stage-strip"/, 'Pipeline keeps its Stages heading over the strip');
   assert.ok(!/class="(?:pl|ov)-stage[ "-]/.test(pages.join('')), 'neither page draws its own stage markup');
@@ -108,6 +111,12 @@ test('when the history cannot be read, both pages keep every count and bar and m
   for (const t of drawn) assert.match(t.inner, new RegExp(`<span class="strip-count">${COUNTS[t.stage]}</span>`), `${t.stage} shows its count`);
   assert.equal(drawn.filter((t) => t.inner.includes('strip-bar')).length, 6, 'REFINING to ACCEPTANCE keep their bars');
   assert.deepEqual(marks, []);
+});
+
+test('Pipeline\'s Help and its guide page say a stage piles up only when its work waits more than about a day', () => {
+  const rule = /piles up only when its work waits more than about a day/;
+  assert.match(PIPELINE_VIEW.help, rule);
+  assert.match(fs.readFileSync(new URL('../docs/guide/ui-pipeline.md', import.meta.url), 'utf8'), rule);
 });
 
 // The style is read as served; each rule is `selectors{declarations}`.

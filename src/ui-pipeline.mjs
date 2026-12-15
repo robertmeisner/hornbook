@@ -175,7 +175,7 @@ ${verifyPanel(project.key, tasks, state, conflicts, now)}`;
 export const PIPELINE_VIEW = {
   id: 'pipeline', label: 'Pipeline', manual: 'pipeline', style: PIPELINE_STYLE, keepOnSwitch: true,
   icon: '<svg class="icon pipeline" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="3" cy="8" r="1.8"/><circle cx="8" cy="8" r="1.8"/><circle cx="13" cy="8" r="1.8"/><path d="M4.8 8h1.4M9.8 8h1.4"/></svg>',
-  help: '<strong>Pipeline</strong> draws where the tasks stand: the Overview\'s stage strip, each count linking its Tasks column, '
+  help: '<strong>Pipeline</strong> draws where the tasks stand: the Overview\'s stage strip, each count linking its Tasks column (a stage piles up only when its work waits more than about a day), '
     + "the open lane's tasks on one track with those it left out beside it, and the reviewed tasks waiting at VERIFY, ready or grouped by the files they conflict on. "
     + 'Differing patches show their recheck status. Conflicts come from the open lane or lanes closed in the last 24 hours.',
   route: async ({ project, parts, read, ctx }) => {

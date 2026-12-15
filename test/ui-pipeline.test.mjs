@@ -60,8 +60,9 @@ test('stages', async () => {
   const blocks = [...stages.matchAll(/<li data-stage="([A-Z]+)"[^>]*>([\s\S]*?)<\/li>/g)].map(([, stage, inner]) => ({ stage, inner }));
   assert.deepEqual(blocks.map((b) => b.stage), ['IDEA', 'REFINING', 'READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE'], 'one tile per open stage, no DONE or CLOSED');
   for (const b of blocks) assert.match(b.inner, new RegExp(`<span class="strip-count">${counts[b.stage]}</span>`), `${b.stage} shows its count`);
-  // READY and IMPLEMENTING tie at 3: the later stage piles up; DONE holds more but is no open stage.
-  assert.deepEqual(blocks.filter((b) => b.inner.includes('piles up here')).map((b) => b.stage), ['IMPLEMENTING'], 'the fullest open stage only');
+  // With no history READY and IMPLEMENTING each hold 3 waiting tasks none of which moved on: the later stage piles up;
+  // DONE holds more but is no open stage.
+  assert.deepEqual(blocks.filter((b) => b.inner.includes('piles up here')).map((b) => b.stage), ['IMPLEMENTING'], 'the one stage where work waits longest');
   assert.equal(body.split('piles up here').length - 1, 1, 'said once');
 });
 
@@ -140,8 +141,12 @@ test('only a recorded code recheck of this merge satisfies the lane label', asyn
   const track = text(panel(body, 'Open lane'));
   assert.match(track, /DH-2 patch differs, recheck recorded/);
   for (const id of ['DH-4', 'DH-5']) assert.ok(track.includes(id + ' patch differs, land needs its recheck'));
-  assert.ok(calls.every((args) => args[1] !== 'DH-1'), 'no read for a clean merge');
-  for (const args of calls) assert.deepEqual(args, [args[0], args[1], ...(args[0] === 'findings' ? ['--subject', 'code'] : []), '--ref', 'abc', '--no-fetch']);
+  // DH-2196: besides the review reads, the stage strip's one read of the whole ledger history.
+  const ledger = calls.filter((args) => args[1] === '--ref');
+  assert.deepEqual(ledger, [['history', '--ref', 'abc', '--no-fetch']], 'one ledger history read for the stage strip');
+  const reviews = calls.filter((args) => args[1] !== '--ref');
+  assert.ok(reviews.every((args) => args[1] !== 'DH-1'), 'no read for a clean merge');
+  for (const args of reviews) assert.deepEqual(args, [args[0], args[1], ...(args[0] === 'findings' ? ['--subject', 'code'] : []), '--ref', 'abc', '--no-fetch']);
 });
 
 test('the lane shows open findings for the merge and distinguishes unreadable history', async () => {

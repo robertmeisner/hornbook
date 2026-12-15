@@ -35,4 +35,9 @@ When the remote ledger moved after the preview, the push is refused and nothing 
 ## After a redaction
 
 - **Replace a leaked secret.** Old copies may remain in other clones, in backups and on the remote host, which can keep unreachable commits for a while. Removing them there is outside this command, so treat any leaked password or token as known and replace it.
-- **Clone every other clone again.** Every other clone of the project still holds the old ledger. Clone it again before it is used, and never use an old clone to save a card: its `backlog/` still holds the old text, which a save would bring back.
+- **Other clones follow the new history.** Upgrade every other clone to a release that includes DH-2192 before running the command, and re-clone one that cannot be upgraded. Such a clone, when its last ledger tip is at or behind the replaced head, then:
+  - reports the rewrite in `hb task verify` as a note naming the redaction receipt, not as a problem. A rewrite no redaction receipt records, or a tip outside the replaced history, stays a problem;
+  - moves a clean `backlog/` checkout and its last-seen ledger tip to the new history at its next write, before the write reads any card;
+  - refuses a write while `backlog/` holds unsaved edits, before anything is pushed, and names the edited files. Copy the edits aside, run `git -C backlog reset --hard refs/remotes/origin/hb/backlog`, reapply them to the new cards and save.
+
+  An older release still reports the rewrite as a problem in `hb task verify`, and its `backlog/` keeps the old text, which a save could bring back: re-clone such a clone before it is used.

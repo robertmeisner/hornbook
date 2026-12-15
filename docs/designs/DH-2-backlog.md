@@ -379,7 +379,7 @@ On the base branch, `docs/backlog.md` becomes a pointer.
 2. **Versioning.** A CRLF-only or whitespace-only edit keeps the version. A claim does not change the version.
 3. **Ledger.**
    - Concurrent writes from two clones both land, or one retries.
-   - A non-fast-forward or force-pushed ledger fails `verify`.
+   - A non-fast-forward or force-pushed ledger fails `verify`, unless a redaction receipt on the current head records it (DH-2192).
    - A modified or deleted receipt fails `verify`.
    - Duplicate ids are reported.
    - Skew is reported.

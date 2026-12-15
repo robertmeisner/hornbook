@@ -559,10 +559,11 @@ export const UNRELATED_ATTEMPTS = 20;
 // prepare(tip) returns { changes: Map<path, content|null>, message, extraRefs: [refspec], leases: [lease] } or throws.
 // A race lost to a change of the write's own records (ownRecord) counts against `attempts`; one lost only to unrelated
 // changes counts against `unrelatedAttempts`, with a longer wait. Every attempt prepares the write again on the new tip.
-export function casWrite(repo, prepare, { attempts = 5, unrelatedAttempts = UNRELATED_ATTEMPTS, trailers = {}, cache, route = originRoute } = {}) {
+export function casWrite(repo, prepare, { attempts = 5, unrelatedAttempts = UNRELATED_ATTEMPTS, trailers = {}, cache, route = originRoute, fetched: first = null } = {}) {
   let lastErr = '';
   // The tip the rejection check fetched, the next attempt's base: a lost race fetches once, not twice (DH-994).
-  let fetched = null;
+  // `fetched` names a tip the caller has just fetched, the first attempt's base.
+  let fetched = first;
   // Pushes sent and server faults answered across the whole write, so a lost race does not reset the retry budget.
   let pushes = 0;
   let faults = 0;
@@ -753,6 +754,32 @@ export function setExclude(repo, line) {
   if (text.split(/\r?\n/).includes(line)) return;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `${text.replace(/\s*$/, text ? '\n' : '')}${line}\n`);
+}
+
+// DH-2192: the redaction receipt on `head` (hb task redact, DH-2191) whose replaced head `old` equals or is an ancestor
+// of, as { file, replacedHead, rewrittenHead }, or null. A clone that never fetched the replaced head lacks its commit;
+// there `old`'s history must match the rewritten history's first commits by author, committer and their dates, which
+// the rewrite keeps, so a commit origin never had does not count.
+export function redactionOf(repo, head, old) {
+  if (!head || !old) return null;
+  const ancestor = (a, b) => a === b || git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).ok;
+  const listed = git(repo, ['ls-tree', '-r', '-z', '--name-only', head, 'receipts/_global/'], { allowFail: true, raw: true }).out;
+  for (const file of listed.split('\0').filter((f) => /-redaction-[0-9a-f]{8}\.json$/.test(f))) {
+    let r;
+    try { r = JSON.parse(git(repo, ['show', `${head}:${file}`]).out); } catch { continue; }
+    const sha = (v) => typeof v === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v);
+    if (r.type !== 'redaction' || !sha(r.replacedHead) || !sha(r.rewrittenHead) || !ancestor(r.rewrittenHead, head)) continue;
+    const known = git(repo, ['cat-file', '-e', `${r.replacedHead}^{commit}`], { allowFail: true }).ok;
+    if (known ? ancestor(old, r.replacedHead) : sameHistory(repo, old, r.rewrittenHead)) return { file, replacedHead: r.replacedHead, rewrittenHead: r.rewrittenHead };
+  }
+  return null;
+}
+
+function sameHistory(repo, old, rewritten) {
+  // The ledger has no merge commits (verify), so the two histories pair up in order.
+  const people = (commit) => git(repo, ['log', '--reverse', '--format=%an%x01%ae%x01%aI%x01%cn%x01%ce%x01%cI', commit], { allowFail: true }).out.split('\n').filter(Boolean);
+  const [a, b] = [people(old), people(rewritten)];
+  return a.length > 0 && a.length <= b.length && a.every((l, i) => l === b[i]);
 }
 
 // Force-push detection relative to the last tip this clone saw.

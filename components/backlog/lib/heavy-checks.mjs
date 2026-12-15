@@ -247,18 +247,34 @@ export function withSlotGuard(file, action) {
   return withGuard(`${file}.custody-reclaim`, action);
 }
 
+// A marker that cannot be parsed was left by a writer that died mid-write (older releases create it empty before
+// writing); past this grace it is abandoned, while a younger one may still be filled by a live writer.
+export const MARKER_GRACE_MS = 5000;
+
 function withGuard(marker, action, depth = 0) {
+  // The marker is written whole: a temporary file is linked into place, so it never exists empty (DH-2208).
   const take = () => {
-    try { fs.writeFileSync(marker, JSON.stringify({ pid: process.pid, start: processStart(process.pid), at: new Date().toISOString() }), { flag: 'wx' }); return true; }
-    catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+    const tmp = `${marker}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, start: processStart(process.pid), at: new Date().toISOString() }), { flag: 'wx' });
+      fs.linkSync(tmp, marker);
+      return true;
+    } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+    finally { try { fs.rmSync(tmp, { force: true }); } catch {} }
   };
   if (!take()) {
     // shortcut: 16 nested abandoned recovery guards are left for diagnosis, upgrade if this limit is reached.
     if (depth >= 16) return false;
     const recovered = withGuard(`${marker}.reclaim`, () => {
       try {
-        const previous = JSON.parse(fs.readFileSync(marker, 'utf8'));
-        const identity = previous && Number.isInteger(previous.pid) ? { pid: previous.pid, start: previous.start } : null;
+        let previous = null;
+        try { previous = JSON.parse(fs.readFileSync(marker, 'utf8')); } catch (e) { if (e.code) throw e; }
+        if (!previous || typeof previous !== 'object') {
+          if (Date.now() - fs.statSync(marker).mtimeMs < MARKER_GRACE_MS) return false;
+          fs.rmSync(marker, { force: true });
+          return take();
+        }
+        const identity = Number.isInteger(previous.pid) ? { pid: previous.pid, start: previous.start } : null;
         if (!identity || identity.start === null || !identityGone(identity)) return false;
         fs.rmSync(marker, { force: true });
         return take();

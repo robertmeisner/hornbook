@@ -3,7 +3,7 @@
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, engineListings, mergeListings, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, operatorStopResult, operatorStops, ownerGone, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, waitCommand } from './archon.mjs';
+import { activeRelease, engineListings, mergeListings, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, waitCommand } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -23,7 +23,7 @@ import { taskReads } from './task-reads.mjs';
 import { parkSuffix, readParks } from './run-park.mjs';
 import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
 import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
-import { movesLines, nextMoves } from './brief-moves.mjs';
+import { movesLines, nextMoves, pluginRefusal } from './brief-moves.mjs';
 import { economyStartWords } from './pump-economy.mjs';
 import { issuesLines, issuesPart } from './brief-issues.mjs';
 
@@ -697,6 +697,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const moves = part(() => nextMoves({
     flow, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,
     laneSetting: readJson(manifestPath(project), null)?.pump?.lane, you: you?.unavailable ? null : you, as, pump: monitor,
+    launchBlock: pluginRefusal(journalLines(project)),
   }, { age: (since) => elapsed(since, now) }));
   // DH-2158: `issues` is readIssues' answer, or the pending read itself so gh runs beside this whole synchronous read; the
   // caller awaits a pending part. An empty answer (a quiet project) adds no key. Coverage uses this brief's ledger and titles.

@@ -38,6 +38,8 @@ import { ownCheckout, sourceCheckout } from './source-release.mjs';
 import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN, openLaneConflicts } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
+import { refusalCheckout, WORKFLOW_PLUGINS_NOT_READY } from './workflow-plugins.mjs';
+import { shellFolder } from './claude-config.mjs';
 import { readRetroFacts, RETRO, retroDue } from './retro-due.mjs';
 import { flowLines, flowPart } from './flow-pace.mjs';
 import { buildRoles, economyFull, economyHolders, economyStartWords, poolDir, poolWaiting } from './pump-economy.mjs';
@@ -89,6 +91,9 @@ const CONFLICT_RUN = 'hornbook-conflict';
 const NON_BLOCKING = new Set(['should', 'nit', 'advice']);
 const REFUSED = Symbol('launch refused');
 const FULL = Symbol('no place under --total');
+// A start refused because the workflow plugins are not ready (DH-2197): every launch refuses alike, so launches stop.
+const BLOCKED = Symbol('launches blocked');
+const PLUGINS_BLOCK = 'launch-blocked:workflow-plugins';
 
 const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
 
@@ -491,13 +496,34 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     return !!providerGap;
   };
   const quotaBlocked = (workflow) => {
-    if (profileBlocked() || providersBlocked()) return true;
+    if (profileBlocked() || providersBlocked() || memo.launchBlock) return true;
     const accounts = quota?.workflows?.[workflow] ?? [];
     const paced = accounts.length ? pacingOf(quota.readings ?? [], accounts, now) : null;
     if (!paced) return false;
     tell(`quota:${paced.account}:${paced.level}:${paced.reset}`, `quota: ${paced.reading}; the pump ${paced.level === 'stop'
       ? 'starts no new run' : 'starts at most one new run'} of a workflow that uses it until the reset`);
     return paced.level === 'stop' || live(workflow).length + starts.count(workflow) >= 1;
+  };
+  // A start refused because the workflow plugins are not ready (DH-2197) stops every claim and start of this pump. Each
+  // cycle, before any claim or start, the refused start is probed with its own preflight (the same plugin check; it starts
+  // nothing, records no refusal and takes no place); an answer other than the same refusal ends the stop.
+  if (memo.launchBlock) {
+    const b = memo.launchBlock;
+    let answer;
+    try { answer = await io.probe(b.workflow, b.task, b.receipt, profile, b.subject); } catch (e) { answer = { error: e.message }; }
+    if (!answer?.launchBlocked) {
+      delete memo.launchBlock;
+      memo.said.delete(PLUGINS_BLOCK);
+      say(`launches resume: the ${b.what}${b.task ? ` of ${b.task}` : ''} passes the workflow plugin check now`);
+    }
+  }
+  // The first refused start names the stop once and records one runs.jsonl row for hb brief; later refusals say nothing.
+  const blockLaunches = ({ what, workflow, task, receipt, subject, text }) => {
+    if (memo.launchBlock) return;
+    memo.launchBlock = { what, workflow, task, receipt, subject };
+    const checkout = refusalCheckout(text);
+    need(PLUGINS_BLOCK, `${text.slice(0, 1200)} This pump claims and starts nothing more and checks the ${what}${task ? ` of ${task}` : ''} again each cycle; run hb trust ${checkout ? shellFolder(checkout) : '<main checkout>'} and do its Claude Code step there, or commit and push the plugin folders the refusal names`);
+    io.recordOutcome?.({ launchBlocked: 'workflow-plugins', text, workflow, task, actor, at: new Date(now).toISOString() });
   };
   // A cancelled run produced nothing, so it does not count as a task's last groom or adjudication; one this pump released
   // after a restart (an interrupted journal line) does, so its groom or build starts again (DH-1972).
@@ -529,6 +555,11 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     }
     const start = () => io.start(workflow, task, receipt, profile, subject);
     let s = 'answer' in detail ? detail.answer : await start();
+    // A plugin refusal holds no place, is not retried and stops every launch (DH-2197).
+    if (s?.launchBlocked) {
+      blockLaunches({ what, workflow, task, receipt, subject, text: String(s.error ?? '') });
+      return BLOCKED;
+    }
     if (!s?.run && !s?.noWork) holdAnswer(task, `the ${what} of ${task} that answered without a run`, workflow);
     if (retry && !s?.run && !s?.noWork && !s?.olderHb && !s?.deferred && !s?.claimChanged && retryFree(task)) {
       const next = retry();
@@ -607,6 +638,12 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     } : undefined;
     const result = await start('build', 'hornbook-task', task, { retry, receipt: retrying ? attempt.receipt : undefined, quiet: retrying && !attempt.fromReady, detail });
     const { deferredReason = null, startError } = detail;
+    if (result === BLOCKED) {
+      // The build keeps its claim and starts again under its receipt once the stop ends; no refresh, row or stop line.
+      if (memo.launchBlock?.task === task) memo.launchBlock.receipt ??= attempt.receipt;
+      if (attempt.fromReady && attempt.receipt) deferred.set(task, attempt);
+      return result;
+    }
     if (result === WAITING || result === HELD || result === FULL) {
       if (attempt.receipt) {
         // A launcher deferral is recorded so a later pump, also a restarted one, starts this claimed build again.
@@ -762,7 +799,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     if (!receipt || !mine(n.id, 'its build') || !buildFree(n.id) || placeTaken() || held(n.id, 'build') || heldRoutes('hornbook-task').length || quotaBlocked('hornbook-task')) return false;
     retriedClassified.add(n.id);
     const result = await started('build', 'hornbook-task', n.id, { receipt });
-    if (result === FULL) retriedClassified.delete(n.id);
+    if (result === FULL || result === BLOCKED) retriedClassified.delete(n.id);
     if (result !== true) return false;
     const added = evidence.filter(fresh);
     for (const e of added) need(`fingerprint:${e.fingerprint}`, `${e.check} test ${e.id} failed with the new fingerprint ${e.fingerprint} (${e.classification}) and the build of ${n.id} was started again; file one fix task for it`);
@@ -889,7 +926,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       const detail = {};
       const result = await startBuild(n.id, { receipt }, true, detail);
       const { startError } = detail;
-      if ([WAITING, HELD, FULL, QUOTA].includes(result)) memo.tried.delete(`restart:${lastBuild.id}`);
+      if ([WAITING, HELD, FULL, QUOTA, BLOCKED].includes(result)) memo.tried.delete(`restart:${lastBuild.id}`);
       else if (result !== true && startError) need(`restart:${lastBuild.id}`, `the build of ${n.id} after its released run ${lastBuild.id} did not start: ${startError.slice(0, 300)}; start it with hb run hornbook-task --task ${n.id}${onProfile} --as ${actor}`);
       continue;
     }
@@ -916,7 +953,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       const claim = readStatus(n.id)?.claim;
       const receipt = claim?.actor?.id === actor && claim.at === claims.get(n.id)?.since ? claim.receipt : undefined;
       const result = await startBuild(n.id, { receipt });
-      if (result === WAITING || result === HELD || result === FULL) memo.tried.delete(`idle:${n.id}`);
+      if (result === WAITING || result === HELD || result === FULL || result === BLOCKED) memo.tried.delete(`idle:${n.id}`);
       if (result !== false) continue;
     }
     const build = n.stage === 'IMPLEMENTING' || n.action?.startsWith('repair:') ? last('hornbook-task', n.id) : null;
@@ -998,7 +1035,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (why !== true) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
     } else if (nothingToWeigh(t.id)) continue;
     else if (!placeTaken() && !quotaBlocked('hornbook-adjudicate') && !memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && !heldRoutes('hornbook-adjudicate').length && once(`adjudicate:${groom.id}`)) {
-      if ([HELD, FULL].includes(await started('adjudication', 'hornbook-adjudicate', t.id))) memo.tried.delete(`adjudicate:${groom.id}`);
+      if ([HELD, FULL, BLOCKED].includes(await started('adjudication', 'hornbook-adjudicate', t.id))) memo.tried.delete(`adjudicate:${groom.id}`);
     }
   }
 
@@ -1145,7 +1182,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       starts.add('hornbook-groom', t.id, async answer => {
         const result = await inTurn('groom', 'hornbook-groom', t.id, { detail: { answer } });
         if (result === true) ng++;
-        if (result === WAITING) memo.tried.delete(key);
+        if (result === WAITING || result === BLOCKED) memo.tried.delete(key);
       });
     }
   }
@@ -1186,7 +1223,10 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       const s = await launch(() => io.start(RETRO, undefined, undefined, profile));
       const { value, every } = due.progress[due.reached];
       if (s === FULL) memo.tried.delete(`retro:${due.since}`);
-      else if (s?.run) {
+      else if (s?.launchBlocked) {
+        blockLaunches({ what: 'delivery retrospective', workflow: RETRO, text: String(s.error ?? '') });
+        memo.tried.delete(`retro:${due.since}`);
+      } else if (s?.run) {
         say(`delivery retrospective started: run ${s.run} (${due.reached} ${value} of ${every} since ${due.since})`);
         runs.push({ id: s.run, workflow: RETRO, task: null, status: 'running', live: true, stale: false, started: now, ended: now });
       } else if (!s?.noWork) {
@@ -1706,12 +1746,21 @@ export function pumpStartResult(r) {
     const header = lines.find((line, i) => /^hb: this project's harness is release .+, built by hb .+; the hb you called is .+$/.test(line)
       && lines[i + 1]?.startsWith("hb: this hb is older than the hb that built the release, so it does not know the release's skills, workflows and task script: nothing runs until hb itself is updated; nothing was written."));
     if (r.status === 1 && header) return { olderHb: header.slice(4), error: reason(r) };
+    const blocked = lines.find((line) => line.startsWith(`hb: ${WORKFLOW_PLUGINS_NOT_READY}`));
+    if (blocked) return { error: blocked.slice(4), launchBlocked: 'workflow-plugins' };
     const error = reason(r);
     if (r.status === 1 && error.startsWith('launch deferred: ')) return { error: error.slice('launch deferred: '.length), deferred: true };
     return { error, claimChanged: /^[A-Za-z][A-Za-z0-9]*-\d+ claim changed before its deferred pump start; nothing launched$/.test(error) };
   }
   // A started run prints its JSON; a run with nothing to do prints one plain line.
   try { return { run: JSON.parse(r.stdout).run }; } catch { return { noWork: r.stdout.trim() }; }
+}
+
+// The answer of a refused start's probe, hb run <workflow> --preflight (DH-2197): the same workflow plugin refusal, or
+// nothing when the check passes or the preflight names any other unmet item (a launch then says that one itself).
+export function pumpProbeResult(r) {
+  const line = String(r?.stdout ?? '').split(/\r?\n/).find((l) => l.startsWith(`unmet: ${WORKFLOW_PLUGINS_NOT_READY}`));
+  return line ? { error: line.slice('unmet: '.length), launchBlocked: 'workflow-plugins' } : {};
 }
 
 // The installed workflow names a release's mappings cover.
@@ -1897,6 +1946,12 @@ export function projectIo(project, actor) {
       const env = receipt ? { ...process.env, HB_PUMP_CLAIM_RECEIPT: receipt } : undefined;
       const r = await hb(runAsync, startArgs(workflow, task, actor, profile, subject), 10 * 60000, env, onSpawn);
       return pumpStartResult(r);
+    },
+    // The preflight of a start a workflow plugin refusal stopped (DH-2197): the same arguments, profile and claim receipt.
+    async probe(workflow, task, receipt, profile, subject) {
+      const env = receipt ? { ...process.env, HB_PUMP_CLAIM_RECEIPT: receipt } : undefined;
+      const r = await hb(runAsync, [...startArgs(workflow, task, actor, profile, subject), '--preflight'], 10 * 60000, env);
+      return pumpProbeResult(r);
     },
     propose(n) {
       const p = taskScript(project, ['next', '--parallel', String(n), '--as', actor, '--no-fetch', '--json']);

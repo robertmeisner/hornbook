@@ -7,6 +7,15 @@ import { git, run } from './util.mjs';
 const LIST_TIMEOUT_MS = 30000;
 const listPlugins = (cwd, env, timeout) => run('claude', ['plugin', 'list', '--json'], { cwd, env, timeout, allowFail: true });
 
+// The opening of every workflow plugin refusal; the pump reads a start or probe answer by it (DH-2197).
+export const WORKFLOW_PLUGINS_NOT_READY = 'Workflow plugins are not ready:';
+
+// The main checkout a workflow plugin refusal names, or null when it names none.
+export function refusalCheckout(text) {
+  const m = /main checkout ("(?:[^"\\]|\\.)*")/.exec(String(text ?? ''));
+  try { return m ? JSON.parse(m[1]) : null; } catch { return null; }
+}
+
 export function requiredWorkflowPlugins(release, steps) {
   const ids = release.archon?.workflowPlugins;
   if (!Array.isArray(ids) || !ids.length) return [];
@@ -60,7 +69,7 @@ export function workflowPluginsProblem(project, release, plugins, { base, baseRe
   }
   if (!problems.length) return null;
   const folders = plugins.map((plugin) => plugin.dir).filter(Boolean);
-  const message = 'Workflow plugins are not ready: ' + problems.join('; ') + '. Claude config folder: ' + (config?.dir ?? 'default') + '. '
+  const message = WORKFLOW_PLUGINS_NOT_READY + ' ' + problems.join('; ') + '. Claude config folder: ' + (config?.dir ?? 'default') + '. '
     + 'Accept Claude Code workspace trust once in the main checkout ' + JSON.stringify(checkout) + ' under this folder: start '
     + (named ? 'CLAUDE_CONFIG_DIR=' + shellFolder(named) + ' ' : '') + 'claude there and accept its trust dialog. '
     + 'Commit and push ' + folders.map((dir) => '.claude/skills/' + dir + '/').join(', ') + ' to the run base branch ' + JSON.stringify(base || '(none; choose a branch)') + '. '

@@ -99,6 +99,8 @@ test('AGENTS.md keeps its documentation and cost rules and states this repositor
     // DH-1783: a change updates its own topic page; the topic list in docs/guide.md is generated at release builds.
     'A change people can see updates its own topic page under `docs/guide/` (and `docs/guide/features.md` where it lists the feature) in the same change, never the topic list in `docs/guide.md`, which a release build generates from the pages; the README changes only when its value summary, its pictures or its Quickstart change.',
     'the coordinator regenerates `docs/costs.md`',
+    // DH-2177: a page removal or rename regenerates the list with the release build's generator, never by hand.
+    "The one exception: a change that deletes or renames a topic page regenerates that list in the same change with the release build's own generator, never by hand, as docs/guide/maintainers.md says; a conflict in that list is resolved by running the same command again on the merged pages, never by merging the generated lines by hand.",
   ], 'AGENTS.md');
   const rules = section(text, '## Test files and shipped workflows');
   present(rules, ['only files named `*.test.mjs` under `test/` run as tests', 'docs/testing.md, "Which files run"', 'source of the shipped workflows is `components/workflows/`'], 'the AGENTS.md rules');

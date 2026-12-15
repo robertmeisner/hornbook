@@ -12,6 +12,7 @@ const root = path.resolve(import.meta.dirname, '..');
 const read = (file) => fs.readFileSync(file, 'utf8');
 const bullet = "- Documentation: a change people can see (a command, a behaviour, a default) updates the project's own user and operating documentation, as its own instructions name it, in the same change.";
 const old = 'updates `docs/guide.md` and the README in the same change.';
+const REGENERATE = `node --input-type=module -e "import fs from 'node:fs'; import { guideIndex } from './src/guide-index.mjs'; import { readTopics } from './src/guide.mjs'; fs.writeFileSync('docs/guide.md', guideIndex(fs.readFileSync('docs/guide.md', 'utf8'), readTopics('.')))"`;
 
 test('documentation duty remains project-neutral in the release', async () => {
   const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'dh624-'));
@@ -49,6 +50,8 @@ test('documentation duty remains project-neutral in the release', async () => {
     assert.match(text, /shipped documentation duty is project-neutral; the Hornbook builder repository's own rule to update `docs\/guide\.md` and the README is in its `AGENTS\.md`/);
     if (file !== 'docs/readme-reference.md') {
       assert.ok(text.includes('In the Hornbook builder repository, any change people can see, such as a command, a behaviour or a default, updates its own topic page of this guide (and [the features page](features.md) where it lists the feature) in the same change, never the topic list in [the guide\'s index](../guide.md#topics), which a release build generates from the pages; the README changes only when its value summary, its pictures or its Quickstart change.'));
+      // DH-2177: the one exception and the exact command that regenerates the list.
+      assert.ok(text.includes("the README changes only when its value summary, its pictures or its Quickstart change. A change that deletes or renames a topic page regenerates the topic list in the same change, never by hand, by running this exact command from the repository root: `" + REGENERATE + '`; a conflict in that list is resolved by running the same command again on the merged pages, never by merging the generated lines by hand.'), file);
       assert.doesNotMatch(text, /updates this guide and the README/);
     }
   }

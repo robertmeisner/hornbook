@@ -250,6 +250,21 @@ async function prepareProject({ root, source, fixture, manifest, lock, parentPro
   return { project, origin, derived: { id: derived.id, content: derived.content, builder: derived.builder } };
 }
 
+// The source builder's identity: version, code fingerprints and HEAD when its code is committed. The status check takes
+// no optional git lock, so a check stopped mid-way leaves no .git/index.lock in a shared hb clone.
+export async function sourceBuilderIdentity(source, env) {
+  const version = JSON.parse(await fs.readFile(path.join(source, 'package.json'), 'utf8')).version;
+  const files = walk(source).filter(f => /^(bin|src)\/|^package\.json$/.test(f));
+  const hostFiles = walk(source).filter(f => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
+  let revision = null;
+  try {
+    const head = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: source, env, windowsHide: true });
+    const status = await execFileAsync('git', ['--no-optional-locks', 'status', '--porcelain', '--', 'bin', 'src', 'package.json', 'components/backlog/lib'], { cwd: source, env, windowsHide: true });
+    if (!status.stdout.trim()) revision = head.stdout.trim();
+  } catch {}
+  return { version, fingerprint: treeHash(source, files), hostFingerprint: treeHash(source, hostFiles), revision };
+}
+
 /**
  * Prepare one trial participant. Capture evidence outside root before awaiting
  * cleanupSandbox. Candidate must be a release directory; source must be the
@@ -288,18 +303,8 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     const files = walk(candidate).filter(f => f !== 'release.json' && f !== RELEASE_LOCK && !isLicenceFile(f) && !(builtInGuide && f.startsWith(GUIDE_DIR)));
     if (treeHash(candidate, files) !== release.content) throw new Error('sandbox: candidate release content mismatch');
     let sourceIdentity;
-    try {
-      const version = JSON.parse(await fs.readFile(path.join(source, 'package.json'), 'utf8')).version;
-      const files = walk(source).filter(f => /^(bin|src)\/|^package\.json$/.test(f));
-      const hostFiles = walk(source).filter(f => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
-      let revision = null;
-      try {
-        const head = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: source, env, windowsHide: true });
-        const status = await execFileAsync('git', ['status', '--porcelain', '--', 'bin', 'src', 'package.json', 'components/backlog/lib'], { cwd: source, env, windowsHide: true });
-        if (!status.stdout.trim()) revision = head.stdout.trim();
-      } catch {}
-      sourceIdentity = { version, fingerprint: treeHash(source, files), hostFingerprint: treeHash(source, hostFiles), revision };
-    } catch (error) { throw new Error(`sandbox: cannot identify source builder: ${error.message}`); }
+    try { sourceIdentity = await sourceBuilderIdentity(source, env); }
+    catch (error) { throw new Error(`sandbox: cannot identify source builder: ${error.message}`); }
     const builderUrl = pathToFileURL(path.join(builderRoot, 'src/build.mjs')).href;
     const identityScript = `import { builderIdentity } from ${JSON.stringify(builderUrl)}; process.stdout.write(JSON.stringify(builderIdentity()))`;
     const runningIdentity = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', identityScript], { env, ...startEnv(env), windowsHide: true })).stdout);

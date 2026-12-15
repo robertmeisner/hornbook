@@ -13,7 +13,6 @@ import { PROSE, wordMergeFile } from './wordmerge.mjs';
 import writes from './test-writes.cjs';
 import { LEAK_GUARD, leakOwners } from './leak-owners.mjs';
 import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
-import { MAX_FAILING, classifyTrial, runItem, skipReason, trialRecord } from './main-trial.mjs';
 import { assertStoreSeparate, DIGEST_STATE, manifestName, showState, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
 
 const SHARED = '.archon/workflows/hornbook/.shared';
@@ -3717,128 +3716,6 @@ function ownRegressions(file, earlier) {
   return labels.includes('regression') && labels.every((x) => ['regression', 'suite-only', 'known'].includes(x));
 }
 
-// The fetch of one refspec that reports its failure instead of ending the gate: null, or the cause.
-async function tryFetch(refspec, id) {
-  try {
-    if (routeRefs()) {
-      const r = spawnHidden(process.execPath, [statePath('.', 'bin/task.mjs'), 'show', id, '--json'], { encoding: 'utf8', env: { ...process.env, HB_FETCH_WINDOW: '0' }, timeout: 120000 });
-      return r.status === 0 ? null : (r.stderr ?? '').trim() || r.error?.message || 'the task script failed';
-    }
-    const { lockRetry, netRetry } = await refLock();
-    const res = netRetry(() => lockRetry(() => { const r = spawnHidden('git', ['fetch', '-q', 'origin', refspec], { encoding: 'utf8', timeout: 120000 }); return { ok: r.status === 0, err: (r.stderr ?? '').trim() || r.error?.message || 'git fetch failed' }; }));
-    return res.ok ? null : res.err;
-  } catch (e) { return e.message; }
-}
-
-// DH-2170: once the build's own checks passed, the quick tier runs again on the task head merged with the fetched
-// integration tip, in a detached temporary checkout of a commit object no ref names, so a test main gained after the
-// claim reaches the builder before review. The task branch is never changed. A file that fails there is run alone on the
-// merged tree and then on the tip: only one that fails alone on the merged tree and not on the tip is the change's own.
-// Writes main-trial.json and returns the `run:` item, or null. Any trouble of the trial's own is a skip, never a failure.
-async function mainTrial(outDir) {
-  const tiers = tierConfig();
-  const integration = (process.env.HB_INTEGRATION_BRANCH ?? '').trim();
-  const dir = path.join(outDir, 'main-trial');
-  const record = { integration };
-  const write = (rec) => {
-    writeJson(path.join(outDir, 'main-trial.json'), trialRecord({ ...record, ...rec }));
-    console.log(`main trial: ${rec.state}${rec.reason ? ` (${rec.reason})` : ''}`);
-  };
-  const skip = (reason) => { write({ state: 'skipped', reason }); return null; };
-  const quick = Object.entries(tiers?.quick ?? {});
-  let reason = skipReason({ quick: quick.length > 0 && Array.isArray(tiers.singleTest), integration });
-  if (reason) return skip(reason);
-  if (!integration) return skip('no integration branch is set');
-  let id = 'task';
-  try { id = readJson(path.join(outDir, 'provenance.json')).criteriaSnapshot?.id || id; } catch { /* the route fetch names a task */ }
-  const fetchError = await tryFetch(`+refs/heads/${integration}:refs/remotes/origin/${integration}`, id);
-  const ref = routeRefs() ? routeRef(integration) : `origin/${integration}`;
-  const head = gitOut('rev-parse', 'HEAD');
-  const tip = fetchError === null ? gitOut('rev-parse', '--verify', '--quiet', `${ref}^{commit}`) : null;
-  if (fetchError === null && (!head || !tip)) return skip(`cannot resolve ${head ? ref : 'HEAD'}`);
-  record.tip = tip;
-  const ancestor = tip !== null && git('merge-base', '--is-ancestor', tip, head).status === 0;
-  const merged = fetchError === null && !ancestor ? git('merge-tree', '--write-tree', head, tip) : null;
-  reason = skipReason({ quick: true, fetchError, ancestor, conflict: merged?.status === 1, integration });
-  if (reason) return skip(reason);
-  const tree = merged.status === 0 ? merged.stdout.split('\n')[0].trim() : '';
-  if (!/^[0-9a-f]{40,64}$/.test(tree)) return skip(`git merge-tree failed: ${(merged.stderr ?? '').trim() || `exit ${merged.status}`}`);
-  record.mergedTree = tree;
-  // A commit object for the checkout only; no ref names it, and git's gc removes it with the checkout gone.
-  const trial = spawnHidden('git', ['commit-tree', tree, '-p', head, '-p', tip, '-m', 'hb main trial'], { encoding: 'utf8', env: { ...process.env, ...CONFLICT_IDENTITY } });
-  if (trial.status !== 0) return skip(`cannot write the trial commit: ${(trial.stderr ?? '').trim()}`);
-  fs.rmSync(dir, { recursive: true, force: true });
-  fs.mkdirSync(dir, { recursive: true });
-  let budget = {};
-  try { budget = readJson(`${SHARED}/test-budget.json`); } catch {}
-  const seconds = checkLimit(budget);
-  const checkSetup = fs.existsSync(`${SHARED}/check-setup.json`) ? readJson(`${SHARED}/check-setup.json`) : null;
-  const env = { ...process.env };
-  for (const k of ['HB_FULL_PASS_HEAD', 'HB_CHANGED_BASE', 'HB_QUICK_PASS_TREE']) delete env[k];
-  const removeFailed = [];
-  let n = 0;
-  // Runs `work` in a temporary checkout of `commit` after the check setup; returns a skip reason, or null.
-  const checkout = async (commit, label, work) => {
-    // The hb-baseline- prefix lets hb clean find a checkout a killed run left behind (src/clean.mjs).
-    const co = baselineCheckout('hb-baseline-', outDir);
-    try {
-      try { co.add(commit); } catch { return `the temporary ${label} checkout cannot be added`; }
-      if (checkSetup) {
-        const res = await runCheck('check-setup', checkSetup, env, seconds, { cwd: co.worktree });
-        fs.writeFileSync(path.join(dir, `${label}-check-setup.log`), `${res.stdout ?? ''}${res.stderr ?? ''}`);
-        if (res.status !== 0) return `check setup failed in the ${label} checkout`;
-      }
-      return await work(co.worktree);
-    } finally { co.remove(() => removeFailed.push(co.worktree)); }
-  };
-  const alone = async (cwd, label, ids) => {
-    const out = {};
-    for (const test of ids) {
-      const i = n++, results = path.join(dir, `${label}-alone-${i}.json`);
-      const one = await runRecorded(`main-trial-alone-${i}`, singleTestCommand(tiers, test), { ...env, HB_TEST_RESULTS: results }, seconds, path.join(dir, `${label}-alone-${i}.log`), { cwd, slot: await admitHeavyCheck(outDir, true), stopAware: true });
-      if (!one) return null;
-      out[test] = !one.res.timedOut && one.res.status !== null ? testResults(results)?.find((x) => x.id === test)?.status ?? null : null;
-    }
-    return out;
-  };
-  const stopHandlers = stoppable();
-  try {
-    let failing = [], log = null, onMerged = {}, quickMs = 0;
-    const first = await checkout(trial.stdout.trim(), 'merged', async (cwd) => {
-      for (const [name, command] of quick) {
-        const results = path.join(dir, `quick-${sha256(name).slice(0, 16)}.json`);
-        const recorded = await runRecorded(`main-trial-${name}`, command, { ...env, HB_TEST_RESULTS: results }, seconds, path.join(dir, `quick-${name}.log`), { cwd, slot: await admitHeavyCheck(outDir, true), stopAware: true });
-        if (!recorded) return 'the trial was stopped';
-        log ??= recorded.log;
-        quickMs += recorded.durationMs;
-        if (recorded.res.timedOut) return `the quick tier timed out after ${seconds} s`;
-        if (recorded.res.status === 0) continue;
-        const ids = recorded.res.status === null ? null : testResults(results)?.filter((x) => x.status === 'failed').map((x) => x.id);
-        if (!ids?.length) return `quick check ${name} failed without naming a failing test file`;
-        log = recorded.log;
-        failing.push(...ids.filter((x) => !failing.includes(x)));
-        if (failing.length > MAX_FAILING) return `more than ${MAX_FAILING} test files failed`;
-      }
-      if (failing.some(outsideCheckout)) return 'a failing test identity is outside the checkout';
-      onMerged = failing.length ? await alone(cwd, 'merged', failing) : {};
-      return onMerged ? null : 'the trial was stopped';
-    });
-    const finish = (rec) => write({ ...rec, quickMs, ...(removeFailed.length && { removeFailed }) });
-    if (first) { finish({ state: 'skipped', reason: first, log }); return null; }
-    if (!failing.length) { finish({ state: 'passed', log }); return null; }
-    const left = failing.filter((x) => onMerged[x] !== 'passed');
-    let onTip = {};
-    if (left.length) {
-      const second = await checkout(tip, 'tip', async (cwd) => (onTip = await alone(cwd, 'tip', left)) ? null : 'the trial was stopped');
-      if (second) { finish({ state: 'skipped', reason: second, log }); return null; }
-    }
-    const { own, mains, load } = classifyTrial(failing, onMerged, onTip);
-    finish({ state: own.length ? 'failed' : 'passed', failing: own, mains, load, log });
-    return own.length ? runItem({ integration, tip, files: own, log }) : null;
-  } catch (e) { return skip(`the trial could not run: ${e.message}`); }
-  finally { stopHandlers(); }
-}
-
 async function implementComplete(outDir, final = false, maxTries = '5') {
   checkTaskContext(outDir);
   const file = path.join(outDir, 'implement-status.json');
@@ -3915,8 +3792,6 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
     else if (notApplicable(outDir, 'implement')) checksState = 'not-applicable';
     else {
       fs.rmSync(path.join(outDir, 'checks.json'), { force: true });
-      // A trial record names this try's trial only (DH-2170).
-      fs.rmSync(path.join(outDir, 'main-trial.json'), { force: true });
       const before = blockedChecks(outDir);
       fs.rmSync(path.join(outDir, BLOCKED_FILE), { force: true });
       const caller = { encoding: 'utf8', env: { ...process.env, HB_CHECK_CALLER: 'stop' } };
@@ -3942,9 +3817,6 @@ async function implementComplete(outDir, final = false, maxTries = '5') {
       const now = blockedChecks(outDir);
       if (now && (now.declared || before?.cause === now.cause)) cannot = now;
       else if (now) items.push(`run: ${blockedText(now)}. If your change caused this, for example by renaming or removing a script the check calls, repair it. Then report complete again: the same result a second time stops the run and names this cause, which is the right end when your change did not cause it`);
-      // DH-2170: a failure the trial merge with the newer integration tip causes is the change's own, on the fast lane too.
-      const trial = checksState === 'passed' && !now ? await mainTrial(outDir) : null;
-      if (trial) { checksState = 'failed'; ownFailure = true; items.push(trial); }
     }
   }
   const ordered = [...reported.filter((x) => /^coordinator:/i.test(x)), ...items.filter((x) => !/^coordinator:/i.test(x)), ...reported.filter((x) => /^verify:/i.test(x))];

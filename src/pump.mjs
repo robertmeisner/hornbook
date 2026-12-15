@@ -962,6 +962,15 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   const regrilled = (t, groom) => !!t.regrill && groom.started < Date.parse(t.regrill);
   // A PO decline of the version a groom produced sends the task back for redrafting the same way, without the wait (DH-1826).
   const redraft = (t, groom) => !!t.declined && groom.started < Date.parse(t.declined);
+  // A passed groom with no open material task finding has nothing to adjudicate (DH-2183): it starts none, and a task that
+  // waits on PO questions is named. A status or roles read that fails, or a status without open findings, keeps the start.
+  const nothingToWeigh = (id) => {
+    let s, roles;
+    try { s = io.status(id); roles = io.roles(id); } catch { return false; }
+    if (!Array.isArray(s?.open?.task) || s.open.task.length) return false;
+    if (roles?.material) need(`questions:${id}:${roles.version ?? ''}`, `${id} waits on ${roles.material} open material question(s) for the PO: answer each with hb task answer ${id} --question <n> --decision <text> --as ${roles.po || '<po>'}`);
+    return true;
+  };
   const groomed = new Set();
   // A groom stopped from outside counts as no groom: its task is groomed again, and the start names the stopped run.
   const stopped = new Map();
@@ -985,7 +994,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (receipt) { need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} (run ${adjudication.id}) is already recorded in ${receipt}; ${again}`); continue; }
       const why = await confirmed(t.id, adjudication);
       if (why !== true) need(`adjudication:${adjudication.id}`, `the adjudication of ${t.id} ended (run ${adjudication.id}); hb run --check ${adjudication.id} --as ${actor} prints the proposal and its digest, and --digest confirms it; then groom ${t.id} again or approve READY${why ? ` (not confirmed by the pump: ${why})` : ''}`);
-    } else if (!placeTaken() && !quotaBlocked('hornbook-adjudicate') && !memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && !heldRoutes('hornbook-adjudicate').length && once(`adjudicate:${groom.id}`)) {
+    } else if (nothingToWeigh(t.id)) continue;
+    else if (!placeTaken() && !quotaBlocked('hornbook-adjudicate') && !memo.tried.has(`adjudicate:${groom.id}`) && mine(t.id, 'its adjudication') && !held(t.id, 'adjudication') && !heldRoutes('hornbook-adjudicate').length && once(`adjudicate:${groom.id}`)) {
       if ([HELD, FULL].includes(await started('adjudication', 'hornbook-adjudicate', t.id))) memo.tried.delete(`adjudicate:${groom.id}`);
     }
   }

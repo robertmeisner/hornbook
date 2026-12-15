@@ -1,6 +1,6 @@
 # Hornbook guide: checks
 
-This page covers check tiers, check setup, Git LFS content in run worktrees and projects graded outside the harness.
+This page covers check tiers, check setup, Git LFS content in run worktrees, projects graded outside the harness and the searches the read guard refuses.
 
 ## Check tiers
 
@@ -148,3 +148,12 @@ Only that exact string is the declaration. A map of checks is a normal project, 
 On such a release every check gate records itself `not-applicable` with that declaration and runs nothing: no check command, no `checkSetup` and no heavy-check slot. The implement stop check records `checks: not-applicable` in `implement-diagnostic.json`, `verify`, `post-fix` and `final-gate` write `checks-not-applicable.json`, and `hornbook-selftest`'s `required-check` records the same. No `checks.json` and no check log is written, so the run record keeps `checks: null` and records the declaration in its own `checksNotApplicable` field, taken from the release rather than from a run artifact. `hb runs report` counts a passing build on such a release in the Builds table's Not applicable column, apart from passed, paused and blocked.
 
 The declaration never turns a skipped check into a passed one. A task cannot record or claim check evidence on such a release: `hb task direct --checks`, a `verify` receipt and a `hb task fast-lane --attest` selection are refused with a reason naming the declaration, and only the full route is offered. Integration and the lane keep their `no-checks` refusal, because the release's check map is empty. What the outside evaluator does with the code is the project's own responsibility; the harness records only that its own check did not apply.
+
+## Searches the read guard refuses
+
+In Claude steps and sessions that load the read guard, a Bash `find` that would read far more of the disk than any check needs is refused before it starts, and the refusal says where to search instead:
+
+- a `find` that starts at `/` without `-xdev` or `-mount`, which crosses every mounted drive (under WSL the whole Windows disk at `/mnt/c`);
+- a `find` that starts at the home folder (`~`, `$HOME` or its absolute path) or at a folder above it such as `/home`, with or without `-xdev`, which reads every project, build folder and run record on the machine; the refusal names the project folder as the place to search.
+
+A `find` inside the project, inside a folder below the home folder, or with `-xdev` from `/` runs as before, and so does any other search tool. [Guards in workflow steps](customising.md#guards-in-workflow-steps) says where the guard runs.

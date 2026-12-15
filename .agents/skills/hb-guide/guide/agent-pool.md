@@ -49,6 +49,7 @@ Each launch points Archon at a small wrapper in place of the real Claude Code an
 - A waiter waits with no time limit. It writes one line to its standard error when it starts waiting and every 5 minutes after, for example `hb agent pool: waiting for a build place (total 5, build 2), run <run> node implement`.
 - A place whose process is gone is reclaimed by the next agent that looks. On Linux a place whose process id now belongs to another process (a different start time) is reclaimed too; elsewhere only a process that is not alive frees its place.
 - A waiter whose process is gone is dropped from the queue.
+- The pool recovers from an abandoned lock by itself. Each look holds a short-lived lock file, `queue.custody-reclaim`, that is always written whole. If a process dies while holding it, the next agent that looks clears it: on Linux once its process is confirmed gone, and on every platform once it is empty or unreadable and more than 5 seconds old. The machine's check slots use the same lock and recover the same way.
 - A live agent keeps its place even when its run has ended; such a place is freed only when that process exits.
 
 ## The record of each place

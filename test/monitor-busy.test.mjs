@@ -1,0 +1,80 @@
+// DH-2231: a monitor that holds its socket but is busy (its run reads are synchronous) is told from one that is gone.
+// Stand-in listeners answer as the real monitor's socket does (allowHalfOpen, as monitorLock), so no monitor process runs.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import test from 'node:test';
+import { brief, briefMonitor, briefText } from '../src/brief.mjs';
+import { monitorAddress, monitorStatus, monitorStatusText, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
+import { monitorDir, monitorPath } from '../src/pump-status.mjs';
+import { fixtures } from './backlog-helpers.mjs';
+
+process.env.HB_FETCH_WINDOW = '0';
+
+const NOW = '2000-01-01T00:00:00.000Z';
+const archon = { runs: () => ({ runs: [] }), get: () => ({}) };
+
+// Runs fn while a stand-in listener on project's monitor socket hands each accepted socket to onConnection. Accepted
+// sockets are destroyed before the listener closes, since a silent half-open socket would hold server.close.
+async function standIn(project, onConnection, fn) {
+  const sockets = new Set();
+  const server = net.createServer({ allowHalfOpen: true }, (s) => {
+    sockets.add(s);
+    s.on('error', () => {});
+    s.on('close', () => sockets.delete(s));
+    onConnection(s, server);
+  });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(monitorAddress(project), resolve); });
+  try { return await fn(); } finally {
+    for (const s of sockets) s.destroy();
+    await new Promise((resolve) => (server.listening ? server.close(resolve) : resolve()));
+  }
+}
+
+const withKey = (project) => fs.writeFileSync(path.join(monitorDir(project), 'monitor.key'), 'k'.repeat(64));
+
+test('late answer: a monitor that sends its pid 2500 ms after the first connection is stopped on the first try', async () => {
+  const { project } = fixtures.tasks(0);
+  withKey(project);
+  let first = true;
+  const result = await standIn(project, (s, server) => {
+    if (first) {
+      first = false;
+      const timer = setTimeout(() => s.end('4242\n'), 2500);
+      s.on('close', () => clearTimeout(timer));
+      return;
+    }
+    // The stop request: answer as the monitor does, then stop listening.
+    let request = '';
+    s.write('4242\n');
+    s.on('data', (d) => { request += d; });
+    s.on('end', () => {
+      s.end(request.startsWith('stop ') ? 'stopping\n' : '');
+      if (request.startsWith('stop ')) server.close();
+    });
+  }, () => stopMonitor(project));
+  assert.deepEqual(result, { code: 0, line: 'monitor stopped (process 4242)' });
+});
+
+test('silent: a monitor that accepts and never answers within answerMs is named and nothing is stopped', async () => {
+  const { project } = fixtures.tasks(0);
+  withKey(project);
+  const result = await standIn(project, () => {}, () => stopMonitor(project, { answerMs: 300 }));
+  assert.deepEqual(result, { code: 1, line: 'the monitor holds its socket but did not answer within 0.3 seconds; nothing was stopped' });
+});
+
+test('busy: status and the brief call a silent monitor busy, and a start starts none', async () => {
+  const { project } = fixtures.tasks(0);
+  await standIn(project, () => {}, async () => {
+    const status = await monitorStatus(project, { io: { readStatus: () => null, probe: async () => null, readInFlight: () => ({ runs: [], unavailable: {} }) } });
+    assert.deepEqual(status.monitor, { state: 'busy', reason: 'no answer within 2000 ms' });
+    assert.ok(monitorStatusText(status).split('\n').includes('monitor: busy (no answer within 2000 ms)'), monitorStatusText(status));
+    const monitor = await briefMonitor(project, { archon });
+    const text = briefText(brief(project, { fetch: false, now: NOW, archon, monitor }), NOW);
+    assert.ok(text.split('\n').includes('monitor: busy (no answer within 2000 ms)'), text);
+    // Last, so on unchanged code the assertions above fail before a real start is tried.
+    assert.deepEqual(await startMonitor(project, { actor: 'claude:test' }), { code: 0, line: 'monitor already running (busy: no answer within 2000 ms)' });
+    assert.equal(fs.existsSync(path.join(monitorPath(project), 'monitor.log')), false);
+  });
+});

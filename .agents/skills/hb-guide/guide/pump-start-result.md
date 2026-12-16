@@ -1,0 +1,26 @@
+# Hornbook guide: what a pump start returns
+
+The pump starts each run with `hb run <workflow> --json` and reads the reply as one of three results, so a program built on the pump tells a run that started nothing from a reply nobody could read without matching hb's sentences.
+
+A host monitor or wrapper that calls the pump's start (its project io's `start`, which runs `pumpStartResult` on hb's reply) gets the same three results the pump itself acts on. The preflight probe, `hb run --preflight`, has no JSON form and keeps its own reading.
+
+## The three results
+
+For a launch that exits 0:
+
+1. **A run started:** `{ run: "<run-id>" }`. hb printed one JSON object whose `run` is a string.
+2. **Nothing started, because there is no work:** `{ noWork: "<hb's sentence>", status: "no-work" }`. hb printed the no-work object of [reading what a launch printed](run-no-work.md); `noWork` carries its `message`, so older readers of `noWork` keep working.
+3. **A reply the pump cannot read:** `{ error: "hb run printed output the pump cannot read: <first line>", unreadable: true }`, with the first line cut at 200 characters. It has no `noWork`: a run may have started.
+
+A launch that exits non-zero is a refusal or a deferral, read as before: an `error` with the reason hb gave, and `deferred`, `olderHb`, `claimChanged` or `launchBlocked` where they apply.
+
+## What a program matches
+
+- Match `status === "no-work"` and the presence of `run`; never the `noWork` sentence, which is written for people and may change.
+- Treat `unreadable: true` as a possible start: check the project's runs before starting the same task again.
+
+## What the pump does with each
+
+- A started run takes its place and is watched as before.
+- A no-start is a skip: for a groom the pump says `the groom of <id> started nothing: <sentence>` once ([the late check](pump-groom-late-check.md)) and decides about the task afresh in a later cycle.
+- An unreadable reply holds the place, is neither refreshed nor started again in the same cycle, and gets one `NEEDS COORDINATOR: the <what> of <id> did not start: hb run printed output the pump cannot read: ...` line.

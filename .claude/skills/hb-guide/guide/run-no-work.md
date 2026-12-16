@@ -32,5 +32,5 @@ With `--json`, a launch ends in one of three ways:
 
 ## What stays as it is
 
-- Without `--json`, a no-work launch prints only its sentence, as the pump and existing scripts read it.
+- Without `--json`, a no-work launch prints only its sentence, as existing scripts read it; hb's own pump passes `--json` and reads `status`, and hands programs built on it [three start results](pump-start-result.md).
 - `hb run --preflight`, `hb deliver` and the refusal texts keep their own output.

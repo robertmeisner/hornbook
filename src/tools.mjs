@@ -183,7 +183,7 @@ export async function installRefTools(project, ref, { release, exec, announce = 
   const version = lock.components?.archon?.version;
   if (done.archon && version !== release.tools.archon.version) {
     const { registerProviders } = await import('./archon.mjs');
-    registerProviders(project, release, version, done.archon, exec);
+    registerProviders(project, release, version, done.archon, exec, () => {}, announce);
   }
   return done;
 }

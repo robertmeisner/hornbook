@@ -3,9 +3,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { builderIdentity, compareHb, hbId, unknownWhy } from './identity.mjs';
 import { withLock } from './integrate.mjs';
 import { readActive } from './project.mjs';
+import { gitDirOf } from './project-events.mjs';
 import { git, readJson, sha256, storeDir, writeJsonAtomic } from './util.mjs';
 import { lockPath, showState, STATE_DIRS, statePath, stateRel, WORKFLOW_LAYOUT, OLD_WORKFLOW_LAYOUT } from './names.mjs';
 
@@ -367,26 +370,48 @@ function withProjectsLock(file, fn) {
   }
 }
 
-// Records this command; returns an error text when the list cannot be read or written (the command goes on).
+// The project folder in the repository's primary checkout (DH-2248): the workflow route's primary, at the folder's place
+// below the worktree root, accepted only when it owns the shared Git directory, as the event feed proves it; null when
+// it cannot be proven (no git, a linked worktree of a bare repository, an unprovable separate Git directory).
+function primaryOf(project) {
+  try {
+    const { primary, checkout } = workflowConfig(project, routeGit);
+    const common = commonDir(checkout);
+    if (!common || fs.realpathSync(gitDirOf(primary)) !== fs.realpathSync(common)) return null;
+    return path.join(primary, path.relative(checkout, fs.realpathSync(project)));
+  } catch { return null; }
+}
+
+const activeOf = (dir) => { try { return readActive(dir); } catch { return null; } };
+
+// Records this command under the primary checkout and its release when that checkout has one, else under the folder the
+// command ran in, so a linked worktree that comes and goes never moves the entry; returns an error text when the list
+// cannot be read or written (the command goes on).
 export function touchProject(project, { env = process.env, me = thisHb(), now = new Date().toISOString() } = {}) {
-  let active = null;
-  try { active = readActive(project); } catch { active = null; }
+  const primary = primaryOf(project);
+  const primaryActive = primary && activeOf(primary);
+  const [where, active] = primaryActive?.release ? [primary, primaryActive] : [path.resolve(project), activeOf(project)];
   if (!active?.release) return null;
   const file = projectsFile(env);
   try {
     return withProjectsLock(`${file}.lock`, () => {
       const list = readJson(file, { projects: [] });
       const identity = identityOf(project);
-      const projects = (Array.isArray(list.projects) ? list.projects : []).filter((p) => p.identity !== identity);
-      writeJsonAtomic(file, { projects: [...projects, { identity, path: path.resolve(project), hb: { version: me.version, fingerprint: me.fingerprint, source: me.source, sourceContent: me.sourceContent }, release: active.release, builder: active.builder ?? null, activatedBy: active.activatedBy ?? null, at: now }] });
+      // An entry naming the same folder goes too: a nested project's identity is its own folder, which differs per checkout.
+      const projects = (Array.isArray(list.projects) ? list.projects : []).filter((p) => p.identity !== identity && p.path !== where);
+      writeJsonAtomic(file, { projects: [...projects, { identity, path: where, hb: { version: me.version, fingerprint: me.fingerprint, source: me.source, sourceContent: me.sourceContent }, release: active.release, builder: active.builder ?? null, activatedBy: active.activatedBy ?? null, at: now }] });
       return null;
     });
   } catch (e) { return `cannot record this project in ${file}: ${e.message.split('\n')[0]}`; }
 }
 
-// An entry of the list is this project's when its path field is the project folder: the identity key (the origin URL) changes
-// once hb uninstall --all has removed origin, so it cannot find the entry then.
-const listedHere = (project) => { const here = path.resolve(project); return (p) => typeof p?.path === 'string' && path.resolve(p.path) === here; };
+// An entry of the list is this project's when its path field is the project folder or that folder in the primary checkout:
+// the identity key (the origin URL) changes once hb uninstall --all has removed origin, so it cannot find the entry then.
+// The primary is found once, before the list's lock, so no git runs per entry or while the lock is held.
+const listedHere = (project) => {
+  const here = new Set([path.resolve(project), primaryOf(project)].filter(Boolean));
+  return (p) => typeof p?.path === 'string' && here.has(path.resolve(p.path));
+};
 const listedEntries = (env) => { const list = readJson(projectsFile(env), { projects: [] }); return { list, entries: Array.isArray(list.projects) ? list.projects : [] }; };
 
 // The list's entries for this project folder. Reads only; a missing or unreadable file has none.
@@ -396,9 +421,10 @@ export const listedProjects = (project, { env = process.env } = {}) => listedEnt
 // throws when the file cannot be written.
 export function forgetProject(project, { env = process.env } = {}) {
   const file = projectsFile(env);
+  const mine = listedHere(project);
   return withProjectsLock(`${file}.lock`, () => {
     const { list, entries } = listedEntries(env);
-    const kept = entries.filter((p) => !listedHere(project)(p));
+    const kept = entries.filter((p) => !mine(p));
     if (kept.length === entries.length) return 0;
     writeJsonAtomic(file, { ...list, projects: kept });
     return entries.length - kept.length;

@@ -120,12 +120,12 @@ test('the two commands the line names work as printed and leave the candidate on
   assert.ok(m, line);
   for (const cmd of [m[1], m[2]]) {
     const [bin, ...args] = cmd.split(' ');
-    const r = spawnSync(bin, args, { cwd: s.project, encoding: 'utf8' });
+    const r = spawnSync(bin, args, { cwd: s.project, encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, `${cmd}: ${r.stderr}`);
   }
   assert.ok(!fs.existsSync(l.wt), 'the worktree folder is gone');
   assert.equal(git(s.project, 'branch', '--list', l.branch), '', 'the branch is gone');
-  assert.equal(spawnSync('git', ['merge-base', '--is-ancestor', l.candidate, 'refs/heads/main'], { cwd: s.privateRepo }).status, 0, 'the private main holds the candidate');
+  assert.equal(spawnSync('git', ['merge-base', '--is-ancestor', l.candidate, 'refs/heads/main'], { cwd: s.privateRepo, windowsHide: true }).status, 0, 'the private main holds the candidate');
 });
 
 test('the worktree removal command allows long paths on Windows only', () => {

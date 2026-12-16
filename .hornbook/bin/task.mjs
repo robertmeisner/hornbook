@@ -3674,18 +3674,21 @@ const commands = {
   // receipt per task in one write, by its coordinator or PO. It records what happened and proves only that the commit is on
   // origin's freshly fetched branch; a squash or rebase merge makes new commits, so the actor names the one on that branch.
   // On a private workflow route the receipt goes to the private ledger and the public commit must also contain the
-  // accepted integration commit, so a squash or rebase publication cannot be recorded there.
+  // accepted integration commit (test `contains`); with --same-tree it must instead have the tree of that commit or of a
+  // later commit of the private integration branch that contains it (test `same-tree`), as one release commit per
+  // release has. The receipt names its test and the private commit `compared`.
   // The stage, version, claim and acceptance stay as they were. Repeating a record (task, branch, commit) writes nothing,
   // also when origin's branch was deleted or rewritten since.
   landed(opts) {
     const ids = [...new Set(opts._)];
     const [branch, commit, channel] = [opts.on, opts.commit, opts.channel].map((v) => String(v ?? '').trim());
-    if (!ids.length || !branch || !commit || !channel) throw new Error('usage: landed <id>... --on <branch> --commit <full commit id> [--pr <url>] --channel "<the words and where they were said>" --as <coordinator or PO>');
+    if (!ids.length || !branch || !commit || !channel) throw new Error('usage: landed <id>... --on <branch> --commit <full commit id> [--pr <url>] --channel "<the words and where they were said>" [--same-tree] --as <coordinator or PO>');
     const actor = makeActor(opts, call.env);
     const bad = [];
     if (!/^[0-9a-f]{40}$/.test(commit)) bad.push(`--commit is a full 40-character commit id, not ${commit}`);
     if (opts.pr !== undefined && !/^https?:\/\/\S+$/.test(opts.pr)) bad.push(`--pr is an http or https URL, not ${opts.pr}`);
     if (!git(call.project, ['check-ref-format', `refs/heads/${branch}`], { allowFail: true }).ok) bad.push(`--on is a branch name, not ${branch}`);
+    if (opts.sameTree && !call.route.key) bad.push('--same-tree is accepted only on a private workflow route; on this route the commit on origin is the integrated one');
     if (bad.length) throw refuse(`nothing recorded:\n  ${bad.join('\n  ')}`);
     // A read-only process is refused before the fetch moves a remote-tracking ref.
     guardWrite();
@@ -3694,6 +3697,22 @@ const commands = {
     if (remote.error) throw new Error(`${remote.error}; nothing recorded`);
     const cause = remote.missing ? [`origin has no ${branch}`]
       : git(call.project, ['merge-base', '--is-ancestor', commit, remote.ref], { allowFail: true }).ok ? [] : [`${commit} is not on origin/${branch} after a fetch`];
+    // The same-tree test reads each named task's private integration branch, fetched once here so the write only compares.
+    const fetched = new Map();
+    if (opts.sameTree) {
+      const model = load(opts);
+      for (const id of ids) {
+        const decision = model.tasks.get(id) && decisionOf(model, id);
+        const integration = decision && countedReceipts(model, id).valid.find((r) => r.file === decision.verify)?.integration;
+        if (!integration || fetched.has(integration)) continue;
+        const res = fetchBranch(integration);
+        if (res.error) throw new Error(`${res.error}; nothing recorded`);
+        if (res.missing) throw refuse(`nothing recorded:\n  ${id}: ${routeName()} has no ${integration}, the integration branch of its accepted verify, so the same-tree test has nothing to compare`);
+        fetched.set(integration, res.ref);
+      }
+    }
+    const treeOf = (rev) => git(call.project, ['rev-parse', '--verify', '-q', `${rev}^{tree}`], { allowFail: true }).out;
+    const publicTree = opts.sameTree && treeOf(commit);
     let fresh = [];
     let repeated = [];
     const res = write(opts, actor, (model) => {
@@ -3717,11 +3736,24 @@ const commands = {
         if (valid.some((r) => r.type === 'landing' && r.verify === verify.file && r.branch === branch && r.landed === commit)) { repeated.push(id); continue; }
         // On a private workflow route the public commit must contain the exact accepted private result (DH-1076): the
         // actor's words alone never prove where an unrelated, squashed or rebased publication came from.
-        if (call.route.key && !(/^[0-9a-f]{40}$/.test(verify.integrated ?? '') && git(call.project, ['merge-base', '--is-ancestor', verify.integrated, commit], { allowFail: true }).ok)) {
-          no(`${commit} on origin/${branch} does not contain its accepted integration commit ${String(verify.integrated ?? 'none').slice(0, 12)}; on a private workflow route a landing names a public commit that holds the exact accepted result`);
+        const integrated = /^[0-9a-f]{40}$/.test(verify.integrated ?? '') ? verify.integrated : null;
+        let compared = integrated;
+        if (call.route.key && opts.sameTree) {
+          // The accepted commit, then each later commit of the private integration branch descending from it, oldest first.
+          const tip = fetched.get(verify.integration);
+          const later = integrated && tip && git(call.project, ['merge-base', '--is-ancestor', integrated, tip], { allowFail: true }).ok
+            ? git(call.project, ['log', '--reverse', '--ancestry-path', '--format=%H %T', `${integrated}..${tip}`]).out.split('\n').filter(Boolean).map((l) => l.split(' ')) : [];
+          const candidates = integrated ? [[integrated, treeOf(integrated)], ...later] : [];
+          compared = publicTree ? candidates.find(([, tree]) => tree === publicTree)?.[0] : undefined;
+          if (!compared) {
+            no(`the tree of ${commit} on origin/${branch} matches neither its accepted integration commit ${String(verify.integrated ?? 'none').slice(0, 12)} nor a later commit of ${routeName()}/${verify.integration} that contains it; the same-tree test needs the whole tree of the accepted work`);
+            continue;
+          }
+        } else if (call.route.key && !(integrated && git(call.project, ['merge-base', '--is-ancestor', integrated, commit], { allowFail: true }).ok)) {
+          no(`${commit} on origin/${branch} does not contain its accepted integration commit ${String(verify.integrated ?? 'none').slice(0, 12)}; on a private workflow route a landing names a public commit that holds the exact accepted result, or one with its tree when run with --same-tree`);
           continue;
         }
-        fresh.push({ id, change: newReceipt('landing', id, { branch, commit, verify: verify.file, integrated: verify.integrated, channel, ...(opts.pr !== undefined && { pr: opts.pr }) }, actor, role) });
+        fresh.push({ id, change: newReceipt('landing', id, { branch, commit, verify: verify.file, integrated: verify.integrated, channel, ...(opts.pr !== undefined && { pr: opts.pr }), ...(call.route.key && { test: opts.sameTree ? 'same-tree' : 'contains', compared }) }, actor, role) });
       }
       // Origin's branch matters only to a task not yet recorded: an identical repeat stays a no-op whatever the branch became.
       if (repeated.length < ids.length) problems.unshift(...cause);
@@ -4209,7 +4241,7 @@ const commands = {
     // The counted landings of the verify its owner accepted (hb task landed), oldest first; `accepted` is that verify's ledger path.
     const accepted = decisionOf(model, t.id)?.verify;
     const landings = countedReceipts(model, t.id).valid.filter((r) => r.type === 'landing' && r.verify === accepted)
-      .map((r) => ({ branch: r.branch, commit: r.landed, pr: r.pr ?? null, actor: r.actor.id, at: r.at, receipt: r.file }));
+      .map((r) => ({ branch: r.branch, commit: r.landed, pr: r.pr ?? null, actor: r.actor.id, at: r.at, receipt: r.file, ...(r.test !== undefined && { test: r.test }), ...(r.compared !== undefined && { compared: r.compared }) }));
     // `related` appears only on request (DH-928): without the flag the output is what it was.
     const related = opts.related ? relatedTasks(model, t) : null;
     const relatedLines = (related ?? []).map((r) => `related ${r.id} ${r.stage}${r.claim ? ` (claimed by ${r.claim})` : ''}: ${r.title} [${r.why.join(', ')}${r.overlap ? `: ${r.overlap} ${r.paths.join(', ')}` : ''}]`);
@@ -4965,12 +4997,13 @@ const HELP = `usage: task.mjs <command> [args]
                                        the PO, owner or a delegate records tasks delivered outside the workflows, each with
                                        its range, implementers, a ledger review of that range and passed checks, in one write, marked
                                        direct; each goes to ACCEPTANCE for the owner. Run it as hb task direct
-  landed <id>... --on <branch> --commit <sha> [--pr <url>] --channel "<words>"
+  landed <id>... --on <branch> --commit <sha> [--pr <url>] --channel "<words>" [--same-tree]
                                        the coordinator, PO or a delegate records that tasks at DONE later landed on another branch by
                                        this full commit id on origin's branch (after a squash or rebase merge, the merge commit):
                                        one landing receipt each, in one write; stage, version and acceptance stay; a repeat writes nothing
-                                       on a private workflow route the commit must also contain the accepted integration commit, and the
-                                       receipt goes to the private ledger
+                                       on a private workflow route the commit must also contain the accepted integration commit, or with
+                                       --same-tree have the tree of it or of a later private integration commit that contains it (a release
+                                       commit); the receipt names its test and the private commit compared and goes to the private ledger
   list [--closed | --all]              closed tasks are left out; --closed lists only them, --all every task
   claim <id> | next | heartbeat <id> | release <id> --reason R
   refresh <id> [--drift] [--no-push]   merge the workflow remote's integration target into a stale task branch after a release;

@@ -1685,9 +1685,18 @@ function batchBaseline(outDir) {
   return m && spawnHidden('git', ['merge-base', '--is-ancestor', m[1], 'HEAD'], { encoding: 'utf8' }).status === 0 ? m[1] : null;
 }
 
+// A run's own answer line in its run-input.json; the run id is the artifacts folder's name. Unreadable counts as no.
+function answeredRun(outDir) {
+  const prefix = `Coordinator answer for run ${path.basename(path.resolve(outDir))}:`;
+  try { return readJson(path.join(outDir, 'run-input.json')).some((x) => typeof x === 'string' && x.startsWith(prefix)); } catch { return false; }
+}
+
 // A build may only add its own work on the run's start commit, the claim baseline. The start commit comes from the
 // run's own provenance.json, not from origin: an implementer's push moves origin's task branch, and must not fail
 // this check. hb run sets HB_INTEGRATION_BRANCH from the task's integration field (main when empty); a node never sets it.
+// When it is unset in a run answered with hb run --answer (its run-input.json holds that run's answer line), another
+// process continued the run, most likely an Archon console in its own environment (DH-2263); the gate never reads the
+// branch from elsewhere, since that environment also lacks the run's other settings.
 function commits(outDir) {
   if (!outDir) die('usage: commits <run artifacts folder>');
   if (blocked(outDir)) return console.log('commits passed through: implement needs a coordinator decision');
@@ -1706,6 +1715,7 @@ function commits(outDir) {
   const batch = Number(count) === 0 && batchBaseline(outDir);
   if (Number(count) === 0 && !batch) die(`no commits on this branch since the run started at ${short}`);
   const integration = (process.env.HB_INTEGRATION_BRANCH ?? '').trim();
+  if (!integration && answeredRun(outDir)) die(`HB_INTEGRATION_BRANCH is not set, but this run was answered with hb run --answer and later ran without it. hb run --answer, --resume and --adopt give it to the Archon process they start, so another process continued the run: most likely an Archon console (hb ui or hb serve) live in the run's Archon home, which runs it in its own environment. End that console and start a fresh run: hb run hornbook-task --task <ID> --as <claimant>`);
   if (!integration) die("HB_INTEGRATION_BRANCH is not set: start the run through hb run hornbook-task --task <ID> --as <actor>, or set it to the task's integration branch");
   const ref = routeRefs() ? routeRef(integration) : `origin/${integration}`;
   if (routeRefs() && spawnHidden('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { encoding: 'utf8' }).status !== 0) {

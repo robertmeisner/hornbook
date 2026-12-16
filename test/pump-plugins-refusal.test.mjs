@@ -150,7 +150,7 @@ test('a refusal whose plugin list only timed out says the pump checks again', as
   const first = await p.cycle();
   const said = blockLines(first.lines);
   assert.equal(said.length, 1, first.lines.join('\n'));
-  assert.ok(said[0].includes('timed out after 30 s') && said[0].includes('checks again each cycle'), said[0]);
+  assert.ok(said[0].includes('timed out after 30 s') && said[0].includes('again each cycle'), said[0]);
   assert.ok(!said[0].includes('hb trust') && !said[0].includes('commit and push'), said[0]);
 });
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { git, refine, task } from './backlog-helpers.mjs';
+import { git } from './backlog-helpers.mjs';
 import { fixture } from './launch-fixture.mjs';
 import { takeActivationLock } from '../src/task-launch.mjs';
 
@@ -10,8 +10,6 @@ test('release switch waits for all three listings and verifies the checkout befo
   const side = linked();
   git(side, 'push', '-q', 'origin', 'side');
   const priorHost = host();
-  task(p, ['new', 'Groom after activation'], { as: 'claude:coord' });
-  refine(p, 'DH-1', 'claude:coord');
   const runs = [];
   for (const i of [9, 2, 3]) {
     const run = start(i);

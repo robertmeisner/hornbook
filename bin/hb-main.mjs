@@ -9,7 +9,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
-import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, groomCheckLine, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, TERMINAL_RUN, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitCommand, waitRun } from '../src/archon.mjs';
+import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, groomCheckLine, groomRunTarget, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, TERMINAL_RUN, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitCommand, waitRun } from '../src/archon.mjs';
 import { journalLines, operatorStopResult, operatorStops, runBillings, settledRunLine, storedRunVerdict, withRecordLock } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
 import { openUi } from '../src/ui.mjs';
@@ -1148,6 +1148,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'preflight'].some(given)) throw new Error('--recover-launch takes only a launch id and --as');
         return show(recoverLaunch(project, opts['recover-launch'], actor, () => allRunsJson(project, ['workflow', 'runs', '--limit', '1000'])));
       }
+      // A groom named by a plain word launches as its --task groom, the rest of the message its notes (DH-2251).
+      const target = groomRunTarget(args[0], opts.task, fileMessage ?? args.slice(1).join(' '));
       if (opts.preflight) {
         // Read only: the release's rendered workflows and shipped estimate, the injected sign-in probe and the same
         // launch checks a real run makes. No Archon process, run record or model call is started here. A release folder
@@ -1155,7 +1157,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (!args.length) throw Object.assign(new Error('usage: hb run <workflow> --preflight [--task ID --as host:name]'), { exitCode: 2 });
         await recoverRelease(project);
         const report = preflightReport(project, args[0], {
-          task: opts.task, actor, subject: opts.subject, head: opts.head, branch: opts.branch, message: fileMessage ?? args.slice(1).join(' '), noWorktree: opts['no-worktree'], claimed: opts.claimed, env: process.env, auth: agentAuth, requireStepBoundary, profile: opts.profile,
+          task: target.task, actor, subject: opts.subject, head: opts.head, branch: opts.branch, message: target.message, noWorktree: opts['no-worktree'], claimed: opts.claimed, env: process.env, auth: agentAuth, requireStepBoundary, profile: opts.profile,
         });
         for (const line of report.lines) console.log(line);
         if (!report.ok) process.exitCode = 1;
@@ -1176,7 +1178,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
             !upstream.contained && upstream.release !== active.release && releaseOrder(me, upstream) !== 'newer');
           if (newer) throw new Error(`this checkout is behind ${newer.name}; bring it up to date and retry`);
         };
-        const d = await launchDetached(project, args[0], fileMessage ?? args.slice(1).join(' '), { revalidate, branch: opts.branch, noWorktree: opts['no-worktree'], task: opts.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary, profile: opts.profile });
+        const d = await launchDetached(project, args[0], target.message, { revalidate, branch: opts.branch, noWorktree: opts['no-worktree'], task: target.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary, profile: opts.profile });
         if (d.error) {
           console.error(`hb: ${d.deferred ? 'launch deferred: ' : ''}${d.error}`);
           // Not "hb: ": the pump reads the last "hb: " line as the deferral reason. Manual-inspection stops (; preserve ) get no hint (DH-1346).

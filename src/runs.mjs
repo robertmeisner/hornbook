@@ -32,11 +32,13 @@ export function calculateReport(content, records, { days = '7', end, now = new D
     // DH-1921: conflict repairs per release they started on, JSON only, so the retrospective can set them beside activations.
     if (workflow === 'hornbook-conflict') conflicts.set(release, (conflicts.get(release) ?? 0) + 1);
     if (workflow === 'hornbook-task' || workflow === 'hornbook-selftest') {
-      const row = byRelease.get(release) ?? { release, builds: 0, passed: 0, passedFirstTime: 0, paused: 0, blocked: 0, interrupted: 0, notApplicable: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 0 }, selftest: { passed: 0, probeBlocks: 0, other: 0 } };
+      const row = byRelease.get(release) ?? { release, builds: 0, passed: 0, passedFirstTime: 0, paused: 0, blocked: 0, interrupted: 0, fastLaneStops: 0, notApplicable: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 0 }, selftest: { passed: 0, probeBlocks: 0, other: 0 } };
       byRelease.set(release, row);
       if (workflow === 'hornbook-selftest') row.selftest[selftestKind(record, entry.verdict)]++;
       // A run stopped from outside is counted apart and left out of builds, so it cannot lower the release's pass rate.
       else if (entry.verdict === 'interrupted') row.interrupted++;
+      // A fast-lane stop is planned: the task goes on by the full route. It is counted apart and left out of builds, as above.
+      else if (workflow === 'hornbook-task' && isFastLaneStop(record, entry.verdict)) row.fastLaneStops++;
       else {
         row.builds++;
         // A build on a release that declares checks: none is counted apart rather than as a pass: no check ran, so its
@@ -95,6 +97,7 @@ export function calculateReport(content, records, { days = '7', end, now = new D
     };
     return { runs: entries.length, passed: entries.filter(e => e.verdict === 'passed').length, passedFirstTime: entries.filter(e => firstTime(workflow, e)).length,
       probeBlocks: workflow === 'hornbook-selftest' ? entries.filter(({ record, verdict }) => isProbeBlock(record, verdict)).length : 0,
+      fastLaneStops: workflow === 'hornbook-task' ? entries.filter(({ record, verdict }) => isFastLaneStop(record, verdict)).length : 0,
       wallMs: vals(activeWallMs, true), rounds: vals(r => rounds(workflow, r), true), usd: vals(r => totalsOf(r).usd), input: vals(r => totalsOf(r).input), cached: vals(r => totalsOf(r).cacheRead), nonCached: vals(r => { const t = totalsOf(r); return Number.isInteger(t?.input) && Number.isInteger(t?.cacheRead) && t.cacheRead >= 0 && t.input >= t.cacheRead ? t.input - t.cacheRead : null; }), output: vals(r => totalsOf(r).output) };
   };
   const rows = [...groups].map(([key, entries]) => {
@@ -169,6 +172,14 @@ export function isProbeBlock(record, verdict) {
   const gates = objectOf(record?.gates);
   return verdict !== 'passed' && verdict !== 'paused' && gates.provenance === 'completed' && (gates['required-check'] === 'failed' || gates['verdict-gate'] === 'failed')
     && problemsOf(record).every((p) => /^gate \S+ is (?:failed|skipped)$/.test(p));
+}
+
+// A fast-lane run stopped as designed (DH-2218): blocked, with the gate's check stop as a problem line or its review stop in a
+// save-review node's error. Only those texts in those places count, so a record that quotes them elsewhere is no stop.
+export function isFastLaneStop(record, verdict) {
+  if (verdict === 'passed' || verdict === 'paused' || verdict === 'interrupted') return false;
+  return problemsOf(record).some((p) => p.startsWith('review not started: fast lane check failed;'))
+    || Object.entries(objectOf(record?.nodeErrors)).some(([n, e]) => /^save-review-r\d+$/.test(n) && typeof e === 'string' && e.includes('GATE FAILED: fast lane stopped by review'));
 }
 
 // A selftest run is passed, a probe block or other.
@@ -288,8 +299,8 @@ export function report(project, options = {}) {
 
 export function formatReport(r) {
   const cell = (v, runs) => v.value === null ? '–' : `${v.value}${v.count < runs ? ` (${v.count} of ${runs} runs)` : ''}`;
-  const lines = [`Runs ${r.first} to ${r.last} UTC; ${r.notReported} not reported; ${r.unreadableLines} unreadable lines${r.missing ? `; ${r.file ?? 'runs.jsonl'} missing` : ''}`, 'Day | Workflow | Runs | Passed | Passed first time | Probe blocks | Median wall ms | Median rounds | USD | Input (all) | Cached | Non-cached | Output'];
-  for (const x of r.rows) lines.push([x.day, x.workflow, x.runs, x.passed, x.passedFirstTime, x.probeBlocks, ...['wallMs', 'rounds', 'usd', 'input', 'cached', 'nonCached', 'output'].map(k => cell(x[k], x.runs))].join(' | '));
+  const lines = [`Runs ${r.first} to ${r.last} UTC; ${r.notReported} not reported; ${r.unreadableLines} unreadable lines${r.missing ? `; ${r.file ?? 'runs.jsonl'} missing` : ''}`, 'Day | Workflow | Runs | Passed | Passed first time | Probe blocks | Fast-lane stops | Median wall ms | Median rounds | USD | Input (all) | Cached | Non-cached | Output'];
+  for (const x of r.rows) lines.push([x.day, x.workflow, x.runs, x.passed, x.passedFirstTime, x.probeBlocks, x.fastLaneStops, ...['wallMs', 'rounds', 'usd', 'input', 'cached', 'nonCached', 'output'].map(k => cell(x[k], x.runs))].join(' | '));
   lines.push('', 'Day | Workflow | Step | Provider | Requested model | Effort | Runs');
   for (const x of r.steps) lines.push([x.day, x.workflow, x.step, x.provider ?? '–', x.model ?? '–', x.effort ?? '–', x.runs].join(' | '));
   lines.push('', 'Workflow | Step | Runs | Input (all) | Cache read | Cache write | Cached share | Median tool calls | Steps without counts');
@@ -297,8 +308,8 @@ export function formatReport(r) {
     const write = x.writeReported ? `${x.cacheWrite}${x.writeReported < x.steps ? ` (${x.writeReported} of ${x.steps} steps)` : ''}` : '–';
     lines.push([x.workflow, x.step, x.runs, x.steps ? x.input : '–', x.steps ? x.cacheRead : '–', write, x.share === null ? '–' : `${(x.share * 100).toFixed(1)}%`, cell(x.toolCalls, x.runs), x.unknown].join(' | '));
   }
-  lines.push('', 'Release | Builds | Passed | Passed first time | Paused | Blocked | Interrupted | Not applicable | Harness | Provider | Task | Unclassified');
-  for (const x of r.releases.filter((x) => x.builds || x.interrupted)) lines.push([x.release, x.builds, x.passed, x.passedFirstTime, x.paused, x.blocked, x.interrupted, x.notApplicable, ...['harness', 'provider', 'task', 'unclassified'].map(k => x.causes[k])].join(' | '));
+  lines.push('', 'Release | Builds | Passed | Passed first time | Paused | Blocked | Interrupted | Fast-lane stops | Not applicable | Harness | Provider | Task | Unclassified');
+  for (const x of r.releases.filter((x) => x.builds || x.interrupted || x.fastLaneStops)) lines.push([x.release, x.builds, x.passed, x.passedFirstTime, x.paused, x.blocked, x.interrupted, x.fastLaneStops, x.notApplicable, ...['harness', 'provider', 'task', 'unclassified'].map(k => x.causes[k])].join(' | '));
   lines.push('', 'Release | Passed | Probe blocks | Other');
   for (const x of r.releases.filter((x) => x.selftest.passed + x.selftest.probeBlocks + x.selftest.other)) lines.push([x.release, x.selftest.passed, x.selftest.probeBlocks, x.selftest.other].join(' | '));
   lines.push('', 'Day | Workflow | Profile | Runs | Passed | Median wall ms | USD | Input (all) | Cached | Non-cached | Output');

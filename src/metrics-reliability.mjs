@@ -1,10 +1,10 @@
 // DH-1165: run interruptions (failed or blocked attempts, pauses and stops), their recorded causes and the elapsed time
 // they account for, from a project's runs.jsonl and the run records it links. Only categories and numbers leave here.
-import { isProbeBlock, runJournalRows } from './runs.mjs';
+import { isFastLaneStop, isProbeBlock, runJournalRows } from './runs.mjs';
 import { currentWorkflow } from './names.mjs';
 
 const OUTCOMES = ['failed', 'paused', 'stopped'];
-const CAUSES = ['provider-limit', 'project-spend', 'launch-failure', 'coordinator-stop', 'operator-stop', 'duplicate', 'unclassified'];
+const CAUSES = ['provider-limit', 'project-spend', 'launch-failure', 'coordinator-stop', 'fast-lane-stop', 'operator-stop', 'duplicate', 'unclassified'];
 const NS_PER_MS = 1000000n;
 const SOURCE = 'runs.jsonl and the run-record.json each row links';
 const PROVIDER_LIMIT = /usage or credit limit|exceeded your current quota/i;
@@ -84,7 +84,7 @@ export function readReliability(content, { timestamp, readRecord }) {
           return;
         }
         const cause = causeOf(row, record);
-        const stop = ['operator-stop', 'project-spend', 'coordinator-stop'].includes(cause) || record?.status === 'cancelled';
+        const stop = ['operator-stop', 'project-spend', 'coordinator-stop', 'fast-lane-stop'].includes(cause) || record?.status === 'cancelled';
         incident = row.verdict === 'paused'
           ? { run, outcome: 'paused', cause, at: row.time, start: row.time, end: pauseEnd(rows, i) }
           : { run, outcome: stop ? 'stopped' : 'failed', cause, at: row.time, start: recordStart ?? startOf(i, attempt), end: row.time };
@@ -119,6 +119,8 @@ function causeOf(row, record) {
   if (object(row.operatorStop)) return 'operator-stop';
   if (text(row.stopped) || text(record?.stopped)) return 'project-spend';
   if (record && PROVIDER_LIMIT.test(Object.values(object(record.nodeErrors) ? record.nodeErrors : {}).join('\n'))) return 'provider-limit';
+  // A planned fast-lane stop (DH-2218): the task goes on by the full route, so it is named apart from coordinator stops and failures.
+  if (record && currentWorkflow(text(record.workflow) ?? text(row.workflow)) === 'hornbook-task' && isFastLaneStop(record, row.verdict)) return 'fast-lane-stop';
   if (record && (Array.isArray(record.problems) ? record.problems : []).some(p => typeof p === 'string' && p.startsWith('review not started:'))) {
     return 'coordinator-stop';
   }

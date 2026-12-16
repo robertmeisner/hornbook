@@ -288,8 +288,8 @@ test('the run record takes the declaration from the release and the report count
   assert.equal(out.releases.find((x) => x.release === 'real-1.0.0').notApplicable, 0);
   assert.deepEqual(out.releases.find((x) => x.release === 'real-1.0.0').selftest, { passed: 0, probeBlocks: 0, other: 0 });
   const text = formatReport(out);
-  assert.match(text, /Release \| Builds \| Passed \| Passed first time \| Paused \| Blocked \| Interrupted \| Not applicable \|/);
-  assert.match(text, /graded-1\.0\.0 \| 3 \| 0 \| 0 \| 1 \| 1 \| 0 \| 1 \|/);
+  assert.match(text, /Release \| Builds \| Passed \| Passed first time \| Paused \| Blocked \| Interrupted \| Fast-lane stops \| Not applicable \|/);
+  assert.match(text, /graded-1\.0\.0 \| 3 \| 0 \| 0 \| 1 \| 1 \| 0 \| 0 \| 1 \|/);
 });
 
 test('a task cannot record or claim check evidence, and the fast lane is not offered, on a declared release', () => {

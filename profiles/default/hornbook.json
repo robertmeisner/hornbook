@@ -36,7 +36,7 @@
       "rationale": "The harness uses it so agents spend fewer tokens on long command output in every session and workflow step.",
       "effect": "Without it agents read full command output, which costs more tokens and time per step but removes no function.",
       "kind": "tool",
-      "source": { "type": "github-release", "repo": "rtk-ai/rtk", "constraint": "1.3.0" },
+      "source": { "type": "github-release", "repo": "rtk-ai/rtk", "constraint": "1.4.0" },
       "license": "Apache-2.0",
       "assets": {
         "win32-x64": "rtk-oss-x86_64-pc-windows-msvc.zip",

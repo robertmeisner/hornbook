@@ -12,7 +12,7 @@ import { workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { workflowSteps } from './archon.mjs';
 import { statePath } from './names.mjs';
 import { profileAdmission } from './launch-admission.mjs';
-import { GROOMS, hbDrift, hbState, projectIo, pump, pumpLock, pumpSleep } from './pump.mjs';
+import { GROOMS, hbDrift, hbState, projectIo, pump, pumpLock, pumpSleep, startState } from './pump.mjs';
 import { routeKey } from './route-hold.mjs';
 
 const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
@@ -92,7 +92,8 @@ export function observePump(project, actor, options = {}) {
   const env = options.env ?? process.env;
   const io = options.io ?? profileAdmission(projectIo(project, actor), project, options.profile, { env });
   const lock = options.lock ?? pumpLock;
-  const drift = options.drift ?? (() => hbState(project));
+  // An economy pump's reader also reads the agent pool caps, so the hand-over agrees with pump()'s own check (DH-2254).
+  const drift = options.drift ?? (() => hbState(project, { economy: options.economy }));
   const sleep = options.sleep ?? pumpSleep;
   // Without a profile, the routes a workflow's hold read covers: the routes its installed steps select, as projectIo
   // reads them. With one, only the read's own scope proves anything (DH-1593).
@@ -169,7 +170,7 @@ export function observePump(project, actor, options = {}) {
   // hands over and the release write says so.
   const observedDrift = (...args) => {
     const value = tap(drift, undefined, args, () => {}, fail);
-    if (first) { first = false; detach = options.onStart?.(status.builds); seen = value; startCycle({ release: value?.release ?? null }); }
+    if (first) { first = false; detach = options.onStart?.(status.builds); seen = startState(value, options.economy); startCycle({ release: value?.release ?? null }); }
     else if (hbDrift(seen, value)) handoff = true;
     else startCycle();
     return value;

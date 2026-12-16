@@ -259,6 +259,8 @@ function applyLines(result) {
   return lines.join('\n');
 }
 
+// The printed quote: POSIX single quotes, and double quotes on Windows (DH-2225); a literal, so Linux reads as before.
+const q = process.platform === 'win32' ? '"' : "'";
 const stage = (dir, commands) => { for (const command of commands) execFileSync('/bin/sh', ['-c', command], { cwd: dir, stdio: 'pipe', windowsHide: true }); };
 
 test('the repository marks release payloads generated and still ignores them', () => {
@@ -289,7 +291,7 @@ test('apply names the setup files to stage, with removals and the ignored releas
   for (const unrelated of ['notes.txt', 'src/app.mjs', 'harness.json']) assert.ok(!first.setup.untracked.includes(unrelated), unrelated);
   // Short commands any shell or wrapper passes: the paths are in a file in the git folder, one literal pathspec each.
   assert.match(first.setup.commands[0], /^git add -A --pathspec-from-file=\S*hb-setup-paths --pathspec-file-nul$/);
-  assert.equal(first.setup.commands[1], `git add -f -- ':(literal).hornbook/releases/${id}'`);
+  assert.equal(first.setup.commands[1], `git add -f -- ${q}:(literal).hornbook/releases/${id}${q}`);
   const listed = fs.readFileSync(path.join(dir, '.git/hb-setup-paths'), 'utf8').split('\0');
   assert.ok(listed.includes(':(literal).agents/skills/spa ce $x/SKILL.md') && listed.includes(':(literal).agents/skills/-dash/SKILL.md'));
   assert.ok(first.setup.commands.every((c) => c.length < 200), first.setup.commands.join('\n'));
@@ -298,7 +300,7 @@ test('apply names the setup files to stage, with removals and the ignored releas
   assert.match(firstText, new RegExp(`New files Git does not track yet \\(${first.setup.untracked.length}\\): .*and ${first.setup.untracked.length - 10} more`));
   assert.ok(!firstText.includes('notes.txt'));
   assert.ok(!firstText.includes('src/app.mjs'));
-  assert.ok(firstText.includes(`git add -f -- ':(literal).hornbook/releases/${id}'`));
+  assert.ok(firstText.includes(`git add -f -- ${q}:(literal).hornbook/releases/${id}${q}`));
 
   // The printed commands stage only the setup paths; spaces, `$`, parentheses and a leading dash survive the shell.
   if (process.platform !== 'win32') {
@@ -336,7 +338,7 @@ test('apply names the setup files to stage, with removals and the ignored releas
   assert.ok(next.setup.paths.includes('harness.json'));
   const nextText = applyLines(next);
   assert.match(nextText, new RegExp(`, ${next.setup.removals.length} of them removals`));
-  assert.match(nextText, /git add -f -- ':\(literal\)\.hornbook\/releases\/staging-1\.0\.1'/);
+  assert.match(nextText, new RegExp(`git add -f -- ${q}:\\(literal\\)\\.hornbook\\/releases\\/staging-1\\.0\\.1${q}`));
 
   git(dir, 'add', '-A', '--', '.agents/skills/sample/SKILL.md', '.claude/skills/sample/SKILL.md');
   const again = await applyProject(dir, options);
@@ -369,7 +371,7 @@ test('an activation takes the older release folders out of Git and keeps their f
   // Nothing older is tracked yet: no removal command, and the release folder's forced add is the one it always was.
   assert.deepEqual(first.setup.olderReleases, []);
   assert.ok(first.setup.commands.every((command) => !command.startsWith('git rm')), first.setup.commands.join('\n'));
-  assert.ok(first.setup.commands.includes(`git add -f -- ':(literal)${older}'`), first.setup.commands.join('\n'));
+  assert.ok(first.setup.commands.includes(`git add -f -- ${q}:(literal)${older}${q}`), first.setup.commands.join('\n'));
   if (process.platform !== 'win32') stage(dir, first.setup.commands);
   else { git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.hornbook', 'releases', first.id)); }
   git(dir, 'commit', '-qm', 'first setup');
@@ -380,7 +382,7 @@ test('an activation takes the older release folders out of Git and keeps their f
   const next = await applyProject(dir, options);
   assert.equal(next.id, 'staging-1.0.1');
   assert.deepEqual(next.setup.olderReleases, [older]);
-  assert.ok(next.setup.commands.includes(`git add -f -- ':(literal).hornbook/releases/${next.id}'`), next.setup.commands.join('\n'));
+  assert.ok(next.setup.commands.includes(`git add -f -- ${q}:(literal).hornbook/releases/${next.id}${q}`), next.setup.commands.join('\n'));
   const removal = next.setup.commands.filter((command) => command.startsWith('git rm'));
   assert.deepEqual(removal, [next.setup.commands.at(-1)]);
   assert.match(removal[0], /^git rm -r --cached --pathspec-from-file=\S*hb-setup-removals --pathspec-file-nul$/);

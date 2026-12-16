@@ -42,7 +42,7 @@ const upgrade = (p) => {
   writeJson(p, 'hornbook.json', { ...JSON.parse(bytes(p, 'hornbook.json')), version: '1.0.1' });
   writeJson(p, 'hornbook.lock.json', { pins: 'new' });
   writeJson(p, '.hornbook/active.json', { release: 'app-1.0.1', previous: 'app-1.0.0', history: [] });
-  return { activated: true, release: 'app-1.0.1', setup: { commands: ['git add -- .hornbook/active.json'] } };
+  return { activated: true, release: 'app-1.0.1', setup: { commands: ['git add -- .hornbook/active.json'], gitArgs: [['add', '--', '.hornbook/active.json']] } };
 };
 const rollback = (p, { to }) => writeJson(p, '.hornbook/active.json', { release: to, history: [] });
 const io = { integration: () => 'main', claims: () => [], upgrade, rollback };

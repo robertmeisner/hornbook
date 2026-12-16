@@ -129,9 +129,11 @@ function preflight(project, { actor, bump, acceptReleaseCommands, io }) {
 // Stages the upgrade's own setup paths and the release records, then makes the one commit. Past the commit nothing here throws.
 // A downstream project's package files and guide are its own, never a release record.
 function commit(project, result, include, own) {
-  for (const command of result.setup?.commands ?? applySetup(project).commands) {
-    const r = run(command, [], { cwd: project, shell: true, allowFail: true });
-    if (!r.ok) throw new Error(`${command}: ${tail(r.stderr, 5) || `exited ${r.status}`}`);
+  // The setup's Git argument lists run without a shell (DH-2225); a failure names the printed command.
+  const setup = result.setup ?? applySetup(project);
+  for (const [i, args] of (setup.gitArgs ?? []).entries()) {
+    const r = run('git', args, { cwd: project, allowFail: true });
+    if (!r.ok) throw new Error(`${setup.commands[i]}: ${tail(r.stderr, 5) || `exited ${r.status}`}`);
   }
   const records = [manifestName(project), lockName(project), ...(own ? sourceVersionRecords : [])];
   const add = [...changedPaths(project).keys()].filter((f) => records.includes(f) || include.some((dir) => under(f, dir)));

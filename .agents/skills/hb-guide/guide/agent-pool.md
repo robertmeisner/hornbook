@@ -57,17 +57,20 @@ With the pool on, hb gives Archon the largest first-output limit a timer takes a
 
 ## The record of each place
 
-Each agent step that took a place appends one line to `agent-pool.jsonl` in its run's artifacts folder: `role`, `node`, `provider`, `taken` and `given` (times), `waitMs` and `givenBack` (`exit N`, `signal NAME`, `no output in time` or `start failed`). A launch whose workspace folder does not exist yet writes no line.
+Each agent step that took a place appends one line to `agent-pool.jsonl` in its run's artifacts folder: `role`, `node`, `provider`, `taken` and `given` (times), `waitMs`, `givenBack` (`exit N`, `signal NAME`, `no output in time` or `start failed`) and `start` (`fresh`, `resumed` or `carried`, see [continuing an idle Codex conversation](agent-pool-continue.md#the-record-of-each-place)). A launch whose workspace folder does not exist yet writes no line.
 
 ## Seeing the waits and what fresh starts cost
 
 `hb metrics` and `hb metrics --json` read these lines and report, for each model cohort and never across cohorts (DH-2143):
 
 - **Pool wait by role**: the places given out, the median wait and the total wait of each role, each row labelled by its role.
+- **Starts**: a step whose pool line reads `start: carried` was carried from another run's conversation. It counts as `carried`, never as fresh, even though Archon's run record calls it fresh, and Archon's own `resumed` steps are never counted as carried (DH-2266).
 - **First-request cache of fresh steps**: by workflow and step, the tokens the first request of each fresh session read from the prompt cache and wrote to it. A Claude step's figures come from its own transcript; a Codex step's come from the first usage event of the session log its session id names, under `sessions` in `CODEX_HOME` or in `~/.codex/sessions`, and only the day folders of the run are looked at. A Codex log without a cache write figure reads `not reported`, and a log that cannot be found reads `unknown`.
 - **Spend per completed task**: the reported USD of the cohort's runs over the tasks of that cohort completed in the window; with no completed task there is no figure.
+- **Carried beside fresh starts**: by workflow and step, how many steps were carried and how many started fresh (`pool.start.count`), and the input tokens they read from the cache (`pool.start.cached_input`) and did not (`pool.start.uncached_input`) over the whole step, labelled `Start carried` or `Start fresh`. A step only Archon resumed is in neither.
+- **Tasks with a carried step beside those without**: the cohort's tasks completed in the window, split into those with at least one carried step and the rest (a resumed step does not move a task into the first group). Each group shows its completed tasks, the reported USD of its runs in this cohort per completed task (`not reported` when none of them reported USD, as on a ChatGPT login), the median review rounds of its builds and how many of its builds passed first time. This is the figure that shows whether continuing conversations lowers the cost of a delivered task.
 
-A run's page shows the same figures for each AI step: its pool wait or `not pooled`, whether it started `fresh`, `continued` or `unknown`, and the first request of each fresh session (see [the Workflows view](ui-workflows.md)). Only numbers are read from the logs; no message text. The measures are listed in [runs](runs.md#time-spent-on-checks-and-workflow-steps).
+A run's page shows the same figures for each AI step: its pool wait or `not pooled`, whether it started `fresh`, `continued` (Archon resumed it), `carried from another run` or `unknown`, and the first request of each fresh session (see [the Workflows view](ui-workflows.md)). Only numbers are read from the logs; no message text. The measures are listed in [runs](runs.md#time-spent-on-checks-and-workflow-steps).
 
 ## Claude Code named only in Archon's files
 

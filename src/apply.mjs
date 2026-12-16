@@ -25,6 +25,11 @@ export function adoptBacklog(dir) {
   return res.status === 0 ? JSON.parse(res.stdout) : { warning: `backlog checkout not set up: ${res.stderr.trim()}` };
 }
 
+// The lines hb sync ends with: a backlog refused by the route mismatch (DH-2224) is fixed in the primary checkout (DH-2235).
+export const syncNext = (backlog) => [backlog?.refused
+  ? 'next: move the primary checkout to the commit that sets the workflow route, such as the private integration branch, and run hb sync there'
+  : 'next: hb doctor'];
+
 function prefix(name) {
   const parts = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   return (parts.length > 1 ? parts.slice(0, 4).map((p) => p[0]).join('') : (parts[0] ?? 'TASK').slice(0, 4)).toUpperCase();

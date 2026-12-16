@@ -603,7 +603,10 @@ function monitorLine(m) {
   if (m.monitor.state !== 'running') return `monitor: unavailable (the monitor does not answer: ${m.monitor.reason})`;
   const out = m.lastOutput ? `${m.lastOutput.kind} ${m.lastOutput.ref} at ${m.lastOutput.at}` : 'none';
   // DH-2217: a monitor still on another release than the active one; hb monitor status gives a failed restart's reason.
-  const behind = m.monitor.release ? `; it runs release ${m.monitor.release.running}, not the active ${m.monitor.release.active}: restart it with hb monitor stop --as <you>, then hb monitor start --as <you>` : '';
+  // DH-2233: or on older hb code than is installed where it runs from; a release note already asks for the same restart.
+  const restart = 'restart it with hb monitor stop --as <you>, then hb monitor start --as <you>';
+  const behind = m.monitor.release ? `; it runs release ${m.monitor.release.running}, not the active ${m.monitor.release.active}: ${restart}`
+    : m.monitor.hb ? `; it runs hb ${m.monitor.hb.running}, not the installed ${m.monitor.hb.installed}: ${restart}` : '';
   return `monitor: running (process ${m.monitor.pid}), pump ${m.pump.state} (${m.pump.reason}), last cycle ${m.lastCycleAt ?? 'none'}, last output ${out}${behind}`;
 }
 

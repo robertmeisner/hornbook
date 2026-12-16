@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { allRunsListing, taskOf } from './archon.mjs';
 import { runList } from './brief.mjs';
-import { compiled } from './identity.mjs';
+import { builderIdentity, compiled, hbId } from './identity.mjs';
 import { checkExecution } from './integrate.mjs';
 import { laneWaiting } from './lane.mjs';
 import { readActive } from './project.mjs';
@@ -184,6 +184,11 @@ export function readRunsAndLane(project) {
   } catch (e) { unavailable.lane = `lane: ${firstLine(e.message)}`; }
   return { runs, lane, unavailable };
 }
+// DH-2233: the hb code this process would load now, as the pump's hbDrift compares it: its version and code fingerprint,
+// read without writing hb's identity cache (the monitor writes only under monitor/); null when it cannot be read.
+export function installedHb() {
+  try { const { version, fingerprint } = builderIdentity({ writeCache: false }); return fingerprint ? { version: version ?? null, fingerprint } : null; } catch { return null; }
+}
 const defaultIo = { readStatus: readStatusFile, probe: (project) => probePump(project), readInFlight: (project) => readRunsAndLane(project) };
 
 // The holds a status verifies, keyed by workflow, route and domain, or null when it verifies none: only a status whose
@@ -210,12 +215,15 @@ function verifiedHolds(known, last) {
 // are known, differ and no restart onto it failed yet, it appends `restarting` and calls restart(to), which answers
 // startMonitor's { code, line }. On code 0 a successor is up and the loop ends at once, writing nothing more, and resolves
 // to 'restarted'; otherwise it appends `restart-failed`, records restartFailed and goes on. Without restart it never restarts.
+// DH-2233: each tick also reads the installed hb code (hbCode) into state.hbInstalled; on a tick with no release restart,
+// when it and state.hb (the code the monitor started on) are known and differ and no restart onto it failed yet, it hands
+// over the same way with detail `hb <old> -> <new>`. A failed restart records the code it tried as restartFailed.hb.
 export async function monitorLoop(project, {
-  activeRelease = () => primaryRelease(project), restart = null,
+  activeRelease = () => primaryRelease(project), restart = null, hbCode = installedHb,
   io = defaultIo, every = MINUTE, ticks = Infinity, signal, limits = limitsOf(project), now = Date.now,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log,
   append = (event) => appendEvent(project, event, { now: () => new Date(now()).toISOString() }),
-  state = { pid: process.pid, startedAt: new Date(now()).toISOString(), lastPollAt: null, release: activeReleaseOf(project) },
+  state = { pid: process.pid, startedAt: new Date(now()).toISOString(), lastPollAt: null, release: activeReleaseOf(project), hb: hbCode() },
 } = {}) {
   const failing = new Map();
   // Events wait here, in order, until the feed takes them: an append that fails keeps them for the next attempt.
@@ -239,22 +247,33 @@ export async function monitorLoop(project, {
     log(`recovered: ${what}`);
     if (what !== 'feed') add({ kind: 'unavailable', state: 'recovered', detail: what });
   }
+  // Appends restarting and calls restart(to): true once a successor is up, else restart-failed and restartFailed (failed + reason).
+  async function handOver(detail, to, failed) {
+    add({ kind: 'monitor', state: 'restarting', detail });
+    log(`restarting: ${detail}`);
+    let started;
+    try { started = await restart(to); } catch (e) { started = { code: 1, line: firstLine(e?.message ?? e) }; }
+    if (started?.code === 0) { log(`handed over: ${started.line}`); return true; }
+    const reason = started?.line ?? 'unknown error';
+    add({ kind: 'monitor', state: 'restart-failed', detail: reason });
+    log(`restart failed: ${reason}`);
+    state.restartFailed = { ...failed, reason };
+    return false;
+  }
   let first = true, pump = null, statusKey, readAt = -Infinity, inFlight = null, runs = null, lane, holds = null;
   for (let tick = 0; tick < ticks && !signal?.aborted; tick++) {
     if (tick) { await sleep(every); if (signal?.aborted) break; }
     const t = now();
     if (queue.length) flush();
+    const installed = hbCode();
+    if (installed) state.hbInstalled = installed;
+    const moved = !!(installed && state.hb?.fingerprint && installed.fingerprint !== state.hb.fingerprint);
     const to = restart && state.release ? activeRelease() : null;
+    // A release restart also starts the installed code, so its failure records that code too and it is not tried again.
     if (to && to !== state.release && state.restartFailed?.release !== to) {
-      add({ kind: 'monitor', state: 'restarting', detail: `${state.release} -> ${to}` });
-      log(`restarting: ${state.release} -> ${to}`);
-      let started;
-      try { started = await restart(to); } catch (e) { started = { code: 1, line: firstLine(e?.message ?? e) }; }
-      if (started?.code === 0) { log(`handed over: ${started.line}`); return 'restarted'; }
-      const reason = started?.line ?? 'unknown error';
-      add({ kind: 'monitor', state: 'restart-failed', detail: reason });
-      log(`restart failed: ${reason}`);
-      state.restartFailed = { release: to, reason };
+      if (await handOver(`${state.release} -> ${to}`, to, { release: to, ...(moved && { hb: installed.fingerprint }) })) return 'restarted';
+    } else if (restart && moved && state.restartFailed?.hb !== installed.fingerprint) {
+      if (await handOver(`hb ${hbId(state.hb)} -> ${hbId(installed)}`, state.release, { ...state.restartFailed, hb: installed.fingerprint })) return 'restarted';
     }
     try {
       const status = io.readStatus(project);
@@ -325,7 +344,7 @@ async function main([project, every, actor]) {
   try { release = await monitorLock(project, key, stop); } catch (e) { log(e.message); process.exitCode = 1; return; }
   const dir = monitorDir(project);
   const keyFile = path.join(dir, 'monitor.key');
-  const state = { pid: process.pid, startedAt: new Date().toISOString(), lastPollAt: null, release: activeReleaseOf(project) };
+  const state = { pid: process.pid, startedAt: new Date().toISOString(), lastPollAt: null, release: activeReleaseOf(project), hb: installedHb() };
   try {
     fs.rmSync(keyFile, { force: true });
     fs.writeFileSync(keyFile, key, { mode: 0o600 });
@@ -450,6 +469,12 @@ export async function monitorStatus(project, { io = defaultIo, now = Date.now(),
       monitor.release = { running: json.release, active };
       if (json.restartFailed?.release === active) monitor.failed = String(json.restartFailed.reason);
     }
+    // DH-2233: a monitor still on other hb code than the monitor last read installed where it runs from.
+    const installed = json.hbInstalled?.fingerprint;
+    if (json.hb?.fingerprint && installed && json.hb.fingerprint !== installed) {
+      monitor.hb = { running: hbId(json.hb), installed: hbId(json.hbInstalled) };
+      if (json.restartFailed?.hb === installed) monitor.failed = String(json.restartFailed.reason);
+    }
   } else if (answer?.busy) monitor = { state: 'busy', reason: answer.error };
   else if (answer) monitor = { state: 'not answering', reason: answer.error };
   const status = io.readStatus(project);
@@ -469,6 +494,7 @@ export function monitorStatusText(r) {
   return [
     m.state === 'running' ? `monitor: running (process ${m.pid}), last poll ${m.lastPollAt ?? 'not yet'}` : `monitor: ${m.state}${m.reason ? ` (${m.reason})` : ''}`,
     ...(m.release ? [`monitor release: ${m.release.running}, not the active ${m.release.active}; ${m.failed ? `its own restart failed (${m.failed}); ` : ''}restart it with hb monitor stop --as <you>, then hb monitor start --as <you>`] : []),
+    ...(m.hb ? [`monitor hb: ${m.hb.running}, not the installed ${m.hb.installed}; ${m.failed ? `its own restart failed (${m.failed}); ` : ''}restart it with hb monitor stop --as <you>, then hb monitor start --as <you>`] : []),
     `pump: ${r.pump.state}: ${r.pump.reason}`,
     ...r.pump.unknown.map((w) => `hold unknown: ${w}`),
     `last completed cycle: ${r.lastCycleAt ?? 'none'}`,

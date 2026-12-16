@@ -11,7 +11,7 @@ import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { runsHolding } from './activation.mjs';
 import { archonProjects } from './archon.mjs';
 import { forgetProject, listedProjects, projectsFile } from './changes.mjs';
-import { dirty, worktrees } from './clean.mjs';
+import { dirty, removeWorktree, worktrees } from './clean.mjs';
 import { deliverablesHeld } from './deliverables.mjs';
 import { localRemotePath } from './edit.mjs';
 import { shellArg, uninstall, uninstallCounts } from './project.mjs';
@@ -323,7 +323,7 @@ export function apply(project, p, { print = () => {}, list, recheck = readOrigin
         // git refuses a worktree with changes, a locked one and one it cannot delete; each is kept with git's reason.
         return wts.map((w) => {
           if (w.keep) return `kept worktree ${w.path}: ${w.keep}`;
-          const r = git(project, 'worktree', 'remove', w.path);
+          const r = removeWorktree(project, w.path);
           return r.ok ? `removed worktree ${w.path}` : `kept worktree ${w.path}: ${refusal(r)}`;
         });
       } });

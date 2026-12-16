@@ -58,7 +58,7 @@ test('dirty reads a worktree with long paths on Windows', () => {
 test('worktree removal allows long paths on Windows', () => {
   const { repo, wt } = linked();
   assert.equal(typeof clean.removeWorktree, 'function', 'src/clean.mjs exports the removal hb clean and hb uninstall use');
-  const { result, longpaths } = traced(() => clean.removeWorktree(repo, wt, { platform: 'win32' }));
+  const { result, longpaths } = traced(() => clean.removeWorktree(repo, wt, 'win32'));
   assert.equal(result.status, 0, result.stderr);
   assert.equal(fs.existsSync(wt), false);
   const listed = git(repo, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree '));

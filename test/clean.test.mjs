@@ -724,7 +724,7 @@ describe('hb clean --yes removes exactly what it listed', () => {
     // release and an archive's diff, which never overwrites.
     const src = fs.readFileSync(path.join(ROOT, 'src/clean.mjs'), 'utf8');
     for (const bad of ["'-f'", "'-D'", "'gc'", "'prune'", 'isolation', 'fs.append', 'fs.rename']) assert.ok(!src.includes(bad), bad);
-    assert.deepEqual(src.split('\n').filter((l) => l.includes("'--force'")).map((l) => l.trim()), ["const r = git(project, 'worktree', 'remove', '--force', item.path);"]);
+    assert.deepEqual(src.split('\n').filter((l) => l.includes("'--force'")).map((l) => l.trim()), ["const r = worktreeGit(project, ['worktree', 'remove', '--force', item.path]);"]);
     // DH-1499: its only deletions are a removed temp worktree's owner record and its emptied folder, never recursive,
     // and an archive's temporary index (DH-1540); DH-1533: the one recursive removal is sweepLaneCheckTemps's, of a gone
     // lane check's hb-lane-check-* folder.

@@ -235,7 +235,7 @@ export async function agentPoolMain([provider, real, ...args], env = process.env
   const takenAt = Date.now();
   const limit = Number(env[POOL_ENV.firstOutput]);
   // DH-2265: a Codex app-server's session request is read (and, with agentPool.continue.codex, may be rewritten into a
-  // resume of another run's idle session); every other agent's start is read from its command line.
+  // fork of another run's idle session); every other agent's start is read from its command line.
   const carry = setting.continue?.codex;
   const session = provider === 'codex' && args[0] === 'app-server'
     ? codexSession({ dir, limits: carry, key: { workflow: env[POOL_ENV.workflow] ?? '', step: node, run, account: codexAccount(own) }, takenAt })

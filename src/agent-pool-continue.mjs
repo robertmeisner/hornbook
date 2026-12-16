@@ -2,8 +2,9 @@
 // and account folder while the provider most likely still holds it in its cache (agentPool.continue). Archon starts Codex
 // as `codex app-server` and asks for a session on its standard input: `thread/start` for a fresh one, `thread/resume`
 // for its own continuation inside a run. The wrapper reads that stream line by line until the first session request,
-// and rewrites a `thread/start` into a `thread/resume` of the newest idle session when it qualifies. Idle records sit in
-// <pool folder>/idle/; taking one is a rename within that folder, so one session is continued by at most one agent.
+// and rewrites a `thread/start` into a `thread/fork` of the newest idle session when it qualifies: a fork is a new
+// thread holding a copy of the history, so the earlier run can still resume its own thread untouched. Idle records sit
+// in <pool folder>/idle/; taking one is a rename within that folder, so one idle record is carried by at most one agent.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,8 +12,8 @@ import { Transform } from 'node:stream';
 
 const LIMITS = { idleSeconds: [1, 3600], contextTokens: [1000, 1000000] };
 const CLAUDE_WHY = 'a Claude Code conversation names its working folder, so continued in another run\'s worktree it would read none of its history from the cache';
-// The thread/start parameters a thread/resume also takes; a start that sets any other one starts fresh.
-const RESUME_KEYS = ['approvalPolicy', 'approvalsReviewer', 'baseInstructions', 'config', 'cwd', 'developerInstructions', 'model', 'modelProvider', 'personality', 'sandbox', 'serviceTier'];
+// The thread/start parameters a thread/fork also takes; a start that sets any other one starts fresh.
+const FORK_KEYS = ['approvalPolicy', 'approvalsReviewer', 'baseInstructions', 'config', 'cwd', 'developerInstructions', 'ephemeral', 'model', 'modelProvider', 'sandbox', 'serviceTier', 'threadSource'];
 
 // Why an agentPool.continue value is refused, or null. Each message names agentPool.continue.
 export function continueProblem(value) {
@@ -88,7 +89,7 @@ export function codexSession({ dir, limits, key, takenAt, now = Date.now }) {
     return best;
   }
 
-  // Drops the idle records of a session another agent now continues, so it is never continued twice.
+  // Drops the idle records of a session its own run resumes or forks again: the context size they hold no longer holds.
   function forget(session) {
     let names = [];
     try { names = fs.readdirSync(idleDir); } catch { return; }
@@ -101,8 +102,8 @@ export function codexSession({ dir, limits, key, takenAt, now = Date.now }) {
     const effort = params.config?.model_reasoning_effort;
     state.effort = typeof effort === 'string' ? effort : null;
     if (!limits) return fresh(null);
-    const extra = Object.keys(params).filter((k) => !RESUME_KEYS.includes(k) && params[k] !== null && params[k] !== undefined);
-    if (extra.length) return fresh(`thread/start sets ${extra.join(', ')}, which thread/resume does not take`);
+    const extra = Object.keys(params).filter((k) => !FORK_KEYS.includes(k) && params[k] !== null && params[k] !== undefined);
+    if (extra.length) return fresh(`thread/start sets ${extra.join(', ')}, which thread/fork does not take`);
     const found = newest();
     if (!found) return fresh(`no idle session of ${key.workflow} ${key.step} with this model, effort and account folder`);
     const { record } = found;
@@ -115,8 +116,8 @@ export function codexSession({ dir, limits, key, takenAt, now = Date.now }) {
     fs.rmSync(taken, { force: true });
     state.start = 'carried';
     state.from = record.session;
-    const kept = Object.fromEntries(RESUME_KEYS.filter((k) => k in params).map((k) => [k, params[k]]));
-    return JSON.stringify({ ...msg, method: 'thread/resume', params: { ...kept, threadId: record.session, excludeTurns: true } });
+    const kept = Object.fromEntries(FORK_KEYS.filter((k) => k in params).map((k) => [k, params[k]]));
+    return JSON.stringify({ ...msg, method: 'thread/fork', params: { ...kept, threadId: record.session, excludeTurns: true } });
   }
 
   // Archon's requests: the first session request decides how this agent starts, and nothing after it is read.

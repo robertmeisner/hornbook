@@ -100,3 +100,35 @@ test('an answered-merges.json without the merges list is refused, naming the fil
   assert.equal(res.status, 1, res.stdout);
   assert.match(res.stderr, /answered-merges\.json/);
 });
+
+// DH-2263: a run answered with hb run --answer that later runs without HB_INTEGRATION_BRANCH was continued by another
+// process (an Archon console); the gate says so and names the route. The artifacts folder is named by the run id.
+const RUN_ID = '0f3c1d2e-4a5b-4c6d-8e7f-90a1b2c3d4e5';
+const unsetGate = (answerRun) => {
+  const r = mkRepo();
+  r.commit('work.txt');
+  const dir = path.join(fs.mkdtempSync(path.join(TEST_TMP, 'hb-answered-run-')), RUN_ID);
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'provenance.json'), JSON.stringify({ workflow: 'hornbook-task', baseline: template.start }));
+  fs.writeFileSync(path.join(dir, 'run-input.json'), JSON.stringify([`Coordinator answer for run ${answerRun}: coordinator: pick one -> criterion 2: take the first`]));
+  const env = { ...process.env };
+  delete env.HB_INTEGRATION_BRANCH;
+  delete env.HB_WORKFLOW_REFS;
+  return spawnSync(process.execPath, [GATE, 'commits', dir], { cwd: r.git('rev-parse', '--show-toplevel'), encoding: 'utf8', env, windowsHide: true });
+};
+
+test('an answered run without HB_INTEGRATION_BRANCH names the console takeover', () => {
+  const res = unsetGate(RUN_ID);
+  assert.equal(res.status, 1, res.stdout);
+  assert.match(res.stderr, /hb run --answer/);
+  assert.match(res.stderr, /Archon console/);
+  assert.match(res.stderr, /fresh run/);
+  assert.doesNotMatch(res.stderr, /0\.12\./);
+});
+
+test("another run's answer line keeps the unset message", () => {
+  const res = unsetGate('11111111-2222-4333-8444-555555555555');
+  assert.equal(res.status, 1, res.stdout);
+  assert.match(res.stderr, /HB_INTEGRATION_BRANCH is not set: start the run through hb run hornbook-task --task <ID> --as <actor>, or set it to the task's integration branch/);
+  assert.doesNotMatch(res.stderr, /Archon console/);
+});

@@ -3,11 +3,11 @@ import os from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { activeRelease, archonBin, archonEnv, archonProjects, protectedAdmission, runRoute, todaySpend } from './archon.mjs';
+import { activeRelease, archonBin, archonEnv, archonProjects, protectedAdmission, todaySpend } from './archon.mjs';
 import { claudeBinary, claudeConfigFiles, configuredClaudeBinary } from './node-env.mjs';
 import { engineHome, providerReceipts } from './archon-home.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { originRoute, remoteRoles, splitRoutingRefusal } from '../components/backlog/lib/remotes.mjs';
+import { originRoute, remoteRoles, resolveWorkflowRoute, splitRoutingRefusal, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { boundaryLine } from './step-boundary.mjs';
 import { memoryTmpDecision, memoryTmpFacts, memoryTmpLine } from './run-memory-tmp.mjs';
 import { taskReads } from './task-reads.mjs';
@@ -55,8 +55,13 @@ import { manifestName, showState, statePath, stateRel, workflowLayout, workflowF
 const callerText = ({ name, key }) => (name === null && key === null ? 'unknown' : `${name ?? '-'}/${key ?? '-'}`);
 
 // The route the project's Hornbook refs live on, or why it cannot be read; the default route when none is set.
+// A write refusal of the route (an unreadable manifest, a worktree that disagrees with its primary) is the route error.
 function routeOf(project) {
-  try { return { route: runRoute(project) }; } catch (e) { return { error: e.message }; }
+  try {
+    const config = workflowConfig(project, routeGit);
+    if (config.manifestError) return { error: config.manifestError.message };
+    return { route: resolveWorkflowRoute(project, config, routeGit) };
+  } catch (e) { return { error: e.message }; }
 }
 
 function backlogReport(project, { route, error } = routeOf(project)) {

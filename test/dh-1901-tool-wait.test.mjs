@@ -183,6 +183,8 @@ test("hb tools --ref installs a ref's pinned tools", async () => {
   assert.deepEqual(registered, providers.map((id) => `provider add ${id}`));
   assert.deepEqual(fetched, ['https://github.com/x/archon/releases/download/v0.18.0/archon']);
   assert.match(announced.join('\n'), /fetching archon 0\.18\.0/);
+  // DH-2239: hb tools --ref registers through the same announce as its downloads.
+  assert.match(announced.join('\n'), /hb: registering providers claude, codex, pi with Archon 0\.18\.0 in .*\n(.*\n)*hb: registered provider pi \(3 of 3\)/);
   assert.equal(fs.existsSync(path.join(process.env.HB_HOME, '.hornbook/tools/archon/0.17.2')), false);
   assert.deepEqual(fs.readFileSync(active), before);
 

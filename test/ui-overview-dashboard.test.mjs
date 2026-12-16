@@ -85,7 +85,8 @@ test('a project Overview shows a count per open stage, each linking its Tasks bo
   assert.ok(!body.includes('ov-summary'), 'no summary table on a project page');
   const all = await render([shop(), laboratory()]);
   assert.equal(summary(all).rows.length, 2, 'All projects keeps the summary table');
-  assert.deepEqual(stageRow(all), [], 'and draws no stage row');
+  // DH-2220: All projects draws each project's stage strip; the fake lists carry no stages, so every count is 0.
+  assert.deepEqual(stageRow(all), ['shop', 'laboratory-of-long-names'].flatMap((key) => STAGES.map((s) => [s, '0', `/p/${key}/tasks#stage-${s}`])), 'and one stage strip per project');
 });
 
 test('a project whose task list cannot be read says so in place of the stage row and still draws Needs you and Running now', async () => {

@@ -946,6 +946,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
   let policy = '';
   let policySource = 'the policy component';
   let workflows;
+  // DH-2227: workflow name -> the pinned git base whose workflows component supplied it.
+  const workflowBases = {};
   const ruleSets = [];
 
   for (const [cid, c] of Object.entries(manifest.components)) {
@@ -994,6 +996,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
         if (exists(path.join(tmp, 'archon/hornbook', f))) throw new Error(`${cid}: ${f} is already provided by another workflows component; choose another path for the new component`);
       }
       copyComponent(content, path.join(tmp, 'archon/hornbook'));
+      const baseRef = manifest.componentBases?.[cid];
+      if (baseRef) for (const f of content.files.filter((x) => x.endsWith('.yaml'))) workflowBases[path.basename(f, '.yaml')] = baseRef;
       workflows = { ...c, shared: { ...workflows?.shared, ...c.shared } };
     } else if (c.kind === 'backlog') {
       if (exists(path.join(tmp, 'bin'))) throw new Error(`${cid}: only one backlog component is allowed`);
@@ -1109,10 +1113,18 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     // Before the conventional render writes over them, so every profile renders from the same sources it did.
     const pristine = workflowSources(tmp);
     // DH-1421: once per workflow from the pristine sources, since renderWorkflows runs again for each provider profile.
+    // A pinned git base's workflows, which the project cannot edit, are summed up in one line per base (DH-2227).
     if (!recovery) {
+      const fromBases = {};
       for (const [name, yaml] of Object.entries(pristine)) {
         const missing = aboutProblems(name, yaml);
-        if (missing.length) console.error(`hb: ${name} has no # hb:about line for ${missing.join(', ')}; the hb-archon skill says how to write one.`);
+        if (!missing.length) continue;
+        const ref = workflowBases[name];
+        if (ref) (fromBases[ref] ??= []).push(name);
+        else console.error(`hb: ${name} has no # hb:about line for ${missing.join(', ')}; the hb-archon skill says how to write one.`);
+      }
+      for (const [ref, names] of Object.entries(fromBases)) {
+        console.error(`hb: ${names.length} workflows of the pinned base ${ref} (${manifest.bases[ref].version}) have no # hb:about lines (${names.join(', ')}); a newer pin of that base may have them.`);
       }
     }
     // DH-1051: the caps follow what each step has cost in this project's newest passed runs, and they are release content,

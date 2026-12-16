@@ -112,6 +112,21 @@ test('the request to build a task again is said once its build has been recorded
   assert.deepEqual(asked.map(([c]) => c), [2], JSON.stringify(said));
 });
 
+// DH-2240: the hold sees the task's last build at any stage, so a record that already moved the task to REVIEW waits too.
+const reviewing = { claims: [{ task: 'DH-7', actor: { id: ACTOR } }], next: [{ id: 'DH-7', stage: 'REVIEW', action: 'review: no review covering the batch from 3904ba924de6' }] };
+const reviewNeeds = (lines) => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: DH-7 is REVIEW'));
+
+test('a task at REVIEW whose ended build is still being recorded gets no request', async () => {
+  const { lines } = await cycles({ run: ended('run-review'), count: 3, lock: () => HOLDER, brief: reviewing });
+  assert.deepEqual(reviewNeeds(lines), [], lines.join('\n'));
+});
+
+test('a task at REVIEW is asked about once in the cycle after its record lock frees', async () => {
+  const { said } = await cycles({ run: ended('run-review-freed'), count: 4, lock: (s) => (s.cycle < 2 ? HOLDER : null), brief: reviewing });
+  const asked = said.filter(([, l]) => l.startsWith('NEEDS COORDINATOR: DH-7 is REVIEW'));
+  assert.deepEqual(asked.map(([c]) => c), [2], JSON.stringify(said));
+});
+
 test('recordLockHolder reads the real lock', async () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'record-lock-'));
   try {

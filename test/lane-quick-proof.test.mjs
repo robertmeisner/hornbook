@@ -15,7 +15,7 @@ function trace(mode) {
   const tiers = path.join(shared, 'check-tiers.json');
   const node = `"${process.execPath}" "${script}"`.replaceAll('\\', '/');
   const full = { test: node + ' full' };
-  const quick = { test: node + ' quick' };
+  const quick = mode === 'lint' ? { lint: node + ' lint', test: node + ' quick' } : { test: node + ' quick' };
   if (mode === 'partial') quick.other = node + ' other';
   if (mode === 'skipped') quick.test = full.test;
   fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify(full));
@@ -30,10 +30,14 @@ const fs = require('node:fs'), mode = ${JSON.stringify(mode)};
 const [tier, file] = process.argv.slice(2);
 const { HB_TEST_RESULTS: results, HB_QUICK_PASS_TREE: proof, HB_CHANGED_BASE: base, HB_FULL_PASS_HEAD: head } = process.env;
 let ids = [file || tier];
+// A lint writes no plan and no results.
+if (tier === 'lint') { fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({tier}) + '\\n'); return; }
+if (tier === 'quick' && mode === 'empty') ids = [];
 if (tier === 'quick' || tier === 'other') {
   const plan = mode === 'duplicate' ? ['quick','quick'] : [...ids];
   if (mode === 'missing' || tier === 'other') plan.push('omitted');
-  if (mode !== 'absent') fs.writeFileSync(results + '.expected', JSON.stringify(plan));
+  if (mode === 'unreadable') fs.writeFileSync(results + '.expected', '{');
+  else if (mode !== 'absent' && mode !== 'empty') fs.writeFileSync(results + '.expected', JSON.stringify(plan));
   if (mode === 'dirty') fs.writeFileSync('untracked', '');
   if (mode === 'contract') {
     const config = ${JSON.stringify(tiers)};
@@ -59,7 +63,7 @@ if (fail) process.exitCode = 1;
   return { calls, decision, tree, base: steps[0].base };
 }
 
-for (const mode of ['direct', 'retry']) test(`two merges supply quick proof only to the changed command (${mode})`, () => {
+for (const mode of ['direct', 'retry', 'absent']) test(`two merges supply quick proof only to the changed command (${mode})`, () => {
   const { calls, decision, tree, base } = trace(mode);
   assert.deepEqual(calls, [
     { tier: 'quick', ids: ['quick'] },
@@ -70,10 +74,27 @@ for (const mode of ['direct', 'retry']) test(`two merges supply quick proof only
   assert.match(decision, /test.*quick proof supplied/);
 });
 
-for (const mode of ['missing', 'absent', 'no-report', 'duplicate', 'partial', 'skipped', 'recovered', 'dirty', 'contract', 'moved']) {
+test('a quick check with no plan and no results supplies quick proof', () => {
+  const { calls, decision, tree, base } = trace('lint');
+  assert.deepEqual(calls, [
+    { tier: 'lint' },
+    { tier: 'quick', ids: ['quick'] },
+    { tier: 'changed', ids: ['changed'], proof: tree, base },
+    { tier: 'full', ids: ['full'] },
+  ]);
+  assert.match(decision, /test.*quick proof supplied/);
+});
+
+test('a withheld line names the unreadable quick plan and its check', () => {
+  const { calls, decision, base } = trace('unreadable');
+  assert.deepEqual(calls.find(c => c.tier === 'changed'), { tier: 'changed', ids: ['quick', 'changed'], base });
+  assert.match(decision, /quick proof withheld: quick tier test: .*host-checks\/.+\/results-[0-9a-f]{16}\.json\.expected/);
+});
+
+for (const mode of ['missing', 'empty', 'no-report', 'duplicate', 'partial', 'skipped', 'recovered', 'dirty', 'contract', 'moved']) {
   test(`ignore inherited quick proof when evidence is ${mode}`, () => {
     const { calls, decision, base } = trace(mode);
     assert.deepEqual(calls.find(c => c.tier === 'changed'), { tier: 'changed', ids: ['quick', 'changed'], base });
-    assert.match(decision, /test.*quick proof withheld.+(coverage|plan|skipped|direct|dirty|contract|HEAD)/);
+    assert.match(decision, /test.*quick proof withheld.+(coverage|plan|results|skipped|direct|dirty|contract|HEAD)/);
   });
 }

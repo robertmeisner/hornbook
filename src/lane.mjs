@@ -525,13 +525,23 @@ function tierCommands(map) {
   return map && typeof map === 'object' ? Object.entries(map).filter(([, c]) => typeof c === 'string' && c.trim()) : [];
 }
 
-function quickCoverage(results, list, record) {
+// A direct quick pass proves its part with no plan and no results (a lint), with no plan and a non-empty all-passed
+// results list, or with a plan its results cover exactly (DH-2214). A reason names its file relative to the project.
+function quickCoverage(project, results, list, record) {
   if (record.suiteExitCode || record.timedOut) return 'no direct pass';
+  const planFile = `${results}.expected`, rel = (f) => path.relative(path.resolve(project), f).replaceAll(path.sep, '/');
+  if (!fs.existsSync(planFile)) {
+    if (!fs.existsSync(results)) return null;
+    if (!list) return `unreadable quick results ${rel(results)}`;
+    if (!list.length) return `empty quick results ${rel(results)}`;
+    return list.every(x => x.status === 'passed') ? null : `failed entry in quick results ${rel(results)}`;
+  }
   let plan;
-  try { plan = readJson(`${results}.expected`); } catch { return 'missing or unreadable quick plan'; }
+  try { plan = readJson(planFile); } catch { return `unreadable quick plan ${rel(planFile)}`; }
   if (!Array.isArray(plan) || !plan.length || new Set(plan).size !== plan.length) return 'empty or ambiguous quick plan';
-  const passed = new Set(list?.filter(x => x.status === 'passed').map(x => x.id));
-  return list?.length === plan.length && plan.every(id => passed.has(id)) ? null : 'incomplete or invalid quick coverage';
+  if (!list) return `${fs.existsSync(results) ? 'unreadable' : 'missing'} quick results ${rel(results)}`;
+  const passed = new Set(list.filter(x => x.status === 'passed').map(x => x.id));
+  return list.length === plan.length && plan.every(id => passed.has(id)) ? null : 'incomplete or invalid quick coverage';
 }
 
 // A test file by its base name: x.test.<ext>, x.spec.<ext>, test_x.<ext> or x_test.<ext>, with one extension (DH-1895).
@@ -692,8 +702,8 @@ export function laneCheck(project) {
           }
           const list = r.exitCode === 0 && resultsList(results);
           if (tier === 'quick' && !withheld && r.exitCode === 0) {
-            const reason = quickCoverage(results, list, r);
-            if (reason) withheld = `${name}: ${reason}`;
+            const reason = quickCoverage(project, results, list, r);
+            if (reason) withheld = `quick tier ${name}: ${reason}`;
           }
           if (list) lists[tier].set(name, list);
           return list && whole && fs.existsSync(whole) ? { ...r, timing: { ...r.timing, wholeSuite: true } } : r;

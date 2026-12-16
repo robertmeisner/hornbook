@@ -11,7 +11,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { canonical, parseTask, runMessage, taskVersion } from '../components/backlog/lib/format.mjs';
 import { runRows, taskRuns } from '../components/backlog/lib/groom.mjs';
-import { fetchLedger, git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { fetchLedger, fetchRouteBranches, git as routeGit, routeBranches, staleRefs, tip as routeLedgerTip } from '../components/backlog/lib/ledger.mjs';
 import { dropUnrunBranch } from '../components/backlog/lib/run-refs.mjs';
 import { refusalOf, refusalRoutes } from '../components/backlog/lib/provider-refusal.mjs';
 import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
@@ -5262,7 +5262,7 @@ function confirmAdjudication(project, record, detail, actor, digest) {
   const file = path.join(record.artifacts, 'proposal.json');
   if (!exists(file) || sha256(fs.readFileSync(file)) !== digest) throw new Error(`the proposal of run ${record.run} no longer has sha256 ${digest}; inspect it again; nothing recorded`);
   const route = runRoute(project);
-  if (route.key) onRoute(project, route, ['fetch', '-q'], [`+refs/heads/*:${route.ref('*')}`]);
+  if (route.key) { staleRefs(project); fetchRouteBranches(project, route, route.prefix, routeBranches(project, route, routeLedgerTip(project, route))); }
   else git(project, 'fetch', '-q', 'origin');
   const out = taskScript(project, ['adjudicate', m.task, '--run', record.run, '--subject', m.subject, '--proposal', file, '--digest', digest, '--artifacts', record.artifacts, '--as', actor, '--json']);
   return { task: m.task, subject: m.subject, receipt: out.receipt, unchanged: out.unchanged };

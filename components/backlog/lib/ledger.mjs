@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
-import { parseTask } from './format.mjs';
+import { parseTask, parseYaml } from './format.mjs';
+import { manifestPath } from './names.mjs';
 import { originRoute, pushWorkflowRefs, remoteGitEnv } from './remotes.mjs';
 import { connectionLost, fetchFailure, isLockRace, LOCK_ATTEMPTS, lockRetry, NET_RETRY_MS, netRetry } from './ref-lock.mjs';
 import { sweepRunRefs } from './run-refs.mjs';
@@ -77,18 +78,91 @@ export const repoRoot = (cwd) => git(cwd, ['rev-parse', '--show-toplevel']).out;
 // Where a fetch lands origin's refs before hb moves the tracking refs from them (DH-1864).
 const fetchedPrefix = (route) => `refs/hb/fetched/${route.key ?? 'origin'}`;
 
+// Whether git takes `name` as a branch name; asked once per name and process.
+const branchNames = new Map();
+const validBranch = (repo, name) => {
+  if (!branchNames.has(name)) branchNames.set(name, git(repo, ['check-ref-format', `refs/heads/${name}`], { allowFail: true }).ok);
+  return branchNames.get(name);
+};
+
+// The branches besides hb/* that hb reads on a private workflow route (DH-2250): the ledger settings' integration and
+// legacyIntegration (main when neither is set) and every task card's integration at ledger commit `commit`, and the
+// integration.allow targets of the primary checkout's manifest. Names stay literal; a name git rejects is left out.
+export function routeBranches(repo, route, commit) {
+  const names = [];
+  let settings = {};
+  if (commit) {
+    const shown = git(repo, ['cat-file', 'blob', `${commit}:hb.json`], { allowFail: true, raw: true });
+    try { if (shown.ok) settings = JSON.parse(shown.out) ?? {}; } catch {}
+    // shortcut: a body line starting with "integration:" also counts; it costs at most one more fetch, upgrade if one shows.
+    const cards = git(repo, ['grep', '-h', '-e', '^integration:', commit, '--', 'tasks/*.md'], { allowFail: true, raw: true });
+    for (const line of cards.out.split('\n')) {
+      try { names.push(parseYaml(line.replace(/\r$/, '')).integration); } catch {}
+    }
+  }
+  names.push(settings.integration, settings.legacyIntegration);
+  if (typeof settings.integration !== 'string' && typeof settings.legacyIntegration !== 'string') names.push('main');
+  let allow = [];
+  try { allow = JSON.parse(fs.readFileSync(manifestPath(route.primary), 'utf8')).integration?.allow; } catch {}
+  for (const e of Array.isArray(allow) ? allow : []) {
+    if (typeof e?.target === 'string') names.push(e.target.startsWith('refs/heads/') ? e.target.slice(11) : e.target);
+  }
+  return [...new Set(names)].filter((n) => typeof n === 'string' && n && !n.startsWith('hb/') && validBranch(repo, n));
+}
+
+// Fetches a private route's hb/* branches and the branches `names` into `dest`/, forced and pruned; `leaveOut` is neither
+// fetched nor removed. A failed fetch asks the remote for its branches once and fetches again only the named ones it has.
+// Then every ref under `dest`/ outside hb/* and the names fetched goes, which --prune leaves: it drops only refs a
+// refspec matches (DH-2250). Returns { ok, err, names } with the names fetched.
+export function fetchRouteBranches(repo, route, dest, names, { leaveOut } = {}) {
+  const fetch = (list) => netRetry(() => lockRetry(() => route.run(git, repo, ['fetch', '-q', '--prune', '--refmap='], [
+    `+refs/heads/hb/*:${dest}/hb/*`, ...(leaveOut ? [`^refs/heads/${leaveOut}`] : []), ...list.map((n) => `+refs/heads/${n}:${dest}/${n}`),
+  ])), starter.sleep);
+  let kept = [...new Set(names)];
+  let res = fetch(kept);
+  if (!res.ok && kept.length) {
+    // Raw: a branch name may end in a character trim() drops, such as a non-breaking space.
+    const heads = route.run((cwd, args, options) => git(cwd, args, { ...options, raw: true }), repo, ['ls-remote', '--heads'], []);
+    if (heads.ok) {
+      const has = new Set(heads.out.split('\n').map((line) => line.slice(line.indexOf('\t') + 1)).filter((ref) => ref.startsWith('refs/heads/')).map((ref) => ref.slice(11)));
+      kept = kept.filter((n) => has.has(n));
+      res = fetch(kept);
+    }
+  }
+  if (!res.ok) return { ...res, names: kept };
+  const keep = new Set([...kept, leaveOut]);
+  const batch = git(repo, ['for-each-ref', '--format=%(refname)', `${dest}/`], { raw: true }).out.split('\n').filter(Boolean)
+    .filter((ref) => { const name = ref.slice(dest.length + 1); return !name.startsWith('hb/') && !keep.has(name); })
+    .map((ref) => `delete ${ref}\n`);
+  staleRefs(repo);
+  if (!batch.length) return { ...res, names: kept };
+  const upd = lockRetry(() => git(repo, ['update-ref', '--stdin'], { input: batch.join(''), allowFail: true }));
+  staleRefs(repo);
+  return upd.ok ? { ...res, names: kept } : { ...upd, err: `git update-ref --stdin: ${upd.err}`, names: kept };
+}
+
 export function fetchLedger(repo, route = originRoute) {
-  // Split routes also track integration branches so reachability gates never fall back to public or local tips.
-  // A glob refspec with no matches succeeds and --prune drops stale refs, so any failure is a real one.
+  // Split routes also track the integration branches hb reads, so reachability gates never fall back to public or local
+  // tips; no other branch of that remote is copied (DH-2250). A glob refspec with no matches succeeds, --prune drops
+  // stale refs and a named branch the remote lacks is dropped on retry, so any failure is a real one.
   staleRefs(repo);
   const before = tip(repo, route);
-  const branches = route.key ? '*' : 'hb/*';
   const ns = fetchedPrefix(route);
   // DH-1864: a forced fetch straight into the tracking refs can move the ledger ref back over a write another process
   // made after origin answered. The fetch fills a private copy (--refmap= keeps git's configured refspec out of it).
-  const res = netRetry(() => lockRetry(() => route.run(git, repo, ['fetch', '-q', '--prune', '--refmap='], [`+refs/heads/${branches}:${ns}/${branches}`])), starter.sleep);
+  let res;
+  if (route.key) {
+    const names = routeBranches(repo, route, before);
+    res = fetchRouteBranches(repo, route, ns, names);
+    // Branches the fetched ledger names for the first time, fetched with the whole set so the first fetch's copies stay.
+    const fetched = res.ok && git(repo, ['rev-parse', '-q', '--verify', `${ns}/${BRANCH}^{commit}`], { allowFail: true }).out;
+    const more = fetched && fetched !== before ? routeBranches(repo, route, fetched).filter((n) => !names.includes(n)) : [];
+    if (more.length) res = fetchRouteBranches(repo, route, ns, [...res.names, ...more]);
+  } else {
+    res = netRetry(() => lockRetry(() => route.run(git, repo, ['fetch', '-q', '--prune', '--refmap='], [`+refs/heads/hb/*:${ns}/hb/*`])), starter.sleep);
+  }
   if (!res.ok) throw new Error(fetchFailure(BRANCH, res.err, route));
-  const tracked = route.ref(branches).slice(0, -1);
+  const tracked = route.ref(route.key ? '' : 'hb/');
   const copy = new Map();
   // Raw: a ref name may end in a character trim() drops, such as a non-breaking space.
   for (const line of git(repo, ['for-each-ref', '--format=%(objectname) %(refname)', `${ns}/`], { raw: true }).out.split('\n').filter(Boolean)) {

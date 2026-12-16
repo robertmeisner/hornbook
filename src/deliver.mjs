@@ -2,7 +2,7 @@ import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { BRANCH as LEDGER_BRANCH, fetchRouteBranches, routeBranches, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { repairDue } from '../components/backlog/lib/state.mjs';
 import { nothingToContinue, stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
@@ -126,6 +126,17 @@ const splitDrafts = (artifacts) => {
 // The workflows whose fresh runs an explicit --profile selects; integration is model-free and takes none (DH-1171).
 const PROFILED_WORKFLOWS = ['hornbook-groom', 'hornbook-adjudicate', 'hornbook-task'];
 
+// hb deliver's ref refresh. The task script's ledger fetch must see the old tip to audit rewrites, so the ledger is left
+// out. A private workflow route fetches only the branches hb reads from its verified remote into its own tracking refs
+// (DH-1075, DH-2250).
+export function refreshWorkflowRefs(p) {
+  const route = runRoute(p);
+  if (!route.key) return git(p, 'fetch', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*', `^refs/heads/${LEDGER_BRANCH}`);
+  staleRefs(p);
+  const r = fetchRouteBranches(p, route, route.prefix, routeBranches(p, route, tip(p, route)), { leaveOut: LEDGER_BRANCH });
+  return { ok: r.ok, stderr: r.err };
+}
+
 // One task through the real workflows: groom a task nobody holds until it needs the PO's approval, claim a READY task nobody holds,
 // implement and review, integrate and verify, then either resume a known attempt of this delivery or start the next one. It never
 // repeats an unrecorded attempt, guesses an identity, approves READY or decides acceptance.
@@ -135,14 +146,7 @@ export async function deliver(project, id, actor, {
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, journal = journalLines, active = readActive,
   continuation = stoppedContinuation, continueRun = recoverRun, handoff = handoffRun, quotaHeld = quotaCustodyRefusal,
   admission, digest, confirm = checkRun, recordAdmission = writeDeliveryLine, sayAdmission = (entry) => console.error(`hb: admission ${JSON.stringify(entry)}`),
-  // The task script's ledger fetch must see the old tip to audit rewrites. A private workflow route fetches from its
-  // verified remote into its own tracking refs (DH-1075).
-  refreshRefs = (p) => {
-    const route = runRoute(p);
-    if (!route.key) return git(p, 'fetch', '-q', 'origin', '+refs/heads/*:refs/remotes/origin/*', '^refs/heads/hb/backlog');
-    const r = route.run(routeGit, p, ['fetch', '-q'], [`+refs/heads/*:${route.ref('*')}`, '^refs/heads/hb/backlog']);
-    return { ok: r.ok, stderr: r.err };
-  },
+  refreshRefs = refreshWorkflowRefs,
   sayLock = (line) => console.error(line), saySource = (line) => console.error(line),
   now = () => new Date().toISOString(), beforeTakeover = null, countLeftovers = leftovers, readLockProcess = lockProcess,
   // A host launch proof is written before Archon names its run, and the binding lands in runs.jsonl seconds later

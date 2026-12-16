@@ -311,6 +311,9 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
   // The most derived layer that carried `checks: none`, which is the one the merged declaration comes from when the
   // merge keeps it. A git base is named by its reference, not by the cache path it was read from.
   let checksNoneAt = null;
+  // DH-2227: per loaded layer, the git reference of the layer that set each component's source (null for a non-git layer);
+  // build-time only, so it stays out of the components and the lock.
+  const origins = new WeakMap();
   // A repeated link is named with the links from its first appearance, so the message reads A -> B -> A.
   const link = (chain, id, label) => {
     const at = chain.findIndex((l) => l.id === id);
@@ -361,8 +364,17 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
     if (raw.checks === 'none' && !checksNoneAt) checksNoneAt = from ? { ref: from } : { file };
     const dir = path.dirname(file);
     const own = { ...raw, components: absolutize(structuredClone(raw.components ?? {}), dir) };
+    const setBy = (inherited) => {
+      const out = { ...inherited };
+      for (const [id, c] of Object.entries(own.components)) {
+        if (c === null) delete out[id];
+        else if (c.source) out[id] = gitRef;
+      }
+      return out;
+    };
     if (!raw.extends) {
       own.components = Object.fromEntries(Object.entries(own.components).filter(([, c]) => c));
+      origins.set(own, setBy({}));
       return own;
     }
     if (from && !raw.extends.startsWith('hb:') && !raw.extends.startsWith(GIT)) {
@@ -383,7 +395,7 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
     const archon = { ...base.archon, ...own.archon };
     // An inherited plugin list drops only the ids this layer removes (`"<id>": null`), so removing a plugin never breaks the build; any other id that is no plugin stays, and the build refuses it by name, as for a project's own list.
     if (Array.isArray(base.archon?.workflowPlugins) && !('workflowPlugins' in (own.archon ?? {}))) archon.workflowPlugins = base.archon.workflowPlugins.filter((id) => own.components[id] !== null);
-    return {
+    const merged = {
       ...base,
       ...own,
       components,
@@ -396,12 +408,15 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
       ...((base.providers || own.providers) && { providers: mergeProviders(base.providers, own.providers) }),
       policy: { append: [...(base.policy?.append ?? []), ...(own.policy?.append ?? [])] },
     };
+    origins.set(merged, setBy(origins.get(base)));
+    return merged;
   };
   const manifest = load(root, [{ id: root, label: root }], null);
   validate(manifest, MANIFEST);
   const checksNone = manifest.checks === 'none' && checksNoneAt
     ? { file: checksNoneAt.ref ?? declarationFile(checksNoneAt.file, path.resolve(projectDir)), line: 'checks: none' } : null;
-  return { ...manifest, bases, ...(checksNone && { checksNone }) };
+  const componentBases = Object.fromEntries(Object.entries(origins.get(manifest)).filter(([id, ref]) => ref && manifest.components[id]));
+  return { ...manifest, bases, componentBases, ...(checksNone && { checksNone }) };
 }
 
 // A patch must never write one of these keys: an assignment to it reaches a prototype, directly or through a

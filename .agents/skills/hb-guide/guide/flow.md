@@ -55,7 +55,7 @@ Best next moves
   2. record run 1a2b3c4d of DH-9 (3 finished runs wait to be recorded; this hornbook-task run ended completed 5h 00m ago): hb run --check 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d --as <you>
 ```
 
-While the pump's workflow plugin refusal is the newest launch outcome in `runs.jsonl`, the move `accept Claude Code's workspace trust in the main checkout` with `hb trust <main checkout>` comes before every kind below (see [When workspace trust stops every pump start](pump-plugin-refusal.md)).
+While the pump's workflow plugin refusal is the newest launch outcome in `runs.jsonl`, the move `accept Claude Code's workspace trust in the main checkout` with `hb trust <main checkout>` comes before every kind below; after a refusal whose plugin list only timed out, the first move is `let the pump retry the workflow plugin check` with `hb watch --all --as <you>` and no trust move is shown. A pump's `launchResumed` row, written when its probe passes, or a later run launch drops the move (see [When workspace trust stops every pump start](pump-plugin-refusal.md)).
 
 **The ranking.** The first applicable kinds come first, and the list stops at three:
 

@@ -74,6 +74,8 @@ export function periodEvidence(window, rows, report, rejectedTasks = null, activ
   }
   // DH-1662: self-test runs blocked as designed, as hb runs report classifies them; they are not failed runs.
   const probeBlocks = report ? (report.releases ?? []).reduce((a, x) => a + (x.selftest?.probeBlocks ?? 0), 0) : null;
+  // DH-2218: fast-lane runs stopped as designed, from the runs report's release rows; they are not failed runs either.
+  const fastLaneStops = report ? (report.releases ?? []).reduce((a, x) => a + (x.fastLaneStops ?? 0), 0) : null;
   const workflows = [...byWorkflow.values()].map((w) => ({ ...w, usd: sum(w.usd), ...(w.workflow === 'hornbook-selftest' && { probeBlocks }) }));
   const runsOf = (wf) => workflows.find((w) => w.workflow === wf)?.runs ?? 0;
   // Runs per task from the cost-by-task rows, whose samples count runs; unattributed runs have no task.
@@ -97,7 +99,7 @@ export function periodEvidence(window, rows, report, rejectedTasks = null, activ
     },
     rejectedTasks,
     runs: {
-      total, passed, probeBlocks, failed: report ? total - passed - probeBlocks : null,
+      total, passed, probeBlocks, fastLaneStops, failed: report ? total - passed - probeBlocks - fastLaneStops : null,
       repeated: rows.length ? perTask.reduce((a, t) => a + Math.max(0, t.runs - 1), 0) : null,
       mostRuns: perTask.slice(0, 5),
       byWorkflow: workflows,
@@ -134,8 +136,9 @@ export function evidence({ days, current, previous }, { metrics, reports, tasks,
       rejected: 'tasks the owner rejected (quality.owner_rejections); rejectedTasks lists each owner rejection recorded in the period with its reason and the stage it returned the task to (hb task history), so in rare cases it holds one more entry than the count, which leaves out unauthorized rejections',
       paused: 'run pauses (reliability.incidents, paused), not paused tasks: the tasks paused today are now.pausedTasks, each with the reason and time of its latest pause (hb task history)',
       stalled: 'runs stopped before they ended (reliability.incidents, stopped); stalledNow lists tasks at IMPLEMENTING, REVIEW or VERIFY with no run in the period, leaving out parents, whose stage follows their children',
-      failed: 'runs that did not pass (hb runs report), leaving out designed self-test probe blocks (probeBlocks)',
+      failed: 'runs that did not pass (hb runs report), leaving out designed self-test probe blocks (probeBlocks) and planned fast-lane stops (fastLaneStops)',
       probeBlocks: 'hornbook-selftest runs blocked as designed: their probe gate (required-check or verdict-gate) failed and nothing else did; they are not failures (hb runs report, Selftest probe blocks)',
+      fastLaneStops: 'hornbook-task runs on the fast lane stopped as designed at their first failed check or first review asking for changes, after which the task goes on by the full route; they are not failures (hb runs report, Builds Fast-lane stops)',
       repeated: 'runs beyond a task\'s first in the period, any workflow, counting runs with a recorded cost (hb metrics task.usd samples)',
       time: 'timeLostMs: time lost to interruptions (reliability.timeLost); decisionWaitMs: time tasks waited on a person (flow.human_decision_wait, see needsCoordinator); each workflow\'s days carry its median run wall time (hb runs report)',
       cost: 'USD of the period\'s runs (hb metrics task.usd, else hb runs report)',

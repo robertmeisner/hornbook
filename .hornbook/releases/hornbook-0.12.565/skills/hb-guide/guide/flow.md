@@ -1,0 +1,70 @@
+# Hornbook guide: Flow in hb brief
+
+`hb brief` has a `flow` section that says how fast work starts and lands, how many tasks wait at VERIFY, roughly how many days the open work will take, and whether landing is the bottleneck.
+
+A coordinator sees at a glance when builds start faster than landing can finish them, without counting receipts by hand. The section only reads: it comes from the backlog ledger's receipts and the tasks' current stages, in the same batch read as the rest of the brief.
+
+**What it counts.** The three 24-hour windows that end at the brief's time (`--now`, else the clock):
+
+- **started**: a task whose first `claim` receipt falls in a window. A task claimed again later does not count again.
+- **landed**: a task whose first `verify` or `direct` receipt falls in a window, the moment its work is on the integration branch and it leaves VERIFY. A later verify receipt of the same task does not count again.
+- each rate is the 3-day count divided by 3, rounded to a whole number per day.
+- **open work**: the tasks now at READY, IMPLEMENTING, REVIEW and VERIFY.
+
+**The line.** For example:
+
+```
+flow
+  flow (last 3 days): started 50/day, landed 20/day; VERIFY 70; last 24 hours: 20 landed, 50 started, landing is behind; estimate: about 5 days for 100 open tasks at 20/day
+  bottleneck: landing (fewer landed than started 2 days running, VERIFY 70); land bigger batches (pump.lane in hornbook.json) or start fewer builds (hb pump --builds)
+```
+
+- When fewer tasks landed than started in the last 24 hours, the warning shows both counts for that period. This can happen even when landings outpace starts over three days.
+- The estimate is an estimate: open work divided by the slower of the two rates, rounded up to whole days. An estimate under a day is given in whole hours, rounded up, for example `estimate: about 1 hour for 3 open tasks at 95/day`. When that rate is 0 there is none, and the line says which rate, for example `estimate: none (nothing landed in 3 days)`.
+- The `bottleneck: landing` line appears only when fewer landed than started in each of the two newest windows and VERIFY holds more tasks than the landed rate per day. It names the two levers: land more tasks per lane (`pump.lane`) or start fewer builds (`hb pump --builds`).
+
+**Under `--json`.** The same facts are the `flow` part: `started` and `landed` each with `perDay`, `total` and `windows` (newest first), `stages` (the open stages' counts), `open`, `verify`, `behind`, `bottleneck`, `estimate` (`days`, `hours` when the estimate is under a day, `open`, `perDay` and `rate`, or `none` with the reason) and `oldestVerify`: `{ task, since }` for the task at VERIFY that has waited longest, or `null`. A task's wait starts at its newest `review`, `recheck` or `adjudication` receipt, the approval that moves a built task to VERIFY; paused tasks, parents and tasks without such a receipt are left out.
+
+**When it cannot be read.** A ledger history that cannot be read prints `unavailable: <reason>` under `flow`, and the rest of the brief still prints.
+
+**The pump line.** When the brief reads the pump monitor, a `pump:` line follows the `monitor:` line. It gives the same pump state and reason as the monitor line, and for a pump that is working, idle, quota-held or stalled it adds how that pump was started:
+
+```
+pump: working (2 runs in flight: 1a2b 3c4d); builds 14, grooms 6, not landing (started without --land)
+pump: idle (no run in flight); builds 14, grooms 6, landing
+pump: stopped (ended: limit)
+```
+
+A stopped or unavailable pump shows only its state. The settings come from the pump's status file, `monitor/pump-status.json` in the state folder, which records `builds`, `grooms` and `land` as the pump was started (builds from the ledger's `parallel.max` when `--builds` was not given), and `hb monitor status --json` carries them as `settings`.
+
+**The pump's warning.** A running pump reads these flow facts at most once an hour, and when they name landing as the bottleneck it prints one line, at most once per 24 hours:
+
+```
+NEEDS COORDINATOR: landing is the bottleneck: (fewer landed than started 2 days running, VERIFY 70); land bigger batches (pump.lane in hornbook.json) or start fewer builds (hb pump --builds)
+```
+
+The warning is advice: the pump goes on starting and landing as before. The time of the last warning is kept in the status file as `flowWarnedAt`, so a pump started again on the same checkout, for example after a release, stays quiet until the 24 hours have passed.
+
+## Best next moves
+
+`hb brief` leads with `Best next moves`: at most three ranked moves, each on one numbered line with the action, the numbers it rests on and the exact command to run. It comes right after the `app worktrees behind` warning and the `you` section, before `ui`, `monitor:` and `release`, so a coordinator starts with the action that speeds delivery most. The brief only prints the commands; it runs none.
+
+```
+Best next moves
+  1. land 2 tasks at VERIFY in one lane (landing is the bottleneck: started 50/day, landed 20/day, VERIFY 70; a lane takes up to 2 (pump.lane)): hb lane prep DH-2 DH-3
+  2. record run 1a2b3c4d of DH-9 (3 finished runs wait to be recorded; this hornbook-task run ended completed 5h 00m ago): hb run --check 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d --as <you>
+```
+
+While the pump's workflow plugin refusal is the newest launch outcome in `runs.jsonl`, the move `accept Claude Code's workspace trust in the main checkout` with `hb trust <main checkout>` comes before every kind below; after a refusal whose plugin list only timed out, the first move is `let the pump retry the workflow plugin check` with `hb watch --all --as <you>` and no trust move is shown. A pump's `launchResumed` row, written when its probe passes, or a later run launch drops the move (see [When workspace trust stops every pump start](pump-plugin-refusal.md)).
+
+**The ranking.** The first applicable kinds come first, and the list stops at three:
+
+1. Landing is the bottleneck (the `bottleneck: landing` line above) and no lane is open: `hb lane prep <ids>` with the tasks at VERIFY the pump's lane would take: highest priority first, ledger order within a priority, paused tasks skipped, up to `pump.lane` in `hornbook.json` (default 5). When landing is not the bottleneck, the same move comes first while a pump runs without landing (working or idle, started without `--land`), no lane is open and a finished task has waited 2 hours or more at VERIFY (`oldestVerify` above). Its reason names that task and its wait, and says that `hb pump --land` lands such tasks itself, for example `land 2 tasks at VERIFY in one lane (DH-2 has waited 3h 00m at VERIFY and the pump is idle without landing; hb pump --land lands such tasks itself): hb lane prep DH-2 DH-3`. A stopped pump, a pump that lands, or a pump whose settings are unknown gets no such move.
+2. Finished runs wait to be recorded: `hb run --check <run id> --as <you>`, one move per run, oldest first.
+3. A groom left split drafts on a task that waits for its children (the ledger brief's `split` decision, see [Splitting a task](tasks.md#splitting-a-task)): `split <id> into its <n> children` with `hb task split <id> --run <run> --as <you>`, one move per task.
+4. A groomed task waits only for PO approval: the command the brief prints as that task's next action (the `you` section's `next` line), else the PO's `hb task ready` line.
+5. READY tasks can be built together now: `hb task next --parallel <n>`, where `n` counts the READY tasks the backlog's plan can run at once. While the pump is working or idle with `builds` above 0, it claims and starts those builds itself, so the move reads `let the pump start <n> builds` with `hb watch --all --as <you>`, and the coordinator watches the builds instead of claiming them.
+
+With no applicable move the section is the one line `Best next moves: none`. The moves come only from parts the brief already reads.
+
+**Under `--json`.** The same moves are `nextMoves`, a list of `{ action, reason, command }` in the printed order; a part that cannot be ranked gives `{ unavailable: <reason> }` and prints `Best next moves: unavailable: <reason>`.

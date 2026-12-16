@@ -64,7 +64,22 @@ Every week we scan our open source dependencies for known vulnerabilities. We wo
 
 ## Quickstart
 
-You need:
+The simplest start is one prompt in a coding chat that can run commands in your project folder: Claude Code, or Codex in its CLI, its IDE extension or the ChatGPT desktop app working on a folder on your computer. A plain web chat, or a Codex cloud task started on chatgpt.com, cannot do it. Open the chat in your project and paste:
+
+```text
+Set up Hornbook in this project from <hornbook-location>. Clone it next to this project, not inside it, then follow "Start here" in its docs/readme-reference.md. Act as my coordinator: run the commands yourself, explain each step in plain words, ask me only for decisions and for what only I can do, and ask me before anything costs money.
+```
+
+Replace `<hornbook-location>` with the address or folder you clone Hornbook from. What the agent does next:
+
+- It checks that Node and Git are installed and asks you to install what is missing.
+- Before it installs anything, it asks you once: hb for the whole machine or kept in this project, what name it uses for itself, under what name you accept the work, and whether AI steps run on Claude Code only or on Codex too.
+- It installs hb, sets up the project, shows you the test commands it found and tells you if your Git remote could expose the task records.
+- It asks you only for what only you can do, such as signing in or accepting the tool's trust prompt, and spends money only when you say so.
+- It offers to open the Hornbook UI, so you can watch the work.
+- It writes the project's goal, files and refines a first task and builds it; you accept the result.
+
+To run hb yourself instead, you need:
 
 - Node.js 22 or newer and Git; on Windows, use Git Bash.
 - Supported platforms: `win32-x64` (Windows) and `linux-x64` (Linux), tested, and `darwin-arm64` (macOS), unverified. See the [support matrix](docs/capabilities.md#supported-platforms).

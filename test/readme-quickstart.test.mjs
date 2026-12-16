@@ -14,6 +14,19 @@ test('quickstart hb commands exist', () => {
   }
 });
 
+// DH-2261: a person in a coding chat pastes one prompt that points the agent at the Start here script.
+test('the Quickstart leads with the chat prompt', () => {
+  const quickstart = readme.split('## Quickstart')[1].split('\n## ')[0];
+  const prompt = quickstart.indexOf('```text\n');
+  assert.ok(prompt >= 0, 'the Quickstart has a fenced `text` block');
+  assert.ok(prompt < quickstart.indexOf('```sh\n'), 'the prompt comes before the command block');
+  const block = quickstart.slice(prompt + 8).split('```')[0];
+  assert.match(block, /Start here/);
+  assert.match(block, /docs\/readme-reference\.md/);
+  const reference = readFileSync(new URL('../docs/readme-reference.md', import.meta.url), 'utf8');
+  assert.match(reference, /^## Start here$/m);
+});
+
 test('diagrams regenerate byte for byte', () => {
   const paths = ['architecture', 'workflow', 'how-it-works', 'before-after', 'hb-ui',
     'how-it-works-narrow', 'before-after-narrow', 'hb-ui-narrow'].map(name => new URL(`../docs/assets/readme-${name}.svg`, import.meta.url));

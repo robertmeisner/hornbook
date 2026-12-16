@@ -1,12 +1,13 @@
 // DH-1597: hb brief's one monitor line, from the status read hb monitor status uses. A stand-in listener on the monitor
 // socket answers as a monitor does; the Archon client is a plain fixture object, so no Archon process runs.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { brief, briefMonitor, briefText } from '../src/brief.mjs';
-import { monitorAddress } from '../src/pump-monitor.mjs';
+import { monitorAddress, monitorStatusText } from '../src/pump-monitor.mjs';
 import { statePath } from '../src/names.mjs';
 import { monitorDir } from '../src/pump-status.mjs';
 import { fixtures } from './backlog-helpers.mjs';
@@ -76,4 +77,42 @@ test('unavailable: a socket that answers no pid, and a read that throws, give th
   const failed = await briefMonitor(project, { archon, io });
   assert.deepEqual(failed, { unavailable: 'status read failed' });
   assert.ok(briefText(briefed(failed), NOW).split('\n').includes('monitor: unavailable (status read failed)'));
+});
+
+// DH-2217: the monitor's monitor.json and the primary checkout's active release, written for one case and removed after.
+async function onReleases({ running, active, restartFailed }, fn) {
+  const json = path.join(monitorDir(project), 'monitor.json');
+  const activeFile = statePath(project, 'active.json');
+  const before = fs.existsSync(activeFile) ? fs.readFileSync(activeFile) : null;
+  fs.writeFileSync(json, JSON.stringify({ pid: 4242, startedAt: NOW, lastPollAt: NOW, release: running, ...(restartFailed && { restartFailed }) }));
+  fs.writeFileSync(activeFile, JSON.stringify({ release: active, history: [] }));
+  try { return await fn(); } finally {
+    fs.rmSync(json, { force: true });
+    if (before) fs.writeFileSync(activeFile, before); else fs.rmSync(activeFile, { force: true });
+  }
+}
+
+test('behind: a monitor on an older release is named in the brief, and status says why its own restart failed', async () => {
+  await onReleases({ running: 'hornbook-0.0.1', active: 'hornbook-0.0.2', restartFailed: { release: 'hornbook-0.0.2', reason: 'boom' } }, async () => {
+    const monitor = await listening('4242\n', () => briefMonitor(project, { archon }));
+    const line = briefText(briefed(monitor), NOW).split('\n').find((l) => l.startsWith('monitor:'));
+    assert.ok(line.includes('it runs release hornbook-0.0.1, not the active hornbook-0.0.2'), line);
+    assert.ok(monitorStatusText(monitor).includes('its own restart failed (boom)'), monitorStatusText(monitor));
+  });
+});
+
+test('current: a monitor on the primary active release gets no note, asked from a linked worktree on another release', async () => {
+  const linked = path.join(path.dirname(project), `linked-${process.pid}`);
+  execFileSync('git', ['worktree', 'add', '-q', '--detach', linked], { cwd: project, windowsHide: true });
+  try {
+    fs.mkdirSync(statePath(linked), { recursive: true });
+    fs.writeFileSync(statePath(linked, 'active.json'), JSON.stringify({ release: 'hornbook-0.0.9', history: [] }));
+    await onReleases({ running: 'hornbook-0.0.2', active: 'hornbook-0.0.2' }, async () => {
+      const monitor = await listening('4242\n', () => briefMonitor(linked, { archon }));
+      assert.equal(monitor.monitor.state, 'running');
+      const line = briefText(briefed(monitor), NOW).split('\n').find((l) => l.startsWith('monitor:'));
+      assert.doesNotMatch(line, /not the active/);
+      assert.doesNotMatch(monitorStatusText(monitor), /not the active/);
+    });
+  } finally { execFileSync('git', ['worktree', 'remove', '--force', linked], { cwd: project, windowsHide: true }); }
 });

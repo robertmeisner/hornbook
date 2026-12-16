@@ -182,6 +182,26 @@ test('observe only: 5 ticks over an unchanged status file read the runs once, ca
   assert.deepEqual(events(dir).map((e) => [e.kind, e.state]), [['monitor', 'started']]);
 });
 
+// DH-2217: a restart onto a new active release that fails is tried once, said in the feed and kept in monitor.json.
+test('failed restart: the monitor keeps polling on its old release, says why once and records it', async () => {
+  const dir = project();
+  const io = { readStatus: readStatusFile, probe: async () => null, readInFlight: () => inFlight() };
+  let reads = 0;
+  const asked = [];
+  const restart = async (to) => { asked.push(to); return { code: 1, line: 'boom' }; };
+  await monitorLoop(dir, {
+    io, ticks: 3, ...clock(), limits: LIMITS, log: () => {}, restart,
+    activeRelease: () => (++reads === 1 ? 'hornbook-0.0.1' : 'hornbook-0.0.2'),
+    state: { pid: 1, startedAt: ago(0), lastPollAt: null, release: 'hornbook-0.0.1' },
+  });
+  assert.deepEqual(asked, ['hornbook-0.0.2']);
+  assert.deepEqual(events(dir).filter((e) => e.kind === 'monitor').map((e) => [e.state, e.detail]),
+    [['started', 'stopped: no pump has run'], ['restarting', 'hornbook-0.0.1 -> hornbook-0.0.2'], ['restart-failed', 'boom']]);
+  const state = JSON.parse(fs.readFileSync(path.join(monitorFolder(dir), 'monitor.json'), 'utf8'));
+  assert.equal(state.lastPollAt, new Date(T0 + 2 * MIN).toISOString());
+  assert.deepEqual(state.restartFailed, { release: 'hornbook-0.0.2', reason: 'boom' });
+});
+
 test('scoped hold: beside a running run, a status that gains a held route appends one hold event and no pump event', async () => {
   const dir = project();
   writeStatus(dir, pumpStatus());
@@ -513,6 +533,33 @@ test('a start is answered by the ready monitor while its first runs read is stil
     writeFile(path.join(f.root, 'go'), '');
     hbHere('monitor', 'stop', '--as', 'claude:test');
     if (pid) { try { await until('the monitor to end', () => !alive(pid), 30000); } finally { if (alive(pid)) process.kill(pid); } }
+  }
+});
+
+test('self-restart: a running monitor hands over to a successor once the active release changes', async () => {
+  const dir = project();
+  const activeFile = path.join(dir, '.hornbook', 'active.json');
+  const activate = (release) => { fs.mkdirSync(path.dirname(activeFile), { recursive: true }); fs.writeFileSync(activeFile, JSON.stringify({ release, history: [] })); };
+  activate('hornbook-0.0.1');
+  let pid, next;
+  try {
+    pid = startedPid(hb(dir, ...START));
+    await until('the started event', () => events(dir).some((e) => e.kind === 'monitor' && e.state === 'started'));
+    activate('hornbook-0.0.2');
+    let answer;
+    for (const deadline = Date.now() + 60000; !(answer?.pid && answer.pid !== pid);) {
+      assert.ok(Date.now() < deadline, 'timed out waiting for a successor on the socket');
+      await new Promise((r) => setTimeout(r, 100));
+      answer = await askMonitor(dir);
+    }
+    next = answer.pid;
+    assert.ok(events(dir).some((e) => e.kind === 'monitor' && e.state === 'restarting' && e.detail === 'hornbook-0.0.1 -> hornbook-0.0.2'), JSON.stringify(events(dir)));
+    await until('the old monitor to end', () => !alive(pid), 30000);
+    const stop = hb(dir, 'monitor', 'stop', '--as', 'claude:test');
+    assert.equal(stop.stdout.trim(), `monitor stopped (process ${next})`, stop.stderr);
+  } finally {
+    await cleanup(dir, pid);
+    if (next) { try { await until('the successor to end', () => !alive(next), 30000); } finally { if (alive(next)) process.kill(next); } }
   }
 });
 

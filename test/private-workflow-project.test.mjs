@@ -93,12 +93,12 @@ test('documented private setup, delivery, activation and landing keep every Horn
   ok(hb(s, ['init', '--as', COORD]));
   configure(s);
   const guidance = ok(hb(s, ['init', '--as', COORD])).stderr;
-  assert.match(guidance, /^private workflow route: origin: public code only; .*; hb-private: private workflow route: integration branch, backlog ledger and task branches\.$/m);
+  assert.match(guidance, /^private workflow route: origin: public, Hornbook reads it and never writes to it, and only the owner publishes there, by hand; hb-private: private workflow route: integration branch, backlog ledger and task branches\.$/m);
   assert.doesNotMatch(guidance, /warn: origin could be public/);
   git(s.project, 'push', '-q', REMOTE, 'main');
   const applied = ok(hb(s, ['apply', '--as', COORD]));
-  assert.match(applied.stdout, /^Remotes: origin: public code only; .*hb-private: private workflow route/m);
-  assert.match(applied.stdout, /^next: commit the setup and push it to the private route only: git push hb-private main;/m);
+  assert.match(applied.stdout, /^Remotes: origin: public, Hornbook reads it and never writes to it, and only the owner publishes there, by hand; hb-private: private workflow route/m);
+  assert.match(applied.stdout, /^next: commit the setup and push it to the private route only: git push hb-private main; hb and agents never push to origin: only the owner publishes there, by hand \(guide: A private workflow remote\)$/m);
   for (const out of [guidance, applied.stdout]) assert.ok(!out.includes(s.privateRepo) && !out.includes(s.publicRepo), 'no remote URL is shown');
   saveSetup(s, applied.stdout, 'Set up Hornbook');
   untouched();

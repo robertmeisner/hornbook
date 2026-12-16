@@ -408,8 +408,8 @@ const printSetup = (setup) => { for (const line of setupLines(setup)) console.lo
 // The lines hb apply ends with: save the setup when there is some, then check the project.
 export const applyNext = (result) => [
   ...(result.setup?.commands?.length ? ['next: save the setup: run the commands listed under "Setup files to save", in order'] : []),
-  // On a private route the saved setup goes to the private integration branch only (DH-1076).
-  ...(result.privatePush ? [`next: commit the setup and push it to the private route only: git push ${result.privatePush.alias} ${result.privatePush.branch ?? '<branch>'}; never push Hornbook files or refs to origin`] : []),
+  // On a private route the saved setup goes to the private integration branch only (DH-1076); only the owner publishes to origin (DH-2230).
+  ...(result.privatePush ? [`next: commit the setup and push it to the private route only: git push ${result.privatePush.alias} ${result.privatePush.branch ?? '<branch>'}; hb and agents never push to origin: only the owner publishes there, by hand (guide: A private workflow remote)`] : []),
   'next: hb doctor',
 ];
 

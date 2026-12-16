@@ -58,6 +58,7 @@ import { claudeAccount, holdRefusal, holdsForWorkflow, launchHoldDomain, recorde
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
 import { chainOf, custodyHold, custodyOf, resumableFailure, selectSuccessor, settlementHold } from './quota-failover.mjs';
 import { refuseWhileConsoleLive } from './answer-console.mjs';
+import { groomUnwanted } from './groom-wanted.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -2408,7 +2409,12 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   } else if (task && kind === 'hornbook-groom') {
     // A groom must keep its PO; its owner may still be unnamed until acceptance.
     // Match load-task before any model step and give per-task recovery without changing default roles.
-    const shown = taskScript(project, ['show', task, '--json']);
+    const pumped = env.HB_PUMP_GROOM === '1';
+    const shown = taskScript(project, ['show', task, '--json'], pumped ? { env: { ...process.env, HB_FETCH_WINDOW: '0' } } : undefined);
+    // A groom the pump started checks at launch that the task still waits for one: approved, paused or held since the
+    // pump chose it, it starts nothing and records no refusal (DH-2241). A groom started by hand is not checked here.
+    const unwanted = pumped && groomUnwanted(shown.derived);
+    if (unwanted) return { noWork: { status: 'no-work', verdict: 'no-work', problems: [], recorded: null, message: `${task} no longer waits for a groom: ${unwanted.text}; nothing launched` } };
     // A closed task takes no groom until its PO reopens it.
     if (shown.derived?.stage === 'CLOSED') throw refused(`${task} is closed; nothing to groom. Its PO reopens it with hb task reopen ${task} --channel "<words>" --as <po>`, 'task-closed');
     if (!shown.meta?.po) throw refused(`${task} has no product owner yet, and a groom proposal must keep the one it has. Nothing launched. Its product owner (by default the agent that set the harness up) sets po in this task's file and saves it under its own name: hb task save ${task} --as <the product owner>. If the product owner is a person, they save it as themselves; an agent uses its own assigned role and actor. If authority is missing, ask the authorized role holder or the person who must supply it; never appoint yourself or act as that person. This per-task repair needs no change to role defaults. An unnamed owner does not block grooming; acceptance still needs an owner in force through the existing onboarding rules. hb task next-step ${task} shows the existing role recovery. Then run again`, 'roles-missing');
@@ -2810,6 +2816,8 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
     } else {
       // The read-only report changes nothing, so a stale task branch is reported, never refreshed here (DH-1182).
       const checked = preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env, refreshStale: false, profile });
+      // The same line a launch prints when a groom the pump started finds the task no longer waiting (DH-2241).
+      if (checked.noWork) lines.push(checked.noWork.message);
       // The same line the run preparation prints: the effort this task's hornbook-task run would apply and its source.
       if (kind === 'hornbook-task' && task && checked.effortCard !== undefined) lines.push(effortLine(runEffort(project, release, selection, task, checked.effortCard)));
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
@@ -3148,6 +3156,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     launch = kind === INTEGRATE
       ? launchIntegrate(project, { task, actor, noWorktree, listRuns: () => archonJson(project, ['workflow', 'runs', '--limit', '1000']) }) : null;
     pre = launch ? { message: launch.message, integration: launch.integration } : preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env: process.env, prepareSteps: true, reserveRefresh: guardedTaskLaunch?.reserveRefresh, profile, profileSelection: selection, profileResolved: true });
+    if (pre.noWork) return { noWork: pre.noWork };
     if (guardedTaskLaunch?.revalidateSource && !noWorktree) {
       const ref = pre.baseTip ?? (task ? route.ref(pre.base) : fetchBranch(project, pre.base, route).ref);
       if (!ref) throw deferredLaunch('cannot verify the launch source on ' + route.alias + '; check the base branch and retry');

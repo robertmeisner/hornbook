@@ -24,6 +24,8 @@ When the task no longer waits, the launch starts no Archon run, records no refus
 
 `<why>` is, for example, `it is READY`, `it is REFINING and PAUSED`, `it is held from grooming (<reason>)` or `it is in the fast lane and waits only for its PO's approval`. `hb run hornbook-groom --task <id> --preflight` with the marker set prints the same line.
 
+A program that starts grooms passes `--json` and gets the no-work object with this line as its `message`; it reads `status`, never the line, as [reading what a launch printed](run-no-work.md) says.
+
 The pump treats the answer as a skip: it says `the groom of <id> started nothing: <line>` once per task and reason, asks the coordinator nothing, and decides about the task afresh in a later cycle.
 
 ## What it leaves alone

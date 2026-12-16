@@ -451,6 +451,8 @@ test('DH-1065: the CLI catches positional task IDs before launching or checking 
   await t.test('positional groom, self-test, custom and message-file input can pass preflight', () => {
     task(w.project, ['init', '--prefix', 'APP'], { as: 'claude:coord' });
     for (let n = 1; n <= 7; n++) task(w.project, ['new', `Task ${n}`], { as: 'claude:coord' });
+    // A positional groom is the --task groom (DH-2251), which needs the task's product owner.
+    refine(w.project, 'APP-7', 'claude:coord');
     const note = path.join(w.root, 'note.txt');
     writeFile(note, 'APP-7 note from a file\n');
     for (const args of [
@@ -469,7 +471,6 @@ test('DH-1065: the CLI catches positional task IDs before launching or checking 
     assert.deepEqual([plain.status, plain.stdout], [flagged.status, flagged.stdout]);
   });
   await t.test('an explicit task keeps the positional note in the launch payload', () => {
-    refine(w.project, 'APP-7', 'claude:coord');
     makeReady(w.project, 'APP-7');
     task(w.project, ['claim', 'APP-7'], { as: 'codex:w1' });
     const args = ['hornbook-task', '--task', 'APP-7', '--as', 'codex:w1', 'APP-8 follow-up'];

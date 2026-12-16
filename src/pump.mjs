@@ -995,8 +995,9 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (result !== false) continue;
     }
     const build = n.stage === 'IMPLEMENTING' || n.action?.startsWith('repair:') ? last('hornbook-task', n.id) : null;
-    // An ended build still being recorded gets neither its retry nor the last-build request yet (DH-2237).
-    if (build && ['completed', 'failed'].includes(build.status) && !recorded.has(build.id) && beingRecorded(build)) continue;
+    // An ended build still being recorded gets neither its retry nor any request yet, at any stage (DH-2237, DH-2240).
+    const ended = last('hornbook-task', n.id);
+    if (ended && ['completed', 'failed'].includes(ended.status) && !recorded.has(ended.id) && beingRecorded(ended)) continue;
     if (build && await retryClassified(n, build)) continue;
     // A REVIEW task with a completed conflict repair is asked after repairConflicts(), which may start its recheck (DH-2147).
     if (n.stage === 'REVIEW' && !build && last(CONFLICT_RUN, n.id)?.status === 'completed') { afterRepairs.push(n); continue; }

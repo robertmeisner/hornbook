@@ -313,6 +313,8 @@ test('two clones adopt the same private ledger and keep public refs and snapshot
 test('the ledger reads a packed private integration ref with a non-breaking space', () => {
   const { project, privateRepo } = fixture();
   const branch = 'release/stable\u00a0';
+  // A private route copies only the branches hb reads (DH-2250); the manifest names this one.
+  writeJsonFile(project, 'hornbook.json', { ...manifest, integration: { allow: [{ target: branch, actors: [COORD.as] }] } });
   const route = resolveWorkflowRoute(project, workflowConfig(project, ledgerGit), ledgerGit);
   const ref = route.ref(branch);
   const head = git(privateRepo, 'rev-parse', 'main');

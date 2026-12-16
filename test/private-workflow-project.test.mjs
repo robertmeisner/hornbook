@@ -214,6 +214,9 @@ test('hb apply refuses an unmarked installed task script once a private route is
   // The operator then sets the private route: workflowRemote is not part of the build, so apply rebuilds the active release.
   fs.writeFileSync(file, `${JSON.stringify({ ...manifest, workflowRemote }, null, 2)}\n`);
   git(s.project, 'push', '-q', REMOTE, 'main');
+  // The origin route's backlog/ is not the private route's checkout: apply's early check refuses it (DH-2223), so the
+  // operator moves it aside as that refusal advises, and the marker check is what refuses next.
+  fs.renameSync(path.join(s.project, 'backlog'), path.join(s.root, 'backlog-aside'));
   fs.rmSync(s.trace, { force: true });
   const before = publicRefs(s);
   refused(hb(s, ['apply', '--as', COORD]), /release shop-1\.0\.0's backlog payload lacks the split-routing marker/);

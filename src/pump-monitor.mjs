@@ -3,6 +3,7 @@
 // It only reads Archon, Git and the state folder; its only writes are under monitor/ (monitor.json, monitor.log,
 // monitor.key and the feed). It never starts, stops or changes the pump or a run.
 import { spawn } from 'node:child_process';
+import { performance } from 'node:perf_hooks';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -24,6 +25,9 @@ const HANDOFF_MS = 5 * MINUTE;
 const STALL_FLOOR_MS = 10 * MINUTE;
 const LANDING_GRACE_MS = 10 * MINUTE;
 const READS_EVERY_MS = 5 * MINUTE;
+// DH-2258: a wall gap this much longer than the process gap between two polls is a computer asleep or paused.
+const PAUSE_MS = 2 * MINUTE;
+const PAUSES_KEPT = 10;
 const PROBE_MS = 2000;
 const NO_LISTENER = new Set(['ECONNREFUSED', 'ENOENT']);
 const IN_FLIGHT = new Set(['running', 'pending']);
@@ -43,13 +47,15 @@ export function readStatusFile(project) {
 
 // The pump's one state, the first that applies. status: readStatusFile's answer; holder: probePump's (null for none,
 // { pid } with pid null when unknown, an Error when the probe failed); inFlight: { runs } from the last good runs read,
-// or null; limits.checkSeconds: the release's check limit; now: milliseconds. Holds come from the status's held list
-// (holdsOf), or from `verified`, the holds the monitor loop keeps until a read proves them clear.
-export function classifyPump(status, holder, inFlight, { checkSeconds = 3600 } = {}, now = Date.now(), verified = null) {
+// or null; limits.checkSeconds: the release's check limit; limits.pauses: the monitor's recorded pauses (DH-2258); now:
+// milliseconds. Holds come from the status's held list (holdsOf), or from `verified`, the holds the monitor loop keeps
+// until a read proves them clear.
+export function classifyPump(status, holder, inFlight, { checkSeconds = 3600, pauses = [] } = {}, now = Date.now(), verified = null) {
   const known = status && !(status instanceof Error) ? status : null;
   const { unknown, ...seen } = holdsOf(known);
   const holds = verified ?? seen.holds;
-  const out = (state, reason) => ({ state, reason, holds, unknown });
+  let note = '';
+  const out = (state, reason) => ({ state, reason: `${reason}${note}`, holds, unknown });
   if (holder instanceof Error) return out('unavailable', holder.message);
   if (status instanceof Error) return out('unavailable', status.message);
   if (known && known.schema !== 1) return out('unavailable', `the pump status file has an unknown schema (${JSON.stringify(known.schema ?? null)})`);
@@ -66,14 +72,36 @@ export function classifyPump(status, holder, inFlight, { checkSeconds = 3600 } =
     return out('unavailable', `${who} holds the lock but has not written its status yet (the file is pump ${known.pid}'s)`);
   }
   const interval = Number.isFinite(known.intervalMs) && known.intervalMs > 0 ? known.intervalMs : MINUTE;
-  const cycleAge = age(known.lastCycleAt ?? known.startedAt, now);
+  const since = known.lastCycleAt ?? known.startedAt;
+  const cycleAge = age(since, now);
   const landingOk = known.landingSince && age(known.landingSince, now) < checkSeconds * 1000 + LANDING_GRACE_MS;
-  if (cycleAge > Math.max(3 * interval, STALL_FLOOR_MS) && !landingOk) return out('stalled', `no completed cycle for ${minutes(cycleAge)} minutes`);
+  const limit = Math.max(3 * interval, STALL_FLOOR_MS);
+  // DH-2258: the time the computer slept since the cycle started is not the pump's silence.
+  const { pausedMs, last } = pausedSince(pauses, Date.parse(since));
+  const awake = cycleAge - pausedMs;
+  const named = last && `computer asleep or paused from ${last.from} to ${last.to}`;
+  if (awake > limit && !landingOk) {
+    return out('stalled', named ? `no completed cycle for ${minutes(awake)} minutes awake, not counting the ${named}` : `no completed cycle for ${minutes(cycleAge)} minutes`);
+  }
+  if (named && cycleAge > limit && !landingOk) note = `; ${named}`;
   const running = (inFlight?.runs ?? []).filter((r) => IN_FLIGHT.has(r.state));
   if (running.length) return out('working', `${running.length} run${running.length === 1 ? '' : 's'} in flight: ${running.map((r) => r.id).join(' ')}`);
   if (known.landingSince) return out('working', `landing since ${known.landingSince}`);
   if (holds.length) return out('quota-held', holds.map((h) => `${h.route} held until ${h.until ?? 'no reset'}`).join('; '));
   return out('idle', inFlight ? 'no run in flight' : 'no run in flight known (runs unreadable)');
+}
+
+// The recorded pauses' time after `start` (ms): each counts by its paused length, at most its span's part after start.
+// { pausedMs, last }: the sum and the latest pause that counts, or null when none does. Malformed entries count nothing.
+function pausedSince(pauses, start) {
+  let pausedMs = 0, last = null;
+  for (const p of Array.isArray(pauses) ? pauses : []) {
+    const counted = Math.min(Number(p?.pausedMs), Date.parse(p?.to) - Math.max(Date.parse(p?.from), start));
+    if (!(counted > 0)) continue;
+    pausedMs += counted;
+    if (!last || Date.parse(p.to) > Date.parse(last.to)) last = p;
+  }
+  return { pausedMs, last };
 }
 
 // A status's held list: an entry with a route is one hold, an { unknown: true } entry is no hold and is listed in unknown.
@@ -218,9 +246,14 @@ function verifiedHolds(known, last) {
 // DH-2233: each tick also reads the installed hb code (hbCode) into state.hbInstalled; on a tick with no release restart,
 // when it and state.hb (the code the monitor started on) are known and differ and no restart onto it failed yet, it hands
 // over the same way with detail `hb <old> -> <new>`. A failed restart records the code it tried as restartFailed.hb.
+// DH-2258: each tick reads processNow (a clock that stops while the computer sleeps) beside now. When the wall clock moved
+// PAUSE_MS further than it since the last tick, the tick records the pause in state.pauses (the latest 10), appends one
+// `resumed` event and writes monitor.json at once, before its reads; the classifier counts the pump's silence without it.
+// A caller that injects only now gets now as the process clock too, so it sees no pause.
 export async function monitorLoop(project, {
   activeRelease = () => primaryRelease(project), restart = null, hbCode = installedHb,
   io = defaultIo, every = MINUTE, ticks = Infinity, signal, limits = limitsOf(project), now = Date.now,
+  processNow = now === Date.now ? () => performance.now() : now,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log,
   append = (event) => appendEvent(project, event, { now: () => new Date(now()).toISOString() }),
   state = { pid: process.pid, startedAt: new Date(now()).toISOString(), lastPollAt: null, release: activeReleaseOf(project), hb: hbCode() },
@@ -260,11 +293,24 @@ export async function monitorLoop(project, {
     state.restartFailed = { ...failed, reason };
     return false;
   }
-  let first = true, pump = null, statusKey, readAt = -Infinity, inFlight = null, runs = null, lane, holds = null;
+  const save = () => {
+    try { writeJson(path.join(monitorDir(project), 'monitor.json'), state); recover('monitor.json'); } catch (e) { fail('monitor.json', e.message); }
+  };
+  let first = true, pump = null, statusKey, readAt = -Infinity, inFlight = null, runs = null, lane, holds = null, last = null;
   for (let tick = 0; tick < ticks && !signal?.aborted; tick++) {
     if (tick) { await sleep(every); if (signal?.aborted) break; }
-    const t = now();
+    const t = now(), clock = processNow();
     if (queue.length) flush();
+    const pausedMs = last ? Math.round((t - last.t) - (clock - last.clock)) : 0;
+    if (pausedMs >= PAUSE_MS) {
+      const pause = { from: new Date(last.t).toISOString(), to: new Date(t).toISOString(), pausedMs };
+      state.pauses = [...(state.pauses ?? []), pause].slice(-PAUSES_KEPT);
+      const detail = `computer asleep or paused from ${pause.from} to ${pause.to} (${minutes(pausedMs)} minutes)`;
+      add({ kind: 'monitor', state: 'resumed', detail });
+      log(`resumed: ${detail}`);
+      save();
+    }
+    last = { t, clock };
     const installed = hbCode();
     if (installed) state.hbInstalled = installed;
     const moved = !!(installed && state.hb?.fingerprint && installed.fingerprint !== state.hb.fingerprint);
@@ -314,7 +360,7 @@ export async function monitorLoop(project, {
         holds = next;
       }
       // The pump is judged only on its own profile's holds; another profile's stay remembered for their release events.
-      const c = classifyPump(status, holder, inFlight, limits, t, holds && [...holds.values()].filter((h) => h.profile === known?.profile));
+      const c = classifyPump(status, holder, inFlight, { ...limits, pauses: state.pauses }, t, holds && [...holds.values()].filter((h) => h.profile === known?.profile));
       if (first) {
         add({ kind: 'monitor', state: 'started', detail: `${c.state}: ${c.reason}` });
         log(`pump ${c.state}: ${c.reason}`);
@@ -327,7 +373,7 @@ export async function monitorLoop(project, {
       recover('tick');
     } catch (e) { fail('tick', firstLine(e?.message ?? e)); }
     state.lastPollAt = new Date(t).toISOString();
-    try { writeJson(path.join(monitorDir(project), 'monitor.json'), state); recover('monitor.json'); } catch (e) { fail('monitor.json', e.message); }
+    save();
   }
 }
 
@@ -459,9 +505,12 @@ export async function stopMonitor(project, { waitMs = 15000, answerMs = 60000 } 
 export async function monitorStatus(project, { io = defaultIo, now = Date.now(), limits = limitsOf(project) } = {}) {
   const answer = await askMonitor(project);
   let monitor = { state: 'not running' };
-  if (answer?.pid) {
-    let json = {};
+  // DH-2258: the pauses a running monitor recorded, read also while it is busy in the read that follows a wake.
+  let json = {};
+  if (answer?.pid || answer?.busy) {
     try { json = JSON.parse(fs.readFileSync(path.join(monitorPath(project), 'monitor.json'), 'utf8')) ?? {}; } catch { /* not written yet */ }
+  }
+  if (answer?.pid) {
     monitor = { state: 'running', pid: answer.pid, lastPollAt: json.lastPollAt ?? null };
     // DH-2217: a monitor still on another release than the primary checkout's active one, and why its own restart failed.
     const active = typeof json.release === 'string' ? primaryRelease(project) : null;
@@ -480,7 +529,7 @@ export async function monitorStatus(project, { io = defaultIo, now = Date.now(),
   const status = io.readStatus(project);
   const holder = await io.probe(project);
   const read = io.readInFlight(project);
-  const pump = classifyPump(status, holder, 'runs' in read.unavailable ? null : { runs: read.runs }, limits, now);
+  const pump = classifyPump(status, holder, 'runs' in read.unavailable ? null : { runs: read.runs }, { ...limits, pauses: json.pauses }, now);
   const known = status && !(status instanceof Error) ? status : null;
   // DH-1758: how the pump was started, for the brief's pump line; null without a status file that records it.
   // DH-2148: an Economy pump's pool caps, with builds its build role's places (capped, or else the pool total).

@@ -8,6 +8,7 @@
 // no selected finding even when it adds blockers, starts the code adjudication of that recorded recheck's findings, and
 // confirms one that accepts every one of them, so the repair build follows (DH-1865).
 import { pumpStarts } from './pump-starts.mjs';
+import { groomUnwanted } from './groom-wanted.mjs';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -1194,14 +1195,14 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       // PO approved meanwhile is no longer REFINING, so its stage is read again here. An unreadable stage starts nothing.
       let fresh;
       try { fresh = io.status(t.id); } catch (e) { tell(`status:${t.id}`, `${t.id}'s stage could not be read again (${e.message.slice(0, 200)}); this pump starts no groom of it now`); continue; }
-      if (fresh?.stage !== 'REFINING' || fresh.condition) {
+      const unwanted = groomUnwanted(fresh);
+      if (unwanted?.kind === 'stage') {
         tell(`stage:${t.id}:${fresh?.stage}:${fresh?.condition ?? ''}`, `${t.id} is ${fresh?.stage ?? 'of no known stage'}${fresh?.condition ? ` and ${fresh.condition}` : ''} now, no longer REFINING with no condition as this cycle's list said; this pump skips its groom`);
         continue;
       }
-      if (fresh.groomHold) { holdOf(fresh); continue; }
+      if (unwanted?.kind === 'hold') { holdOf(fresh); continue; }
       // A confirmed lane skips grooming when only the PO's approval is missing.
-      const ready = fresh.gates?.find((gate) => gate.into === 'READY');
-      if (fresh.fastLane?.selected && ready?.reasons.length === 1 && ready.reasons[0] === 'no PO approval for the current version') continue;
+      if (unwanted) continue;
       if (fresh.fastLaneProposal?.eligible) {
         need(`fast-lane:${t.id}`, `inspect the fast-lane proposal for ${t.id}, then confirm with ${fresh.fastLaneProposal.command}`);
         continue;
@@ -1223,6 +1224,11 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         const result = await inTurn('groom', 'hornbook-groom', t.id, { detail: { answer } });
         if (result === true) ng++;
         if (result === WAITING || result === BLOCKED) memo.tried.delete(key);
+        // The launch found the task no longer waiting for a groom (DH-2241): a skip, and a later cycle decides afresh.
+        if (answer?.noWork) {
+          tell(`groom-no-work:${t.id}:${answer.noWork}`, `the groom of ${t.id} started nothing: ${answer.noWork}`);
+          memo.tried.delete(key);
+        }
       });
     }
   }
@@ -1874,6 +1880,10 @@ export function proposalOf(reply) {
 
 // The pump's READY write; --unless-held goes last, so an older task script that lacks it records nothing (DH-2160).
 export const readyArgs = (id, version, channel, actor) => ['ready', id, '--channel', channel, '--expect-version', version, '--as', actor, '--json', '--unless-held'];
+// The environment of a pump start: a build carries its claim receipt, and a groom the marker that has its launch check
+// the task still waits for a groom (DH-2241). Undefined when neither applies, so the start inherits this one's.
+export const pumpStartEnv = (workflow, receipt, env = process.env) => receipt || workflow === 'hornbook-groom'
+  ? { ...env, ...(receipt && { HB_PUMP_CLAIM_RECEIPT: receipt }), ...(workflow === 'hornbook-groom' && { HB_PUMP_GROOM: '1' }) } : undefined;
 export const startArgs = (workflow, task, actor, profile, subject) => ['run', workflow, ...(task === undefined ? [] : ['--task', task]), '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', subject ?? 'task'] : workflow === 'hornbook-recheck' ? ['--subject', 'code'] : []), ...(profile === undefined ? [] : ['--profile', profile])];
 
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
@@ -1990,14 +2000,12 @@ export function projectIo(project, actor) {
     },
     // An explicit profile goes to every fresh run's own hb run; a run that exists keeps the one it started with.
     async start(workflow, task, receipt, profile, subject, onSpawn) {
-      const env = receipt ? { ...process.env, HB_PUMP_CLAIM_RECEIPT: receipt } : undefined;
-      const r = await hb(runAsync, startArgs(workflow, task, actor, profile, subject), 10 * 60000, env, onSpawn);
+      const r = await hb(runAsync, startArgs(workflow, task, actor, profile, subject), 10 * 60000, pumpStartEnv(workflow, receipt), onSpawn);
       return pumpStartResult(r);
     },
     // The preflight of a start a workflow plugin refusal stopped (DH-2197): the same arguments, profile and claim receipt.
     async probe(workflow, task, receipt, profile, subject) {
-      const env = receipt ? { ...process.env, HB_PUMP_CLAIM_RECEIPT: receipt } : undefined;
-      const r = await hb(runAsync, [...startArgs(workflow, task, actor, profile, subject), '--preflight'], 10 * 60000, env);
+      const r = await hb(runAsync, [...startArgs(workflow, task, actor, profile, subject), '--preflight'], 10 * 60000, pumpStartEnv(workflow, receipt));
       return pumpProbeResult(r);
     },
     propose(n) {

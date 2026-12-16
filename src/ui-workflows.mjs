@@ -1035,7 +1035,7 @@ table.runs tr.selected{background:var(--chroma-soft)}
 table.runs tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
 table.runs tbody tr:has(.sign-running){position:relative}
 .run-link{font-weight:600}.sub{margin-top:2px;color:var(--muted);font-size:var(--text-xs)}
-details.run-id{margin-top:2px;color:var(--muted);font-size:var(--text-xs)}details.run-id>summary{cursor:pointer}details.run-id code{overflow-wrap:anywhere}
+details.run-id{margin:2px 0 var(--space-2);color:var(--muted);font-size:var(--text-xs)}details.run-id>summary{cursor:pointer}details.run-id code{overflow-wrap:anywhere}
 details.fold{margin:8px 0 0}
 .when time[title],.dash{cursor:help}.dash{color:var(--muted)}
 .run-step .live-dot{margin-right:6px;vertical-align:middle;color:var(--accent)}

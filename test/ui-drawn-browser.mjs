@@ -1,8 +1,8 @@
-// DH-1661: a headless Chrome or Chromium for test/ui-drawn.test.mjs. Not a test file; `npm test` runs only files named
-// *.test.mjs. The lookup, the DevTools-protocol driver and the rules are hb ui inspect's (src/ui-inspect.mjs, DH-1943,
-// DH-1977); this helper reads HB_TEST_UI_BROWSER and HB_TEST_REAL_HOME, keeps the browser profile in the test temp folder,
-// and measure draws a page at one width and colour scheme and returns the defects hb ui inspect's rules and its own four
-// rules find.
+// DH-1661: a headless Chrome or Chromium for test/ui-drawn.test.mjs and (DH-2219) test/ui-drawn-runs.test.mjs. Not a
+// test file; `npm test` runs only files named *.test.mjs. The lookup, the DevTools-protocol driver and the rules are hb ui
+// inspect's (src/ui-inspect.mjs, DH-1943, DH-1977); this helper reads HB_TEST_UI_BROWSER and HB_TEST_REAL_HOME, keeps the
+// browser profile in the test temp folder, measure draws a page at one width and colour scheme and returns the defects hb
+// ui inspect's rules and its own four rules find, and drawn does so at every width and scheme.
 import * as shared from '../src/ui-inspect.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -24,6 +24,16 @@ export const measure = (browser, url, { width, scheme }) => shared.withPage(brow
   ...(await evaluate(`(${shared.rules})()`)).findings.map(({ rule, element, detail }) => ({ rule, selector: element, detail })),
   ...await evaluate(`(${defects})()`),
 ]);
+
+// Draws url at every width in every colour scheme and returns each defect as { view, rule, selector, detail, line }, the
+// line `<view> <width> <scheme> <rule>: <selector> <detail>`.
+export async function drawn(browser, view, url, { widths = [1440, 390], schemes = ['light', 'dark'] } = {}) {
+  const lines = [];
+  for (const width of widths) for (const scheme of schemes) {
+    for (const d of await measure(browser, url, { width, scheme })) lines.push({ view, ...d, line: `${view} ${width} ${scheme} ${d.rule}: ${d.selector} ${d.detail}` });
+  }
+  return lines;
+}
 const features = (scheme, motion = 'reduce') => [{ name: 'prefers-color-scheme', value: scheme }, { name: 'prefers-reduced-motion', value: motion }];
 
 // Draws url as measure does, with `motion` the prefers-reduced-motion value, and returns what `fn(arg)` gives inside the

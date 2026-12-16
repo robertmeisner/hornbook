@@ -13,7 +13,7 @@ import http from 'node:http';
 import path from 'node:path';
 import test, { after, before, describe } from 'node:test';
 import { makeReady, refine, setup, snapshot, task } from './backlog-helpers.mjs';
-import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
+import { drawn, findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { bigLedger, boxFor, install, optionsFor, output, readyUrl } from './ui-page-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { statePath } from '../src/names.mjs';
@@ -36,15 +36,18 @@ const ROUTES = REGISTERED.flatMap(({ id, label }) => (id === 'tasks'
   : [[label, `/p/shop/${id}`]]));
 
 const LONG = 'keep every read-only page of the selected project small, fast to open and easy to read for a person on a phone or a wide window';
-// DH-1 waits on a question, DH-2 is READY and claimed, DH-3 READY and DH-4 an idea; every title and description is long.
+// DH-2219: a path-like run of letters and digits with no space, hyphen, slash or dot, so the browser has no place to break it.
+const UNBROKEN = 'NodeModulesHornbookDrawnPathSegment'.repeat(3);
+// DH-1 waits on a question, DH-2 is READY and claimed, DH-3 READY and DH-4 an idea; every title and description is long,
+// and DH-1's title and its note each hold the unbreakable run.
 const fixture = () => snapshot('ui-drawn-shop', () => {
   const p = setup(0);
-  for (let i = 1; i <= 4; i += 1) task(p.project, ['new', `Drawn task ${i}: ${LONG}`], { as: 'claude:coord' });
+  for (let i = 1; i <= 4; i += 1) task(p.project, ['new', `Drawn task ${i}: ${LONG}${i === 1 ? ` ${UNBROKEN}` : ''}`], { as: 'claude:coord' });
   for (const id of ['DH-1', 'DH-2', 'DH-3']) refine(p.project, id, 'claude:coord', { description: `${id} should ${LONG}. `.repeat(6) });
   makeReady(p.project, 'DH-2');
   makeReady(p.project, 'DH-3');
   task(p.project, ['claim', 'DH-2'], { as: 'codex:dh-worker-with-a-long-name' });
-  task(p.project, ['lesson', `A long note: ${LONG}`, '--task', 'DH-1'], { as: 'claude:coord' });
+  task(p.project, ['lesson', `A long note: ${LONG} ${UNBROKEN}`, '--task', 'DH-1'], { as: 'claude:coord' });
   return p;
 });
 
@@ -105,14 +108,7 @@ const skip = lookup.reason ?? false;
 let browser = null;
 let page = null;
 // Draws url at both widths in both schemes and returns each defect as `<view> <width> <scheme> <rule>: <selector> <detail>`.
-async function drawn(view, url) {
-  if (lookup.error) throw lookup.error;
-  const lines = [];
-  for (const width of WIDTHS) for (const scheme of SCHEMES) {
-    for (const d of await browser.measure(url, { width, scheme })) lines.push({ view, ...d, line: `${view} ${width} ${scheme} ${d.rule}: ${d.selector} ${d.detail}` });
-  }
-  return lines;
-}
+const draw = (view, url) => { if (lookup.error) throw lookup.error; return drawn(browser, view, url, { widths: WIDTHS, schemes: SCHEMES }); };
 
 // The suite's own hooks end the page and the browser when its cases end, failed ones included, before the file's
 // leak check runs.
@@ -134,7 +130,7 @@ describe('every view, drawn', { skip }, () => {
 
   for (const [view, address] of ROUTES) {
     test(`${view} is drawn at 1440 and 390 px in light and dark without a sideways scroll, cut-off, overlapping or broken words, a covered bubble, small text, a column off-screen, a cramped title or a line cramped above a box`, async () => {
-      const found = await drawn(view, new URL(address, page.url).toString());
+      const found = await draw(view, new URL(address, page.url).toString());
       const open = found.filter((d) => !EXCEPTIONS.some((x) => x.view === view && x.rule === d.rule));
       assert.deepEqual(open.map((d) => d.line), [], `${view} breaks the drawn-page rules`);
     });
@@ -187,7 +183,7 @@ describe('every view, drawn', { skip }, () => {
     const server = http.createServer((req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(planted); });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     t.after(() => new Promise((resolve) => server.close(resolve)));
-    const found = await drawn('planted', `http://127.0.0.1:${server.address().port}/`);
+    const found = await draw('planted', `http://127.0.0.1:${server.address().port}/`);
     for (const width of WIDTHS) for (const scheme of SCHEMES) {
       const at = (rule, element) => found.filter((d) => d.line.startsWith(`planted ${width} ${scheme} ${rule}: `) && d.selector.endsWith(element));
       assert.equal(at('sideways-scroll', 'html').length, 1, `${width} ${scheme}: the 2000 px row scrolls the page sideways`);

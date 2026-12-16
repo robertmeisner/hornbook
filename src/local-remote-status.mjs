@@ -51,15 +51,17 @@ export function localRemoteStatus(project) {
   }
 }
 
-// Doctor's one origin: line; only other-path names the re-adoption section.
+// Doctor's one origin: line; only other-path names the re-adoption section, and a hosted URL names no folder.
 export function localRemoteLine({ status, actual, canonical }) {
   const mine = `${canonical}, the folder hb init --local-remote makes for this checkout`;
-  const where = actual ?? 'a URL, not a local folder';
+  const tail = 'hb upgrade pushes nothing to it and hb uninstall --all never deletes it';
   return {
-    managed: `origin: managed ${actual}, the folder hb init --local-remote makes for this checkout`,
-    'other-path': `origin: other-path ${actual} is a local remote hb made for another checkout path, not ${mine}; hb upgrade pushes nothing to it; to re-adopt it see ${READOPT_SECTION}`,
-    unmanaged: `origin: unmanaged ${where} is not ${mine}; hb upgrade pushes nothing to it and hb uninstall --all never deletes it`,
-    ambiguous: `origin: ambiguous ${where}: origin has several URLs, a different push URL, a URL rewrite rule or a remote helper, or cannot be read; it is not taken as ${mine}`,
-    none: `origin: none; hb init --local-remote would make ${canonical}`,
+    managed: `origin: managed: ${actual}, the folder hb init --local-remote makes for this checkout`,
+    'other-path': `origin: other-path: ${actual} is a local remote hb made for another checkout path, not ${mine}; hb upgrade pushes nothing to it; to re-adopt it see ${READOPT_SECTION}`,
+    unmanaged: actual === null
+      ? `origin: unmanaged: a hosted URL, not a local remote made by hb init --local-remote; ${tail}`
+      : `origin: unmanaged: ${actual} is not ${mine}; ${tail}`,
+    ambiguous: `origin: ambiguous: ${actual === null ? '' : `${actual}; `}origin has several URLs, a different push URL, a URL rewrite rule or a remote helper, or cannot be read; it is not taken as ${mine}`,
+    none: `origin: none: hb init --local-remote would make ${canonical}`,
   }[status];
 }

@@ -16,7 +16,7 @@ A project with no hosting service can keep its shared copy in a bare repository 
 | `ambiguous` | Origin has several URLs, a push URL that differs, a matching `insteadOf` or `pushInsteadOf` rule or a remote helper, or cannot be read. |
 | `none` | The project has no origin. |
 
-`actual` is origin's folder, or nothing for a hosted URL, so a URL's credentials never reach the line; `canonical` is the folder `hb init --local-remote` makes for this checkout path. Doctor prints no size or LFS object count, to stay quick; the commands in [Git LFS data](#git-lfs-data-checkouts-worktrees-clones-and-bares) measure them.
+`actual` is origin's folder, or nothing for a hosted URL, so a URL's credentials never reach the line; `canonical` is the folder `hb init --local-remote` makes for this checkout path. The line puts a colon after the status word, and for a hosted URL it names neither origin's folder nor the canonical folder: it reads `origin: unmanaged: a hosted URL, not a local remote made by hb init --local-remote; ...`. Doctor prints no size or LFS object count, to stay quick; the commands in [Git LFS data](#git-lfs-data-checkouts-worktrees-clones-and-bares) measure them.
 
 ## Moving or renaming a checkout
 

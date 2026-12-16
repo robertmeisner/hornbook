@@ -63,7 +63,7 @@ test('two places hold two hb children and prevent a third claim', async t => {
   });
   t.mock.method(ChildProcess.prototype, 'spawn', function ({ args }) {
     const id = args[5];
-    assert.deepEqual(args.slice(2), ['run', 'hornbook-task', '--task', id, '--as', actor, '--project', TEST_TMP]);
+    assert.deepEqual(args.slice(2), ['run', 'hornbook-task', '--task', id, '--as', actor, '--json', '--project', TEST_TMP]);
     this.stdout = new PassThrough();
     this.stderr = new PassThrough();
     this.pid = firstPid + p.pending.size;

@@ -1,14 +1,17 @@
 // DH-2226: after a landing on a private workflow route, the line hb prints for the finished integration run's worktree
 // names the route, says hb does not clean up there and, only when the candidate is on the route's target, names the
 // two Git commands that remove the worktree and its branch. Nothing is removed and the public origin is untouched.
+// DH-2234: a worktree holding leftover files gets the forced command and the files' names, and the printed commands
+// work as printed; on Windows the worktree command allows long paths.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { git, makeProject } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { PRIVATE, privateRoute } from './private-route-fixture.mjs';
-import { retireRun } from '../src/clean.mjs';
+import { retireRun, worktreeRemoveCommand } from '../src/clean.mjs';
 import { fetchBranch } from '../src/archon.mjs';
 import { statePath } from '../src/names.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -83,7 +86,7 @@ test('a candidate on the private target: the line names the route and the two co
   const l = landing(s, { onTarget: true });
   const before = publicRefs(s);
   const lines = retireRun(s.project, l.run, l.wt);
-  assert.equal(worktreeLine(lines, l.wt), `kept worktree ${l.wt}: hb does not clean up on the private workflow route ${PRIVATE}; the candidate is on ${PRIVATE} main: remove it with git worktree remove ${l.wt} and git branch -D ${l.branch}`);
+  assert.equal(worktreeLine(lines, l.wt), `kept worktree ${l.wt}: hb does not clean up on the private workflow route ${PRIVATE}; the candidate is on ${PRIVATE} main: remove it with ${worktreeRemoveCommand(l.wt)} and git branch -D ${l.branch}`);
   nothingRemoved(s, l, before);
 });
 
@@ -96,4 +99,37 @@ test('a candidate not on the private target: the line says it stays and names no
   assert.equal(line, `kept worktree ${l.wt}: hb does not clean up on the private workflow route ${PRIVATE}; the candidate ${l.candidate} is not on ${PRIVATE} main, so it stays`);
   assert.ok(!line.includes('git branch -D'));
   nothingRemoved(s, l, before);
+});
+
+test('a candidate on the private target with a leftover file: the line names the file and the forced command', () => {
+  const s = setup();
+  const l = landing(s, { onTarget: true });
+  fs.writeFileSync(path.join(l.wt, 'left.txt'), 'left\n');
+  const before = publicRefs(s);
+  const lines = retireRun(s.project, l.run, l.wt);
+  assert.equal(worktreeLine(lines, l.wt), `kept worktree ${l.wt}: hb does not clean up on the private workflow route ${PRIVATE}; the candidate is on ${PRIVATE} main, and the worktree holds 1 uncommitted or untracked files that are not part of the landing (left.txt): remove it and them with ${worktreeRemoveCommand(l.wt, { force: true })} and git branch -D ${l.branch}`);
+  nothingRemoved(s, l, before);
+});
+
+test('the two commands the line names work as printed and leave the candidate on the private main', () => {
+  const s = setup();
+  const l = landing(s, { onTarget: true });
+  fs.writeFileSync(path.join(l.wt, 'left.txt'), 'left\n');
+  const line = worktreeLine(retireRun(s.project, l.run, l.wt), l.wt);
+  const m = / with (git .+) and (git branch -D \S+)$/.exec(line);
+  assert.ok(m, line);
+  for (const cmd of [m[1], m[2]]) {
+    const [bin, ...args] = cmd.split(' ');
+    const r = spawnSync(bin, args, { cwd: s.project, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, `${cmd}: ${r.stderr}`);
+  }
+  assert.ok(!fs.existsSync(l.wt), 'the worktree folder is gone');
+  assert.equal(git(s.project, 'branch', '--list', l.branch), '', 'the branch is gone');
+  assert.equal(spawnSync('git', ['merge-base', '--is-ancestor', l.candidate, 'refs/heads/main'], { cwd: s.privateRepo, windowsHide: true }).status, 0, 'the private main holds the candidate');
+});
+
+test('the worktree removal command allows long paths on Windows only', () => {
+  assert.equal(worktreeRemoveCommand('/w/x', { force: true, platform: 'win32' }), 'git -c core.longpaths=true worktree remove --force /w/x');
+  assert.equal(worktreeRemoveCommand('/w/x', { force: true, platform: 'linux' }), 'git worktree remove --force /w/x');
+  assert.equal(worktreeRemoveCommand('/w/x', { platform: 'linux' }), 'git worktree remove /w/x');
 });

@@ -18,7 +18,7 @@ const CONSUMER = /^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/;
 const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
 
 // The Git directory a checkout's own .git names: a folder, or a gitdir: pointer file.
-function gitDirOf(checkout) {
+export function gitDirOf(checkout) {
   const dot = path.join(checkout, '.git');
   if (fs.statSync(dot).isDirectory()) return dot;
   return path.resolve(checkout, fs.readFileSync(dot, 'utf8').replace(/[\r\n]+$/, '').replace(/^gitdir: /, ''));

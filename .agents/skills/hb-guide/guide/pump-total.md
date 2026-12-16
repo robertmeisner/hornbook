@@ -7,7 +7,7 @@
 **What takes a place.** Before each start, claim and handoff the pump counts the occupied places afresh from the cycle's run list and hb's pending-launch records, each run or task once:
 
 - every live, paused or stale run of the project, of any workflow, also one started by hand and an integration run;
-- every active run that cannot be attributed to a repository;
+- every active run that cannot be attributed to a repository, except a run that another project's run records name: the pump names that project and the run takes no place;
 - every task hb's records show being launched (a launch proof with no run, or a launch line from the last five minutes whose run the run list does not yet show ended) that no counted run names;
 - each pending build or groom the pump started, even before a launch record appears. A matching launch record, child log or live run uses the same place. The pump claims tasks one at a time and starts builds first. With two free places it can start two tasks together, up to four when space allows.
 - every other launch Archon has not named yet;

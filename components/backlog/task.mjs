@@ -110,9 +110,12 @@ function ledgerCommit(opts) {
   return opts.noFetch || recent() ? tip(call.project, call.route) : fetchLedger(call.project, call.route);
 }
 
+// No ledger on the read route: in a worktree whose route is refused (DH-2224), init is refused too, so name that refusal (DH-2235).
+const noLedger = () => new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; ${call.routeMismatch ? call.manifestError.message : 'run hb task init'}`);
+
 function load(opts) {
   const commit = opts[LEDGER_COMMIT] ?? (opts.ref ? git(call.project, ['rev-parse', '--verify', '--end-of-options', `${opts.ref}^{commit}`]).out : ledgerCommit(opts));
-  if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; run hb task init`);
+  if (!commit) throw noLedger();
   if (opts.ref && call.route.key) {
     const head = ledgerCommit(opts);
     if (!head || !git(call.project, ['merge-base', '--is-ancestor', commit, head], { allowFail: true }).ok) {
@@ -175,7 +178,7 @@ const sizeOf = (t, hb) => taskSize({ ...t, title: t.meta.title }, hb);
 // The last fetched ledger, read without a fetch, a ref update or a cache write: the repository does not change.
 function loadLocal(opts) {
   const commit = tip(call.project, call.route);
-  if (!commit) throw new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; run hb task init`);
+  if (!commit) throw noLedger();
   const [files, order] = ledgerFiles(readLedger(call.project, commit, null));
   return wrap(buildModel(files, order), commit, { ...opts, readOnly: true });
 }
@@ -1045,7 +1048,7 @@ const activeEntry = (log, id) => {
 // One ledger commit that appends one event. build(log, today) returns the event, or throws to refuse.
 function logWrite(opts, actor, build) {
   return write(opts, actor, (model, files) => {
-    if (!model.commit) throw new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; run hb task init`);
+    if (!model.commit) throw noLedger();
     const ev = build(replay(files.get(LOG_FILE) ?? ''), utcDay(model.now));
     return { message: `Optimisation ${ev.id}: ${ev.event}`, result: ev.id, changes: [[LOG_FILE, `${files.get(LOG_FILE) ?? ''}${JSON.stringify(ev)}\n`]] };
   });
@@ -1145,7 +1148,7 @@ const goalCommands = {
     const actor = makeActor(opts, call.env);
     const cycle = currentCycle();
     const res = write(opts, actor, (model, files) => {
-      if (!model.commit) throw new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; run hb task init`);
+      if (!model.commit) throw noLedger();
       if (!Number.isFinite(Date.parse(model.now))) throw new Error(`not a date or time: ${model.now}`);
       const text = files.get(REVIEW_FILE) ?? '';
       const ev = { id: nextReviewId(readReviews(text)), time: new Date(model.now).toISOString(), actor: actor.id, cycle, answers };
@@ -1908,7 +1911,10 @@ const commands = {
     // So does a --prefix that differs from the ledger's: write() decides on a fresh read whether it still can apply.
     const differs = base && !opts.dryRun && opts.prefix !== undefined && (load({ ...opts, noFetch: true }).config.task_prefix ?? 'TASK') !== opts.prefix;
     if (!base || opts.dryRun || differs) {
-      if (opts.adopt && !base) return print(opts, { ledger: null }, `no ledger on ${routeName()}; nothing to adopt`);
+      if (opts.adopt && !base) {
+        if (call.routeMismatch) return print(opts, { ledger: null, refused: call.manifestError.message }, `no ledger on ${routeName()}; nothing to adopt: ${call.manifestError.message}`);
+        return print(opts, { ledger: null }, `no ledger on ${routeName()}; nothing to adopt`);
+      }
       const actor = makeActor(opts, call.env);
       let kept = null;
       write(opts, actor, (model, files) => {
@@ -5120,6 +5126,7 @@ function prepare(args, sync) {
   assertStoreSeparate(call.project, call.env.HB_HOME ?? os.homedir());
   const config = workflowConfig(call.project, git);
   call.manifestError = config.manifestError;
+  call.routeMismatch = !!config.routeMismatch;
   // A pinned origin snapshot may be read with GIT_DIR from a folder without .git, as hb clean did before DH-1906.
   const pinnedSnapshot = config.alias === 'origin' && cmd === 'list' && opts.ref && !commonDir(call.project);
   if (!pinnedSnapshot) guardWorkflowGitContext(call.env);

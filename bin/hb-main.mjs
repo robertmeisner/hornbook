@@ -1,4 +1,4 @@
-import { adoptBacklog, applyNext, applyProject, printApply } from '../src/apply.mjs';
+import { adoptBacklog, applyNext, applyProject, printApply, syncNext } from '../src/apply.mjs';
 import { bench } from '../src/bench.mjs';
 import { replaySetText, selectReplaySet } from '../src/bench-replay-select.mjs';
 import { gradeAttempt, gradeText, validateSet, validateText } from '../src/bench-replay-grade.mjs';
@@ -856,8 +856,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     async sync() {
       await recoverRelease(project);
       const tools = await installTools(project);
-      show({ tools, ...syncLocal(project), backlog: adoptBacklog(project) });
-      toStderr('next: hb doctor');
+      const backlog = adoptBacklog(project);
+      show({ tools, ...syncLocal(project), backlog });
+      for (const line of syncNext(backlog)) toStderr(line);
     },
     // What the active release changed for agents against the release before it (or --since).
     changes() {

@@ -1,6 +1,6 @@
 # Hornbook guide: When a finished run is still being recorded
 
-When a build or groom ends, the process that started it records the result while it holds the run's record lock. [`hb pump`](parallel.md#keeping-the-places-full) now waits for that recording to finish instead of calling the run blocked, counting a wasted check or releasing it as if a restart had cut it off.
+When a build or groom ends, the process that started it records the result while it holds the run's record lock. [`hb pump`](parallel.md#keeping-the-places-full) waits for that recording to finish instead of calling the run blocked, counting a wasted check or releasing it as cut off by a restart.
 
 On a busy machine the recording can take a minute or more. Before, a pump that looked at the run in that window could print `not recorded ... its check failed (run ... is being recorded by process ...)`, count that check toward the three that end in a `NEEDS COORDINATOR:` line, or, for a run Archon still showed as running, print `released run ...` and say it starts the groom or build again.
 

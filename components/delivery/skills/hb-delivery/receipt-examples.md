@@ -6,6 +6,8 @@ Use supported workflows first. These examples are only for unavailable workflows
 
 `grill.json`: `{ "findings": [{ "id": "G1", "severity": "blocker", "text": "<evidence and defect>" }] }`
 
+A Grill of a repaired version names the earlier findings it checked and found resolved: `{ "findings": [], "rechecked": ["<receipt file>#<id>"] }`, each reference as `hb task findings <id> --subject task` prints it. A hand Grill or recheck by an independent reviewer clears only the should findings it names; blockers still need an adjudication, a PO answer or a groom round's reviewer.
+
 `hb task record APP-1 grill --file grill.json --as <independent-reviewer>`
 
 ## Review

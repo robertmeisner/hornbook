@@ -129,6 +129,6 @@ test('the release report counts interrupted runs apart and leaves them out of bu
   assert.deepEqual({ builds: rel.builds, passed: rel.passed, blocked: rel.blocked, interrupted: rel.interrupted },
     { builds: 2, passed: 1, blocked: 1, interrupted: 1 });
   const text = formatReport(report);
-  assert.ok(text.includes('Release | Builds | Passed | Passed first time | Paused | Blocked | Interrupted | Not applicable | Harness | Provider | Task | Unclassified'), text);
+  assert.ok(text.includes('Release | Builds | Passed | Passed first time | Paused | Blocked | Interrupted | Fast-lane stops | Not applicable | Harness | Provider | Task | Unclassified'), text);
   assert.ok(text.split('\n').some((line) => line.startsWith('rel-1 | 2 | 1 |')), text);
 });

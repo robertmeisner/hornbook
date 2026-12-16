@@ -60,7 +60,7 @@ test('the day table shows the day\'s fast-lane stops after its probe blocks, 0 f
   assert.equal(row('hornbook-groom').fastLaneStops, 0);
   const text = formatReport(data).split('\n');
   assert.ok(text[1].includes('| Probe blocks | Fast-lane stops | Median wall ms |'), text[1]);
-  assert.ok(text.includes('2026-11-07 | hornbook-task | 3 | 0 | 0 | 0 | 2 | – | – | – | – | – | – | –'), text.join('\n'));
+  assert.ok(text.includes('2026-11-07 | hornbook-task | 3 | 0 | 0 | 0 | 2 | 3600000 | – | – | – | – | – | –'), text.join('\n'));
 });
 
 test('hb metrics lists fast-lane stops as stopped incidents of their own cause, never as failures', () => {

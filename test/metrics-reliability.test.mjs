@@ -91,7 +91,7 @@ test('causes fixture gives each incident one recorded cause and keeps raw diagno
   const result = report(f.project);
   const [p] = result.projects;
   assert.deepEqual(series(p.current, 'reliability.causes', 'cause'), {
-    'provider-limit': 1, 'project-spend': 1, 'launch-failure': 1, 'coordinator-stop': 1, 'operator-stop': 1, duplicate: 2, unclassified: 2,
+    'provider-limit': 1, 'project-spend': 1, 'launch-failure': 1, 'coordinator-stop': 1, 'fast-lane-stop': 0, 'operator-stop': 1, duplicate: 2, unclassified: 2,
   });
   assert.deepEqual(incidents(p.current), { failed: 6, paused: 0, stopped: 3 });
   for (const output of [formatMetrics(result), JSON.stringify(result)]) assert.doesNotMatch(output, /PRIVATE_/);
@@ -154,7 +154,7 @@ test('coverage fixture shows unavailable counts without a journal and zero count
   const json = JSON.parse(JSON.stringify(result));
   const reliability = p => p.current.rows.filter(r => r.measureId.startsWith('reliability.'));
   const [gone, none] = json.projects;
-  assert.equal(reliability(gone).length, 12);
+  assert.equal(reliability(gone).length, 13);
   for (const r of reliability(gone)) assert.deepEqual([r.value, r.eligibleCount, r.sourceCoverage], [null, null, 'unavailable']);
   for (const r of reliability(none)) assert.deepEqual([r.value, r.eligibleCount, r.sourceCoverage], [0, 0, 'complete']);
   const text = formatMetrics(result).split('\n');

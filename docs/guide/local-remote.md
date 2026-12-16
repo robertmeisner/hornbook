@@ -51,6 +51,8 @@ Any other checkout that cloned the old folder keeps naming it; point it at the n
 
 A bare kept on another disk, or anywhere outside the store's `remotes/`, reads `unmanaged`. hb treats it as any other origin: `hb upgrade` never pushes its activation there, `hb uninstall --all` never deletes the folder, and `hb clean` keeps its `hb/` branches (`origin is not the local remote`). Moving the bare into the store by hand under another name does not make it managed either; only the canonical folder does.
 
+`hb init` does not warn that such an origin could be public. When every push URL of origin reaches a bare repository on this machine, it prints one line naming the folder instead: `origin is a bare repository on this machine: <folder>. Hornbook keeps the hb/backlog ledger and hb/task/* branches there, as on any origin.` A hosted URL, a network share (a path starting with `//` or `\\`, or a `file://` URL with a host), a checkout that is not bare, a push URL hb cannot read, or one such target beside the local bare keeps the warning `warn: origin could be public`. A network drive mounted as a local path, such as an NFS mount or a mapped drive letter, reads as local, so `hb init` names it with the neutral line; check who can reach such a folder yourself.
+
 ## Git LFS data: checkouts, worktrees, clones and bares
 
 Which copies share the large media and which hold a second full copy:

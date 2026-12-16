@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.596.
+Applies to builder 0.12.597.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -387,6 +387,12 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Which declines count](guide/groom-declines.md#which-declines-count)
   - [What the groom does with them](guide/groom-declines.md#what-the-groom-does-with-them)
   - [What it leaves alone](guide/groom-declines.md#what-it-leaves-alone)
+- [`guide/agent-pool-continue.md`](guide/agent-pool-continue.md): With `agentPool.continue`, a pooled Codex agent can pick up another run's recent, short conversation of the same workflow step, so the earlier text is read at the provider's cached price instead of the full price a fresh start pays.
+  - [The setting](guide/agent-pool-continue.md#the-setting)
+  - [How a conversation is carried](guide/agent-pool-continue.md#how-a-conversation-is-carried)
+  - [What the wrapper changes](guide/agent-pool-continue.md#what-the-wrapper-changes)
+  - [The record of each place](guide/agent-pool-continue.md#the-record-of-each-place)
+  - [Providers in this project's profiles](guide/agent-pool-continue.md#providers-in-this-projects-profiles)
 
 ## Subscription quota
 

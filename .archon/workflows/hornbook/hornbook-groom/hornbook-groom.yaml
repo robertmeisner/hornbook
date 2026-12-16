@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.596 02f9099887da911f9d33af90d944dc7fdc5df6d03de5a9a3054839d57a466b56
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.597 a90cf76e96bb358baeb6c8a9257609459b62475ac4f57fdb52e4628d869660b4
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-groom "$ARGUMENTS"
 
   - id: load
@@ -63,7 +63,6 @@ nodes:
     skills: [hb-guide]
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/draft-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Engineering guidance
 
       These rules apply to code and tests; the last paragraph applies to any work. Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
@@ -114,6 +113,7 @@ nodes:
       The run-text size budget is `size.budget` in task.json. The size counts the title line, Description, Scope, Excluded, the paths, permissions, environment and dependencies fields, Acceptance Criteria, Definition of Done and Implementation Plan with their labels and list numbering, but not the other fields, Open Questions or Notes. Repair by replacing or tightening text rather than only adding. When $ARTIFACTS_DIR/split-state.json says open and the task cannot fit, or the split rule above applies, split it: write a short parent in $ARTIFACTS_DIR/proposal.md and the complete children in $ARTIFACTS_DIR/split/<k>.md (k = 1, 2, ...), each with id <task id>.<k>, the task's po and owner, every front-matter list written inline, such as `paths: ['a.mjs', 'test/a.test.mjs']`, and within the budget. The parent must have acceptance criteria naming its children, a definition of done, and an ordered delivery plan for the children. Write the split drafts again in every round that still splits; the previous round's are in $ARTIFACTS_DIR/rounds/<n-1>/split/, where <n-1> is the highest round number under $ARTIFACTS_DIR/rounds/. When it says fixed, write no split drafts: tighten the text and move what does not fit into Excluded, and put a material: question for the coordinator in Open Questions if it still cannot fit. An over-budget draft comes back as the SIZE blocker.
 
       Do not edit the repository or the backlog/ folder. If you create a file to cite as evidence, such as a command's request, result or exit code, write it under $ARTIFACTS_DIR/step-evidence/draft-r1/ and cite that path, never a file in the OS temporary folder, which cleanup deletes after the run. Do not run the scripts in .archon/workflows/hornbook/.shared/; the workflow's own steps check your draft.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/draft-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: check-proposal-r1
     # hb:about Checks that the draft is a well formed task before reviewers spend time on it. It must be a valid task file with the same id, PO and owner that the task script reads back whole.
@@ -187,7 +187,6 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-structure-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Project shape
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
@@ -218,6 +217,7 @@ nodes:
       In every round, when $ARTIFACTS_DIR/context-pack.md has a `## Product owner declines` section, report as a blocker any part of the draft that keeps what a decline refused, citing the decline's version and date.
 
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-structure-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: grill-risk-r1
     # hb:about A second reviewer, in parallel, looks for anything a builder would have to guess. That covers owners, paths, permissions, risks and missing checks.
@@ -264,7 +264,6 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-risk-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Project shape
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
@@ -294,6 +293,7 @@ nodes:
       In every round, when $ARTIFACTS_DIR/context-pack.md has a `## Product owner declines` section, report as a blocker any part of the draft that keeps what a decline refused, citing the decline's version and date.
 
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-risk-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   # On the combined grill route grill-risk is skipped, so the save runs when every reviewer that ran completed.
   - id: save-grills-r1
@@ -346,8 +346,8 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/synthesize-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       In round 1 you start fresh; a later round continues its own previous round. Your whole answer is the JSON object of this step's output format: a findings list whose items each have an id, a severity (blocker, should or nit) and a text. Write no report file and no Markdown, and start no reviewers or subagents. Merge only this round's two files, $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json (a round with one combined grill has only the first), and deduplicate their findings; do not carry forward a finding from your earlier synthesis that neither file reports. Keep each finding's strongest severity and reference the original ids in the text. Keep `kind: question` on a merged finding only when every finding merged into it has it. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Keep the quoted words a finding starts with. Do not edit anything.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/synthesize-r1.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: save-synthesis-r1
     # hb:about Saves the merged findings and counts the serious ones, which decide whether another round runs.
@@ -382,7 +382,6 @@ nodes:
     skills: [hb-guide]
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/draft-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Engineering guidance
 
       These rules apply to code and tests; the last paragraph applies to any work. Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
@@ -433,6 +432,7 @@ nodes:
       The run-text size budget is `size.budget` in task.json. The size counts the title line, Description, Scope, Excluded, the paths, permissions, environment and dependencies fields, Acceptance Criteria, Definition of Done and Implementation Plan with their labels and list numbering, but not the other fields, Open Questions or Notes. Repair by replacing or tightening text rather than only adding. When $ARTIFACTS_DIR/split-state.json says open and the task cannot fit, or the split rule above applies, split it: write a short parent in $ARTIFACTS_DIR/proposal.md and the complete children in $ARTIFACTS_DIR/split/<k>.md (k = 1, 2, ...), each with id <task id>.<k>, the task's po and owner, every front-matter list written inline, such as `paths: ['a.mjs', 'test/a.test.mjs']`, and within the budget. The parent must have acceptance criteria naming its children, a definition of done, and an ordered delivery plan for the children. Write the split drafts again in every round that still splits; the previous round's are in $ARTIFACTS_DIR/rounds/<n-1>/split/, where <n-1> is the highest round number under $ARTIFACTS_DIR/rounds/. When it says fixed, write no split drafts: tighten the text and move what does not fit into Excluded, and put a material: question for the coordinator in Open Questions if it still cannot fit. An over-budget draft comes back as the SIZE blocker.
 
       Do not edit the repository or the backlog/ folder. If you create a file to cite as evidence, such as a command's request, result or exit code, write it under $ARTIFACTS_DIR/step-evidence/draft-r2/ and cite that path, never a file in the OS temporary folder, which cleanup deletes after the run. Do not run the scripts in .archon/workflows/hornbook/.shared/; the workflow's own steps check your draft.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/draft-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: check-proposal-r2
     # hb:about Checks that the draft is a well formed task before reviewers spend time on it. It must be a valid task file with the same id, PO and owner that the task script reads back whole.
@@ -517,7 +517,6 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-structure-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Project shape
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
@@ -548,6 +547,7 @@ nodes:
       In every round, when $ARTIFACTS_DIR/context-pack.md has a `## Product owner declines` section, report as a blocker any part of the draft that keeps what a decline refused, citing the decline's version and date.
 
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-structure-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: grill-structure-fresh-r2
     # hb:about A reviewer who did not write the task checks that its goal is clear, its scope complete and its criteria observable. It also rechecks open findings.
@@ -594,7 +594,6 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-structure-fresh-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Project shape
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
@@ -625,6 +624,7 @@ nodes:
       In every round, when $ARTIFACTS_DIR/context-pack.md has a `## Product owner declines` section, report as a blocker any part of the draft that keeps what a decline refused, citing the decline's version and date.
 
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-structure-fresh-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: grill-risk-r2
     # hb:about A second reviewer, in parallel, looks for anything a builder would have to guess. That covers owners, paths, permissions, risks and missing checks.
@@ -671,7 +671,6 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-risk-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Project shape
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
@@ -701,6 +700,7 @@ nodes:
       In every round, when $ARTIFACTS_DIR/context-pack.md has a `## Product owner declines` section, report as a blocker any part of the draft that keeps what a decline refused, citing the decline's version and date.
 
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-risk-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   # On the combined grill route grill-risk is skipped, so the save runs when every reviewer that ran completed.
   - id: grill-risk-fresh-r2
@@ -748,7 +748,6 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-risk-fresh-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Project shape
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
@@ -778,6 +777,7 @@ nodes:
       In every round, when $ARTIFACTS_DIR/context-pack.md has a `## Product owner declines` section, report as a blocker any part of the draft that keeps what a decline refused, citing the decline's version and date.
 
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-risk-fresh-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   # On the combined grill route grill-risk is skipped, so the save runs when every reviewer that ran completed.
   - id: save-grills-r2
@@ -834,8 +834,8 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/synthesize-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       In round 1 you start fresh; a later round continues its own previous round. Your whole answer is the JSON object of this step's output format: a findings list whose items each have an id, a severity (blocker, should or nit) and a text. Write no report file and no Markdown, and start no reviewers or subagents. Merge only this round's two files, $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json (a round with one combined grill has only the first), and deduplicate their findings; do not carry forward a finding from your earlier synthesis that neither file reports. Keep each finding's strongest severity and reference the original ids in the text. Keep `kind: question` on a merged finding only when every finding merged into it has it. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Keep the quoted words a finding starts with. Do not edit anything.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/synthesize-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: synthesize-fresh-r2
     # hb:about An AI model merges the reviewers' findings into one list without repeats, for the writer to repair from.
@@ -867,8 +867,8 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/synthesize-fresh-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       In round 1 you start fresh; a later round continues its own previous round. Your whole answer is the JSON object of this step's output format: a findings list whose items each have an id, a severity (blocker, should or nit) and a text. Write no report file and no Markdown, and start no reviewers or subagents. Merge only this round's two files, $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json (a round with one combined grill has only the first), and deduplicate their findings; do not carry forward a finding from your earlier synthesis that neither file reports. Keep each finding's strongest severity and reference the original ids in the text. Keep `kind: question` on a merged finding only when every finding merged into it has it. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Keep the quoted words a finding starts with. Do not edit anything.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/synthesize-fresh-r2.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: save-synthesis-r2
     # hb:about Saves the merged findings and counts the serious ones, which decide whether another round runs.
@@ -905,7 +905,6 @@ nodes:
     skills: [hb-guide]
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/draft-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Engineering guidance
 
       These rules apply to code and tests; the last paragraph applies to any work. Work toward the approved outcome with the smallest complete change. Before changing code, trace callers, tests, config and user-visible effects. Reuse project patterns. Preserve validation, error handling and data. Check ownership before editing new paths. Paths and plans guide. Scope and exclusions bind.
@@ -956,6 +955,7 @@ nodes:
       The run-text size budget is `size.budget` in task.json. The size counts the title line, Description, Scope, Excluded, the paths, permissions, environment and dependencies fields, Acceptance Criteria, Definition of Done and Implementation Plan with their labels and list numbering, but not the other fields, Open Questions or Notes. Repair by replacing or tightening text rather than only adding. When $ARTIFACTS_DIR/split-state.json says open and the task cannot fit, or the split rule above applies, split it: write a short parent in $ARTIFACTS_DIR/proposal.md and the complete children in $ARTIFACTS_DIR/split/<k>.md (k = 1, 2, ...), each with id <task id>.<k>, the task's po and owner, every front-matter list written inline, such as `paths: ['a.mjs', 'test/a.test.mjs']`, and within the budget. The parent must have acceptance criteria naming its children, a definition of done, and an ordered delivery plan for the children. Write the split drafts again in every round that still splits; the previous round's are in $ARTIFACTS_DIR/rounds/<n-1>/split/, where <n-1> is the highest round number under $ARTIFACTS_DIR/rounds/. When it says fixed, write no split drafts: tighten the text and move what does not fit into Excluded, and put a material: question for the coordinator in Open Questions if it still cannot fit. An over-budget draft comes back as the SIZE blocker.
 
       Do not edit the repository or the backlog/ folder. If you create a file to cite as evidence, such as a command's request, result or exit code, write it under $ARTIFACTS_DIR/step-evidence/draft-r3/ and cite that path, never a file in the OS temporary folder, which cleanup deletes after the run. Do not run the scripts in .archon/workflows/hornbook/.shared/; the workflow's own steps check your draft.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/draft-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: check-proposal-r3
     # hb:about Checks that the draft is a well formed task before reviewers spend time on it. It must be a valid task file with the same id, PO and owner that the task script reads back whole.
@@ -1040,7 +1040,6 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-structure-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Project shape
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
@@ -1071,6 +1070,7 @@ nodes:
       In every round, when $ARTIFACTS_DIR/context-pack.md has a `## Product owner declines` section, report as a blocker any part of the draft that keeps what a decline refused, citing the decline's version and date.
 
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-structure-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: grill-structure-fresh-r3
     # hb:about A reviewer who did not write the task checks that its goal is clear, its scope complete and its criteria observable. It also rechecks open findings.
@@ -1117,7 +1117,6 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-structure-fresh-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Project shape
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
@@ -1148,6 +1147,7 @@ nodes:
       In every round, when $ARTIFACTS_DIR/context-pack.md has a `## Product owner declines` section, report as a blocker any part of the draft that keeps what a decline refused, citing the decline's version and date.
 
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-structure-fresh-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: grill-risk-r3
     # hb:about A second reviewer, in parallel, looks for anything a builder would have to guess. That covers owners, paths, permissions, risks and missing checks.
@@ -1194,7 +1194,6 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-risk-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Project shape
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
@@ -1224,6 +1223,7 @@ nodes:
       In every round, when $ARTIFACTS_DIR/context-pack.md has a `## Product owner declines` section, report as a blocker any part of the draft that keeps what a decline refused, citing the decline's version and date.
 
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-risk-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   # On the combined grill route grill-risk is skipped, so the save runs when every reviewer that ran completed.
   - id: grill-risk-fresh-r3
@@ -1271,7 +1271,6 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-risk-fresh-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       # Project shape
 
       These rules apply to any work kept in git, code or not. A unit of work is a feature, module, chapter, section, topic or data set. The rules keep parallel tasks in different files, so their changes merge without conflicts.
@@ -1301,6 +1300,7 @@ nodes:
       In every round, when $ARTIFACTS_DIR/context-pack.md has a `## Product owner declines` section, report as a blocker any part of the draft that keeps what a decline refused, citing the decline's version and date.
 
       In every round, read $ARTIFACTS_DIR/round/open.json. It lists the task's earlier blocker and should findings that no adjudication has decided: from earlier groom runs, from rechecks and from the earlier rounds of this run, also those found resolved in an earlier draft, because only a check of the current draft counts. Each has its full reference in `ref`, and its `draft`, a path under $ARTIFACTS_DIR, names the draft its citations point into when this machine still holds it. Check each against the current draft. List in rechecked the `ref` of each one you checked and found resolved, exactly as written there; leave out one you did not check or that is not resolved. Do not report an earlier finding again: an unresolved one stays open as it was recorded, and only a reference you name in rechecked leaves the READY list. Report only new problems as new findings, with ids that none of the listed findings uses.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/grill-risk-fresh-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   # On the combined grill route grill-risk is skipped, so the save runs when every reviewer that ran completed.
   - id: save-grills-r3
@@ -1357,8 +1357,8 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/synthesize-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       In round 1 you start fresh; a later round continues its own previous round. Your whole answer is the JSON object of this step's output format: a findings list whose items each have an id, a severity (blocker, should or nit) and a text. Write no report file and no Markdown, and start no reviewers or subagents. Merge only this round's two files, $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json (a round with one combined grill has only the first), and deduplicate their findings; do not carry forward a finding from your earlier synthesis that neither file reports. Keep each finding's strongest severity and reference the original ids in the text. Keep `kind: question` on a merged finding only when every finding merged into it has it. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Keep the quoted words a finding starts with. Do not edit anything.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/synthesize-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: synthesize-fresh-r3
     # hb:about An AI model merges the reviewers' findings into one list without repeats, for the writer to repair from.
@@ -1390,8 +1390,8 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/synthesize-fresh-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       In round 1 you start fresh; a later round continues its own previous round. Your whole answer is the JSON object of this step's output format: a findings list whose items each have an id, a severity (blocker, should or nit) and a text. Write no report file and no Markdown, and start no reviewers or subagents. Merge only this round's two files, $ARTIFACTS_DIR/round/grill-structure.json and $ARTIFACTS_DIR/round/grill-risk.json (a round with one combined grill has only the first), and deduplicate their findings; do not carry forward a finding from your earlier synthesis that neither file reports. Keep each finding's strongest severity and reference the original ids in the text. Keep `kind: question` on a merged finding only when every finding merged into it has it. A finding that needs more text in the task says what can be shortened or replaced. A finding that concerns the task file's format names the section markers exactly: <!-- SECTION:DESCRIPTION:BEGIN -->, <!-- SECTION:DESCRIPTION:END -->, <!-- SECTION:HB_SCOPE:BEGIN -->, <!-- SECTION:HB_SCOPE:END -->, <!-- SECTION:HB_EXCLUDED:BEGIN -->, <!-- SECTION:HB_EXCLUDED:END -->, <!-- AC:BEGIN -->, <!-- AC:END -->, <!-- DOD:BEGIN -->, <!-- DOD:END -->, <!-- SECTION:PLAN:BEGIN -->, <!-- SECTION:PLAN:END -->, <!-- SECTION:HB_QUESTIONS:BEGIN -->, <!-- SECTION:HB_QUESTIONS:END -->, <!-- SECTION:NOTES:BEGIN -->, <!-- SECTION:NOTES:END -->, <!-- SECTION:FINAL_SUMMARY:BEGIN --> and <!-- SECTION:FINAL_SUMMARY:END -->. Do not add findings of your own, and do not decide dispositions. Keep the quoted words a finding starts with. Do not edit anything.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/synthesize-fresh-r3.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: save-synthesis-r3
     # hb:about Saves the merged findings and counts the serious ones, which decide whether another round runs.
@@ -1431,7 +1431,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.596 02f9099887da911f9d33af90d944dc7fdc5df6d03de5a9a3054839d57a466b56
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.597 a90cf76e96bb358baeb6c8a9257609459b62475ac4f57fdb52e4628d869660b4
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
   - id: final-gate # hb:gate

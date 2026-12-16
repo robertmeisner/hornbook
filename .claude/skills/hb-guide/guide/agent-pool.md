@@ -12,6 +12,7 @@ Add `agentPool` to the project's `hornbook.json`:
 
 - `total` is a whole number from 1 to 64: at most that many agent steps of this project run at once.
 - `roles` is optional. Each of its keys, `build`, `small-fix`, `review` and `refine`, is a whole number from 1 to `total` and caps that role on its own; a role without a key waits only on `total`.
+- `continue` is optional and lets a Codex agent continue another run's idle conversation of the same step; see [continuing an idle Codex conversation](agent-pool-continue.md).
 - Any other key, `other` included, a `total` of 0 or a value that is not a whole number is refused with a message that names `agentPool`, and nothing is launched.
 
 Without `agentPool` nothing changes: the launch keeps the environment it had before. The pool is read from the project's own `hornbook.json` when a run is launched, resumed, adopted or answered, so a change takes effect on the next of these.

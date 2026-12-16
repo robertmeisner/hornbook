@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.596 02f9099887da911f9d33af90d944dc7fdc5df6d03de5a9a3054839d57a466b56
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.597 a90cf76e96bb358baeb6c8a9257609459b62475ac4f57fdb52e4628d869660b4
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-judge "$ARGUMENTS"
 
   - id: evidence
@@ -50,12 +50,12 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/judge.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You have no earlier context and you decide nothing: you judge one accepted task, and a person checks your answers line by line. Read $ARTIFACTS_DIR/evidence.json. It holds the task id, title, version and description, "baseline" and "integrated" (the change that landed for the task runs from the first to the second), "files" (the files that change touched) and "criteria": each acceptance criterion that names no test file, with its number "n" and its "text". Criteria that name a test file are left out on purpose: tests already check them.
 
       Read the landed change with git diff <baseline> <integrated> and any file at the integrated commit with git show <integrated>:<path>, using the values in evidence.json. Judge against that commit, not the current checkout. A page, a document, a picture or a plan is judged by reading what it says or shows at the integrated commit. Run no command that changes a file, a task, a branch or a remote.
 
       Return "answers": exactly one entry for each criterion in evidence.json, with "criterion" set to its number "n", "verdict" one of met, partly met or not met, and "evidence" naming what you saw: the file and line, or the text or part of the change, that shows the criterion met, or what is missing or wrong. Use met only when the change shows every part of the criterion; partly met when it shows some part and lacks another, and say which; not met when it shows none, or when what you need cannot be read, and say what could not be read. Keep each evidence short and concrete, so a person can find what you saw.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/judge.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: save
     # hb:about Saves the judge's answers with the run's records. It writes answer.json in the run's artifacts.
@@ -73,7 +73,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.596 02f9099887da911f9d33af90d944dc7fdc5df6d03de5a9a3054839d57a466b56
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.597 a90cf76e96bb358baeb6c8a9257609459b62475ac4f57fdb52e4628d869660b4
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/judge-evidence.mjs check "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

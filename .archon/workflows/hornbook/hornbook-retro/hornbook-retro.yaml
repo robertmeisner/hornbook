@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.596 02f9099887da911f9d33af90d944dc7fdc5df6d03de5a9a3054839d57a466b56
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.597 a90cf76e96bb358baeb6c8a9257609459b62475ac4f57fdb52e4628d869660b4
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-retro "$ARGUMENTS"
 
   - id: evidence
@@ -55,7 +55,6 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/report.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You have no earlier context. You write a delivery retrospective for the coordinator, who decides what to do with it; you change nothing. Read $ARTIFACTS_DIR/evidence.json. It holds, for the current period and the previous one of the same length, the tasks accepted, rejected, paused and stalled, the failed and repeated runs, the time tasks waited on a person and the runs the coordinator stopped, the recheck receipts, the conflict repairs, the time lost and the cost, with each workflow's runs and cost by day. Its "definitions" say what each count means, "now" lists the tasks paused or stalled today, "sources" says which hb command was read, and each period's "coverage" says whether each hb metrics count is complete, partial or unavailable. A null count means its source could not be read or its "coverage" is unavailable, so say so rather than guessing or reading it as zero. "tasks.paused" counts run pauses, not paused tasks: take the tasks paused today from "now.pausedTasks", where each entry gives the task, the reason recorded when it was paused and since when. Each period's "rejectedTasks" lists the owner's rejections with the reason and the stage the task went back to. "needsCoordinator.decisionWaitMs" counts only the time a person alone holds the deciding role, so 0 is expected where agents hold PO and owner. Each period's "releases" lists every release activation in the period with its time and "conflictRepairs", the conflict repairs that started on that release, and "conflictRepairsOnOtherReleases" counts the period's conflict repairs on releases not activated in it; together they add up to the period's "conflictRepairs". A release activation rewrites generated files under task branches built on an older release, so before you name a cause for a change in conflict repairs between the periods, compare it with the period's activations: say how many repairs started on releases activated in the period and how many on other releases. You may read files in this checkout, the run artifacts of earlier runs, and the hb source, which is the folder above the bin folder of the hb.mjs file the HB_CLI variable names, to explain a cause. Run no command that changes a file, a task or a remote.
 
       Return "report": Markdown with exactly these three second-level headings, in this order:
@@ -68,6 +67,7 @@ nodes:
       - optimisation: a change to how the work runs (efforts, models, workflow steps, pacing). "option" says the change and the measure it should move; "evidence" lists the counts and files it rests on.
       - task: work for the backlog. "title" names the outcome; "description" says what is wrong, what done looks like and the evidence.
       - bug: a defect in hb itself. "title" names it; "rootCause" names the file and line in the hb source and how it fails; "reproduction" gives the smallest steps that show it; "evidence" lists the runs and files that show it happening; "release" is the hb release it was seen on, from the evidence or a run's provenance.json. Propose a bug only when you found its root cause in the hb source; otherwise propose a task to find it.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/report.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: save-report
     # hb:about Saves the retrospective and its proposals with the run's records. Writes retro-report.md and proposals.json in the run's artifacts.
@@ -85,7 +85,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.596 02f9099887da911f9d33af90d944dc7fdc5df6d03de5a9a3054839d57a466b56
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.597 a90cf76e96bb358baeb6c8a9257609459b62475ac4f57fdb52e4628d869660b4
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/retro-evidence.mjs check "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

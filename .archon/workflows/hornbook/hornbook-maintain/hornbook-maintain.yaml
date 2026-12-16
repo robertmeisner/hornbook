@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.596 02f9099887da911f9d33af90d944dc7fdc5df6d03de5a9a3054839d57a466b56
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.597 a90cf76e96bb358baeb6c8a9257609459b62475ac4f57fdb52e4628d869660b4
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-maintain "$ARGUMENTS"
 
   - id: evidence
@@ -60,12 +60,12 @@ nodes:
       additionalProperties: false
     maxBudgetUsd: 9999
     prompt: |
-      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/report.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
       You have no earlier context. You propose maintenance for the coordinator, who decides what to apply; you change nothing. Read $ARTIFACTS_DIR/evidence.json as leads. It holds "disk" (free bytes, bytes lost per hour since the last maintenance run, hours until full, crisis), "topWriters" (the folders whose files grew most in the last 24 hours), "gitLoose" (loose git objects), and one list per kind: "worktrees", "checkTemp", "agentTemp", "gitTemp", "releases" and "runRecords" (paths with bytes and newest change), "processes" (left-over processes with pid and startTime), "claims" (claims idle over 72 hours), "optimisation" (optimisation log entries overdue for a re-test or archive) and "overlaps" (open tasks that share paths). A kind given as { "unavailable": <reason> } could not be read: propose nothing for it. You may read files in this checkout to understand an item. Run no command that changes a file, a task, a process, a branch or a remote.
 
       Return "proposals": one entry per item you would fix, and none for an item that is in use or that you cannot explain. "kind" is the evidence kind of the item: worktrees, checkTemp, agentTemp, gitTemp, releases, runRecords, or process for a processes entry, claim for a claims entry, optimisation and overlap for those lists. "target" is the item's absolute path, its pid, or its id exactly as evidence.json gives it (an overlap's id is "<a>+<b>"). "apply" is the one command the coordinator would run to fix it: removing the path (git worktree remove for a worktree), ending the pid, or, for a ledger kind, said in words: release the idle claim, re-test or archive the optimisation entry, or merge or order the overlapping tasks with hb's own command for it, naming the read that shows the item first (hb task status <id> for a claim or an overlap, the optimisation log's list for an entry). "reason" says in one sentence why it is no longer needed, citing the bytes, age or idle hours. A guard measures every proposal again after you and drops it unless the proofs of its kind pass: a path must belong to this project, be untouched for a day (an hour for git temp files), held open by no process, lose no unpushed or untracked git work and lie under no .hb-keep file; a process must still run with the recorded start time; a ledger item must still be in evidence.json. The guard sets each tier from the kind: lossless (gitTemp), regenerable (checkTemp, releases), orphan (agentTemp, worktrees) and judgment (runRecords, process, claim, optimisation, overlap and any other kind).
 
       Return "sourceFixes": for each of the largest topWriters whose growth a change to hb or to this project would stop (a log that is never rotated, a temporary folder that is never removed), one task proposal: "title" names the outcome, "writer" is the folder from topWriters, and "description" says what writes there, the bytes a day the evidence shows, and what done looks like. Give none when no writer calls for one. Keep every text short: the report quotes it as is.
+      Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/report.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.
 
   - id: save
     # hb:about Saves the proposals with the run's records. Writes draft-proposals.json in the run's artifacts.
@@ -99,7 +99,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.596 02f9099887da911f9d33af90d944dc7fdc5df6d03de5a9a3054839d57a466b56
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.597 a90cf76e96bb358baeb6c8a9257609459b62475ac4f57fdb52e4628d869660b4
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/maintain-guard.mjs check "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

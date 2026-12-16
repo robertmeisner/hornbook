@@ -52,7 +52,9 @@ The figures below were read on 2026-12-16 from the pages named in each row.
 | Claude Code (`claude-personal`, `claude-subscription`, `claude-api`, the Claude steps of `codex-builds`) | No: its system prompt names the working folder | 5 minutes, refreshed free on each use; 1 hour at extra cost | 0.1× the base input price; 0.05× for Claude Opus 5.5 and Sonnet 5.5 | Anthropic's prompt caching page (platform.claude.com/docs/en/build-with-claude/prompt-caching) |
 | Pi with Anthropic models (`pi`) | No: the pool does not wrap Pi steps | Anthropic's rules apply to the requests Pi sends: 5 minutes, refreshed on each use. Pi's own retention setting could not be confirmed, because its documentation site did not load | As for Claude: 0.1× the base input price, 0.05× for Opus 5.5 and Sonnet 5.5 | Anthropic's prompt caching page, as above |
 
-The provider's cache matches the text a request begins with, so a fork read inside the cache lifetime can have its earlier text billed at the cached rate; a real run's `cached_input_tokens` shows whether it was. `idleSeconds` therefore stays below the shortest lifetime the model's provider states. ## Seeing whether carrying pays
+The provider's cache matches the text a request begins with, so a fork read inside the cache lifetime can have its earlier text billed at the cached rate; a real run's `cached_input_tokens` shows whether it was. `idleSeconds` therefore stays below the shortest lifetime the model's provider states.
+
+## Seeing whether carrying pays
 
 `hb metrics` counts a step whose line reads `carried` as its own start, `carried`, never as fresh and never as Archon's `resumed`, and leaves it out of the first-request cache figures of fresh sessions (DH-2266). For each model cohort, and never across cohorts, it shows:
 

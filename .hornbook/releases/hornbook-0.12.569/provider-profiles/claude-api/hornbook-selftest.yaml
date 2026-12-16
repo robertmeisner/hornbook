@@ -1,0 +1,60 @@
+name: hornbook-selftest
+# hb:about Proves, without any AI model, that the harness's safety checks really stop a run. A message with FAIL must fail the required check, and one with REJECT must fail the verdict gate. The coordinator starts it with hb run hornbook-selftest after installing or activating a release, or when blocking is in doubt; it produces the check results and either a passed run or one blocked at the expected gate.
+description: Proves the harness gates without any model. A message containing FAIL fails the required check; a message containing REJECT fails the verdict gate. Either must block every later stage.
+provider: codex
+nodes:
+  - id: provenance # hb:gate
+    # hb:about Checks that the harness is the release this run was built from, so the run can be traced. It records the release in provenance.json.
+    # hb:lane Prepare
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.569 e517dbdd85cf2254cae73998e8c0a3770fc98949edc2aca0635ebffbb1146f1d
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-selftest "$ARGUMENTS"
+      node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
+
+  - id: required-check # hb:gate
+    # hb:about Fails on purpose when asked and otherwise runs the project's checks, to prove that a failing check stops the run. It fails when the message holds FAIL.
+    # hb:lane Checks
+    depends_on: [provenance]
+    bash: |
+      set -euo pipefail
+      message=$(cat "$ARTIFACTS_DIR/message.md")
+      case "$message" in
+        *FAIL*) echo "deliberate failure requested" >&2; exit 7 ;;
+      esac
+      node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" required-check
+
+  - id: structured
+    # hb:about Gives a stand-in reviewer's verdict without an AI model: reject when asked, approve otherwise. It rejects when the message holds REJECT.
+    # hb:lane Checks
+    depends_on: [required-check]
+    output_format:
+      type: object
+      properties:
+        verdict: { type: string, enum: [approve, reject] }
+      required: [verdict]
+      additionalProperties: false
+    bash: |
+      set -euo pipefail
+      message=$(cat "$ARTIFACTS_DIR/message.md")
+      case "$message" in
+        *REJECT*) echo '{"verdict":"reject"}' ;;
+        *) echo '{"verdict":"approve"}' ;;
+      esac
+
+  - id: verdict-gate # hb:gate
+    # hb:about Passes only when the verdict is approve, to prove that a rejecting verdict stops the run.
+    # hb:lane Gates
+    depends_on: [structured]
+    bash: |
+      set -euo pipefail
+      verdict=$structured.output.verdict
+      test "$verdict" = approve
+
+  - id: final-gate # hb:gate
+    # hb:about A last safety check, run only when every earlier step completed. It checks the harness files again.
+    # hb:lane Gates
+    depends_on: [verdict-gate]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.569 e517dbdd85cf2254cae73998e8c0a3770fc98949edc2aca0635ebffbb1146f1d

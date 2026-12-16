@@ -15,6 +15,7 @@ import { checkExecution } from './integrate.mjs';
 import { laneWaiting } from './lane.mjs';
 import { readActive } from './project.mjs';
 import { appendEvent } from './project-events.mjs';
+import { sourceCheckout } from './source-release.mjs';
 import { monitorDir, monitorPath, primaryOf, pumpLockAddress } from './pump-status.mjs';
 
 const HERE = fileURLToPath(import.meta.url);
@@ -160,6 +161,8 @@ function writeJson(file, value) {
 }
 
 const activeReleaseOf = (project) => { try { return readActive(project).release ?? null; } catch { return null; } };
+// DH-2217: the monitor and monitor.json live in the primary checkout, so every release comparison reads its active release.
+const primaryRelease = (project) => { try { return activeReleaseOf(primaryOf(project)); } catch { return null; } };
 // The release's check limit, or an hour when it cannot be read.
 function limitsOf(project) {
   try { return { checkSeconds: checkExecution(project, activeReleaseOf(project))?.limitSeconds ?? 3600 }; } catch { return { checkSeconds: 3600 }; }
@@ -202,7 +205,12 @@ function verifiedHolds(known, last) {
 // only when the status's phase, lastOutput, landingSince or held changed, else at most every 5 minutes, and a failing
 // read is retried no more often than that. The first read is a baseline with one `monitor started` event. Each tick
 // writes monitor.json. `ticks` and `signal` end it; tests inject io, now and sleep.
+// DH-2217: each tick first compares the primary checkout's active release with the one the monitor started on; when both
+// are known, differ and no restart onto it failed yet, it appends `restarting` and calls restart(to), which answers
+// startMonitor's { code, line }. On code 0 a successor is up and the loop ends at once, writing nothing more, and resolves
+// to 'restarted'; otherwise it appends `restart-failed`, records restartFailed and goes on. Without restart it never restarts.
 export async function monitorLoop(project, {
+  activeRelease = () => primaryRelease(project), restart = null,
   io = defaultIo, every = MINUTE, ticks = Infinity, signal, limits = limitsOf(project), now = Date.now,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log,
   append = (event) => appendEvent(project, event, { now: () => new Date(now()).toISOString() }),
@@ -235,6 +243,18 @@ export async function monitorLoop(project, {
     if (tick) { await sleep(every); if (signal?.aborted) break; }
     const t = now();
     if (queue.length) flush();
+    const to = restart && state.release ? activeRelease() : null;
+    if (to && to !== state.release && state.restartFailed?.release !== to) {
+      add({ kind: 'monitor', state: 'restarting', detail: `${state.release} -> ${to}` });
+      log(`restarting: ${state.release} -> ${to}`);
+      let started;
+      try { started = await restart(to); } catch (e) { started = { code: 1, line: firstLine(e?.message ?? e) }; }
+      if (started?.code === 0) { log(`handed over: ${started.line}`); return 'restarted'; }
+      const reason = started?.line ?? 'unknown error';
+      add({ kind: 'monitor', state: 'restart-failed', detail: reason });
+      log(`restart failed: ${reason}`);
+      state.restartFailed = { release: to, reason };
+    }
     try {
       const status = io.readStatus(project);
       if (status instanceof Error) fail('status', status.message); else recover('status');
@@ -299,7 +319,7 @@ async function main([project, every, actor]) {
   const wake = new Set();
   const sleep = (ms) => new Promise((r) => { const timer = setTimeout(done, ms); function done() { clearTimeout(timer); wake.delete(done); r(); } wake.add(done); });
   const stop = () => { control.abort(); for (const done of [...wake]) done(); };
-  const key = randomBytes(32).toString('hex');
+  let key = randomBytes(32).toString('hex');
   let release;
   try { release = await monitorLock(project, key, stop); } catch (e) { log(e.message); process.exitCode = 1; return; }
   const dir = monitorDir(project);
@@ -320,7 +340,24 @@ async function main([project, every, actor]) {
   process.on('SIGHUP', () => {});
   log(`monitor started (process ${process.pid}) by ${actor}, polling every ${Number(every) / 1000} seconds`);
   process.send?.(String(process.pid), () => process.disconnect?.());
-  await monitorLoop(project, { every: Number(every), signal: control.signal, sleep, state, log });
+  // DH-2217: hand over to a successor on the new active release, started as hb monitor start does; when it does not start,
+  // take the socket and a new key back and go on polling, or end when that fails too.
+  const restart = async () => {
+    fs.rmSync(keyFile, { force: true });
+    await release();
+    const started = await startMonitor(project, { actor, every: Number(every) });
+    if (started.code === 0) return started;
+    try {
+      key = randomBytes(32).toString('hex');
+      release = await monitorLock(project, key, stop);
+      fs.writeFileSync(keyFile, key, { mode: 0o600 });
+    } catch (e) {
+      log(`cannot take the monitor back after a failed restart (${started.line}): ${e.message}`);
+      process.exit(1);
+    }
+    return started;
+  };
+  if (await monitorLoop(project, { every: Number(every), signal: control.signal, sleep, state, log, restart }) === 'restarted') process.exit(0);
   try { appendEvent(project, { kind: 'monitor', state: 'stopped', detail: 'stopped by hb monitor stop' }); } catch { /* the feed may be gone */ }
   log('monitor stopped');
   fs.rmSync(keyFile, { force: true });
@@ -351,7 +388,9 @@ export async function startMonitor(project, { actor, every = MINUTE, waitMs = 15
   const logFile = path.join(monitorDir(project), 'monitor.log');
   // The monitor watches from the primary checkout, so removing the linked worktree it was started from never stops it.
   const primary = primaryOf(project);
-  const stager = spawn(process.execPath, ['-e', STAGER, HERE, logFile, primary, String(every), actor], { cwd: primary, detached: true, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  // DH-2217: in an hb source checkout the monitor runs the primary checkout's own file, which each activation moves.
+  const script = sourceCheckout(primary) ? path.join(primary, 'src/pump-monitor.mjs') : HERE;
+  const stager = spawn(process.execPath, ['-e', STAGER, script, logFile, primary, String(every), actor], { cwd: primary, detached: true, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
   // The pid the monitor sends once it holds its socket and wrote its files: then it is up, whatever its first reads take.
   const ready = await new Promise((resolve) => {
     let out = '';
@@ -394,9 +433,15 @@ export async function monitorStatus(project, { io = defaultIo, now = Date.now(),
   const answer = await askMonitor(project);
   let monitor = { state: 'not running' };
   if (answer?.pid) {
-    let lastPollAt = null;
-    try { lastPollAt = JSON.parse(fs.readFileSync(path.join(monitorPath(project), 'monitor.json'), 'utf8')).lastPollAt ?? null; } catch { /* not written yet */ }
-    monitor = { state: 'running', pid: answer.pid, lastPollAt };
+    let json = {};
+    try { json = JSON.parse(fs.readFileSync(path.join(monitorPath(project), 'monitor.json'), 'utf8')) ?? {}; } catch { /* not written yet */ }
+    monitor = { state: 'running', pid: answer.pid, lastPollAt: json.lastPollAt ?? null };
+    // DH-2217: a monitor still on another release than the primary checkout's active one, and why its own restart failed.
+    const active = typeof json.release === 'string' ? primaryRelease(project) : null;
+    if (active && json.release !== active) {
+      monitor.release = { running: json.release, active };
+      if (json.restartFailed?.release === active) monitor.failed = String(json.restartFailed.reason);
+    }
   } else if (answer) monitor = { state: 'not answering', reason: answer.error };
   const status = io.readStatus(project);
   const holder = await io.probe(project);
@@ -414,6 +459,7 @@ export function monitorStatusText(r) {
   const m = r.monitor;
   return [
     m.state === 'running' ? `monitor: running (process ${m.pid}), last poll ${m.lastPollAt ?? 'not yet'}` : `monitor: ${m.state}${m.reason ? ` (${m.reason})` : ''}`,
+    ...(m.release ? [`monitor release: ${m.release.running}, not the active ${m.release.active}; ${m.failed ? `its own restart failed (${m.failed}); ` : ''}restart it with hb monitor stop --as <you>, then hb monitor start --as <you>`] : []),
     `pump: ${r.pump.state}: ${r.pump.reason}`,
     ...r.pump.unknown.map((w) => `hold unknown: ${w}`),
     `last completed cycle: ${r.lastCycleAt ?? 'none'}`,

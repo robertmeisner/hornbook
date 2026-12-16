@@ -21,7 +21,7 @@ fs.writeFileSync(script, `
   const action = ['--check', '--answer', '--handoff'].includes(args[1]);
   const expected = ready ? ['ready', id, '--channel', 'approved', '--expect-version', 'v', '--as', 'claude:po', '--json', '--unless-held']
     : ['run', ...(args[1] === 'hornbook-task' ? ['hornbook-task', '--task', args[3]] : [args[1], id]),
-       '--as', 'claude:po', ...(action ? ['--json'] : []), '--project', process.cwd()];
+       '--as', 'claude:po', ...(action || args[1] === 'hornbook-task' ? ['--json'] : []), '--project', process.cwd()];
   assert.deepEqual(args, expected);
 
   if (id === 'DH-9') { console.error('approval refused'); process.exit(1); }

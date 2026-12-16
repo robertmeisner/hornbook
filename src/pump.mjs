@@ -177,7 +177,8 @@ export function launchOutcomes(project) {
 //   without it every stale run keeps the request line
 //   recording?(runId) -> { host, pid } of a live holder of the run's record lock (recordLockHolder), or null when it is
 //   free; optional, and without it no run is waited for (DH-2232)
-//   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?, profile?, subject?) -> { run } | { noWork } | refusal
+//   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?, profile?, subject?) -> { run } |
+//   { noWork, status: 'no-work' } | { error, unreadable: true } for an exit-0 reply it cannot read | refusal (DH-2246)
 //   propose(n) -> { ids, free, waits }: up to n READY tasks hb task next would claim, the ledger's free places, and the
 //   READY tasks it passed over for a dependency as [{ id, list }] (proposalOf; waits may be missing from a fake), and
 //   holds?: those held back by a claimed task's overlapping paths as [{ id, other, paths }], and held?: those under a start
@@ -592,7 +593,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // A READY build refused on the run list (DH-2205) is not refreshed, which cannot help; its first refusal waits a cycle.
     const runListRefused = runList && s?.error === INVENTORY_REFUSAL;
     if (runListRefused && runList === 'wait') { detail.runListRefused = true; return WAITING; }
-    if (retry && !runListRefused && !s?.run && !s?.noWork && !s?.olderHb && !s?.deferred && !s?.claimChanged && retryFree(task)) {
+    // An unreadable reply may have started a run, so it is never started again this cycle (DH-2246).
+    if (retry && !runListRefused && !s?.run && !s?.noWork && !s?.unreadable && !s?.olderHb && !s?.deferred && !s?.claimChanged && retryFree(task)) {
       const next = retry();
       if (next === HELD) return HELD;
       if (next) s = await start();
@@ -1800,8 +1802,13 @@ export function pumpStartResult(r) {
     if (r.status === 1 && error.startsWith('launch deferred: ')) return { error: error.slice('launch deferred: '.length), deferred: true };
     return { error, claimChanged: /^[A-Za-z][A-Za-z0-9]*-\d+ claim changed before its deferred pump start; nothing launched$/.test(error) };
   }
-  // A started run prints its JSON; a run with nothing to do prints one plain line.
-  try { return { run: JSON.parse(r.stdout).run }; } catch { return { noWork: r.stdout.trim() }; }
+  // Under --json a started run prints its JSON and a launch with nothing to do one object with status no-work
+  // (docs/guide/pump-start-result.md); anything else may hide a started run, so it is an error, never no work (DH-2246).
+  let out;
+  try { out = JSON.parse(r.stdout); } catch { /* read below as unreadable */ }
+  if (typeof out?.run === 'string') return { run: out.run };
+  if (out?.status === 'no-work') return { noWork: String(out.message ?? ''), status: 'no-work' };
+  return { error: `hb run printed output the pump cannot read: ${String(r.stdout).trim().split(/\r?\n/)[0].slice(0, 200)}`, unreadable: true };
 }
 
 // The answer of a refused start's probe, hb run <workflow> --preflight (DH-2197): the same workflow plugin refusal, or
@@ -1886,6 +1893,8 @@ export const readyArgs = (id, version, channel, actor) => ['ready', id, '--chann
 export const pumpStartEnv = (workflow, receipt, env = process.env) => receipt || workflow === 'hornbook-groom'
   ? { ...env, ...(receipt && { HB_PUMP_CLAIM_RECEIPT: receipt }), ...(workflow === 'hornbook-groom' && { HB_PUMP_GROOM: '1' }) } : undefined;
 export const startArgs = (workflow, task, actor, profile, subject) => ['run', workflow, ...(task === undefined ? [] : ['--task', task]), '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', subject ?? 'task'] : workflow === 'hornbook-recheck' ? ['--subject', 'code'] : []), ...(profile === undefined ? [] : ['--profile', profile])];
+// The arguments of the pump's start: startArgs and --json, so a launch with nothing to do answers by status (DH-2246).
+export const pumpLaunchArgs = (...a) => [...startArgs(...a), '--json'];
 
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
 // here is the same code, on the same host snapshot, as hb run --check.
@@ -2001,7 +2010,7 @@ export function projectIo(project, actor) {
     },
     // An explicit profile goes to every fresh run's own hb run; a run that exists keeps the one it started with.
     async start(workflow, task, receipt, profile, subject, onSpawn) {
-      const r = await hb(runAsync, startArgs(workflow, task, actor, profile, subject), 10 * 60000, pumpStartEnv(workflow, receipt), onSpawn);
+      const r = await hb(runAsync, pumpLaunchArgs(workflow, task, actor, profile, subject), 10 * 60000, pumpStartEnv(workflow, receipt), onSpawn);
       return pumpStartResult(r);
     },
     // The preflight of a start a workflow plugin refusal stopped (DH-2197): the same arguments, profile and claim receipt.

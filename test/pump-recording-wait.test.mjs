@@ -2,7 +2,6 @@
 // it, counts a failed check of it, nor releases it as stale while the lock is held; it says so once and looks again next
 // cycle, until it has seen the lock held for 30 minutes. The cycles use a fake io; the last case reads a real lock.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +9,7 @@ import test from 'node:test';
 // A namespace import, so the cases before the helper existed fail on their assertions rather than on the import.
 import * as archon from '../src/archon.mjs';
 import { pumpCycle } from '../src/pump.mjs';
+import { git, run } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-16T03:06:00Z');
@@ -97,15 +97,15 @@ test('a lock held for 30 minutes since the pump first saw it gets today\'s handl
 test('recordLockHolder reads the real lock', async () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'record-lock-'));
   try {
-    assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0);
+    assert.ok(git(dir, 'init', '-q').ok);
     const id = '0d9bd1d2-6a4e-4a43-9e3c-6b0a5d3f2c11';
     assert.equal(archon.recordLockHolder(dir, id), null, 'no lock');
     const inside = await archon.withRecordLock(dir, id, () => archon.recordLockHolder(dir, id), { say: () => {} });
     assert.deepEqual(inside, { host: os.hostname(), pid: process.pid });
     assert.equal(archon.recordLockHolder(dir, id), null, 'released');
     // A holder that cannot be read counts as held, as withRecordLock treats it.
-    const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: 'not json\n', encoding: 'utf8' }).stdout.trim();
-    assert.equal(spawnSync('git', ['update-ref', `refs/hb/record/${id}`, blob], { cwd: dir }).status, 0);
+    const blob = run('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: 'not json\n' }).stdout.trim();
+    assert.ok(git(dir, 'update-ref', `refs/hb/record/${id}`, blob).ok);
     assert.deepEqual(archon.recordLockHolder(dir, id), { host: null, pid: null });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

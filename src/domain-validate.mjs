@@ -1,7 +1,8 @@
 // hb validate --domain <folder> (DH-1617): checks a domain harness folder before it is tagged, with no consuming project.
-// It runs the domain's own script tests, builds a release in a scratch project that extends the folder, and checks that
-// release, then compares the folder's version with its newest version tag (DH-1823). It installs no tools, writes nothing in
-// the folder and creates no tag; the scratch project is removed in every case.
+// It runs the tracked tests of the folder and of the local components its own hornbook.json ships (DH-2229), builds a
+// release in a scratch project that extends the folder, and checks that release, then compares the folder's version with
+// its newest version tag (DH-1823). It installs no tools, writes nothing in the folder and creates no tag; the scratch
+// project is removed in every case.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,19 +12,34 @@ import { compareVersions } from './resolve.mjs';
 import { git, readJson, run, writeJson } from './util.mjs';
 import { validateRelease } from './validate.mjs';
 
-// Every Git-tracked *.test.mjs file under the folder, in one node --test call from the folder.
+// Every Git-tracked *.test.mjs file under the folder and under each enabled local component folder its own hornbook.json
+// names (DH-2229), each file once, in one node --test call from the folder. Inherited components are not run; a component
+// folder outside the folder's Git work tree is named as not run, and a missing one is left to the build step.
 function domainTests(domain, manifest) {
-  const files = git(domain, 'ls-files', '-z', '--', '*.test.mjs').stdout.split('\0').filter(Boolean);
-  if (!files.length) return { name: 'domain tests', ok: true, detail: 'no tracked *.test.mjs file' };
+  const tracked = (dir) => git(dir, 'ls-files', '-z', '--', '*.test.mjs').stdout.split('\0').filter(Boolean).map((f) => path.resolve(dir, f));
+  const top = (dir) => git(dir, 'rev-parse', '--show-toplevel').stdout.trim();
+  const own = top(domain);
+  const all = new Set(tracked(domain));
+  const notRun = [];
+  for (const c of Object.values(manifest.components ?? {})) {
+    if (c?.source?.type !== 'local' || c.enabled === false) continue;
+    const dir = path.resolve(domain, c.source.path);
+    if (!fs.existsSync(dir)) continue;
+    if (top(dir) !== own) notRun.push(c.source.path);
+    else for (const f of tracked(dir)) all.add(f);
+  }
+  const files = [...all].map((f) => path.relative(domain, f));
+  const note = notRun.map((p) => `\ncomponent ${p} lies outside the Git work tree: its tests were not run`).join('');
+  if (!files.length) return { name: 'domain tests', ok: true, detail: `no tracked *.test.mjs file${note}` };
   const seconds = checkLimitSeconds(manifest);
   const env = { ...process.env };
   // Under a parent node --test run this variable would make the child report to that parent instead of printing.
   delete env.NODE_TEST_CONTEXT;
   const r = run(process.execPath, ['--test', ...files], { cwd: domain, env, allowFail: true, timeout: seconds * 1000 });
   const output = `${r.stdout}${r.stderr}`.trim();
-  if (r.ok) return { name: 'domain tests', ok: true, detail: `${files.length} test file(s) passed` };
+  if (r.ok) return { name: 'domain tests', ok: true, detail: `${files.length} test file(s) passed${note}` };
   const why = r.error?.code === 'ETIMEDOUT' ? `timed out after ${seconds} s` : r.error ? r.error.message : `exited ${r.status}`;
-  return { name: 'domain tests', ok: false, detail: `${why}\n${output}` };
+  return { name: 'domain tests', ok: false, detail: `${why}\n${output}${note}` };
 }
 
 const SEMVER = /^\d+\.\d+\.\d+$/;

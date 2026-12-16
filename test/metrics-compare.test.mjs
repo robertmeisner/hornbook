@@ -158,8 +158,9 @@ test('catalogue parity fixture matches the ordinary report for the same two wind
     const [p] = compareReport([{ project: f.project, activation: readMetricActivations(f.project) }], change, by, NOW).projects;
     const ordinary = metricsReport([{ project: f.project, sources: readMetricSources(f.project) }],
       { current: [ns('2026-11-15'), ns('2026-11-22')], previous: [ns('2026-11-08'), ns('2026-11-15')] }, by).projects[0];
-    // The dashboard's headline (DH-1264) and the spend per completed task (DH-2143) are members of the ordinary report only; every other member matches.
-    const plain = ({ headline, spendPerTask, ...window }) => window; // eslint-disable-line no-unused-vars
+    // The dashboard's headline (DH-1264), the spend per completed task (DH-2143) and the tasks with a carried step beside the rest
+    // (DH-2266) are members of the ordinary report only; every other member matches.
+    const plain = ({ headline, spendPerTask, carriedTasks, ...window }) => window; // eslint-disable-line no-unused-vars
     assert.deepEqual(p.before, plain(ordinary.previous));
     assert.deepEqual(p.after, plain(ordinary.current));
   }

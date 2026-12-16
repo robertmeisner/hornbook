@@ -401,13 +401,13 @@ const callLine = (e) => `<li data-call="${esc(e.tool)}"${e.failed ? ' class="fai
 // A command longer than a phone line, or over several lines, repeats in full inside its log entry.
 const LONG_CALL = 40;
 
-// DH-2143: an AI step's wait for a pool place, whether it started fresh or continued an earlier conversation, and the
+// DH-2143: an AI step's wait for a pool place, whether it started fresh, continued or was carried from another run (DH-2266), and the
 // cache read and write of each fresh session's first request.
 const figure = (v) => (typeof v === 'number' ? many(v) : esc(v));
 function startFacts(p) {
   if (!p) return '';
   const wait = p.waitMs === null ? 'not pooled' : `pool wait ${esc(took(p.waitMs))}${p.places > 1 ? ` over ${p.places} places` : ''}`;
-  const start = p.origin === 'fresh' ? 'fresh' : p.origin === 'resumed' ? 'continued' : 'unknown';
+  const start = p.origin === 'fresh' ? 'fresh' : p.origin === 'resumed' ? 'continued' : p.origin === 'carried' ? 'carried from another run' : 'unknown';
   const first = p.sessions.map((x) => `<span data-fact="first-request">first request${p.sessions.length > 1 ? ` <code>${esc(x.id.slice(0, 8))}</code>` : ''}: cache read ${figure(x.read)}, cache write ${figure(x.write)}</span>`);
   return `<p class="step-facts"><span data-fact="wait">${wait}</span> · <span data-fact="start">${start}</span>${first.map((f) => ` · ${f}`).join('')}</p>`;
 }

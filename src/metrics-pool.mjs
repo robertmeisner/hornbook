@@ -1,13 +1,16 @@
 // DH-2143: what the agent pool (DH-2142) costs and what fresh starts cost. Per finished run: each place its
-// agent-pool.jsonl records, each AI step's start (fresh, resumed or unknown, as the run record's `origin` says) and the
+// agent-pool.jsonl records, each AI step's start (fresh, resumed or unknown, as the run record's `origin` says, or carried
+// when its pool line reads `start: carried`, DH-2266) and the
 // cache read and write of each fresh session's first request, from the step's own Claude transcript or Codex session
 // log. Only numbers are kept; no message, prompt or tool text leaves this module. Per cohort: the wait by role, the
-// first-request figures by workflow and step, and spend per completed task.
+// first-request figures by workflow and step, carried beside fresh starts by step, and spend per completed task, also
+// split into tasks with a carried step and those without.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { usdSum } from './costs.mjs';
+import { firstTimeRound } from './runs.mjs';
 import { readTranscript } from './evidence.mjs';
 import { claudeSources } from './metrics-tools.mjs';
 import { codexSessionsDir } from './quota.mjs';
@@ -36,7 +39,8 @@ function readPlaces(artifacts, onPath) {
     let row = null;
     try { row = JSON.parse(line); } catch { /* counted below */ }
     if (!object(row) || !label(row.role) || count(row.waitMs) === null) { unreadable++; continue; }
-    places.push({ role: row.role, node: label(row.node), provider: label(row.provider), waitMs: row.waitMs, taken: label(row.taken) });
+    places.push({ role: row.role, node: label(row.node), provider: label(row.provider), waitMs: row.waitMs, taken: label(row.taken),
+      start: label(row.start), from: label(row.from) });
   }
   return { pooled: true, places, unreadable };
 }
@@ -126,6 +130,8 @@ function codexFirst(root, id, span, onPath) {
 }
 
 export const originOf = (step) => (step?.origin === 'fresh' || step?.origin === 'resumed' ? step.origin : 'unknown');
+// DH-2266: Archon calls a step the pool carried from another run fresh, so its pool line decides; a `resumed` line leaves Archon's origin.
+const startOf = (step, places) => (places.some((p) => p.start === 'carried') ? 'carried' : originOf(step));
 
 // One finished run's pool and first-request reading: `{ pooled, places, unreadable, steps }`, where `steps` maps each AI
 // step of the run record to `{ provider, origin, waitMs (null when it took no place), places, sessions }` and `sessions`
@@ -139,7 +145,7 @@ export function readRunPool({ artifacts, record, claudeConfig, home = os.homedir
   const span = [Date.parse(record?.startedAt), Date.parse(record?.completedAt)];
   const steps = {};
   for (const node of nodes) {
-    const s = recorded[node], origin = originOf(s), mine = byStep.get(node);
+    const s = recorded[node], mine = byStep.get(node), origin = startOf(s, mine);
     const ids = origin === 'fresh' && Array.isArray(s.sessionIds) ? s.sessionIds.filter(label) : [];
     const sessions = ids.map((id) => ({ id, ...(s.provider === 'claude' ? claudeFirst(folder, id, onPath)
       : s.provider === 'codex' ? codexFirst(codexSessions, id, span, onPath) : { read: UNKNOWN, write: UNKNOWN }) }));
@@ -151,6 +157,7 @@ export function readRunPool({ artifacts, record, claudeConfig, home = os.homedir
 // ---- the measures ----
 
 const SOURCE = 'agent-pool.jsonl and run-record.json steps';
+const STARTS = 'agent-pool.jsonl start, run-record.json steps and tokens.nodes';
 const FIRST = 'run-record.json steps, the fresh session\'s own Claude transcript or Codex session log';
 export const poolCatalogue = {
   'pool.places': { name: 'Pool places', definition: 'Places the agent pool gave out, by role, every agent-pool.jsonl line counted as recorded', unit: 'places', source: SOURCE },
@@ -158,6 +165,9 @@ export const poolCatalogue = {
   'pool.wait_ms.total': { name: 'Total pool wait', definition: 'Sum of milliseconds agents waited for pool places, by role', unit: 'ms', source: SOURCE },
   'first_request.cache_read': { name: 'First-request cache read', definition: 'Input tokens the first request of each fresh session read from the cache, summed by workflow and step; samples count sessions with a figure, eligible counts every fresh session', unit: 'tokens', source: FIRST },
   'first_request.cache_write': { name: 'First-request cache write', definition: 'Input tokens the first request of each fresh session wrote to the cache, summed by workflow and step; a Codex log without the field is not reported and left out of the sample', unit: 'tokens', source: FIRST },
+  'pool.start.count': { name: 'Starts by kind', definition: 'AI steps that started carried from an earlier run\'s conversation (their agent-pool.jsonl line reads start: carried) or fresh, by workflow, step and start; Archon\'s resumed steps are in neither', unit: 'steps', source: STARTS },
+  'pool.start.cached_input': { name: 'Cached input by start', definition: 'Input tokens the carried or the fresh steps read from the cache over the whole step, summed by workflow, step and start; samples count steps with a reported figure', unit: 'tokens', source: STARTS },
+  'pool.start.uncached_input': { name: 'Uncached input by start', definition: 'Input tokens the carried or the fresh steps did not read from the cache over the whole step, summed by workflow, step and start; samples count steps with a reported figure', unit: 'tokens', source: STARTS },
 };
 
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null; };
@@ -178,12 +188,16 @@ export function poolRows(runs) {
     const row = (measureId, value) => ({ measureId, dimensions: { role }, value, sampleSize: waits.length, eligibleCount: unreadable ? null : waits.length, sourceCoverage: unreadable ? 'partial' : 'complete' });
     rows.push(row('pool.places', waits.length), row('pool.wait_ms.median', median(waits)), row('pool.wait_ms.total', sum(waits)));
   }
-  const steps = new Map();
+  const steps = new Map(), starts = new Map();
   for (const run of runs) {
     for (const [node, s] of Object.entries(run.pool?.steps ?? {})) {
-      if (s.origin !== 'fresh') continue;
+      if (s.origin !== 'fresh' && s.origin !== 'carried') continue;
       const key = JSON.stringify([run.workflow, node.replace(/-r\d+$/, '').replace(/-fresh$/, '')]);
-      steps.set(key, [...(steps.get(key) ?? []), ...s.sessions]);
+      const used = (run.usage?.nodes ?? []).find((n) => n.node === node);
+      const kinds = starts.get(key) ?? { carried: [], fresh: [] };
+      kinds[s.origin].push({ cacheRead: used?.cacheRead ?? null, nonCached: used?.nonCached ?? null });
+      starts.set(key, kinds);
+      if (s.origin === 'fresh') steps.set(key, [...(steps.get(key) ?? []), ...s.sessions]);
     }
   }
   for (const key of [...steps.keys()].sort()) {
@@ -191,6 +205,18 @@ export function poolRows(runs) {
     for (const [measureId, field] of [['first_request.cache_read', 'read'], ['first_request.cache_write', 'write']]) {
       const values = sessions.map((s) => s[field]).filter((v) => typeof v === 'number');
       rows.push({ measureId, dimensions: { workflow, node }, value: values.length ? sum(values) : null, sampleSize: values.length, eligibleCount: sessions.length, sourceCoverage: coverageOf(values.length, sessions.length) });
+    }
+  }
+  // DH-2266: carried beside fresh starts of each step, both kinds even when one has none.
+  for (const key of [...starts.keys()].sort()) {
+    const [workflow, node] = JSON.parse(key);
+    for (const start of ['carried', 'fresh']) {
+      const list = starts.get(key)[start], dimensions = { workflow, node, start };
+      rows.push({ measureId: 'pool.start.count', dimensions, value: list.length, sampleSize: list.length, eligibleCount: list.length, sourceCoverage: 'complete' });
+      for (const [measureId, field] of [['pool.start.cached_input', 'cacheRead'], ['pool.start.uncached_input', 'nonCached']]) {
+        const values = list.map((s) => s[field]).filter((v) => typeof v === 'number');
+        rows.push({ measureId, dimensions, value: values.length ? sum(values) : null, sampleSize: values.length, eligibleCount: list.length, sourceCoverage: coverageOf(values.length, list.length) });
+      }
     }
   }
   return rows;
@@ -217,4 +243,36 @@ export function spendLine(s) {
   if (!s.tasks) return 'Spend per completed task | no figure: no task of this cohort completed in the window';
   if (s.value === null) return `Spend per completed task | no figure: no run of this cohort reported USD | ${s.tasks} completed tasks`;
   return `Spend per completed task | ${s.value} USD | ${s.usd} USD over ${s.tasks} completed tasks, ${s.runs} runs${s.unpricedRuns ? `, ${s.unpricedRuns} without USD` : ''} | ${s.sourceCoverage}`;
+}
+
+// DH-2266: per cohort, the cohort's tasks completed in the window with at least one carried step beside those with none
+// (a resumed step does not count), each with the USD of its runs in this cohort per completed task, the median review
+// rounds and the first-pass share of its builds. A group without reported USD gets no spend figure.
+const BUILD = 'hornbook-task';
+export function carriedTasks(sources, [since, until], keys) {
+  const completed = (sources.ledger?.completions ?? []).filter((c) => since <= c.at && c.at < until);
+  const carried = new Set(sources.runs.filter((r) => r.task && Object.values(r.pool?.steps ?? {}).some((s) => s.origin === 'carried')).map((r) => r.task));
+  const group = (key, tasks) => {
+    const runs = sources.runs.filter((r) => r.cohort === key && tasks.has(r.task));
+    const known = runs.map((r) => r.usage?.usd).filter((v) => typeof v === 'number');
+    const usd = known.length ? usdSum(known) : null;
+    const builds = runs.filter((r) => r.workflow === BUILD && r.checkApplicable !== false);
+    const passes = builds.filter((r) => firstTimeRound(r.workflow, r.verdict, r.rounds)).length;
+    return { tasks: tasks.size, runs: runs.length, usd, unpricedRuns: runs.length - known.length,
+      spendPerTask: tasks.size && usd !== null ? Number((usd / tasks.size).toFixed(6)) : null,
+      reviewRounds: median(builds.map((r) => r.rounds).filter((n) => Number.isInteger(n) && n >= 1)),
+      firstPass: builds.length ? passes / builds.length : null, builds: builds.length };
+  };
+  return Object.fromEntries(keys.map((key) => {
+    const tasks = [...new Set(completed.filter((c) => sources.cohorts.taskCohort(c.task) === key).map((c) => c.task))];
+    return [key, { carried: group(key, new Set(tasks.filter((t) => carried.has(t)))), notCarried: group(key, new Set(tasks.filter((t) => !carried.has(t)))) }];
+  }));
+}
+
+// The text lines of one cohort's carried and other completed tasks; none when the cohort completed no task.
+export function carriedLines(c) {
+  if (!c || !(c.carried.tasks + c.notCarried.tasks)) return [];
+  const line = (name, g) => `${name} | ${g.tasks} completed tasks | spend per task ${g.spendPerTask === null ? (g.tasks && g.runs ? NOT_REPORTED : 'no figure') : `${g.spendPerTask} USD`}`
+    + ` | median review rounds ${g.reviewRounds ?? 'no figure'} | first-pass builds ${g.builds ? `${Math.round(g.firstPass * g.builds)} of ${g.builds}` : 'no figure'}`;
+  return [line('Tasks with a carried step', c.carried), line('Tasks without a carried step', c.notCarried)];
 }

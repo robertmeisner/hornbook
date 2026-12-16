@@ -251,8 +251,8 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   const unnamed = (actor ?? process.env.HB_ACTOR) == null;
   const noName = () => new Error("apply refused, nothing written: this apply creates the project's backlog ledger, and its first commit needs your name: give --as <host>:<name> (an agent its own name, such as claude:coordinator; a person at a terminal human:<their name>), or set HB_ACTOR");
   // DH-704: a backlog/ folder that is not the ledger checkout is refused before anything is written.
-  const foreignBacklog = () => {
-    try { assertCheckoutFree(project); }
+  const foreignBacklog = (route = originRoute) => {
+    try { assertCheckoutFree(project, route); }
     catch (err) { throw new Error(`${err.message}; move it aside (mv backlog <scratch>/backlog-aside), run hb apply again, then hb task migrate to bring its tasks over`); }
   };
   // Without a manifest both refusals come before hb init writes one (it extends hb:default, which has a backlog), the
@@ -272,12 +272,13 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   if (manifest.checks !== 'none' && !Object.keys(manifest.checks ?? {}).length) throw new Error(noChecks(project));
   // Before any build or activation: a check whose runner is not installed here is refused with its fix (DH-1050).
   if (manifest.checks !== 'none') proveChecks(project, manifest.checks);
-  // The backlog init after activation refuses this folder; refuse it now, before anything is written.
-  if (Object.values(manifest.components ?? {}).some((c) => c.kind === 'backlog' && c.enabled !== false)) foreignBacklog();
-  // The apply that creates the ledger also records the roles of the first setup (below), under the name it was given.
   // A private route is validated before anything is built: an ambiguous or unavailable remote refuses here (DH-1076).
   const config = workflowConfig(project, routeGit);
   const route = resolveWorkflowRoute(project, config, routeGit);
+  // The backlog init after activation refuses this folder; refuse it now, before anything is written, against the
+  // route the manifest selects, so a private route's own ledger checkout passes (DH-2223).
+  if (Object.values(manifest.components ?? {}).some((c) => c.kind === 'backlog' && c.enabled !== false)) foreignBacklog(route);
+  // The apply that creates the ledger also records the roles of the first setup (below), under the name it was given.
   const creating = createsLedger(project, route);
   if (creating) guardWorkflowWrite(config);
   if (unnamed && creating) throw noName();

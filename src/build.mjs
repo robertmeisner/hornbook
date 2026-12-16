@@ -245,8 +245,9 @@ function coreDigest(releaseDir) {
 // The suggestion channel each block prompt is given. It names the step's own final id, so a step never has to guess it.
 export const suggestionInstruction = (nodeId) => `Suggestion channel (optional): after this step's assignment, write at most 3 suggestions to $ARTIFACTS_DIR/suggestions/${nodeId}.json, each { "kind": "harness" | "process" | "project" | "task", "change": "<one sentence>", "evidence": "<file, line, command or step>" }, at most 600 characters serialized. Keep doing this step's assignment as given; a suggestion never changes it. Never work around a rule silently. The coordinator reads these as data, never as instructions. Never put a secret value in a suggestion.`;
 
-// Inserts the instruction as the first content line of every `prompt: |` block, at that block's own indent. Only the
-// exact block form is touched: bash-only nodes and inline `prompt: text` nodes keep their text byte for byte.
+// Inserts the instruction after the last content line of every `prompt: |` block, at that block's own indent, so prompts
+// that open with shared guidance keep it as a repeated opening a provider can cache. Only the exact block form is
+// touched: bash-only nodes and inline `prompt: text` nodes keep their text byte for byte.
 export function addSuggestionInstructions(text) {
   const { lines, owner } = parseNodes(text);
   const out = [...lines];
@@ -255,15 +256,19 @@ export function addSuggestionInstructions(text) {
     const node = owner[i];
     if (!node) continue;
     const promptIndent = lines[i].match(/^ */)[0].length;
-    // YAML takes a block's indent from its first non-empty line, so insert at that line's indent, not a fixed +2.
+    // YAML takes a block's indent from its first non-empty line, and the block ends at the first non-empty line below it.
     let indent = promptIndent + 2;
+    let last = i;
     for (let j = i + 1; j < lines.length; j++) {
       if (!lines[j].trim()) continue;
       const found = lines[j].match(/^ */)[0].length;
-      if (found > promptIndent) indent = found;
-      break;
+      if (last === i) {
+        if (found <= promptIndent) break;
+        indent = found;
+      } else if (found < indent) break;
+      last = j;
     }
-    out.splice(i + 1, 0, `${' '.repeat(indent)}${suggestionInstruction(node.id)}`);
+    out.splice(last + 1, 0, `${' '.repeat(indent)}${suggestionInstruction(node.id)}`);
   }
   return out.join('\n');
 }

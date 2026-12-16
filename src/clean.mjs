@@ -12,6 +12,7 @@ import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { activeRelease, allRunsJson, archonBin, archonEnv, engineListings, appendRunsLine, engineOf, gone, isOperatorStop, journalLines, operatorStops, runHomeFor, runRoute, settledRunLine } from './archon.mjs';
 import { exists, git, run, storeDir, tempOwnerLive } from './util.mjs';
 import { startEnv } from './identity.mjs';
+import { withLongPaths } from './git-longpaths.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
 import { REFUSALS } from './integrate.mjs';
 import { repositoryOf, taskIdInRun } from './task-launch.mjs';
@@ -224,6 +225,12 @@ export function dirty(dir) {
   return !st.ok ? `git status failed: ${tail(st)}` : st.stdout.trim() ? 'has uncommitted changes' : null;
 }
 
+// The uncommitted and untracked files of checkout dir, read with long paths allowed on Windows; [] when git status fails.
+function changedFiles(dir) {
+  const st = run('git', ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all'], { cwd: dir, allowFail: true, env: withLongPaths(process.env) });
+  return st.ok ? st.stdout.split('\n').filter(Boolean).map((l) => l.slice(3)) : [];
+}
+
 // What ended runs have left in this repository: its linked worktrees, the baseline checkouts among them, and its
 // local run branches. hb deliver prints these before it admits a new run.
 export function leftovers(project) {
@@ -257,6 +264,11 @@ function journal(project, id) {
   return { j };
 }
 
+// The Git command a person runs to remove worktree dir; Windows needs long paths allowed for a run's deep worktrees.
+export function worktreeRemoveCommand(dir, { force = false, platform = process.platform } = {}) {
+  return `git ${platform === 'win32' ? '-c core.longpaths=true ' : ''}worktree remove ${force ? '--force ' : ''}${dir}`;
+}
+
 // What a finished integration's journal, verify receipt and freshly fetched target prove: { ok, ... } when the
 // worktree at this run is the integrated candidate on that target, { refused, ... } when it is the run branch of an
 // integration refused for good without a candidate, { problem } otherwise, null when no journal exists.
@@ -275,9 +287,13 @@ function integrationEvidence(project, wt, run, { receipts: list, origin, route }
   if (priv) {
     const stays = `hb does not clean up on the private workflow route ${priv.alias}`;
     // A missing route ref fails the check too: the candidate then counts as not on the target.
-    return { problem: git(project, 'merge-base', '--is-ancestor', j.candidate, priv.ref(j.integration)).ok
-      ? `${stays}; the candidate is on ${priv.alias} ${j.integration}: remove it with git worktree remove ${wt.path} and git branch -D ${branch}`
-      : `${stays}; the candidate ${j.candidate} is not on ${priv.alias} ${j.integration}, so it stays` };
+    if (!git(project, 'merge-base', '--is-ancestor', j.candidate, priv.ref(j.integration)).ok) return { problem: `${stays}; the candidate ${j.candidate} is not on ${priv.alias} ${j.integration}, so it stays` };
+    // DH-2234: a plain git worktree remove refuses leftover files, so the line names them and the forced form; a failed status keeps the plain form.
+    const files = changedFiles(wt.path);
+    const on = `${stays}; the candidate is on ${priv.alias} ${j.integration}`;
+    return { problem: files.length
+      ? `${on}, and the worktree holds ${files.length} uncommitted or untracked files that are not part of the landing (${files.slice(0, 3).join(', ')}): remove it and them with ${worktreeRemoveCommand(wt.path, { force: true })} and git branch -D ${branch}`
+      : `${on}: remove it with ${worktreeRemoveCommand(wt.path)} and git branch -D ${branch}` };
   }
   const unverified = verifyProblem(list, run.id, j);
   if (unverified) return { problem: unverified };

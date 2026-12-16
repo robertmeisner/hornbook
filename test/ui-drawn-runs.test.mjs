@@ -7,12 +7,8 @@ import assert from 'node:assert/strict';
 import test, { after, before, describe } from 'node:test';
 import { drawn, findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { ID, detailFixture } from './ui-run-detail-helpers.mjs';
-// The page and the views it draws here, named so the changed tier selects this file whenever one of them changes
-// (DH-1501): it selects only a module's direct importers.
+// Named here, not only through the helper, so the changed tier selects this file whenever a view module changes (DH-1501).
 import '../src/ui.mjs';
-import '../src/ui-overview.mjs';
-import '../src/ui-run-detail.mjs';
-import '../src/ui-workflows.mjs';
 
 // Defects a current page has that a small style change in its view cannot mend: { view, rule, reason }, each listed for a
 // follow-up task. Empty while every page passes.

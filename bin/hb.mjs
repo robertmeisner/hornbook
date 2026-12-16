@@ -180,7 +180,10 @@ const USAGE = `hb <command> [--project dir] [--help]
     --economy starts builds, small fixes and grooms by the free places of agentPool in hornbook.json, not with
     --builds, --grooms or --total; docs/guide/pump-economy.md
   run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
+    [--json]
     starts in the background and prints its run id (--detach is optional)
+    --json prints one JSON object: the started run, or status "no-work" when nothing launched;
+    docs/guide/run-no-work.md
     pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate, hornbook-recheck
     and hornbook-conflict
     hornbook-groom also accepts a positional task ID (hb run hornbook-groom APP-3)

@@ -248,7 +248,7 @@ export function guardSplitRouting(file, what) {
 // The role of each remote on this route, by alias only: never a URL, which can carry credentials.
 export const remoteRoles = ({ alias }) => (alias === 'origin'
   ? [{ alias: 'origin', role: 'code, backlog ledger and task branches' }]
-  : [{ alias: 'origin', role: 'public code only; Hornbook reads it and never writes to it' }, { alias, role: 'private workflow route: integration branch, backlog ledger and task branches' }]);
+  : [{ alias: 'origin', role: 'public, Hornbook reads it and never writes to it, and only the owner publishes there, by hand' }, { alias, role: 'private workflow route: integration branch, backlog ledger and task branches' }]);
 
 export const originRoute = {
   alias: 'origin',

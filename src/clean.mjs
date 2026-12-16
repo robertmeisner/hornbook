@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
-import { activeRelease, allRunsJson, archonBin, archonEnv, engineListings, appendRunsLine, engineOf, gone, isOperatorStop, journalLines, operatorStops, runHomeFor, settledRunLine } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, engineListings, appendRunsLine, engineOf, gone, isOperatorStop, journalLines, operatorStops, runHomeFor, runRoute, settledRunLine } from './archon.mjs';
 import { exists, git, run, storeDir, tempOwnerLive } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
@@ -260,7 +260,7 @@ function journal(project, id) {
 // What a finished integration's journal, verify receipt and freshly fetched target prove: { ok, ... } when the
 // worktree at this run is the integrated candidate on that target, { refused, ... } when it is the run branch of an
 // integration refused for good without a candidate, { problem } otherwise, null when no journal exists.
-function integrationEvidence(project, wt, run, { receipts: list, origin }) {
+function integrationEvidence(project, wt, run, { receipts: list, origin, route }) {
   const got = journal(project, run.id);
   if (!got) return null;
   if (got.problem) return got;
@@ -270,6 +270,15 @@ function integrationEvidence(project, wt, run, { receipts: list, origin }) {
   // No candidate means no receipt or ancestry to check; the branch, HEAD and cleanliness are rechecked before removal.
   if (got.refused) return { refused: true, branch, launch: j.launch, code: j.refusal.code };
   if (wt.sha !== j.candidate) return { problem: `integration candidate ${j.candidate} is not the worktree HEAD ${wt.sha}` };
+  // DH-2226: the receipts and target of a private route are not origin's; name what the landing left and how it goes.
+  const priv = route();
+  if (priv) {
+    const stays = `hb does not clean up on the private workflow route ${priv.alias}`;
+    // A missing route ref fails the check too: the candidate then counts as not on the target.
+    return { problem: git(project, 'merge-base', '--is-ancestor', j.candidate, priv.ref(j.integration)).ok
+      ? `${stays}; the candidate is on ${priv.alias} ${j.integration}: remove it with git worktree remove ${wt.path} and git branch -D ${branch}`
+      : `${stays}; the candidate ${j.candidate} is not on ${priv.alias} ${j.integration}, so it stays` };
+  }
   const unverified = verifyProblem(list, run.id, j);
   if (unverified) return { problem: unverified };
   const tip = origin.get(j.integration);
@@ -559,6 +568,15 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     RETIRE.set(item, { mode: 'archive', tips, tasks: ids });
   };
 
+  // The private workflow route, or null on origin: resolved once per plan, only when a journal reaches it. A route that
+  // cannot be resolved keeps origin's checks, which keep the worktree without a receipt there.
+  let route;
+  const privateRoute = () => {
+    if (route === undefined) {
+      try { const r = runRoute(project); route = r.alias === 'origin' ? null : r; } catch { route = null; }
+    }
+    return route;
+  };
   const byPath = new Map();
   for (const r of runs) if (r.working_path) byPath.set(key(r.working_path), [...(byPath.get(key(r.working_path)) ?? []), r]);
 
@@ -589,7 +607,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     }
     // A journal speaks only for a finished integration; a failure with a journal that cannot prove one keeps it.
     const evidence = new Map();
-    for (const r of used) if (r.status === 'completed' || r.status === 'failed') evidence.set(r.id, integrationEvidence(project, wt, r, { receipts: tasks?.receipts ?? [], origin }));
+    for (const r of used) if (r.status === 'completed' || r.status === 'failed') evidence.set(r.id, integrationEvidence(project, wt, r, { receipts: tasks?.receipts ?? [], origin, route: privateRoute }));
     // archiving: a journal that is only not done is no problem, as --archive saves the worktree's work first.
     const problem = (r, archiving = false) => {
       const ev = evidence.get(r.id);

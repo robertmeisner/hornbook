@@ -77,30 +77,36 @@ function payloadChanged(project, rel, changed) {
 
 // A literal pathspec, so a `*`, `?`, `[` or leading `:` in a project path never widens the staging command. The paths
 // go into a file in the git folder (machine-local, never staged), one NUL-separated literal pathspec each, so the
-// command stays short enough for any shell or wrapper and stages exactly the listed set; hb apply --json lists them.
-// The release folder alone is forced by name, as before. Older release folders are taken out of the index, not off disk.
-function stagingCommands(project, paths, ignored, release, older = [], version = gitVersion()) {
+// command stays short and stages exactly the listed set; hb apply --json lists them. Each command is a Git argument
+// list hb runs without a shell, and its printed text for people. The release folder alone is forced by name, as before.
+// Older release folders are taken out of the index, not off disk.
+function stagingCommands(project, paths, ignored, release, older = [], version = gitVersion(), platform = process.platform) {
   const literal = (rel) => `:(literal)${rel}`;
+  const gitArgs = [];
   // --pathspec-from-file came with Git 2.26; an older or unreadable Git gets the long commands with every path.
   const [major, minor] = String(version ?? '0.0').split('.').map(Number);
   if (major < 2 || (major === 2 && minor < 26)) {
     const forced = [...ignored, ...(release ? [release] : [])];
-    return [...(paths.length ? [`git add -A -- ${paths.map((rel) => shellArg(literal(rel))).join(' ')}`] : []),
-      ...(forced.length ? [`git add -f -- ${forced.map((rel) => shellArg(literal(rel))).join(' ')}`] : []),
-      ...(older.length ? [`git rm -r --cached -- ${older.map((rel) => shellArg(literal(rel))).join(' ')}`] : [])];
+    if (paths.length) gitArgs.push(['add', '-A', '--', ...paths.map(literal)]);
+    if (forced.length) gitArgs.push(['add', '-f', '--', ...forced.map(literal)]);
+    if (older.length) gitArgs.push(['rm', '-r', '--cached', '--', ...older.map(literal)]);
+  } else {
+    const gitDir = git(project, 'rev-parse', '--absolute-git-dir').stdout.trim();
+    const fromFile = (command, list, name) => {
+      const file = path.join(gitDir, name);
+      fs.writeFileSync(file, list.map(literal).join('\0'));
+      return [...command, `--pathspec-from-file=${file}`, '--pathspec-file-nul'];
+    };
+    if (paths.length) gitArgs.push(fromFile(['add', '-A'], paths, 'hb-setup-paths'));
+    if (ignored.length) gitArgs.push(fromFile(['add', '-f'], [...ignored, ...(release ? [release] : [])], 'hb-setup-paths-forced'));
+    else if (release) gitArgs.push(['add', '-f', '--', literal(release)]);
+    if (older.length) gitArgs.push(fromFile(['rm', '-r', '--cached'], older, 'hb-setup-removals'));
   }
-  const gitDir = git(project, 'rev-parse', '--absolute-git-dir').stdout.trim();
-  const fromFile = (command, list, name) => {
-    const file = path.join(gitDir, name);
-    fs.writeFileSync(file, list.map(literal).join('\0'));
-    return `git ${command} --pathspec-from-file=${shellArg(file)} --pathspec-file-nul`;
-  };
-  const commands = [];
-  if (paths.length) commands.push(fromFile('add -A', paths, 'hb-setup-paths'));
-  if (ignored.length) commands.push(fromFile('add -f', [...ignored, ...(release ? [release] : [])], 'hb-setup-paths-forced'));
-  else if (release) commands.push(`git add -f -- ${shellArg(literal(release))}`);
-  if (older.length) commands.push(fromFile('rm -r --cached', older, 'hb-setup-removals'));
-  return commands;
+  // Double quotes on Windows, which PowerShell, Command Prompt and Git Bash all accept for these paths; POSIX quotes elsewhere.
+  const quote = platform === 'win32' ? (arg) => (/^[A-Za-z0-9_./-]+$/.test(arg) ? arg : `"${arg}"`) : shellArg;
+  // An option's value is quoted on its own, so `--pathspec-from-file=` reads as before.
+  const print = (arg) => { const [, option, value] = /^(--[a-z-]+=)(.*)$/s.exec(arg) ?? [null, '', arg]; return option + quote(value); };
+  return { commands: gitArgs.map((args) => ['git', ...args.map(print)].join(' ')), gitArgs };
 }
 
 // The release folders Git still tracks under the state folder's releases/, the active one aside: a payload is generated
@@ -122,7 +128,8 @@ function olderReleases(project, active) {
 
 // What a fresh worktree needs from this checkout: the release's files, the state apply writes, the active release
 // payload, and the removals an earlier activation made. HEAD and index ledgers still name a removal after a no-op.
-export function applySetup(project) {
+// `platform` and `version` choose the printed quoting and the Git 2.26 split; they default to this machine's.
+export function applySetup(project, { platform = process.platform, version = gitVersion() } = {}) {
   const id = readActive(project).release;
   const owned = new Set(Object.keys(readLedger(project).files ?? {}));
   const changed = changedPaths(project);
@@ -157,17 +164,19 @@ export function applySetup(project) {
     untracked,
     release,
     olderReleases: older,
-    commands: stagingCommands(project, addable, [...ignored].sort(), release, older),
+    ...stagingCommands(project, addable, [...ignored].sort(), release, older, version, platform),
   };
 }
 
-// Runs the setup's staging commands in the order hb release runs them, stopping at the first failure. It never throws:
-// an activated upgrade keeps its release when a command fails and names the command that did.
+// Runs the setup's staging commands with Git directly, never through a shell (DH-2225), in the order hb release runs
+// them, stopping at the first failure. It never throws: an activated upgrade keeps its release when a command fails and
+// names the printed command that did.
 export function stageSetup(project, setup = applySetup(project)) {
   const commands = setup.commands ?? [];
   const ran = [];
-  for (const command of commands) {
-    const res = run(command, [], { cwd: project, shell: true, allowFail: true });
+  for (const [i, args] of (setup.gitArgs ?? []).entries()) {
+    const command = commands[i];
+    const res = run('git', args, { cwd: project, allowFail: true });
     ran.push(command);
     if (!res.ok) {
       const error = (res.stderr || res.stdout || res.error?.message || `exited ${res.status}`).trim().split('\n').slice(-5).join('\n');

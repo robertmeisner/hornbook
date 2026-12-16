@@ -33,12 +33,13 @@ writeFile(path.join(dir, `${release}/release.json`), '{}\n');
 writeFile(path.join(dir, 'notes.txt'), 'not setup\n');
 
 const gitDir = git(dir, 'rev-parse', '--absolute-git-dir').trim();
+// Each case starts from an empty index: a staged ignored file is no longer ignored.
+const unstaged = (options) => { git(dir, 'reset', '-q'); return applySetup(dir, options); };
 const staged = () => git(dir, 'diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
 
 for (const version of ['2.26.0', '2.25.0']) {
   test(`hb stages every setup path with Git ${version} even when the printed commands could not run in a shell`, () => {
-    git(dir, 'reset', '-q');
-    const setup = applySetup(dir, { version });
+    const setup = unstaged({ version });
     assert.ok(setup.commands.length > 0);
     const unrunnable = setup.commands.map((_, i) => `no-such-program-dh2225 ${i} "unterminated '`);
     const result = stageSetup(dir, { ...setup, commands: unrunnable });
@@ -51,7 +52,7 @@ for (const version of ['2.26.0', '2.25.0']) {
 }
 
 test('on Windows the printed staging commands use double quotes for Git 2.26 or newer', () => {
-  const { commands } = applySetup(dir, { platform: 'win32', version: '2.26.0' });
+  const { commands } = unstaged({ platform: 'win32', version: '2.26.0' });
   assert.deepEqual(commands, [
     `git add -A --pathspec-from-file="${path.join(gitDir, 'hb-setup-paths')}" --pathspec-file-nul`,
     `git add -f --pathspec-from-file="${path.join(gitDir, 'hb-setup-paths-forced')}" --pathspec-file-nul`,
@@ -60,7 +61,7 @@ test('on Windows the printed staging commands use double quotes for Git 2.26 or 
 });
 
 test('on Windows the printed staging commands use double quotes for Git older than 2.26', () => {
-  const { commands, paths } = applySetup(dir, { platform: 'win32', version: '2.25.0' });
+  const { commands, paths } = unstaged({ platform: 'win32', version: '2.25.0' });
   const plain = paths.filter((rel) => rel !== 'hidden/SKILL.md').map((rel) => `":(literal)${rel}"`).join(' ');
   assert.deepEqual(commands, [
     `git add -A -- ${plain}`,

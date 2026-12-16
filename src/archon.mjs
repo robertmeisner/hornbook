@@ -57,6 +57,7 @@ import { checkProposal as checkRecheckProposal, freshnessProblems } from '../com
 import { claudeAccount, holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
 import { chainOf, custodyHold, custodyOf, resumableFailure, selectSuccessor, settlementHold } from './quota-failover.mjs';
+import { refuseWhileConsoleLive } from './answer-console.mjs';
 
 export function activeRelease(project) {
   const { release } = readActive(project);
@@ -4978,14 +4979,17 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
   return checkRun(project, runId, actor, { lock: ownSupervisorLock(project, runId, lock) });
 }
 
-// The one place hb's answer route starts Archon. Archon's answer command runs the rest of the workflow itself, so the
-// child is detached and outlives the command; a test may pass another start function.
+// The one place hb's answer route starts Archon. Archon's answer command may run the rest of the workflow itself (a live
+// console in the same home takes it over instead, so the answer refuses while one is live, DH-2221), so the child is
+// detached and outlives the command; a test may pass another start function.
 function startAnswerProcess(bin, args, opts) {
   return spawn(bin, args, { ...opts, windowsHide: true });
 }
 
-// The environment the answering Archon process gets: the selected account's for a profiled run, else the release's own
-// with the Claude folder the run recorded. A changed or unestablishable account refuses before anything is recorded.
+// The environment the answering Archon process gets, and the one the rest of the workflow runs in when that process runs
+// it (not when a live console in the same home takes the run over, DH-2221): the selected account's for a profiled run,
+// else the release's own with the Claude folder the run recorded. A changed or unestablishable account refuses before
+// anything is recorded.
 export function answerAccount(project, runId, release, provenance) {
   const recorded = profileOf(project, runId) ?? (provenance?.profile && typeof provenance.profile === 'object' ? provenance.profile : null);
   const base = archonEnv(release);
@@ -5040,6 +5044,8 @@ async function answerRunInHome(project, runId, actor, {
   // A profiled run is answered only as its selected account (DH-1170): the recorded reference must resolve to the same
   // stable account id before the answering Archon process starts, or the run is held with nothing recorded.
   const account = answerAccount(project, runId, current, provenance);
+  // A live Archon console in the run's home would take the answered run over in its own environment (DH-2221).
+  refuseWhileConsoleLive(runId, account.env.ARCHON_HOME);
   const items = decisionItems(artifacts);
   if (!items.length) throw new Error(`run ${runId} is paused at the decision wait but implement-stop.json names no items; nothing recorded`);
   const status = taskScript(project, ['show', pinned.id, '--no-fetch', '--json'], { timeout: STATUS_READ_MS });

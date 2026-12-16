@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { processStart, withSlotGuard } from '../components/backlog/lib/heavy-checks.mjs';
+import { argsResume, codexAccount, codexSession, continueProblem } from './agent-pool-continue.mjs';
 
 export const POOL_ROLES = ['build', 'small-fix', 'review', 'refine'];
 export const POOL_ENV = {
@@ -25,10 +26,12 @@ export const REPORT_MS = 5 * 60 * 1000;
 export function agentPoolProblem(value) {
   if (value === undefined) return null;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return 'agentPool must be an object such as { "total": 5, "roles": { "build": 2 } }';
-  const extra = Object.keys(value).filter((k) => k !== 'total' && k !== 'roles');
-  if (extra.length) return `agentPool has unknown key ${extra[0]}; it takes total and roles`;
+  const extra = Object.keys(value).filter((k) => !['total', 'roles', 'continue'].includes(k));
+  if (extra.length) return `agentPool has unknown key ${extra[0]}; it takes total, roles and continue`;
   const { total, roles } = value;
   if (!Number.isInteger(total) || total < 1 || total > 64) return 'agentPool.total must be a whole number from 1 to 64';
+  const carry = continueProblem(value.continue);
+  if (carry) return carry;
   if (roles === undefined) return null;
   if (!roles || typeof roles !== 'object' || Array.isArray(roles)) return 'agentPool.roles must be an object of role to number';
   for (const [role, n] of Object.entries(roles)) {
@@ -159,30 +162,44 @@ function nodeOf(env) {
 // step, DH-2209) its standard output is passed through a pipe, and an agent that writes nothing on it within `limit` ms
 // of its start is stopped (SIGTERM, then SIGKILL) with one line on standard error; the result then has `timedOut`.
 // shortcut: the first byte stops the timer, while Archon waits for the first SDK message; upgrade if agents hang between.
-function runReal(real, args, env, limit = 0) {
+// With `input` or `output` (a pooled Codex app-server, DH-2265) standard input or output pass through those streams.
+function runReal(real, args, env, { limit = 0, input, output } = {}) {
   return new Promise((resolve) => {
     const [cmd, argv] = /\.[cm]?js$/.test(real) ? ['node', [real, ...args]] : [real, args];
-    const child = spawn(cmd, argv, { stdio: limit ? ['inherit', 'pipe', 'inherit'] : 'inherit', env, windowsHide: true });
+    const piped = limit || output;
+    const child = spawn(cmd, argv, { stdio: [input ? 'pipe' : 'inherit', piped ? 'pipe' : 'inherit', 'inherit'], env, windowsHide: true });
+    if (input) {
+      // An agent that stopped reading is no reason to fail the wrapper; its exit says how it ended.
+      child.stdin.on('error', () => {});
+      process.stdin.pipe(input).pipe(child.stdin);
+    }
     const forward = SIGNALS.map((s) => { const h = () => { try { child.kill(s); } catch { /* gone */ } }; process.on(s, h); return [s, h]; });
     const timers = [];
     let timedOut = false;
     const done = (result) => { for (const t of timers) clearTimeout(t); for (const [s, h] of forward) process.off(s, h); resolve({ ...result, ...(timedOut && { timedOut }) }); };
     child.once('error', (e) => done({ error: e }));
-    if (!limit) { child.once('exit', (code, signal) => done({ code, signal })); return; }
-    timers.push(setTimeout(() => {
+    if (!piped) { child.once('exit', (code, signal) => done({ code, signal })); return; }
+    if (limit) timers.push(setTimeout(() => {
       timedOut = true;
       process.stderr.write(`hb agent pool: the agent wrote nothing on its standard output within ${limit} ms of its start (ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS), so it was stopped\n`);
       child.kill('SIGTERM');
       timers.push(setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS));
     }, limit));
-    child.stdout.once('data', () => clearTimeout(timers[0]));
+    if (limit) child.stdout.once('data', () => clearTimeout(timers[0]));
     // A reader that went away reaches the agent as it would without the pipe.
     process.stdout.on('error', () => child.stdout.destroy());
-    child.stdout.pipe(process.stdout);
-    // Ends once the agent's output has ended and been written on; a process the agent left holding its output gets 5 s.
-    const end = (code, signal) => process.stdout.write('', () => done({ code, signal }));
-    child.once('close', end);
-    child.once('exit', (code, signal) => timers.push(setTimeout(() => end(code, signal), KILL_GRACE_MS)));
+    (output ? child.stdout.pipe(output) : child.stdout).pipe(process.stdout);
+    // Ends once the agent has exited and its output has ended and been written on; a process the agent left holding its
+    // output gets 5 s. The output's own end is awaited, not the agent's close: a stream between them may still hold bytes,
+    // and a piped input stays open until Archon ends it.
+    let exited = null, drained = false, ended = false;
+    const end = () => { if (exited && drained && !ended) { ended = true; process.stdout.write('', () => done(exited)); } };
+    (output ?? child.stdout).once('end', () => { drained = true; end(); });
+    child.once('exit', (code, signal) => {
+      exited = { code, signal };
+      end();
+      timers.push(setTimeout(() => { drained = true; end(); }, KILL_GRACE_MS));
+    });
   });
 }
 
@@ -217,13 +234,27 @@ export async function agentPoolMain([provider, real, ...args], env = process.env
   const place = await waitForPlace(dir, setting, record);
   const takenAt = Date.now();
   const limit = Number(env[POOL_ENV.firstOutput]);
-  const result = await runReal(real, args, own, provider === 'claude' ? (Number.isInteger(limit) && limit > 0 ? Math.min(limit, MAX_TIMER_MS) : 180000) : 0);
+  // DH-2265: a Codex app-server's session request is read (and, with agentPool.continue.codex, may be rewritten into a
+  // fork of another run's idle session); every other agent's start is read from its command line.
+  const carry = setting.continue?.codex;
+  const session = provider === 'codex' && args[0] === 'app-server'
+    ? codexSession({ dir, limits: carry, key: { workflow: env[POOL_ENV.workflow] ?? '', step: node, run, account: codexAccount(own) }, takenAt })
+    : null;
+  const result = await runReal(real, args, own, {
+    limit: provider === 'claude' ? (Number.isInteger(limit) && limit > 0 ? Math.min(limit, MAX_TIMER_MS) : 180000) : 0,
+    input: session?.input, output: carry ? session?.output : undefined,
+  });
   fs.rmSync(place, { force: true });
   const givenAt = Date.now();
+  if (session && !result.error && !result.timedOut && !result.signal && result.code === 0) session.idle();
+  const start = session?.state.start ?? argsResume(provider, args) ?? 'fresh';
+  const freshBecause = !carry || start !== 'fresh' ? null : session?.state.freshBecause
+    ?? (session ? 'the agent asked for no session' : provider === 'codex' ? 'only a Codex app-server session can be continued' : 'agentPool.continue covers Codex only');
   const artifacts = env[POOL_ENV.artifacts];
   if (artifacts && run && /^[\w-]+$/.test(run)) {
     const how = result.error ? 'start failed' : result.timedOut ? 'no output in time' : result.signal ? `signal ${result.signal}` : `exit ${result.code}`;
-    const line = { role, node, provider, taken: new Date(takenAt).toISOString(), given: new Date(givenAt).toISOString(), waitMs: takenAt - asked, givenBack: how };
+    const line = { role, node, provider, taken: new Date(takenAt).toISOString(), given: new Date(givenAt).toISOString(), waitMs: takenAt - asked, givenBack: how,
+      start, ...(start === 'carried' && { from: session.state.from }), ...(freshBecause && { freshBecause }) };
     try { fs.mkdirSync(path.join(artifacts, run), { recursive: true }); fs.appendFileSync(path.join(artifacts, run, 'agent-pool.jsonl'), `${JSON.stringify(line)}\n`); } catch { /* the line is evidence, never a reason to fail the step */ }
   }
   return finish(result, real);

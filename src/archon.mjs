@@ -537,19 +537,22 @@ export async function installTools(project, { exec = run, onProvider = () => {},
   await announceDownloads(tools, announce, size);
   const done = {};
   for (const [name, tool] of tools) done[name] = await installTool(name, tool);
-  if (done.archon) registerProviders(project, release, release.tools.archon.version, done.archon, exec, onProvider);
+  if (done.archon) registerProviders(project, release, release.tools.archon.version, done.archon, exec, onProvider, announce);
   return done;
 }
 
-export function registerProviders(project, release, version, bin, exec = run, onProvider = () => {}) {
+// A first registration takes minutes, so it is announced, and each provider once registered, so a break-off shows how far it got.
+export function registerProviders(project, release, version, bin, exec = run, onProvider = () => {}, announce = (line) => console.error(line)) {
   const home = engineHome(version);
   const plan = providerPlan(project, release, version);
   if (plan.refuse) throw new Error(`provider registration refused: ${plan.refuse}`);
+  if (plan.add.length) announce(`hb: registering providers ${plan.add.join(', ')} with Archon ${version} in ${home}; a first install can take a few minutes`);
   fs.mkdirSync(home, { recursive: true });
   keepRunRecords(home, version);
-  for (const provider of plan.add) {
+  for (const [i, provider] of plan.add.entries()) {
     exec(bin, ['provider', 'add', provider], { env: { ...archonEnv(version), ARCHON_HOME: home }, cwd: project });
     onProvider(provider);
+    announce(`hb: registered provider ${provider} (${i + 1} of ${plan.add.length})`);
   }
 }
 

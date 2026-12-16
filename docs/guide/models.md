@@ -135,7 +135,7 @@ To switch to `terra-sol-api`, first use a Hornbook builder that ships it: `hb do
 1. `codex-builds` is the default when you omit `--profile`. It uses GPT-6.3-Astra in `~/.codex` at low effort for implementation and fixes and high effort for code reviews and task refinement. During refinement, it drafts the task, reviews its structure and risks in separate steps, and merges the findings. For new runs, `hornbook-conflict.resolve` also uses Astra at high effort. All remaining steps, including `hornbook-conflict.repair`, use the same Claude account and models as `claude-personal`.
 2. `claude-personal` uses `claude-only` on the owner's own Claude Code login in `~/.claude`.
 3. `claude-subscription` uses the same set on the work login in `~/.claude-work`.
-4. `claude-api` uses `work-claude` with the key from `CORI_CLAUDE_API_KEY`.
+4. `claude-api` uses `work-claude` with the key from the environment variable named in its `accounts.claude.apiKeyEnv.anthropic` field.
 5. `pi` uses Pi on the Anthropic API with the same key, declared under `providers.pi.keys.anthropic`. It uses Sonnet 5.5 by default, Opus 5.5 at high effort on the two review steps and Haiku 5.5 on supporting steps.
 6. `codex` uses `codex-sol` on the Codex login in `~/.codex`.
 

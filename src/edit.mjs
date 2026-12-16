@@ -84,23 +84,55 @@ export function localPushRepository(dir, url) {
   return null;
 }
 
-export function hasUnmanagedOriginPushTarget(dir) {
+// Origin's push URLs after Git's rewrites; false when Git cannot list them, null when they cannot be read safely.
+function originPushUrls(dir) {
   // Git expands push URLs and applies its rewrite and precedence rules without opening a transport.
   const listed = run('git', ['remote', 'get-url', '--push', '--all', 'origin'], { cwd: dir, encoding: 'buffer', allowFail: true });
-  if (!listed.ok) return git(dir, 'remote').stdout.split(/\r?\n/).includes('origin');
+  if (!listed.ok) return false;
   const config = git(dir, 'config', '--null', '--get-regexp', '^(remote\\.origin\\.(vcs|url|pushurl)|url\\..*\\.(insteadof|pushinsteadof))$');
-  if (!config.ok && config.status !== 1) return true;
+  if (!config.ok && config.status !== 1) return null;
   // A helper owns routing, and get-url's line delimiters cannot disambiguate embedded newlines.
   for (const entry of config.stdout.split('\0')) {
-    if (entry.split('\n', 1)[0] === 'remote.origin.vcs' || entry.indexOf('\n') !== entry.lastIndexOf('\n')) return true;
+    if (entry.split('\n', 1)[0] === 'remote.origin.vcs' || entry.indexOf('\n') !== entry.lastIndexOf('\n')) return null;
   }
   try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(listed.stdout).replace(/\n$/, '').split('\n');
+  } catch {
+    return null;
+  }
+}
+
+export function hasUnmanagedOriginPushTarget(dir) {
+  const urls = originPushUrls(dir);
+  if (urls === false) return git(dir, 'remote').stdout.split(/\r?\n/).includes('origin');
+  if (urls === null) return true;
+  try {
     const bare = fs.realpathSync.native(localRemotePath(dir));
-    const urls = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(listed.stdout).replace(/\n$/, '').split('\n');
     return !urls.every((url) => localPushRepository(dir, url) === bare)
       || git(dir, `--git-dir=${bare}`, 'rev-parse', '--is-bare-repository').stdout.trim() !== 'true';
   } catch {
     return true;
+  }
+}
+
+// The real folders of origin's push URLs when every one is a bare repository on this machine, else null (DH-2253).
+// shortcut: a network drive mounted as a local path reads as local; telling it apart would need per-platform mount probes.
+export function localBareOriginFolders(dir) {
+  const urls = originPushUrls(dir);
+  if (!urls) return null;
+  try {
+    const folders = new Set();
+    for (const url of urls) {
+      // A UNC share or a file:// URL with a host reaches another machine, though localPushRepository would resolve it.
+      const file = /^file:\/\/([^/]*)(.*)$/s.exec(url);
+      if (file?.[1] || /^[\\/]{2}/.test(file ? decodeURIComponent(file[2]) : url)) return null;
+      const folder = localPushRepository(dir, url);
+      if (!folder || git(dir, `--git-dir=${folder}`, 'rev-parse', '--is-bare-repository').stdout.trim() !== 'true') return null;
+      folders.add(folder);
+    }
+    return [...folders];
+  } catch {
+    return null;
   }
 }
 

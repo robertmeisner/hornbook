@@ -59,7 +59,7 @@ import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine
 import { startEnv } from '../src/identity.mjs';
 import { refuseShared } from '../src/source-release.mjs';
 import { installRefTools, platformLine } from '../src/tools.mjs';
-import { addComponent, hasUnmanagedOriginPushTarget, initProject, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
+import { addComponent, hasUnmanagedOriginPushTarget, initProject, localBareOriginFolders, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { archiveRecords, formatRecords, publicRuns, recordsPlan } from '../src/records-archive.mjs';
@@ -601,7 +601,11 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         toStderr(`private workflow route: ${remoteRoles(route).map((r) => `${r.alias}: ${r.role}`).join('; ')}.`);
         own.filter((i) => i.id === 'init-route').forEach(printStep);
       } else if (route === null && !result.remote && hasUnmanagedOriginPushTarget(project)) {
-        toStderr('warn: origin could be public. Hornbook uses origin for the hb/backlog ledger and hb/task/* branches. Check access to its push destinations before hb apply or ledger setup.');
+        // A bare only this machine reaches cannot be public (DH-2253).
+        const folders = localBareOriginFolders(project);
+        toStderr(folders
+          ? `origin is a bare repository on this machine: ${folders.join(', ')}. Hornbook keeps the hb/backlog ledger and hb/task/* branches there, as on any origin.`
+          : 'warn: origin could be public. Hornbook uses origin for the hb/backlog ledger and hb/task/* branches. Check access to its push destinations before hb apply or ledger setup.');
       }
       if (typeof result.checksNote === 'string') toStderr(result.checksNote);
       toStderr(platformLine(result.platforms));

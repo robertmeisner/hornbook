@@ -104,6 +104,10 @@ export function validateReceipt(r) {
     if (!/^[0-9a-f]{40}$/.test(('landed' in r ? r.landed : r.commit) ?? '') || !/^[0-9a-f]{40}$/.test(r.integrated ?? '')) problems.push('commit and integrated must be full 40-character commit ids');
     if (['branch', 'verify', 'channel'].some((k) => typeof r[k] !== 'string' || !r[k].trim())) problems.push('branch, verify and channel must be text');
     if (r.pr !== undefined && !/^https?:\/\/\S+$/.test(r.pr)) problems.push('pr must be an http or https URL');
+    // A private-route landing names the test that proved it and the private commit compared (DH-2262); older ones name neither.
+    if (r.test !== undefined && !['contains', 'same-tree'].includes(r.test)) problems.push('test is contains or same-tree');
+    if (r.compared !== undefined && !/^[0-9a-f]{40}$/.test(r.compared)) problems.push('compared must be a full 40-character commit id');
+    if (r.test === 'same-tree' && r.compared === undefined) problems.push('a same-tree landing names the private commit compared');
   }
   if (r.type === 'groom-hold' && (typeof r.reason !== 'string' || !r.reason.trim() || ![undefined, true].includes(r.cleared))) problems.push('a groom hold names its reason as text, and cleared is true when given');
   if (r.type === 'start-hold' && (typeof r.reason !== 'string' || !r.reason.trim() || ![undefined, true].includes(r.cleared) || (r.until !== undefined && (typeof r.until !== 'string' || !r.until.trim())))) problems.push('a start hold names its reason as text, until as a task id when given, and cleared is true when given');

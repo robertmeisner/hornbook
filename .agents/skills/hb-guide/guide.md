@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.592.
+Applies to builder 0.12.593.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -383,6 +383,10 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [The three results](guide/pump-start-result.md#the-three-results)
   - [What a program matches](guide/pump-start-result.md#what-a-program-matches)
   - [What the pump does with each](guide/pump-start-result.md#what-the-pump-does-with-each)
+- [`guide/groom-declines.md`](guide/groom-declines.md): When a product owner declines a groomed version of a task, the next groom's drafter is given the decline words as a binding instruction, and the groom's reviewers check the new draft against them.
+  - [Which declines count](guide/groom-declines.md#which-declines-count)
+  - [What the groom does with them](guide/groom-declines.md#what-the-groom-does-with-them)
+  - [What it leaves alone](guide/groom-declines.md#what-it-leaves-alone)
 
 ## Subscription quota
 

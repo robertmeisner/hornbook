@@ -12,7 +12,7 @@ import { TEST_TMP } from './temp-root.mjs';
 const me = { version: '2.0.0', fingerprint: 'f'.repeat(64) };
 const tmp = (name) => fs.realpathSync(fs.mkdtempSync(path.join(TEST_TMP, `${name}-`)));
 const git = (cwd, ...args) => {
-  const r = spawnSync('git', ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8' });
+  const r = spawnSync('git', ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 };

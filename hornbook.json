@@ -30,6 +30,12 @@
       "small-fix": 1,
       "review": 1,
       "refine": 2
+    },
+    "continue": {
+      "codex": {
+        "idleSeconds": 240,
+        "contextTokens": 64000
+      }
     }
   },
   "testBudget": {

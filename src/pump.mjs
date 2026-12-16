@@ -32,7 +32,7 @@ import { git, readJson, run, runAsync } from './util.mjs';
 import { providerGap, toolReady, toolWaitLine } from './tools.mjs';
 import { INVENTORY_REFUSAL, deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
-import { statePath, currentWorkflow, manifestName, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
+import { statePath, currentWorkflow, manifestName, manifestPath, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { readProjectManifest } from './manifest.mjs';
 import { integrationBranch } from './session.mjs';
@@ -44,7 +44,7 @@ import { pluginListTimedOut, refusalCheckout, WORKFLOW_PLUGINS_NOT_READY } from 
 import { shellFolder } from './claude-config.mjs';
 import { readRetroFacts, RETRO, retroDue } from './retro-due.mjs';
 import { flowLines, flowPart } from './flow-pace.mjs';
-import { buildRoles, economyFull, economyHolders, economyStartWords, poolDir, poolWaiting } from './pump-economy.mjs';
+import { buildRoles, ECONOMY_ROLES, economyFull, economyHolders, economyOptions, economyStartWords, poolDir, poolWaiting } from './pump-economy.mjs';
 
 const HB = path.join(builderRoot, 'bin/hb.mjs');
 const STATUSES = [...ACTIVE, 'paused', 'completed', 'failed', 'cancelled'];
@@ -2168,20 +2168,38 @@ export function projectIo(project, actor) {
   };
 }
 
-// The active release and the hb code this process would run now; a value that cannot be read is null.
-export function hbState(project) {
+// The active release and the hb code this process would run now; a value that cannot be read is null. For an economy
+// pump also its agent pool caps read now from hornbook.json, validated as the start validates them (DH-2254): pool, or
+// poolProblem when the setting cannot be used.
+export function hbState(project, { economy } = {}) {
   let release = null;
   try { release = readActive(project).release ?? null; } catch { /* unreadable: no drift */ }
-  return { release, fingerprint: thisHb().fingerprint ?? null };
+  const state = { release, fingerprint: thisHb().fingerprint ?? null };
+  if (!economy) return state;
+  let setting;
+  try { setting = JSON.parse(fs.readFileSync(manifestPath(project), 'utf8')); } catch (e) {
+    return { ...state, poolProblem: e.code ? `${manifestName(project)} cannot be read: ${e.code}` : `${manifestName(project)} is not valid JSON: ${e.message}` };
+  }
+  try { return { ...state, pool: economyOptions({ economy: true }, setting?.agentPool) }; } catch (e) { return { ...state, poolProblem: e.message }; }
 }
+
+// An economy pump's caps in its start line's words: total 4, build 2, refine 1. Equal words are equal caps.
+export const poolWords = (pool) => [`total ${pool.total}`, ...ECONOMY_ROLES.filter((r) => pool.roles?.[r]).map((r) => `${r} ${pool.roles[r]}`)].join(', ');
 
 // Why a pump that started at `seen` must re-execute, or null. An unreadable value counts as no change, so an unreadable
 // state never ends the pump.
 export function hbDrift(seen, now) {
   if (seen?.release && now?.release && seen.release !== now.release) return `the active release moved from ${seen.release} to ${now.release}`;
   if (seen?.fingerprint && now?.fingerprint && seen.fingerprint !== now.fingerprint) return 'the hb code changed';
+  if (seen?.pool && now?.pool && poolWords(seen.pool) !== poolWords(now.pool)) return `the agent pool setting changed from ${poolWords(seen.pool)} to ${poolWords(now.pool)}`;
   return null;
 }
+
+// The state an economy pump compares later reads with: its pool is the caps it started with, not a later read (DH-2254).
+export const startState = (state, economy) => (economy ? { ...state, pool: economy } : state);
+
+// The line that says, once per problem, that an economy pump keeps its caps because the setting cannot be used.
+export const poolProblemLine = (problem, economy) => `the agent pool setting in hornbook.json cannot be used (${problem}); the pump keeps ${poolWords(economy)}`;
 
 // Hands over to `hb pump` on the hb now on disk: starts it with stdio inherited, in this process group (not detached),
 // and returns once it has started, so this process can exit and leave one pump. A failure to start is thrown.
@@ -2203,12 +2221,12 @@ export function pumpSleep(ms, wake) {
 }
 
 // Runs the cycles. It ends after its cycle limit and says so; the runs it started keep going without it. Before each
-// cycle after the first it hands over to a new pump, with the cycles left, when the active release or the hb code changed,
-// and returns without waiting for it.
+// cycle after the first it hands over to a new pump, with the cycles left, when the active release, the hb code or an
+// economy pump's agent pool caps changed, and returns without waiting for it.
 export async function pump(project, actor, {
   builds, grooms = GROOMS, total, economy, cycles = CYCLES, once = false, profile, land = false, lane, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
   say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = pumpSleep,
-  drift = () => hbState(project), reexec = (args) => reexecPump(project, args), now = Date.now,
+  drift = () => hbState(project, { economy }), reexec = (args) => reexecPump(project, args), now = Date.now,
 } = {}) {
   // A workflow node performs its own assignment; it starts no runs and claims nothing.
   if (env.HB_READONLY) throw new Error('hb pump cannot run inside a workflow run (HB_READONLY is set)');
@@ -2227,12 +2245,18 @@ export async function pump(project, actor, {
     const limit = once ? 1 : cycles;
     const memo = { said: new Set(), tried: new Set(), refused: new Map() };
     say(`pump started for ${limit} cycle${limit === 1 ? '' : 's'} (${economy ? economyStartWords(economy, builds) : `builds ${builds}, grooms ${grooms}`}${total === undefined ? '' : `, total ${total}`}${land ? ', approving clean grooms under pumpConfirm and landing the tasks at VERIFY' : ''})`);
-    const seen = drift();
+    const seen = startState(drift(), economy);
     let places = { builds: null, grooms: null }, why = null;
     let scheduled = limit;
     for (let c = 1; c <= scheduled; c++) {
-      // An activation leaves this process on the old hb, whose every launch is refused: hand over to the current hb.
-      why ||= c > 1 && hbDrift(seen, drift());
+      // An activation leaves this process on the old hb, whose every launch is refused: hand over to the current hb. An
+      // economy pump also hands over when its pool caps changed, and keeps its caps while the setting cannot be used.
+      if (!why && c > 1) {
+        const state = drift();
+        why = hbDrift(seen, state);
+        const problem = economy && state?.poolProblem;
+        if (problem && !memo.said.has(`pool:${problem}`)) { memo.said.add(`pool:${problem}`); say(poolProblemLine(problem, economy)); }
+      }
       // While a landing with its release is in flight the cycles go on (DH-1965), starting no second landing; the pump
       // hands over once it has ended, on its last cycle, or right after a launch the activated release refused.
       if (why && (!memo.landing || c === scheduled || memo.olderHb)) {

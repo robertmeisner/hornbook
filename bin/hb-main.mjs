@@ -1025,7 +1025,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       };
       const limits = { builds: count('builds', 0), grooms: count('grooms', 0), total: count('total', 1), cycles: count('cycles', 1), once: opts.once };
       if (limits.total !== undefined && opts.land) throw new Error("--total cannot go with --land: a lane's rechecks start runs the pump does not count");
-      // DH-2144: --economy reads agentPool once, here; a changed setting takes effect when the pump starts again.
+      // DH-2144: --economy reads agentPool here at start; the running pump re-executes when its caps change (DH-2254).
       if (opts.economy) {
         let pool;
         try { pool = JSON.parse(fs.readFileSync(manifestPath(project), 'utf8')).agentPool; } catch { /* no readable setting */ }

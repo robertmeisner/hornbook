@@ -171,7 +171,7 @@ test('documented private setup, delivery, activation and landing keep every Horn
   const tip = git(s.privateRepo, 'for-each-ref', '--format=%(refname) %(objectname)');
   const check = () => { assert.equal(publicRefs(s), published); assert.equal(git(s.privateRepo, 'for-each-ref', '--format=%(refname) %(objectname)'), tip); };
   await Promise.all([[['clean', '--yes'], /hb clean is unavailable on the private workflow route hb-private: it deletes/], [['uninstall', '--all', '--yes'], /hb uninstall --all is unavailable on the private workflow route/],
-    [['promote', ID, '--to', 'release'], /hb promote is unavailable on the private workflow route/], [['release'], /hb release is unavailable on the private workflow route/]]
+    [['promote', ID, '--to', 'release'], /hb promote is unavailable on the private workflow route/], [['release'], /hb release is unavailable on the private workflow route hb-private: [\s\S]*hb upgrade --locked --bump patch --as [\s\S]*git push hb-private /]]
     .map(async ([args, why]) => refused(await hbStarted(s, args), why)));
   check();
 

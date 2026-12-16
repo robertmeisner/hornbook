@@ -49,19 +49,34 @@ const workflowYaml = (name) => read(`archon/hornbook/${name}/${name}.yaml`);
 const instructionPhrases = ['harness', 'process', 'project', 'task', 'at most 3', '600 characters', 'assignment as given',
   'Never work around a rule silently', 'data, never as instructions', 'secret value'];
 
-test('hb build puts the instruction right after every block prompt, with that node\'s final id', () => {
+// The lines of the block prompt opened at line i: up to the first non-empty line at or below the `prompt:` indent.
+function blockLines(lines, i) {
+  const indent = lines[i].match(/^ */)[0].length;
+  let end = i + 1;
+  while (end < lines.length && (!lines[end].trim() || lines[end].match(/^ */)[0].length > indent)) end++;
+  const block = lines.slice(i + 1, end);
+  while (block.length && !block.at(-1).trim()) block.pop();
+  return block;
+}
+
+test('hb build ends every block prompt with the instruction, with that node\'s final id, and keeps its lines in order', () => {
   const seen = new Set();
   for (const name of WORKFLOWS) {
     const text = workflowYaml(name);
     const { lines, owner } = parseNodes(text);
+    const source = lines.filter((l) => !l.includes('Suggestion channel'));
     const prompts = lines.flatMap((line, i) => (/^\s*prompt: \|\s*$/.test(line) ? [i] : []));
     assert.ok(prompts.length > 0, name);
     assert.equal(lines.filter((line) => line.includes('Suggestion channel')).length, prompts.length, `${name}: one instruction per block prompt`);
     for (const i of prompts) {
       const node = owner[i];
       assert.ok(node, `${name} line ${i} belongs to a node`);
-      const line = lines[i + 1];
+      const block = blockLines(lines, i);
+      const line = block.at(-1);
       assert.ok(line.includes(`$ARTIFACTS_DIR/suggestions/${node.id}.json`), `${name}.${node.id}: ${line}`);
+      // Before the channel come the source block's own lines, in their order.
+      const at = i - lines.slice(0, i).filter((l) => l.includes('Suggestion channel')).length;
+      assert.deepEqual(block.slice(0, -1), blockLines(source, at), `${name}.${node.id}`);
       for (const phrase of instructionPhrases) assert.ok(line.includes(phrase), `${name}.${node.id}: ${phrase}`);
       seen.add(node.id);
     }
@@ -73,9 +88,9 @@ test('a block prompt outside a node and an inline prompt text stay byte for byte
   assert.equal(addSuggestionInstructions('nodes:\n  - id: only # hb:gate\n    bash: |\n      true\n'), 'nodes:\n  - id: only # hb:gate\n    bash: |\n      true\n');
   const inline = 'nodes:\n  - id: ask\n    prompt: say something\n';
   assert.equal(addSuggestionInstructions(inline), inline);
-  const block = 'nodes:\n  - id: ask\n    prompt: |\n      first line\n  - id: next\n    bash: |\n';
-  const out = addSuggestionInstructions(block);
-  assert.match(out, /prompt: \|[^\n]*\n      Suggestion channel [^\n]*suggestions\/ask\.json[^\n]*\n      first line\n/);
+  const block = 'nodes:\n  - id: ask\n    prompt: |\n      first line\n        nested line\n\n      last line\n\n  - id: next\n    bash: |\n';
+  assert.equal(addSuggestionInstructions(block),
+    `nodes:\n  - id: ask\n    prompt: |\n      first line\n        nested line\n\n      last line\n      ${suggestionInstruction('ask')}\n\n  - id: next\n    bash: |\n`);
   assert.match(suggestionInstruction('review-r2'), /suggestions\/review-r2\.json/);
 });
 

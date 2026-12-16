@@ -186,7 +186,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     docs/guide/run-no-work.md
     pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate, hornbook-recheck
     and hornbook-conflict
-    hornbook-groom also accepts a positional task ID (hb run hornbook-groom APP-3)
+    hornbook-groom also accepts a positional task ID: hb run hornbook-groom APP-3 --as host:name launches as
+    --task APP-3, with any further words as its notes
     --profile picks an allowed provider profile on a release that supports runtime selection (default: the first)
   run <workflow> --message-file <path> [same options]  message from a UTF-8 file, not words
   run hornbook-groom --task ID --as host:name --claimed

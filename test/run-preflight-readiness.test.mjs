@@ -451,19 +451,26 @@ test('DH-1065: the CLI catches positional task IDs before launching or checking 
   await t.test('positional groom, self-test, custom and message-file input can pass preflight', () => {
     task(w.project, ['init', '--prefix', 'APP'], { as: 'claude:coord' });
     for (let n = 1; n <= 7; n++) task(w.project, ['new', `Task ${n}`], { as: 'claude:coord' });
+    // A positional groom is the --task groom (DH-2251), which needs the task's product owner.
+    refine(w.project, 'APP-7', 'claude:coord');
     const note = path.join(w.root, 'note.txt');
     writeFile(note, 'APP-7 note from a file\n');
     for (const args of [
-      ['hornbook-groom', 'APP-7'], ['hornbook-selftest', 'APP-7'], ['demo', 'APP-7'],
+      ['hornbook-groom', 'APP-7', '--as', 'claude:coord'], ['hornbook-selftest', 'APP-7'], ['demo', 'APP-7'],
       ['hornbook-task', '--message-file', note], ['hornbook-task', 'Message mentioning APP-7'],
     ]) {
       const result = w.invoke([...args, '--preflight']);
       assert.equal(result.status, 0, result.stdout + result.stderr);
       assert.match(result.stdout, /^launch checks:/m);
     }
+    // DH-2251: a plain-word groom is the --task groom; the disk reading is pinned so both reports read the same space.
+    const disk = { HB_TEST_DISK_FREE_BYTES: String(1e12) };
+    const plain = w.invoke(['hornbook-groom', 'APP-7', '--preflight', '--as', 'claude:coord'], disk);
+    const flagged = w.invoke(['hornbook-groom', '--task', 'APP-7', '--preflight', '--as', 'claude:coord'], disk);
+    assert.equal(plain.stdout.split('\n')[0], 'preflight hornbook-groom for APP-7', plain.stdout + plain.stderr);
+    assert.deepEqual([plain.status, plain.stdout], [flagged.status, flagged.stdout]);
   });
   await t.test('an explicit task keeps the positional note in the launch payload', () => {
-    refine(w.project, 'APP-7', 'claude:coord');
     makeReady(w.project, 'APP-7');
     task(w.project, ['claim', 'APP-7'], { as: 'codex:w1' });
     const args = ['hornbook-task', '--task', 'APP-7', '--as', 'codex:w1', 'APP-8 follow-up'];

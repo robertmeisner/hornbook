@@ -80,7 +80,8 @@ function engine(root) {
 }
 
 export function fixture(t, n, { mode, privateRoute = false } = {}) {
-  const { root, project: p } = setup(n);
+  // Positional grooms (n = 0) are --task grooms of their IDs (DH-2251), so those tasks exist; 12 shares a snapshot.
+  const { root, project: p } = setup(n || 12);
   const f = name => path.join(root, name);
   const home = f('home');
   const bin = path.join(home, '.dev-harness/tools/archon/test', path.basename(process.execPath));

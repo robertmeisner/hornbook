@@ -2433,13 +2433,9 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
     if (!noWorktree) refuseUnsaved(project, route.ref(groomBranch));
     message = `${task}${claimant ? `\n${CLAIMED_LINE} ${actor}` : ''}\n${runInputLine([originalMessage].filter(Boolean))}`;
   } else if (kind === 'hornbook-groom') {
-    // A groom whose message names a task records on that task, so its claim is checked here as well. Only hb writes
-    // the line that admits a groom of a claimed task, and only for a --task run.
+    // A groom message naming a task became its --task groom in preflightRun (DH-2251). Only hb writes the line that
+    // admits a groom of a claimed task, and only for a --task run.
     if (new RegExp(`^${CLAIMED_LINE}`, 'm').test(message ?? '')) throw refused(`a run started without --task cannot carry a "${CLAIMED_LINE}" line; hb writes it for a --task run with --claimed`, 'claimed-line');
-    const named = batchTask(workflow, message);
-    let claimant;
-    try { claimant = named ? taskScript(project, ['show', named, '--json']).derived?.claim?.actor?.id : undefined; } catch { /* an unknown task fails at load */ }
-    if (claimant) throw refused(`${named} is claimed by ${claimant}, and a groom changes the task version that claim was made for. Release the claim first (hb task release ${named} --reason "<why>" --as <coordinator>), or have the task's coordinator or PO groom it as it is with --task ${named} --as <them> --claimed`, 'task-claimed');
   }
   else if (task && kind === CONFLICT) {
     // The merge is cut from the claimed task branch, as a build is, and its passed head is delivered to that branch.
@@ -2517,7 +2513,8 @@ export const BRIEF_POINTER = 'Run hb brief to see the current claims, runs and n
 // Every refusal a preflight throws points at the state a new session reads; the error keeps its refusal code.
 export function preflightRun(project, workflow, message, options = {}) {
   try {
-    return preflightRunBody(project, workflow, message, options);
+    const target = groomRunTarget(workflow, options.task, message);
+    return preflightRunBody(project, workflow, target.message, { ...options, task: target.task });
   } catch (e) {
     throw briefPointer(e);
   }
@@ -2706,8 +2703,9 @@ export function launchEstimateLines(project, release, workflow, { task, deepseek
 
 // `hb run --preflight`: read what the run would need, print it, and stop before any Archon process, run record or
 // model call. Launch refusals are reported as unmet requirements. Returns { ok, lines }; the caller prints and exits.
-export function preflightReport(project, workflow, options) {
-  return withProgress(() => preflightReportBody(project, workflow, options));
+export function preflightReport(project, workflow, options = {}) {
+  const target = groomRunTarget(workflow, options.task, options.message);
+  return withProgress(() => preflightReportBody(project, workflow, { ...options, ...target }));
 }
 
 function preflightReportBody(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}), requireStepBoundary, profile, admission } = {}) {
@@ -2957,6 +2955,13 @@ export function refuseObsoleteWorkflow(project, workflow) {
 }
 
 const leadingTaskId = (message) => String(message ?? '').trim().match(/^([A-Za-z][A-Za-z0-9]*-\d+)(?:\s|$)/)?.[1] ?? null;
+
+// A groom whose message starts with a task ID is the --task groom of that ID, the rest of the message its notes (DH-2251).
+// A message with a "Claimed groom:" line is left as it is, so preflight still refuses it as claimed-line.
+export function groomRunTarget(workflow, task, message) {
+  const id = !task && currentWorkflow(workflow) === 'hornbook-groom' && !new RegExp(`^${CLAIMED_LINE}`, 'm').test(message ?? '') ? leadingTaskId(message) : null;
+  return id ? { task: id, message: String(message).trim().slice(id.length).trim() } : { task, message };
+}
 
 export function positionalTaskHint(workflow, message) {
   const kind = currentWorkflow(workflow);

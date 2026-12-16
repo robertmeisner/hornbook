@@ -177,7 +177,7 @@ test('observe only: 5 ticks over an unchanged status file read the runs once, ca
   assert.ok(changed.length, 'the loop wrote its own files');
   for (const p of [...changed, ...[...before.keys()].filter((p) => !after.has(p))]) assert.match(p, /^\.hornbook\/monitor\//, p);
   const state = JSON.parse(fs.readFileSync(path.join(monitorFolder(dir), 'monitor.json'), 'utf8'));
-  assert.deepEqual(Object.keys(state).sort(), ['lastPollAt', 'pid', 'release', 'startedAt']);
+  assert.deepEqual(Object.keys(state).sort(), ['hb', 'hbInstalled', 'lastPollAt', 'pid', 'release', 'startedAt']);
   assert.equal(state.lastPollAt, new Date(T0 + 4 * MIN).toISOString());
   assert.deepEqual(events(dir).map((e) => [e.kind, e.state]), [['monitor', 'started']]);
 });

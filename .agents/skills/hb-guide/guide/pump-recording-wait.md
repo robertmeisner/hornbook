@@ -8,6 +8,7 @@ On a busy machine the recording can take a minute or more. Before, a pump that l
 
 - does not check the run, and a check that failed on the lock counts no try;
 - does not release a run shown as running whose process is gone, and names it in no `NEEDS COORDINATOR:` line;
+- does not ask the coordinator to run a task's build again because its last build ended (the `NEEDS COORDINATOR: <task> is <stage> and its last build <run> ended ...` line), nor retry that build;
 - prints once per run `run <id> of <task> is still being recorded by process <pid> on <host>; this pump checks it again next cycle`, which is not a `NEEDS COORDINATOR:` line;
 - looks at the run again in its next cycle, and checks it as usual in the first cycle after the lock is free.
 

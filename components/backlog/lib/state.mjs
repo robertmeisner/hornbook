@@ -914,6 +914,15 @@ function roleValuesFor(model, task, r) {
   return version ? valuesFor(model, task, version) : null;
 }
 
+// Whether the PO or a PO delegate gave a po-decision receipt, the check the READY gate applies to an approval: its decider
+// holds the po role over the globals' and the task's counted delegations, as the receipt's own version set the roles.
+export function poDecided(model, task, valid, r) {
+  const delegations = [...(model.receipts.get('*') ?? []), ...valid].filter((d) => d.type === 'delegation' || d.type === 'appointment' || d.type === 'handover');
+  const v = roleValuesFor(model, task, r);
+  const at = v ? { ...task, meta: { ...task.meta, po: v.po ?? '', coordinator: v.coordinator ?? '', implementer: v.implementer ?? '' } } : task;
+  return holdsRole(delegations, 'po', decider(r), at, r.order);
+}
+
 // Whether `to`, the task's version by default, holds the same normative content as `from` apart from paths and the four
 // roles, across counted path-change and role-change receipts.
 export function versionContinues(model, id, from, to = model.tasks.get(id)?.version) {

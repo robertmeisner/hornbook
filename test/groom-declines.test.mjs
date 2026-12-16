@@ -88,6 +88,6 @@ test('AC 4: the draft follows the declines and both grills report a draft that k
   const yaml = fs.readFileSync(GROOM, 'utf8');
   assert.match(nodeBlock(yaml, 'draft'), /`## Product owner declines`[^\n]*binding/);
   for (const id of ['grill-structure', 'grill-risk']) {
-    assert.match(nodeBlock(yaml, id), /`## Product owner declines`[^\n]*keeps what a decline refused[^\n]*blocker[^\n]*cit/, id);
+    assert.match(nodeBlock(yaml, id), /`## Product owner declines`[^\n]*blocker[^\n]*keeps what a decline refused[^\n]*cit/, id);
   }
 });

@@ -188,15 +188,31 @@ export async function installRefTools(project, ref, { release, exec, announce = 
   return done;
 }
 
-// Downloads go to a shared versioned store; PATH and global tools are left alone.
+// The asset's bytes. A fetch that throws (a dropped or refused connection) is tried once more after a second; an HTTP
+// error answer is not. A failure names the tool, version, URL and cause, and says a second hb tools finishes the job.
+async function download(name, tool, url) {
+  const failed = (cause) => new Error(`could not download ${name} ${tool.version} from ${url}: ${cause}; nothing of ${name} was installed; run hb tools again, it downloads only what is missing`);
+  let res;
+  try {
+    res = await fetch(url).catch(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      return fetch(url);
+    });
+  } catch (err) {
+    throw failed(err.cause?.code ?? err.cause?.message ?? err.message);
+  }
+  if (!res.ok) throw failed(`HTTP ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+// Downloads go to a shared versioned store; PATH and global tools are left alone. The version folder is made only once
+// the bytes are in and their checksum matches, so a failed download leaves no empty folder behind.
 export async function installTool(name, tool) {
   const { asset, url, dir } = toolDownload(name, tool);
   if (toolInstalled(name, tool)) return toolPath(name, tool);
-  fs.mkdirSync(dir, { recursive: true });
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-  const bytes = Buffer.from(await res.arrayBuffer());
+  const bytes = await download(name, tool, url);
   if (sha256(bytes) !== asset.sha256) throw new Error(`${name}: checksum mismatch for ${asset.name}`);
+  fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, asset.name);
   fs.writeFileSync(file, bytes);
   if (/\.(zip|tar\.gz)$/.test(asset.name)) {

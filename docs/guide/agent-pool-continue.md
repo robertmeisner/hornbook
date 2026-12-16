@@ -1,6 +1,8 @@
 # Hornbook guide: Continuing an idle Codex conversation
 
-Normally a new agent starts with an empty conversation and pays full price for everything it reads at the start. With `agentPool.continue`, a Codex agent in the [agent pool](agent-pool.md) can instead pick up the conversation of an earlier agent that ran the same workflow step in another run, if that conversation finished recently and is still short. The earlier text is then read at the provider's cached price. The setting is off until a project names a provider in it, and Codex is the only provider it takes.
+With `agentPool.continue`, a pooled Codex agent can pick up another run's recent, short conversation of the same workflow step, so the earlier text is read at the provider's cached price instead of the full price a fresh start pays.
+
+The setting is off until a project names a provider in it, and Codex is the only provider it takes. See [the agent pool](agent-pool.md) for how places are taken.
 
 ## The setting
 

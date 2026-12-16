@@ -601,7 +601,9 @@ function monitorLine(m) {
   if (m.monitor.state === 'not running') return 'monitor: not running; start it with hb monitor start --as <you>';
   if (m.monitor.state !== 'running') return `monitor: unavailable (the monitor does not answer: ${m.monitor.reason})`;
   const out = m.lastOutput ? `${m.lastOutput.kind} ${m.lastOutput.ref} at ${m.lastOutput.at}` : 'none';
-  return `monitor: running (process ${m.monitor.pid}), pump ${m.pump.state} (${m.pump.reason}), last cycle ${m.lastCycleAt ?? 'none'}, last output ${out}`;
+  // DH-2217: a monitor still on another release than the active one; hb monitor status gives a failed restart's reason.
+  const behind = m.monitor.release ? `; it runs release ${m.monitor.release.running}, not the active ${m.monitor.release.active}: restart it with hb monitor stop --as <you>, then hb monitor start --as <you>` : '';
+  return `monitor: running (process ${m.monitor.pid}), pump ${m.pump.state} (${m.pump.reason}), last cycle ${m.lastCycleAt ?? 'none'}, last output ${out}${behind}`;
 }
 
 // DH-1758: the pump's state from the same read as the monitor line, and how a live pump was started.

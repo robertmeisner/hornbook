@@ -408,10 +408,12 @@ export function applyModels(text, models, provider) {
   let top = effort ? lines.findIndex((l) => /^effort:/.test(l)) : -1;
   if (effort && top < 0) top = lines.findIndex((l) => /^nodes:/.test(l));
   const out = [];
-  let held = []; // a step's model lines, written after the comment lines directly under its id (DH-1486: hb:about markers)
+  // A step's model lines, written after the comment lines directly under its id at any indent, as readAbout reads
+  // hb:about markers (DH-1486, DH-2242).
+  let held = [];
   lines.forEach((l, i) => {
     const node = owner[i];
-    const lead = node && owner[i - 1] === node && new RegExp(`^ {${node.keyIndent},}#(?!hb-)`).test(l);
+    const lead = node && owner[i - 1] === node && /^\s*#(?!hb-)/.test(l);
     if (held.length && !lead) { out.push(...held); held = []; }
     // The hint is already in the node's pick, which is written below as its effort line.
     if (node?.keys.some((k) => k.name === 'hb_effort' && k.line === i)) return;

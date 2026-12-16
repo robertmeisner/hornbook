@@ -63,7 +63,8 @@ import { addComponent, hasUnmanagedOriginPushTarget, initProject, newProjectLimi
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { archiveRecords, formatRecords, publicRuns, recordsPlan } from '../src/records-archive.mjs';
-import { CODEX_QUESTION, agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
+import { agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
+import { initNextSteps } from '../src/init-next-steps.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { extractRoute } from '../src/extract.mjs';
 import { extractIntoRoute } from '../src/extract-into.mjs';
@@ -588,14 +589,17 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     init: () => {
       const result = initProject(project, { localRemote: opts['local-remote'], as: opts.as });
       const { items, note } = nextSteps(project, { manifestOnly: true });
-      show({ ...result, nextSteps: items, nextStepsNote: note });
       // A validated private route gets its setup steps; the default route keeps the warning about a public origin.
-      let route = null;
+      let route = null, routeWarning = null;
       try { const config = workflowConfig(project, routeGit); route = config.alias === 'origin' ? null : resolveWorkflowRoute(project, config, routeGit); }
-      catch (e) { toStderr(`warn: ${e.message}; fix the remote or workflowRemote before hb apply`); route = false; }
+      catch (e) { routeWarning = `warn: ${e.message}; fix the remote or workflowRemote before hb apply`; route = false; }
+      const own = initNextSteps({ manifest: result.manifest, route, manifestFile: manifestName(project) });
+      show({ ...result, nextSteps: [...items, ...own], nextStepsNote: note });
+      if (routeWarning) toStderr(routeWarning);
+      const printStep = (i) => toStderr(`next: ${i.step}`);
       if (route) {
         toStderr(`private workflow route: ${remoteRoles(route).map((r) => `${r.alias}: ${r.role}`).join('; ')}.`);
-        toStderr(`next: before hb apply, push the known code tip to the private integration branch (git push ${route.alias} <branch>); after hb apply and each hb upgrade, commit the setup or activation and push it to ${route.alias} only, never to origin. Every clone that works on the project needs the ${route.alias} remote and a current hb.`);
+        own.filter((i) => i.id === 'init-route').forEach(printStep);
       } else if (route === null && !result.remote && hasUnmanagedOriginPushTarget(project)) {
         toStderr('warn: origin could be public. Hornbook uses origin for the hb/backlog ledger and hb/task/* branches. Check access to its push destinations before hb apply or ledger setup.');
       }
@@ -607,10 +611,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       }
       printNextSteps(items, note, toStderr);
       // After the JSON, so a clipped screen still shows them.
-      toStderr(`next: check the checks hb init wrote into ${manifestName(project)}: the commands that test this project`);
-      toStderr(`next: ${CODEX_QUESTION.before}`);
-      // The ledger's first commit carries this name: an agent its own, a person at a terminal theirs.
-      toStderr('next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)');
+      own.filter((i) => i.id !== 'init-route').forEach(printStep);
     },
     extract() {
       const into = opts.into !== undefined;

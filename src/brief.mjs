@@ -598,6 +598,7 @@ export async function briefMonitor(project, { archon, io } = {}) {
 
 function monitorLine(m) {
   if (m.unavailable) return `monitor: unavailable (${m.unavailable})`;
+  if (m.monitor.state === 'busy') return `monitor: busy (${m.monitor.reason})`;
   if (m.monitor.state === 'not running') return 'monitor: not running; start it with hb monitor start --as <you>';
   if (m.monitor.state !== 'running') return `monitor: unavailable (the monitor does not answer: ${m.monitor.reason})`;
   const out = m.lastOutput ? `${m.lastOutput.kind} ${m.lastOutput.ref} at ${m.lastOutput.at}` : 'none';

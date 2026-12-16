@@ -109,15 +109,16 @@ export function probePump(project, { timeoutMs = PROBE_MS } = {}) {
 // The monitor's own socket: the pump lock's rule with the hb-monitor- prefix, so it is keyed on the Git common directory.
 export const monitorAddress = (project) => pumpLockAddress(project).replace('hb-pump-', 'hb-monitor-');
 
-// Asks the project's monitor: null when none listens, { pid, reply } when it answers, { error } otherwise.
+// Asks the project's monitor: null when none listens, { pid, reply } when it answers, { busy: true, error } when it
+// accepted the connection but sent no pid within timeoutMs (DH-2231: alive, busy in a synchronous read), { error } otherwise.
 export function askMonitor(project, { request = '', timeoutMs = PROBE_MS } = {}) {
   return new Promise((resolve) => {
-    let data = '', done = false;
+    let data = '', done = false, accepted = false;
     const socket = net.createConnection(monitorAddress(project));
     const finish = (value) => { if (done) return; done = true; clearTimeout(timer); socket.destroy(); resolve(value); };
-    const timer = setTimeout(() => finish({ error: `no answer within ${timeoutMs} ms` }), timeoutMs);
+    const timer = setTimeout(() => finish({ ...(accepted && { busy: true }), error: `no answer within ${timeoutMs} ms` }), timeoutMs);
     socket.setEncoding('utf8');
-    socket.on('connect', () => socket.end(request));
+    socket.on('connect', () => { accepted = true; socket.end(request); });
     socket.on('data', (d) => { data += d; });
     socket.on('error', (e) => finish(NO_LISTENER.has(e.code) ? null : { error: e.code ?? e.message }));
     socket.on('close', () => {
@@ -384,6 +385,7 @@ const lastLine = (file) => { try { return fs.readFileSync(file, 'utf8').trim().s
 export async function startMonitor(project, { actor, every = MINUTE, waitMs = 15000 } = {}) {
   const running = await askMonitor(project);
   if (running?.pid) return { code: 0, line: `monitor already running (process ${running.pid})` };
+  if (running?.busy) return { code: 0, line: `monitor already running (busy: ${running.error})` };
   const deadline = Date.now() + waitMs;
   const logFile = path.join(monitorDir(project), 'monitor.log');
   // The monitor watches from the primary checkout, so removing the linked worktree it was started from never stops it.
@@ -405,23 +407,29 @@ export async function startMonitor(project, { actor, every = MINUTE, waitMs = 15
   // A monitor started at the same time may have taken the socket first.
   const winner = await askMonitor(project, { timeoutMs: Math.max(PROBE_MS, deadline - Date.now()) });
   if (winner?.pid) return { code: 0, line: `monitor already running (process ${winner.pid})` };
+  if (winner?.busy) return { code: 0, line: `monitor already running (busy: ${winner.error})` };
   return { code: 1, line: `monitor did not start: ${lastLine(logFile)}` };
 }
 
 // hb monitor stop: { code, line }. Asks the monitor over its socket with the key from its owner-only key file, then waits
-// until the socket no longer answers; it never signals a process.
-export async function stopMonitor(project, { waitMs = 15000 } = {}) {
-  const running = await askMonitor(project);
+// until the socket no longer answers; it never signals a process. answerMs bounds the wait for a busy monitor's answer.
+export async function stopMonitor(project, { waitMs = 15000, answerMs = 60000 } = {}) {
+  const silent = { code: 1, line: `the monitor holds its socket but did not answer within ${answerMs / 1000} seconds; nothing was stopped` };
+  const running = await askMonitor(project, { timeoutMs: answerMs });
   if (!running) return { code: 0, line: 'monitor not running' };
+  if (running.busy) return silent;
   if (!running.pid) return { code: 1, line: `the monitor does not answer (${running.error}); nothing was stopped` };
   let key;
   try { key = fs.readFileSync(path.join(monitorDir(project), 'monitor.key'), 'utf8').trim(); } catch (e) {
     return { code: 1, line: `cannot read the monitor's key file (${e.code ?? e.message}); nothing was stopped` };
   }
-  const asked = await askMonitor(project, { request: `stop ${key}` });
+  const asked = await askMonitor(project, { request: `stop ${key}`, timeoutMs: answerMs });
+  if (asked?.busy) return silent;
   if (asked?.reply?.trim() !== 'stopping') return { code: 1, line: `monitor ${running.pid} refused the stop request; nothing was stopped` };
   for (const deadline = Date.now() + waitMs; Date.now() < deadline;) {
-    if (!(await askMonitor(project))?.pid) return { code: 0, line: `monitor stopped (process ${running.pid})` };
+    // A busy answer is a monitor still finishing its last read before it lets go of the socket.
+    const still = await askMonitor(project);
+    if (!still?.pid && !still?.busy) return { code: 0, line: `monitor stopped (process ${running.pid})` };
     await new Promise((r) => setTimeout(r, 100));
   }
   return { code: 1, line: `monitor ${running.pid} accepted the stop request but still answers after ${waitMs / 1000} seconds` };
@@ -442,7 +450,8 @@ export async function monitorStatus(project, { io = defaultIo, now = Date.now(),
       monitor.release = { running: json.release, active };
       if (json.restartFailed?.release === active) monitor.failed = String(json.restartFailed.reason);
     }
-  } else if (answer) monitor = { state: 'not answering', reason: answer.error };
+  } else if (answer?.busy) monitor = { state: 'busy', reason: answer.error };
+  else if (answer) monitor = { state: 'not answering', reason: answer.error };
   const status = io.readStatus(project);
   const holder = await io.probe(project);
   const read = io.readInFlight(project);

@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { initNextSteps } from '../src/init-next-steps.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const HB = path.resolve(import.meta.dirname, '..', 'bin', 'hb.mjs');
@@ -41,4 +42,10 @@ test('existing manifest: no step about what init wrote or picked', () => {
 test('existing manifest: printed next steps are in nextSteps', () => {
   assertPrintedInJson(again);
   assert.ok(again.json.nextSteps.some((i) => i.step.startsWith('hb apply --as <host>:<name>')));
+});
+
+test('a private route adds its step first, before hb apply, on an existing manifest too', () => {
+  const steps = initNextSteps({ manifest: 'exists', route: { alias: 'hb-private' }, manifestFile: 'hornbook.json' });
+  assert.deepEqual(steps.map((i) => i.id), ['init-route', 'init-apply']);
+  assert.match(steps[0].step, /^before hb apply, push the known code tip to the private integration branch \(git push hb-private <branch>\)/);
 });

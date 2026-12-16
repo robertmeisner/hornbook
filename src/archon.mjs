@@ -4206,6 +4206,15 @@ function refLockFiles(project, ref) {
   const dir = path.resolve(project, common.stdout.trim());
   return [path.join(dir, `${ref}.lock`), path.join(dir, 'packed-refs.lock')].filter((f) => fs.existsSync(f));
 }
+// Who holds a run's record lock, read only (DH-2232): { host, pid }, both null when the holder is unreadable, or null when
+// the lock is free or its holder on this machine has gone, as withRecordLock judges a holder.
+export function recordLockHolder(project, runId) {
+  const held = git(project, 'rev-parse', '-q', '--verify', recordRef(runId));
+  if (!held.ok) return null;
+  const holder = holderOf(project, held.stdout.trim());
+  if (holder?.host === os.hostname() && gone(holder.pid)) return null;
+  return { host: holder?.host ?? null, pid: holder?.pid ?? null };
+}
 // The longer wait a caller may grant a holder it names as patient: hb run --wait grants it to the run's own supervisor.
 const PATIENT_MS = 30 * 60000;
 export async function withRecordLock(project, runId, fn, { waitMs = 60000, patient = null, patientMs = PATIENT_MS, pollMs = 250, say = (m) => console.error(m) } = {}) {

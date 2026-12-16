@@ -24,7 +24,7 @@ import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
 import { runsElsewhere } from './run-elsewhere.mjs';
-import { ACTIVE, activeRelease, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, releaseStaleRun, resolveTaskLaunch, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
+import { ACTIVE, activeRelease, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, recordLockHolder, releaseStaleRun, resolveTaskLaunch, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
 import { taskReads } from './task-reads.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
@@ -60,6 +60,9 @@ const FLOW_LOOK_MS = 3600000;
 const RECENT_MS = 24 * 60 * 60 * 1000;
 // A check that recorded nothing is tried this many times in one pump; then the run is named for the coordinator.
 const RECORD_CHECKS = 3;
+// A run whose record lock is held is waited for at most this long from this pump's first sighting, as withRecordLock waits
+// for a run's own supervisor (DH-2232); then it is checked or released as any other run.
+const RECORDING_MS = 30 * 60000;
 // A claim with no run, launch or record for this long is idle: the pump starts its build.
 const IDLE_MS = 15 * 60000;
 // After hb task scope-change --regrill the PO edits and saves the text; a groom started sooner would be refused whole
@@ -171,6 +174,8 @@ export function launchOutcomes(project) {
 //   interrupted run is checked as before (DH-1866)
 //   releaseStale?(runId) -> { released, text } of releaseStaleRun for a stale groom or first build (DH-1972); optional, and
 //   without it every stale run keeps the request line
+//   recording?(runId) -> { host, pid } of a live holder of the run's record lock (recordLockHolder), or null when it is
+//   free; optional, and without it no run is waited for (DH-2232)
 //   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?, profile?, subject?) -> { run } | { noWork } | refusal
 //   propose(n) -> { ids, free, waits }: up to n READY tasks hb task next would claim, the ledger's free places, and the
 //   READY tasks it passed over for a dependency as [{ id, list }] (proposalOf; waits may be missing from a fake), and
@@ -388,6 +393,18 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   // A complete hb run --retire line, also one written while this pump runs, settles the run.
   for (const id of refused.keys()) if (recorded.get(id) !== 'retired') recorded.delete(id);
   const of = (r) => (r.task ? ` of ${r.task}` : '');
+  // A run whose record lock is held is still being recorded by the process that ended it (DH-2232): it is neither checked
+  // nor released this cycle, and the wait is said once, until this pump has seen the lock held for RECORDING_MS.
+  const seenRecording = (memo.recording ??= new Map());
+  const beingRecorded = (r) => {
+    let holder = null;
+    try { holder = io.recording?.(r.id); } catch { /* unread: today's handling */ }
+    if (!holder) return false;
+    if (!seenRecording.has(r.id)) seenRecording.set(r.id, now);
+    if (now - seenRecording.get(r.id) >= RECORDING_MS) return false;
+    tell(`recording:${r.id}`, `run ${r.id}${of(r)} is still being recorded by ${holder.pid == null ? 'another process' : `process ${holder.pid} on ${holder.host}`}; this pump checks it again next cycle`);
+    return true;
+  };
 
   // A stale groom of a task this actor coordinates or is PO of, or a stale first build of such a task whose claim it holds,
   // at IMPLEMENTING or at REVIEW with no review covering its batch, is released by this pump once its work is saved, and
@@ -404,7 +421,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
 
   // (a) Record what ended.
   for (const r of runs) {
-    if (r.stale && !memo.tried.has(`release:${r.id}`) && !memo.said.has(`stale:${r.id}`)) {
+    if (r.stale && !memo.tried.has(`release:${r.id}`) && !memo.said.has(`stale:${r.id}`) && !beingRecorded(r)) {
       if (restartable(r)) {
         once(`release:${r.id}`);
         const kind = r.workflow === 'hornbook-groom' ? 'groom' : 'build';
@@ -445,10 +462,13 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     if (!RECORDED.includes(r.workflow) || memo.tried.has(`check:${r.id}`)) continue;
     if (interrupted.has(r.id) && stoppedAt.get(r.id) >= r.ended) continue;
     if (r.task && !mine(r.task, `run ${r.id}`)) continue;
+    if (beingRecorded(r)) continue;
     once(`check:${r.id}`);
     let out;
     try { out = await io.check(r.id); } catch (e) { need(`check:${r.id}`, `run ${r.id}${of(r)} ended but could not be recorded: ${e.message}`); continue; }
     if (out?.verdict === 'running') { memo.tried.delete(`check:${r.id}`); continue; }
+    // A check that failed while the lock was taken between the look above and the check counts no try.
+    if (out?.status === null && !out.recorded?.refused && beingRecorded(r)) { memo.tried.delete(`check:${r.id}`); continue; }
     // hb run --check prints a verdict also when nothing reached the ledger: its receipts write was refused, or the
     // check threw and hb printed its error summary, the only answer whose status is null.
     const cause = out?.recorded?.refused ?? (out?.status === null ? out.problems?.[0] ?? 'no reason given' : null);
@@ -1927,6 +1947,7 @@ export function projectIo(project, actor) {
     },
     // A stale run's release after a restart (DH-1972): its work saved first, abandoned only when nothing is lost.
     releaseStale: (id) => releaseStaleRun(project, id, actor),
+    recording: (id) => recordLockHolder(project, id),
     async check(id) {
       const r = await hb(runAsync, ['run', '--check', id, '--as', actor, '--json'], 30 * 60000);
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }

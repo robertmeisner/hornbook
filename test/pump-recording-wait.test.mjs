@@ -21,9 +21,9 @@ const ended = (id) => ({ id, workflow: 'hornbook-task', task: 'DH-7', status: 'c
 const staleGroom = (id) => ({ id, workflow: 'hornbook-groom', task: 'DH-7', status: 'running', stale: true, live: false, started: NOW - 20 * MIN, ended: NOW - 20 * MIN });
 
 // Cycles over one run. `lock(call)` answers io.recording for the given state: { checks } is the number of checks so far.
-// `check` answers io.check, and each check call names its cycle. `at(i)` is the time of cycle i.
-async function cycles({ run, count, lock, check = () => ({ verdict: 'passed', status: 'completed' }), at = () => NOW }) {
-  const calls = [], lines = [];
+// `check` answers io.check, and each check call names its cycle. `at(i)` is the time of cycle i. `brief` adds claims and next.
+async function cycles({ run, count, lock, check = () => ({ verdict: 'passed', status: 'completed' }), at = () => NOW, brief = {} }) {
+  const calls = [], lines = [], said = [];
   const state = { checks: 0, cycle: 0 };
   const io = {
     runs: () => [{ ...run }],
@@ -38,13 +38,13 @@ async function cycles({ run, count, lock, check = () => ({ verdict: 'passed', st
     roles: () => ({ coordinator: ACTOR, po: ACTOR }),
     refining: () => [],
     status: () => ({ stage: 'REFINING', condition: null }),
-    brief: () => ({ claims: [], decisions: [], next: [] }),
+    brief: () => ({ claims: [], decisions: [], next: [], ...brief }),
     running: () => [],
     launches: () => ({ tasks: [], unnamed: [] }),
   };
   const memo = { said: new Set(), tried: new Set(), refused: new Map() };
-  for (; state.cycle < count; state.cycle++) await pumpCycle({ actor: ACTOR, builds: 0, grooms: 0, io, memo, now: at(state.cycle), say: (l) => lines.push(l) });
-  return { calls, lines, checks: calls.filter((c) => c.startsWith('check ')), needs: lines.filter((l) => l.startsWith('NEEDS COORDINATOR:')) };
+  for (; state.cycle < count; state.cycle++) await pumpCycle({ actor: ACTOR, builds: 0, grooms: 0, io, memo, now: at(state.cycle), say: (l) => { lines.push(l); said.push([state.cycle, l]); } });
+  return { calls, lines, said, checks: calls.filter((c) => c.startsWith('check ')), needs: lines.filter((l) => l.startsWith('NEEDS COORDINATOR:')) };
 }
 
 const recordingLine = (id) => `run ${id} of DH-7 is still being recorded by process ${HOLDER.pid} on ${HOLDER.host}; this pump checks it again next cycle`;
@@ -92,6 +92,24 @@ test('a lock held for 30 minutes since the pump first saw it gets today\'s handl
   assert.deepEqual(build.checks, ['check run-stuck in cycle 2']);
   const groom = await cycles({ run: staleGroom('groom-stuck'), count: 3, lock: () => HOLDER, at });
   assert.deepEqual(groom.calls.filter((c) => c.startsWith('release ')), ['release groom-stuck']);
+});
+
+// DH-2237: the last-build request of a task waits for its build's record like the check does.
+const IMPLEMENT = `run: hb run hornbook-task --task DH-7 --as ${ACTOR}`;
+const implementing = { claims: [{ task: 'DH-7', actor: { id: ACTOR } }], next: [{ id: 'DH-7', stage: 'IMPLEMENTING', action: IMPLEMENT }] };
+const lastBuildNeeds = (lines) => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: DH-7 is IMPLEMENTING'));
+
+test('a task whose ended build is still being recorded gets no request to build it again', async () => {
+  const { lines } = await cycles({ run: ended('run-asked'), count: 3, lock: () => HOLDER, brief: implementing });
+  assert.deepEqual(lastBuildNeeds(lines), [], lines.join('\n'));
+  assert.deepEqual(lines.filter((l) => l === recordingLine('run-asked')), [recordingLine('run-asked')], lines.join('\n'));
+});
+
+test('the request to build a task again is said once its build has been recorded for 30 minutes', async () => {
+  const { said } = await cycles({ run: ended('run-hung'), count: 3, lock: () => HOLDER, brief: implementing, at: (c) => NOW + c * 15 * MIN });
+  const asked = said.filter(([, l]) => l.startsWith('NEEDS COORDINATOR: DH-7 is IMPLEMENTING and its last build'));
+  // Cycles at 0 and 15 minutes wait; the cycle at 30 minutes says the request.
+  assert.deepEqual(asked.map(([c]) => c), [2], JSON.stringify(said));
 });
 
 test('recordLockHolder reads the real lock', async () => {

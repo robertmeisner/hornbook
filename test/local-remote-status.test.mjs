@@ -11,6 +11,7 @@ import { hasUnmanagedOriginPushTarget, initProject, localRemotePath } from '../s
 import { READOPT_SECTION, localRemoteLine, localRemoteStatus } from '../src/local-remote-status.mjs';
 import { readOrigin } from '../src/uninstall-all.mjs';
 
+const HOSTED_LINE = 'origin: unmanaged: a hosted URL, not a local remote made by hb init --local-remote; hb upgrade pushes nothing to it and hb uninstall --all never deletes it';
 const sh = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 const savedHome = process.env.HB_HOME;
 let n = 0;
@@ -66,6 +67,9 @@ test('unmanaged and ambiguous: a bare outside the store, a hosted URL and a seco
   const hosted = localRemoteStatus(dir);
   assert.deepEqual(hosted, { status: 'unmanaged', actual: null, canonical: localRemotePath(dir) });
   assert.doesNotMatch(localRemoteLine(hosted), /fixture-password/);
+  // DH-2249: one plain sentence that names no folder, the canonical one included.
+  assert.equal(localRemoteLine(hosted), HOSTED_LINE);
+  assert.ok(!localRemoteLine(hosted).includes(hosted.canonical));
 
   const two = managed();
   sh(two, 'remote', 'set-url', '--add', '--push', 'origin', localRemotePath(two));
@@ -74,9 +78,26 @@ test('unmanaged and ambiguous: a bare outside the store, a hosted URL and a seco
   assert.equal(ambiguous.status, 'ambiguous');
   for (const r of [unmanaged, ambiguous]) {
     const line = localRemoteLine(r);
-    assert.match(line, new RegExp(`^origin: ${r.status} `));
+    assert.match(line, new RegExp(`^origin: ${r.status}: `));
     assert.ok(line.includes(r.canonical), line);
     assert.ok(!line.includes(READOPT_SECTION) && !/re-adopt/.test(line), line);
+  }
+});
+
+test('every status word is followed by a colon and a space', () => {
+  const canonical = '/remotes/proj-1.git';
+  const cases = [
+    { status: 'managed', actual: canonical },
+    { status: 'other-path', actual: '/remotes/old-2.git' },
+    { status: 'unmanaged', actual: '/elsewhere.git' },
+    { status: 'unmanaged', actual: null },
+    { status: 'ambiguous', actual: '/elsewhere.git' },
+    { status: 'ambiguous', actual: null },
+    { status: 'none', actual: null },
+  ];
+  for (const c of cases) {
+    const line = localRemoteLine({ ...c, canonical });
+    assert.ok(line.startsWith(`origin: ${c.status}: `), line);
   }
 });
 
@@ -111,6 +132,6 @@ test('doctor line: the report carries localRemote and the text prints one origin
   try { printDoctor(report); } finally { console.log = log; }
   const lines = out.join('\n').split('\n').filter((l) => l.startsWith('origin: '));
   assert.equal(lines.length, 1, lines.join('\n'));
-  assert.ok(lines[0].startsWith('origin: other-path '), lines[0]);
+  assert.ok(lines[0].startsWith('origin: other-path: '), lines[0]);
   for (const part of [fs.realpathSync(old), localRemotePath(dir), READOPT_SECTION]) assert.ok(lines[0].includes(part), lines[0]);
 });

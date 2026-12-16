@@ -4,6 +4,8 @@ This page shows how to install Hornbook in a new project or in one that already 
 
 ## Getting started
 
+The simplest start is the one prompt in the [README Quickstart](../../README.md#quickstart), pasted into a coding chat that can run commands in your project folder: the agent becomes your coordinator and follows [Start here](../readme-reference.md#start-here), asking you only for decisions and for what only you can do. The steps below are for running hb yourself.
+
 You need:
 
 - Node 22 or later, Git, and Git Bash on Windows. The programs Hornbook starts run without a command window on Windows.

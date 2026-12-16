@@ -3,7 +3,7 @@
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, engineListings, mergeListings, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, waitCommand } from './archon.mjs';
+import { activeRelease, engineListings, mergeListings, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, waitCommand } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -211,20 +211,26 @@ function decisionOf(r, client) {
 
 // A paused run of a DONE or CLOSED task (`finished`, null when unread) owes no decision, and a pending run that never
 // started (DH-1707) will not run: each is stale and is retired. A running run whose process is gone is stale too, and
-// hb run --wait saves its commits (DH-1969). `why` says which.
+// hb run --wait saves its commits (DH-1969), unless a live process holds its record lock (`recording(runId)`, DH-2257):
+// then hb is recording it and no command is owed. A failed read of the lock keeps the stale line. `why` says which.
 const retireNext = (r) => `hb run --retire ${r.id} --as <you> --reason "<why>"`;
-const staleRunOf = (r, finished, now) => (r.status === 'running' && ownerGone(r)
-  ? { stale: true, why: 'its process is gone', next: waitCommand(r.id) }
+const holderOf = (recording, id) => { try { return recording?.(id) ?? null; } catch { return null; } };
+const goneOf = (r, recording) => {
+  const holder = holderOf(recording, r.id);
+  return holder ? { recording: holder } : { stale: true, why: 'its process is gone', next: waitCommand(r.id) };
+};
+const staleRunOf = (r, finished, now, recording) => (r.status === 'running' && ownerGone(r)
+  ? goneOf(r, recording)
   : r.status === 'paused' && finished?.has(taskOf(r))
   ? { stale: true, why: 'its task is DONE or CLOSED', next: retireNext(r) }
   : neverStarted(r, now ?? Date.now())
     ? { stale: true, why: `pending with no owner and no step for over ${NEVER_STARTED_MS / 60000} minutes, so it never started`, next: retireNext(r) }
     : null);
 
-export const activeRow = (r, now, client, finished = null) => ({
+export const activeRow = (r, now, client, finished = null, recording = null) => ({
   id: String(r.id).slice(0, 8), workflow: r.workflow_name ?? null, task: taskOf(r), status: r.status,
   currentStep: runStep(r), elapsed: elapsed(r.started_at, now),
-  ...(staleRunOf(r, finished, now) ?? decisionOf(r, client)),
+  ...(staleRunOf(r, finished, now, recording) ?? decisionOf(r, client)),
 });
 
 const runMapOf = (listing) => Object.fromEntries(listing.map((r) => [r.id, {
@@ -678,7 +684,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const runs = {
     active: listErr ? { unavailable: listErr, ...(listFix && { fix: listFix }) }
       : listing.filter((r) => ['running', 'pending', 'paused'].includes(r.status) && !(r.status === 'paused' && retired.get(r.id)?.verdict === 'retired'))
-        .map((r) => ({ ...activeRow(r, now, client, finished), ...(r.status === 'paused' && parks.has(r.id) && { park: parks.get(r.id) }) })),
+        .map((r) => ({ ...activeRow(r, now, client, finished, (id) => recordLockHolder(project, id)), ...(r.status === 'paused' && parks.has(r.id) && { park: parks.get(r.id) }) })),
     toRecord: part(() => toRecordOf({ project, listing, listErr, backlog, client, fetchErr, route, finished })),
   };
   const lane = part(() => laneWaiting(project));
@@ -813,6 +819,8 @@ function activeRows(active, now) {
   if (unavailable) return active.fix ? [...unavailable, `  fix: ${active.fix}`] : unavailable;
   return active.map((r) => (r.stale
     ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} stale: ${r.why ?? 'its task is DONE or CLOSED'}; next: ${r.next}`
+    : r.recording
+    ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} recording: being recorded by ${r.recording.pid == null ? 'another process' : `process ${r.recording.pid} on ${r.recording.host}`}`
     : r.decision
     ? `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} decision: ${r.items.length ? r.items.join('; ') : 'items not readable'}; next: ${r.next}${waiting(r.since, now)}`
     : `  ${r.id} ${r.workflow ?? 'unknown'} ${r.task ?? '-'} ${r.status} step ${r.currentStep ?? '-'} elapsed ${r.elapsed ?? '-'}`) + (r.park ? ` ${parkSuffix(r.park)}` : ''));

@@ -806,6 +806,9 @@ export function laneCheck(project) {
           ? `${bisect ? `${bisect.file} fails first at the merge of ${bisect.task}` : `The failing output names files that ${suspects.join(' ')} changed`}; next: hb lane split ${suspects.join(' ')} (named tasks are excluded and wait for a later lane)`
           : bisect ? `${bisect.file} already fails at the lane's base, so a split does not remove the failure; next: fix the cause on the target and run hb lane check again`
           : 'No single task is named by the failing output; next: hb lane split (keeps the first half, rounded up; the rest wait for a later lane)'}, or hb lane split <task>... to exclude named tasks into a later lane. With no names, hb lane split keeps the first half, rounded up; the rest wait for a later lane`);
+      // DH-2222: what the check printed, through its verdict, stays with its result; hb lane status shows it, also once closed.
+      lane.result.lines = [...lines];
+      save(project, lane);
       return { ok, head: candidate, checks: records, suspects, lines };
     });
   }));
@@ -1111,16 +1114,26 @@ export function laneState(project) {
   return lane ? stateOf(lane) : { lane: null };
 }
 
-// Read only, and without a fetch: what the lane holds and the next step.
+// The lines a lane's last check stored (DH-2222), under one heading naming its head and time; none for an older record.
+const checkLinesOf = (r) => r?.lines ?? [];
+const checkBlock = (r) => (checkLinesOf(r).length ? [`last check on ${short(r.head)} at ${r.at}:`, ...r.lines.map((l) => `  ${l}`)] : []);
+
+// Read only, and without a fetch: what the lane holds and the next step. With no open lane, the most recently closed
+// lane and what its check said.
 export function laneStatus(project) {
   const lane = readJson(stateFile(project), null);
-  if (!lane) return { lane: null, lines: ['no lane; start one with: hb lane prep <task>...'] };
+  if (!lane) {
+    const l = closedLanes(project).filter((x) => typeof x?.closed === 'string').reduce((a, b) => (!a || b.closed > a.closed ? b : a), null);
+    const last = l && { lane: l.id, outcome: l.outcome, closed: l.closed, checkLines: checkLinesOf(l.result) };
+    return { lane: null, lines: ['no lane; start one with: hb lane prep <task>...', ...(l ? [`last closed lane ${l.id}: ${l.outcome} at ${l.closed}`, ...checkBlock(l.result)] : [])], last };
+  }
   const { stage, since, ...state } = stateOf(lane);
   const { head: H, conflicts, checks, checking: c, loadSensitive, next } = state, r = lane.result;
   const prefix = !!r && lane.steps.some((s) => s.merge === r.head) && r.head !== H;
   const contained = containedOf(lane);
   return {
     ...state,
+    checkLines: checkLinesOf(r),
     lines: [
       `lane ${lane.id} for ${lane.integration}: from ${short(lane.base)} to ${short(H)}; worktree ${lane.worktree}`,
       suffixLine(lane.mergeSuffix),
@@ -1133,6 +1146,7 @@ export function laneStatus(project) {
       ...(lane.partial ? lane.partial.left.map((l) => `  ${l.task}: no verify receipt: ${l.why}`) : []),
       ...(lane.givenUp ?? []).map((g) => `  ${g.task}: its receipt was given up by ${g.by}`),
       `checks: ${checks}${c ? ` by pid ${c.pid} on ${short(c.head)} since ${c.at}${checks === 'checking' ? '' : '; its process is gone and recorded no result'}` : prefix ? ` on ${short(r.head)}, the last lane commit ${on(lane)} held when they ran` : ''}`,
+      ...checkBlock(r),
       ...(loadSensitive.length ? [loadSensitiveLine(loadSensitive)] : []), `next: ${next}`,
     ],
   };

@@ -15,7 +15,7 @@ import { costMeasures, costRows, receiptLinks, runUsage, taskId } from './metric
 import { cohortSummary, cohortWindow, observedKind, readCohorts, recordedProfile, sliceWindow } from './metrics-cohorts.mjs';
 import { LATER_FIX_MEASURES } from './metrics-later-fixes.mjs';
 import { headline, releasesIn } from './metrics-headline.mjs';
-import { poolCatalogue, poolRows, readRunPool, spendLine, spendPerTask } from './metrics-pool.mjs';
+import { carriedLines, carriedTasks, poolCatalogue, poolRows, readRunPool, spendLine, spendPerTask } from './metrics-pool.mjs';
 import { codexSessionsDir } from './quota.mjs';
 import { readRunJournal, rounds, runJournalRows, runRecordReader } from './runs.mjs';
 import { bareFileName } from './util.mjs';
@@ -439,6 +439,9 @@ export function metricsReport(projects, windows, by) {
     // DH-2143: beside the headline's median USD per task, each cohort's run USD over its tasks completed in the window.
     current.spendPerTask = spendPerTask(sources, windows.current, keys);
     previous.spendPerTask = spendPerTask(sources, windows.previous, keys);
+    // DH-2266: the same tasks split by whether a step of theirs was carried from another run.
+    current.carriedTasks = carriedTasks(sources, windows.current, keys);
+    previous.carriedTasks = carriedTasks(sources, windows.previous, keys);
     return { project, coverage: sources.coverage, ...cohortSummary(sources, [previous, current]), releases: releasesIn(sources.activations, [windows.previous[0], windows.current[1]]), current, previous };
   }) };
 }
@@ -475,6 +478,7 @@ function baseCells({ measureId, dimensions: d, value, sampleSize, eligibleCount,
   if (Object.hasOwn(d, 'role')) parts.push(['Role', d.role]);
   if (Object.hasOwn(d, 'node')) parts.push(['Step', `${d.workflow} ${d.node}`]);
   else if (d.workflow) parts.push(['Workflow', d.workflow]);
+  if (d.start) parts.push(['Start', d.start]);
   if (Object.hasOwn(d, 'provider')) parts.push(['Model', d.provider === null ? 'unattributed' : `${d.provider} ${d.model} effort ${d.effort}`]);
   if (d.tier) parts.push(['Tier', d.tier]);
   if (d.check) parts.push(['Check', d.check]);
@@ -599,7 +603,7 @@ export function formatMetrics(report) {
         const entry = p.cohorts.find(c => c.key === key);
         const classes = entry?.steps?.length ? `; classes ${entry.steps.map(s => `${s.step} ${s.class}`).join(', ')}` : '';
         const spend = spendLine(w.spendPerTask?.[key]);
-        lines.push(`Cohort ${textLabel(key)}${classes}`, ...(spend ? [spend] : []), ...windowLines(sliceWindow(w, key)));
+        lines.push(`Cohort ${textLabel(key)}${classes}`, ...(spend ? [spend] : []), ...carriedLines(w.carriedTasks?.[key]), ...windowLines(sliceWindow(w, key)));
       }
     }
   }

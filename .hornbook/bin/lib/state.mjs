@@ -1341,6 +1341,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // names it in `rechecked` by its full reference and does not report its id again. A finding's references are
   // "<receipt file>#<id>" and, for a run's receipt, "run:<run>:<node>#<id>", the name the gate gives it inside its own run.
   // Nothing else settles one: not silence, a new run, the versions since, a draft back at earlier text, a hand recheck.
+  // Advice alone is wider (DH-2244): a counted Grill or task recheck recorded by hand, under the same order, naming and
+  // version or section-hash condition, settles a should finding for the advice list and the should part of the recheck
+  // list; it never settles a blocker, so READY and direct delivery keep the round-only rule.
   const findingSources = valid.filter((r) => (r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task')) && independent(r, r.taskVersion));
   const refsOf = (r, id) => [`${r.file}#${id}`, ...(r.run && r.node ? [`run:${r.run}:${r.node}#${id}`] : [])];
   // A round's result is bound to its node's own actor, as record-batch requires; run and node fields typed by hand are not.
@@ -1348,8 +1351,11 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A naming receipt of another version still settles a finding that cites a section whose hash it recorded and the
   // current text has unchanged; a finding with no section, or a receipt without that hash, needs the current version (DH-727).
   const sectionNow = sectionHashes(task);
-  const settled = (r, f) => namers.some((c) => c.order > r.order && refsOf(r, f.id).some((x) => c.rechecked.includes(x)) && !(c.findings ?? []).some((g) => g.id === f.id)
+  const settledBy = (list) => (r, f) => list.some((c) => c.order > r.order && refsOf(r, f.id).some((x) => c.rechecked.includes(x)) && !(c.findings ?? []).some((g) => g.id === f.id)
     && (reaches(c.taskVersion) || (f.section !== undefined && c.sections?.[f.section] === sectionNow[f.section])));
+  const settled = settledBy(namers);
+  const handSettled = settledBy(findingSources.filter((c) => Array.isArray(c.rechecked)));
+  const adviceSettled = (r, f) => settled(r, f) || (f.severity === 'should' && handSettled(r, f));
   // An approval of the current version was given with nothing listed, so what was recorded before it is not listed again
   // while it stands; this keeps the approvals given under the earlier rule. hb task ready needs an empty list first. It
   // stands only when the PO or a delegate gave it and no adjudication came after it.
@@ -1359,12 +1365,12 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const since = stands ? standing.order : -1;
   const taskOpen = materialUnresolved(findingSources.filter((r) => r.order > since).map((r) => ({ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) })), taskDecisions);
   // Should findings of those sources, still unsettled and undecided, are advice: shown, never a stop (DH-726).
-  const taskAdvice = findingSources.flatMap((r) => (r.findings ?? []).filter((f) => f.severity === 'should' && !settled(r, f)).map((f) => ({ receipt: r.file, id: f.id, severity: 'should', text: f.text ?? '' })))
+  const taskAdvice = findingSources.flatMap((r) => (r.findings ?? []).filter((f) => f.severity === 'should' && !adviceSettled(r, f)).map((f) => ({ receipt: r.file, id: f.id, severity: 'should', text: f.text ?? '' })))
     .filter((f) => !taskAdjudications.some((a) => a.dispositions.some((d) => d.receipt === f.receipt && d.finding === f.id)));
   // What a groom's reviewers recheck: every blocker finding no adjudication decided, settled or not, as a new draft is a
   // new version; and every should finding still unsettled and undecided and not a question, carried for recheck only, so
   // a reviewer who finds it repaired can name it and it leaves the advice list (DH-1719). It never blocks.
-  const advised = findingSources.map((r) => ({ ...r, findings: (r.findings ?? []).filter((f) => f.kind !== 'question' && !settled(r, f)) }));
+  const advised = findingSources.map((r) => ({ ...r, findings: (r.findings ?? []).filter((f) => f.kind !== 'question' && !adviceSettled(r, f)) }));
   const toRecheck = [...materialUnresolved(findingSources, taskDecisions), ...materialUnresolved(advised, taskDecisions, [], new Set(), 'should')].map(({ deferred, ...e }) => {
     const r = findingSources.find((x) => x.file === e.receipt);
     return { ...e, ref: `${e.receipt}#${e.finding}`, run: r.run ?? null, node: r.node ?? null };

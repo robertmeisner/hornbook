@@ -425,7 +425,7 @@ const plainHelp = !cmd && opts.help;
 const metricsRead = cmd === 'metrics' || cmd === 'profile';
 
 function printVersion() {
-  const line = versionLine(builderIdentity());
+  const line = versionLine(builderIdentity({ writeCache: false }));
   console.log(line);
   console.error(`${line} ${originLine(hbOrigin(project)).replace(/^hb /, '')}`);
 }

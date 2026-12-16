@@ -1465,7 +1465,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (res.status === 0) roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan);
       else toStderr(`hb: this session was NOT marked as knowing release ${readActive(project).release}: the start screen failed (exit ${res.status ?? 'none'}, above)${opts['no-fetch'] ? '' : '; offline, add --no-fetch'}; run hb start --as ${opts.as} again`);
     },
-    version: () => show({ builder: builderIdentity(), activeHarness: readActive(project).release }),
+    version: () => show({ builder: builderIdentity({ writeCache: false }), activeHarness: readActive(project).release }),
   };
 
   // The command within edit distance 2 of a mistyped one (a transposition counts as one edit; a prefix of a command counts as one), or none.

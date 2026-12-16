@@ -219,15 +219,26 @@ export function sweepLaneCheckTemps(tmp = os.tmpdir()) {
   return removed;
 }
 
+// DH-2243: Git into a run worktree, its removal included, allows long paths on Windows, as runs do (DH-1551): a run's
+// worktree sits deep on disk, and without it Git reads files past 260 characters as deleted and cannot remove them.
+export function worktreeGit(cwd, args, { env = process.env, platform = process.platform, ...opts } = {}) {
+  return run('git', args, { ...opts, cwd, allowFail: true, env: withLongPaths(env, platform) });
+}
+
+// The removal of worktree dir that hb clean and hb uninstall use, never forced: git refuses one with changes.
+export function removeWorktree(project, dir, platform = process.platform) {
+  return worktreeGit(project, ['worktree', 'remove', dir], { platform });
+}
+
 // A checkout with modified or untracked files is kept: hb clean removes nothing by force.
-export function dirty(dir) {
-  const st = git(dir, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all');
+export function dirty(dir, platform = process.platform) {
+  const st = worktreeGit(dir, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all'], { platform });
   return !st.ok ? `git status failed: ${tail(st)}` : st.stdout.trim() ? 'has uncommitted changes' : null;
 }
 
 // The uncommitted and untracked files of checkout dir, read with long paths allowed on Windows; [] when git status fails.
 function changedFiles(dir) {
-  const st = run('git', ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all'], { cwd: dir, allowFail: true, env: withLongPaths(process.env) });
+  const st = worktreeGit(dir, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
   return st.ok ? st.stdout.split('\n').filter(Boolean).map((l) => l.slice(3)) : [];
 }
 
@@ -572,7 +583,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     return why && `branch ${name}: ${why}`;
   };
   const statusBar = (dir) => {
-    const st = git(dir, '--no-optional-locks', 'status', '--porcelain');
+    const st = worktreeGit(dir, ['--no-optional-locks', 'status', '--porcelain']);
     return st.ok ? null : `git status failed: ${tail(st)}`;
   };
   const tips = targets.map(([, tip]) => tip);
@@ -660,7 +671,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
       if (!wt.branch && !mergedInto(wt.sha)) reason = `detached HEAD: ${unmerged}`;
     } else if (!reason) { mode = 'complete'; reason = branchKeep(); }
     if (!reason) {
-      const st = git(wt.path, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all');
+      const st = worktreeGit(wt.path, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
       reason = !st.ok ? `git status failed: ${tail(st)}` : st.stdout.trim() ? 'has uncommitted changes' : null;
     }
     const item = { kind: 'worktree', name: wt.path, reason, path: wt.path, branch: wt.branch, sha: wt.sha, bytes: null };
@@ -769,7 +780,7 @@ const removedLine = (i) => {
 function abandonRun(project, id, dir) {
   // The run is abandoned through the engine home that owns it.
   const found = runHomeFor(project, id);
-  const env = found ? { ...archonEnv(), ARCHON_HOME: found.home } : archonEnv();
+  const env = withLongPaths(found ? { ...archonEnv(), ARCHON_HOME: found.home } : archonEnv());
   const r = run(found?.bin ?? archonBin(project), ['workflow', 'abandon', id, '--json'], { env, cwd: project, allowFail: true });
   if (!r.ok) return r;
   let out;
@@ -796,12 +807,12 @@ function recordCancel(project, id) {
 // the active engine. A non-zero complete stays the item's failure.
 function completeWorktree(project, item) {
   const engine = engineOf(project, item.path);
-  if (!engine) return run(archonBin(project), ['complete', item.branch], { env: archonEnv(activeRelease(project)), cwd: project, allowFail: true });
+  if (!engine) return run(archonBin(project), ['complete', item.branch], { env: withLongPaths(archonEnv(activeRelease(project))), cwd: project, allowFail: true });
   if (engine.bin) {
-    const r = run(engine.bin, ['complete', item.branch], { env: { ...archonEnv(engine.version), ARCHON_HOME: engine.home }, cwd: project, allowFail: true });
+    const r = run(engine.bin, ['complete', item.branch], { env: withLongPaths({ ...archonEnv(engine.version), ARCHON_HOME: engine.home }), cwd: project, allowFail: true });
     if (!r.ok || !exists(item.path)) return r;
   }
-  const removed = git(project, 'worktree', 'remove', item.path);
+  const removed = removeWorktree(project, item.path);
   return removed.ok ? git(project, 'update-ref', '-d', `refs/heads/${item.branch}`, item.sha) : removed;
 }
 
@@ -828,7 +839,7 @@ function changed(project, item) {
     const retire = RETIRE.get(item);
     // An archive item's changes go into its diff before removal.
     if (retire?.mode === 'archive') return null;
-    const st = git(item.path, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all');
+    const st = worktreeGit(item.path, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
     if (!st.ok || st.stdout.trim()) return 'has uncommitted changes';
     if (retire?.mode === 'abandon') {
       const got = journal(project, retire.run);
@@ -996,17 +1007,17 @@ function archiveWorktree(project, item, tips, now) {
     const checked = git(project, 'bundle', 'verify', '-q', bundle);
     if (!checked.ok) return { ok: false, stderr: `git bundle verify ${bundle} failed: ${tail(checked)}` };
   }
-  const st = git(item.path, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all');
+  const st = worktreeGit(item.path, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
   if (!st.ok) return st;
   if (st.stdout.trim()) {
     const index = path.join(dir, `.${base}.index`);
     const env = { ...process.env, GIT_INDEX_FILE: index };
     try {
       for (const args of [['read-tree', 'HEAD'], ['add', '-A']]) {
-        const r = run('git', args, { cwd: item.path, env, allowFail: true });
+        const r = worktreeGit(item.path, args, { env });
         if (!r.ok) return r;
       }
-      const d = run('git', ['diff', '--cached', '--binary', 'HEAD'], { cwd: item.path, env, allowFail: true, encoding: null });
+      const d = worktreeGit(item.path, ['diff', '--cached', '--binary', 'HEAD'], { env, encoding: null });
       if (!d.ok) return { ok: false, stderr: `git diff failed: ${String(d.stderr).trim()}` };
       const diff = path.join(dir, `${base}.diff`);
       try { fs.writeFileSync(diff, d.stdout, { flag: 'wx' }); } catch (e) { return { ok: false, stderr: `cannot write ${diff}: ${e.message}` }; }
@@ -1014,7 +1025,7 @@ function archiveWorktree(project, item, tips, now) {
     } finally { fs.rmSync(index, { force: true }); }
   }
   // The one forced removal: every byte it drops is in the files above.
-  const r = git(project, 'worktree', 'remove', '--force', item.path);
+  const r = worktreeGit(project, ['worktree', 'remove', '--force', item.path]);
   return r.ok ? { ...r, files } : r;
 }
 
@@ -1083,9 +1094,9 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
         const r = item.kind === 'worktree'
           ? (retire?.mode === 'archive' ? archiveWorktree(project, item, retire.tips, now)
             : retire?.mode === 'abandon' ? abandonRun(project, retire.run, item.path)
-            : retire?.mode === 'integration' || retire?.mode === 'refused' || !item.branch ? git(project, 'worktree', 'remove', item.path)
+            : retire?.mode === 'integration' || retire?.mode === 'refused' || !item.branch ? removeWorktree(project, item.path)
               : completeWorktree(project, item))
-          : item.kind === 'baseline-checkout' || item.kind === 'temp-worktree' ? git(project, 'worktree', 'remove', item.path)
+          : item.kind === 'baseline-checkout' || item.kind === 'temp-worktree' ? removeWorktree(project, item.path)
           : item.kind === 'branch' ? git(project, 'update-ref', '-d', `refs/heads/${item.name}`, item.sha)
             : pushWorkflowRefs(project, routeGit, [`--force-with-lease=refs/heads/${item.name}:${item.sha}`], [`:refs/heads/${item.name}`]);
         files = r.files ?? null;

@@ -95,7 +95,9 @@ describe('hb task landed --same-tree', () => {
     const release = publish(s, privateMain(s));
     git(s.privateRepo, 'update-ref', '-d', 'refs/heads/main');
     const tip = ledgerTip(s.privateRepo);
-    assert.match(landed(s, ['DH-1'], release, ['--same-tree'], { fail: true }), /DH-1: hb-private has no main, the integration branch of its accepted verify/);
+    // The ledger read already fetches the verify's integration branch, so its loss shows first as the task no longer DONE;
+    // the command's own fetch refuses with the branch's name only when it goes between that read and the write.
+    assert.match(landed(s, ['DH-1'], release, ['--same-tree'], { fail: true }), /nothing recorded:\n {2}DH-1: it is VERIFY, not DONE/);
     assert.equal(ledgerTip(s.privateRepo), tip, 'nothing is written');
   });
 

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { brief, briefText } from '../src/brief.mjs';
 import { statePath } from '../src/names.mjs';
+import { workflowPluginsProblem } from '../src/workflow-plugins.mjs';
 import { fixtures } from './backlog-helpers.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
@@ -16,6 +17,7 @@ const blocked = { launchBlocked: 'workflow-plugins', text: TEXT, workflow: 'horn
 const launched = { launch: 'l-1', run: 'run-1', workflow: 'hornbook-groom', task: 'DH-5', at: '2026-12-15T11:55:00.000Z' };
 
 const { project } = fixtures.tasks(0);
+const plugin = { id: 'read-guard', name: 'hb-read-guard', dir: 'hb-read-guard' };
 fs.mkdirSync(statePath(project), { recursive: true });
 const movesWith = (...rows) => {
   fs.writeFileSync(statePath(project, 'runs.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
@@ -35,5 +37,22 @@ test('the pump refusal newest in runs.jsonl puts the trust step first', () => {
 
 test('a run launch row after the refusal drops the trust step', () => {
   const { moves } = movesWith(blocked, { ...launched, at: '2026-12-15T11:58:00.000Z' });
+  assert.ok(!moves.some(trustMove), JSON.stringify(moves));
+});
+
+// DH-2216: a probe that passes leaves a resume row, which ends the stop even when no run launches after it.
+test('a resume row after the refusal drops the trust step', () => {
+  const resumed = { launchResumed: 'workflow-plugins', workflow: 'hornbook-groom', task: 'DH-5', actor: 'claude:coordinator', at: '2026-12-15T11:58:00.000Z' };
+  const { moves } = movesWith(blocked, resumed);
+  assert.ok(!moves.some(trustMove), JSON.stringify(moves));
+});
+
+test('a refusal whose plugin list only timed out puts the retry first and no trust step', () => {
+  const text = workflowPluginsProblem(project, { archon: {}, plugins: [plugin] }, [plugin], {
+    noWorktree: true, env: {}, list: () => ({ ok: false, status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawnSync claude ETIMEDOUT'), { code: 'ETIMEDOUT' }) }),
+  }).message;
+  const { moves } = movesWith(launched, { ...blocked, text });
+  assert.match(moves[0]?.action ?? '', /retry the workflow plugin check/);
+  assert.match(moves[0].command, /^hb watch --all --as /);
   assert.ok(!moves.some(trustMove), JSON.stringify(moves));
 });

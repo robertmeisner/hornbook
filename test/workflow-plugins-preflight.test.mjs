@@ -8,8 +8,11 @@ import { preflightRun, preflightReport, prepareRun } from '../src/archon.mjs';
 import { stepEnv } from '../src/node-env.mjs';
 import { hostPlatform, toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
-import { workflowPluginsProblem } from '../src/workflow-plugins.mjs';
+import { shellFolder } from '../src/claude-config.mjs';
+import * as workflowPlugins from '../src/workflow-plugins.mjs';
 
+const { workflowPluginsProblem } = workflowPlugins;
+const pluginListTimedOut = (text) => workflowPlugins.pluginListTimedOut(text);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 function fixture({ list = ['read-guard'], provider = 'claude', nodes } = {}) {
@@ -366,18 +369,43 @@ test('preflight report and real CLI print unmet and stop before Archon; prepareR
   assert.ok(!fs.existsSync(path.join(f.project, '.harness/runs.jsonl')));
 });
 
-test('the plugin list call ends after a fixed limit and a timeout is an unreadable list that names it', () => {
+test('the plugin list call ends after a fixed limit and a timeout alone is reported as a retry, not a setup fault', () => {
   const f = fixture();
   f.push();
   const problem = (options) => workflowPluginsProblem(f.project, f.release, f.release.plugins, { base: 'main', env: f.env, ...options })?.message;
+  // DH-2216: a list that only timed out says so and that it is checked again, with no trust, per-plugin or commit advice.
+  const noSetupAdvice = (message) => {
+    for (const advice of ['workspace trust', 'Commit and push', 'missing, disabled or reports errors']) assert.ok(!message.includes(advice), message);
+  };
   // The refusal names the 30 s limit when the list result reports a timeout, as run() does for a call that was ended.
   const timedOut = () => ({ ok: false, status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawnSync claude ETIMEDOUT'), { code: 'ETIMEDOUT' }) });
-  assert.match(problem({ list: timedOut }), /^Workflow plugins are not ready: claude plugin list --json is unreadable: timed out after 30 s;/);
+  const message = problem({ list: timedOut });
+  assert.match(message, /^Workflow plugins are not ready: claude plugin list --json is unreadable: timed out after 30 s\. /);
+  assert.match(message, /checks again/);
+  assert.ok(pluginListTimedOut(message), message);
+  noSetupAdvice(message);
+  assert.ok(message.includes('Claude config folder: ' + f.config + '.') && message.endsWith('Or opt out with archon.workflowPlugins: []. Nothing launched.'), message);
   assert.throws(() => preflightRun(f.project, 'demo', '', { env: f.env, pluginList: timedOut }), (err) => err.refusal === 'workflow-plugins' && err.message.includes('timed out after 30 s'));
-  // A Claude CLI that never answers is ended at the limit instead of blocking, and nothing listed counts as ready.
-  const message = problem({ env: { ...f.env, PLUGIN_STALL_MS: '20000' }, timeoutMs: 300 });
-  assert.match(message, /claude plugin list --json is unreadable: timed out after 0\.3 s;/);
-  assert.match(message, /read-guard \(hb-read-guard@skills-dir\) is missing, disabled or reports errors/);
+  // A Claude CLI that never answers is ended at the limit instead of blocking, and gets the same retry message.
+  const stalled = problem({ env: { ...f.env, PLUGIN_STALL_MS: '20000' }, timeoutMs: 300 });
+  assert.match(stalled, /claude plugin list --json is unreadable: timed out after 0\.3 s\. /);
+  noSetupAdvice(stalled);
+  // A timeout beside a folder missing from the base is today's refusal with today's advice.
+  const withFolder = problem({ list: timedOut, base: 'main', baseRef: 'origin/main~1' });
+  assert.ok(withFolder.includes('Commit and push') && !pluginListTimedOut(withFolder), withFolder);
+});
+
+test('a list unreadable for another reason keeps the trust and commit advice of before', () => {
+  const f = fixture();
+  f.push();
+  const notTrusted = () => ({ ok: false, status: 1, stdout: '', stderr: 'workspace not trusted' });
+  const message = workflowPluginsProblem(f.project, f.release, f.release.plugins, { base: 'main', env: f.env, list: notTrusted }).message;
+  assert.equal(message, 'Workflow plugins are not ready: claude plugin list --json is unreadable: workspace not trusted; '
+    + 'read-guard (hb-read-guard@skills-dir) is missing, disabled or reports errors. Claude config folder: ' + f.config + '. '
+    + 'Accept Claude Code workspace trust once in the main checkout ' + JSON.stringify(f.project) + ' under this folder: start '
+    + 'CLAUDE_CONFIG_DIR=' + shellFolder(f.config) + ' claude there and accept its trust dialog. '
+    + 'Commit and push .claude/skills/guard-dir/ to the run base branch "main". '
+    + 'Or opt out with archon.workflowPlugins: []. Nothing launched.');
 });
 
 test('an unusable Claude config folder is printed once by the preflight', () => {

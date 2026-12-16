@@ -39,7 +39,7 @@ import { ownCheckout, sourceCheckout } from './source-release.mjs';
 import { ACTIVATION_NOT_COMMITTED, closedLaneConflicts, MOVED_ORIGIN, openLaneConflicts } from './lane.mjs';
 import { handoffSources } from './quota-handoff.mjs';
 import { pacingOf, readQuota, workflowAccounts, writeQuota } from './quota.mjs';
-import { refusalCheckout, WORKFLOW_PLUGINS_NOT_READY } from './workflow-plugins.mjs';
+import { pluginListTimedOut, refusalCheckout, WORKFLOW_PLUGINS_NOT_READY } from './workflow-plugins.mjs';
 import { shellFolder } from './claude-config.mjs';
 import { readRetroFacts, RETRO, retroDue } from './retro-due.mjs';
 import { flowLines, flowPart } from './flow-pace.mjs';
@@ -517,6 +517,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       delete memo.launchBlock;
       memo.said.delete(PLUGINS_BLOCK);
       say(`launches resume: the ${b.what}${b.task ? ` of ${b.task}` : ''} passes the workflow plugin check now`);
+      // DH-2216: the row ends the stop for hb brief even when nothing launches after it.
+      io.recordOutcome?.({ launchResumed: 'workflow-plugins', workflow: b.workflow, task: b.task, actor, at: new Date(now).toISOString() });
     }
   }
   // The first refused start names the stop once and records one runs.jsonl row for hb brief; later refusals say nothing.
@@ -524,7 +526,10 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     if (memo.launchBlock) return;
     memo.launchBlock = { what, workflow, task, receipt, subject };
     const checkout = refusalCheckout(text);
-    need(PLUGINS_BLOCK, `${text.slice(0, 1200)} This pump claims and starts nothing more and checks the ${what}${task ? ` of ${task}` : ''} again each cycle; run hb trust ${checkout ? shellFolder(checkout) : '<main checkout>'} and do its Claude Code step there, or commit and push the plugin folders the refusal names`);
+    const again = `This pump claims and starts nothing more and checks the ${what}${task ? ` of ${task}` : ''} again each cycle`;
+    // DH-2216: a list that only timed out needs no step from a person; the probe resumes the pump by itself.
+    need(PLUGINS_BLOCK, pluginListTimedOut(text) ? `${text.slice(0, 1200)} ${again} and resumes by itself once the plugin list answers in time`
+      : `${text.slice(0, 1200)} ${again}; run hb trust ${checkout ? shellFolder(checkout) : '<main checkout>'} and do its Claude Code step there, or commit and push the plugin folders the refusal names`);
     io.recordOutcome?.({ launchBlocked: 'workflow-plugins', text, workflow, task, actor, at: new Date(now).toISOString() });
   };
   // A cancelled run produced nothing, so it does not count as a task's last groom or adjudication; one this pump released

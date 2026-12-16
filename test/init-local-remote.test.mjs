@@ -86,7 +86,9 @@ test('AC 1: an existing origin is neither re-created nor pushed to, and the crea
   const refsBefore = sh(origin, 'for-each-ref');
   const r = setup(dir, 'init', '--local-remote', '--as', 'claude:setup');
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stderr, publicOrigin);
+  // DH-2253: a bare on this machine gets the neutral line naming its folder, not the warning.
+  assert.doesNotMatch(r.stderr, publicOrigin);
+  assert.equal(r.stderr.match(/^origin is a bare repository on this machine: (.*)[.] Hornbook keeps the hb\/backlog ledger and hb\/task\/\* branches there, as on any origin[.]$/m)?.[1], fs.realpathSync.native(origin));
   assert.deepEqual(sh(dir, 'remote').split('\n'), ['origin']);
   assert.equal(sh(dir, 'remote', 'get-url', 'origin'), origin);
   assert.equal(sh(origin, 'for-each-ref'), refsBefore);

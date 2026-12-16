@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.583`.
-- Lock fingerprint: `1bf69abae637b581ca79175f479bd6cccd6355b7111ac594dd775a4d4b7f4c3b`.
-- Builder version: `0.12.583`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.584`.
+- Lock fingerprint: `6b665d8e6faf2a35bb308862b246d59040663468e462d009bb8e096721e84136`.
+- Builder version: `0.12.584`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -90,7 +90,7 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-8bfec26b1b07, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-b471b2150543, enabled.
-- `backlog`: backlog, version local-8be496adacf6, enabled.
+- `backlog`: backlog, version local-6e300dbc39eb, enabled.
 - `delivery`: plugin, version local-db5a0cb5b065, enabled.
 - `workflows`: workflows, version local-b763182a5fb2, enabled.
 - `authoring`: skills, version local-4b0e9cf86367, enabled.

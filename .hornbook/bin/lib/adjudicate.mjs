@@ -69,8 +69,8 @@ export function checkProposal(bytes, { run, task, subject, taskVersion, selectio
 }
 
 // The git checkouts beside the project that a task's paths name (DH-2195), as [{ label, dir }]: a path resolved from the
-// main checkout that lies in another checkout (`../cori-schema/...`), or one whose first folder is missing in the main
-// checkout while a checkout of that name sits beside it (`cori-schema/...` with `../cori-schema`).
+// main checkout that lies in another checkout (`../shared-schema/...`), or one whose first folder is missing in the main
+// checkout while a checkout of that name sits beside it (`shared-schema/...` with `../shared-schema`).
 export function siblingCheckouts(project, paths) {
   const top = (dir) => {
     // A path the task has yet to create is looked up from its nearest existing folder.

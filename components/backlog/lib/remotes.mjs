@@ -125,7 +125,8 @@ function manifestRoute(dir) {
   return { alias };
 }
 
-// Linked worktrees share the primary checkout's manifest. Their own manifest can be part of a proposed change.
+// Linked worktrees share the primary checkout's manifest. Their own manifest can be part of a proposed change; when it
+// names a private route the primary does not use, writes are refused while reads go on the primary's route (DH-2224).
 export function workflowConfig(project, git) {
   const options = { allowFail: true, raw: true, env: { ...quietRouteTrace, ...gitContext } };
   const dir = real(project) ?? path.resolve(project);
@@ -181,7 +182,21 @@ export function workflowConfig(project, git) {
     if (!invokedCommon || !checkoutCommon) throw refuse(`the common Git directory could not be identified (${locations})`);
     if (invokedCommon !== checkoutCommon) throw refuse(`the checkout root belongs to a different Git repository (${locations})`);
   }
+  const mismatch = worktree && worktree !== primary && !manifestError && !nestedError ? routeMismatch(worktree, primary, alias) : null;
+  if (mismatch) return { primary, checkout, alias, manifestError: mismatch, routeMismatch: true };
   return { primary, checkout, alias, manifestError: manifestError ?? nestedError };
+}
+
+// The refusal for a linked worktree whose own root manifest names a private alias other than the primary's route.
+function routeMismatch(worktree, primary, alias) {
+  let own = 'origin';
+  try { const route = manifestRoute(worktree); if (!route.manifestError) own = route.alias; } catch { /* an invalid setting names no route */ }
+  if (own === 'origin' || own === alias) return null;
+  const wtFile = path.join(worktree, manifestName(worktree));
+  const primaryFile = path.join(primary, manifestName(primary));
+  return refuse(`this worktree's ${wtFile} sets workflowRemote ${own}, but the primary checkout's ${primaryFile}, which chooses the route, `
+    + `${alias === 'origin' ? 'sets none, so the route is origin' : `sets ${alias}`}; no Hornbook ref is written from here.\n`
+    + 'Move the primary checkout to the commit that sets the route, such as the private integration branch, and run hb sync there.');
 }
 
 export function guardWorkflowWrite({ manifestError }) {

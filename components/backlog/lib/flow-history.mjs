@@ -382,7 +382,8 @@ function replayLedger(project, answers, kept, keepEvery) {
   let route;
   try {
     const config = workflowConfig(project, offlineGit);
-    if (config.manifestError) return emptyHistory('invalid');
+    // A worktree that disagrees with the primary's route still reads the primary's route (DH-2224).
+    if (config.manifestError && !config.routeMismatch) return emptyHistory('invalid');
     route = resolveWorkflowRoute(project, config, offlineGit);
   } catch {
     return emptyHistory('invalid');

@@ -2,7 +2,7 @@ import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { BRANCH as LEDGER_BRANCH, fetchRouteBranches, git as routeGit, routeBranches, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
+import { BRANCH as LEDGER_BRANCH, fetchRouteBranches, routeBranches, staleRefs, tip } from '../components/backlog/lib/ledger.mjs';
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { repairDue } from '../components/backlog/lib/state.mjs';
 import { nothingToContinue, stoppedContinuation } from '../components/backlog/lib/continuation.mjs';

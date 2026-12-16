@@ -143,8 +143,8 @@ export function fetchRouteBranches(repo, route, dest, names, { leaveOut } = {}) 
 
 export function fetchLedger(repo, route = originRoute) {
   // Split routes also track the integration branches hb reads, so reachability gates never fall back to public or local
-  // tips; no other branch of that remote is copied (DH-2250). A glob refspec with no matches succeeds and --prune drops
-  // stale refs, so any failure is a real one.
+  // tips; no other branch of that remote is copied (DH-2250). A glob refspec with no matches succeeds, --prune drops
+  // stale refs and a named branch the remote lacks is dropped on retry, so any failure is a real one.
   staleRefs(repo);
   const before = tip(repo, route);
   const ns = fetchedPrefix(route);

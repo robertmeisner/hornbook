@@ -22,9 +22,9 @@ const client = { runs: () => ({ runs: [row] }), get: () => ({}) };
 
 const project = () => snapshot('record-lock brief', () => setup(0)).project;
 function lock(dir, content) {
-  const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: content, encoding: 'utf8' });
+  const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: dir, input: content, encoding: 'utf8', windowsHide: true });
   assert.equal(blob.status, 0, blob.stderr);
-  const ref = spawnSync('git', ['update-ref', `refs/hb/record/${UUID}`, blob.stdout.trim()], { cwd: dir, encoding: 'utf8' });
+  const ref = spawnSync('git', ['update-ref', `refs/hb/record/${UUID}`, blob.stdout.trim()], { cwd: dir, encoding: 'utf8', windowsHide: true });
   assert.equal(ref.status, 0, ref.stderr);
 }
 const holder = (pid) => JSON.stringify({ host: os.hostname(), pid, token: 't', at: NOW });

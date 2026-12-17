@@ -3212,6 +3212,15 @@ async function finalRecheck(outDir, message = '') {
 }
 
 const jev = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/jev.mjs'))).href);
+// Jev advice for builds and reviews (DH-2314): offered by jev-ready, asked by jev-advice. Advice only, so both always exit 0.
+const jevAdvice = () => import(pathToFileURL(path.resolve(statePath('.', 'bin/lib/jev-advice.mjs'))).href);
+async function jevReady(outDir) {
+  try { (await jevAdvice()).ready(outDir); } catch (e) { console.error(`jev: not offered (${e.message})`); }
+}
+async function jevAdviceAsk(outDir, ...args) {
+  const release = stoppable();
+  try { await (await jevAdvice()).advise(outDir, args, { track: (c) => { running = c; runningEnd = null; runningGrace = JEV_GRACE; } }); } catch (e) { console.log(`jev: no answer (${e.message})`); } finally { release(); }
+}
 
 // The optional Jev path of hornbook-adjudicate. It answers `jev` only with a converted proposal that the
 // same save-adjudication checks accept; every other outcome answers `agent`, records its cause and never
@@ -3947,4 +3956,6 @@ else if (cmd === 'load-recheck') await loadRecheck(args[0], args.slice(1).join('
 else if (cmd === 'save-recheck') await saveRecheck(...args);
 else if (cmd === 'check-recheck') await finalRecheck(...args);
 else if (cmd === 'jev-adjudicate') await jevAdjudicate(...args);
+else if (cmd === 'jev-ready') await jevReady(...args);
+else if (cmd === 'jev-advice') await jevAdviceAsk(...args);
 else die(`unknown command ${cmd}`);

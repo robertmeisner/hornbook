@@ -133,7 +133,7 @@ test('a failed filing keeps the review', () => {
 });
 
 test('other commands are unaffected', () => {
-  assert.equal(parseTaskArgs(['interpret', 'DH-1', '--answer', 'A']).answer, 'A');
+  assert.deepEqual(parseTaskArgs(['interpret', 'DH-1', '--answer', 'A']).answer, ['A']);
   assert.deepEqual(parseTaskArgs(['goals', 'review', '--answer', 'Q0.1=yes:a', '--answer', 'Q1.1=no:b', '--add-to', 'Q1.1=DH-1']).answer, ['Q0.1=yes:a', 'Q1.1=no:b']);
   const p = fresh();
   assert.equal(review(p, answers(ALL_YES)).status, 0);

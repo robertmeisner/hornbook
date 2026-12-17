@@ -170,4 +170,5 @@ test('a dropped landing that no task joined is left out of the list', async (t) 
     assert.deepEqual(shown.map((r) => /data-landing="([^"]+)"/.exec(r)[1]), ['lane-a'], `only the landed lane with ${q || 'no filter'}`);
     assert.match(text(shown[0]), /^DH-11 landing \S Passed Landed /);
   }
+  await assert.rejects(page(project, 'lane-e'), /^Error: No such landing\.$/, 'and its page is not found');
 });

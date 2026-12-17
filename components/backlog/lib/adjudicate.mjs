@@ -91,7 +91,8 @@ export function siblingCheckouts(project, paths) {
   return [...found.values()];
 }
 
-// Evidence references are run artifacts ("evidence/<file>") or git blobs ("<commit>:<path>[:<line>]"); each must resolve.
+// Evidence references are run artifacts ("evidence/<file>") or git blobs ("<commit>:<path>[:<line>]", or "ledger:<path>[:<line>]"
+// at the ledger commit in selection.json); each must resolve.
 // A blob is looked up in the repository, then, given the main checkout as project, in each sibling checkout the task's
 // paths in the run's evidence/task.json name.
 export function evidenceProblems(proposal, { artifacts, repo, project }) {
@@ -111,7 +112,15 @@ export function evidenceProblems(proposal, { artifacts, repo, project }) {
       if (!file.startsWith(path.resolve(artifacts, 'evidence') + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) problems.push(`${where} is not a file in the run's evidence/`);
       continue;
     }
-    const m = ref.match(/^([0-9a-f]{7,64}):([^:]+?)(?::(\d+))?$/);
+    let cited = ref;
+    if (ref.startsWith('ledger:')) {
+      // `ledger:<path>[:<line>]` names the ledger commit in the run's selection.json (issue 288).
+      let ledger;
+      try { ledger = JSON.parse(fs.readFileSync(path.join(artifacts, 'selection.json'), 'utf8')).ledger; } catch { problems.push(`${where}: the run's selection.json cannot be read for its ledger commit`); continue; }
+      if (typeof ledger !== 'string' || !/^[0-9a-f]{7,64}$/.test(ledger)) { problems.push(`${where}: the run's selection.json names no hexadecimal ledger commit`); continue; }
+      cited = ledger + ref.slice('ledger'.length);
+    }
+    const m = cited.match(/^([0-9a-f]{7,64}):([^:]+?)(?::(\d+))?$/);
     if (!m) { problems.push(`${where} is neither evidence/<file> nor <commit>:<path>[:<line>]`); continue; }
     let blob = null;
     for (const { dir } of lookIn()) {

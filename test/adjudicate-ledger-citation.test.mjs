@@ -35,7 +35,7 @@ test('ledger:<path>:<line> resolves at the ledger commit selection.json names, w
 test('ledger:<path> without a readable selection.json or a hexadecimal ledger is refused with the reason', () => {
   const none = problems(artifacts(null), 'ledger:tasks/dh-1.md:1');
   assert.equal(none.length, 1);
-  assert.match(none[0], /^r\.json#B1: evidence ledger:tasks\/dh-1\.md:1 .*selection\.json/);
+  assert.match(none[0], /^r\.json#B1: evidence ledger:tasks\/dh-1\.md:1: .*selection\.json/);
   const bad = problems(artifacts({ ledger: 'hb/backlog' }), 'ledger:tasks/dh-1.md:1');
   assert.equal(bad.length, 1);
   assert.match(bad[0], /selection\.json.*hexadecimal/);

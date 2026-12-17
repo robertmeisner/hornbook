@@ -2200,6 +2200,7 @@ const commands = {
       const children = drafts.map((raw, i) => {
         const child = { id: ids[i], ...childTask(raw, { id: ids[i], parent: id, ordinal: firstOrdinal + i, ids, parentRaw: t.raw }) };
         child.reviewedVersion = child.version;
+        child.reviewedText = child.text;
         for (const role of ['po', 'owner', 'coordinator', 'implementer']) {
           const original = parentInForce.meta[role] ?? '';
           const current = rolesNow[role].holder;
@@ -2222,6 +2223,14 @@ const commands = {
       for (const [i, child] of children.entries()) {
         changes.push([`tasks/${child.file}`, child.text]);
         for (const r of childReceipts(record, n, child.reviewedVersion, grills, i + 1, children.length)) changes.push(newReceipt(r.type, child.id, r.fields, r.actor, r.role));
+        if (child.version === child.reviewedVersion) continue;
+        // The handed-over roles moved the child off its reviewed version: a role-change joins the two, as hb task save's
+        // does, so the carried draft and grills keep counting (DH-2295).
+        const reviewed = { ...parseTask(child.reviewedText), version: child.reviewedVersion };
+        const after = parseTask(child.text);
+        if (!versionSnapshot(model, reviewed.version).present) changes.push(snapshotFile(reviewed));
+        changes.push(newReceipt('role-change', child.id, { from: reviewed.version, to: child.version, roles: Object.fromEntries(ROLE_FIELDS.map((k) => [k, normativeValues(after)[k]])), ownerInForce: ownerOf(model, reviewed), ownerAfter: ownerOf(model, after), attestation: 'roles-only' },
+          actor, roleFor(model, t, 'po', actor.id) ? 'po' : 'coordinator'));
       }
       return { message: `Split ${id} from run ${run.slice(0, 8)} into ${ids.join(', ')}`, result: ids, changes };
     });

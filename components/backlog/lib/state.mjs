@@ -545,7 +545,7 @@ export function taskDecisions(model, task, derived) {
 // `globals` holds ledger-wide receipts such as delegations with scope "*". `finished(release)` says whether a release
 // ended finished work; such a release only ends the claim and keeps everything recorded before it.
 // `rejection` is the latest authorized rejection no later acceptance has cleared: its receipt, return stage and reason.
-export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner, handoverSelection = () => false, valuesAt = () => null } = {}) {
+export function validReceipts(list, task, globals = [], { finished = () => false, pumpConfirm = false, ownerAt = () => task?.meta?.owner, handoverSelection = () => false, valuesAt = () => null, parentHolds = () => false } = {}) {
   let valid = [];
   let legacy = null;
   let paused = false;
@@ -624,10 +624,13 @@ export function validReceipts(list, task, globals = [], { finished = () => false
     if (r.type === 'start-hold' && !(holds('coordinator', r) || holds('po', r))) { skip(r, `${r.actor.id} is not the coordinator or PO`); continue; }
     // A role change keeps earlier evidence across a decision about approved work: the coordinator, the PO, the owner in
     // force before or after the edit, or a delegate they recorded records one. The owner after the edit is the receipt's
-    // pin (ownerAfter), so a later project default change cannot unseat the holder who recorded it.
+    // pin (ownerAfter), so a later project default change cannot unseat the holder who recorded it. The bridge hb task
+    // split writes from a child's reviewed draft version (one a draft receipt names) also counts when its recorder held
+    // the parent's PO or coordinator role, as the split checks, since that draft names the retired holders (DH-2295).
     if (r.type === 'role-change') {
       const asNamedOwner = holdsRole(delegations(), 'owner', r.actor, { ...(task ?? { id: null }), meta: { ...meta, owner: r.ownerAfter } }, r.order);
-      if (!(holds('coordinator', r) || holds('po', r) || holds('owner', r) || asNamedOwner)) { skip(r, `${r.actor.id} is not the coordinator, the PO, the owner or a delegate`); continue; }
+      const splitBridge = () => list.some((x) => x.type === 'draft' && x.taskVersion === r.from) && parentHolds(r);
+      if (!(holds('coordinator', r) || holds('po', r) || holds('owner', r) || asNamedOwner || splitBridge())) { skip(r, `${r.actor.id} is not the coordinator, the PO, the owner or a delegate`); continue; }
     }
     // A delivery outside the workflows stands for approval, review and verification at once: only the PO or owner (or a delegate) records it.
     if (r.type === 'direct' && !(holds('po', r) || holds('owner', r))) { skip(r, `${r.actor.id} is not the PO, the owner or a delegate`); continue; }
@@ -820,7 +823,15 @@ export function countedReceipts(model, id) {
     }
     return cached.get(key);
   };
-  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: pumpConfirmSetting(model).value, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r), valuesAt: (r) => roleValuesFor(model, task, r) });
+  // The parent's PO or coordinator, from its file and its own counted delegations and handovers; its derived stage,
+  // which follows its children, is never read.
+  const parentHolds = (r) => {
+    const parent = model.tasks.get(model.parents?.get(id));
+    if (!parent) return false;
+    const roles = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, parent.id).valid];
+    return ['po', 'coordinator'].some((role) => holdsRole(roles, role, r.actor, withOwner(model, parent), r.order));
+  };
+  const res = validReceipts(model.receipts.get(id) ?? [], withOwner(model, task), model.receipts.get('*') ?? [], { finished: (r) => classifyRelease(model, id, r), pumpConfirm: pumpConfirmSetting(model).value, ownerAt, handoverSelection: (r) => handoverSelectionHolds(model, r), valuesAt: (r) => roleValuesFor(model, task, r), parentHolds });
   return { ...res, finished: new Set(res.valid.filter((r) => r.finished).map((r) => r.file)) };
 }
 

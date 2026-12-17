@@ -4107,8 +4107,12 @@ const commands = {
     // Without --status: top-level tasks by ordinal, each parent followed by its children. With it: leaf tasks only, flat.
     const tree = (t, depth) => [row(t, depth), ...(model.children.get(t.id) ?? []).flatMap((c) => tree(model.tasks.get(c), depth + 1))];
     // Closed tasks leave the list: --closed lists only them, --all lists every task, and --status CLOSED names them too.
-    const shown = (r) => (opts.all || opts.status === CLOSED ? true : opts.closed ? r.stage === CLOSED : r.stage !== CLOSED);
-    const rows = (opts.status ? byOrdinal(model).map((t) => row(t, 0)).filter((r) => !r.children.length && r.stage === opts.status)
+    // --status takes one stage or several with commas, in any case; a name that is no stage is refused, not listed as none.
+    const stages = opts.status === undefined ? null : new Set(String(opts.status).split(',').map((s) => s.trim().toUpperCase()));
+    const unknown = [...(stages ?? [])].filter((s) => ![...STATUSES, CLOSED].includes(s));
+    if (unknown.length) throw new Error(`--status ${unknown.join(',')} is not a stage; use one or more of ${[...STATUSES, CLOSED].join(', ')}, separated by commas`);
+    const shown = (r) => (opts.all || stages?.has(CLOSED) ? true : opts.closed ? r.stage === CLOSED : r.stage !== CLOSED);
+    const rows = (stages ? byOrdinal(model).map((t) => row(t, 0)).filter((r) => !r.children.length && stages.has(r.stage))
       : byOrdinal(model).filter((t) => !model.parents.has(t.id)).flatMap((t) => tree(t, 0))).filter(shown);
     const line = (r) => `${'  '.repeat(r.depth)}${r.id.padEnd(8)} ${r.stage.padEnd(12)} ${r.claimant ?? ''} ${r.title}${r.children.length ? ` (parent, ${r.done}/${r.children.length} children DONE)` : ''}${r.route === 'direct' ? ' (direct)' : ''}`;
     print(opts, { ledger: model.commit, settings: { integration: model.hb.integration ?? null, legacyIntegration: model.hb.legacyIntegration ?? null, legacyRetiredHead: model.hb.legacyRetiredHead ?? null }, mismatches: byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !ended(d.stage) && d.condition !== 'SUPERSEDED'; }).flatMap((t) => branchMismatches(model, t)), tasks: rows.map(({ depth, done, ...r }) => r) }, () => rows.map(line).join('\n') || 'no tasks');

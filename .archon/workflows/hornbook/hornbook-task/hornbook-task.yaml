@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.610 72144d19787c56adcb9ca9f96cd56494115c5ed21b61078c228ad5fa0f56a5fa
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.611 25abb8eff75371ec9293ee3fe94e56e80e5fa5f3a961fd0e9a6d073b2bb51f66
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
 
@@ -795,7 +795,7 @@ nodes:
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
 
-      Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
+      Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards. When a blocker asks for a missing or invalid red commit, commit the reproduction test alone in a detached scratch worktree at the task's `Claim baseline:`, as the implement step does, watch the assertion that shows the defect fail there, never merge, rebase or cherry-pick that commit into the task branch, and write $ARTIFACTS_DIR/reproduction.json naming it.
 
       Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
 
@@ -1205,7 +1205,7 @@ nodes:
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
 
-      Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
+      Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards. When a blocker asks for a missing or invalid red commit, commit the reproduction test alone in a detached scratch worktree at the task's `Claim baseline:`, as the implement step does, watch the assertion that shows the defect fail there, never merge, rebase or cherry-pick that commit into the task branch, and write $ARTIFACTS_DIR/reproduction.json naming it.
 
       Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
 
@@ -1616,7 +1616,7 @@ nodes:
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
 
-      Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
+      Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards. When a blocker asks for a missing or invalid red commit, commit the reproduction test alone in a detached scratch worktree at the task's `Claim baseline:`, as the implement step does, watch the assertion that shows the defect fail there, never merge, rebase or cherry-pick that commit into the task branch, and write $ARTIFACTS_DIR/reproduction.json naming it.
 
       Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
 
@@ -1663,7 +1663,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.610 72144d19787c56adcb9ca9f96cd56494115c5ed21b61078c228ad5fa0f56a5fa
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.611 25abb8eff75371ec9293ee3fe94e56e80e5fa5f3a961fd0e9a6d073b2bb51f66
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

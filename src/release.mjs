@@ -3,7 +3,7 @@
 // Five steps, each reported as { step, status, detail }: preflight (writes nothing), the locked activating upgrade, the
 // project's release.checks, one commit, one push. A failure before the commit puts the previous release back; after the
 // commit nothing is undone, and the report names the commands that finish it. After the push (DH-989) the project's
-// release.after commands run, then hb task refresh for each claimed task with no live run, one more line for each.
+// release.after commands run, then hb task refresh for each claimed task with no live or paused run, one more line for each.
 import fs from 'node:fs';
 import path from 'node:path';
 import { ADMITTED_ENV, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
@@ -199,7 +199,7 @@ function unpublished(runs, id, recorded, now) {
   return !!last && ['completed', 'failed'].includes(last.status) && !recorded.has(last.id) && now - last.ended <= PUBLISH_WINDOW_MS;
 }
 
-// hb task refresh for each claimed task without a live run or an ended build whose result is not yet recorded (a run publishes
+// hb task refresh for each claimed task without a live or paused run or an ended build whose result is not yet recorded (a run publishes
 // its own branch when it is recorded, and a refresh pushed meanwhile can make that publish a non-fast-forward). One line for
 // each task; nothing here fails the release, which is pushed.
 async function refreshClaimed(project, { x, actor, step }) {
@@ -213,6 +213,9 @@ async function refreshClaimed(project, { x, actor, step }) {
   for (const id of tasks) {
     // A person paused it to keep its branch, run and claim as they are (DH-1639).
     if (paused.has(id)) { step('refresh', 'skipped', `${id}: it is paused, so its branch was left as it is; after it is resumed, run hb task refresh ${id} --as ${actor}`); continue; }
+    // A paused run of any workflow resumes on the task's branch and publishes it when it ends, as checkTaskBranchForRun keeps it.
+    const held = runs.find((r) => r.status === 'paused' && r.task === id);
+    if (held) { step('refresh', 'skipped', `${id}: run ${held.id} is paused, so its branch was left as it is; after the run is resumed and has ended, run hb task refresh ${id} --as ${actor}`); continue; }
     if (runs.some((r) => r.live && r.task === id) || unpublished(runs, id, recorded, x.now())) { step('refresh', 'skipped', `${id}: a run is live, so its branch was not refreshed; when the run ends, run hb task refresh ${id} --as ${actor}`); continue; }
     try {
       const r = await x.refresh(project, id, actor);
@@ -245,7 +248,7 @@ async function stoppedBefore(project, { x, p, actor, env, step }) {
 // command(command, { cwd, seconds, env }), claims(project), paused(project), runs(project), recorded(project), now(), refresh(project, id, actor) } stand in for the
 // ledger read, the goal questions and reviews (hb task goals show --json), the upgrade, the rollback, the check runner, the post-release command runner, the claimed task ids,
 // the paused ones among them, the project's runs, the run ids with a recorded verdict, the clock in ms and hb task refresh. Returns the steps; a step with status 'failed' means exit 1. Statuses: ok, failed,
-// skipped (--no-push, a live run, a paused task), unchanged (nothing newer, nothing released); a refresh line carries hb task refresh's own
+// skipped (--no-push, a live run, a paused run, a paused task), unchanged (nothing newer, nothing released); a refresh line carries hb task refresh's own
 // outcome (pushed, no-op, ineligible, ...), refused or conflict, and none of those fails the release.
 export async function release(project, { actor, bump = 'patch', push = true, acceptReleaseCommands = false, io = {} } = {}) {
   let brief; // the brief is read once for the claimed ids and the paused ones among them

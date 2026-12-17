@@ -441,11 +441,12 @@ test('the stub launcher covers selected, needs_review, exit 1, exit 2, no JSON, 
     return result.record;
   };
   const selected = await run({});
-  assert.equal(selected.result, 'changed', 'selected answers differ from the recorded acceptances');
+  assert.equal(selected.result, 'unchanged', 'every answer selected, citations true at 0.9: what the findings expect (DH-2311)');
   assert.equal(selected.version, 'jev-stub-1.0.0');
   const needsReview = await run({ HB_JEV_STUB_ANSWER: 'needs-review' });
   assert.equal(needsReview.result, 'changed', 'exit 2 is an answer, not a failure');
-  assert.match(needsReview.detail, /F-JEV-2: /);
+  assert.match(needsReview.detail, /F-JEV-1: /);
+  assert.doesNotMatch(needsReview.detail, /F-JEV-2: /, 'a citation answered true passes, whatever its status (DH-2311)');
   assert.doesNotMatch(needsReview.detail, /^error:/);
   const exit1 = await run({ HB_JEV_STUB_ANSWER: 'exit1' });
   assert.equal(exit1.result, 'error');

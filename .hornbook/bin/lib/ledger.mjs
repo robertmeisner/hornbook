@@ -296,13 +296,15 @@ export function checkoutHead(repo, dir) {
 }
 
 // Every file of the ledger at one commit as [path, blob, content] in ls-tree order, and the receipt order as
-// [path, index, commit] in addedOrder order. A cached snapshot starts no git process. A miss whose ancestor has a stored
-// snapshot builds from it and the commits between (DH-994); any other miss reads the whole tree, only new blobs.
+// [path, index, commit] in addedOrder order. A cached snapshot whose texts are all stored starts no git process; a text the
+// blob store lacks is read with cat-file (DH-2307). A miss whose ancestor has a stored snapshot builds from it and the commits
+// between (DH-994); any other miss reads the whole tree, only blobs the cache lacks.
 export function readLedger(repo, commit, cache) {
   if (!commit) return { commit, files: [], order: [] };
-  const hit = cache?.snapshot(commit);
+  const fill = (blobs) => { const texts = new Map(); catBlobs(repo, blobs, undefined, texts); return texts; };
+  const hit = cache?.snapshot(commit, fill);
   if (hit) return hit;
-  const snap = (cache && fromAncestor(repo, commit, cache)) || readWhole(repo, commit, cache);
+  const snap = (cache && fromAncestor(repo, commit, cache, fill)) || readWhole(repo, commit, cache);
   cache?.putSnapshot(snap);
   return snap;
 }
@@ -348,7 +350,7 @@ function readWhole(repo, commit, cache) {
     const [mode, type, blob] = line.slice(0, tab).split(' ');
     return [line.slice(tab + 1), blob, type, mode];
   }).filter(([p, , type]) => type !== 'tree' || p === 'hb.json');
-  const known = cache?.blobs(commit) ?? new Map();
+  const known = cache?.blobs(commit, new Set(entries.filter(([, , type]) => type !== 'tree').map(([, blob]) => blob))) ?? new Map();
   // Diagnostic placeholders in a settings snapshot are not the underlying bytes of a shared blob.
   for (const [blob, text] of known) if (text.startsWith('\0hb.json:')) known.delete(blob);
   const settings = entries.find(([p, , type, mode]) => p === 'hb.json' && type === 'blob' && ['100644', '100755'].includes(mode))?.[1];
@@ -376,8 +378,8 @@ const byPath = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 // place in ls-tree order differs). The result is what readWhole gives: files in path byte order with the changed blobs
 // read, the receipts added since in first-parent order after the stored ones. Only the ancestor's id is judged before
 // its file is parsed.
-function fromAncestor(repo, commit, cache) {
-  const old = cache.nearest(commit, (id) => onFirstParentChain(repo, id, commit));
+function fromAncestor(repo, commit, cache, fill) {
+  const old = cache.nearest(commit, (id) => onFirstParentChain(repo, id, commit), fill);
   if (!old || old.files.some(([p, , c]) => p === 'hb.json' && c.startsWith('\0hb.json: must be a file'))) return null;
   // -t also lists the folders that changed, so a folder named hb.json shows.
   const gone = new Set();

@@ -1,13 +1,16 @@
-// Disk caches under <git common dir>/hb/cache/<task script hash>/: ledger snapshots by commit, the parsed store (DH-1513), hb brief's finished tasks (DH-2294), answers about fixed
+// Disk caches under <git common dir>/hb/cache/<task script hash>/: ledger file lists by commit (their texts in the shared
+// blob store <git common dir>/hb/blobs/, DH-2307), the parsed store (DH-1513), hb brief's finished tasks (DH-2294), answers about fixed
 // commits and the printed results of reads (DH-1272); and <git common dir>/hb/cache/history-answers-<format>.json (DH-1671, DH-1809)
 // and history-replay-<format>.bin (DH-1925). Never starts git. Every file error is ignored and counts as a miss, so the folder may be deleted at any time.
 import { deserialize, serialize } from 'node:v8';
 import fs from 'node:fs';
 import path from 'node:path';
+import { crc32 } from 'node:zlib';
 
 const KEEP_VERSIONS = 4;
+// File lists kept per version.
 const KEEP_SNAPSHOTS = 4;
-// Snapshots one command keeps in memory: each holds the whole ledger text (about 50 MB on a large ledger).
+// Snapshots one command keeps in memory: each holds the whole ledger text (about 300 MB on a large ledger), shared between them.
 const MEMORY_SNAPSHOTS = 3;
 const MAX_ANSWERS = 250000;
 const KEEP_RESULTS = 20;
@@ -50,9 +53,189 @@ export const recordFetch = (common, route) => { if (common) writeFile(fetchFile(
 export const forgetFetch = (common, route) => { if (common) attempt(() => fs.rmSync(fetchFile(common, route), { force: true })); };
 
 // Snapshot: { commit, files: [[path, blob, content]], order: [[path, index, commit]] }, in readTree/addedOrder order.
-const validSnapshot = (s, commit) => !!s && s.commit === commit && Array.isArray(s.files) && Array.isArray(s.order)
-  && s.files.every((f) => Array.isArray(f) && f.length === 3 && typeof f[0] === 'string' && isId(f[1]) && typeof f[2] === 'string')
+// On disk a snapshot is its file list, files-<commit>.bin (node:v8): { format, commit, files: [[path, blob]], order }, where
+// hb.json alone keeps its text, [path, blob, text], since its text may be a diagnostic placeholder of this commit.
+const LIST_FORMAT = 1;
+const OWN_TEXT = 'hb.json';
+const validList = (s, commit) => !!s && s.format === LIST_FORMAT && s.commit === commit && Array.isArray(s.files) && Array.isArray(s.order)
+  && s.files.every((f) => Array.isArray(f) && typeof f[0] === 'string' && isId(f[1]) && (f[0] === OWN_TEXT ? f.length === 3 && typeof f[2] === 'string' : f.length === 2))
   && s.order.every((o) => Array.isArray(o) && o.length === 3 && typeof o[0] === 'string' && Number.isInteger(o[1]) && isId(o[2]));
+const listOf = (s) => ({ format: LIST_FORMAT, commit: s.commit, files: s.files.map((f) => (f[0] === OWN_TEXT ? f : [f[0], f[1]])), order: s.order });
+const readList = (file, commit) => attempt(() => { const l = deserialize(fs.readFileSync(file)); return validList(l, commit) ? l : null; });
+
+// The blob store (DH-2307): each ledger file's text once, by blob id, shared by every task-script version, in pieces
+// piece-*.bin written whole and renamed into place. A piece is a 4-byte id-section length, the CRC-32 of everything after
+// these 8 bytes, the ids (node:v8) and then their texts in the same order as one joined string with the end offset of
+// each (node:v8), so its ids read without its texts and a damaged piece is refused. The joined string lands in V8's large
+// object space at once and each text is a slice of it, so a read copies no text from young to old space; a piece holds
+// either texts of one-byte characters only or the others, so a single wide character never doubles a piece's memory.
+// A piece that cannot be read counts as missing: its texts are read from git again.
+const PIECE_TEXT = 16 << 20;
+// Compaction keeps a piece of at least this size whose texts are all live and new to the result.
+const FULL_PIECE = 8 << 20;
+const MAX_PIECES = 64;
+const PIECE = /^piece-[0-9a-z]+-\d+-\d+\.bin$/;
+const WIDE = /[^\x00-\xff]/;
+// The texts of a piece's joined string and end offsets, or null when they do not fit its `count` ids.
+const pieceTexts = (body, count) => {
+  if (!Array.isArray(body) || body.length !== 2 || typeof body[0] !== 'string' || !Array.isArray(body[1]) || body[1].length !== count) return null;
+  const [all, ends] = body;
+  const texts = [];
+  let from = 0;
+  for (const end of ends) {
+    if (!Number.isInteger(end) || end < from || end > all.length) return null;
+    texts.push(all.slice(from, end));
+    from = end;
+  }
+  return from === all.length ? texts : null;
+};
+const blobRoot = (common, route) => common && path.join(common, route ? `hb/workflow/${route}/blobs` : 'hb/blobs');
+function blobStore(dir, readOnly, liveIds) {
+  const pieceIds = new Map();
+  const names = () => attempt(() => fs.readdirSync(dir), []).filter((f) => PIECE.test(f));
+  const idsOf = (buf, end) => {
+    const n = buf.readUInt32LE(0);
+    if (8 + n > end) return null;
+    const ids = deserialize(buf.subarray(8, 8 + n));
+    return Array.isArray(ids) && ids.every(isId) ? { ids, n } : null;
+  };
+  // The ids of a piece from its first bytes, without its texts; null when they cannot be read.
+  const header = (name) => {
+    if (pieceIds.has(name)) return pieceIds.get(name);
+    const ids = attempt(() => {
+      const fd = fs.openSync(path.join(dir, name), 'r');
+      try {
+        const size = fs.fstatSync(fd).size;
+        const head = Buffer.alloc(8);
+        if (size < 8 || fs.readSync(fd, head, 0, 8, 0) !== 8) return null;
+        const n = head.readUInt32LE(0);
+        if (8 + n > size) return null;
+        const buf = Buffer.alloc(8 + n);
+        fs.readSync(fd, buf, 0, 8 + n, 0);
+        return idsOf(buf, size)?.ids ?? null;
+      } finally { fs.closeSync(fd); }
+    });
+    pieceIds.set(name, ids);
+    return ids;
+  };
+  const drop = (name) => { pieceIds.set(name, null); if (!readOnly) attempt(() => fs.rmSync(path.join(dir, name), { force: true })); };
+  // One buffer, as large as the largest piece to read, that every piece is read into: deserialize copies the texts out, so
+  // reading the store allocates one buffer and not one per piece; it is let go when the read ends.
+  let scratch = Buffer.alloc(0);
+  const sized = (list, run) => {
+    const largest = list.reduce((m, name) => Math.max(m, attempt(() => fs.statSync(path.join(dir, name)).size, 0)), 0);
+    if (scratch.length < largest) scratch = Buffer.allocUnsafe(largest);
+    try { return run(); } finally { scratch = Buffer.alloc(0); }
+  };
+  const readPiece = (name) => {
+    const fd = fs.openSync(path.join(dir, name), 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      if (scratch.length < size) scratch = Buffer.allocUnsafe(size);
+      let at = 0;
+      for (let n; at < size && (n = fs.readSync(fd, scratch, at, size - at, at)); at += n);
+      return scratch.subarray(0, at);
+    } finally { fs.closeSync(fd); }
+  };
+  // The ids and texts of a whole piece, or null (and a damaged piece removed) when it cannot be read.
+  const piece = (name) => {
+    const read = attempt(() => {
+      const buf = readPiece(name);
+      if (buf.length < 8 || buf.readUInt32LE(4) !== crc32(buf.subarray(8))) return null;
+      const head = idsOf(buf, buf.length);
+      const texts = head && pieceTexts(deserialize(buf.subarray(8 + head.n)), head.ids.length);
+      return texts ? [head.ids, texts] : null;
+    });
+    if (read) pieceIds.set(name, read[0]); else drop(name);
+    return read;
+  };
+  let seq = 0;
+  const write = (entries) => {
+    const ids = serialize(entries.map((e) => e[0]));
+    let end = 0;
+    const body = Buffer.concat([ids, serialize([entries.map((e) => e[1]).join(''), entries.map((e) => (end += e[1].length))])]);
+    const head = Buffer.alloc(8);
+    head.writeUInt32LE(ids.length, 0);
+    head.writeUInt32LE(crc32(body), 4);
+    const name = `piece-${Date.now().toString(36)}-${process.pid}-${seq++}.bin`;
+    writeFile(path.join(dir, name), Buffer.concat([head, body]));
+    if (fs.existsSync(path.join(dir, name))) pieceIds.set(name, entries.map((e) => e[0]));
+  };
+  // Writes [id, text] entries as pieces of at most PIECE_TEXT characters each, one-byte texts apart from wide ones.
+  const writeAll = (entries) => {
+    const wide = entries.filter((e) => WIDE.test(e[1]));
+    for (const group of [wide.length ? entries.filter((e) => !WIDE.test(e[1])) : entries, wide]) {
+      let batch = [], size = 0;
+      for (const e of group) {
+        batch.push(e);
+        size += e[1].length;
+        if (size >= PIECE_TEXT) { write(batch); batch = []; size = 0; }
+      }
+      if (batch.length) write(batch);
+    }
+  };
+  const bytes = () => names().reduce((sum, f) => sum + attempt(() => fs.statSync(path.join(dir, f)).size, 0), 0);
+  const sizeFile = dir && path.join(dir, 'size');
+  // Rewrites the store to the texts `live` names: a full piece whose texts are all live and new is kept as it is, the rest
+  // are read one at a time, their live texts written anew and the piece removed. A piece written meanwhile is not touched.
+  const compact = (live) => sized(names(), () => {
+    const done = new Set();
+    let pending = [], size = 0;
+    for (const name of names()) {
+      const ids = header(name);
+      if (ids && ids.every((id) => live.has(id) && !done.has(id)) && attempt(() => fs.statSync(path.join(dir, name)).size, 0) >= FULL_PIECE) {
+        for (const id of ids) done.add(id);
+        continue;
+      }
+      const read = ids?.some((id) => live.has(id) && !done.has(id)) ? piece(name) : null;
+      if (read) {
+        read[0].forEach((id, i) => {
+          if (!live.has(id) || done.has(id)) return;
+          done.add(id);
+          pending.push([id, read[1][i]]);
+          size += read[1][i].length;
+        });
+      }
+      if (size >= PIECE_TEXT) { writeAll(pending); pending = []; size = 0; }
+      drop(name);
+    }
+    if (pending.length) writeAll(pending);
+    writeFile(sizeFile, `${bytes()}\n`);
+  });
+  return {
+    // Into `into`, the stored text of every id in `want` (of every stored id when want is null) that `into` lacks.
+    texts(want, into) {
+      if (!dir || want?.size === 0) return into;
+      const list = names().filter((name) => { const ids = header(name); return ids && (!want || ids.some((id) => want.has(id) && !into.has(id))); });
+      return sized(list, () => {
+        for (const name of list) {
+          if (want && !header(name)?.some((id) => want.has(id) && !into.has(id))) continue;
+          const read = piece(name);
+          if (read) read[0].forEach((id, i) => { if ((!want || want.has(id)) && !into.has(id)) into.set(id, read[1][i]); });
+        }
+        return into;
+      });
+    },
+    // Stores the [id, text] entries the store lacks; when it has grown past twice its size after the last compaction, or
+    // holds too many pieces, compacts it to the texts the kept file lists name.
+    add(entries) {
+      if (!dir || readOnly) return;
+      const have = new Set();
+      for (const name of names()) for (const id of header(name) ?? []) have.add(id);
+      const fresh = [];
+      for (const e of entries) if (!have.has(e[0])) { have.add(e[0]); fresh.push(e); }
+      if (fresh.length) writeAll(fresh);
+      const total = bytes();
+      const last = attempt(() => Number(fs.readFileSync(sizeFile, 'utf8')), NaN);
+      if (!Number.isFinite(last)) writeFile(sizeFile, `${total}\n`);
+      else if (names().length > MAX_PIECES || total > 2 * last) {
+        const live = liveIds();
+        for (const e of entries) live.add(e[0]);
+        compact(live);
+      }
+    },
+  };
+}
 
 const ANSWER = { m: (v) => v === null || isId(v), a: (v) => typeof v === 'boolean', c: (v) => Number.isInteger(v) && v >= 0, p: (v) => v === 'empty' || isId(v), q: (v) => v === 'empty' || isId(v),
   d: (v) => typeof v?.stats === 'string' && v.stats.endsWith('\0') && typeof v.digest === 'string' && /^[a-f0-9]{64}$/.test(v.digest),
@@ -231,8 +414,27 @@ export function openCache(common, scriptHash, route, { readOnly = false } = {}) 
 
   const snapshots = new Map();
   const hold = (s) => { snapshots.delete(s.commit); snapshots.set(s.commit, s); if (snapshots.size > MEMORY_SNAPSHOTS) snapshots.delete(snapshots.keys().next().value); };
-  const snapFile = (commit) => path.join(dir, `snapshot-${commit}.json`);
-  const snapFiles = () => (dir ? attempt(() => fs.readdirSync(dir), []).filter((f) => /^snapshot-[0-9a-f]+\.json$/.test(f)) : []);
+  const LIST = /^files-[0-9a-f]+\.bin$/;
+  const snapFile = (commit) => path.join(dir, `files-${commit}.bin`);
+  const snapFiles = () => (dir ? attempt(() => fs.readdirSync(dir), []).filter((f) => LIST.test(f)) : []);
+  // The blob ids every kept file list of every version names: the texts the store keeps when it is compacted.
+  const liveIds = () => {
+    const live = new Set();
+    for (const v of attempt(() => fs.readdirSync(root, { withFileTypes: true }), []).filter((e) => e.isDirectory())) {
+      for (const f of attempt(() => fs.readdirSync(path.join(root, v.name)), []).filter((f) => LIST.test(f))) {
+        const l = attempt(() => deserialize(fs.readFileSync(path.join(root, v.name, f))));
+        if (l?.format === LIST_FORMAT && Array.isArray(l.files)) for (const e of l.files) if (Array.isArray(e) && isId(e[1])) live.add(e[1]);
+      }
+    }
+    return live;
+  };
+  const store = blobStore(dir && blobRoot(common, route), readOnly, liveIds);
+  // The texts of `want` (blob ids): those the snapshots held in memory share (hb.json's own text aside), then the store's.
+  const textsOf = (want) => {
+    const known = new Map();
+    for (const s of snapshots.values()) for (const [p, blob, content] of s.files) if (p !== OWN_TEXT && want.has(blob)) known.set(blob, content);
+    return store.texts(want, known);
+  };
   let answers = null;
   const added = new Map();
   const loadAnswers = () => (answers ??= storedAnswers(common, dir));
@@ -241,12 +443,25 @@ export function openCache(common, scriptHash, route, { readOnly = false } = {}) 
   const resultFile = (key) => path.join(dir, `result-${key}.json`);
   const resultFiles = () => attempt(() => fs.readdirSync(dir), []).filter((f) => /^result-[0-9a-f]{64}\.json$/.test(f));
 
-  const snapshot = (commit) => {
+  // The snapshot of `commit` from its file list and the texts held in memory or stored. A text neither holds is read with
+  // `fill` (ids → Map of id to text, ledger.mjs reads them from git) and stored; without `fill` such a snapshot is a miss.
+  const snapshot = (commit, fill) => {
     if (snapshots.has(commit)) return snapshots.get(commit);
     if (!dir) return null;
-    const s = readJson(snapFile(commit));
-    if (!validSnapshot(s, commit)) return null;
+    const list = readList(snapFile(commit), commit);
+    if (!list) return null;
+    const want = new Set();
+    for (const f of list.files) if (f.length === 2) want.add(f[1]);
+    const known = textsOf(want);
+    const missing = [...want].filter((b) => !known.has(b));
+    if (missing.length) {
+      if (!fill) return null;
+      const got = fill(missing);
+      for (const b of missing) known.set(b, got.get(b));
+      if (!readOnly) store.add(missing.map((b) => [b, known.get(b)]));
+    }
     if (!readOnly) touch(snapFile(commit));
+    const s = { commit, files: list.files.map((f) => (f.length === 3 ? f : [f[0], f[1], known.get(f[1])])), order: list.order };
     hold(s);
     return s;
   };
@@ -256,36 +471,35 @@ export function openCache(common, scriptHash, route, { readOnly = false } = {}) 
   return {
     snapshot,
     parsed: () => (parsed ??= parsedStore(dir && path.join(dir, 'parsed.json'), readOnly)),
-    // The newest stored snapshot (held in memory first, then the files by age) whose commit `accept` takes, other than
-    // `except` (DH-994). `accept` judges a commit by its id alone, so only the chosen file is parsed; a stored file that is not
-    // a valid snapshot is skipped. null when there is none.
-    nearest(except, accept) {
+    // The newest stored snapshot (held in memory first, then the file lists by age) whose commit `accept` takes, other than
+    // `except` (DH-994). `accept` judges a commit by its id alone, so only the chosen list is read; a stored list that is not
+    // valid, or whose texts are missing without `fill` (as for snapshot), is skipped. null when there is none.
+    nearest(except, accept, fill) {
       const ids = new Set([...snapshots.keys()].reverse());
-      for (const { id } of snapFiles().map((f) => ({ id: f.slice(9, -5), t: mtime(path.join(dir, f)) })).sort((a, b) => b.t - a.t)) ids.add(id);
+      for (const { id } of snapFiles().map((f) => ({ id: f.slice(6, -4), t: mtime(path.join(dir, f)) })).sort((a, b) => b.t - a.t)) ids.add(id);
       ids.delete(except);
       for (const id of ids) {
-        const s = isId(id) && accept(id) ? snapshot(id) : null;
+        const s = isId(id) && accept(id) ? snapshot(id, fill) : null;
         if (s) return s;
       }
       return null;
     },
+    // Stores the snapshot's file list and the texts the blob store lacks (hb.json's own text stays in the list).
     putSnapshot(s) {
       hold(s);
       if (!dir || readOnly) return;
-      writeFile(snapFile(s.commit), JSON.stringify(s));
+      store.add(s.files.filter((f) => f[0] !== OWN_TEXT).map((f) => [f[1], f[2]]));
+      writeFile(snapFile(s.commit), serialize(listOf(s)));
       const old = snapFiles().map((f) => ({ f, t: mtime(path.join(dir, f)) })).sort((a, b) => b.t - a.t).slice(KEEP_SNAPSHOTS);
       for (const { f } of old) attempt(() => fs.rmSync(path.join(dir, f), { force: true }));
     },
-    // Blob contents of the snapshots held in memory, so a miss reads only the blobs that changed; with none held, of the
-    // newest other snapshot file, read once and not kept. Contents are shared, never copied from a second parse.
-    blobs(except) {
+    // Blob contents of the snapshots held in memory, so a miss reads only the blobs that changed, and then the blob store's
+    // texts of `want` (blob ids; every stored text when null) not held. Contents are shared, never copied from a second read.
+    blobs(except, want = null) {
       const known = new Map();
       for (const s of snapshots.values()) if (s.commit !== except) for (const [, blob, content] of s.files) known.set(blob, content);
-      if (known.size || !dir) return known;
-      const newest = snapFiles().filter((f) => f !== `snapshot-${except}.json`).map((f) => ({ f, t: mtime(path.join(dir, f)) })).sort((a, b) => b.t - a.t)[0];
-      const s = newest && readJson(path.join(dir, newest.f));
-      if (newest && validSnapshot(s, newest.f.slice(9, -5))) for (const [, blob, content] of s.files) known.set(blob, content);
-      return known;
+      if (!dir) return known;
+      return store.texts(want, known);
     },
     // The output stored under `key` (a 64-digit hash) while `now` (epoch ms) is at or before its time limit; null otherwise.
     result(key, now) {

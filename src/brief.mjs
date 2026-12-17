@@ -26,6 +26,7 @@ import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
 import { movesLines, nextMoves, pluginRefusal } from './brief-moves.mjs';
 import { economyStartWords } from './pump-economy.mjs';
 import { issuesLines, issuesPart } from './brief-issues.mjs';
+import { coverageLines, coveragePart } from './test-coverage.mjs';
 import { agentSession, liveSessionLines, liveSessions } from './session.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
@@ -724,6 +725,8 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     titles: part(() => read(LIST_ALL).tasks.map((t) => t.title)),
   };
   const issuesOf = (answer) => answer && part(() => issuesPart(project, answer, issueInputs));
+  // DH-2328: the last landing check's test coverage summary; absent when none is saved.
+  const coverage = part(() => coveragePart(project));
   return {
     appWorktrees: part(() => recentFirst(appWorktrees(project, { route, env }))),
     nextMoves: moves,
@@ -742,6 +745,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     ...(you && { you }),
     ...(ui && { uiState: ui }),
     ...(monitor && { monitor }),
+    ...(coverage && { coverage }),
     ...(typeof issues?.then === 'function' ? { issues: issues.then(issuesOf) } : issues && { issues: issuesOf(issues) }),
   };
 }
@@ -947,6 +951,7 @@ export function briefText(result, now = new Date().toISOString()) {
   section(lines, 'spend', spendRows(result.spend));
   if (result.quota) section(lines, 'quota', quotaRows(result.quota));
   if (result.profiles) section(lines, 'profiles', profileLines(result.profiles).map((l) => (l.startsWith(' ') ? l : `  ${l}`)));
+  if (result.coverage) section(lines, 'test coverage', unavailableRows(result.coverage) ?? coverageLines(result.coverage));
   section(lines, 'rules', rulesRows(result.rules));
   section(lines, 'goals', [...goalsRows(result.goals), ...optimisationRows(result.optimisation)]);
   return lines.join('\n');

@@ -164,7 +164,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     docs/guide/cut.md
   startup status | enable | disable [--yes]
     preview login after a restart, or confirm as a person with --yes
-  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--total N] [--economy] [--land [--lane N]] [--continuous]  keep build and groom places full;
+  pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--total N] [--economy] [--land [--lane N]] [--continuous] [--detach]  keep build and groom places full;
     --profile picks the allowed provider profile of every fresh run this pump starts (default: the first),
     the lane rechecks of --land included;
     --land (off by default) also records READY for a groom whose only missing gate is the PO approval, when the pump's
@@ -179,6 +179,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     whoever started them; not with --land; docs/guide/pump-total.md
     --economy starts builds, small fixes and grooms by the free places of agentPool in hornbook.json, not with
     --builds, --grooms or --total; docs/guide/pump-economy.md
+    --detach starts the same pump in a session of its own that outlives the chat or terminal that started it,
+    output in monitor/pump.log of the state folder; prints its process; docs/guide/pump-detach.md
   run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
     [--json]
     starts in the background and prints its run id (--detach is optional)

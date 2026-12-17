@@ -873,8 +873,9 @@ const HELP = `usage: task.mjs <command> [args]
   lesson <text> [--task ID] [--source-task ID] add a dated line to a task's Implementation Notes (version and stage stay),
                                        or, without --task, create an IDEA labelled improvement, with the project's role defaults
   lesson <text> --task ID --answers <finding ref> --as <po>
-                                       the PO's (or a delegate's) answer to an open task finding: a "PO answer to <ref>:" line
-                                       and an answer receipt that settles the finding; the builder reads it as binding guidance
+                                       the PO's (or a delegate's) answer to an open task finding or a remark listed as advice:
+                                       a "PO answer to <ref>:" line and an answer receipt that settles it (an advice remark then
+                                       shows as answered); the builder reads it as binding guidance
   answer <id> --question <n> --decision <text> [--person human:<name> --words W --source S] --as <po, owner or coordinator>
                                        tick the n-th Open Questions line with its decision (version, grill and READY stay)
   goal-fit <id> yes|partly|no "<reason>"  the coordinator's dated goal-fit line in the task's Implementation Notes

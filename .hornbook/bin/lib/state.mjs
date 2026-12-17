@@ -1354,7 +1354,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const independent = (r, ver) => draftActors(ver).length > 0 && draftActors(ver).every((a) => a.id !== r.actor.id && (a.session === 'unknown' || a.session !== r.actor.session));
   const taskAdjudications = of('adjudication', (r) => r.subject === 'task');
   // A PO's answer settles its finding like an adjudication that decides it, at any version, but it is not one: the
-  // approval check and advice below keep reading taskAdjudications alone (DH-728).
+  // approval check below keeps reading taskAdjudications alone (DH-728); advice drops an answered finding (DH-2310).
   const taskDecisions = taskFindingDecisions(valid);
   // A counted task recheck of the current version, or of a version a path-only or role-only chain reaches it from,
   // reviews it.
@@ -1388,9 +1388,12 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     && standing.order > (last(taskAdjudications)?.order ?? -1);
   const since = stands ? standing.order : -1;
   const taskOpen = materialUnresolved(findingSources.filter((r) => r.order > since).map((r) => ({ ...r, findings: (r.findings ?? []).filter((f) => !settled(r, f)) })), taskDecisions);
+  // A counted PO answer settles a should finding for advice too: it leaves the list and shows as answered (DH-2310).
+  const answeredBy = (f) => valid.some((a) => a.type === 'answer' && a.receipt === f.receipt && a.finding === f.id);
   // Should findings of those sources, still unsettled and undecided, are advice: shown, never a stop (DH-726).
   const taskAdvice = findingSources.flatMap((r) => (r.findings ?? []).filter((f) => f.severity === 'should' && !adviceSettled(r, f)).map((f) => ({ receipt: r.file, id: f.id, severity: 'should', text: f.text ?? '' })))
-    .filter((f) => !taskAdjudications.some((a) => a.dispositions.some((d) => d.receipt === f.receipt && d.finding === f.id)));
+    .filter((f) => !taskAdjudications.some((a) => a.dispositions.some((d) => d.receipt === f.receipt && d.finding === f.id)) && !answeredBy(f));
+  const taskAnswered = findingSources.flatMap((r) => (r.findings ?? []).filter((f) => f.severity === 'should').map((f) => ({ receipt: r.file, id: f.id, text: f.text ?? '' }))).filter(answeredBy);
   // What a groom's reviewers recheck: every blocker finding no adjudication decided, settled or not, as a new draft is a
   // new version; and every should finding still unsettled and undecided and not a question, carried for recheck only, so
   // a reviewer who finds it repaired can name it and it leaves the advice list (DH-1719). It never blocks.
@@ -1798,7 +1801,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
     ? { reason: startReceipt.reason, until: startReceipt.until ?? null, by: startReceipt.actor.id, at: startReceipt.at } : null;
   // The time of the newest counted grill or task recheck at the current version: the pump's advice wait starts there.
   const groomedAt = last(valid.filter((r) => (r.type === 'grill' || (r.type === 'recheck' && r.subject === 'task')) && independent(r, r.taskVersion) && reaches(r.taskVersion)))?.at ?? null;
-  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
+  const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: settled });
   stack.delete(id);

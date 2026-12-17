@@ -1,4 +1,4 @@
-// Disk caches under <git common dir>/hb/cache/<task script hash>/: ledger snapshots by commit, the parsed store (DH-1513), answers about fixed
+// Disk caches under <git common dir>/hb/cache/<task script hash>/: ledger snapshots by commit, the parsed store (DH-1513), hb brief's finished tasks (DH-2294), answers about fixed
 // commits and the printed results of reads (DH-1272); and <git common dir>/hb/cache/history-answers-<format>.json (DH-1671, DH-1809)
 // and history-replay-<format>.bin (DH-1925). Never starts git. Every file error is ignored and counts as a miss, so the folder may be deleted at any time.
 import { deserialize, serialize } from 'node:v8';
@@ -303,6 +303,9 @@ export function openCache(common, scriptHash, route, { readOnly = false } = {}) 
       const old = resultFiles().filter((f) => f !== `result-${key}.json`).map((f) => ({ f, t: mtime(path.join(dir, f)) })).sort((a, b) => b.t - a.t).slice(KEEP_RESULTS - 1);
       for (const { f } of old) attempt(() => fs.rmSync(path.join(dir, f), { force: true }));
     },
+    // A named JSON file of this version's folder (brief-ended.json, DH-2294): null when missing or unreadable; readOnly writes none.
+    keptJson: (name) => (dir ? readJson(path.join(dir, name)) : null),
+    keepJson(name, value) { if (dir && !readOnly) writeFile(path.join(dir, name), JSON.stringify(value)); },
     answer(key) {
       const v = loadAnswers().get(key);
       return v !== undefined && validAnswer(key, v) ? v : undefined;

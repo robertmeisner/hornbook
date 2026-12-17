@@ -217,6 +217,17 @@ export function readRunsAndLane(project) {
 export function installedHb() {
   try { const { version, fingerprint } = builderIdentity({ writeCache: false }); return fingerprint ? { version: version ?? null, fingerprint } : null; } catch { return null; }
 }
+// DH-2325: a monitor's starting state. `reported` (each run id's Archon status and the lane's task and stage, as the last
+// monitor read them) is carried from the existing monitor.json, so a successor reports what changed while it restarted;
+// a file without it, or none, leaves it out and the first read stays a silent baseline.
+export function startState(project, { now = Date.now, hb = installedHb() } = {}) {
+  const state = { pid: process.pid, startedAt: new Date(now()).toISOString(), lastPollAt: null, release: activeReleaseOf(project), hb };
+  try {
+    const { reported } = JSON.parse(fs.readFileSync(path.join(monitorPath(project), 'monitor.json'), 'utf8')) ?? {};
+    if (reported && typeof reported === 'object' && !Array.isArray(reported)) state.reported = reported;
+  } catch { /* none saved yet, or unreadable: a silent baseline */ }
+  return state;
+}
 const defaultIo = { readStatus: readStatusFile, probe: (project) => probePump(project), readInFlight: (project) => readRunsAndLane(project) };
 
 // The holds a status verifies, keyed by workflow, route and domain, or null when it verifies none: only a status whose
@@ -237,8 +248,8 @@ function verifiedHolds(known, last) {
 
 // The monitor loop: a tick every `every` ms reads the status file and probes the lock; the runs and the lane are read
 // only when the status's phase, lastOutput, landingSince or held changed, else at most every 5 minutes, and a failing
-// read is retried no more often than that. The first read is a baseline with one `monitor started` event. Each tick
-// writes monitor.json. `ticks` and `signal` end it; tests inject io, now and sleep.
+// read is retried no more often than that. The first read is a baseline with one `monitor started` event, except for the
+// runs and lane state.reported carries (DH-2325), whose changes it reports. Each tick writes monitor.json. `ticks` and `signal` end it; tests inject io, now and sleep.
 // DH-2217: each tick first compares the primary checkout's active release with the one the monitor started on; when both
 // are known, differ and no restart onto it failed yet, it appends `restarting` and calls restart(to), which answers
 // startMonitor's { code, line }. On code 0 a successor is up and the loop ends at once, writing nothing more, and resolves
@@ -256,7 +267,7 @@ export async function monitorLoop(project, {
   processNow = now === Date.now ? () => performance.now() : now,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log,
   append = (event) => appendEvent(project, event, { now: () => new Date(now()).toISOString() }),
-  state = { pid: process.pid, startedAt: new Date(now()).toISOString(), lastPollAt: null, release: activeReleaseOf(project), hb: hbCode() },
+  state = startState(project, { now, hb: hbCode() }),
 } = {}) {
   const failing = new Map();
   // Events wait here, in order, until the feed takes them: an append that fails keeps them for the next attempt.
@@ -297,6 +308,10 @@ export async function monitorLoop(project, {
     try { writeJson(path.join(monitorDir(project), 'monitor.json'), state); recover('monitor.json'); } catch (e) { fail('monitor.json', e.message); }
   };
   let first = true, pump = null, statusKey, readAt = -Infinity, inFlight = null, runs = null, lane, holds = null, last = null;
+  // DH-2325: what the previous monitor last read is this one's baseline; each part is taken only when well formed.
+  const saved = state.reported ?? {};
+  if (saved.runs && typeof saved.runs === 'object' && !Array.isArray(saved.runs)) runs = new Map(Object.entries(saved.runs));
+  if (typeof saved.lane?.stage === 'string') lane = { task: saved.lane.task ?? null, stage: saved.lane.stage };
   for (let tick = 0; tick < ticks && !signal?.aborted; tick++) {
     if (tick) { await sleep(every); if (signal?.aborted) break; }
     const t = now(), clock = processNow();
@@ -341,6 +356,7 @@ export async function monitorLoop(project, {
           }
           runs = new Map(read.runs.map((r) => [r.id, r.state]));
           inFlight = { runs: read.runs };
+          state.reported = { ...state.reported, runs: Object.fromEntries(runs) };
         }
         if ('lane' in read.unavailable) fail('lane', read.unavailable.lane);
         else {
@@ -349,6 +365,7 @@ export async function monitorLoop(project, {
           const current = item ? { task: item.id, stage: item.stage } : { task: null, stage: 'none' };
           if (lane && (lane.task !== current.task || lane.stage !== current.stage)) add({ kind: 'lane', task: current.task ?? lane.task, state: current.stage, previous: lane.stage });
           lane = current;
+          state.reported = { ...state.reported, lane };
         }
       }
       statusKey = key;
@@ -390,7 +407,7 @@ async function main([project, every, actor]) {
   try { release = await monitorLock(project, key, stop); } catch (e) { log(e.message); process.exitCode = 1; return; }
   const dir = monitorDir(project);
   const keyFile = path.join(dir, 'monitor.key');
-  const state = { pid: process.pid, startedAt: new Date().toISOString(), lastPollAt: null, release: activeReleaseOf(project), hb: installedHb() };
+  const state = startState(project);
   try {
     fs.rmSync(keyFile, { force: true });
     fs.writeFileSync(keyFile, key, { mode: 0o600 });

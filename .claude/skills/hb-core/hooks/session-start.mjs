@@ -79,7 +79,8 @@ function forgetOrientation() {
       fields = stat.slice(stat.lastIndexOf(') ') + 2).split(' ');
     } catch { return; }
     const program = /^node(?:\.exe)?$/.test(base(argv[0])) ? argv[1] ?? '' : argv[0] ?? '';
-    if (/^(?:claude|codex)(?:\.exe)?$/.test(base(program)) || /[\\/]@anthropic-ai[\\/]claude-code[\\/]|[\\/]@openai[\\/]codex[\\/]/.test(program)) {
+    // The same agent rule as isAgent in src/agent-session.mjs, including the desktop app's remote/ccd-cli program.
+    if (/^(?:claude|codex)(?:\.exe)?$/.test(base(program)) || /[\\/]@anthropic-ai[\\/]claude-code[\\/]|[\\/]@openai[\\/]codex[\\/]|(?:^|[\\/])remote[\\/]ccd-cli[\\/][^\\/]+$/.test(program)) {
       const home = process.env.HB_HOME ?? homedir(), project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
       // Removing the session's own mark writes no project state: the home folder itself, holding no hb project, has none to protect.
       if (real(project) !== real(home) || holdsProject(project)) assertSeparate(project, home);

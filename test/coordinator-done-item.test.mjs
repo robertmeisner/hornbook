@@ -36,3 +36,9 @@ test('a done answer clears only the coordinator action in implement and implemen
 test('the old sentence that let a done item cover everything in it is gone', () => {
   assert.ok(!implement.includes('neither repeat nor raise it.'));
 });
+
+test('a done answer clears only the coordinator action in the fix node too', () => {
+  const fix = section('        - id: fix', '        - id: fix-check');
+  assert.ok(fix.includes(DONE));
+  assert.ok(fix.includes("is still this run's work"));
+});

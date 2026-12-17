@@ -83,8 +83,11 @@ test('with jev on, propose-jev runs first and the agent proposal runs only on it
   assert.match(kube, /- id: save-proposal-jev\n(?:\s*#.*\n)*\s+depends_on: \[propose-jev\]\n\s+when: "\$propose-jev\.output == 'jev'"/);
   assert.match(kube, /- id: final-gate # hb:gate\n(?:\s*#.*\n)*\s+depends_on: \[save-proposal, save-proposal-jev\]\n\s+trigger_rule: all_done/);
   for (const file of yamlFiles(on)) assert.ok(!/#hb-(?:jev|nojev)\b/.test(fs.readFileSync(file, 'utf8')), `${file} keeps a jev marker`);
-  // Only the adjudication workflow changes.
-  for (const name of ['hornbook-groom/hornbook-groom.yaml', 'hornbook-task/hornbook-task.yaml']) {
-    assert.equal(read(on, 'archon/hornbook', name), read(off, 'archon/hornbook', name), `${name} differs between the two builds`);
-  }
+  // The adjudication workflow changes, and hornbook-task only by its Jev advice lines (DH-2314); groom stays the same.
+  const groom = 'hornbook-groom/hornbook-groom.yaml';
+  assert.equal(read(on, 'archon/hornbook', groom), read(off, 'archon/hornbook', groom), `${groom} differs between the two builds`);
+  const task = 'hornbook-task/hornbook-task.yaml';
+  const withoutAdvice = (text) => text.split('\n').filter((l) => !/jev-(?:ready|advice)/.test(l)).join('\n');
+  assert.notEqual(read(on, 'archon/hornbook', task), read(off, 'archon/hornbook', task), 'hornbook-task has no Jev advice lines with Jev on');
+  assert.equal(withoutAdvice(read(on, 'archon/hornbook', task)), read(off, 'archon/hornbook', task), 'hornbook-task differs by more than its Jev advice lines');
 });

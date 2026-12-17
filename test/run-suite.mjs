@@ -82,6 +82,8 @@ const QUICK_NAMES = [
   'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'fast-lane-auto',
   // DH-1810's leak-owner test runs the gate four times in one small fixture repo; it ran in 1.6 s wall (1.2 s in node --test) solo at load 2.5 on 2026-12-10.
   'gate-leak-owner', 'groom-budget',
+  // DH-2304: the snapshot test runs the gate twice in a small fixture repo, the holders test waits on in-process timers; 1.2 s each solo at load 27 on 2026-12-17.
+  'gate-machine-snapshot', 'heavy-holders',
   // DH-1053's pack test runs the shipped script in a fixture folder and reads the groom source; it ran in 0.1 s solo on 2026-11-22.
   'groom-context-pack', 'groom-split-state',
   // DH-1850: the link and guide page-size rules over the README and docs/; it ran in 585 ms solo at load 25 on 2026-12-10.

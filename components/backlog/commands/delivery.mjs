@@ -13,7 +13,7 @@ import { decisionOf } from '../lib/acceptance.mjs';
 import { blobPath, readEvidence, sha256 as bytesDigest } from '../lib/evidence.mjs';
 import { showState, stateRel } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
-import { guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, workflowRef } from '../lib/remotes.mjs';
+import { forgetRemoteMemo, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, workflowRef } from '../lib/remotes.mjs';
 import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, load, mismatchText, newReceipt, out, ownerHolder, ownerInForce, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, TARGET_FIELDS, task, write } from '../task.mjs';
 
 const retiredNote = (model, t) => {
@@ -292,6 +292,7 @@ export default {
 
     const dir = path.join(os.tmpdir(), `hb-refresh-${id}-${process.pid}-${randomBytes(3).toString('hex')}`);
     const added = git(call.project, ['worktree', 'add', '-q', '--detach', dir, call.route.key ? head : remote.ref], { allowFail: true });
+    forgetRemoteMemo();
     if (!added.ok) throw new Error(`cannot create a temporary worktree at ${dir}: ${added.err || `git exited ${added.status}`}; nothing was merged or pushed.`);
     const drop = () => {
       const res = git(call.project, ['worktree', 'remove', '--force', dir], { allowFail: true });

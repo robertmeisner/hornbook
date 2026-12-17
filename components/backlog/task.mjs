@@ -18,7 +18,7 @@ import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
 import { parseTaskArgs } from './lib/task-args.mjs';
-import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, quietRouteTrace, resolveWorkflowRoute, workflowConfig } from './lib/remotes.mjs';
+import { closeRemoteMemo, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, openRemoteMemo, quietRouteTrace, resolveWorkflowRoute, workflowConfig } from './lib/remotes.mjs';
 import setupCommands from './commands/setup.mjs';
 import editingCommands from './commands/editing.mjs';
 import groomingCommands from './commands/grooming.mjs';
@@ -1088,6 +1088,7 @@ function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr
   setGitEnv(env);
   setRefNotice((line) => out('stderr', `${line}\n`));
   clearRefs();
+  openRemoteMemo();
 }
 
 // Parses the arguments and returns the command to run, or null when the help already answered the call.
@@ -1141,6 +1142,7 @@ function fail(e) {
 function end() {
   const { stdout, stderr, status, store } = call;
   call = null;
+  closeRemoteMemo();
   setGitEnv();
   setRefNotice();
   clearRefs();

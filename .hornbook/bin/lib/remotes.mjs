@@ -13,6 +13,34 @@ export const quietHostedTrace = { ...quietRouteTrace, GIT_TRACE: '0', GIT_TRACE_
 const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
 const gitContext = { GIT_DIR: undefined, GIT_COMMON_DIR: undefined, GIT_WORK_TREE: undefined };
 
+// DH-2300: while one task-script call runs (open in begin(), close in end()), each read-only remote-settings question
+// below is asked once per folder and exact arguments; every other git command, transfers included, runs every time.
+// A remote changed by another process during the call takes effect from the next call.
+const REMEMBERED = new RegExp(`^(?:${[
+  'rev-parse\0--show-toplevel\0--absolute-git-dir',
+  'rev-parse\0--path-format=absolute\0--git-path\0config',
+  '(?:--git-dir\0[^\0]+\0)?rev-parse\0--path-format=absolute\0--git-common-dir',
+  'rev-parse\0--resolve-git-dir\0[^\0]+',
+  'rev-parse\0--show-toplevel',
+  'worktree\0list\0--porcelain(?:\0-z)?',
+  'config\0--file\0[^\0]+\0--no-includes\0--null\0--get-all\0core\\.worktree',
+  'config\0--null\0--get-regexp\0\\^remote\\\\\\.[^\0]+',
+  'remote\0get-url\0--all(?:\0--push)?\0[^\0]+',
+].join('|')})$`);
+let memo = null;
+export const openRemoteMemo = () => { memo = new Map(); };
+// Called right after the call adds a worktree or writes a remote's URL, a url.* rewrite or core.worktree.
+export const forgetRemoteMemo = () => { memo?.clear(); };
+// A failed transfer may be retried within the call (a lost race or connection): the retry checks the route afresh.
+const settled = (res) => { if (!res?.ok) forgetRemoteMemo(); return res; };
+export const closeRemoteMemo = () => { memo = null; };
+const ask = (git) => (cwd, args, options) => {
+  const key = memo && REMEMBERED.test(args.join('\0')) && JSON.stringify([cwd, args, Boolean(options?.bytes), Boolean(options?.raw)]);
+  if (!key) return git(cwd, args, options);
+  if (!memo.has(key)) memo.set(key, git(cwd, args, options));
+  return memo.get(key);
+};
+
 // On WSL, credential helpers can spend seconds searching Windows directories on each trip.
 export function remoteGitEnv(args, env, cwd) {
   if (!['fetch', 'push', 'ls-remote'].includes(args[0]) || process.platform !== 'linux' || !/microsoft/i.test(os.release())) return env;
@@ -127,7 +155,8 @@ function manifestRoute(dir) {
 
 // Linked worktrees share the primary checkout's manifest. Their own manifest can be part of a proposed change; when it
 // names a private route the primary does not use, writes are refused while reads go on the primary's route (DH-2224).
-export function workflowConfig(project, git) {
+export function workflowConfig(project, run) {
+  const git = ask(run);
   const options = { allowFail: true, raw: true, env: { ...quietRouteTrace, ...gitContext } };
   const dir = real(project) ?? path.resolve(project);
   const ancestors = [dir, ...parents(dir)];
@@ -257,7 +286,7 @@ export const originRoute = {
   ref: (branch) => `refs/remotes/origin/${branch}`,
   branch: 'hb/backlog',
   detail: (text) => text.trim(),
-  run: (git, cwd, args, refs, env) => git(cwd, [...args, 'origin', ...refs], { allowFail: true, env }),
+  run: (git, cwd, args, refs, env) => settled(git(cwd, [...args, 'origin', ...refs], { allowFail: true, env })),
 };
 
 export const workflowRef = (model, branch) => (model.route ?? originRoute).ref(branch);
@@ -376,7 +405,7 @@ function configured(cwd, alias, git, resolve) {
 
 export function resolveWorkflowRoute(project, { primary, checkout, alias }, git) {
   if (alias === 'origin') return originRoute;
-  const routeGit = (cwd, args, options) => git(cwd, args, { ...options, env: { ...quietRouteTrace, ...options?.env } });
+  const routeGit = ask((cwd, args, options) => git(cwd, args, { ...options, env: { ...quietRouteTrace, ...options?.env } }));
   const verify = (cwd) => {
     const endpoints = new Map();
     const resolve = (url, name) => {
@@ -433,7 +462,7 @@ export function resolveWorkflowRoute(project, { primary, checkout, alias }, git)
         const isolated = args[0] === 'push' ? ['--recurse-submodules=no', '--no-follow-tags']
           : args[0] === 'fetch' ? ['--recurse-submodules=no', '--no-tags', '--no-prune-tags'] : [];
         const env = selected.hosted ? quietHostedTrace : quietRouteTrace;
-        return transfer(cwd, [...args, ...isolated, alias, ...refs], { allowFail: true, config: settings, env });
+        return settled(transfer(cwd, [...args, ...isolated, alias, ...refs], { allowFail: true, config: settings, env }));
       } catch { throw refuse(`Git could not run the bound request to ${this.alias}`); }
     },
   };

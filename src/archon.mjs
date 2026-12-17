@@ -3950,7 +3950,8 @@ export function retireSettledRun(project, { runId, actor, reason, runs, now = Da
   const oldRetirement = (row) => settledRunLine(row)?.verdict === 'retired' && row.archonStatus === undefined;
   const again = TERMINAL_RUN.includes(run.status) && mine.length > 0 && oldRetirement(mine.at(-1));
   // A finished run that runRows reads as started again after its last end is judged only from that last start (DH-2168).
-  const open = (rows) => { const st = runRows(rows).runs.get(id); return Boolean(st?.started && !st.ended); };
+  // Read without retirement lines, which runRows counts as an end (DH-2315): the loop below judges them itself.
+  const open = (rows) => { const st = runRows(rows.filter((row) => row.retired !== true)).runs.get(id); return Boolean(st?.started && !st.ended); };
   let from = 0;
   if (TERMINAL_RUN.includes(run.status) && open(mine)) for (from = mine.length; from > 0 && open(mine.slice(0, from)); from--);
   for (const row of mine.slice(from)) {

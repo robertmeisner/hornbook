@@ -16,11 +16,12 @@ import { withLongPaths } from './git-longpaths.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
 import { REFUSALS } from './integrate.mjs';
 import { repositoryOf, taskIdInRun } from './task-launch.mjs';
+import { RELEASE_KINDS, releaseChanged, releasePlan, releaseRemove, runNeeds } from './clean-releases.mjs';
 
 const CANDIDATE = /^hb\/(?:task\/([^/]+)|[a-z][a-z0-9-]*-\d+)$/;
 // The project's own convention for a commit head; a receipt head of another shape names a branch.
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const KINDS = ['worktree', 'baseline-checkout', 'temp-worktree', 'branch', 'origin-branch'];
+const KINDS = ['worktree', 'baseline-checkout', 'temp-worktree', 'branch', 'origin-branch', ...RELEASE_KINDS];
 // A baseline check works in a detached checkout at <temporary folder>/hb-groom-baseline-<run id>-<random>/checkout (a
 // groom) or hb-baseline-<run id>-<random>/checkout (a task run) and removes it when it ends; a run that was cancelled
 // or killed leaves it behind, still registered as a worktree. The value is the workflow that makes each.
@@ -501,8 +502,9 @@ export function cleanPlan(project, opts) {
 // The plan plus what the removal needs to re-verify: origin's path when it is a directory (null for a URL, which is
 // re-read), the ledger commit the plan read, and the view of that commit a recheck starts from (origin's refs, task
 // files and receipts).
-// progress receives one `clean: <phase> <seconds>s` line as each phase ends (DH-1612).
-function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {}, taskCache = 'read' } = {}) {
+// progress receives one `clean: <phase> <seconds>s` line as each phase ends (DH-1612). releases false (a run's retirement)
+// leaves old releases and builds unread (DH-2317).
+function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {}, taskCache = 'read', releases = true } = {}) {
   const phase = timer(progress);
   const url = git(project, 'remote', 'get-url', 'origin');
   if (!url.ok) throw new Error('no origin remote');
@@ -749,6 +751,12 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     (why ? keep : remove).push({ kind: 'origin-branch', name, reason: why ?? `merged into ${mergedInto(sha)}`, sha });
   }
   phase('branches');
+  if (releases) {
+    const r = releasePlan(project, { runs, verdicts: checked, foreign: (row) => foreignRun(row, own) });
+    remove.push(...r.remove);
+    keep.push(...r.keep);
+    phase('releases');
+  }
   return { remove: order(remove), keep: order(keep), remote: {
     path: isPath ? path.resolve(project, originPath) : null, ledger: ledger ?? null,
     view: { origin, files: tasks?.files ?? new Map(), receipts: tasks?.receipts ?? [] },
@@ -763,7 +771,7 @@ export function formatClean({ remove, keep, removed = [], failed = [] }) {
   const bytes = sum('worktree');
   return [
     ...order([...remove.map((i) => ({ ...i, verb: 'remove' })), ...keep.map((i) => ({ ...i, verb: 'keep' }))]).map((i) => line(i.verb, i)),
-    `total: remove ${count('worktree')} worktrees (${mb(bytes)} MB), ${count('branch')} branches, ${count('origin-branch')} origin branches${count('baseline-checkout') ? `, ${count('baseline-checkout')} baseline checkouts (${mb(sum('baseline-checkout'))} MB)` : ''}${count('temp-worktree') ? `, ${count('temp-worktree')} temp worktrees (${mb(sum('temp-worktree'))} MB)` : ''}; keep ${keep.length} items`,
+    `total: remove ${count('worktree')} worktrees (${mb(bytes)} MB), ${count('branch')} branches, ${count('origin-branch')} origin branches${count('baseline-checkout') ? `, ${count('baseline-checkout')} baseline checkouts (${mb(sum('baseline-checkout'))} MB)` : ''}${count('temp-worktree') ? `, ${count('temp-worktree')} temp worktrees (${mb(sum('temp-worktree'))} MB)` : ''}${count('release') ? `, ${count('release')} releases (${mb(sum('release'))} MB)` : ''}${count('build') ? `, ${count('build')} builds (${mb(sum('build'))} MB)` : ''}; keep ${keep.length} items`,
     ...removed.map(removedLine), ...failed.map((i) => line('failed', i)),
   ].join('\n');
 }
@@ -1036,7 +1044,7 @@ function archiveWorktree(project, item, tips, now) {
 export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock = () => {}, afterLock = () => {}, print = () => {}, only, archive = false, now = new Date(), progress = () => {} } = {}) {
   if (process.env.HB_READONLY) throw new Error('hb clean --yes cannot run inside a workflow run (HB_READONLY is set)');
   // A removal (hb clean --yes, --archive --yes, a run's retire) keeps the project's task cache as any task read does.
-  const plan = completePlan(project, { cwd, archive, now, progress, taskCache: 'write' });
+  const plan = completePlan(project, { cwd, archive, now, progress, taskCache: 'write', releases: !only });
   const phase = timer(progress);
   const { remote } = plan;
   // only: the items one caller may touch (retireRun's one run); every other item is neither listed nor removed.
@@ -1083,10 +1091,15 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
       } catch (err) { return stop(err.message); }
     }
   }
+  // What unfinished runs need, from the run list read once after the lock, for the release and build items.
+  let needs = null;
+  const releaseNeeds = () => {
+    try { return runNeeds(project, archonRuns(project), verdicts(project), JSON.parse(fs.readFileSync(statePath(project, 'active.json'), 'utf8')), (row) => foreignRun(row, repositoryOf(path.resolve(project)))); } catch (e) { return { all: e.message }; }
+  };
   try {
     for (const [n, item] of pending.entries()) {
       progress(`clean: remove ${n + 1}/${pending.length} ${item.kind} ${item.name}`, item);
-      let why = changed(project, item);
+      let why = RELEASE_KINDS.includes(item.kind) ? releaseChanged(project, item, needs ??= releaseNeeds()) : changed(project, item);
       let files = null;
       if (!why && ['branch', 'origin-branch'].includes(item.kind) && keptWorktrees.has(item.name)) why = `its worktree ${keptWorktrees.get(item.name)} was not removed`;
       if (!why) {
@@ -1097,6 +1110,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
             : retire?.mode === 'integration' || retire?.mode === 'refused' || !item.branch ? removeWorktree(project, item.path)
               : completeWorktree(project, item))
           : item.kind === 'baseline-checkout' || item.kind === 'temp-worktree' ? removeWorktree(project, item.path)
+          : RELEASE_KINDS.includes(item.kind) ? releaseRemove(item)
           : item.kind === 'branch' ? git(project, 'update-ref', '-d', `refs/heads/${item.name}`, item.sha)
             : pushWorkflowRefs(project, routeGit, [`--force-with-lease=refs/heads/${item.name}:${item.sha}`], [`:refs/heads/${item.name}`]);
         files = r.files ?? null;

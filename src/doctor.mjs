@@ -16,7 +16,7 @@ import { checkSetupLine, lastCheckSetup } from './lfs-setup.mjs';
 import { longPathsState } from './git-longpaths.mjs';
 import { runsInProgress } from './activation.mjs';
 import { claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
-import { POINTER_LINES, missingPointer, needsBlock, pointerAdvice } from './brief.mjs';
+import { missingPointer, pointerAdvice } from './brief.mjs';
 import { partsOf, thisHb, versionsOf } from './changes.mjs';
 import { integrationBranch, pendingIntegrationRelease } from './session.mjs';
 import { appWorktrees, routeIntegration } from './app-worktrees.mjs';
@@ -414,12 +414,11 @@ export function skillWarnings(project, ledger, claudeDir = path.join(userHome(),
 export function instructionWarnings(project) {
   const names = ['AGENTS.md', 'CLAUDE.md'];
   const present = names.filter((name) => exists(path.join(project, name)));
-  const noFile = 'no project instruction file: commit an AGENTS.md (and a CLAUDE.md that imports it) so every agent, machine and workflow worktree sees the project\'s rules';
   const notCommitted = `project instruction file not committed: ${present.join(', ')} exist only in this checkout; workflow worktrees and other machines do not see them`;
   const repo = git(project, 'rev-parse', '--is-inside-work-tree');
   if (!repo.ok && !/not a git repository/i.test(repo.stderr)) throw new Error(`git rev-parse failed: ${repo.stderr}`);
-  if (!(repo.ok && repo.stdout.trim() === 'true')) return present.length ? [] : [noFile];
-  if (!present.length) return [noFile];
+  // A project without its own instruction files is valid (DH-2270); only files the checkout alone holds are named.
+  if (!(repo.ok && repo.stdout.trim() === 'true') || !present.length) return [];
   const tracked = git(project, 'ls-files', '--', ...names.map((name) => `:(literal)${name}`));
   if (!tracked.ok) throw new Error(`git ls-files failed: ${tracked.stderr}`);
   const trackedNames = new Set(tracked.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
@@ -911,9 +910,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   } catch {}
   const unsaved = missingFromTree(project, 'HEAD');
   if (unsaved.length) report.warnings.push(`the committed tree (HEAD) lacks ${unsaved.length} file(s) the active release needs, so a run cut from it fails: ${missingText(unsaved)}`);
-  // hb never writes the project's instruction files; it prints the lines that let an agent reading only them find hb.
+  // hb never writes the project's instruction files; a missing pointer is an optional info line (DH-2270).
   const pointer = missingPointer(project);
-  if (pointer) report.warnings.push(`${pointerAdvice(pointer)}${needsBlock(pointer) ? `:\n${POINTER_LINES.map((l) => `      ${l}`).join('\n')}` : ''}`);
+  if (pointer) report.pointerMissing = pointer;
   report.warnings.push(...gitSnapshotWarnings(gitVersion()));
   // Probe and scratch runs leave projects in temporary folders; the person's Archon home is the one listed here.
   try {
@@ -1140,6 +1139,7 @@ export function printDoctor(r) {
     }
   }
   for (const w of r.warnings) console.log(`warn  ${w}`);
+  if (r.pointerMissing) console.log(`info  ${pointerAdvice(r.pointerMissing)}`);
   for (const d of r.drift) console.log(`drift ${d}`);
   if (!r.drift.length) console.log('drift none');
   printNextSteps(r.nextSteps ?? [], r.nextStepsNote ?? null);
@@ -1185,10 +1185,8 @@ export function doctorNext(r) {
   const out = (r.nextSteps ?? []).filter((i) => i.actor !== 'person').map((i) => i.step);
   if ((r.nextSteps ?? []).some((i) => ['codex-cli', 'codex-login'].includes(i.id))) out.push(CODEX_QUESTION.after);
   for (const w of r.warnings ?? []) {
-    if (w.startsWith('no project instruction file') || /^(no AGENTS\.md is committed|AGENTS\.md does not name hb)/.test(w)) out.push('hb doctor --pointer >> AGENTS.md, then git add AGENTS.md and commit it');
-    else if (w.startsWith('CLAUDE.md neither names hb')) out.push('add the line @AGENTS.md to CLAUDE.md, then commit it');
     // Only the files that exist: git add stages nothing when one named file is missing.
-    else if (w.startsWith('project instruction file not committed')) out.push(`git add ${/not committed: (.+?) exist only/.exec(w)[1].split(', ').join(' ')} and commit them`);
+    if (w.startsWith('project instruction file not committed')) out.push(`git add ${/not committed: (.+?) exist only/.exec(w)[1].split(', ').join(' ')} and commit them`);
     else if (w.startsWith('set checks in ')) out.push(`${w}, then hb build --bump patch and hb apply`);
     else if (/^\S+ changed since \S+ was built/.test(w)) out.push('hb build --bump patch, then hb apply');
     else if (w.startsWith('this project keeps its own hb')) out.push('npx hb doctor');

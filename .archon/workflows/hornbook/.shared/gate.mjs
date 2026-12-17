@@ -1820,6 +1820,11 @@ function provenance(outDir, runId, workflow, task, commit) {
   const identity = t.json(`${SHARED}/identity.json`);
   const active = t.json(`${t.state}/active.json`);
   if (active.release !== identity.release || active.lockFingerprint !== identity.lockFingerprint) die('active release does not match workflow identity');
+  // The effort the run started with and its source, as hb's launch names it (DH-2274); no value is a launch hb did not
+  // make, which runs at the release level. A garbled value is refused before anything is written.
+  const runEffort = process.env.HB_RUN_EFFORT;
+  const effort = runEffort === undefined || runEffort === '' ? [null, identity.effort, 'manifest']
+    : runEffort.match(/^([a-z]+) \((task \S+|profile [a-z][a-z0-9-]*|manifest)\)$/) ?? die(`HB_RUN_EFFORT is not "<level> (<source>)": ${JSON.stringify(runEffort)}`);
   const originalTask = task;
   let snapshot;
   // With a file route the message here is the short pointer; the checks below read the full message it names.
@@ -1884,7 +1889,7 @@ function provenance(outDir, runId, workflow, task, commit) {
     workflowDigest: t.hash(`.archon/workflows/hornbook/${workflow}/${workflow}.yaml`),
     ...(t.commit && { integrationHead: t.commit }),
     ...(profile && { profile: { id: profile[1], variant: profile[2] } }),
-    provider: identity.provider, requestedModel: identity.model, effort: identity.effort,
+    provider: identity.provider, requestedModel: identity.model, effort: effort[1], effortSource: effort[2], releaseEffort: identity.effort,
     node: process.version, startedAt: new Date().toISOString(),
   };
   fs.writeFileSync(path.join(outDir, 'provenance.json'), JSON.stringify(record, null, 2));

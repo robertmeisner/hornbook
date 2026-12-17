@@ -5148,9 +5148,12 @@ async function answerRunInHome(project, runId, actor, {
     throw new Error(`${pinned.id} moved to another version since run ${runId} was pinned to ${pinned.version.slice(0, 12)}; nothing recorded`);
   }
   const decisions = Array.isArray(status.interpretations) ? status.interpretations : [];
-  const answerOf = (item) => decisions.find((d) => d?.question === item && d.run === runId
-    && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim()));
-  const open = items.filter((item) => !answerOf(item));
+  // Every answer recorded for the item, criterion answers in criterion order (DH-2340): one item can be answered for
+  // several criteria, and each answer is its own run-input.json line.
+  const answersOf = (item) => decisions.filter((d) => d?.question === item && d.run === runId
+    && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim()))
+    .sort((a, b) => (a.criterion ?? 0) - (b.criterion ?? 0));
+  const open = items.filter((item) => !answersOf(item).length);
   if (open.length) {
     throw new Error(`run ${runId} still needs ${open.length === 1 ? 'an answer' : 'answers'}: ${open.join('; ')}. Record each with hb task interpret ${pinned.id} --run ${runId} --question '<item>' (--criterion N --answer '<decision>' --widen-scope no, or --done '<what was done>') --as <po>; nothing recorded`);
   }
@@ -5171,10 +5174,8 @@ async function answerRunInHome(project, runId, actor, {
     }
     answered = found.integration;
   }
-  const lineOf = (item) => {
-    const a = answerOf(item);
-    return `Coordinator answer for run ${runId}: ${item} -> ${typeof a.answer === 'string' && a.answer.trim() ? `criterion ${a.criterion}: ${a.answer.trim()}` : `done: ${a.done.trim()}`}`;
-  };
+  const linesOf = (item) => answersOf(item).map((a) =>
+    `Coordinator answer for run ${runId}: ${item} -> ${typeof a.answer === 'string' && a.answer.trim() ? `criterion ${a.criterion}: ${a.answer.trim()}` : `done: ${a.done.trim()}`}`);
   const inputFile = path.join(artifacts, 'run-input.json');
   let input = [];
   try { input = readJson(inputFile); } catch { /* no run input yet */ }
@@ -5192,7 +5193,7 @@ async function answerRunInHome(project, runId, actor, {
       restoreMessageFile(recordedMessage, rebuilt);
     }
   }
-  const appended = items.map(lineOf).filter((text) => !input.includes(text));
+  const appended = items.flatMap(linesOf).filter((text) => !input.includes(text));
   writeJsonAtomic(inputFile, [...input, ...appended]);
   if (answered.length) writeJsonAtomic(path.join(artifacts, ANSWERED_MERGES), { merges: answered });
   const occurrence = wait.pauseId;

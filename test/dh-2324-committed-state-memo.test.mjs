@@ -117,7 +117,8 @@ test('each hb process of one hb run launch asks git for each committed release-s
   const launch = lines(log).filter((l) => !supervisors.has(l.pid));
   const processes = new Set(launch.filter((l) => stateRead(l.args)).map((l) => l.pid));
   assert.ok(processes.size >= 2, `the checkout's hb and the host's hb both read the release state: ${[...processes].join(', ')}`);
-  assert.deepEqual(repeats(launch), []);
+  // A failure lists every git start of the launch, so the repeated read can be placed.
+  assert.deepEqual(repeats(launch), [], launch.map((l) => `${l.pid} ${l.args.slice(0, 3).join(' ')}`).join('\n'));
 });
 
 test('a commit the process makes is seen by the next read while the memo is open', async () => {

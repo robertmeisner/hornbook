@@ -10,7 +10,8 @@ import { ledgerProblems, readActive, readRelease } from './project.mjs';
 import { lockFingerprint } from './resolve.mjs';
 import { toolBinPath, toolPath } from './tools.mjs';
 import { copyFile, git, hashFile, sha256, storeDir, treeHash, walk } from './util.mjs';
-import { RELEASE_LOCK, showState, stateRel, workflowLayout } from './names.mjs';
+import { RELEASE_LOCK, stateRel, workflowLayout } from './names.mjs';
+import { committedState } from './committed-state.mjs';
 
 const hostFiles = (root) => walk(root).filter((f) => /^(bin|src|components\/backlog\/lib)\/|^package\.json$/.test(f));
 const required = ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json'];
@@ -213,7 +214,7 @@ export function activeDrift(project, recorded = committedActive(project)) {
 }
 
 function committedActive(project) {
-  const result = showState((spec) => git(project, 'show', spec), 'HEAD', 'active.json');
+  const result = committedState(project, 'HEAD', 'active.json');
   if (!result.ok) return null;
   try { return JSON.parse(result.stdout); } catch { return null; }
 }
@@ -238,7 +239,7 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
   const anchor = provenance ? releaseAnchor(project, { baseline, provenance, integrationRef, head }) : baseline;
   if (anchor !== 'HEAD' && !git(project, 'cat-file', '-e', `${anchor}^{commit}`).ok) refuse(`run baseline commit ${anchor} is not in this checkout`, true);
   const at = (file) => {
-    const result = showState((spec) => git(project, 'show', spec), anchor, `${file}.json`);
+    const result = committedState(project, anchor, `${file}.json`);
     if (!result.ok) refuse(`run baseline has no ${file} record`);
     try { return JSON.parse(result.stdout); } catch { return refuse(`run baseline has an unreadable ${file} record`); }
   };

@@ -49,6 +49,7 @@ import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { activeDrift, releaseAnchor } from './host.mjs';
+import { committedState } from './committed-state.mjs';
 import { restoreRelease } from './release-restore.mjs';
 import { integrationBranch } from './session.mjs';
 import { KEY_VAR, claudeKey } from './step-boundary-claude.mjs';
@@ -703,7 +704,7 @@ export function runRelease(project, provenance, start, { integrationRef, head } 
   const baseline = typeof start === 'string' && /^[0-9a-f]{7,64}$/.test(start) ? releaseAnchor(project, { baseline: start, provenance, integrationRef, head }) : start;
   let base = null;
   if (typeof baseline === 'string' && /^[0-9a-f]{7,64}$/.test(baseline)) {
-    const res = showState((spec) => git(project, 'show', spec), baseline, 'ledger.json');
+    const res = committedState(project, baseline, 'ledger.json');
     try { base = res.ok ? JSON.parse(res.stdout) : null; } catch { /* unreadable ledger */ }
     if (typeof base?.release !== 'string') base = null;
   }
@@ -945,7 +946,7 @@ function groomSurfaceProof(project, runId, detail, artifacts, provenance, starte
     if (createHash('sha256').update(bytes).digest('hex') !== match[1]) return false;
     const proof = JSON.parse(bytes);
     const tree = git(project, 'rev-parse', `${provenance.baseline}^{tree}`);
-    const baselineLedger = showState((spec) => git(project, 'show', spec), provenance.baseline, 'ledger.json');
+    const baselineLedger = committedState(project, provenance.baseline, 'ledger.json');
     const execution = nodes[0].execution, sample = execution?.invocation?.checkoutStart;
     if (execution?.runId !== runId || execution.path !== 'final-gate' || sample?.kind !== 'git' ||
         sample.commit !== provenance.baseline || !tree.ok || sample.tree !== tree.stdout.trim() ||
@@ -2296,7 +2297,7 @@ function refuseOrigin(project, branch, id, route) {
 
 // A worktree run is cut from a tree; a release file that tree lacks fails the run at its provenance step (DH-829).
 function verifyLaunchSource(project, ref) {
-  const shown = showState(spec => git(project, 'show', spec), ref, 'active.json');
+  const shown = committedState(project, ref, 'active.json');
   let saved;
   try { if (shown.ok) saved = JSON.parse(shown.stdout); } catch { /* refuse below */ }
   if (!saved?.release || activeDrift(project, saved))

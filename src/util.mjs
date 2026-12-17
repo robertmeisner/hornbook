@@ -7,6 +7,7 @@ import { DETACHED, endTree, runTimed } from '../components/backlog/lib/process-t
 import { remoteGitEnv } from '../components/backlog/lib/remotes.mjs';
 import { sweepRunRefs } from '../components/backlog/lib/run-refs.mjs';
 import { storePath } from './names.mjs';
+import { gitStarted } from './committed-state.mjs';
 
 export const userHome = (env = process.env) => env.HB_HOME ?? os.homedir();
 export const storeDir = (env = process.env) => storePath(userHome(env));
@@ -84,7 +85,7 @@ const DEFAULTS = { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 };
 
 export function run(cmd, args, opts = {}) {
   const { allowFail, ...spawnOpts } = opts;
-  if (cmd === 'git') spawnOpts.env = remoteGitEnv(args, spawnOpts.env, spawnOpts.cwd);
+  if (cmd === 'git') { spawnOpts.env = remoteGitEnv(args, spawnOpts.env, spawnOpts.cwd); gitStarted(args); }
   // A console child opens a window on Windows unless the start hides it; the caller's option cannot turn that off (DH-152).
   const options = { ...DEFAULTS, ...spawnOpts, windowsHide: true };
   // A timed call ends the process tree at its timeout (DH-154).

@@ -16,7 +16,8 @@ const RUNS = [[30, 'paused', 'running'], [31, 'paused', 'paused'], [32, 'passed'
 let f;
 test.before(async () => {
   const live = (dir) => RUNS.map(([n, , status]) => runObject({ id: ID(n), workflow: 'fixture-build', status, origin: fs.realpathSync(dir), codebase: { id: 'cb1' }, startedAt: 0 }));
-  f = await detailFixture({ runList: async (dir) => ({ runs: live(dir) }) });
+  // Archon's run list and its `workflow get` answer for one run, as a page with no console reads them.
+  f = await detailFixture({ runList: async (dir) => ({ runs: live(dir) }), runRead: async (dir, id) => live(dir).find((x) => x.id === id) });
   const rows = RUNS.flatMap(([n, verdict]) => {
     const art = path.join(f.ws, 'artifacts', 'runs', ID(n));
     writeJson(path.join(art, 'run-record.json'), { run: ID(n), workflow: 'fixture-build', status: verdict === 'paused' ? 'paused' : 'completed', verdict, startedAt: iso(0),

@@ -4,7 +4,7 @@
 // its tasks, each with its merge state. Rows read local files only, with no fetch, process or ledger read: the open lane
 // (laneState), the closed lanes' records (closedLanes), the project's settings and its activation history. The page alone
 // reads each differing patch's history and code findings through the page's warmed `read`.
-import { dateText, dash, escapeHtml as esc, howLink, panel, sign, signIcon, taskLink } from './ui-components.mjs';
+import { dateText, dash, escapeHtml as esc, howLink, panel, signIcon, taskLink } from './ui-components.mjs';
 import { duration } from './ui-numbers.mjs';
 import { runCells, workflowLink } from './ui-run-row.mjs';
 import { closedLanes, laneState } from './lane.mjs';
@@ -88,7 +88,7 @@ export function landingFacts(state, now) {
   const elapsed = Number.isFinite(start)
     ? `<time class="ticking" datetime="${new Date(start).toISOString()}" title="${dateText(since)} UTC">${duration(Math.max(0, now - start))}</time>`
     : 'time unknown';
-  return `<dl class="ld-facts"><dt>Landing</dt><dd>${STAGES[stage][0]} · ${elapsed}</dd><dt>What to do</dt><dd>${action}${command ? `<br><code>${esc(command)}</code>` : ''}</dd></dl>`;
+  return `<dl class="ld-facts"><dt>In this step</dt><dd>${elapsed}</dd><dt>What to do</dt><dd>${action}${command ? `<br><code>${esc(command)}</code>` : ''}</dd></dl>`;
 }
 
 // The open lane's state with its start time `at`, or { lane: null, problem } when it cannot be read.
@@ -202,10 +202,11 @@ export function findLanding(project, id) {
 export function landingView(project, record, { read, now }) {
   const { lane, open } = record;
   const steps = stepsOf(record).map((s) => `<li class="ld-step${s.current ? ' ld-current' : ''}"${s.current ? ' aria-current="step"' : ''}>${signIcon(s.sign, s.text)}<span class="ld-name">${esc(s.name)}</span><span class="ld-state">${esc(s.text)}</span></li>`);
-  const closedFacts = () => `<dl class="ld-facts"><dt>Outcome</dt><dd>${record.verdict ? sign(record.verdict, word(record.outcome)) : esc(record.outcome ?? 'not recorded')}</dd><dt>Closed</dt><dd>${when(lane.closed)}</dd>${record.releaseOn && record.outcome !== 'dropped' ? `<dt>Release</dt><dd>${record.release ? `<code>${esc(record.release)}</code> activated after it` : 'none activated after it yet'}</dd>` : ''}</dl>`;
+  // The outcome and the release stand on their steps; the facts add only when the lane closed.
+  const closedFacts = () => `<dl class="ld-facts"><dt>Closed</dt><dd>${when(lane.closed)}</dd></dl>`;
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / Landing ${esc(record.landing)}</p>
 <h1>Landing</h1>${howLink(project.key, 'workflows', 'the-landing-page')}
-<p class="ld-sub">Lane <code>${esc(record.landing)}</code> for <code>${esc(lane.integration ?? 'an integration branch not recorded')}</code></p>
+<p class="ld-sub">Lands on ${lane.integration ? `<code>${esc(lane.integration)}</code>` : 'an integration branch not recorded'}</p>
 ${panel('Steps', `<ol class="ld-steps" aria-label="Steps of the landing">${steps.join('')}</ol>${open ? landingFacts(lane, now) : closedFacts()}`, 'ld-panel')}
 ${tasksPanel(project, lane, read)}`;
 }

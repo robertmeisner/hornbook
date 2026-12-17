@@ -109,7 +109,7 @@ ${hang ? 'setInterval(() => {}, 1000);' : ''}
 `);
   return { dir, recorded: () => JSON.parse(fs.readFileSync(record, 'utf8')) };
 }
-const files = (dir) => execFileSync('git', ['ls-files', '--others', '--modified'], { cwd: dir, encoding: 'utf8' });
+const files = (dir) => execFileSync('git', ['ls-files', '--others', '--modified'], { cwd: dir, encoding: 'utf8', windowsHide: true });
 
 test('the default reader asks the task script for the brief read-only and writes nothing in the project', async () => {
   const listed = [approval('DH-1')];

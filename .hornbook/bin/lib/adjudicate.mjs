@@ -91,9 +91,10 @@ export function siblingCheckouts(project, paths) {
   return [...found.values()];
 }
 
-// Evidence references are run artifacts ("evidence/<file>") or git blobs ("<commit>:<path>[:<line>]", or "ledger:<path>[:<line>]"
-// at the ledger commit in selection.json); each must resolve.
-// A blob is looked up in the repository, then, given the main checkout as project, in each sibling checkout the task's
+// Evidence references are run artifacts ("evidence/<file>"), git blobs ("<commit>:<path>[:<line>]", or "ledger:<path>[:<line>]"
+// at the ledger commit in selection.json) or a bare full commit id for a finding about a commit as a whole (issue 292);
+// each must resolve. Only a full 40 or 64 character id counts, so an abbreviated one can never be ambiguous.
+// A blob or commit is looked up in the repository, then, given the main checkout as project, in each sibling checkout the task's
 // paths in the run's evidence/task.json name.
 export function evidenceProblems(proposal, { artifacts, repo, project }) {
   const problems = [];
@@ -120,8 +121,13 @@ export function evidenceProblems(proposal, { artifacts, repo, project }) {
       if (typeof ledger !== 'string' || !/^[0-9a-f]{7,64}$/.test(ledger)) { problems.push(`${where}: the run's selection.json names no hexadecimal ledger commit`); continue; }
       cited = ledger + ref.slice('ledger'.length);
     }
+    if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(ref)) {
+      const commit = lookIn().some(({ dir }) => spawnGit(['cat-file', '-e', `${ref}^{commit}`], { cwd: dir, env: gitEnv(), windowsHide: true }, { allowFail: true }).status === 0);
+      if (!commit) problems.push(`${where} does not resolve in ${lookIn().map((p) => p.label).join(' or in ')}`);
+      continue;
+    }
     const m = cited.match(/^([0-9a-f]{7,64}):([^:]+?)(?::(\d+))?$/);
-    if (!m) { problems.push(`${where} is neither evidence/<file> nor <commit>:<path>[:<line>]`); continue; }
+    if (!m) { problems.push(`${where} is neither evidence/<file> nor <commit>:<path>[:<line>] nor a full <commit> id`); continue; }
     let blob = null;
     for (const { dir } of lookIn()) {
       const res = spawnGit(['cat-file', 'blob', `${m[1]}:${m[2]}`], { cwd: dir, maxBuffer: 1 << 28, env: gitEnv(), windowsHide: true }, { allowFail: true });

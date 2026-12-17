@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
-import { clearRecordLocks } from './run-detach-helpers.mjs';
+import { clearRecordLocks, gitStarts } from './run-detach-helpers.mjs';
 import { withRecordLock } from '../src/archon.mjs';
 
 const restoreKill = installDeadPid();
@@ -57,6 +57,23 @@ test('clearRecordLocks fails at its deadline naming the ref and a lock file youn
       return true;
     });
     assert.ok(fs.existsSync(s.lock), 'a young lock file is left in place');
+  } finally { s.cleanup(); }
+});
+
+// DH-2336: a younger lock file only goes stale with time, so the helper waits for that with one timer and starts no git
+// process meanwhile. A fake clock moves by each wait the helper asks for, so the 60 seconds pass at once.
+test('clearRecordLocks starts no git process while a lock file younger than 60 seconds ages', async () => {
+  const s = staleRepo(59000);
+  try {
+    let clock = Date.now();
+    const staleAt = fs.statSync(s.lock).mtimeMs + 60000, base = gitStarts(), waits = [];
+    const wait = async (ms) => { waits.push({ at: clock, starts: gitStarts() - base }); clock += ms; };
+    await guard(clearRecordLocks(s.repo, { waitMs: 120000, now: () => clock, wait }), 10000);
+    assert.equal(fs.existsSync(s.lock), false, 'the lock file is removed once it is 60 seconds old');
+    assert.equal(git(s.repo, 'for-each-ref', '--format=%(refname)', 'refs/hb/record'), '', 'the ref is deleted');
+    const young = waits.filter((w) => w.at < staleAt), round = young[0]?.starts;
+    assert.equal(young.length, 1, `one wait while the lock file is young, not one per poll: ${young.length} waits, ${gitStarts() - base} git starts`);
+    assert.ok(round > 0 && gitStarts() - base <= 2 * round + 1, `one round of git reads before the wait and one after: ${round} before, ${gitStarts() - base} in all`);
   } finally { s.cleanup(); }
 });
 

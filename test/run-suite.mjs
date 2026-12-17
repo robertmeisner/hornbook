@@ -608,7 +608,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     try { limit = admission.heavyCheckSettings(process.env, process.cwd()).limit; } catch { limit = admission.DEFAULT_HEAVY_CHECKS; }
     admitted = Boolean(process.env[admission.ADMITTED_ENV] || process.env[admission.CUSTODY_ENV]);
     if (!admitted && limit > 0) {
-      try { slot = admission.acquireHeavyCheckSync({ project: process.cwd(), run: process.env.WORKFLOW_ID || `test-${process.pid}`, env: process.env }); }
+      try { slot = admission.acquireHeavyCheckSync({ project: process.cwd(), run: process.env.WORKFLOW_ID || `test-${process.pid}`, env: process.env, kind: 'test-command' }); }
       catch (e) { console.error(`heavy checks: cannot use the slot store: ${e.message}; running without a slot`); }
     }
   }

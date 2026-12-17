@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { monitorLoop, readDecisions, readStatusFile } from '../src/pump-monitor.mjs';
+import * as monitor from '../src/pump-monitor.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const MIN = 60000;
@@ -38,14 +38,14 @@ async function loop(dir, reads, ticks, t0 = T0) {
   let t = t0;
   const asked = [];
   const io = {
-    readStatus: readStatusFile, probe: async () => null, readInFlight: () => ({ runs: [], lane: [], unavailable: {} }),
+    readStatus: monitor.readStatusFile, probe: async () => null, readInFlight: () => ({ runs: [], lane: [], unavailable: {} }),
     readDecisions: async (p, at) => {
       assert.equal(p, dir);
       const answer = reads[asked.push(at) - 1];
       return typeof answer === 'function' ? answer() : answer;
     },
   };
-  await monitorLoop(dir, {
+  await monitor.monitorLoop(dir, {
     io, ticks, now: () => t, hbCode: () => null, limits: { checkSeconds: 3600 }, log: () => {},
     sleep: async (ms) => { t += ms; await new Promise((r) => setImmediate(r)); },
   });
@@ -114,6 +114,8 @@ test('the default reader asks the task script for the brief read-only and writes
   const { dir, recorded } = scripted(JSON.stringify({ decisions: listed, claims: [] }));
   const before = files(dir);
   const at = new Date(T0).toISOString();
+  const { readDecisions } = monitor;
+  assert.equal(typeof readDecisions, 'function', 'the monitor has a default decisions reader');
   assert.deepEqual(await readDecisions(dir, at), listed);
   assert.deepEqual(recorded(), { argv: ['brief', '--json', '--no-fetch', '--now', at], cache: 'read', project: dir });
   assert.equal(files(dir), before);

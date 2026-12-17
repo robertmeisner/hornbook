@@ -157,6 +157,8 @@ test('safety: a damaged or deleted entry is a miss, a refused read stores nothin
   assert.notEqual(refused.status, 0);
   assert.deepEqual(entries(project), before);
   dropEntries(project);
-  for (let i = 0; i < 25; i++) read(project, ['list', '--status', `STAGE-${i}`]);
+  // 25 distinct reads that succeed: --status refuses an unknown stage (DH-2291), so each spells REFINING in its own mix of cases.
+  const spelling = (i) => [...'refining'].map((c, b) => ((i >> b) & 1 ? c.toUpperCase() : c)).join('');
+  for (let i = 0; i < 25; i++) read(project, ['list', '--status', spelling(i)]);
   assert.equal(entries(project).length, 20);
 });

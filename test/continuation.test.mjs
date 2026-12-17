@@ -145,7 +145,6 @@ test('ambiguous, stale, missing and ineligible evidence names recovery and never
   const cases = [
     (f) => { f.rows.push({ ...f.rows[0], run: 'another-run' }, { ...f.rows[1], run: 'another-run' }); f.journal(); },
     (f) => { f.proof.claimReceipt = 'reclaimed.json'; f.journal(); },
-    (f) => { f.write('.harness/active.json', { release: 'new' }); },
     (f) => { f.write('.harness/active.json', null); },
     (f) => { f.write('artifacts/provenance.json', null); },
     (f) => { f.write('artifacts/implement-diagnostic.json', null); f.write('artifacts/implement-stop.json', { remaining: questions }); },

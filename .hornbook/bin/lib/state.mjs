@@ -15,6 +15,8 @@ export const CLOSED = 'CLOSED';
 STAGE[CLOSED] = STATUSES.length;
 export const CLOSE_KINDS = ['declined', 'duplicate', 'obsolete', 'not-a-fit'];
 export const ended = (stage) => stage === 'DONE' || stage === CLOSED;
+// A dependency has landed once its work is on the integration branch: ACCEPTANCE or DONE, not CLOSED (DH-2322).
+export const landed = (stage) => stage === 'ACCEPTANCE' || stage === 'DONE';
 const TYPE_STAGE = {
   draft: 'REFINING', grill: 'REFINING', 'po-decision': 'READY', claim: 'IMPLEMENTING', heartbeat: 'IMPLEMENTING', run: 'IMPLEMENTING',
   review: 'REVIEW', verify: 'VERIFY', 'owner-decision': 'ACCEPTANCE',
@@ -1461,7 +1463,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const held = claim ?? released;
   const claims = of('claim');
   const batchBaseline = legacy?.claim?.baseline ?? claims[0]?.baseline ?? null;
-  // Every dependency not overridden must be DONE; a direct delivery is held to it as well.
+  // Every dependency not overridden must have landed (ACCEPTANCE or DONE, DH-2322); a direct delivery is held to it as well.
   const dependencyReasons = () => {
     const reasons = [];
     for (const dep of ledgerOnly ? [] : task.meta.dependencies ?? []) {
@@ -1469,7 +1471,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (!model.tasks.has(dep)) { reasons.push(`dependency ${dep} does not exist`); continue; }
       if (model.parentLoops.has(id) && model.parentLoops.get(dep) === model.parentLoops.get(id)) { reasons.push(`dependency ${dep} is in a cycle`); continue; }
       const d = deriveTask(model, dep, { repo, memo, stack, historical });
-      if (d.stage !== 'DONE') reasons.push(`dependency ${dep} is ${d.cycle ? 'in a cycle' : d.stage}`);
+      if (!landed(d.stage)) reasons.push(`dependency ${dep} is ${d.cycle ? 'in a cycle' : d.stage}`);
     }
     return reasons;
   };
@@ -1707,7 +1709,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
   // A task delivered outside the workflows (hb task direct) skips the groom, the separate READY approval, the claim and
   // the run on its direct record, marked direct, while it still has a Description, settled material findings,
-  // repair evidence for every accepted one, its counted approving review, its dependencies DONE and its head on the
+  // repair evidence for every accepted one, its counted approving review, its dependencies landed and its head on the
   // integration branch; otherwise its READY gate names what is missing. A later verify takes its place.
   const direct = last(of('direct', (r) => reaches(r.taskVersion)));
   const directOn = !!direct && !(verify && verify.order > direct.order);

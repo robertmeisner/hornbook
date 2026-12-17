@@ -1171,7 +1171,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
             stuck = true;
             need(`ready-wait:${w.id}:${dep}:${list}`, `${w.id} is READY and waits on ${dep}, which cannot move: ${why}; decide the order: override the dependency with hb task override ${w.id} --dependency ${dep} --reason <why>, or clear the hold or resume ${dep}`);
           }
-          if (!stuck) tell(`ready-wait:${w.id}:${list}`, `${w.id} is READY and waits (${list}); this pump builds it once each dependency is DONE or overridden with hb task override ${w.id} --dependency <dep> --reason <why>`);
+          if (!stuck) tell(`ready-wait:${w.id}:${list}`, `${w.id} is READY and waits (${list}); this pump builds it once each dependency has landed (ACCEPTANCE or DONE) or is overridden with hb task override ${w.id} --dependency <dep> --reason <why>`);
         }
         // A READY task under a start hold (DH-2146) is said once per hold; hb task next proposes it again once the hold lifts.
         for (const h of proposed.held ?? []) {
@@ -1245,7 +1245,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       // A groom now would find the code a declared dependency adds missing (DH-1307); said once per task and list.
       if (fresh.dependencyWaits?.length) {
         const list = fresh.dependencyWaits.join(', ');
-        tell(`dependency-wait:${t.id}:${list}`, `${t.id} waits (${list}); this pump grooms it once each dependency is DONE or overridden with hb task override ${t.id} --dependency <id> --reason <why>`);
+        tell(`dependency-wait:${t.id}:${list}`, `${t.id} waits (${list}); this pump grooms it once each dependency has landed (ACCEPTANCE or DONE) or is overridden with hb task override ${t.id} --dependency <id> --reason <why>`);
         continue;
       }
       // The read takes seconds; a hand launch may have begun meanwhile.

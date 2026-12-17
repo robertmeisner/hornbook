@@ -89,6 +89,18 @@ test('DH-1726: the start of a run on the RAM root removes day-old scratch and st
   assert.deepEqual(fs.readdirSync(path.join(root, 'stand-ins')).sort(), ['current-key', 'fresh-key']);
 });
 
+test('DH-2318: clearing day-old scratch keeps the reusable backlog fixture cache', () => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'disk-clear-'));
+  const now = Date.parse('2026-12-17T12:00:00Z');
+  const old = new Date(now - 25 * 3600000);
+  for (const name of ['backlog-fixtures', 'run-old']) {
+    fs.mkdirSync(path.join(root, name));
+    fs.utimesSync(path.join(root, name), old, old);
+  }
+  clearOldScratch(root, now, 'current-key');
+  assert.deepEqual(fs.readdirSync(root), ['backlog-fixtures']);
+});
+
 test('isolatedEnv puts the home, XDG and hb folders and an empty global Git config under the folder it is given', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-'));
   const env = isolatedEnv({ PATH: 'kept', HB_TEST_REAL_HOME: 'C:/account', GIT_AUTHOR_NAME: 'person' }, dir);

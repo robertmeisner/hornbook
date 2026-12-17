@@ -1,12 +1,13 @@
-// A project's committed AGENTS.md (or CLAUDE.md) is the only file some agents read. hb never writes it; when it does not
-// name hb, hb doctor and hb brief print the block to append to it. hb brief --as names the caller's role from the ledger.
+// A project's AGENTS.md and CLAUDE.md are its own. hb never writes them; when they do not name hb, hb doctor and hb brief
+// say only as an optional note that hb doctor --pointer prints the lines a host reading nothing else would need.
+// hb brief --as names the caller's role from the ledger.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { POINTER_LINES, brief, briefText, missingPointer } from '../src/brief.mjs';
 import { NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
-import { doctor, doctorNext, hbOrigin, instructionWarnings, originLine } from '../src/doctor.mjs';
+import { doctor, doctorNext, hbOrigin, instructionWarnings, originLine, printDoctor } from '../src/doctor.mjs';
 import { fixtures, git, task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -27,42 +28,74 @@ function project(agents, claude = null) {
   git(dir, 'commit', '-qm', 'start');
   return dir;
 }
-const pointerWarning = (dir) => doctor(dir, { external }).warnings.find((w) => w.includes('(hb writes nothing)'));
+const report = (dir) => doctor(dir, { external });
 const rulesText = (dir) => briefText(brief(dir, { fetch: false, archon: emptyArchon })).split('\nrules\n')[1];
 const BLOCK = POINTER_LINES.join(' ');
+// The pointer advice before DH-2270, as warnings and next lines that told an agent to edit the project's own files.
+const POINTER_WARNING = /^(no AGENTS\.md|AGENTS\.md does not name hb|CLAUDE\.md neither names hb|no project instruction file)/;
+const NAMES_FILE = /AGENTS\.md|CLAUDE\.md/;
+// The printed doctor text, as hb doctor shows it; the stubbed spend has no totals to print.
+function printed(r) {
+  const lines = [];
+  const log = console.log;
+  console.log = (line = '') => lines.push(String(line));
+  try { printDoctor({ ...r, spend: { unavailable: 'stubbed' } }); } finally { console.log = log; }
+  return lines.join('\n');
+}
+// The brief's rules part calls the lines optional and tells nobody to create, append or commit.
+function assertOptionalBrief(dir) {
+  const rules = rulesText(dir).split('\n\n')[0];
+  assert.match(rules, /optional/);
+  assert.match(rules, /hb doctor --pointer/);
+  for (const old of ['create it', 'append these lines', 'commit it', BLOCK]) assert.ok(!rules.includes(old), old);
+}
+// Doctor gives no warning and no next step about either instruction file, and prints one info line without the block.
+function assertNoPointerWarning(r) {
+  assert.deepEqual(r.warnings.filter((w) => POINTER_WARNING.test(w)), []);
+  assert.deepEqual(doctorNext(r).filter((line) => NAMES_FILE.test(line)), []);
+  const text = printed(r);
+  assert.equal(text.split('\n').filter((line) => line.startsWith('info  ') && line.includes('hb doctor --pointer')).length, 1, text);
+  assert.match(text, /^info {2}optional: /m);
+  for (const line of POINTER_LINES) assert.ok(!text.includes(line), line);
+}
 
-test('no AGENTS.md: doctor and brief say to create it with the block, and nothing is written', () => {
+test('no AGENTS.md: doctor gives no warning or next step, only the optional info line, and nothing is written', () => {
   const dir = project(null);
   assert.deepEqual(missingPointer(dir), [{ file: 'AGENTS.md', committed: false }]);
-  const warning = pointerWarning(dir);
-  assert.match(warning, /^no AGENTS\.md is committed, .*: create it with these lines and commit it \(hb writes nothing\):\n/);
-  for (const line of POINTER_LINES) assert.ok(warning.includes(`\n      ${line}`), line);
-  assert.ok(rulesText(dir).includes(`create it with these lines and commit it (hb writes nothing): ${BLOCK}`));
+  const r = report(dir);
+  assertNoPointerWarning(r);
+  assert.deepEqual(r.pointerMissing, [{ file: 'AGENTS.md', committed: false }]);
+  assertOptionalBrief(dir);
   assert.equal(fs.existsSync(path.join(dir, 'AGENTS.md')), false);
 });
 
-test('an AGENTS.md that does not name hb: the block is appended at its end, even when CLAUDE.md names hb', () => {
-  const dir = project('Our rules.\n', 'Run hb brief first.\n');
-  assert.deepEqual(missingPointer(dir), [{ file: 'AGENTS.md', committed: true }]);
-  const warning = pointerWarning(dir);
-  assert.match(warning, /^AGENTS\.md does not name hb, .*: append these lines at its end and commit it \(hb writes nothing\):\n/);
-  for (const line of POINTER_LINES) assert.ok(warning.includes(`\n      ${line}`), line);
-  assert.ok(rulesText(dir).includes(`append these lines at its end and commit it (hb writes nothing): ${BLOCK}`));
+test('an AGENTS.md that does not name hb and a CLAUDE.md that does not import it: no warning or next step, and both files stay as they were', () => {
+  const dir = project('Our rules.\n', 'Claude rules.\n');
+  const r = report(dir);
+  assertNoPointerWarning(r);
+  assert.deepEqual(r.pointerMissing, [{ file: 'AGENTS.md', committed: true }, { file: 'CLAUDE.md', committed: true }]);
+  assertOptionalBrief(dir);
   assert.equal(fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8'), 'Our rules.\n');
+  assert.equal(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), 'Claude rules.\n');
 });
 
-test('a CLAUDE.md that neither names hb nor imports AGENTS.md is named on its own, without the block', () => {
+test('a CLAUDE.md that neither names hb nor imports AGENTS.md is named on its own, as a note for a host that reads only it', () => {
   const dir = project(`Our rules.\n\n${POINTER_LINES.join('\n')}\n`, 'Claude rules.\n');
   assert.deepEqual(missingPointer(dir), [{ file: 'CLAUDE.md', committed: true }]);
-  assert.equal(pointerWarning(dir), 'CLAUDE.md neither names hb nor imports AGENTS.md: add the line @AGENTS.md to it and commit it (hb writes nothing)');
+  const r = report(dir);
+  assertNoPointerWarning(r);
+  assert.deepEqual(r.pointerMissing, [{ file: 'CLAUDE.md', committed: true }]);
+  assert.match(printed(r), /^info {2}optional: CLAUDE\.md neither names hb nor imports AGENTS\.md \(.*reads nothing but CLAUDE\.md.*\).*hb doctor --pointer/m);
 });
 
 test('an AGENTS.md ending with the block, and a CLAUDE.md importing it, need nothing more; doctor lists no manual step', () => {
   const dir = project(`Our rules.\n\n${POINTER_LINES.join('\n')}\n`, '@AGENTS.md\n');
   assert.equal(missingPointer(dir), null);
-  assert.equal(pointerWarning(dir), undefined);
+  const r = report(dir);
+  assert.equal(r.pointerMissing, undefined);
+  assert.doesNotMatch(printed(r), /^info /m);
   assert.doesNotMatch(rulesText(dir), /hb writes nothing/);
-  assert.deepEqual(doctor(dir, { external }).manual, []);
+  assert.deepEqual(r.manual, []);
 });
 
 test('doctor says which hb ran and warns when a project that keeps its own hb runs the shared one', () => {

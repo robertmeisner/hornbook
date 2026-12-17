@@ -314,6 +314,8 @@ describe('refusals land before anything is written or started', () => {
     fs.writeFileSync(activeFile, JSON.stringify({ ...JSON.parse(saved), release: 'other' }));
     try {
       await assert.rejects(recover('resume', r.run), /the active release is other, but run .* started on test; activate that release .* recovery never migrates a run across releases/);
+      // DH-2312: the refusal names the start-over command for both routes.
+      for (const mode of ['resume', 'adopt']) await assert.rejects(recover(mode, r.run), /start over with hb run hornbook-task --task DH-1 --as /);
     } finally {
       fs.writeFileSync(activeFile, saved);
     }

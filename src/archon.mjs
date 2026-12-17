@@ -3662,13 +3662,13 @@ export function prepareRecovery(project, { mode, runId, actor } = {}) {
   // A release id whose record is missing is not the release the run started on, even when the id happens to match.
   const current = active.release && active.release === proof.release ? activeRelease(project) : null;
   if (!current || current.id !== proof.release) {
-    throw recoveryRefused(`the active release is ${active.release ?? 'none'}, but run ${runId} started on ${proof.release ?? 'none'}; activate that release (hb activate ${proof.release ?? '<release>'}) or start over with a new run; recovery never migrates a run across releases`);
+    throw recoveryRefused(`the active release is ${active.release ?? 'none'}, but run ${runId} started on ${proof.release ?? 'none'}; activate that release (hb activate ${proof.release ?? '<release>'}) or start over with hb run hornbook-task --task ${task} --as ${actor}; recovery never migrates a run across releases`);
   }
   if (provenance.builder?.fingerprint && active.builder?.fingerprint && provenance.builder.fingerprint !== active.builder.fingerprint) {
-    throw recoveryRefused(`run ${runId} was built by host ${provenance.builder.fingerprint}, but the active release records ${active.builder.fingerprint}; reactivate the release the run started on, or start over`);
+    throw recoveryRefused(`run ${runId} was built by host ${provenance.builder.fingerprint}, but the active release records ${active.builder.fingerprint}; reactivate the release the run started on, or start over with hb run hornbook-task --task ${task} --as ${actor}`);
   }
   if (provenance.lockFingerprint && active.lockFingerprint && provenance.lockFingerprint !== active.lockFingerprint) {
-    throw recoveryRefused(`run ${runId}'s lock fingerprint is ${provenance.lockFingerprint}, but the active release records ${active.lockFingerprint}; the release changed, so the run cannot be continued`);
+    throw recoveryRefused(`run ${runId}'s lock fingerprint is ${provenance.lockFingerprint}, but the active release records ${active.lockFingerprint}; the release changed, so the run cannot be continued; start over with hb run hornbook-task --task ${task} --as ${actor}`);
   }
   // A live owner is running the work already; recovery never takes its lane.
   const owner = detail.metadata?.execution_owner;

@@ -86,8 +86,20 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   };
   // A resumed stop that failed the commits gate with every item answered was sent to a fresh run (gate.mjs resumedStop).
   const implementLeft = (dir) => { try { return read(path.join(dir, 'implement-diagnostic.json')).implementLeft === true; } catch { return false; } };
+  // Why a source cannot continue on the active release, or null: a moved release, builder or lock fingerprint (DH-2312).
+  const movedFrom = (provenance, release, active) => active.release !== release ? `the source started on release ${release}, but the active release is ${active.release}`
+    : provenance.lockFingerprint && active.lockFingerprint && provenance.lockFingerprint !== active.lockFingerprint
+      || provenance.builder?.fingerprint && active.builder?.fingerprint && provenance.builder.fingerprint !== active.builder.fingerprint
+      ? `the source started on release ${release}, whose builder or lock fingerprint differs from the active release` : null;
+  // An answered source on a moved release was sent to a start-over run, so a later stop continues by its own answers.
+  const movedAnswered = (s) => {
+    let provenance, active;
+    try { provenance = read(path.join(s.artifacts, 'provenance.json')); active = read(statePath(project, 'active.json')); } catch { return false; }
+    const items = itemsOf(s.artifacts);
+    return !!provenance && !!active && !!movedFrom(provenance, s.proof.release, active) && Array.isArray(items) && items.length > 0 && items.every((q) => answer(s.run, q));
+  };
   const otherStops = sources.slice(0, -1).filter((s) => s.proof.version === version && s.proof.claimReceipt === claim?.receipt && s.record?.status === 'failed'
-    && fs.existsSync(path.join(s.artifacts, 'implement-stop.json')) && !interpreted(s.run, itemsOf(s.artifacts)) && !implementLeft(s.artifacts));
+    && fs.existsSync(path.join(s.artifacts, 'implement-stop.json')) && !interpreted(s.run, itemsOf(s.artifacts)) && !implementLeft(s.artifacts) && !movedAnswered(s));
   if (otherStops.length) return blocked(`more than one stopped source could belong to this claim: ${[...otherStops.map((s) => s.run), run].join(', ')}; check each run before choosing`, run);
   if (proof.version !== version) return fresh('the task version changed; the old run cannot resume; use a fresh run after current READY and claim gates pass', run);
   // A run paused at the decision wait is not a stopped run: it continues in place once every item is answered.
@@ -112,20 +124,25 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
     || provenance.criteriaSnapshot?.version !== version.slice(0, 12)
     || ['branch', 'baseline', 'claimBaseline', 'release'].some((key) => !proof[key] || provenance[key] !== proof[key]);
   if (mismatched) return blocked('the source provenance and launch proof disagree', run);
-  if (active.release !== proof.release) return blocked(`the source started on release ${proof.release}, but the active release is ${active.release}; restore its release or explicitly start over`, run);
-  if (provenance.lockFingerprint && active.lockFingerprint && provenance.lockFingerprint !== active.lockFingerprint
-    || provenance.builder?.fingerprint && active.builder?.fingerprint && provenance.builder.fingerprint !== active.builder.fingerprint) return blocked('the source builder or lock fingerprint differs from the active release; restore its release or explicitly start over', run);
+  // A moved release or fingerprint does not refuse yet: the spend-stop, adoption and open-item routes come first (DH-2312).
+  const moved = movedFrom(provenance, proof.release, active);
   if (spent) return blocked('the source was spend-stopped; preserve its limit record and resolve the limit before a fresh run', run);
   const adopted = rows.find((r) => r.deliveryLaunch?.continuation?.mode === 'adopt' && r.deliveryLaunch.continuation.sourceRun === run);
   if (adopted) return blocked(`the source was adopted as ${adopted.run ?? 'an unbound launch'}; continue that attempt instead`, run);
+  const unanswered = () => {
+    if (!Array.isArray(decisions)) return blocked('the recorded decisions are unavailable', run);
+    const open = questions.filter((question) => !decisions.some((d) => d && d.taskVersion === version && d.run === run && d.question === question
+      && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim())));
+    return open.length ? blocked(`unanswered coordinator items: ${open.join('; ')}; the PO records each exact decision with hb task interpret ${id} --run ${run}`, run, `hb task show ${id}`) : null;
+  };
+  // Recovery never moves a run between releases, so an answered source on another release starts over without its old worktree.
+  if (moved) return unanswered() || fresh(`${moved}; recovery never moves a run between releases, so start over: the new run keeps the task branch's commits and the recorded answers`, run);
   const worktree = record.workingPath;
   try {
     if (typeof worktree !== 'string' || !fs.existsSync(worktree) || git(worktree, ['branch', '--show-current'], { allowFail: true }).out !== proof.branch) return blocked('the recorded worktree is unavailable or on another branch; restore it or explicitly start over', run);
   } catch { return blocked('the recorded worktree cannot be checked', run); }
-  if (!Array.isArray(decisions)) return blocked('the recorded decisions are unavailable', run);
-  const open = questions.filter((question) => !decisions.some((d) => d && d.taskVersion === version && d.run === run && d.question === question
-    && (typeof d.answer === 'string' && d.answer.trim() || typeof d.done === 'string' && d.done.trim())));
-  if (open.length) return blocked(`unanswered coordinator items: ${open.join('; ')}; the PO records each exact decision with hb task interpret ${id} --run ${run}`, run, `hb task show ${id}`);
+  const open = unanswered();
+  if (open) return open;
   if (Array.isArray(stop?.remaining) && stop.remaining.some((item) => /^\s*run:/i.test(item))) return blocked('implementation work remains; --resume cannot rerun implementation; inspect the work and use --adopt or an explicit fresh run', run);
   return { action: 'resume', run, reason: 'all exact coordinator items are answered; continuation rechecks the recovery gates' };
 }

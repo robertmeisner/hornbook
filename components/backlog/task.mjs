@@ -163,6 +163,8 @@ function wrap(model, commit, opts, memo = new Map()) {
   // A read-only load reads the stored answers but writes no cache file: its new answers live in memory for this call only.
   model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key) : cache());
   model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
+  // The memo derived() writes to, which hb brief's view of finished tasks layers its stored entries over (DH-2294).
+  model.memo = memo;
   // A task's file and config.yml at a ledger commit, read from that commit alone: no snapshot of it is built (DH-811).
   model.point = pointReader(call.project);
   model.lease = (id) => {

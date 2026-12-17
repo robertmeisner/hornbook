@@ -18,6 +18,7 @@ import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, ch
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, claimChecks, expectedChildren, leaseOf, loadRules, PARALLEL_DEFAULTS, parallelSettings, outsideRepository, passedOver, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, proposeSet, readyPathCounts, refuse, runningTasks, runRows, startHoldText, withAdditive, withId } from './lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, lastGroomSplit, roundEvidence, rewritePlaceholders, splitHash } from './lib/split.mjs';
+import { endedStore } from './lib/brief-ended.mjs';
 import { buildSplits, defaultsSplit, defaultsWarning, splitText, splitWarning } from './lib/build-split.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, ROLE_DEFAULTS, ROLE_FIELDS, STAGE, activeClaim, admissionSetting, approves, asker, buildModel, countedReceipts, decider, delegated, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, handoverResumeOwner, holdsRole, projectOwner, roleHolder, starHandoverCoordinator, deriveTask, directGaps, ended, guardInput, liveBranch, makeActor, matchesResponsibility, ownerOf, ownerWide, pumpConfirmSetting, rejectsAll, repairDue, roleDefaults, recordEvidenceProblem, snapshotFile, stageGuard, taskDecisions, taskObservations, validateReceipt, continuingVersions, versionContinues, versionSnapshot, withOwner } from './lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from './lib/next-step.mjs';
@@ -172,6 +173,8 @@ function wrap(model, commit, opts, memo = new Map()) {
   // A read-only load reads the stored answers but writes no cache file: its new answers live in memory for this call only.
   model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key) : cache());
   model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
+  // The memo derived() writes to, which hb brief's view of finished tasks layers its stored entries over (DH-2294).
+  model.memo = memo;
   // A task's file and config.yml at a ledger commit, read from that commit alone: no snapshot of it is built (DH-811).
   model.point = pointReader(call.project);
   model.lease = (id) => {
@@ -1385,8 +1388,10 @@ function fastLaneProposalOf(model, t, d, limits, checksNone) {
 
 const shareLine = (h) => `${h.path}: ${h.tasks} READY tasks share it`;
 
-// The full brief of the backlog: the JSON of acceptance point #1, its text and its short form.
-export function briefOf(model) {
+// The full brief of the backlog: the JSON of acceptance point #1, its text and its short form. With `ended`, the store of
+// finished tasks (lib/brief-ended.mjs, DH-2294), every helper reads the model through its view and the store is saved once.
+export function briefOf(base, { ended } = {}) {
+  const model = ended ? ended.view(base) : base;
   const ordered = byOrdinal(model);
   // Closed tasks are counted on their own, so no stage's count holds them.
   const stages = Object.fromEntries(STATUSES.map((s) => [s, 0]));
@@ -1457,6 +1462,7 @@ export function briefOf(model) {
     shortLine('claims', claims.map((c) => `${c.task} ${c.actor.id}${c.expired ? ' EXPIRED' : ''}`)),
     shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
+  ended?.save();
   return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), ...(held.length && { held }), decisions, delegations, runs, text, short,
     ...(direct.length && { direct }), ...(hotFiles.length && { hotFiles }), ...(buildSplit.length && { buildSplit }) };
 }
@@ -3227,7 +3233,7 @@ const commands = {
 
   // Read only: the current state of the backlog and the next step of every task, for a new session.
   brief(opts) {
-    const result = briefOf(load(opts));
+    const result = briefOf(load(opts), { ended: endedStore(cache(), { readOnly: !!opts.readOnly }) });
     if (opts.json) print(opts, result, result.text);
     else out('stdout', `${opts.short ? result.short : result.text}\n`);
   },

@@ -8,12 +8,13 @@ import { STATUSES, openQuestions, settleLine, shellArg, runBudget, taskCheckFind
 import { git } from '../lib/ledger.mjs';
 import { byOrdinal, claimChecks, parallelSettings, pathClaim, pathHolders, pathOverlap, priorityOf, proposalOrder, readyPathCounts, startHoldText } from '../lib/groom.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
+import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, ended, liveBranch, makeActor, matchesResponsibility, pumpConfirmSetting, repairDue, roleDefaults, taskDecisions, continuingVersions } from '../lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
-import { branchMismatches, call, callerGroups, callerOf, checksNoneDeclaration, fastLaneProposalOf, harness, hasGoalFit, idOrder, load, loadLocal, mismatchText, openTasks, out, ownerHolder, print, resumeOwners, shareLine, sizeOf, stepView, task } from '../task.mjs';
+import { branchMismatches, cache, call, callerGroups, callerOf, checksNoneDeclaration, fastLaneProposalOf, harness, hasGoalFit, idOrder, load, loadLocal, mismatchText, openTasks, out, ownerHolder, print, resumeOwners, shareLine, sizeOf, stepView, task } from '../task.mjs';
 
 // Files and changed lines of a range, with code, tests and docs apart. A rename is one file, its lines counted from the
 // new path; a binary file counts as a file with no lines. Null when git cannot diff the range.
@@ -250,8 +251,10 @@ function fastLaneLine(model) {
     : `fast lane: off (${f.reason})`;
 }
 
-// The full brief of the backlog: the JSON of acceptance point #1, its text and its short form.
-export function briefOf(model) {
+// The full brief of the backlog: the JSON of acceptance point #1, its text and its short form. With `ended`, the store of
+// finished tasks (lib/brief-ended.mjs, DH-2294), every helper reads the model through its view and the store is saved once.
+export function briefOf(base, { ended } = {}) {
+  const model = ended ? ended.view(base) : base;
   const ordered = byOrdinal(model);
   // Closed tasks are counted on their own, so no stage's count holds them.
   const stages = Object.fromEntries(STATUSES.map((s) => [s, 0]));
@@ -322,6 +325,7 @@ export function briefOf(model) {
     shortLine('claims', claims.map((c) => `${c.task} ${c.actor.id}${c.expired ? ' EXPIRED' : ''}`)),
     shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
+  ended?.save();
   return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), ...(held.length && { held }), decisions, delegations, runs, text, short,
     ...(direct.length && { direct }), ...(hotFiles.length && { hotFiles }), ...(buildSplit.length && { buildSplit }) };
 }
@@ -503,7 +507,7 @@ export default {
 
   // Read only: the current state of the backlog and the next step of every task, for a new session.
   brief(opts) {
-    const result = briefOf(load(opts));
+    const result = briefOf(load(opts), { ended: endedStore(cache(), { readOnly: !!opts.readOnly }) });
     if (opts.json) print(opts, result, result.text);
     else out('stdout', `${opts.short ? result.short : result.text}\n`);
   },

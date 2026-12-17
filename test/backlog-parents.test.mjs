@@ -263,6 +263,10 @@ describe('parent commands', () => {
       ['', 'DH-11', 'ACCEPTANCE', '1/2'], ['  ', 'DH-12', 'ACCEPTANCE', undefined], ['  ', 'DH-13', 'DONE', undefined],
     ]);
     assert.deepEqual(read(project, ['list', '--status', 'READY', '--json']).tasks.map((r) => r.id), ['DH-3']);
+    // A stage may be typed in any case and several given with commas; one that does not exist is refused (DH-2291).
+    assert.deepEqual(read(project, ['list', '--status', 'ready', '--json']).tasks.map((r) => r.id), ['DH-3']);
+    assert.deepEqual(read(project, ['list', '--status', 'READY,idea', '--json']).tasks.map((r) => r.id), ['DH-3', 'DH-7']);
+    assert.match(task(project, ['list', '--status', 'NOPE', '--no-fetch'], { fail: true }), /--status NOPE is not a stage; use one or more of IDEA, .*READY.*, CLOSED/);
     assert.deepEqual(read(project, ['list', '--json']).tasks.slice(0, 4).map((r) => [r.id, r.parent, r.children]),
       [['DH-4', null, ['DH-1']], ['DH-1', 'DH-4', ['DH-2', 'DH-3']], ['DH-2', 'DH-1', []], ['DH-3', 'DH-1', []]]);
   });

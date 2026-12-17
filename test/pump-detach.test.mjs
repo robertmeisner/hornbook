@@ -111,7 +111,41 @@ test('a pump that ends before it takes the lock: pump did not start with its las
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a continuous detached pump carries the chat session; a finite one carries none; neither passes --detach', async () => {
+// DH-2279: the started pump is a stand-in pid that process.kill reports alive; every other signal to it is recorded.
+async function waitEnds(probeAtDeadline) {
+  const dir = project();
+  const PID = 2 ** 22 + 12345, signals = [], kill = process.kill;
+  process.kill = (pid, sig) => {
+    if (pid !== PID) return kill.call(process, pid, sig);
+    if (sig !== 0) signals.push(sig ?? 'SIGTERM');
+    return true;
+  };
+  try {
+    let probes = 0;
+    const probe = async () => (probes++ === 0 ? null : probeAtDeadline);
+    const r = await startPump(dir, { as: 'claude:test', detach: true }, { start: async () => PID, probe, waitMs: 300 });
+    return { r, signals, probes, log: logOf(fs.realpathSync(dir)) };
+  } finally {
+    process.kill = kill;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('a busy pump that holds the lock but sends no pid by the deadline keeps running and is reported started', async () => {
+  const { r, signals, probes, log } = await waitEnds({ pid: null });
+  assert.ok(probes > 2, `the launcher waited to the deadline (${probes} probes)`);
+  assert.deepEqual(signals, []);
+  assert.equal(r.code, 0, r.line);
+  assert.equal(r.line, `pump started (process ${2 ** 22 + 12345}); the pump lock's holder was too busy to confirm its process; output in ${log}`);
+});
+
+test('a started pump with no lock holder at the deadline is ended and reported not started', async () => {
+  const { r, signals } = await waitEnds(null);
+  assert.deepEqual(signals, ['SIGTERM']);
+  assert.deepEqual(r, { code: 1, line: 'pump did not start: no log output' });
+});
+
+test('a continuous detached pump carries the chat session;a finite one carries none; neither passes --detach', async () => {
   const dir = project();
   try {
     const session = { pid: 4321, start: '98765' };

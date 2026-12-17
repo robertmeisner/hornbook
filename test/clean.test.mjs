@@ -455,7 +455,8 @@ describe('hb clean lists what is safe to remove', () => {
   test('(h) --json carries every field', () => {
     const shape = (i) => Object.keys(i).sort().join(',');
     const a = listing(branchesFixture).out;
-    assert.deepEqual(Object.keys(a), ['remove', 'keep', 'removed', 'failed']);
+    assert.deepEqual(Object.keys(a), ['remove', 'keep', 'engines', 'removed', 'failed']);
+    assert.deepEqual(Object.keys(a.engines), ['unreadable', 'homes', 'programs']);
     for (const i of [...a.remove, ...a.keep]) assert.equal(shape(i), 'kind,name,reason,sha');
     assert.deepEqual([...new Set(a.remove.map((i) => i.kind))], ['branch', 'origin-branch']);
     // (d) checks that the CLI prints these lists unchanged, the worktrees one through --json.

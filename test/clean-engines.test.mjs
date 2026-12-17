@@ -170,3 +170,19 @@ test('AC5: a failed run listing stops hb clean --yes before it reports, and ever
   for (const v of [ACTIVE, OTHER, OLD]) assert.ok(present(path.join(f.home(v), 'data.db')), v);
   for (const v of [ACTIVE, OTHER, OLD, LONE]) assert.ok(present(path.join(f.tools, v, EXE)), v);
 });
+
+test('a file that vanishes while hb sizes an engine home is skipped, and hb clean still reports', (t) => {
+  const f = fixture(t);
+  f.run(1, OLD);
+  const gone = path.join(f.home(OLD), 'index.lock');
+  fs.writeFileSync(gone, 'x'.repeat(100));
+  // A run in flight deletes the file between the home's readdir and its lstat.
+  const lstat = fs.lstatSync;
+  t.mock.method(fs, 'lstatSync', (p, ...rest) => {
+    if (p === gone) throw Object.assign(new Error(`ENOENT: no such file or directory, lstat '${p}'`), { code: 'ENOENT' });
+    return lstat(p, ...rest);
+  });
+  const old = homeOf(cleanPlan(f.project), f, OLD);
+  assert.equal(old.use, null);
+  assert.ok(old.bytes >= 5000 && old.bytes < 5100 + 4096 * 4, String(old.bytes));
+});

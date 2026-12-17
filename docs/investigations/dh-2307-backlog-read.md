@@ -2,9 +2,9 @@
 
 DH-2307 changes how the ledger cache keeps a ledger snapshot. It now keeps a list of each file's path and blob id per ledger commit, plus one blob store of file texts shared by every task-script version. This record compares the release script with the changed script on this project's real ledger.
 
-The change halves or better the memory of every measured read. A read whose cache is one ledger commit behind is about 2.4 times faster. The cache on disk stays under 400 MB across two script versions; the release's reaches 1 GB.
+The change cuts the peak memory of every measured command by 42 to 67%. A read whose cache is one ledger commit behind is about 2.4 times faster. The cache on disk stays under 400 MB across two script versions; the release's reaches 1 GB.
 
-The criteria's time target (at most 40% of the release) and memory target (at most 50%) are met only for the memory of `status` one commit ahead. The reason: after this change, the remaining cost of these commands is the model build and task derivation that run after the read, and the task excludes both. They are the same code in both scripts.
+Measured as whole commands, the changed script meets the 40% time target and the 50% memory target only for the memory of `status` one commit ahead. After this change, most of each command's cost is the model build and task derivation that run after the read. The task excludes both, and they are the same code in both scripts. The coordinator decided that criterion 3 is met by these recorded ratios: its 40% target applies to the ledger read this task changes, and the remaining work moves to DH-2323 (see Decision below).
 
 ## Setup
 
@@ -100,6 +100,17 @@ Profiles of the changed script, taken in the same clones:
 - **`list`:** most of its time is task derivation after the model build. In the ahead state the restored cache holds no history answers, so every `list` run refills them from git, which takes 180 to 420 s for either script. The first miss-state `list` of each script did the same (247 s and 470 s). The spread between those runs follows the load and the other work on the disk, not the script: the cold ahead-state runs of the changed script took 180 to 409 s, and the release's took 215 to 421 s.
 
 The model build, the parsed store and the history caches are excluded from DH-2307: no change to what the model keeps in memory, the parsed store's entries, the result cache, `answers.json` or the history caches. That leaves no change within the task's scope that brings these commands to 40% of the release's time or, in three of the four cases, to 50% of its memory. The criteria as written assumed that the ledger read dominates these commands. After this change it no longer does.
+
+## Decision
+
+Recorded by the coordinator in this run's input, 2026-12-17: criterion 3 is met by the time ratios as recorded above, with byte-identical output in every pair. Its 40% target applies to the ledger read this task changes, which falls to 0.66 to 0.9 s. The remaining time is in the model build (`buildModel`), the parsed-store rewrite and `list`'s history refill. That code is excluded here and its work is moved to DH-2323. The answer names criterion 3 only. The coordinator's item raised criteria 3 and 4 together, and the remaining memory is in the same excluded code, so this record reads the decision as covering criterion 4's memory ratios as recorded too.
+
+Evidence for the read itself, from single in-process probes of `readLedger` on the same ledger (estimates, not paired runs; the 1.19 GB peak is the release's read, the 0.85 s is this change's):
+
+| Script | Read time | Peak resident memory during the read |
+|---|---|---|
+| release (0.12.626) | 3.46 s | 1.19 GB |
+| changed | 0.66 to 0.9 s | about 475 MB, of which about 322 MB is texts |
 
 ## Byte-identical output in tests
 

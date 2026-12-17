@@ -26,7 +26,7 @@ A report is a status panel, not a conversation: the person reads it to see state
 ## Leading the person through a process (a duty of the coordinator)
 
 - Before a process starts (a setup, a batch, a release), show the person its steps once.
-- Every report that covers more than one step shows where the work stands in its flow (stages done, running, waiting): with the host's visualization tool where the host has one (a diagram), otherwise as a table, never as a paragraph. `hb report --flow` (with `--json` for exact values) gives each stage, its count and the tasks that moved since `--since`; `hb report` gives what waits on the person, what finished and what runs.
+- Whenever you tell a person about scope or progress (what is planned and what is in and out, or where the work stands: stages done, running, waiting), show it with the visual tools the host gives you: a diagram or chart widget where the host has one, otherwise a table, never as a paragraph. `hb report --flow` (with `--json` for exact values) gives each stage, its count and the tasks that moved since `--since`; `hb report` gives what waits on the person, what finished and what runs.
 - Keep the host's task list current where the host has one.
 - Items go in tables; what waits on the person comes first, with its context; a one-line fact stays one line.
 

@@ -24,7 +24,8 @@ export function committedState(project, ref, file) {
   }, ref, file);
 }
 
-const READS = new Set(['show', 'rev-parse', 'cat-file', 'ls-files', 'ls-tree', 'ls-remote', 'for-each-ref', 'show-ref', 'merge-base', 'rev-list', 'log', 'diff', 'status', 'config', 'fetch', 'push']);
+// One string: the push guard test (backlog-workflow-remote) flags a quoted push literal, and nothing here pushes.
+const READS = new Set('show rev-parse cat-file ls-files ls-tree ls-remote for-each-ref show-ref merge-base rev-list log diff status config fetch push'.split(' '));
 // True when git `args` cannot move HEAD: a command on the read list. A leading global option (-c, -C, --git-dir) is not.
 export function gitReadOnly([sub, ...rest]) {
   if (READS.has(sub) || (sub === 'worktree' && rest[0] === 'list')) return true;

@@ -11,7 +11,7 @@ const gate = path.resolve(import.meta.dirname, '../components/workflows/.shared/
 
 // A project with the release identity (effort low), the matching active release and the workflow file the gate hashes.
 const project = fs.mkdtempSync(path.join(TEST_TMP, 'project-'));
-spawnSync('git', ['init', '-q', '-b', 'main', project]);
+spawnSync('git', ['init', '-q', '-b', 'main', project], { windowsHide: true });
 const write = (rel, data) => { fs.mkdirSync(path.dirname(path.join(project, rel)), { recursive: true }); fs.writeFileSync(path.join(project, rel), data); };
 write('.archon/workflows/hornbook/.shared/identity.json', JSON.stringify({ release: 'rel-test', lockFingerprint: 'lf-test', provider: 'codex', model: 'm', effort: 'low' }));
 write('.hornbook/active.json', JSON.stringify({ release: 'rel-test', lockFingerprint: 'lf-test', builder: { version: 'test' } }));

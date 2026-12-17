@@ -55,9 +55,15 @@ export async function startPump(project, opts, { session = null, script = proces
   if (!pid) return { code: 1, line: `pump did not start: ${lastLine(log)}` };
   // The lock holder names the pump: the pid the stager saw, once that pump has taken the lock.
   for (;;) {
-    if ((await probe(project))?.pid === pid) return { code: 0, line: `pump started (process ${pid}); output in ${log}` };
+    const held = await probe(project);
+    if (held?.pid === pid) return { code: 0, line: `pump started (process ${pid}); output in ${log}` };
     if (!alive(pid)) return { code: 1, line: `pump did not start: ${lastLine(log)}` };
     if (Date.now() >= deadline) {
+      // DH-2279: a held lock with no pid is a holder too busy to answer, as our pump is in its first cycle on a loaded
+      // machine; our pump is still alive, so it is kept rather than ended.
+      if (held && !(held instanceof Error) && held.pid === null) {
+        return { code: 0, line: `pump started (process ${pid}); the pump lock's holder was too busy to confirm its process; output in ${log}` };
+      }
       // A pump still starting when the wait ends is ended, so "did not start" stays true.
       try { process.kill(pid); } catch { /* already gone */ }
       return { code: 1, line: `pump did not start: ${lastLine(log)}` };

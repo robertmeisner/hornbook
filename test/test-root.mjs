@@ -14,7 +14,7 @@ const SHM = '/dev/shm';
 const TMPFS = 0x01021994;
 export const RAM_MIN_FREE = 2 * 1024 ** 3;
 export const ramRoot = (uid) => path.posix.join(SHM, `hb-test-tmp-${uid}`);
-const diskRoot = (home) => path.join(home, '.dev-harness', 'test-tmp');
+export const diskRoot = (home) => path.join(home, '.dev-harness', 'test-tmp');
 // The backlog fixture cache (test/backlog-helpers.mjs) is reused across runs, so it stays on disk: under HB_TEST_TMP when the
 // caller sets it, else under ~/.dev-harness/test-tmp. The outermost process names it in HB_TEST_FIXTURES for every test process.
 export const fixturesFolder = (env, home) => path.join(env.HB_TEST_TMP ? path.resolve(env.HB_TEST_TMP) : diskRoot(home), 'backlog-fixtures');

@@ -1043,6 +1043,14 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       await recoverRelease(project);
       const drift = verify(project).filter(inStateScripts);
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
+      // DH-2268: every check above and the CLI's gates have run here; the same pump starts detached from this chat.
+      if (opts.detach) {
+        const { startPump } = await import('../src/pump-detach.mjs');
+        const r = await startPump(project, opts, { session: opts.continuous ? agentSession() : null });
+        (r.code ? console.error : console.log)(r.line);
+        process.exitCode = r.code;
+        return;
+      }
       const actor = opts.as ?? process.env.HB_ACTOR;
       if (opts.continuous) {
         // The chain's first pump carries its own agent session; a successor carries the one it was given (DH-1606).

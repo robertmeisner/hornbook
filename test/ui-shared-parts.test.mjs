@@ -98,3 +98,9 @@ test('the ceiling catches one added raw font size', () => {
   assert.ok(overCeiling('ui-new.mjs', '.x{font-size:15px}'), 'a file without an entry may hold none');
   assert.equal(rawSizes('h1{font-size:clamp(24px,1.2vw + 13px,30px)}.y{font-size:var(--text-sm)}'), 1, 'a declaration counts once, a token not at all');
 });
+
+test('a file may hold as many raw font sizes as it held at the merge base, and one more fails', () => {
+  const three = '.a{font-size:11px}.b{font-size:12px}.c{font-size:13px}';
+  assert.ok(!overCeiling('ui-new.mjs', three, 3), 'a file with ceiling 0 and a merge-base count of 3 may hold 3');
+  assert.ok(overCeiling('ui-new.mjs', `${three}.d{font-size:14px}`, 3), 'a fourth size is caught');
+});

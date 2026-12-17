@@ -108,6 +108,8 @@ const QUICK_NAMES = [
   'pump-adjudication-recorded',
   // DH-1179 requires both quota files in quick; quota ran in 0.9 s and pump-quota in 0.7 s through the runner on 2026-11-29.
   'pump-quota', 'quota', 'readme-start', 'reproduction-rule', 'review-contract', 'review-range',
+  // DH-2340's answer test runs the real hb task interpret on two small ledgers with Archon stubbed; 2.7 to 3.0 s in node --test solo at load 25 on 2026-12-17.
+  'run-answer-criteria',
   'run-builder', 'run-reused-skills', 'run-suite-changed', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
   // DH-879's shipped-text regression reads six source files with fs and ran in 146 ms solo on 2026-11-17.
   'sessions', 'shipped-text',

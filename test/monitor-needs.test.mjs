@@ -85,7 +85,7 @@ test('a decision that appears while the monitor restarts is still announced; not
   const dir = project();
   await loop(dir, [[approval('DH-1')]], 2);
   const saved = JSON.parse(fs.readFileSync(path.join(monitorFolder(dir), 'monitor.json'), 'utf8'));
-  assert.equal(saved.reported.decisions.length, 1, 'the last good keys are saved');
+  assert.equal(saved.reported?.decisions?.length, 1, 'the last good keys are saved');
   // The successor starts from the saved monitor.json, as a monitor started for a new release does.
   await loop(dir, [[approval('DH-1'), acceptance('DH-2')]], 2, T0 + 10 * MIN);
   assert.deepEqual(needs(dir), [['DH-2', 'acceptance', 'claude:owner accepts or rejects']]);

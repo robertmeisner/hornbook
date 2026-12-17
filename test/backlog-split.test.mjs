@@ -134,7 +134,9 @@ test('split creates one child per draft in one commit, rewrites every placeholde
   for (const id of ['DH-2', 'DH-10']) {
     const version = show(id).version;
     const history = task(p.project, ['history', '--task', id, '--json']).history;
+    // DH-2295 AC#3: a split that changes no role writes no role-change.
     assert.deepEqual(history.map((r) => r.type).sort(), ['draft', 'grill', 'grill']);
+    assert.equal(history.some((r) => r.type === 'role-change'), false);
     const draft = receiptOf(p.project, history.find((r) => r.type === 'draft').receipt);
     assert.equal(draft.run, runId);
     assert.equal(draft.node, 'draft-r1');
@@ -254,14 +256,37 @@ test('split uses authorized new-task defaults after a parent-only handover witho
     assert.equal(child.meta.implementer, 'pool:agents');
     assert.equal(child.derived.stage, 'REFINING');
     const history = task(p.project, ['history', '--task', id, '--json']).history;
-    assert.deepEqual(history.map((r) => r.type).sort(), ['draft', 'grill', 'grill']);
-    for (const row of history) {
+    // DH-2295 AC#2: one role-change joins the reviewed version to the child's own, recorded by the split's actor.
+    assert.deepEqual(history.map((r) => r.type).sort(), ['draft', 'grill', 'grill', 'role-change']);
+    const reviewed = receiptOf(p.project, history.find((r) => r.type === 'draft').receipt).taskVersion;
+    for (const row of history.filter((r) => r.type !== 'role-change')) {
       const receipt = receiptOf(p.project, row.receipt);
       assert.notEqual(receipt.taskVersion, child.version, 'original reviewer never inspected changed role fields');
+      assert.equal(receipt.taskVersion, reviewed);
       assert.ok(receipt.actor.id.startsWith('archon:' + evidence.run + ':'));
     }
-    assert.ok(task(p.project, ['status', id, '--json']).gates.find((g) => g.into === 'READY').reasons.length);
+    const bridge = receiptOf(p.project, history.find((r) => r.type === 'role-change').receipt);
+    assert.deepEqual([bridge.from, bridge.to, bridge.actor.id, bridge.attestation], [reviewed, child.version, current, 'roles-only']);
+    assert.deepEqual(bridge.roles, { po: current, owner: current, coordinator: current, implementer: 'pool:agents' });
+    assert.deepEqual([bridge.ownerInForce, bridge.ownerAfter], [old, current]);
+    assert.deepEqual(task(p.project, ['status', id, '--json']).gates.find((g) => g.into === 'READY').reasons, ['no PO approval for the current version']);
   }
+});
+
+// DH-2295 (issue #287): only the coordinator moved, so the bridge counts on the parent's coordinator role alone.
+test('a child whose coordinator changed in the split is approved READY by its PO with no groom or recheck', () => {
+  const p = setup(1);
+  const old = 'claude:old', current = 'codex:new';
+  refine(p.project, 'DH-1', PO, { coordinator: old });
+  const auth = writeJsonFile(tmp(), 'handover.json', { owner: PO, delegate: current, roles: ['coordinator'],
+    tasks: ['DH-1'], words: 'Appoint the agent as coordinator of this parent.', source: 'fixture owner instruction' });
+  task(p.project, ['handover', 'DH-1', '--authorization', auth], { as: current });
+  task(p.project, ['role-default', `coordinator=${current}`], { as: PO });
+  task(p.project, ['split', 'DH-1', '--run', writeRun(p.project, 'DH-1').run], { as: current });
+  const child = task(p.project, ['show', 'DH-2', '--json']);
+  assert.deepEqual([child.meta.po, child.meta.owner, child.meta.coordinator], [PO, PO, current]);
+  task(p.project, ['ready', 'DH-2', '--channel', 'fixture approval'], { as: PO });
+  assert.equal(task(p.project, ['status', 'DH-2', '--json']).stage, 'READY');
 });
 
 test('split refuses atomically when only a frozen parent handover would authorize changed roles', () => {

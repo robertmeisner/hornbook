@@ -248,6 +248,8 @@ for (const effort of [undefined, 'medium']) {
     try {
       const expected = effort ? `effort: medium (task ${ID})` : 'effort: low (profile build)';
       for (const lines of [report.lines, errs]) assert.ok(lines.includes(expected), lines.join('\n'));
+      // The run's provenance gate reads the same level and source from the run environment (DH-2274).
+      assert.equal(prep.env.HB_RUN_EFFORT, expected.slice('effort: '.length));
     } finally {
       if (prep.workflowSourceDir) fs.rmSync(prep.workflowSourceDir, { recursive: true, force: true });
     }

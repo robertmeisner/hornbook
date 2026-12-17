@@ -3186,7 +3186,11 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   release = activeRelease(project);
   plain = archonEnv(release);
   checkStepRelease(release.id);
-  const effort = kind === 'hornbook-task' && task ? runEffort(project, release, selection, task, pre.effortCard) : null;
+  // The effort this run starts with, for every launch: the provenance gate records it from HB_RUN_EFFORT (DH-2274). Only a
+  // hornbook-task run with a card applies the card's level, and only that run prints the line.
+  const cardTask = kind === 'hornbook-task' && task;
+  const started = runEffort(project, release, selection, task, cardTask ? pre.effortCard : null);
+  const effort = cardTask ? started : null;
   // The provider profile this fresh run selected, and the model facts of its compiled variant: the run's keys, routing,
   // charge mode and steps are judged for the variant it will actually run, not the conventional render (DH-1170).
   const archonForRun = selection ? { ...release.archon, models: selection.profile.models, modelSource: null } : release.archon;
@@ -3288,8 +3292,10 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // Written last, after every refusal: the view holds the private URL until the worktree is cut (restoreBaseView).
   // An integration on a private route has Archon look its base up on the private remote, at the pinned target (DH-1075).
   // The view numbers its GIT_CONFIG entry after those of the run environment it is merged into (DH-1551).
-  const runEnv = agentPoolEnv(project, runGitEnv(project, release.id, stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath)),
+  // An inherited HB_RUN_EFFORT is replaced, or dropped when the release names no level.
+  const { HB_RUN_EFFORT: _inherited, ...pooled } = agentPoolEnv(project, runGitEnv(project, release.id, stepEnv(runChildEnv(env, readonly, pre.integration, route.prefix, bin), { rtk: pinnedRtk(release) }, pre.preparedPath)),
     { workflow: kind, fastLane: () => taskFastLane(project, task), artifacts: poolArtifacts(project, env.ARCHON_HOME || plain.ARCHON_HOME), rtk: pinnedRtk(release), configFiles: claudeConfigFiles(project, archonHomeDir) });
+  const runEnv = started.level ? { ...pooled, HB_RUN_EFFORT: `${started.level} (${started.source})` } : pooled;
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip, runEnv, !!launchId) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target, runEnv, !!launchId) : null;
   const prep = { engine: release.tools?.archon?.version, message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runEnv, gitConfig,
     route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,

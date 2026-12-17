@@ -175,7 +175,7 @@ function blobStore(dir, readOnly, liveIds) {
     }
   };
   const bytes = () => names().reduce((sum, f) => sum + attempt(() => fs.statSync(path.join(dir, f)).size, 0), 0);
-  const sizeFile = path.join(dir, 'size');
+  const sizeFile = dir && path.join(dir, 'size');
   // Rewrites the store to the texts `live` names: a full piece whose texts are all live and new is kept as it is, the rest
   // are read one at a time, their live texts written anew and the piece removed. A piece written meanwhile is not touched.
   const compact = (live) => sized(names(), () => {

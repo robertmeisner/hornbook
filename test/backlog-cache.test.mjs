@@ -507,6 +507,15 @@ test('one command keeps at most 3 snapshots in memory, and blobs() reads the hel
   assert.deepEqual(fresh.snapshot(id(6)), snap(6));
 });
 
+test('with no git common dir the cache opens and keeps snapshots in memory for the command', () => {
+  const id = (n) => n.toString(16).padStart(40, '0');
+  const snap = { commit: id(1), files: [['f1', id(101), 'text 1']], order: [] };
+  const cache = openCache(null, 'nodir');
+  cache.putSnapshot(snap);
+  assert.deepEqual(cache.snapshot(id(1)), snap);
+  assert.deepEqual([...cache.blobs(id(2), new Set([id(101)]))].map(([, text]) => text), ['text 1']);
+});
+
 test('merge-base answers survive reopening and malformed answers miss', () => {
   const common = tmp();
   const a = 'a'.repeat(40), b = 'b'.repeat(40);

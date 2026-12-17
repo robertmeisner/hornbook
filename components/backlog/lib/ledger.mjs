@@ -5,7 +5,7 @@ import path from 'node:path';
 import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
 import { parseTask, parseYaml } from './format.mjs';
 import { manifestPath } from './names.mjs';
-import { originRoute, pushWorkflowRefs, remoteGitEnv } from './remotes.mjs';
+import { forgetRemoteMemo, originRoute, pushWorkflowRefs, remoteGitEnv } from './remotes.mjs';
 import { connectionLost, fetchFailure, isLockRace, LOCK_ATTEMPTS, lockRetry, NET_RETRY_MS, netRetry } from './ref-lock.mjs';
 import { sweepRunRefs } from './run-refs.mjs';
 
@@ -819,6 +819,7 @@ export function ensureCheckout(repo, route = originRoute) {
   if (fs.existsSync(path.join(dir, '.git'))) return syncCheckout(repo, undefined, { route }).state;
   if (!git(repo, ['rev-parse', '-q', '--verify', `refs/heads/${route.branch}`], { allowFail: true }).ok) { git(repo, ['branch', '-q', route.branch, route.ref(BRANCH)]); staleRefs(repo); }
   git(repo, ['worktree', 'add', '-q', dir, route.branch]);
+  forgetRemoteMemo();
   return syncCheckout(repo, undefined, { route }).state;
 }
 

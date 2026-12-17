@@ -6,12 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fetchFailure, git, isLockRace, lockRetry, refs, staleRefs } from '../lib/ledger.mjs';
 import { commonDir } from '../lib/cache.mjs';
-import { claimChecks, parallelSettings, outsideRepository, passedOver, pathHolders, proposalOrder, proposeSet, refuse, runningTasks, withId } from '../lib/groom.mjs';
+import { claimChecks, parallelSettings, outsideRepository, passedOver, pathHolders, proposalOrder, proposeSet, refuse, runningTasks, taskRuns, withId } from '../lib/groom.mjs';
 import { CLOSED, STAGE, activeClaim, approves, countedReceipts, effectiveRoles, deriveTask, directGaps, ended, liveBranch, makeActor, validateReceipt, withOwner } from '../lib/state.mjs';
 import { scrub } from '../lib/jev.mjs';
 import { decisionOf } from '../lib/acceptance.mjs';
 import { blobPath, readEvidence, sha256 as bytesDigest } from '../lib/evidence.mjs';
-import { showState, stateRel } from '../lib/names.mjs';
+import { showState, statePath, stateRel } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { forgetRemoteMemo, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, workflowRef } from '../lib/remotes.mjs';
 import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, load, mismatchText, newReceipt, out, ownerHolder, ownerInForce, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, TARGET_FIELDS, task, write } from '../task.mjs';
@@ -61,13 +61,33 @@ const refreshRoute = (id, integration, dir) => call.route.key
     `git worktree remove --force "${dir}"`,
   ].join('\n');
 
-// One stderr note when a claim restarted an existing task branch, or found it already at the integration head.
+// One stderr note when a claim restarted an existing task branch, found it already at the integration head, or left it
+// in place for a build of the task that has no recorded end (DH-2327).
 function restartNote(branch, restart) {
   if (!restart) return;
   const s = (x) => x.slice(0, 12);
+  if (restart.held) {
+    const why = restart.held.length
+      ? restart.held.map((r) => `${r.run ? `run ${r.run}` : 'a launch Archon has not named yet'} is ${r.paused ? 'paused' : 'live'}`).join(', ')
+      : "hb's run records could not be read";
+    return out('stderr', `note: ${branch} has no commits of its own but stays at ${s(restart.from)}, because ${why}; this claim's baseline is ${s(restart.from)}\n`);
+  }
   out('stderr', restart.from === restart.to
     ? `note: ${branch} is already at the head of ${restart.base}, ${s(restart.to)}; this claim's baseline is ${s(restart.to)}\n`
     : `note: ${branch} had no commits of its own; moved it from ${s(restart.from)} to the head of ${restart.base}, ${s(restart.to)}; this claim's baseline is ${s(restart.to)}\n`);
+}
+
+// The main checkout, whose state folder holds hb's run records (a linked worktree has none).
+function mainCheckout() {
+  const common = commonDir(call.project);
+  return common && path.basename(common) === '.git' ? path.dirname(common) : call.project;
+}
+
+// The task's runs with no recorded end, as taskRuns reads them; a missing record file is no runs, and null means the
+// file exists but cannot be read.
+function openRuns(id) {
+  const project = mainCheckout();
+  return fs.existsSync(statePath(project, 'runs.jsonl')) ? taskRuns(project, id) : [];
 }
 
 // next --parallel <n>: a read that proposes up to n tasks that can run at once. It writes nothing and needs no actor.
@@ -79,8 +99,7 @@ function proposeParallel(opts) {
   const actor = opts.as || call.env.HB_ACTOR ? makeActor(opts, call.env) : null;
   // The runs in progress are read here from hb's own run records, kept in the main checkout's state folder (a linked
   // worktree has none); never from the environment, which can be stale or forged.
-  const common = commonDir(call.project);
-  const running = runningTasks(common && path.basename(common) === '.git' ? path.dirname(common) : call.project);
+  const running = runningTasks(mainCheckout());
   const { max, inFlight, noRun, free, reason, tasks, skipped, heldBack } = proposeSet(model, actor, n, { ...settings, running });
   for (const c of noRun ?? []) out('stderr', `note: ${c.id} claimed by ${c.actor}, no run, quiet for ${c.quietMinutes} min${c.holds ? '' : ' (over 6 hours, so it holds no build place; its claim and paths stay)'}: heartbeat, resume or release it\n`);
   if (n > free) out('stderr', `note: --parallel ${n} exceeds the ${free} free slots (parallel.max ${max}; in flight: ${inFlight.join(', ') || 'none'})\n`);
@@ -125,7 +144,13 @@ function claimPlan(model, id, actor, settings) {
     // Contained means the branch has no commit the integration branch lacks: it can fast-forward to that head.
     const anc = taskSha === baseSha ? { status: 0 } : git(call.project, ['merge-base', '--is-ancestor', taskSha, baseSha], { allowFail: true });
     if (anc.status !== 0 && anc.status !== 1) throw new Error(`cannot compare ${taskSha.slice(0, 12)} with ${routeName()}/${base}: ${anc.err || `git exited ${anc.status}`}`);
-    if (anc.status === 0) {
+    // A paused or live build of the task started from this head and has not pushed its commits yet: moving the branch
+    // would leave them on no branch, so the claim keeps it (DH-2327).
+    const held = anc.status === 0 && taskSha !== baseSha ? openRuns(id) : [];
+    if (held === null || held.length) {
+      baseline = taskSha;
+      restart = { from: taskSha, to: taskSha, base, held: held ?? [] };
+    } else if (anc.status === 0) {
       baseline = baseSha;
       restart = { from: taskSha, to: baseSha, base };
       if (taskSha !== baseSha) {

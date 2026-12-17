@@ -876,10 +876,11 @@ function runSummary(project, { workflow, task, id, going, summary }) {
 
 // DH-1838: a run's one state word, for its title badge, header card and Now and next: the recorded verdict; else
 // `finishing` once Archon lists it as running, pending, queued or completed and every step read has ended; else Archon's
-// status. A graph that was not read (`nodes` empty) keeps Archon's status.
+// status. A graph that was not read (`nodes` empty) keeps Archon's status. DH-2326: a `paused` verdict yields to a live
+// running, pending or queued status, so a run answered and resumed reads as running.
 const ENDING = new Set(['running', 'pending', 'queued', 'completed']);
 function runStateWord(verdict, status, nodes) {
-  if (verdict) return verdict;
+  if (verdict && !(verdict === 'paused' && ACTIVE.has(status) && status !== 'paused')) return verdict;
   if (ENDING.has(status) && nodes.length && nodes.every((n) => !['running', 'waiting', 'pending'].includes(n.state))) return 'finishing';
   return status ?? null;
 }

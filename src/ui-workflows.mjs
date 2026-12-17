@@ -1131,7 +1131,7 @@ export const WORKFLOWS_VIEW = {
     if (parts[2] !== 'workflows' || !(parts.length === 3 || (parts.length === 5 && parts[3] === 'run') || artifact || def || landing)) return null;
     if (project.error) return errorView(project, project.error);
     if (landing) {
-      // DH-2275: the reads the page needs are warmed first, as the Pipeline view's route does.
+      // DH-2275: the reads the page needs are warmed first, so the page reads nothing itself.
       const record = findLanding(project, parts[4]);
       if (!record) throw new Error('No such landing.');
       return landingView(project, record, { read: await fromMemory(project, read, landingReads(project, record)), now: ctx?.now ?? Date.now() });

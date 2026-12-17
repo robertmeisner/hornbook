@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import { TEST_TMP } from './temp-root.mjs';
 import { parse } from './ui-live-dom.mjs';
 import { statePath } from '../src/names.mjs';
-import { landingOf } from '../src/ui-pipeline.mjs';
+import { landingOf } from '../src/ui-landing.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 
@@ -52,15 +52,18 @@ function liveCue(html, id, count, description) {
   assert.equal(cue[2], description);
 }
 
-test('DH-2099 #2: Pipeline counts distinct landing tasks and keeps the dot alone while IDs are unknown', () => {
-  const pipeline = (landing) => page(project(), 0, { landing });
-  liveCue(pipeline(['DH-1', 'DH-2']), 'pipeline', 2, '2 tasks are landing');
-  liveCue(pipeline(['DH-1', 'DH-1']), 'pipeline', 1, '1 task is landing');
-  liveCue(pipeline([]), 'pipeline', '', 'A landing is open');
-  assert.equal(entry(pipeline(null), 'pipeline').includes('nav-cue'), false, 'no landing, no cue');
+test('DH-2277 #3: Workflows pulses while a landing is open, counts its runs and says how many distinct tasks are landing', () => {
+  const workflows = (landing, running = 0) => page(project(), running, { landing });
+  liveCue(workflows(['DH-1', 'DH-2']), 'workflows', '', '2 tasks are landing');
+  liveCue(workflows(['DH-1', 'DH-1']), 'workflows', '', '1 task is landing');
+  liveCue(workflows([]), 'workflows', '', 'A landing is open');
+  liveCue(workflows(['DH-1', 'DH-2', 'DH-3'], 2), 'workflows', 2, '2 runs in progress · 3 tasks are landing');
+  liveCue(workflows([], 1), 'workflows', 1, '1 run in progress · A landing is open');
+  assert.equal(entry(workflows(null), 'workflows').includes('nav-cue'), false, 'no landing and no run, no cue');
+  assert.equal(entry(workflows(['DH-1']), 'pipeline'), '', 'no Pipeline entry in the menu');
 });
 
-test('DH-1979 #2: the server reads the open landing\'s tasks from the lane state the Pipeline view reads', (t) => {
+test('DH-1979 #2: the server reads the open landing\'s tasks from the lane state the landing page reads', (t) => {
   const dir = path.join(TEST_TMP, `ui-sidebar-cues-${process.pid}`);
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   assert.equal(landingOf({ dir }), null, 'no open landing: nothing');
@@ -70,7 +73,7 @@ test('DH-1979 #2: the server reads the open landing\'s tasks from the lane state
   fs.writeFileSync(file, JSON.stringify({ v: 1, id: 'lane-1', integration: 'main', remote: 'origin', base: sha('b'), worktree: dir, at: '2026-12-12T12:00:00.000Z', pushed: null, conflicts: [],
     steps: [{ task: 'DH-1', merge: sha('1'), how: 'merged', samePatch: true }, { task: 'DH-2', merge: sha('2'), how: 'merged', samePatch: true }] }));
   assert.deepEqual(landingOf({ dir }), ['DH-1', 'DH-2']);
-  assert.equal(cueOf(entry(page(project(), 0, { landing: landingOf({ dir }) }), 'pipeline'))?.[4], '2 tasks are landing');
+  assert.equal(cueOf(entry(page(project(), 0, { landing: landingOf({ dir }) }), 'workflows'))?.[4], '2 tasks are landing');
   fs.writeFileSync(file, '{not json');
   assert.equal(landingOf({ dir }), null, 'an unreadable lane state: nothing');
 });
@@ -128,17 +131,17 @@ test('criterion 5: a cue appears with the live update, and the focused menu link
   assert.equal(link('tasks'), tasks, 'the menu links stay in place');
   const visible = (id) => link(id).querySelector('.nav-cue')?.children[0].textContent;
   assert.equal(visible('workflows'), '1');
-  assert.equal(visible('pipeline'), '1');
+  assert.equal(link('workflows').querySelector('.sr-only').textContent, '1 run in progress · 1 task is landing');
   const workflows = link('workflows');
   workflows.focus();
   next = page(busy, 5, { content, landing: ['DH-1', 'DH-2'] });
   await refresh();
   assert.equal(visible('workflows'), '5');
-  assert.equal(visible('pipeline'), '2');
+  assert.equal(link('workflows').querySelector('.sr-only').textContent, '5 runs in progress · 2 tasks are landing');
   assert.equal(doc.activeElement, workflows);
   next = page(busy, 0, { content });
   await refresh();
-  for (const id of ['workflows', 'pipeline']) assert.equal(link(id).querySelector('.nav-cue'), null);
+  assert.equal(link('workflows').querySelector('.nav-cue'), null);
   assert.equal(link('workflows'), workflows);
   assert.equal(doc.activeElement, workflows);
   assert.equal(visible('decisions'), '1');

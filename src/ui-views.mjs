@@ -27,13 +27,12 @@ import { IMPROVEMENTS_VIEW } from './ui-improvements.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
 import { METRICS_VIEW } from './ui-metrics.mjs';
 import { OVERVIEW_VIEW } from './ui-overview.mjs';
-import { PIPELINE_VIEW } from './ui-pipeline.mjs';
 import { SETUP_VIEW } from './ui-setup.mjs';
 import { TASKS_VIEW } from './ui-tasks.mjs';
 import { WORKFLOWS_VIEW } from './ui-workflows.mjs';
 
 // The order Help lists their sentences and the page joins their styles; the nav has its own order (src/ui-shell.mjs).
-export const REGISTERED = [OVERVIEW_VIEW, TASKS_VIEW, PIPELINE_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, MANUAL_VIEW, HELP_VIEW];
+export const REGISTERED = [OVERVIEW_VIEW, TASKS_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, MANUAL_VIEW, HELP_VIEW];
 
 // Returns the registered views with `extra` (a caller's own, as a test passes) before Help, which stays last, refusing
 // a bad or repeated descriptor by id before any server starts. `reserved` holds the other path ids the page answers.

@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { METRICS_VIEW } from '../src/ui-metrics.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
-import { PIPELINE_VIEW } from '../src/ui-pipeline.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import { tasksHref, tasksView } from '../src/ui-tasks.mjs';
 import { rules } from './ui-palette.mjs';
@@ -82,11 +81,11 @@ test('a task pane\'s Description and History sections are direct children of div
 });
 
 test('no view keeps its own copy of the panel reveal', () => {
-  for (const [name, view] of [['Metrics', METRICS_VIEW], ['Overview', OVERVIEW_VIEW], ['Pipeline', PIPELINE_VIEW]]) {
+  for (const [name, view] of [['Metrics', METRICS_VIEW], ['Overview', OVERVIEW_VIEW]]) {
     for (const [selectors, body] of rules(view.style)) {
       if (!/animation:hb-reveal\b/.test(body)) continue;
       for (const s of selectors) {
-        assert.ok(!/\.(?:panel|ov-projects|ov-running|ov-quality|pl-panel)\b/.test(s), `${name} runs its own panel reveal on ${s}`);
+        assert.ok(!/\.(?:panel|ov-projects|ov-running|ov-quality)\b/.test(s), `${name} runs its own panel reveal on ${s}`);
       }
     }
   }

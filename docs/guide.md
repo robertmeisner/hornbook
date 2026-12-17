@@ -148,7 +148,6 @@ The guide is this index and the topic pages under `guide/`. This list is generat
 - [`guide/ui-setup.md`](guide/ui-setup.md): This page describes the read-only Setup view at `/p/<project>/setup` of the release, components, accounts, models, settings and roles, read from local sources only.
 - [`guide/ui-improvements.md`](guide/ui-improvements.md): This page describes the Improvements view of the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective's cadence.
   - [The optimisation log](guide/ui-improvements.md#the-optimisation-log)
-- [`guide/ui-pipeline.md`](guide/ui-pipeline.md): This page describes the Pipeline view at `/p/<project>/pipeline`: tasks per stage and where work piles up, the open lane's tasks on one track, and the reviewed tasks waiting at VERIFY, ready or in conflict groups.
 - [`guide/ui-manual.md`](guide/ui-manual.md): This page describes the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the quiet "?" links, named "How this works", that lead to it.
 - [`guide/ui-signs.md`](guide/ui-signs.md): Every hb ui view can use the same few signs to show that something is moving right now, so a sign always means the same thing. The page frame carries them; each view adopts them in its own change.
 - [`guide/ui-not-found.md`](guide/ui-not-found.md): A stale link to a missing run, task, decision, workflow, project or page shows a 404 inside the hb ui frame that names what is missing and links back to its view.

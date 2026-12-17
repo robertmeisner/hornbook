@@ -1,4 +1,4 @@
-// DH-1886: the stage strip hb ui draws on a project's Overview and in Pipeline's Stages panel, one row of tiles IDEA to
+// DH-1886: the stage strip hb ui draws on a project's Overview (and per project on All projects), one row of tiles IDEA to
 // ACCEPTANCE, each the stage's task count and a link to that stage's column on the Tasks board. The in-flight stages
 // (REFINING to ACCEPTANCE) carry a bar scaled to the largest of their counts, and the stage flow-pace's pileUp names piles
 // up with its reason (DH-2196). The shell adds STAGE_STRIP_STYLE to every page once, so both views draw it alike.
@@ -23,7 +23,7 @@ export function stageStrip(projectKey, list, pile = null) {
   return `<ol class="stage-strip" aria-label="Tasks per stage">${tiles.join('')}</ol>`;
 }
 
-// Pipeline's light trail (DH-1857): glass tiles, one hairline through the in-flight stages (each bar's track reaches half
+// The strip's light trail (DH-1857): glass tiles, one hairline through the in-flight stages (each bar's track reaches half
 // the gap past its tile, 12 px padding + 1 px border + 4 px, so neighbours meet), chroma bars and the warning colour on the
 // pile-up, its reason wrapping inside the tile rather than widening it; each name is led by its stage-colour dot and each count is in the link colour. A tile is never narrower than its
 // name, a name never breaks, and tiles wrap.

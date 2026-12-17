@@ -904,7 +904,7 @@ test('the navigation names the Improvements view last, with Help in the footer, 
 const textOf = (html) => html.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const section = (body, re, what) => { const found = re.exec(body); assert.ok(found, `the page has ${what}`); return found[1]; };
 
-test('the sidebar nav puts Workflows and Pipeline after Overview with Tasks current, no Board or Backlog, Overview a link, and Help in the footer', async (t) => {
+test('the sidebar nav puts Workflows after Overview and before Tasks, with Tasks current, no Board or Backlog, Overview a link, and Help in the footer', async (t) => {
   const box = boxFor('nav-order');
   const dir = install(shopFixture(), { name: 'shop' });
   const out = output();
@@ -915,7 +915,7 @@ test('the sidebar nav puts Workflows and Pipeline after Overview with Tasks curr
   const nav = section(body, /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/, 'a nav');
   const entries = [...nav.matchAll(/<(a|span) class="section-link([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g)].map(([, tag, cls, inner]) => ({ tag, on: / on\b/.test(cls), label: textOf(inner) }));
   // DH-1440: Board and Backlog folded into Tasks; DH-1442 folds Connections into it too.
-  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Workflows', 'Pipeline', 'Tasks', 'Documents', 'Decisions', 'Metrics', 'Setup', 'Improvements'], 'the nav shows the live views first after Overview');
+  assert.deepEqual(entries.map((e) => e.label), ['Overview', 'Workflows', 'Tasks', 'Documents', 'Decisions', 'Metrics', 'Setup', 'Improvements'], 'the nav shows the live views first after Overview');
   assert.deepEqual(entries.filter((e) => e.on).map((e) => e.label), ['Tasks'], 'Tasks is the current entry');
   assert.deepEqual(entries.filter((e) => e.tag !== 'a').map((e) => e.label), [], 'every entry is a link');
   assert.match(nav, /<a class="section-link" href="\/p\/shop\/overview">/, 'Overview links its own view (DH-1284)');

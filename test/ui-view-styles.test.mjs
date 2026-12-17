@@ -11,7 +11,7 @@ const values = (style) => [...style.matchAll(/\{([^{}]*)\}/g)].map((m) => m[1]).
 
 test('no view style holds a raw hex, rgb or hsl colour', () => {
   const styled = REGISTERED.filter((v) => v.style);
-  assert.ok(styled.length >= 10, 'the views carry their styles');
+  assert.ok(styled.length >= 9, 'the views carry their styles');
   for (const v of styled) {
     const raw = values(v.style).match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?)\(/gi) ?? [];
     assert.deepEqual(raw, [], `${v.id}: raw colours in its style`);

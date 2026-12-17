@@ -84,7 +84,7 @@ export function pileUp(historyRows, tasks, now) {
   return { stage: top.stage, note: `${top.waiting} waiting, ${top.left ? `about ${Math.ceil(top.days)} days at this pace` : `none moved on in ${DAYS} days`}` };
 }
 
-// The project's ledger history at the page's revision, the read hb ui's Overview and Pipeline share.
+// The project's ledger history at the page's revision, the read hb ui's Overview makes.
 export const ledgerHistory = (p) => ['history', '--ref', p.ledger, '--no-fetch'];
 
 export function flowLines(f) {

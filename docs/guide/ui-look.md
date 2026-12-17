@@ -14,7 +14,7 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 
 | Views | Scene |
 | --- | --- |
-| Overview, Pipeline | a figure in motion |
+| Overview | a figure in motion |
 | Tasks and task pages, Decisions | light trails |
 | Workflows and run pages | a tunnel of light |
 | Documents, the Manual, Help | a dancer |

@@ -178,8 +178,8 @@ export function boardView(project, { read, now, dates, allDone = false, selected
   let created = new Map();
   let problem = '';
   try { created = dates(); } catch (e) { problem = String(e?.message ?? e).split('\n').filter(Boolean).at(-1) ?? 'unreadable'; }
-  // DH-2276: a VERIFY task outside the open lane's steps and without children waits for a landing, as the Pipeline's
-  // Waiting at VERIFY panel counts it; its card says whether it can land. Conflicts are read once, only with such a task.
+  // DH-2276: a VERIFY task outside the open lane's steps and without children waits for a landing;
+  // its card says whether it can land. Conflicts are read once, only with such a task.
   const steps = new Set((lane?.steps ?? []).map((s) => s?.task));
   const waits = (t) => t.stage === 'VERIFY' && !steps.has(t.id) && !t.children?.length;
   const conflicts = tasks.some(waits) ? conflictsOf(project, now) : new Map();

@@ -4,12 +4,11 @@ In a project's menu, a pulsing dot beside a number shows how much work is in pro
 
 - **Tasks** counts tasks waiting for your READY approval or acceptance. For example, `2 tasks wait for your approval or acceptance`.
 - **Decisions** counts tasks waiting for your decision. For example, `1 task waits for your decision`.
-- **Pipeline** counts distinct tasks in the open landing. For example, `2 tasks are landing`. If the landing has no task IDs yet, the dot appears alone with the description `A landing is open`. It disappears when the landing closes.
-- **Workflows** counts runs in progress. For example, `1 run in progress` or `5 runs in progress`. The cue disappears when nothing runs, when only paused runs remain or when the run list cannot be read.
+- **Workflows** pulses while runs go or a landing is open. Its number counts runs in progress, such as `1 run in progress` or `5 runs in progress`. While a landing is open the description also says how many distinct tasks are landing, such as `2 runs in progress · 3 tasks are landing`; with no run the dot shows no number and says only `2 tasks are landing`, or `A landing is open` when the landing has no task IDs yet. The cue disappears when nothing runs and no landing is open; only paused runs, or a run list that cannot be read, count as nothing running.
 
 Tasks and Decisions count each task once per view. Both pages also list work waiting only for agents, which the amber counts exclude. With reduced motion enabled, the [live dots](ui-signs.md) stay still.
 
-The cues come from what the page already reads: the project's waiting items, its running count and the open landing's state, the one the Pipeline view reads; they start no process and add no ledger read. They update with the page's live update, as the top bar counters do, without a reload and without moving the keyboard focus. They show in the phone menu too, and in Light, Dark and Green.
+The cues come from what the page already reads: the project's waiting items, its running count and the open landing's state, the one the landing page reads; they start no process and add no ledger read. They update with the page's live update, as the top bar counters do, without a reload and without moving the keyboard focus. They show in the phone menu too, and in Light, Dark and Green.
 
 The All projects Overview (`/overview`) shows no cues: its menu entries open one project, while its top bar counts every project. Overview, Documents, Metrics, Setup, Improvements and the sidebar footer carry no cue.
 

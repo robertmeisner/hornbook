@@ -24,6 +24,12 @@ export const MARK = {
   warn: '<svg class="pl-mark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="var(--panel)" stroke="var(--warn)" stroke-width="1.6"/><path d="M8 4.6v4.2M8 11.2v.1" stroke="var(--warn)" stroke-width="1.8" stroke-linecap="round"/></svg>',
 };
 
+// DH-1979: the open landing's task ids for the menu's Workflows cue (DH-2277), from the lane state (a local file: no
+// process, no ledger read); null without an open landing or when its state cannot be read.
+export function landingOf(project) {
+  try { const state = laneState(project.dir); return state.lane ? state.steps.map((s) => s.task) : null; } catch { return null; }
+}
+
 export const recheckArgs = (project, id) => [['history', id], ['findings', id, '--subject', 'code']]
   .map((args) => [...args, '--ref', project.ledger, '--no-fetch']);
 
@@ -207,7 +213,7 @@ ${tasksPanel(project, lane, read)}`;
 // DH-1857: Chromatic Motion. The steps are joined by chroma links; the current step is ringed; tasks left out keep the
 // warning colour.
 export const LANDING_STYLE = `
-.ld-sub{color:var(--muted);font-size:var(--text-md);margin:0 0 12px}.ld-panel code{overflow-wrap:anywhere}
+.pl-mark{flex:0 0 16px}.ld-sub{color:var(--muted);font-size:var(--text-md);margin:0 0 12px}.ld-panel code{overflow-wrap:anywhere}
 .ld-steps{list-style:none;margin:0;padding:4px 0;display:flex;flex-wrap:wrap;gap:8px 0}
 .ld-step{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:var(--radius-pill);font-size:var(--text-md)}
 .ld-step+.ld-step::before{content:"";flex:0 0 22px;height:2px;margin:0 6px 0 -8px;border-radius:var(--radius-sm);background:linear-gradient(90deg,var(--chroma-1),var(--chroma-2),var(--chroma-3))}

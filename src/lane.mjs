@@ -1108,7 +1108,7 @@ function stateOf(lane) {
 }
 
 // DH-1775: read only, without a fetch and starting no process: everything laneStatus returns except its lines, with the
-// stage laneWaiting names and since when; { lane: null } with no open lane. hb ui's Pipeline view draws it.
+// stage laneWaiting names and since when; { lane: null } with no open lane. hb ui's landing page draws it.
 export function laneState(project) {
   const lane = readJson(stateFile(project), null);
   return lane ? stateOf(lane) : { lane: null };
@@ -1206,7 +1206,7 @@ export function openLaneConflicts(project) {
     .map((c) => ({ task: c.task, at: c.at ?? null, withIntegration: c.withIntegration === true }));
 }
 
-// DH-1775: the recorded conflicts hb ui's Pipeline view groups: [{ task, files, at }], newest per task, from the open
+// DH-1775: the recorded conflicts hb ui's Tasks board marks on VERIFY cards (DH-2276): [{ task, files, at }], newest per task, from the open
 // lane's state (no window) and from every closed lane's record whatever its outcome, there only while the conflict's own
 // `at` is within windowMs of now. An unreadable file counts as nothing; nothing is fetched or run.
 export function laneConflicts(project, { now = Date.now(), windowMs = 24 * 60 * 60 * 1000 } = {}) {

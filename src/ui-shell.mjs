@@ -415,11 +415,14 @@ export function navCues(project, running, landing = null) {
   const [ready, decide] = [tasks(['PO approval', 'Acceptance']), tasks(['Decision'])];
   const { count } = typeof running === 'number' ? { count: running } : running ?? {};
   const landingTasks = Array.isArray(landing) ? new Set(landing).size : null;
+  const runs = Number.isInteger(count) && count > 0;
+  const said = [runs && `${count} ${count === 1 ? 'run' : 'runs'} in progress`,
+    landingTasks !== null && (landingTasks ? `${landingTasks} ${landingTasks === 1 ? 'task is' : 'tasks are'} landing` : 'A landing is open')].filter(Boolean);
   return {
     ...(ready > 0 && { tasks: cue(ready, `${ready} ${ready === 1 ? 'task waits' : 'tasks wait'} for your approval or acceptance`, ' amber') }),
     ...(decide > 0 && { decisions: cue(decide, `${decide} ${decide === 1 ? 'task waits' : 'tasks wait'} for your decision`, ' amber') }),
-    ...(landingTasks !== null && { pipeline: dot(landingTasks, landingTasks ? `${landingTasks} ${landingTasks === 1 ? 'task is' : 'tasks are'} landing` : 'A landing is open') }),
-    ...(Number.isInteger(count) && count > 0 && { workflows: dot(count, `${count} ${count === 1 ? 'run' : 'runs'} in progress`) }),
+    // DH-2277: one Workflows dot while runs go or a landing is open; its number counts runs, its text joins both facts.
+    ...(said.length && { workflows: dot(runs ? count : 0, said.join(' · ')) }),
   };
 }
 
@@ -474,7 +477,7 @@ function runningCounter(running, to) {
 // `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
 // `notice` (the newer-release banner) and `boot` (the reload script) are rendered only when given. DH-1761: `stop`
 // ({ token, command }) renders the footer's Turn off button, its status line and script. DH-1979: `landing` (the open
-// landing's task ids, or null) puts the live dot beside Pipeline. DH-1980: `hostLoad`, the last reading of how busy the
+// landing's task ids, or null) puts the live dot beside Workflows (DH-2277). DH-1980: `hostLoad`, the last reading of how busy the
 // computer is (src/host-load.mjs), shows in the top bar from 1200 px, and narrower in the left menu (DH-1989).
 export function shell(projects, current, view, content, { views, pagePort, running, all = false, landing = null, notice = null, boot = null, stop = null, hostLoad = null }) {
   const key = encodeURIComponent(current.key);

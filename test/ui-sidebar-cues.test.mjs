@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import { TEST_TMP } from './temp-root.mjs';
 import { parse } from './ui-live-dom.mjs';
 import { statePath } from '../src/names.mjs';
-import { landingOf } from '../src/ui-pipeline.mjs';
+import { landingOf } from '../src/ui-landing.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import { REGISTERED } from '../src/ui-views.mjs';
 

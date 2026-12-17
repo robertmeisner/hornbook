@@ -50,7 +50,7 @@ export const unwrap = (html) => (/^<p>[\s\S]*<\/p>\n$/.test(html) && html.indexO
 // One acceptance criterion as a list item with its checked or open mark; `body` replaces its rendered text.
 export const criterionLine = (key, item, body = unwrap(markdown(key, item.text))) => `<li class="${item.checked ? 'done' : ''}">${item.checked ? '&#9745;' : '&#9744;'} ${body}</li>`;
 // DH-1259: the sidebar's view order (src/ui-shell.mjs); DH-1846: Help's cards and the Manual's page list follow it.
-export const NAV_ORDER = ['overview', 'workflows', 'pipeline', 'tasks', 'docs', 'decisions', 'metrics', 'setup', 'improvements'];
+export const NAV_ORDER = ['overview', 'workflows', 'tasks', 'docs', 'decisions', 'metrics', 'setup', 'improvements'];
 // DH-1462: a view's or panel's link to its section of the hb ui manual (src/ui-manual.mjs). DH-1846: it shows a quiet
 // "?", and its accessible name and tooltip say How this works.
 export const manualHref = (key, page, anchor) => `/p/${encodeURIComponent(key)}/manual/${encodeURIComponent(page)}${anchor ? `#${encodeURIComponent(anchor)}` : ''}`;

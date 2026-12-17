@@ -20,7 +20,6 @@ A word in a section that has a meaning of its own in hb links to its [glossary](
 
 - [Overview](overview.md): Needs you, the project summary, Running now, Done, last 24 hours and Quality and cost.
 - [Workflows](workflows.md): the run list, the run panel, the step graph, a run's page and its steps, the installed workflows, and how to read any workflow's graph and describe your own steps.
-- [Pipeline](pipeline.md): tasks per stage, the open lane and the reviewed tasks waiting at VERIFY.
 - [Tasks](tasks.md): the stage columns and a task's page, section by section.
 - [Links](connections.md): the links diagram of the Tasks Links layout.
 - [Documents](documents.md): the index, search and a document.

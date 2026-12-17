@@ -36,7 +36,7 @@ import { pageRecordPath } from './ui-state.mjs';
 import { updateChecker } from './ui-update-check.mjs';
 import { readJournal } from './ui-workflows.mjs';
 import { buildViews } from './ui-views.mjs';
-import { landingOf } from './ui-pipeline.mjs';
+import { landingOf } from './ui-landing.mjs';
 import { readJson, writeJson } from './util.mjs';
 
 // Archon binds all interfaces, so its free port is found by listening on all interfaces.
@@ -302,6 +302,8 @@ function handler(state) {
         const keep = ['links=1', q.get('show') === 'all' && 'done=all', q.get('focus') && `task=${encodeURIComponent(q.get('focus'))}`].filter(Boolean);
         return redirect(`/p/${encodeURIComponent(project.key)}/tasks?${keep.join('&')}`);
       }
+      // DH-2277: the old `/pipeline` view's address opens Workflows, where an open landing heads the runs.
+      if (parts[2] === 'pipeline' && parts.length === 3) return redirect(`/p/${encodeURIComponent(project.key)}/workflows`);
       const loading = await started(state, project, parts);
       // DH-1641: a page whose projects are still being read answers at once with a page naming them that reloads itself.
       if (loading.length) {

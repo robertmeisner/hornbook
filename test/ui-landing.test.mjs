@@ -53,6 +53,7 @@ const list = (project, q = '', runs = []) => WORKFLOWS_VIEW.route({ project, par
 const page = (project, id, read = async () => ({ history: [], findings: [] })) =>
   WORKFLOWS_VIEW.route({ project, parts: ['p', 'shop', 'workflows', 'landing', id], query: new URLSearchParams(), ctx: ctx(), read });
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const count = (s, part) => s.split(part).length - 1;
 const table = (body) => /<table class="runs run-list">[\s\S]*?<\/table>/.exec(body)?.[0] ?? '';
 const rows = (body) => table(body).match(/<tr data-(?:run|landing)="[^"]*"[\s\S]*?<\/tr>/g) ?? [];
 const landingRows = (body) => rows(body).filter((r) => r.startsWith('<tr data-landing='));
@@ -89,7 +90,8 @@ test('the landing page', async (t) => {
   const calls = [];
   const body = await page(project, 'lane-1', async (_, args) => { calls.push(args.join(' ')); return { history: [], findings: [] }; });
   assert.match(body, /<h1>Landing<\/h1>/);
-  assert.match(text(body), /Lane lane-1 for main/, 'its lane id and integration branch');
+  assert.match(text(body), /Lands on main/, 'its integration branch');
+  assert.equal(count(text(body), 'lane-1'), 1, 'the lane id once, in the breadcrumb');
   const stepList = /<ol class="ld-steps"[^>]*>([\s\S]*?)<\/ol>/.exec(body)?.[1] ?? assert.fail('the steps');
   const items = stepList.match(/<li[\s\S]*?<\/li>/g);
   assert.deepEqual(items.map((li) => /<span class="ld-name">([^<]+)<\/span>/.exec(li)[1]), ['Merge', 'Full check', 'Land'], 'the steps in order, no Release here');
@@ -97,7 +99,8 @@ test('the landing page', async (t) => {
   assert.match(text(items[0]), /Merge done/);
   assert.match(text(items[1]), /Full check Checks running/);
   assert.match(text(items[2]), /Land not yet/);
-  assert.match(text(body), /Landing Checks running · 1 h 00 min What to do Nothing to do\./, 'the stage, its clock and its What to do line');
+  assert.match(text(body), /In this step 1 h 00 min What to do Nothing to do\./, 'the clock and its What to do line');
+  assert.equal(count(text(body), 'Checks running'), 1, 'the state once, on its step');
   const task = (id) => text(body.match(/<li class="ld-task[^"]*">[\s\S]*?<\/li>/g).find((li) => li.includes(`/p/shop/task/${id}"`)) ?? '');
   assert.match(task('DH-1'), /DH-1 merged cleanly/);
   assert.match(task('DH-2'), /DH-2 patch differs, land needs its recheck/);
@@ -131,7 +134,9 @@ test('closed lanes are recorded Landings', async (t) => {
   assert.match(paged, /Runs 3–4 of 4\./);
   // Each closed landing has its page with its tasks and outcome.
   const closedPage = text(await page(project, 'lane-b'));
-  assert.match(closedPage, /Outcome \S Landed in part/);
+  assert.equal(count(closedPage, 'Landed in part'), 1, 'the outcome once, on its step');
+  assert.match(closedPage, /Closed /);
+  assert.ok(!closedPage.includes('Outcome'), 'no repeated outcome in the facts');
   assert.match(closedPage, /DH-13 merged cleanly/);
   assert.match(text(await page(project, 'lane-c')), /Merge done \S Full check Dropped/);
 });
@@ -149,6 +154,7 @@ test("the release step follows the pump's release rule", async (t) => {
   const landed = await page(releasing, 'lane-a');
   assert.deepEqual(stepNames(landed), ['Merge', 'Full check', 'Land', 'Release']);
   assert.match(text(landed), /Release hornbook-0\.1\.3/);
+  assert.equal(count(text(landed), 'hornbook-0.1.3'), 1, 'the release once, on its step');
   assert.match(text(await page(releasing, 'lane-z')), /Release not yet/);
   for (const release of [undefined, false]) {
     const plain = fixture(t, { closed, release, history });

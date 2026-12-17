@@ -5,7 +5,7 @@ import { hbId, releaseOrder, thisHb } from './changes.mjs';
 import { readActive } from './project.mjs';
 import { probePump } from './pump-monitor.mjs';
 import { readPumpStatus } from './pump-status.mjs';
-import { activatedAt, integrationBranch, orientation, pendingIntegrationRelease } from './session.mjs';
+import { activatedAt, actorOriented, integrationBranch, orientation, pendingIntegrationRelease } from './session.mjs';
 import { ownCheckout } from './source-release.mjs';
 
 export const CHECK_MS = 15000;
@@ -24,21 +24,26 @@ export function parseSession(text) {
 
 // The readers the safety checks use, each replaceable by a test.
 const readersOf = (r = {}) => ({
-  readActive, own: ownCheckout, me: thisHb, orient: orientation, env: process.env,
+  readActive, own: ownCheckout, me: thisHb, orient: orientation, actorOriented, env: process.env,
   pending: (project, release, me) => pendingIntegrationRelease(project, integrationBranch(project, r.env ?? process.env), release, me),
   ...r,
 });
 
-// Why the carried session's orientation gate would refuse on the active release, as bin/hb.mjs asks it; null if not.
-function sessionRefusal(project, carried, active, me, r) {
+// Why the carried session's orientation gate would refuse on the active release, as bin/hb.mjs asks it; null if not, or
+// when a live agent session of the pump's actor has run hb start on it since its activation (DH-2272).
+function sessionRefusal(project, carried, active, me, r, actor) {
   if (!carried) return null;
   const hb = hbId(me);
-  const check = r.orient({ project, release: active.release, activated: activatedAt(active), hb, reads: false, session: carried, env: r.env });
-  return check.refuse ? `the agent session ${sessionArg(carried)} that started this pump has not run hb start on ${active.release} with hb ${hb}` : null;
+  const activated = activatedAt(active);
+  const check = r.orient({ project, release: active.release, activated, hb, reads: false, session: carried, env: r.env });
+  if (!check.refuse) return null;
+  if (actor && r.actorOriented({ project, release: active.release, hb, actor, activated, env: r.env })) return null;
+  return actor ? `neither the agent session ${sessionArg(carried)} that started this pump nor a current agent session of ${actor} has run hb start on ${active.release} with hb ${hb}`
+    : `the agent session ${sessionArg(carried)} that started this pump has not run hb start on ${active.release} with hb ${hb}`;
 }
 
 // Whether a successor would start: { unmet } naming the first condition that does not hold, or { active, me }.
-export function successorSafety(project, carried, readers) {
+export function successorSafety(project, carried, readers, actor) {
   const r = readersOf(readers);
   let active;
   try { active = r.readActive(project); } catch (e) { return { unmet: `the active release cannot be read (${e.message.split('\n')[0]})` }; }
@@ -51,12 +56,12 @@ export function successorSafety(project, carried, readers) {
   if (r.own(project) && releaseOrder(me, active) !== 'same') {
     return { unmet: `the active release ${active.release} was neither built nor activated by the hb on disk ${hbId(me)}` };
   }
-  const refused = sessionRefusal(project, carried, active, me, r);
+  const refused = sessionRefusal(project, carried, active, me, r, actor);
   return refused ? { unmet: refused } : { active, me };
 }
 
 // The successor's fence, before its lock: throws one line when the release, hb or carried session is not as expected.
-export function fenceSuccessor(project, { expectRelease, expectHb, carried }, readers) {
+export function fenceSuccessor(project, { expectRelease, expectHb, carried, actor }, readers) {
   if (expectRelease === undefined && expectHb === undefined && !carried) return;
   const r = readersOf(readers);
   let active = null;
@@ -65,7 +70,7 @@ export function fenceSuccessor(project, { expectRelease, expectHb, carried }, re
   if (expectRelease !== undefined && expectRelease !== release) throw new Error(`the pump hand-over expected release ${expectRelease}, but the active release is ${release ?? 'unreadable'}; no pump started`);
   const me = r.me();
   if (expectHb !== undefined && expectHb !== me.fingerprint) throw new Error(`the pump hand-over expected hb ${expectHb}, but the hb on disk is ${me.fingerprint ?? 'unreadable'}; no pump started`);
-  const refused = release && sessionRefusal(project, carried, active, me, r);
+  const refused = release && sessionRefusal(project, carried, active, me, r, actor);
   if (refused) throw new Error(`${refused}; no pump started`);
 }
 
@@ -104,7 +109,7 @@ export async function handOver(project, args, held, {
   let ended = false, said = null;
   try {
     for (;;) {
-      const safe = successorSafety(project, carried, readers);
+      const safe = successorSafety(project, carried, readers, args.actor);
       if (!safe.unmet) {
         const expect = { expectRelease: safe.active.release, expectHb: safe.me.fingerprint };
         ended = true;

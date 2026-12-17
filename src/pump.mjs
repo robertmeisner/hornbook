@@ -26,7 +26,7 @@ import { lastGroomSplit } from '../components/backlog/lib/split.mjs';
 import { launchesInProgress } from './activation.mjs';
 import { thisHb } from './changes.mjs';
 import { runsElsewhere } from './run-elsewhere.mjs';
-import { ACTIVE, activeRelease, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, recordLockHolder, releaseStaleRun, resolveTaskLaunch, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
+import { ACTIVE, activeRelease, adjudicationReceipt, allRunsJson, appendRunsLine, archonJson, checkProfileSelection, decisionItems, decisionWaitOf, goneAnswer, journalLines, ownerGone, quotaCustodyRefusal, recordLockHolder, releaseStaleRun, resolveTaskLaunch, runArtifactsOf, runRoute, settledRunLine, taskScript, waitCommand, workflowSteps } from './archon.mjs';
 import { taskReads } from './task-reads.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
@@ -1008,13 +1008,17 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     if (build && await retryClassified(n, build)) continue;
     // A failed build of the pump's own claim whose coordinator items all have recorded answers is continued as the same
     // run, once per source run, by the rule hb task next-step and hb deliver use and under the restart path's guards
-    // (DH-2284). A wait for a place, quota or hold takes no try; every other stop keeps the request line below.
+    // (DH-2284). A wait for a place, quota or hold takes no try; every other stop keeps the request line below. The cheap
+    // guards run before the continuation read, which starts processes, and a run in quota custody is left to its handoff
+    // as hb deliver leaves it (DH-2290).
     if (io.continuation && io.resume && ['IMPLEMENTING', 'REVIEW'].includes(n.stage) && holders.get(n.id) === actor && ended?.status === 'failed') {
       if (memo.said.has(`resume:${ended.id}:refused`)) continue;
       let next = null;
-      if (!memo.tried.has(`resume:${ended.id}`) && mine(n.id, 'its build')) { try { next = io.continuation(n.id); } catch { /* unreadable: the request line */ } }
-      if (next?.action === 'resume' && next.run === ended.id && buildFree(n.id) && !placeTaken() && !quotaBlocked('hornbook-task')
+      if (!memo.tried.has(`resume:${ended.id}`) && mine(n.id, 'its build') && buildFree(n.id) && !placeTaken() && !quotaBlocked('hornbook-task')
         && !held(n.id, 'build') && !heldRoutes('hornbook-task').length) {
+        try { if (!io.custody?.(ended.id)) next = io.continuation(n.id); } catch { /* unreadable: the request line */ }
+      }
+      if (next?.action === 'resume' && next.run === ended.id) {
         once(`resume:${ended.id}`);
         let out;
         try { out = await launch(() => io.resume(ended.id)); }
@@ -2044,6 +2048,8 @@ export function projectIo(project, actor) {
       try { claim = taskScript(project, ['status', id, '--no-fetch', '--json']).claim; task = taskScript(project, show(id)); } catch { return null; }
       return stoppedContinuation(project, { id, version: task.version, claim, decisions: task.interpretations ?? [] });
     },
+    // Why a run in quota custody waits for its handoff, the check hb deliver makes before a resume (DH-2290); null when free.
+    custody(id) { return quotaCustodyRefusal(project, id); },
     // hb run --resume prints its started run as JSON and refuses with an hb: line.
     async resume(id) {
       const r = await hb(runAsync, resumeArgs(id, actor), 10 * 60000);

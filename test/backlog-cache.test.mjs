@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import cp, { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { deserialize, serialize } from 'node:v8';
 import { preloadArgs, syncBuiltins } from './runtime-fakes.cjs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -47,6 +48,10 @@ const cacheRoot = (p) => path.join(commonDir(p), 'hb/cache');
 const versionDirs = (p) => (fs.existsSync(cacheRoot(p)) ? fs.readdirSync(cacheRoot(p)).sort() : []);
 const cacheDir = (p) => path.join(cacheRoot(p), versionDirs(p)[0]);
 const tipOf = (p) => git(p, 'rev-parse', 'origin/hb/backlog');
+// The file list a version stores for one commit (DH-2307), and the snapshot it gives with the texts of the blob store.
+const listFile = (p, commit) => path.join(cacheDir(p), `files-${commit}.bin`);
+const storedList = (p, commit) => deserialize(fs.readFileSync(listFile(p, commit)));
+const storedSnapshot = (p, commit) => openCache(commonDir(p), path.basename(cacheDir(p)), undefined, { readOnly: true }).snapshot(commit);
 // Drops a version folder's answers and printed results, so the next read asks again and writes them anew.
 const forget = (dir) => { for (const f of fs.readdirSync(dir).filter((f) => f === 'answers.json' || f.startsWith('result-'))) fs.rmSync(path.join(dir, f)); };
 
@@ -81,10 +86,12 @@ describe('ledger cache', () => {
       const changed = git(project, 'diff-tree', '--no-commit-id', '--name-only', '-r', tip).split('\n');
       for (const f of files) assert.ok(changed.some((c) => f.test(c)), changed.join('\n'));
       none(counted(project, ['list', '--json']).cmds, READS);
-      const snap = JSON.parse(fs.readFileSync(path.join(cacheDir(project), `snapshot-${tip}.json`), 'utf8'));
-      assert.deepEqual(snap.files.map(([p, , c]) => [p, c]), [...readTree(project, tip)]);
-      assert.deepEqual(snap.files.map(([p, b]) => `${b}\t${p}`), git(project, 'ls-tree', '-r', '--format=%(objectname)%x09%(path)', tip).split('\n'));
-      assert.deepEqual(snap.order, [...addedOrder(project, tip)].map(([p, o]) => [p, o.index, o.commit]));
+      const list = storedList(project, tip);
+      assert.deepEqual(list.files.map(([p, b]) => `${b}\t${p}`), git(project, 'ls-tree', '-r', '--format=%(objectname)%x09%(path)', tip).split('\n'));
+      assert.deepEqual(list.order, [...addedOrder(project, tip)].map(([p, o]) => [p, o.index, o.commit]));
+      // Only hb.json keeps its text in the list; the others come from the blob store.
+      assert.deepEqual(list.files.filter((f) => f.length === 3).map(([p]) => p), ['hb.json']);
+      assert.deepEqual(storedSnapshot(project, tip).files.map(([p, , c]) => [p, c]), [...readTree(project, tip)]);
       return tip;
     };
     // Several receipts in one commit.
@@ -101,11 +108,11 @@ describe('ledger cache', () => {
     assert.equal(ready.ledger, tip);
   });
 
-  test('a corrupt or wrongly shaped snapshot or answers file is ignored and replaced; a full answers file is emptied', () => {
+  test('a corrupt or wrongly shaped file list or answers file is ignored and replaced; a full answers file is emptied', () => {
     const { project } = fixtures.at('REVIEW');
     const args = ['status', 'DH-1', '--json', ...NOW];
     const tip = tipOf(project);
-    const snapFile = path.join(cacheDir(project), `snapshot-${tip}.json`);
+    const snapFile = listFile(project, tip);
     const answersFile = path.join(cacheDir(project), 'answers.json');
     fs.rmSync(answersFile, { force: true });
     const want = counted(project, args).out;
@@ -114,11 +121,11 @@ describe('ledger cache', () => {
     const keys = Object.keys(answers);
     assert.ok(keys.length > 0);
     const wrong = Object.fromEntries(keys.map((k) => [k, 'false']));
-    for (const [snap, ans] of [['{', '{'], [JSON.stringify({ commit: tip, files: null, order: [] }), JSON.stringify(wrong)]]) {
+    for (const [snap, ans] of [['{', '{'], [serialize({ format: 1, commit: tip, files: null, order: [] }), JSON.stringify(wrong)]]) {
       fs.writeFileSync(snapFile, snap);
       fs.writeFileSync(answersFile, ans);
       assert.equal(counted(project, args).out, want);
-      assert.ok(Array.isArray(JSON.parse(fs.readFileSync(snapFile, 'utf8')).files));
+      assert.ok(Array.isArray(storedList(project, tip).files));
       assert.deepEqual(JSON.parse(fs.readFileSync(answersFile, 'utf8')), answers);
     }
     const full = {};
@@ -322,11 +329,12 @@ describe('ledger cache', () => {
     task(project, ['record', 'DH-2', 'grill', '--file', writeJsonFile(tmp(), 'g.json', { findings: [] })], { as: 'claude:reviewer' });
     const tip = tipOf(project);
     const raw = 'tasks/dh-2 - Zażółć-gęślą-jaźń.md';
-    const stored = JSON.parse(fs.readFileSync(path.join(cacheDir(project), `snapshot-${tip}.json`), 'utf8'));
+    assert.ok(storedList(project, tip).files.some(([p]) => p === raw));
+    const stored = storedSnapshot(project, tip);
     fs.rmSync(cacheRoot(project), { recursive: true, force: true });
     const fresh = readLedger(project, tip);
     assert.ok(fresh.files.some(([p]) => p === raw), fresh.files.map(([p]) => p).join(', '));
-    assert.deepEqual(stored, JSON.parse(JSON.stringify(fresh)));
+    assert.deepEqual(stored, fresh);
     assert.ok(task(project, ['list', '--json', '--no-fetch']).tasks.some((t) => t.id === 'DH-2' && t.title === title));
     const shown = task(project, ['show', 'DH-2', '--json', '--no-fetch']);
     assert.equal(shown.file, raw);
@@ -480,20 +488,32 @@ describe('ledger cache', () => {
   });
 });
 
-test('one command keeps at most 3 snapshots in memory, and blobs() reads the held ones, not the newest file again (DH-811)', () => {
+test('one command keeps at most 3 snapshots in memory, and blobs() reads the held ones, not the stored texts again (DH-811)', () => {
   const common = tmp();
   const id = (n) => n.toString(16).padStart(40, '0');
   const snap = (n) => ({ commit: id(n), files: [[`f${n}`, id(100 + n), `text ${n}`]], order: [] });
   const cache = openCache(common, 'bounded');
   for (let n = 1; n <= 5; n++) cache.putSnapshot(snap(n));
   const dir = path.join(common, 'hb/cache/bounded');
-  for (const f of fs.readdirSync(dir).filter((f) => f.startsWith('snapshot-'))) fs.rmSync(path.join(dir, f));
+  for (const f of fs.readdirSync(dir).filter((f) => f.startsWith('files-'))) fs.rmSync(path.join(dir, f));
   assert.deepEqual([1, 2, 3, 4, 5].map((n) => !!cache.snapshot(id(n))), [false, false, true, true, true]);
-  assert.deepEqual([...cache.blobs(id(5))].map(([, text]) => text), ['text 3', 'text 4']);
-  // A command with nothing in memory reads the newest file once.
+  // With the blob store gone, the held texts still answer, and only they.
+  fs.rmSync(path.join(common, 'hb/blobs'), { recursive: true });
+  assert.deepEqual([...cache.blobs(id(5), new Set([1, 2, 3, 4].map((n) => id(100 + n))))].map(([, text]) => text), ['text 3', 'text 4']);
+  // A command with nothing in memory reads the texts it asks for from the blob store.
   cache.putSnapshot(snap(6));
   const fresh = openCache(common, 'bounded');
-  assert.deepEqual([...fresh.blobs(id(7))].map(([, text]) => text), ['text 6']);
+  assert.deepEqual([...fresh.blobs(id(7), new Set([id(106)]))].map(([, text]) => text), ['text 6']);
+  assert.deepEqual(fresh.snapshot(id(6)), snap(6));
+});
+
+test('with no git common dir the cache opens and keeps snapshots in memory for the command', () => {
+  const id = (n) => n.toString(16).padStart(40, '0');
+  const snap = { commit: id(1), files: [['f1', id(101), 'text 1']], order: [] };
+  const cache = openCache(null, 'nodir');
+  cache.putSnapshot(snap);
+  assert.deepEqual(cache.snapshot(id(1)), snap);
+  assert.deepEqual([...cache.blobs(id(2), new Set([id(101)]))].map(([, text]) => text), ['text 1']);
 });
 
 test('merge-base answers survive reopening and malformed answers miss', () => {

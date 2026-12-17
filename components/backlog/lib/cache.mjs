@@ -248,12 +248,17 @@ const cacheRoot = (common, route) => common && path.join(common, route ? `hb/wor
 // answers.json's mark: the patch-id format of its `p` and `q` answers, the one historyAnswers uses (DH-2000).
 const MARK = 'format';
 // The kinds another script version's answers lend a version that has no answers.json yet: they hold for fixed commits
-// whatever the code version; `o` and `v` (state.mjs, pointKey) depend on it and are worked out again.
+// whatever the code version; `o` and `v` (state.mjs, pointKey) depend on it and are worked out again, unless the
+// lending folder's mark file holds this version's mark (DH-2333).
 const TAKEN_KINDS = new Set(['a', 'm', 'c', 'f', 'p', 'q']);
+const MARKED_KINDS = new Set([...TAKEN_KINDS, 'o', 'v']);
+// A version folder's mark of the code that decides `o` and `v` (task.mjs, answerMark), written when the folder is created.
+const MARK_FILE = 'answers-code';
 const answerObject = (d) => (d && typeof d === 'object' && !Array.isArray(d) ? d : null);
 // The answers stored in dir, none in a shallow repository or when the file cannot be read. Without a file of its own,
-// take the most recently used sibling's reusable answers, skipping stores that have none.
-const storedAnswers = (common, dir) => {
+// take the most recently used sibling's reusable answers, skipping stores that have none; its `o` and `v` answers too
+// when its mark file equals `mark`.
+const storedAnswers = (common, dir, mark) => {
   if (!dir || fs.existsSync(path.join(common, 'shallow'))) return new Map();
   const file = path.join(dir, 'answers.json');
   if (fs.existsSync(file)) return new Map(Object.entries(answerObject(readJson(file)) ?? {}));
@@ -263,7 +268,8 @@ const storedAnswers = (common, dir) => {
   for (const { name } of others) {
     const other = answerObject(readJson(path.join(root, name, 'answers.json')));
     if (other?.[MARK] !== HISTORY_FORMAT || Object.keys(other).length > MAX_ANSWERS + 1) continue;
-    const entries = Object.entries(other).filter(([k, v]) => TAKEN_KINDS.has(k.split(':')[0]) && validAnswer(k, v));
+    const kinds = mark && attempt(() => fs.readFileSync(path.join(root, name, MARK_FILE), 'utf8'), null) === `${mark}\n` ? MARKED_KINDS : TAKEN_KINDS;
+    const entries = Object.entries(other).filter(([k, v]) => kinds.has(k.split(':')[0]) && validAnswer(k, v));
     if (entries.length) return new Map(entries);
   }
   return new Map();
@@ -271,10 +277,10 @@ const storedAnswers = (common, dir) => {
 
 // The answers openCache stores, for a read-only load: read from disk on first use, new ones kept in memory only. It
 // creates, touches and writes no file (DH-1340).
-export function readAnswers(common, scriptHash, route) {
+export function readAnswers(common, scriptHash, route, mark) {
   const root = cacheRoot(common, route);
   let answers = null;
-  const load = () => (answers ??= storedAnswers(common, root && path.join(root, scriptHash)));
+  const load = () => (answers ??= storedAnswers(common, root && path.join(root, scriptHash), mark));
   return {
     answer(key) { const v = load().get(key); return v !== undefined && validAnswer(key, v) ? v : undefined; },
     remember(key, value) { load().set(key, value); },
@@ -399,13 +405,15 @@ export function parsedStore(file, readOnly = false) {
 }
 
 // Without a common dir the cache keeps everything in memory for this command only. readOnly (DH-1906) reads the stored files
-// as usual but keeps new entries in memory only: it creates, touches and writes no file or folder.
-export function openCache(common, scriptHash, route, { readOnly = false } = {}) {
+// as usual but keeps new entries in memory only: it creates, touches and writes no file or folder. `mark` (task.mjs,
+// answerMark) goes into a new folder's mark file.
+export function openCache(common, scriptHash, route, { readOnly = false, mark = null } = {}) {
   const root = cacheRoot(common, route);
   const dir = root && path.join(root, scriptHash);
   if (dir && !readOnly && !fs.existsSync(dir)) {
     attempt(() => fs.mkdirSync(dir, { recursive: true }));
     writeFile(path.join(dir, 'used'), '');
+    if (mark) writeFile(path.join(dir, MARK_FILE), `${mark}\n`);
     // Several releases take turns on one repository (main checkout and worktrees); keep the most recently used few.
     const others = attempt(() => fs.readdirSync(root, { withFileTypes: true }), []).filter((e) => e.isDirectory() && e.name !== scriptHash)
       .map((e) => ({ name: e.name, used: mtime(path.join(root, e.name, 'used')) })).sort((a, b) => b.used - a.used);
@@ -437,7 +445,7 @@ export function openCache(common, scriptHash, route, { readOnly = false } = {}) 
   };
   let answers = null;
   const added = new Map();
-  const loadAnswers = () => (answers ??= storedAnswers(common, dir));
+  const loadAnswers = () => (answers ??= storedAnswers(common, dir, mark));
 
   const shallow = () => fs.existsSync(path.join(common, 'shallow'));
   const resultFile = (key) => path.join(dir, `result-${key}.json`);

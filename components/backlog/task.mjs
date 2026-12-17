@@ -39,6 +39,12 @@ export let call = null;
 // All output goes through here, so the joined result and the writers see it in the order it was produced.
 export const out = (stream, text) => { call[stream].push(text); call.writers[stream]?.(text); };
 
+// The hash of the named files of the script folder `dir`, each by its path and its text with CRLF line ends as LF.
+const filesHash = (dir, files) => {
+  const h = (f) => createHash('sha256').update(fs.readFileSync(path.join(dir, f)).toString('latin1').replace(/\r\n/g, '\n')).digest('hex');
+  return sha256(files.map((f) => `${f}\0${h(f)}\n`).join(''));
+};
+
 function scriptHash() {
   const files = [];
   const visit = (rel) => {
@@ -48,9 +54,12 @@ function scriptHash() {
     }
   };
   visit('');
-  const h = (f) => createHash('sha256').update(fs.readFileSync(path.join(HERE, f)).toString('latin1').replace(/\r\n/g, '\n')).digest('hex');
-  return sha256(files.sort().map((f) => `${f}\0${h(f)}\n`).join(''));
+  return filesHash(HERE, files.sort());
 }
+
+// The mark of the code that decides the owner and version answers (DH-2333): another script version's folder with the
+// same mark lends them (cache.mjs, storedAnswers).
+export const answerMark = (dir = HERE) => filesHash(dir, ['lib/format.mjs', 'lib/ledger.mjs', 'lib/state.mjs']);
 
 export function harness() {
   let release = 'unknown';
@@ -63,8 +72,9 @@ export function harness() {
 // --- model access ---
 
 const ownHash = () => (call.scriptHash ??= scriptHash());
+const ownMark = () => (call.answerMark ??= answerMark());
 // HB_TASK_CACHE=read (the hb clean listing, DH-1906) reads the stored disk cache and writes no cache file.
-export const cache = () => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key, { readOnly: call.env.HB_TASK_CACHE === 'read' }));
+export const cache = () => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key, { readOnly: call.env.HB_TASK_CACHE === 'read', mark: ownMark() }));
 export const routeRef = (branch) => call.route.ref(branch);
 export const routeName = () => call.route.alias;
 export const rawGit = (cwd, args, options) => git(cwd, args, { ...options, raw: true });
@@ -161,7 +171,7 @@ function wrap(model, commit, opts, memo = new Map()) {
   model.root = fs.realpathSync(call.project);
   model.refs = refs(call.project, call.route);
   // A read-only load reads the stored answers but writes no cache file: its new answers live in memory for this call only.
-  model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key) : cache());
+  model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key, ownMark()) : cache());
   model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
   // The memo derived() writes to, which hb brief's view of finished tasks layers its stored entries over (DH-2294).
   model.memo = memo;

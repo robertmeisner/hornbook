@@ -1,0 +1,42 @@
+// DH-2328: how much of each module the tests ran, recorded by at most one landing check a UTC day and read by hb brief.
+// The lane only passes HB_TEST_COVERAGE to one test command; this repository's runner (test/run-suite.mjs) honours it on a
+// whole-suite run and its reporter (test/test-coverage-reporter.mjs) writes the summary. It only reports: nothing gates on it.
+import fs from 'node:fs';
+import path from 'node:path';
+import { statePath } from './names.mjs';
+
+const SHOWN = 5;
+const folder = (project) => path.resolve(statePath(project, 'integration', 'coverage'));
+const summaryFile = (project) => path.join(folder(project), 'latest.json');
+
+// The env for the first afterFix or full command a landing check runs: { HB_TEST_COVERAGE } when this call made today's
+// marker, else {} (another check already asked today). An exclusive create, so two landing checks never both ask.
+// Coverage only reports, so a marker that cannot be made skips it and never fails the check.
+export function coverageEnv(project, { now = Date.now() } = {}) {
+  const dir = folder(project), marker = `started-${new Date(now).toISOString().slice(0, 10)}`;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, marker), '', { flag: 'wx' });
+  } catch { return {}; }
+  for (const name of fs.readdirSync(dir)) if (name.startsWith('started-') && name !== marker) fs.rmSync(path.join(dir, name), { force: true });
+  return { HB_TEST_COVERAGE: summaryFile(project) };
+}
+
+// The brief's `coverage` part, or null when no summary is saved; an unreadable summary throws for the brief to name.
+export function coveragePart(project) {
+  const file = summaryFile(project);
+  if (!fs.existsSync(file)) return null;
+  const { at, totals, files } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!totals || !Array.isArray(files)) throw new Error(`${path.relative(project, file)} holds no coverage summary`);
+  return { at, totals, modules: files.length, least: files.slice(0, SHOWN), path: path.relative(project, file) };
+}
+
+const share = (covered, total) => `${(total ? (100 * covered) / total : 100).toFixed(1)}%`;
+
+// The rows of the brief's `test coverage` section.
+export function coverageLines(part) {
+  const { at, totals: t, modules, least } = part;
+  return [`  ${String(at).slice(0, 10)}: lines ${share(t.coveredLines, t.lines)}, branches ${share(t.coveredBranches, t.branches)} of ${modules} modules`,
+    ...least.map((f) => `  least covered: ${f.path} lines ${share(f.coveredLines, f.lines)}, branches ${share(f.coveredBranches, f.branches)}`),
+    `  summary: ${part.path}`];
+}

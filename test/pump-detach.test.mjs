@@ -104,7 +104,7 @@ test('a pump that ends before it takes the lock: pump did not start with its las
     // An injected start whose process writes its reason to the log and exits at once, so the lock is never taken.
     const start = async (argv, { log }) => {
       const fd = fs.openSync(log, 'a');
-      try { return spawnSync(process.execPath, ['-e', 'console.log("first line"); console.error("hb: the pump stopped at once")'], { stdio: ['ignore', fd, fd] }).pid; } finally { fs.closeSync(fd); }
+      try { return spawnSync(process.execPath, ['-e', 'console.log("first line"); console.error("hb: the pump stopped at once")'], { stdio: ['ignore', fd, fd], windowsHide: true }).pid; } finally { fs.closeSync(fd); }
     };
     const r = await startPump(dir, { as: 'claude:test', detach: true }, { start, probe: async () => null, waitMs: 10000 });
     assert.deepEqual(r, { code: 1, line: 'pump did not start: hb: the pump stopped at once' });

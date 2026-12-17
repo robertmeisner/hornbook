@@ -1730,8 +1730,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
 
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
-  // Changing role holders is administrative and does not start refinement of an idea.
-  const worked = list.some((r) => !['migrated', 'handover', 'role-change'].includes(r.type)) || (legacy && legacy.legacyStage !== 'IDEA');
+  // Changing role holders, or holding the groom, is administrative and does not start refinement of an idea.
+  const worked = list.some((r) => !['migrated', 'handover', 'role-change', 'groom-hold'].includes(r.type)) || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
   let fastLane = null;
   const laneSettings = fastLaneSettings(model.hb);
@@ -1777,7 +1777,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const declined = !closed && stage === 'REFINING' && standing && standing.outcome !== 'approve' ? standing.at : null;
   // The groom hold (DH-1627): the latest counted one, unless it clears, shown while the task is REFINING; not version-bound.
   const hold = valid.findLast((r) => r.type === 'groom-hold');
-  const groomHold = !closed && stage === 'REFINING' && hold && !hold.cleared ? { reason: hold.reason, by: hold.actor.id, at: hold.at } : null;
+  const groomHold = !closed && ['IDEA', 'REFINING'].includes(stage) && hold && !hold.cleared ? { reason: hold.reason, by: hold.actor.id, at: hold.at } : null;
   // The start hold (DH-2146): the latest counted one, unless it clears or its until task is DONE or CLOSED, shown while the
   // task is REFINING or READY. The until task is read with a memo of its own and this call's stack, so holds that name
   // each other end in the stack's cycle answer and never leave a stage worked out mid-cycle in the shared memo.

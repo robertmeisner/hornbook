@@ -59,14 +59,16 @@ const base = (p) => String(p ?? '').split(/[\\/]/).pop();
 // The program a process runs: argv[0], or the script node runs. Only that is matched, never the rest of the command
 // line, so a word such as claude or codex in an argument, a folder name or a quoted message is not an agent.
 const programOf = (argv) => (/^node(?:\.exe)?$/.test(base(argv[0])) ? argv[1] ?? argv[0] : argv[0]) ?? '';
-const isAgent = (program) => /^(?:claude|codex)(?:\.exe)?$/.test(base(program)) || /[\\/]@anthropic-ai[\\/]claude-code[\\/]|[\\/]@openai[\\/]codex[\\/]/.test(program);
+// The Claude Code desktop app runs Claude Code as a file named by its version in a remote/ccd-cli folder.
+// The same rule is copied in components/core/hooks/session-start.mjs (forgetOrientation), which cannot import this file.
+const isAgent = (program) => /^(?:claude|codex)(?:\.exe)?$/.test(base(program)) || /[\\/]@anthropic-ai[\\/]claude-code[\\/]|[\\/]@openai[\\/]codex[\\/]|(?:^|[\\/])remote[\\/]ccd-cli[\\/][^\\/]+$/.test(program);
 // A relay that carries a command from a program elsewhere, positively identified: WSL's relay for a `wsl ... bash` that
 // a Windows program started (its name Relay(<pid>), its parent's SessionLeader), or an ssh server's process for a
 // session without a terminal (sshd: <user>@notty). Matched by process name, never by a command's words.
 const isRelay = (p, parentName) => (/^Relay\(\d+\)$/.test(p.name) && parentName() === 'SessionLeader') || /^sshd(?:-session)?: \S+@notty\b/.test(p.argv[0] ?? '');
 
 // The agent session a command was called from:
-// - { pid, start }: the first ancestor past shells and wrappers runs Claude Code or Codex;
+// - { pid, start }: the first ancestor past shells and wrappers runs Claude Code (the terminal one or the desktop app's) or Codex;
 // - { pseudo: true }: the walk passes only shells and ends at a relay, and neither stdin nor stdout is a terminal: an
 //   agent elsewhere, kept per project (a lost context is not seen on this route); a command an agent started in the
 //   background under the WSL relay is adopted by that relay and gets the same one;

@@ -120,7 +120,8 @@ function reconcile(project, { review, rows }, held) {
   const integrations = checkWriters(project, review, held);
   const stops = operatorStops(project, rows);
   if ([...stops.values()].some(row => !['abandoned', 'resumed'].includes(row.operatorStopResolution))) conflict('Unresolved operator stop');
-  const { runs, intents } = runRows(rows);
+  // Retirements are judged below by their own rules, so runRows reads the launches without them (DH-2315).
+  const { runs, intents } = runRows(rows.filter(row => row.retired !== true));
   const historical = historicalRetirements(rows);
   const retired = new Set([...retiredRefinements(rows), ...historical.keys()]);
   if (intents.size || [...runs].some(([id, run]) => run.started && !run.ended && !retired.has(id)))

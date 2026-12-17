@@ -339,7 +339,7 @@ const RECOVERY = [
   ['An integration conflict', ['integration branch', 'Resolve only the files that conflict', 'independent code recheck']],
   ['A clean merge that still fails a check', ['no textual conflict', 'do not merge any further task']],
   ['Stopping a run', ['`hb run --wait <run-id>', 'Interrupting the launcher or wait does not cancel it', '`hb run --cancel <run-id>`', 'forced kill', 'prints the abandon command']],
-  ['Abandoning a run left without an owner', ['workflow abandon <run-id>', 'owner process has gone', 'abandons only a run it has just cancelled']],
+  ['Abandoning a run left without an owner', ['workflow abandon <run-id>', 'owner process has gone', 'a paused old-version build it clears']],
   ['Activating a release while runs are in flight', ['each run is checked against the release it started on', 'wait for the runs']],
   ['A task split into children', ['rounds/<last>/split/', 'hb task split <parent> --run <exact run id>', 'parent_task_id: <parent id>', 'real id', '`draft`', '`grill`', 'REFINING', 'hb task ready', 'refuses, writing nothing', 'completed, passed', 'run-record.json.outputs', 'names another task', 'last round holds no drafts', 'rounds/<last>/round.json.version', 'already has children', 'PO, coordinator or a delegate', 'Never claim the parent', 'its own `dependencies` do not move it', 'put each dependency on each child that needs it', 'waits on its children\'s dependencies']],
   ['A criterion quotes text that later changed', ['hb task scope-change', '--regrill', 'PO or recorded PO delegate changes scope']],

@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
 import { withArchonHome } from './archon-home.mjs';
 import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
@@ -42,16 +42,25 @@ const cancelProof = (token, challenge, status) => createHmac('sha256', token).up
 
 // When no supervisor answers, a run Archon shows as running whose process is gone gets the one step that works
 // (DH-1969); a paused run keeps the reason and gains its ways out (DH-2185); any other run, or one that cannot be read,
-// keeps the reason.
+// keeps the reason. A paused hornbook-task run of an older task version is cleared instead when nothing in it can be lost
+// (DH-2315): the answer is then the cancel outcome, not an Error; when hb does not clear it, the reason says why.
 function noSupervisor(project, run, actor, reason) {
   try {
     const found = runHomeFor(project, run);
     const detail = found ? withArchonHome(found, () => archonJson(project, ['workflow', 'get', run], STATUS_READ_MS)) : archonJson(project, ['workflow', 'get', run], STATUS_READ_MS);
     if (detail?.status === 'running' && ownerGone(detail)) return new Error(goneAnswer(run, detail.workflow_name, actor));
-    if (detail?.status === 'paused') return new Error(pausedAnswer(project, run, detail, found, actor, reason));
+    if (detail?.status === 'paused') {
+      if (currentWorkflow(detail.workflow_name) === 'hornbook-task') {
+        const cleared = clearOldPausedRun(project, run, { task: taskOf(detail), actor });
+        if (!cleared.refused) return { run, status: cleared.archonStatus, cleanup: 'unknown', retired: cleared, text: `run ${run} started on an older version of its task, so hb handed its commits to the task branch and abandoned it (${cleared.reason})` };
+        reason = `${reason}; hb did not clear it: ${cleared.refused}`;
+      }
+      return new Error(pausedAnswer(project, run, detail, found, actor, reason));
+    }
   } catch { /* the reason alone */ }
   return new Error(reason);
 }
+const unsupervised = (answer) => { if (answer instanceof Error) throw answer; return answer; };
 
 // A live connection, rather than a PID, identifies the supervisor even if an old PID has been reused. A run continued by
 // a later recovery has more than one launch line; the latest is the supervisor that is watching it now.
@@ -60,9 +69,9 @@ export async function cancelDetached(project, run, { actor = '<you>' } = {}) {
   const retire = `; a run Archon reports pending with no owner is settled with hb run --retire ${run} --as <you> --reason "<why>"`;
   let lines;
   try { lines = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter((line) => line?.launch && line.run === run); }
-  catch { throw noSupervisor(project, run, actor, `no launch journal for this run${retire}`); }
+  catch { return unsupervised(noSupervisor(project, run, actor, `no launch journal for this run${retire}`)); }
   const line = lines.at(-1);
-  if (!line || line.host !== os.hostname() || !/^[a-f0-9]{24}$/.test(line.token)) throw noSupervisor(project, run, actor, `supervisor ownership is missing, ambiguous or remote${retire}`);
+  if (!line || line.host !== os.hostname() || !/^[a-f0-9]{24}$/.test(line.token)) return unsupervised(noSupervisor(project, run, actor, `supervisor ownership is missing, ambiguous or remote${retire}`));
   const { token } = line;
   const challenge = randomBytes(24).toString('hex');
   return new Promise((resolve, reject) => {
@@ -71,7 +80,11 @@ export async function cancelDetached(project, run, { actor = '<you>' } = {}) {
     const timer = setTimeout(() => socket.destroy(new Error('supervisor acknowledgement timed out')), 120000);
     socket.on('connect', () => socket.write(JSON.stringify({ run, challenge, actor }) + '\n'));
     socket.on('data', (data) => { response += data; if (response.length > 65536) socket.destroy(new Error('invalid supervisor acknowledgement')); });
-    socket.on('error', (err) => { clearTimeout(timer); reject(noSupervisor(project, run, actor, `cannot confirm supervisor cancellation: ${err.message}`)); });
+    socket.on('error', (err) => {
+      clearTimeout(timer);
+      const answer = noSupervisor(project, run, actor, `cannot confirm supervisor cancellation: ${err.message}`);
+      if (answer instanceof Error) reject(answer); else resolve(answer);
+    });
     socket.on('end', () => {
       clearTimeout(timer);
       try {
@@ -169,7 +182,9 @@ export async function launchDetached(project, workflow, message, opts = {}) {
     keep?.set(JSON.stringify(args), answer);
     return answer;
   });
-  let release, place;
+  let release, place, result;
+  // DH-2315: the paused hornbook-task runs of this task this launch cleared, and whether a refused start was retried.
+  const retired = opts.retired ?? [];
   try {
     // A handoff already holds the project launch reservation (DH-1173); it is the one this launch runs under.
     release = opts.reserved === true ? () => {} : takeTaskLaunchLock(project, id, opts.actor, 'launch');
@@ -185,6 +200,15 @@ export async function launchDetached(project, workflow, message, opts = {}) {
       const active = opts.reserved ? null : activeRelease(project);
       guard.rows = active ? state.rows.concat(otherEngineTaskRows(project, id, active)) : state.rows;
       const conflict = matchingTaskRun(guard.rows, id, opts.actor);
+      const holder = conflict && guard.rows.find((row) => row.id === conflict.run);
+      // A paused build of this task holds its checkout: hb clears it when it started on an older task version and nothing
+      // in it can be lost, and otherwise names it in a failure that is not deferred (DH-2315).
+      if (holder?.status === 'paused' && currentWorkflow(holder.workflow_name) === 'hornbook-task' && currentWorkflow(workflow) === 'hornbook-task') {
+        const cleared = clearOldPausedRun(project, holder.id, { task: id, actor: opts.actor });
+        if (cleared.refused || retired.some((line) => line.run === holder.id)) throw heldCheckoutError(heldMessage(holder.id, holder.status, id, opts.actor, cleared.refused ?? 'it was cleared and is still listed paused'));
+        retired.push(cleared);
+        return check(pending);
+      }
       if (conflict) throw deferredLaunch(conflict.reason);
       if (pending) {
         checkBuildCapacity(project, id, active, guard, pending);
@@ -195,12 +219,23 @@ export async function launchDetached(project, workflow, message, opts = {}) {
       if (!opts.reserved && currentWorkflow(workflow) === 'hornbook-task') place = admitBuild(project, id, opts.actor, check, guard.log);
       else check();
     };
-    return await startDetached(project, workflow, message, opts, guard);
+    result = await startDetached(project, workflow, message, opts, guard);
   } catch (error) {
     if (error.launchDeferred) return { error: error.message, deferred: true };
+    if (error.heldCheckout) return { error: error.message };
     throw error;
   } finally { place?.(); release?.(); }
+  // Archon refused the start for a run it named and hb cleared that run: the start is made once more, from the beginning,
+  // so the fresh run is prepared from the task branch that now holds the delivered commits.
+  if (result?.clearedHolder) {
+    retired.push(result.clearedHolder);
+    if (opts.heldRetry) return { error: heldMessage(result.clearedHolder.run, 'paused', id, opts.actor, 'it was cleared, and Archon refused the fresh start again') };
+    return launchDetached(project, workflow, message, { ...opts, heldRetry: true, retired });
+  }
+  if (result?.started && retired.length) result.started.retired = retired.map((line) => ({ run: line.run, reason: line.reason }));
+  return result;
 }
+const heldCheckoutError = (message) => Object.assign(new Error(message), { heldCheckout: true });
 
 async function startDetached(project, workflow, message, opts, guardedTaskLaunch) {
   const timing = { ...TIMING, ...opts.timing };
@@ -326,6 +361,16 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
       line = launchLine(project, (r) => r.launch === launch);
       if (line) break;
       confirmVisibility();
+      // Archon refused the start because a run holds the checkout (DH-2315). Once the attempt is settled with no run, hb
+      // clears that run when it may, and the start is made again; otherwise the failure names it and is not deferred.
+      const held = guardedTaskLaunch && currentWorkflow(workflow) === 'hornbook-task' && visibility?.settled && !visibility.row
+        ? heldCheckout(fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '', guardedTaskLaunch.rows) : null;
+      if (held) {
+        removeUnowned();
+        const cleared = clearOldPausedRun(project, held.run, { task: opts.task, actor: opts.actor });
+        if (!cleared.refused) return { clearedHolder: cleared };
+        return { error: heldMessage(held.run, held.status, opts.task, opts.actor, cleared.refused), supervisorPid: supervisorPidIn(log) };
+      }
       return fail('Archon exited before naming a run');
     }
     if (state === 'failed' || performance.now() >= deadline) {

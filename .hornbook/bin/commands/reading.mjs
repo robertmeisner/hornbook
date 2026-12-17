@@ -10,7 +10,7 @@ import { byOrdinal, claimChecks, parallelSettings, pathClaim, pathHolders, pathO
 import { lastGroomSplit } from '../lib/split.mjs';
 import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
-import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, ended, liveBranch, makeActor, matchesResponsibility, pumpConfirmSetting, repairDue, roleDefaults, taskDecisions, continuingVersions } from '../lib/state.mjs';
+import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, ended, landed, liveBranch, makeActor, matchesResponsibility, pumpConfirmSetting, repairDue, roleDefaults, taskDecisions, continuingVersions } from '../lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
@@ -417,14 +417,15 @@ const installedSkill = (name) => [`.claude/skills/hb-delivery/skills/${name}`, `
 const ROLE_SKILLS = { coordinator: 'hb-coordinator', po: 'hb-po', owner: 'hb-owner', implementer: 'hb-implementer' };
 
 // The empty fields and sections of the gate's reasons, as lines for a refusal that stops before the gate is read.
-// The declared dependencies an automatic groom waits for, in the IMPLEMENTING gate's words (DH-1307): not DONE and not
-// overridden. A parent's own dependencies are ignored; missing, CLOSED and cyclic ones are the groom's own checks to report.
+// The declared dependencies an automatic groom waits for, in the IMPLEMENTING gate's words (DH-1307): not landed
+// (ACCEPTANCE or DONE, DH-2322) and not overridden. A parent's own dependencies are ignored; missing, CLOSED and cyclic
+// ones are the groom's own checks to report.
 function dependencyWaits(model, id) {
   if (model.children.has(id)) return [];
   const overridden = new Set(countedReceipts(model, id).valid.filter((r) => r.type === 'dependency-override').map((r) => r.dependency));
   const reaches = (from, seen = new Set()) => from === id || (!seen.has(from) && seen.add(from) && (model.tasks.get(from)?.meta.dependencies ?? []).some((d) => reaches(d, seen)));
   return (model.tasks.get(id).meta.dependencies ?? []).filter((dep) => model.tasks.has(dep) && !overridden.has(dep) && !reaches(dep) && !(model.parentLoops.has(id) && model.parentLoops.get(dep) === model.parentLoops.get(id)))
-    .map((dep) => [dep, model.derived(dep).stage]).filter(([, stage]) => !ended(stage)).map(([dep, stage]) => `dependency ${dep} is ${stage}`);
+    .map((dep) => [dep, model.derived(dep).stage]).filter(([, stage]) => !ended(stage) && !landed(stage)).map(([dep, stage]) => `dependency ${dep} is ${stage}`);
 }
 
 // The role table, the default and the naming and recording rules: one text (lib/next-step.mjs), the same everywhere.

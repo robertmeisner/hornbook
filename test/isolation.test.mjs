@@ -9,7 +9,8 @@ import test from 'node:test';
 import { storeDir } from '../src/util.mjs';
 import { copyRunnerImports } from './runner-copy.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { clearOldScratch, isolatedEnv, testRoot } from './run-suite.mjs';
+import { diskRoot, ramRoot } from './test-root.mjs';
+import { clearOldScratch, isolatedEnv, scratchRoots, testRoot } from './run-suite.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const { test: testScript } = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).scripts;
@@ -87,6 +88,26 @@ test('DH-1726: the start of a run on the RAM root removes day-old scratch and st
   clearOldScratch(root, now, 'current-key');
   assert.deepEqual(fs.readdirSync(root).sort(), ['run-fresh', 'running-suites', 'stall-dumps', 'stand-ins', 'test-durations']);
   assert.deepEqual(fs.readdirSync(path.join(root, 'stand-ins')).sort(), ['current-key', 'fresh-key']);
+});
+
+test('DH-2318: a run clears the memory and disk roots it uses, and never a root the caller names', () => {
+  const home = '/home/person';
+  const disk = diskRoot(home);
+  assert.deepEqual(scratchRoots({}, ramRoot(1000), home), [ramRoot(1000), disk]);
+  assert.deepEqual(scratchRoots({}, disk, home), [disk]);
+  assert.deepEqual(scratchRoots({ HB_TEST_TMP: '/scratch' }, '/scratch', home), []);
+});
+
+test('DH-2318: clearing day-old scratch keeps the reusable backlog fixture cache', () => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'disk-clear-'));
+  const now = Date.parse('2026-12-17T12:00:00Z');
+  const old = new Date(now - 25 * 3600000);
+  for (const name of ['backlog-fixtures', 'run-old']) {
+    fs.mkdirSync(path.join(root, name));
+    fs.utimesSync(path.join(root, name), old, old);
+  }
+  clearOldScratch(root, now, 'current-key');
+  assert.deepEqual(fs.readdirSync(root), ['backlog-fixtures']);
 });
 
 test('isolatedEnv puts the home, XDG and hb folders and an empty global Git config under the folder it is given', () => {

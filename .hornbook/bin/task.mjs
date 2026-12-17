@@ -1009,7 +1009,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        accept; the bound form refuses if the task, verify or integrated result moved
   reject <id> --to STAGE --reason R --channel C
   backfill-acceptance --as <actor>     set every task's ticks and Final Summary record from its owner decision, in one commit
-  interpret <id> --run R --question Q (--criterion N --answer A --widen-scope no | --done D) --as <po>
+  interpret <id> --run R --question Q (--criterion N --answer A [--criterion M --answer B ...] --widen-scope no | --done D) --as <po>
   pause <id> --reason R
     a pause is lifted only by a person; on a task whose po and owner are agents, its coordinator records the human owner's chat words with hb task resume <id> --person human:<name> --words "..." --source "..."
   resume <id> --channel C | scope-change <id> --reason R [--regrill]

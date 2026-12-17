@@ -1,7 +1,8 @@
 export function parseTaskArgs(argv) {
   const opts = parse(argv, {});
-  // Only goals takes --answer and --add-to many times, and evidence --file; interpret --answer stays one value.
+  // Only goals takes --answer and --add-to many times, evidence --file, and interpret --criterion and --answer (paired in order).
   if (opts._[0] === 'evidence') return parse(argv, { file: [] });
+  if (opts._[0] === 'interpret') return parse(argv, { criterion: [], answer: [] });
   return opts._[0] === 'goals' ? parse(argv, { answer: [], addTo: [] }) : opts;
 }
 

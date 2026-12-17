@@ -3844,6 +3844,70 @@ function retirePending(project, run, id, by, why, now) {
   return line;
 }
 
+// DH-2315: a paused hornbook-task run of an older version of `task` holds the checkout a fresh build needs, and after a
+// scope change it can never resume (continuation.mjs). Its run branch's commits go to hb/task/<task> first (pushRunHead,
+// as cancel delivers them); it is abandoned in its own Archon home, read back settled and retired, only when then no
+// uncommitted file and no commit hb/task/<task> lacks is left. Returns the retirement line, or { refused: <why> } with
+// nothing abandoned. A run of another task or workflow, not paused, of the current version or a --no-worktree run is refused.
+export const SUPERSEDED = 'superseded: the task version changed';
+export function clearOldPausedRun(project, id, { task, actor } = {}) {
+  const refuse = (why) => ({ refused: why });
+  const by = String(actor ?? '').trim();
+  if (!by || by === '<you>') return refuse('no actor was named to record the retirement');
+  let found;
+  try { found = runHomeFor(project, id); } catch (e) { return refuse(`run ${id} cannot be read from Archon (${e.message})`); }
+  const bin = found?.bin ?? archonBin(project);
+  const env = found?.home ? { ...archonEnv(found.version ?? undefined), ARCHON_HOME: found.home } : archonEnv(activeRelease(project));
+  const detail = archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], STATUS_READ_MS, env);
+  if (!detail || typeof detail !== 'object') return refuse(`run ${id} cannot be read from Archon`);
+  if (detail.status !== 'paused' || currentWorkflow(detail.workflow_name) !== 'hornbook-task') return refuse(`run ${id} is a ${detail.status ?? 'unknown'} ${detail.workflow_name ?? 'unknown'} run, not a paused hornbook-task run`);
+  const named = taskOf(detail);
+  if (!task || named !== task) return refuse(`run ${id} works on ${named ?? 'no task'}, not ${task ?? 'a named task'}`);
+  const wt = typeof detail.working_path === 'string' ? detail.working_path : '';
+  if (!wt || !exists(wt)) return refuse(`run ${id} has no worktree to read`);
+  const dirs = ['--git-dir', '--git-common-dir'].map((flag) => git(wt, 'rev-parse', '--path-format=absolute', flag));
+  if (!dirs.every((r) => r.ok)) return refuse(`run ${id}'s worktree ${wt} cannot be read with git`);
+  if (dirs[0].stdout.trim() === dirs[1].stdout.trim() || fs.realpathSync(wt) === fs.realpathSync(project)) return refuse(`run ${id} works in ${wt}, not a linked run worktree (a --no-worktree run)`);
+  let status;
+  try { status = taskScript(project, ['status', task, '--no-fetch', '--json']); } catch (e) { return refuse(`task ${task} cannot be read (${String(e.message).split('\n')[0]})`); }
+  const proof = deliveryLaunchOf(project, id);
+  if (!proof?.version || !status?.version || proof.version === status.version) return refuse(`run ${id} is not shown to have started on an older version of ${task}`);
+  const branch = git(wt, 'branch', '--show-current').stdout.trim();
+  const head = git(wt, 'rev-parse', 'HEAD').stdout.trim();
+  if (!branch || !head) return refuse(`run ${id}'s worktree ${wt} has no readable branch or head`);
+  let route;
+  try { route = runRoute(project); } catch (e) { return refuse(`the workflow route cannot be read (${e.message})`); }
+  const pushed = pushRunHead(project, { id: task, head, runBranch: branch, status, route, proof });
+  if (pushed.outcome === 'refused') return refuse(`its commits were not delivered to hb/task/${task}: ${pushed.reason}`);
+  const dirty = git(wt, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all');
+  if (!dirty.ok) return refuse(`run ${id}'s worktree ${wt} has a git status that cannot be read`);
+  const files = dirty.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
+  if (files.length) return refuse(`run ${id}'s worktree ${wt} holds ${files.length} uncommitted file${files.length === 1 ? '' : 's'} (${files.slice(0, 20).join(', ')}), which workflow abandon would delete`);
+  const left = git(project, 'rev-list', head, '--not', route.ref(`hb/task/${task}`));
+  if (!left.ok || left.stdout.trim()) return refuse(left.ok ? `run ${id}'s branch ${branch} keeps commits hb/task/${task} lacks` : `run ${id}'s branch ${branch} cannot be compared with hb/task/${task}`);
+  archonTry(bin, project, ['workflow', 'abandon', id], STATUS_READ_MS, env);
+  const after = archonTry(bin, project, ['workflow', 'get', id, '--json'], STATUS_READ_MS, env)?.status ?? null;
+  if (!TERMINAL_RUN.includes(after)) return refuse(`run ${id} was asked to abandon, but Archon reports it ${after ?? 'unreadably'}, not settled`);
+  const line = { run: id, workflow: detail.workflow_name, retired: true, reason: SUPERSEDED, by, retiredAt: new Date().toISOString(), archonStatus: after };
+  appendRunsLine(project, line);
+  return { ...line, ...(pushed.outcome === 'pushed' && { delivered: pushed.commits }) };
+}
+
+// The run Archon names in its refusal of a start on a checkout another run holds (Archon 0.19.0, a start with --no-wait),
+// or null: { run, status }. Archon may print a short id; a single listed row it begins resolves it.
+const HOLD = /(?:Workflow already active on this path \(([a-z]+)\): \S+, run|This checkout is held by run) ([0-9a-f][0-9a-f-]{7,})/;
+export function heldCheckout(text, rows = []) {
+  const m = String(text ?? '').match(HOLD);
+  if (!m) return null;
+  const found = rows.filter((r) => typeof r?.id === 'string' && r.id.startsWith(m[2]));
+  const row = found.length === 1 ? found[0] : null;
+  return { run: row?.id ?? m[2], status: m[1] ?? row?.status ?? 'holding' };
+}
+// A fresh start a held checkout stopped (DH-2315): the holding run, its status and the command that clears it lead, so
+// the pump's 300-character need line keeps them, and the reason hb did not clear it follows.
+export const heldMessage = (run, status, task, actor, why) =>
+  `${run} (${status}) holds the checkout ${task} needs, so no fresh run started; clear it with hb run --cancel ${run} --as ${actor ?? '<you>'}, then start again; hb did not clear it: ${why}`;
+
 // Why a settled run's working folder cannot be retired away (DH-2163), or null: a linked run worktree holding uncommitted or
 // untracked files, or commits no branch other than the one it has checked out (local or remote-tracking) contains, or one
 // git cannot read. A missing folder holds nothing; a main checkout (a --no-worktree run) holds the person's work, not the run's.
@@ -3886,7 +3950,8 @@ export function retireSettledRun(project, { runId, actor, reason, runs, now = Da
   const oldRetirement = (row) => settledRunLine(row)?.verdict === 'retired' && row.archonStatus === undefined;
   const again = TERMINAL_RUN.includes(run.status) && mine.length > 0 && oldRetirement(mine.at(-1));
   // A finished run that runRows reads as started again after its last end is judged only from that last start (DH-2168).
-  const open = (rows) => { const st = runRows(rows).runs.get(id); return Boolean(st?.started && !st.ended); };
+  // Read without retirement lines, which runRows counts as an end (DH-2315): the loop below judges them itself.
+  const open = (rows) => { const st = runRows(rows.filter((row) => row.retired !== true)).runs.get(id); return Boolean(st?.started && !st.ended); };
   let from = 0;
   if (TERMINAL_RUN.includes(run.status) && open(mine)) for (from = mine.length; from > 0 && open(mine.slice(0, from)); from--);
   for (const row of mine.slice(from)) {

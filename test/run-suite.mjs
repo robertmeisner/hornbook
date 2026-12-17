@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { collectLeaks } from './process-leaks.mjs';
-import { fixturesFolder, prepareTestRoot, ramRoot, STAND_INS, standInKey, testRoot } from './test-root.mjs';
+import { diskRoot, fixturesFolder, prepareTestRoot, STAND_INS, standInKey, testRoot } from './test-root.mjs';
 import { storeDir } from '../src/util.mjs';
 
 export { testRoot };
@@ -474,12 +474,13 @@ export function runningSuites(dir) {
   return live;
 }
 
-// The start of a run on the RAM root clears what killed runs left there, which memory would otherwise hold until a reboot:
-// every entry over a day old, except the suite's own records, and in the stand-in folder every day-old entry other than the
-// current binary's copy (old copies under other keys and temporary files of interrupted copies). Fresh entries belong to
-// runs still going.
+// The start of a run clears what killed runs left on its root, and on the disk root as well when the root is in memory
+// (DH-2318): every entry over a day old, except the suite's own records and the reusable backlog fixture cache, and in the
+// stand-in folder every day-old entry other than the current binary's copy (old copies under other keys and temporary files
+// of interrupted copies). Fresh entries belong to runs still going. A root the caller names in HB_TEST_TMP is never cleared.
 const DAY_MS = 86400000;
-const KEPT = new Set(['running-suites', 'stall-dumps', 'test-durations', STAND_INS]);
+const KEPT = new Set(['running-suites', 'stall-dumps', 'test-durations', STAND_INS, 'backlog-fixtures']);
+export const scratchRoots = (env, root, home) => (env.HB_TEST_TMP ? [] : [...new Set([root, diskRoot(home)])]);
 export function clearOldScratch(root, now, current) {
   const old = (p) => { try { return fs.lstatSync(p).mtimeMs < now - DAY_MS; } catch { return false; } };
   const clear = (dir, keep) => {
@@ -619,8 +620,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // The fixture cache is named before the root replaces HB_TEST_TMP, and the root is made before anything under it (DH-1726).
   process.env.HB_TEST_FIXTURES ||= fixturesFolder(process.env, os.homedir());
   const root = prepareTestRoot(process.env, os.homedir());
-  if (!process.env.HB_TEST_TMP && root === ramRoot(process.getuid?.())) {
-    try { clearOldScratch(root, Date.now(), standInKey(process.execPath)); } catch (e) { console.error(`cannot clear old scratch in ${root}: ${e.message}`); }
+  for (const scratch of scratchRoots(process.env, root, os.homedir())) {
+    try { clearOldScratch(scratch, Date.now(), standInKey(process.execPath)); } catch (e) { console.error(`cannot clear old scratch in ${scratch}: ${e.message}`); }
   }
   const dir = path.join(root, 'running-suites');
   // This run's entry: its own reservation until the test process is started, then that process's entry.

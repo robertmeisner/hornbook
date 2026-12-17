@@ -19,6 +19,7 @@ import { REFUSALS } from './integrate.mjs';
 import { repositoryOf, taskIdInRun } from './task-launch.mjs';
 import { RELEASE_KINDS, releaseChanged, releasePlan, releaseRemove, runNeeds } from './clean-releases.mjs';
 import { COPY_KIND, copyChanged, copyPlan, copyRemove } from './clean-workflow-copies.mjs';
+import { engineLines, engineReport } from './clean-engines.mjs';
 
 const CANDIDATE = /^hb\/(?:task\/([^/]+)|[a-z][a-z0-9-]*-\d+)$/;
 // The project's own convention for a commit head; a receipt head of another shape names a branch.
@@ -501,15 +502,16 @@ function timer(progress) {
  * archive, a finished task's worktree kept only for its own commits, changes or an unfinished journal is listed for
  * removal after an archive (DH-1540); now is the clock for that. */
 export function cleanPlan(project, opts) {
-  const { remove, keep } = completePlan(project, opts);
-  return { remove, keep };
+  const { remove, keep, engines } = completePlan(project, opts);
+  return { remove, keep, engines };
 }
 
 // The plan plus what the removal needs to re-verify: origin's path when it is a directory (null for a URL, which is
 // re-read), the ledger commit the plan read, and the view of that commit a recheck starts from (origin's refs, task
 // files and receipts).
 // progress receives one `clean: <phase> <seconds>s` line as each phase ends (DH-1612). releases false (a run's retirement)
-// leaves old releases and builds (DH-2317) and the workflow copies of finished runs (DH-2320) unread.
+// leaves old releases and builds (DH-2317), the workflow copies of finished runs (DH-2320) and the report of
+// unused engine homes and programs (DH-2321, engines; it removes nothing) unread.
 function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {}, taskCache = 'read', releases = true } = {}) {
   const phase = timer(progress);
   const url = git(project, 'remote', 'get-url', 'origin');
@@ -756,6 +758,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     (why ? keep : remove).push({ kind: 'origin-branch', name, reason: why ?? `merged into ${mergedInto(sha)}`, sha });
   }
   phase('branches');
+  let engines;
   if (releases) {
     const r = releasePlan(project, { runs, verdicts: checked, foreign: (row) => foreignRun(row, own) });
     remove.push(...r.remove);
@@ -765,8 +768,10 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     remove.push(...c.remove);
     keep.push(...c.keep);
     phase('workflow-copies');
+    engines = engineReport(project, { listings, verdicts: checked, foreign: (row) => foreignRun(row, own) });
+    phase('engines');
   }
-  return { remove: order(remove), keep: order(keep), remote: {
+  return { remove: order(remove), keep: order(keep), engines, remote: {
     path: isPath ? path.resolve(project, originPath) : null, ledger: ledger ?? null,
     view: { origin, files: tasks?.files ?? new Map(), receipts: tasks?.receipts ?? [] },
   } };
@@ -774,14 +779,14 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
 
 const line = (verb, i) => `${verb} ${i.kind} ${i.name}: ${i.reason}`;
 
-export function formatClean({ remove, keep, removed = [], failed = [] }) {
+export function formatClean({ remove, keep, removed = [], failed = [], engines }) {
   const count = (k) => remove.filter((i) => i.kind === k).length;
   const sum = (k) => remove.filter((i) => i.kind === k).reduce((n, i) => n + (i.bytes ?? 0), 0);
   const bytes = sum('worktree');
   return [
     ...order([...remove.map((i) => ({ ...i, verb: 'remove' })), ...keep.map((i) => ({ ...i, verb: 'keep' }))]).map((i) => line(i.verb, i)),
     `total: remove ${count('worktree')} worktrees (${mb(bytes)} MB), ${count('branch')} branches, ${count('origin-branch')} origin branches${count('baseline-checkout') ? `, ${count('baseline-checkout')} baseline checkouts (${mb(sum('baseline-checkout'))} MB)` : ''}${count('temp-worktree') ? `, ${count('temp-worktree')} temp worktrees (${mb(sum('temp-worktree'))} MB)` : ''}${count('release') ? `, ${count('release')} releases (${mb(sum('release'))} MB)` : ''}${count('build') ? `, ${count('build')} builds (${mb(sum('build'))} MB)` : ''}${count(COPY_KIND) ? `, ${count(COPY_KIND)} workflow copies (${mb(sum(COPY_KIND))} MB)` : ''}; keep ${keep.length} items`,
-    ...removed.map(removedLine), ...failed.map((i) => line('failed', i)),
+    ...(engines ? engineLines(engines) : []), ...removed.map(removedLine), ...failed.map((i) => line('failed', i)),
   ].join('\n');
 }
 
@@ -1058,7 +1063,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
   const { remote } = plan;
   // only: the items one caller may touch (retireRun's one run); every other item is neither listed nor removed.
   const [remove, keep] = [plan.remove, plan.keep].map((items) => (only ? items.filter(only) : items));
-  print(formatClean({ remove, keep }));
+  print(formatClean({ remove, keep, engines: plan.engines }));
   beforeRemove({ remove, keep });
   const removed = [];
   const failed = [];
@@ -1152,5 +1157,5 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
     release?.();
   }
   phase('remove', ` (${removed.length} removed, ${failed.length} failed)`);
-  return { remove, keep, removed, failed };
+  return { remove, keep, removed, failed, engines: plan.engines };
 }

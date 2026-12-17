@@ -442,9 +442,14 @@ export default {
       if (!roleFor(model, t, 'po', actor.id)) throw refuse(`only the PO (${t.meta.po}) or a delegate recorded for that role may answer a finding`);
       if (d.stage === CLOSED) throw refuse(`${id} is closed; an answer counts only after hb task reopen ${id} --channel "<words>" --as <po>`);
       if (d.condition === 'PAUSED') throw refuse(`${id} is paused; an answer counts only after its PO resumes it`);
-      // A ref is "<receipt file>#<id>" or, for a run's receipt, "run:<run>:<node>#<id>"; only an open task finding can be answered.
-      const open = d.open.task.find((e) => [`${e.receipt}#${e.finding}`, ...d.toRecheck.filter((x) => x.receipt === e.receipt && x.finding === e.finding && x.run && x.node).map((x) => `run:${x.run}:${x.node}#${x.finding}`)].includes(opts.answers));
-      if (!open) throw refuse(`${opts.answers} names no open task finding of ${id}${d.open.task.length ? `; open: ${d.open.task.map((e) => `${e.receipt}#${e.finding}`).join(', ')}` : ''}`);
+      // A ref is "<receipt file>#<id>" or, for a run's receipt, "run:<run>:<node>#<id>"; only an open task finding, or a
+      // should finding listed as advice (DH-2310), can be answered.
+      const open = d.open.task.find((e) => [`${e.receipt}#${e.finding}`, ...d.toRecheck.filter((x) => x.receipt === e.receipt && x.finding === e.finding && x.run && x.node).map((x) => `run:${x.run}:${x.node}#${x.finding}`)].includes(opts.answers))
+        ?? d.advice.map((f) => ({ receipt: f.receipt, finding: f.id })).find((e) => {
+          const source = valid.find((r) => r.file === e.receipt);
+          return [`${e.receipt}#${e.finding}`, ...(source?.run && source?.node ? [`run:${source.run}:${source.node}#${e.finding}`] : [])].includes(opts.answers);
+        });
+      if (!open) throw refuse(`${opts.answers} names no open task finding of ${id}${d.open.task.length ? `; open: ${d.open.task.map((e) => `${e.receipt}#${e.finding}`).join(', ')}` : ''}${d.advice.length ? `; advice: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
       return { message: `PO answer for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: PO answer to ${opts.answers}: ${text}`)],
         newReceipt('answer', id, { receipt: open.receipt, finding: open.finding, taskVersion: t.version, text }, actor, 'po')] };
     });

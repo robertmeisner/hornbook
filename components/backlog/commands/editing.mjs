@@ -449,6 +449,10 @@ export default {
           const source = valid.find((r) => r.file === e.receipt);
           return [`${e.receipt}#${e.finding}`, ...(source?.run && source?.node ? [`run:${source.run}:${source.node}#${e.finding}`] : [])].includes(opts.answers);
         });
+      // A finding or advice entry of a counted code review or code recheck is not answered here (DH-2330).
+      const code = !open && valid.filter((r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code'))
+        .some((r) => [...(r.findings ?? []), ...(r.advice ?? [])].some((f) => [`${r.file}#${f.id}`, ...(r.run && r.node ? [`run:${r.run}:${r.node}#${f.id}`] : [])].includes(opts.answers)));
+      if (code) throw refuse(`${opts.answers} is a code finding; --answers answers task findings only, and code advice needs no answer: note it with hb task lesson "<text>" --task ${id} (without --answers); a code blocker is decided by an adjudication`);
       if (!open) throw refuse(`${opts.answers} names no open task finding of ${id}${d.open.task.length ? `; open: ${d.open.task.map((e) => `${e.receipt}#${e.finding}`).join(', ')}` : ''}${d.advice.length ? `; advice: ${d.advice.map((f) => `${f.receipt}#${f.id}`).join(', ')}` : ''}`);
       return { message: `PO answer for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: PO answer to ${opts.answers}: ${text}`)],
         newReceipt('answer', id, { receipt: open.receipt, finding: open.finding, taskVersion: t.version, text }, actor, 'po')] };

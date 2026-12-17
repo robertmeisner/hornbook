@@ -145,8 +145,10 @@ A new colour token that carries text joins these pairs in the test.
   panel headings) and `--weight-title` 700 (page titles, the brand, large figures). A view uses no other weight.
 - Uppercase is kept for short labels (stage names, side headings) with added letter spacing.
 - A view's style sets no raw px font size: it takes a `--text-*` token. `test/ui-shared-parts.test.mjs` counts the raw
-  sizes in each `src/ui-*.mjs` file and fails when a file holds more than its entry in its ceiling map; the entries fall
-  as views move onto the scale (DH-1881 to DH-1884).
+  sizes in each `src/ui-*.mjs` file and fails when a file holds more than its allowance: the larger of its entry in the
+  ceiling map and its count at the merge base of HEAD with `origin/<integration branch>`, so only sizes the change itself
+  adds fail (DH-2269). When git cannot read that merge base, the ceiling map applies alone. The entries fall as views move
+  onto the scale (DH-1881 to DH-1884).
 
 ## Parts
 

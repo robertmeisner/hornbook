@@ -114,6 +114,15 @@ test('--quick runs every test file in test/scan/ that QUICK does not name', () =
   assert.deepEqual(r.ran, [path.basename(QUICK[0]), 'extra.test.mjs'].sort());
 });
 
+test('--quick never writes HB_CHANGED_WHOLE_SUITE, so a lane runs its changed and full tiers (DH-2341)', () => {
+  const dir = fixture({ [QUICK[0]]: true, 'test/not-quick.test.mjs': true });
+  const whole = path.join(dir, 'whole-suite');
+  const r = run(dir, { HB_CHANGED_WHOLE_SUITE: whole }, '--quick');
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(r.ran, [path.basename(QUICK[0])]);
+  assert.equal(fs.existsSync(whole), false);
+});
+
 test('the quick tier takes test/scan/state-folder-literal.test.mjs from the folder, not from QUICK', () => {
   const file = 'test/scan/state-folder-literal.test.mjs';
   assert.ok(quickFiles(repo).includes(file));

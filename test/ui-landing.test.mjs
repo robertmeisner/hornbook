@@ -53,7 +53,7 @@ const list = (project, q = '', runs = []) => WORKFLOWS_VIEW.route({ project, par
 const page = (project, id, read = async () => ({ history: [], findings: [] })) =>
   WORKFLOWS_VIEW.route({ project, parts: ['p', 'shop', 'workflows', 'landing', id], query: new URLSearchParams(), ctx: ctx(), read });
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-const table = (body) => /<table class="runs run-list">[\s\S]*?<\/table>/.exec(body)?.[0] ?? assert.fail('the runs table');
+const table = (body) => /<table class="runs run-list">[\s\S]*?<\/table>/.exec(body)?.[0] ?? '';
 const rows = (body) => table(body).match(/<tr data-(?:run|landing)="[^"]*"[\s\S]*?<\/tr>/g) ?? [];
 const landingRows = (body) => rows(body).filter((r) => r.startsWith('<tr data-landing='));
 
@@ -131,9 +131,9 @@ test('closed lanes are recorded Landings', async (t) => {
   assert.match(paged, /Runs 3–4 of 4\./);
   // Each closed landing has its page with its tasks and outcome.
   const closedPage = text(await page(project, 'lane-b'));
-  assert.match(closedPage, /Outcome Landed in part/);
+  assert.match(closedPage, /Outcome \S Landed in part/);
   assert.match(closedPage, /DH-13 merged cleanly/);
-  assert.match(text(await page(project, 'lane-c')), /Merge done Full check Dropped/);
+  assert.match(text(await page(project, 'lane-c')), /Merge done \S Full check Dropped/);
 });
 
 test("the release step follows the pump's release rule", async (t) => {

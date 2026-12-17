@@ -11,6 +11,7 @@ import { currentWorkflow } from './names.mjs';
 import { FOLD_AT, age, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { badge, byStage, escapeHtml as esc, howLink, problems, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
+import { landingHref } from './ui-landing.mjs';
 import { runHref } from './ui-workflows.mjs';
 
 // DH-1371: below 760 px one stage at a time: a stage chip marks itself current and its column `shown`, with no jump.
@@ -118,13 +119,13 @@ export const stageCount = (stage, n) => stage === 'running-now' ? `${n} ${n === 
 
 // DH-1982: what is being worked on now: [{ id, line }], one per task with a run in progress (live, runsByTask), then one
 // per other task in the open landing (lane, laneState) unless that lane is landed and recorded, its line linked to the
-// Pipeline with the lane's stage and a clock from when it reached it.
+// landing page (DH-2275) with the lane's stage and a clock from when it reached it.
 export function runningNow(project, live, lane, now) {
   const items = [...(live ?? [])].map(([id, run]) => ({ id, line: liveLine(project, run, now) }));
   if (!lane?.lane || lane.recorded) return items;
   const since = Date.parse(lane.since);
   const clock = Number.isFinite(since) ? ` <time class="ticking" datetime="${new Date(since).toISOString()}">${duration(Math.max(0, now - since))}</time>` : '';
-  const line = `<a class="card-live" href="/p/${encodeURIComponent(project.key)}/pipeline" title="The open landing"><span class="live-dot" aria-hidden="true"></span>${esc(['landing', lane.stage].filter(Boolean).join(' · '))}${clock}</a>`;
+  const line = `<a class="card-live" href="${landingHref(project, lane.lane)}" title="The open landing"><span class="live-dot" aria-hidden="true"></span>${esc(['landing', lane.stage].filter(Boolean).join(' · '))}${clock}</a>`;
   const seen = new Set(items.map((i) => i.id));
   return [...items, ...(lane.steps ?? []).filter((s) => s?.task && !seen.has(s.task)).map((s) => ({ id: s.task, line }))];
 }

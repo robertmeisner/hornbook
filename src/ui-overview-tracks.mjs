@@ -1,11 +1,12 @@
 // DH-1779: the Overview's Running now shows all work in motion. Under each run's row one track of its steps in order,
 // each the shared step-state sign: from the step graph the page drew (the newest active runs a console draws), else
 // from the workflow's installed definition with only the step Archon's run list names given a state. A run with no task
-// is titled by the first sentence of its workflow's about, and the open lane gets its own row from laneState.
+// is titled by the first sentence of its workflow's about, and the open lane gets its own Landing row from laneState.
 import { runStep } from './run-step.mjs';
 import { SIGNS, chip, dash, escapeHtml as esc, signOf, taskLink } from './ui-components.mjs';
 import { duration, stateWord } from './ui-flow.mjs';
 import { laneState } from './lane.mjs';
+import { landingHref, landingStep } from './ui-landing.mjs';
 import { readDefinition } from './workflow-definitions.mjs';
 
 // DH-1937: an unread step's state in plain words, on its hover and in its bubble.
@@ -97,15 +98,16 @@ export function trackRow(key, run, drawn, definition, columns) {
   return `<tr class="ov-track" data-key="${esc(`track:${key}:${run.id}`)}"><td colspan="${columns}"><ol class="ov-steps" aria-label="Steps of ${esc(run.workflow_name ?? 'the run')}">${steps.map(step).join('')}</ol></td></tr>`;
 }
 
-// The open lane of a project: { row } (none without an open lane) or { note } when its state cannot be read.
+// The open lane of a project as its Landing row: { row } (none without an open lane) or { note } when its state cannot be
+// read. DH-2275: it names its current step and links the landing page.
 export function laneRow(p, columns, all, now) {
   let state;
   try { state = laneState(p.dir); } catch (e) { return { row: '', note: `${p.name}: the open lane's state cannot be read (${String(e?.message ?? e).split('\n')[0]})` }; }
   if (!state.lane) return { row: '' };
-  const since = Date.parse(state.since);
+  const since = Date.parse(state.since), step = landingStep(state);
   const clock = Number.isFinite(since) ? `<time class="ticking" datetime="${new Date(since).toISOString()}">${esc(duration(Math.max(0, now - since)))}</time>` : dash('the lane records no time for this stage');
   const tasks = state.steps.length ? `<ol class="ov-lane-tasks">${state.steps.map((s) => `<li>${taskLink(p.key, s.task)}</li>`).join('')}</ol>` : '<span class="ov-none">no task joined</span>';
-  return { row: `<tr class="ov-lane" data-key="${esc(`lane:${p.key}:${state.lane}`)}"><td colspan="${columns}"><div class="ov-lane-line"><strong>Open lane</strong>${all ? chip(p.name, 'ov-tag') : ''}${tasks}<span class="ov-lane-stage">${esc(state.stage)}</span>${clock}<a href="/p/${encodeURIComponent(p.key)}/pipeline">Pipeline</a></div></td></tr>` };
+  return { row: `<tr class="ov-lane" data-key="${esc(`lane:${p.key}:${state.lane}`)}"><td colspan="${columns}"><div class="ov-lane-line"><a class="ov-lane-name" href="${landingHref(p, state.lane)}">Landing</a>${all ? chip(p.name, 'ov-tag') : ''}${tasks}<span class="ov-lane-stage">${esc(`${step.name} · ${step.label}`)}</span>${clock}</div></td></tr>` };
 }
 
 // The track hangs under its run row; the line into the running step flows, only when motion is welcome.
@@ -136,5 +138,5 @@ table.ov-table tr.ov-track>td{padding-top:0}
 table.ov-table tr.ov-lane>td:first-child{box-shadow:inset 3px 0 0 var(--chroma-2)}
 .ov-lane-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
 .ov-lane-tasks{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 8px}
-.ov-lane-stage{font-weight:600}
+.ov-lane-name{font-weight:600}.ov-lane-stage{font-weight:600}
 `;

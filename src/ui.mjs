@@ -224,6 +224,7 @@ const frameOf = (state, running, all = false, project = null) => ({ views: state
 function missing(parts, message = '') {
   const [, , view, sub, name] = parts;
   if (sub === 'run' && name !== undefined) return `run ${name}`;
+  if (sub === 'landing' && name !== undefined) return `landing ${name}`;
   if (view === 'task' && /no task /.test(message)) return `task ${sub}`;
   if (view === 'decision' && /no decision /.test(message)) return `decision ${sub}`;
   if (message === 'No such workflow.') return `workflow ${name}`;
@@ -324,7 +325,7 @@ function handler(state) {
     } catch (e) {
       const message = String(e.message);
       try {
-        if (/task: no task|no task |no decision |^No such run\.$|^No such workflow\.$/.test(message)) await notFound(state, res, method, project, parts, missing(parts, message));
+        if (/task: no task|no task |no decision |^No such run\.$|^No such workflow\.$|^No such landing\.$/.test(message)) await notFound(state, res, method, project, parts, missing(parts, message));
         else send(res, 500, `<!doctype html><p>${escapeHtml(e.message)}</p>`, 'GET');
       } catch { /* the connection is already gone */ }
     } finally {

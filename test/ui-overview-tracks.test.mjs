@@ -151,18 +151,19 @@ const lane = (extra = {}) => ({
   conflicts: [], ...extra,
 });
 
-test('the open lane is its own Running now row: tasks in lane order, its stage, a counting clock and the Pipeline link', async () => {
+test('the open lane is its own Running now row: tasks in lane order, its step, a counting clock and the landing page link', async () => {
   const body = running(await render(fixture({ lane: lane() })));
   assert.ok(!body.includes('Nothing running.'), 'the lane alone keeps the panel open');
   const row = rowOf(body, 'lane:shop:lane-7');
-  assert.ok(row, 'the Open lane row');
+  assert.ok(row, 'the Landing row');
   assert.match(row, /^<tr class="ov-lane"/);
-  assert.match(row, /Open lane/);
+  assert.match(row, />Landing<\/a>/);
   const a = row.indexOf('href="/p/shop/task/DH-3"'), b = row.indexOf('href="/p/shop/task/DH-4"');
   assert.ok(a >= 0 && a < b, 'both tasks link, in lane order');
-  assert.match(row, /<span class="ov-lane-stage">prepared<\/span>/, 'the recorded stage');
+  assert.match(row, /<span class="ov-lane-stage">Full check · Waiting for checks<\/span>/, 'the current step');
   assert.ok(row.includes(`<time class="ticking" datetime="${new Date(T0 - 5 * MIN).toISOString()}">15 min 00 s</time>`), 'a clock counting from the lane\'s time');
-  assert.match(row, /href="\/p\/shop\/pipeline"/, 'a link to the Pipeline page');
+  assert.match(row, /href="\/p\/shop\/workflows\/landing\/lane-7"/, 'a link to the landing page');
+  assert.ok(!row.includes('/pipeline'), 'no Pipeline link');
   assert.match(row, /<span class="ov-tag">shop<\/span>/, 'All projects names the project');
 });
 

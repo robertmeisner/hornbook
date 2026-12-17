@@ -35,6 +35,7 @@ const STALE = {
   '/p/shop/decision/nope': { what: 'decision nope', back: '/p/shop/decisions' },
   '/p/shop/workflows/def/nope': { what: 'workflow nope', back: '/p/shop/workflows' },
   '/p/shop/workflows/run/not-a-run-id': { what: 'run not-a-run-id', back: '/p/shop/workflows' },
+  '/p/shop/workflows/landing/no-lane': { what: 'landing no-lane', back: '/p/shop/workflows' },
   '/p/shop/open/nope': { what: 'this page', back: '/p/shop/overview' },
   '/p/shop/improvements/run/old-run': { what: 'run old-run', back: '/p/shop/improvements' },
 };

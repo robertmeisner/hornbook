@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.621.
+Applies to builder 0.12.622.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -109,7 +109,6 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Which workflow for which job](guide/runs.md#which-workflow-for-which-job)
   - [Running hb inside a workflow node](guide/runs.md#running-hb-inside-a-workflow-node)
   - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on)
-  - [Replaying recent runs under a release](guide/runs.md#replaying-recent-runs-under-a-release)
   - [Measuring what each rule and skill is worth](guide/runs.md#measuring-what-each-rule-and-skill-is-worth)
   - [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
   - [Model cohorts and cross-cohort views](guide/runs.md#model-cohorts-and-cross-cohort-views)
@@ -401,6 +400,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [What is left out](guide/live-sessions.md#what-is-left-out)
   - [Handing over](guide/live-sessions.md#handing-over)
 - [`guide/pump-resume-answered.md`](guide/pump-resume-answered.md): When a build of a task stopped to ask the coordinator something and failed, and the PO has since recorded an answer for every item it asked, [`hb pump`](guide/parallel.md#keeping-the-places-full) continues that build by itself, as the same run, once, as it does for a build that paused to ask.
+- [`guide/replay.md`](guide/replay.md): `hb replay` checks, without calling any model or service, whether a release would judge this project's recent runs the way they were judged; this page gives its options and what it compares.
 
 ## Subscription quota
 

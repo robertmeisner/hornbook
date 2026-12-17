@@ -137,7 +137,7 @@ const SIDEBAR = (() => {
 })();
 
 test('criterion 3: Help lists its view cards in the sidebar order, then the Manual, with no card about Help', () => {
-  assert.deepEqual(SIDEBAR, ['overview', 'workflows', 'pipeline', 'tasks', 'docs', 'decisions', 'metrics', 'setup', 'improvements']);
+  assert.deepEqual(SIDEBAR, ['overview', 'workflows', 'tasks', 'docs', 'decisions', 'metrics', 'setup', 'improvements']);
   const help = HELP_VIEW.route({ project: { key: 'shop' }, parts: ['p', 'shop', 'help'], named: [], views: REGISTERED });
   const cards = [...help.matchAll(/<article class="help-card"><h3><a href="\/p\/shop\/([^"]+)">/g)].map((m) => m[1]);
   assert.deepEqual(cards, [...SIDEBAR, 'manual'], 'one card per sidebar view in its order, the Manual last');

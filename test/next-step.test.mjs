@@ -618,6 +618,10 @@ test('hb brief --as under a release whose task script has no start screen says w
 
 test('under a release older than this hb, brief and start name no role skill and give the update in one line', () => {
   const { project } = fixtures.ready();
+  // The current release, whose start command sits in commands/reading.mjs, is not called older (DH-2298).
+  const current = spawnSync(process.execPath, [HB, 'start', '--as', 'codex:w1', '--project', project], { encoding: 'utf8', windowsHide: true });
+  assert.equal(current.status, 0, current.stderr);
+  assert.ok(!current.stdout.includes(OLDER_RELEASE), current.stdout);
   // An older task script: its start screen has no implementer field and no required skills.
   fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `const a = process.argv.slice(2);
 if (a[0] !== 'start') process.exit(1);

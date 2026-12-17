@@ -52,6 +52,22 @@ To restore a run, unpack its archive into an empty folder with `tar -xzf <run-id
 
 `hb profile`, `hb runs report`, `hb metrics` and `hb ui` read an archived run as a missing record, as they read any run whose files are gone.
 
+## Workflow copies of finished runs
+
+Archon keeps the workflow files each run started with in `<engine home>/workspaces/<owner>/<repo>/workflow-source/runs/<run id>`: older engines a full copy of about 2 MB, engines from 0.18.0 a small link into a `store/` folder beside it. The copies stay after the run ends. `hb clean` looks in every known engine home (the Archon base and each `<base>/hornbook-engines/<version>`) for the copies of runs a line of this project's `runs.jsonl` names, and lists each, in its own `clean: workflow-copies` progress phase, with its run id and size. A folder of a run this project never recorded belongs to another project and is never listed.
+
+A copy is listed for removal when its run's last verdict is passed, or is blocked, interrupted, retired or repaired and the run can no longer be continued: its home's Archon run list does not name it, Archon no longer has it failed, or its worktree is gone. It is kept, with the reason, when:
+
+- hb has not recorded a verdict for the run;
+- Archon lists the run pending, queued, running or paused;
+- the run is failed and its worktree exists, so `hb run --resume` may still continue it;
+- the run has an unresolved operator stop;
+- its home has no engine program here, or hb did not read that home's run list, so hb cannot tell whether the run can be continued.
+
+`hb clean --yes` reads the verdicts, the operator stops and every home's run list again before the first copy goes, and reports a copy whose run changed since the listing as failed instead of removing it. A link is removed as the link: the `store/` it points into is never changed. A run list that cannot be read stops `hb clean` before it lists anything, as it does for worktrees. A run's own retirement after its check (`hb run --check`) never looks at the copies, so a check neither walks nor sizes them.
+
+A run whose copy is gone is not proved again by a later check: before it records a verdict, `hb run --check` may read the copy to prove an older run's billing cohort or a groom's surfaces, but a copy goes only after the verdict is recorded, and a repeated check records nothing new. Run artifacts, logs, `runs.jsonl`, `archon.db`, the engine homes and programs and the shared `store/` stay.
+
 ## When the journal blocks work
 
 A damaged entry anywhere in `.hornbook/runs.jsonl` (legacy `.harness/runs.jsonl`) can hide a launch. The refusal gives the path, line number counting from one and byte count. A valid entry appended later leaves the damaged line in place. A complete final object needs no trailing newline.

@@ -688,15 +688,21 @@ export default {
 
   interpret(opts) {
     const id = opts._[0], actor = makeActor(opts, call.env);
+    const usage = 'usage: interpret <id> --run R --question Q (--criterion N --answer A [--criterion M --answer B ...] --widen-scope no | --done D) --as <po>';
     if (opts.widenScope === 'yes') throw refuse('an answer that widens scope needs hb task scope-change');
-    if (!opts.run || !opts.question?.trim() || !(opts.done === undefined ? opts.widenScope === 'no' && opts.answer?.trim() && /^[1-9][0-9]*$/.test(opts.criterion ?? '') : opts.done?.trim() && opts.criterion === undefined && opts.answer === undefined && (opts.widenScope === undefined || opts.widenScope === 'no'))) throw new Error('usage: interpret <id> --run R --question Q (--criterion N --answer A --widen-scope no | --done D) --as <po>');
+    // The i-th --criterion pairs with the i-th --answer; no pair at all means a --done answer.
+    const nums = [opts.criterion ?? []].flat(), answers = [opts.answer ?? []].flat();
+    if (!opts.run || !opts.question?.trim() || !(opts.done === undefined ? opts.widenScope === 'no' && nums.length && nums.length === answers.length && answers.every((a) => a?.trim()) && nums.every((n) => /^[1-9][0-9]*$/.test(n)) : opts.done?.trim() && !nums.length && !answers.length && (opts.widenScope === undefined || opts.widenScope === 'no'))) throw new Error(usage);
+    const picked = nums.map(Number);
+    if (new Set(picked).size !== picked.length) throw refuse('each --criterion may appear once in a call');
     const res = write(opts, actor, (model) => {
       const t = task(model, id), valid = countedReceipts(model, id).valid;
       if (!roleFor(model, t, 'po', actor.id)) throw refuse('only the PO or its recorded delegate may interpret a criterion');
       if (model.derived(id).condition === 'PAUSED') throw refuse(`${id} is paused`);
-      const criterion = Number(opts.criterion);
-      if (opts.done === undefined && !t.sections.acceptance?.[criterion - 1]) throw refuse('criterion does not exist on the current task version');
-      if (valid.some((r) => r.type === 'interpretation' && r.run === opts.run && r.question === opts.question)) throw refuse('this question already has a decision; use scope-change for a new answer');
+      if (picked.some((n) => !t.sections.acceptance?.[n - 1])) throw refuse('criterion does not exist on the current task version');
+      // A done answer stands alone on its item; criterion answers may add criteria the item has no decision for yet.
+      const earlier = valid.filter((r) => r.type === 'interpretation' && r.run === opts.run && r.question === opts.question);
+      if (earlier.some((r) => opts.done !== undefined || r.done !== undefined || picked.includes(Number(r.criterion)))) throw refuse('this question already has a decision; use scope-change for a new answer');
       const lines = readRunJournal(call.project, id);
       let record, provenance, diagnostic, context, pending = [], paused = false;
       try {
@@ -724,9 +730,11 @@ export default {
         ? provenance?.run === opts.run && criteria?.id === id && pinned
         : record.run === opts.run && ['failed', 'completed', 'cancelled'].includes(record.status) && Number.isFinite(Date.parse(record.completedAt)) && criteria?.id === id && pinned;
       if (context.id !== id || !versions.includes(context.version) || !identified || !questions.includes(opts.question)) throw refuse('the run does not contain that coordinator item on the current task version');
-      return { message: `Interpret criterion for ${id}`, changes: [newReceipt('interpretation', id, { taskVersion: t.version, run: opts.run, question: opts.question, ...(opts.done === undefined ? { criterion, answer: opts.answer } : { done: opts.done }) }, actor, 'po')] };
+      const fields = { taskVersion: t.version, run: opts.run, question: opts.question };
+      const changes = opts.done === undefined ? picked.map((criterion, i) => newReceipt('interpretation', id, { ...fields, criterion, answer: answers[i] }, actor, 'po')) : [newReceipt('interpretation', id, { ...fields, done: opts.done }, actor, 'po')];
+      return { message: `Interpret criterion for ${id}`, changes };
     });
-    print(opts, { id, ledger: res.commit }, `Interpretation recorded for ${id}.`);
+    print(opts, { id, ledger: res.commit }, `Interpretation recorded for ${id}${picked.length ? ` (criteri${picked.length > 1 ? 'a' : 'on'} ${picked.join(', ')})` : ''}.`);
   },
 
   // The selected findings and coverage a hornbook-recheck run captures (read only).

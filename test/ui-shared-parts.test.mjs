@@ -2,6 +2,7 @@
 // rules in the shell's base style take size, weight, spacing and corners from the tokens alone, and no src/ui-*.mjs file
 // adds a raw px font size beyond its entry in the ceiling map below.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import test from 'node:test';
 import { badge, details, fold, label, panel, tabs, taskLink } from '../src/ui-components.mjs';
@@ -71,30 +72,62 @@ test('the token check refuses the badge rule as it was before the shared parts',
 
 // A raw px font size is a `font-size:` declaration whose value holds a px number, counted once per declaration (the same
 // pattern as `grep -oE 'font-size:[^;}"]*[0-9]px'`). Each sibling task that moves its views onto the size tokens removes
-// its group's entries; a file without an entry may hold none.
+// its group's entries. A file may hold the larger of its entry and its count at the merge base of HEAD with
+// origin/<integration branch>, so only growth the change itself makes fails (DH-2269); when git cannot read that base, the
+// ceiling map applies alone, and a file without an entry may hold none.
 const RAW_SIZE = /font-size:[^;}"]*[0-9]px/g;
 const CEILING = {
   // The page frame keeps only the Green h1 size test/ui-design-tokens.test.mjs pins (DH-1884)
   'ui-shell.mjs': 1,
 };
 const rawSizes = (text) => (text.match(RAW_SIZE) ?? []).length;
-const overCeiling = (file, text) => rawSizes(text) > (CEILING[file] ?? 0);
+const allowance = (file, base) => Math.max(CEILING[file] ?? 0, base ?? 0);
+const overCeiling = (file, text, base) => rawSizes(text) > allowance(file, base);
 const SRC = new URL('../src/', import.meta.url);
+const UI_FILES = fs.readdirSync(SRC).filter((f) => /^ui-.*\.mjs$/.test(f));
+
+// Each ui file's raw size count at the merge base, in two git processes (merge-base, then one cat-file --batch); a file
+// missing there counts 0, and any git failure gives null.
+function baseCounts(files) {
+  try {
+    const git = (args, input) => execFileSync('git', args, { cwd: SRC, input, stdio: ['pipe', 'pipe', 'ignore'], maxBuffer: 1 << 28, windowsHide: true });
+    const base = git(['merge-base', 'HEAD', `origin/${process.env.HB_INTEGRATION_BRANCH || 'main'}`]).toString().trim();
+    const out = git(['cat-file', '--batch'], files.map((f) => `${base}:src/${f}\n`).join(''));
+    const counts = {};
+    let at = 0;
+    for (const f of files) {
+      const nl = out.indexOf(10, at);
+      const [, type, size] = out.toString('utf8', at, nl).split(' ');
+      at = nl + 1;
+      if (type === 'missing') { counts[f] = 0; continue; }
+      if (type !== 'blob') return null;
+      counts[f] = rawSizes(out.toString('utf8', at, at + Number(size)));
+      at += Number(size) + 1;
+    }
+    return counts;
+  } catch {
+    return null;
+  }
+}
+const BASE = baseCounts(UI_FILES);
 
 test('no src/ui-*.mjs file holds more raw px font sizes than its ceiling', () => {
-  const files = fs.readdirSync(SRC).filter((f) => /^ui-.*\.mjs$/.test(f));
+  const files = UI_FILES;
   assert.ok(files.length >= 20, 'the ui files are read');
   for (const f of Object.keys(CEILING)) assert.ok(files.includes(f), `the ceiling map names an existing file: ${f}`);
   for (const f of files) {
     const text = fs.readFileSync(new URL(f, SRC), 'utf8');
-    assert.ok(!overCeiling(f, text), `${f} holds ${rawSizes(text)} raw px font sizes, over its ceiling of ${CEILING[f] ?? 0}; use a --text-* token`);
+    const base = BASE?.[f];
+    const from = (base ?? 0) > (CEILING[f] ?? 0) ? `its count at the merge base, ${base}` : `its ceiling of ${CEILING[f] ?? 0}`;
+    assert.ok(!overCeiling(f, text, base), `${f} holds ${rawSizes(text)} raw px font sizes, over ${from}; use a --text-* token`);
   }
 });
 
 test('the ceiling catches one added raw font size', () => {
   const text = fs.readFileSync(new URL('ui-tasks.mjs', SRC), 'utf8');
-  assert.ok(!overCeiling('ui-tasks.mjs', text), 'the file as it is stays under its ceiling');
-  assert.ok(overCeiling('ui-tasks.mjs', `${text}\n.x{font-size:15px}`), 'one added font-size:15px is caught');
+  const base = BASE?.['ui-tasks.mjs'];
+  assert.ok(!overCeiling('ui-tasks.mjs', text, base), 'the file as it is stays within its allowance');
+  assert.ok(overCeiling('ui-tasks.mjs', `${text}\n.x{font-size:15px}`, base), 'one added font-size:15px is caught');
   assert.ok(overCeiling('ui-new.mjs', '.x{font-size:15px}'), 'a file without an entry may hold none');
   assert.equal(rawSizes('h1{font-size:clamp(24px,1.2vw + 13px,30px)}.y{font-size:var(--text-sm)}'), 1, 'a declaration counts once, a token not at all');
 });

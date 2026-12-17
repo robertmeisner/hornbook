@@ -143,7 +143,7 @@ test('AC3: a passed run\'s link into the store goes as the link; the store file 
   assert.ok(!copies([...r.remove, ...r.keep]).some((i) => i.path === other), 'another project\'s copy is never listed');
 });
 
-test('AC4: a run Archon lists as running before removal keeps its copy and is reported failed; a run\'s retirement touches no copy', (t) => {
+test('AC4: a run Archon lists as running before removal keeps its copy and is reported failed', (t) => {
   const f = fixture(t);
   f.run(1, { verdict: 'blocked', status: 'failed', working_path: f.gone });
   const blocked = f.copy(1, ACTIVE);
@@ -156,13 +156,15 @@ test('AC4: a run Archon lists as running before removal keeps its copy and is re
   assert.deepEqual(copies(r.removed), []);
   assert.deepEqual(r.failed.map((i) => [i.path, i.reason]), [[blocked, `Archon lists run ${id(1)} as running since the listing`]]);
   assert.ok(present(blocked));
+});
 
-  // A passed run with its worktree retires it; every copy, its own included, stays.
-  const branch = 'hb/hornbook-task-2';
+test('AC4: a run\'s retirement after its check leaves every workflow copy, its own included', (t) => {
+  const f = fixture(t);
+  f.run(1, { verdict: 'blocked', status: 'failed', working_path: f.gone });
+  const blocked = f.copy(1, ACTIVE);
   const wt = path.join(f.home(ACTIVE), 'workspaces/o/r/worktrees/task-2');
-  git(f.project, 'worktree', 'add', '-q', '-b', branch, wt, 'main');
+  git(f.project, 'worktree', 'add', '-q', '-b', 'hb/hornbook-task-2', wt, 'main');
   const real = fs.realpathSync(wt);
-  f.list(ACTIVE, { id: id(1), workflow_name: 'hornbook-task', status: 'failed', working_path: f.gone });
   f.run(2, { working_path: real });
   const own = f.copy(2, ACTIVE);
   const lines = retireRun(f.project, id(2), real);

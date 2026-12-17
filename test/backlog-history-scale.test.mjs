@@ -64,7 +64,7 @@ describe('the cost of a command does not grow with the history', () => {
     const asked = gits.filter((g) => ['ls-tree', 'log', 'rev-list'].includes(g.args[0]) && g.args.some((a) => past.has(a)));
     assert.deepEqual(asked, []);
     const dir = path.join(cacheRoot(project), fs.readdirSync(cacheRoot(project))[0]);
-    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith('snapshot-')), [`snapshot-${tip}.json`]);
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.startsWith('files-')), [`files-${tip}.bin`]);
     // The answers the lookups gave are kept, under their own kinds.
     const answers = Object.keys(JSON.parse(fs.readFileSync(path.join(dir, 'answers.json'), 'utf8')));
     assert.ok(answers.filter((k) => k.startsWith('o:')).length >= 20, answers.length);

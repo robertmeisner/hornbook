@@ -203,7 +203,7 @@ describe('runSync and run', () => {
     assert.equal(second.ledger, tipOf(project));
     assert.ok(second.tasks.some((t) => t.title === 'From the other clone'));
     const cacheRoot = path.join(commonDir(project), 'hb/cache');
-    assert.ok(fs.readdirSync(cacheRoot).some((d) => fs.existsSync(path.join(cacheRoot, d, `snapshot-${first.ledger}.json`))), 'the first call left its snapshot on disk');
+    assert.ok(fs.readdirSync(cacheRoot).some((d) => fs.existsSync(path.join(cacheRoot, d, `files-${first.ledger}.bin`))), 'the first call left its file list on disk');
   });
 
   test('a note comes before the result, from the program into one file and through the writers', () => {

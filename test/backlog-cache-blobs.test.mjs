@@ -95,15 +95,18 @@ test('each file\'s text is stored once, in hb/blobs/, after reads at three ledge
     return dir;
   };
   const versions = [1, 2, 3, 4, 5].map(copy);
+  const ledgers = new Set();
   const read = (script) => {
     const res = spawnSync(process.execPath, [path.join(script, 'task.mjs'), 'list', '--json', '--no-fetch'], { cwd: project, encoding: 'utf8', env: { ...process.env, HB_ACTOR: '', HB_PROJECT: project }, windowsHide: true });
     assert.equal(res.status, 0, res.stderr);
     assert.ok(!res.stdout.includes(MARKER));
+    ledgers.add(JSON.parse(res.stdout).ledger);
   };
   for (let n = 1; n <= 3; n++) {
     casWrite(project, () => ({ message: `commit ${n}`, changes: new Map([...(n === 1 ? [['notes/marker.txt', `${MARKER}\n`]] : []), [`notes/n${n}.txt`, `${n}\n`]]) }));
     for (const v of versions) read(v);
   }
+  assert.equal(ledgers.size, 3);
   const holding = files(hbDir(project)).filter((f) => fs.readFileSync(f).includes(MARKER)).map((f) => path.relative(hbDir(project), f));
   assert.equal(holding.length, 1, holding.join('\n'));
   assert.match(holding[0], /^blobs\//);

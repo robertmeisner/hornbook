@@ -135,6 +135,8 @@ const linesOf = (res) => String(res.stdout ?? '').replace(/\r?\n$/, '').split('\
 // The last good summary, saved in the user store (never in project state) so a live read that times out on a busy machine
 // still shows one, with its age (DH-1345). A failed save, read or refresh never changes the hook's output or exit status.
 const REFRESH_GAP = 5 * 60000, REFRESH_CAP = 10 * 60000;
+// A warm read took 7.4 to 9.3 s at load 19 to 23, and a first read on a new ledger commit adds its snapshot (DH-2303).
+const LIVE_LIMIT = 20000;
 function savedFile(project) {
   const home = process.env.HB_HOME ?? homedir();
   assertSeparate(project, home); // the home folder as the project, or a store inside project state: nothing is saved there
@@ -174,7 +176,7 @@ function startRefresh(project) {
 function summary() {
   if (process.env.HB_READONLY !== undefined) return null; // before stateFolder: a node needs no summary, so no refusal either
   const project = process.env.CLAUDE_PROJECT_DIR || process.cwd();
-  const res = brief(project, (process.env.NODE_TEST_CONTEXT && Number(process.env.HB_BRIEF_TIMEOUT_MS)) || 8000);
+  const res = brief(project, (process.env.NODE_TEST_CONTEXT && Number(process.env.HB_BRIEF_TIMEOUT_MS)) || LIVE_LIMIT);
   if (!res) return null;
   if (res.status === 0) {
     const lines = linesOf(res);

@@ -55,7 +55,7 @@ test("an open lane's conflict marks its card", () => {
   const dir = fixture({ lane: openLane(['DH-1'], [{ task: 'DH-3', files: ['src/a.mjs', 'docs/b.md'], record: 'hand-off.md', at: ago(2) }]) });
   const body = board(dir, [task('DH-1'), task('DH-3'), task('DH-4')]);
   const mark = card(body, 'DH-3');
-  assert.match(text(mark), /in conflict on src\/a\.mjs docs\/b\.md · left out 2h ago/);
+  assert.match(text(mark), /in conflict · left out 2h ago on src\/a\.mjs docs\/b\.md/);
   assert.match(mark, /<time datetime="2026-12-10T10:00:00.000Z" title="10 Dec 2026, 10:00 UTC">2h ago<\/time>/, 'the exact UTC time on hover');
   assert.doesNotMatch(mark, /ready to land/);
   assert.match(text(card(body, 'DH-4')), /ready to land/, 'a task the lane did not leave out is ready');
@@ -67,7 +67,7 @@ test("a recent closed lane's conflict marks its card", () => {
     { task: 'DH-11', files, at: ago(5) }, { task: 'DH-12', files: ['w.mjs'], at: ago(25) }] }];
   const body = board(fixture({ closed }), [task('DH-11'), task('DH-12')]);
   const mark = card(body, 'DH-11');
-  assert.match(text(mark), /in conflict on .* · left out 5h ago/);
+  assert.match(text(mark), /in conflict · left out 5h ago on /);
   // A long file list folds, never cut off: every file is in the card.
   for (const f of files) assert.ok(mark.includes(`<code>${f}</code>`), `${f} is listed`);
   assert.match(mark, /<details class="fold"><summary>[^<]*more[^<]*<\/summary>/, 'the files past the first few fold');

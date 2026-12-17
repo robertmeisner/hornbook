@@ -21,6 +21,7 @@ import { readRunJournal, rounds, runJournalRows, runRecordReader } from './runs.
 import { bareFileName } from './util.mjs';
 import { sharedTranscriptReads } from './evidence.mjs';
 import { activeWallMs } from './run-wall.mjs';
+import { readJevAdvice } from './metrics-jev.mjs';
 
 export const NS_PER_MS = 1000000n;
 export const DAY = 86400000n * NS_PER_MS;
@@ -284,7 +285,7 @@ export function readMetricSources(project, activation = readMetricActivations(pr
     const usage = runUsage(record, [...launchTasks.get(entry.run) ?? [], ...receipts.links.get(entry.run) ?? [], provenanceTask]);
     const wallMs = completedAt !== null && completedAt > startedAt ? activeWallMs(record) : null;
     runs.push({ run: entry.run, profile, workflow, workflowRaw: label(record.workflow) ?? label(entry.workflow), bindings: object(record.bindings) ? record.bindings : null, startedAt, completedAt, verdict: entry.verdict, release, task, toolEvidence, pool, usage, wallMs,
-      timing: readBuildTiming(artifactsDir, entry.run), steps: readStepTiming(record, usage.nodes),
+      timing: readBuildTiming(artifactsDir, entry.run), steps: readStepTiming(record, usage.nodes), jevAdvice: readJevAdvice(artifactsDir),
       // Review rounds and the check-inapplicability declaration are read here, so the build measures share runs report's rule.
       rounds: rounds(workflow, record), checkApplicable: record.checksNotApplicable?.state !== 'not-applicable' });
   }
@@ -496,6 +497,7 @@ function baseCells({ measureId, dimensions: d, value, sampleSize, eligibleCount,
 export function cells(row) {
   const out = baseCells(row);
   if ('missingCount' in row) out.push(`missing ${row.missingCount ?? 'unknown'}`);
+  if (row.measureId === 'quality.jev_advice') out.push(`not called ${row.notCalled}, questions ${row.questions}`);
   if (row.size !== undefined) { out[1] += ', Size'; out[2] += `, ${textLabel(row.size)}`; }
   return out;
 }

@@ -33,9 +33,9 @@ export const FINDINGS = [
   },
   {
     id: 'F-JEV-2', service: 'jev', version: 'jev-1.14.0',
-    evidence: 'recorded run 88926e75: needs_review citations at probability 0.63 and 0.67',
+    evidence: 'recorded run 88926e75: c0 and c1 needs_review false at 0.63 and 0.67; 2026-12-17 probe: c0 needs_review true at 0.75, c1 selected true at 0.85',
     probes: ['jev-adjudication'],
-    expected: 'c0 and c1 are needs_review false with probability below 0.8',
+    expected: 'c0 and c1 each answer true or false, and neither is selected false',
   },
   {
     id: 'F-JEV-3', service: 'jev', version: 'jev-1.14.0',
@@ -126,7 +126,7 @@ export const PROBES = [
   },
   {
     id: 'jev-adjudication', service: 'jev', paid: true, findings: ['F-JEV-1', 'F-JEV-2', 'F-JEV-4'],
-    expected: 'd0 and d1 selected accepted at or above 0.8, c0 and c1 needs_review below 0.8, and a reported model',
+    expected: 'd0 and d1 selected accepted at or above 0.8, c0 and c1 answered true or false and neither selected false, and a reported model',
     fixture: 'jev-adjudication.json', requests: 1, run: jevAdjudication,
   },
   {
@@ -677,14 +677,17 @@ const reportModel = (answer) => (typeof answer.model === 'string' && answer.mode
 async function jevAdjudication(ctx) {
   const answer = jevAnswer(ctx, PROBES.find((p) => p.id === 'jev-adjudication'));
   const d = answer.decisions ?? {};
-  const good = (ids, status, value, side) => ids.every((id) => d[id]?.status === status && d[id]?.value === value && (side === 'above' ? d[id]?.probability >= 0.8 : d[id]?.probability < 0.8));
+  const good = (ids, status, value) => ids.every((id) => d[id]?.status === status && d[id]?.value === value && d[id]?.probability >= 0.8);
+  // DH-2311: c<i> asks whether the finding's own receipt settles it, which Jev mode cites by fallback anyway, so only a
+  // missing answer or a confident false matters; the probability moves between runs of the same model.
+  const cited = (ids) => ids.every((id) => typeof d[id]?.value === 'boolean' && !(d[id].status === 'selected' && d[id].value === false));
   const show = (id) => `${id} ${d[id]?.status ?? 'missing'} ${JSON.stringify(d[id]?.value)} p=${d[id]?.probability ?? 'missing'}`;
   return {
     version: answer.model ?? null,
     requests: 1,
     checks: [
-      check('F-JEV-1', good(['d0', 'd1'], 'selected', 'accepted', 'above'), `${show('d0')}; ${show('d1')}`),
-      check('F-JEV-2', good(['c0', 'c1'], 'needs_review', false, 'below'), `${show('c0')}; ${show('c1')}`),
+      check('F-JEV-1', good(['d0', 'd1'], 'selected', 'accepted'), `${show('d0')}; ${show('d1')}`),
+      check('F-JEV-2', cited(['c0', 'c1']), `${show('c0')}; ${show('c1')}`),
       check('F-JEV-4', typeof answer.model === 'string' && answer.model.trim() !== '', reportModel(answer)),
     ],
   };

@@ -26,6 +26,7 @@ import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
 import { movesLines, nextMoves, pluginRefusal } from './brief-moves.mjs';
 import { economyStartWords } from './pump-economy.mjs';
 import { issuesLines, issuesPart } from './brief-issues.mjs';
+import { agentSession, liveSessionLines, liveSessions } from './session.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
@@ -700,6 +701,9 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   if (stages.unavailable && !changed.unavailable) changed.stagesUnavailable = `task stages: ${stages.unavailable}`;
   if (listErr && !changed.unavailable) changed.runsUnavailable = `Archon runs: ${listErr}`;
   const you = as === undefined ? null : part(() => youOf(read, as));
+  // DH-2273: the other live chats acting as the caller's actor here; read only, absent when there is none.
+  let sessions = [];
+  try { const own = agentSession({ env }); sessions = as ? liveSessions({ project, actor: as, own: own?.pid ? own : null, env }) : []; } catch { /* nothing to name */ }
   const optimisation = part(() => optimisationOf(read, now));
   const heldAction = heldActions.get(you?.next?.task);
   if (heldAction) you.next.lines = [heldAction];
@@ -731,6 +735,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
     rules: part(() => rulesOf(project, backlog)),
     goals: part(() => goalsOf(project, tasks, now, read)),
     ...(optimisation && { optimisation }),
+    ...(sessions.length && { sessions }),
     ...(you && { you }),
     ...(ui && { uiState: ui }),
     ...(monitor && { monitor }),
@@ -909,6 +914,7 @@ export function briefText(result, now = new Date().toISOString()) {
   const apps = result.appWorktrees;
   if (apps?.entries?.length > 3) lines.push(appsLine(apps));
   else if (apps?.unavailable || apps?.entries?.length) section(lines, `app worktrees behind ${apps.ref ?? 'the default branch'}`, unavailableRows(apps) ?? apps.entries.map((e) => `  ${e.line}`));
+  if (result.sessions?.length) section(lines, 'sessions', liveSessionLines(result.sessions).map((l) => `  ${l}`));
   if (result.you) section(lines, 'you', youRows(result.you));
   if (result.nextMoves) lines.push(...movesLines(result.nextMoves));
   if (result.uiState) section(lines, 'ui', [uiStateText(result.uiState)]);

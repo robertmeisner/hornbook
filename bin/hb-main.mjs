@@ -32,7 +32,7 @@ import { readEvents, waitEvents } from '../src/project-events.mjs';
 import { monitorStatus, monitorStatusText, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, releaseOrder, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
-import { agentSession, coordinatorOf, integrationBranch, lastMark, markOriented, readSession, releaseGate, upstreamReleases } from '../src/session.mjs';
+import { agentSession, coordinatorOf, integrationBranch, lastMark, liveSessionLines, liveSessions, markOriented, readSession, releaseGate, upstreamReleases } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { deferredLaunch } from '../src/task-launch.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
@@ -198,7 +198,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         ? `hb cannot record that this agent session knows hb ${me} at ${active.release} (${marked.error}); commands that write print the notice instead of refusing`
         : `this agent session now knows hb ${me} at ${active.release}; after an hb update or a lost context, run hb start --as ${opts.as} again${session.pseudo ? ' (an agent reaching hb through a relay is kept per project: a lost context is not seen, so run it again yourself)' : ''}`);
     } else lines.push('no agent session found for this command, so nothing was marked (hb asks hb start only of a session it finds; an agent runs it from its own session)');
-    write([...lines, ...screen].join('\n'));
+    // DH-2273: another live chat that already acts as this actor here, so the person chooses which goes on.
+    const others = liveSessionLines(liveSessions({ project, actor: opts.as, own: session?.pid ? session : null }));
+    write([...lines, ...screen, ...others].join('\n'));
   }
 
   // What this agent session's hb start has to tell it: null for the short screen (no agent session found, or one that

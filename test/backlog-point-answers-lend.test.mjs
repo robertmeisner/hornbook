@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { syncBuiltins } from './runtime-fakes.cjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import * as taskScript from '../components/backlog/task.mjs';
-import { makeReady, run, setup, snapshot, task, tmp } from './backlog-helpers.mjs';
+import { makeReady, run, setup, snapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, '../components/backlog');
@@ -19,12 +19,14 @@ const ARGS = ['list', '--json', '--no-fetch'];
 // An answer no git read gives, so finding it in the new folder shows it was taken from the sibling.
 const PLANTED = { [`o:${'3'.repeat(40)}:${'4'.repeat(64)}`]: 'claude:nobody', [`v:${'3'.repeat(40)}:${'4'.repeat(64)}`]: null };
 
-// A READY DH-1 with an owner-backed wildcard appointment, so a list asks who owned the task at the appointee's receipts.
+// A READY DH-1, an owner-backed wildcard appointment and then the appointee's adjudication of DH-2, so a list asks who
+// owned DH-2 when the appointee acted.
 const appointed = () => snapshot('point-answers-lend', () => {
-  const p = setup(1);
+  const p = setup(2);
   makeReady(p.project, 'DH-1');
   task(p.project, ['delegate', '*', '--role', 'owner', '--delegate', APPOINTEE, '--channel', 'chat: delegated'], { as: 'human:robert' });
   task(p.project, ['appoint-coordinator', '*', '--delegate', APPOINTEE, '--channel', 'chat: appointed'], { as: APPOINTEE });
+  task(p.project, ['record', 'DH-2', 'adjudication', '--file', writeJsonFile(tmp(), 'a.json', { subject: 'task', dispositions: [] })], { as: APPOINTEE });
   return p;
 });
 const cacheRoot = (p) => path.join(commonDir(p), 'hb/cache');

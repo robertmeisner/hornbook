@@ -145,7 +145,7 @@ test('a started pump with no lock holder at the deadline is ended and reported n
   assert.deepEqual(r, { code: 1, line: 'pump did not start: no log output' });
 });
 
-test('a continuous detached pump carries the chat session;a finite one carries none; neither passes --detach', async () => {
+test('a continuous detached pump carries the chat session; a finite one carries none; neither passes --detach', async () => {
   const dir = project();
   try {
     const session = { pid: 4321, start: '98765' };

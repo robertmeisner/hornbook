@@ -114,8 +114,20 @@ function ledgerCommit(opts) {
 // No ledger on the read route: in a worktree whose route is refused (DH-2224), init is refused too, so name that refusal (DH-2235).
 const noLedger = () => new Error(`no ledger: ${BRANCH} does not exist on ${routeName()}; ${call.routeMismatch ? call.manifestError.message : 'run hb task init'}`);
 
+// DH-2292: the reads of one batch that name no --ref answer from the ledger commit its first read resolved, so a write in
+// the middle of the batch neither rebuilds the kept model nor splits the batch's answers; reads() clears it with kept.
+let batchCommit = null;
+function readCommit(opts) {
+  if (call.keepModel !== 'reads') return ledgerCommit(opts);
+  const route = call.route.key ?? null;
+  if (batchCommit?.project === call.project && batchCommit.route === route) return batchCommit.commit;
+  const commit = ledgerCommit(opts);
+  if (commit) batchCommit = { project: call.project, route, commit };
+  return commit;
+}
+
 function load(opts) {
-  const commit = opts[LEDGER_COMMIT] ?? (opts.ref ? git(call.project, ['rev-parse', '--verify', '--end-of-options', `${opts.ref}^{commit}`]).out : ledgerCommit(opts));
+  const commit = opts[LEDGER_COMMIT] ?? (opts.ref ? git(call.project, ['rev-parse', '--verify', '--end-of-options', `${opts.ref}^{commit}`]).out : readCommit(opts));
   if (!commit) throw noLedger();
   if (opts.ref && call.route.key) {
     const head = ledgerCommit(opts);
@@ -4617,7 +4629,7 @@ const commands = {
 function cachedRead(name, read, opts) {
   const pinned = opts.ref !== undefined && isId(opts.ref);
   if (call.cmd !== name || opts.now !== undefined || (opts.ref !== undefined && !pinned) || opts.out !== undefined) return read(opts);
-  const ledger = pinned ? opts.ref : ledgerCommit(opts);
+  const ledger = pinned ? opts.ref : readCommit(opts);
   if (!ledger) return read(opts);
   const listed = [...refs(call.project, call.route)].map(([ref, sha]) => `${sha} ${ref}`).sort().join('\n');
   const options = Object.entries(opts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
@@ -4963,7 +4975,9 @@ const HELP = `usage: task.mjs <command> [args]
   reads [--json] [--no-fetch] -- <read> [-- <read>]...
                                        read only: several reads (list, who, verify, brief, start, goals show, optimise list,
                                        history, show, status, report) in one process on one ledger model; prints {"results":
-                                       [{args, status, stdout, stderr}]}, each what that read alone prints; --no-fetch adds it to each
+                                       [{args, status, stdout, stderr}]}, each read answering as it would alone at
+                                       the ledger commit its first read resolved, except report, which reads the current
+                                       tip; --no-fetch adds it to each
   record <id> <type> --file f.json     grill, recheck, adjudication, review, verify, run, draft, ...
   record --example <type>              print a --file payload for one of the eleven record types; no ledger or actor needed
                                        (--out <file> writes it; a type with its own command is refused)
@@ -5202,7 +5216,8 @@ function end() {
 const BUSY = { stdout: '', stderr: 'task: another call is in progress\n', status: 1 };
 
 // reads: the read commands after each `--`, run one after another in this process. Each is its own call, so it prints what
-// it prints alone; the batch keeps one ledger model for their commit (DH-1369). A read that fails does not stop the others.
+// it prints alone at the batch's ledger commit (DH-2292); the batch keeps one ledger model for that commit (DH-1369). A read
+// that fails does not stop the others.
 const BATCH_READS = new Set(['list', 'who', 'verify', 'brief', 'start', 'goals show', 'optimise list', 'history', 'show', 'status', 'report']);
 function reads(args, options = {}) {
   const groups = [[]];
@@ -5220,6 +5235,7 @@ function reads(args, options = {}) {
       }
       const { project, env, cwd, live } = options;
       kept = null; // a batch starts from the ledger and repository as they are now
+      batchCommit = null;
       const results = batch.map((r) => ({ args: r, ...runSync(opts.noFetch && !r.includes('--no-fetch') ? [...r, '--no-fetch'] : r, { project, env, cwd, live, keepModel: 'reads' }) }));
       res = { stdout: `${JSON.stringify({ results }, null, 2)}\n`, stderr: '', status: 0 };
     }

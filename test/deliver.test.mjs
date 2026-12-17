@@ -367,7 +367,7 @@ describe('a recording refusal and retained passed coverage', () => {
       fs.writeFileSync(keptReview, JSON.stringify({ n: 1, head: kept.head, tree: kept.tree, verdict: 'approve', findings: [], coverage: [{ receipt: `${source}#F1`, finding: 'F1', result: 'resolved' }] }));
       const originalReview = fs.readFileSync(keptReview);
       const provenance = fs.readFileSync(path.join(kept.art, 'provenance.json'));
-      const script = path.join(p, '.harness/bin/task.mjs');
+      const script = path.join(p, '.harness/bin/commands/grooming.mjs');
       const fixed = fs.readFileSync(script, 'utf8');
       assert.ok(fixed.includes('fields.coverage.map(normalizeCoverage)'), 'the recorder normalizes joined references');
       assert.ok(fixed.includes('attestCoverage(model, id, fields, a, earlier, type, dropped)'), 'record-batch passes its dropped list');

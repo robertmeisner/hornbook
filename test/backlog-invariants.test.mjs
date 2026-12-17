@@ -228,7 +228,7 @@ test('a rejected review with an accepted finding can be reviewed and accepted ag
     assert.equal(state.stage, 'VERIFY', JSON.stringify({ history: task(project, ['history', '--task', 'DH-1', '--json']).history, state, attempted }));
   };
   const broken = snapshot('rejected review recovery', build);
-  const script = path.join(broken.project, '.harness/bin/task.mjs');
+  const script = path.join(broken.project, '.harness/bin/commands/grooming.mjs');
   const source = fs.readFileSync(script, 'utf8');
   assert.ok(source.includes('const [id, type] = opts._;'));
   fs.writeFileSync(script, source.replace('const [id, type] = opts._;', "const [id, type] = opts._; if (type === 'review') throw new Error('review route removed by fixture');"));

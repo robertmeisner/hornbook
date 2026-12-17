@@ -29,7 +29,8 @@ const fixture = () => snapshot('dh-1369 claimed', () => {
 // ('old': the usage an older script prints, 'invalid': not a batch, a JSON text: that text), else the real script runs.
 function counted(project, root) {
   const bin = path.join(project, '.harness/bin');
-  fs.renameSync(path.join(bin, 'task.mjs'), path.join(bin, 'task-real.mjs'));
+  // The real script runs from a copy of bin, since its command modules import the task.mjs beside them (DH-2298).
+  fs.cpSync(bin, path.join(project, '.harness/bin-real'), { recursive: true });
   const log = path.join(root, 'starts.log'), mode = path.join(root, 'mode');
   fs.writeFileSync(path.join(bin, 'task.mjs'), `import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -38,7 +39,7 @@ const mode = fs.existsSync(${JSON.stringify(mode)}) ? fs.readFileSync(${JSON.str
 if (process.argv[2] === 'reads' && mode === 'old') { process.stdout.write('usage: task.mjs <command> [args]\\n'); process.exitCode = 1; }
 else if (process.argv[2] === 'reads' && mode === 'invalid') process.stdout.write('{"results": "none"}\\n');
 else if (process.argv[2] === 'reads' && mode) process.stdout.write(mode);
-else { process.argv[1] = fileURLToPath(new URL('./task-real.mjs', import.meta.url)); await import('./task-real.mjs'); }
+else { process.argv[1] = fileURLToPath(new URL('../bin-real/task.mjs', import.meta.url)); await import('../bin-real/task.mjs'); }
 `);
   return {
     setMode: (m) => fs.writeFileSync(mode, m),

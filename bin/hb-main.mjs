@@ -1468,7 +1468,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       else if (count) toStderr(count);
       process.stdout.write(res.stdout ?? '');
       // A script older than this hb does not check which role skills its release installed: say so, with the update.
-      if (!opts.json && res.status === 0 && !fs.readFileSync(script, 'utf8').includes('missingSkills')) console.log(OLDER_RELEASE);
+      // Since DH-2298 the start command sits in commands/reading.mjs, which the script imports.
+      const source = fs.readFileSync(script, 'utf8'), reading = path.join(path.dirname(script), 'commands', 'reading.mjs');
+      const namesSkills = source.includes('missingSkills') || (source.includes("from './commands/reading.mjs'") && fs.existsSync(reading) && fs.readFileSync(reading, 'utf8').includes('missingSkills'));
+      if (!opts.json && res.status === 0 && !namesSkills) console.log(OLDER_RELEASE);
       process.stderr.write(res.stderr ?? '');
       process.exitCode = res.status ?? 1;
       if (!opts.as) return;

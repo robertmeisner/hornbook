@@ -265,7 +265,7 @@ test('all project Git pushes use the workflow push guard', () => {
   }
   assert.deepEqual(unguarded, []);
   assert.deepEqual(guarded.sort(), [
-    'components/backlog/lib/ledger.mjs', 'components/backlog/task.mjs', 'components/backlog/task.mjs', 'scripts/sync-legacy-integration.mjs',
+    'components/backlog/commands/delivery.mjs', 'components/backlog/commands/setup.mjs', 'components/backlog/lib/ledger.mjs', 'scripts/sync-legacy-integration.mjs',
     'src/archon.mjs', 'src/clean.mjs', 'src/edit.mjs', 'src/integrate.mjs', 'src/release.mjs', 'src/uninstall-all.mjs', 'src/upgrade.mjs',
   ]);
 });

@@ -226,7 +226,7 @@ describe('hb promote', () => {
 
   test('refuses, naming no commit, when the installed task script does not report `accepted`', () => {
     const p = built();
-    const script = statePath(p.project, 'bin/task.mjs');
+    const script = statePath(p.project, 'bin/commands/reading.mjs');
     const source = fs.readFileSync(script, 'utf8');
     assert.ok(source.includes('accepted: accepted ?? null, '));
     fs.writeFileSync(script, source.replace('accepted: accepted ?? null, ', ''));

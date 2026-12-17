@@ -97,6 +97,8 @@ const QUICK_NAMES = [
   'hb-archon', 'hb-coordinator', 'host-release', 'implement-config', 'integrate-fixture-publication', 'integrate', 'isolation',
   'jev-build', 'jev-evidence',
   // DH-1164's usage fixtures call the metrics reader in-process and start two hb processes; the file ran in 0.4 s solo on 2026-11-29.
+  // DH-2305's machine-load fixtures call the metrics reader in-process and start no process; 0.8 s in node --test solo at load 21 on 2026-12-17.
+  'metrics-machine-load',
   'metrics-costs', 'metrics-reliability', 'model-set-sonnet', 'npm-test-script', 'outdated', 'plugin-prefix', 'policy-planted-instructions',
   'process-leaks-start-time', 'process-leaks', 'pump',
   // DH-1632's fake-io pump cases ran in 0.8 s solo through the runner on 2026-12-09.

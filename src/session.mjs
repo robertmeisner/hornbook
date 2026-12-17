@@ -323,16 +323,46 @@ function sweep(env) {
 // Reads only; the pseudo record is never counted, since hb start copies every session's mark into it and nothing ends it.
 export function actorOriented({ project, release, hb, actor, activated = null, env = process.env }) {
   if (!actor) return null;
-  let names = [];
-  try { names = fs.readdirSync(dirOf(env)).sort(); } catch { return null; }
-  for (const name of names) {
-    const m = /^(\d+)-(\d+)\.json$/.exec(name);
-    if (!m || !alive(m[1], m[2], env)) continue;
-    const session = { pid: Number(m[1]), start: m[2] };
+  for (const session of liveRecords(env)) {
     const mark = readSession(session, project, env).projects?.[projectKey(project)]?.[release];
-    if (mark?.hb === hb && mark.actor === actor && !(activated && String(mark.at ?? '') < activated)) return `${m[1]}:${m[2]}`;
+    if (mark?.hb === hb && mark.actor === actor && !(activated && String(mark.at ?? '') < activated)) return `${session.pid}:${session.start}`;
   }
   return null;
+}
+
+// The `<pid>-<start>` records whose process still runs with that start time, as [{ pid, start }]; the pseudo record is no
+// process's. Empty where the records or the process table cannot be read.
+function liveRecords(env) {
+  let names = [];
+  try { names = fs.readdirSync(dirOf(env)).sort(); } catch { return []; }
+  return names.map((name) => /^(\d+)-(\d+)\.json$/.exec(name)).filter((m) => m && alive(m[1], m[2], env))
+    .map((m) => ({ pid: Number(m[1]), start: m[2] }));
+}
+
+// DH-2273: the other live agent sessions whose record holds an hb start mark of `actor` on this project, as
+// [{ pid, actor, folder, at }]: folder is the process's current directory (null when it cannot be read), at its newest such
+// mark. Reads only. `own` ({ pid, start }) is the caller's session and is left out; a caller without one (a person at a
+// terminal, a script) gets every live session of the actor.
+export function liveSessions({ project, actor, own = null, env = process.env }) {
+  if (!actor) return [];
+  const key = projectKey(project);
+  const out = [];
+  for (const session of liveRecords(env)) {
+    if (own?.pid === session.pid && String(own.start) === session.start) continue;
+    const marks = Object.values(readSession(session, project, env).projects?.[key] ?? {}).filter((m) => m?.actor === actor);
+    if (!marks.length) continue;
+    let folder = null;
+    try { folder = fs.readlinkSync(path.join(procRoot(env), String(session.pid), 'cwd')); } catch { /* another user's process, or gone */ }
+    out.push({ pid: session.pid, actor, folder, at: marks.map((m) => String(m.at ?? '')).sort().at(-1) || null });
+  }
+  return out;
+}
+
+// The lines hb start and hb brief print for liveSessions' answer: one per session, then how to hand over; none for none.
+export function liveSessionLines(sessions) {
+  if (!sessions?.length) return [];
+  return [...sessions.map((s) => `another live agent session acts as ${s.actor} on this project: process ${s.pid}, ${s.folder ? `folder ${s.folder}` : 'folder unknown'}, hb start at ${s.at ?? 'unknown'}`),
+    'to hand over: ask the person which chat goes on; the other chat writes nothing more and stops the watches it started'];
 }
 
 // Commands that only read, and the run forms that wait for, check or cancel a run: they run unoriented, after the

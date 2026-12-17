@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { BRANCH } from '../components/backlog/lib/ledger.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
+import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
 import { commonDir, isId } from '../components/backlog/lib/cache.mjs';
 import { openQuestions } from '../components/backlog/lib/format.mjs';
 import { priorityRank, runningTasks } from '../components/backlog/lib/groom.mjs';
@@ -216,6 +217,9 @@ export function launchOutcomes(project) {
 //   adjudicated?(id, run) -> { receipt, counted } of the adjudication receipt naming the run, or null; optional, none without it
 //   history?(id) -> the task's receipt rows in the ledger's order (hb task history); optional, and without it no code
 //   adjudication is started or confirmed
+//   continuation?(id) -> stoppedContinuation for the task's claim and recorded interpretations ({ action, run, reason }),
+//   or null when none or unreadable; resume?(runId) -> the reply of hb run --resume, or throws its refusal (DH-2284);
+//   optional, and without both no failed build is continued
 // memo lasts for the life of one pump, so a line is said once and a failed start is not repeated every cycle; its
 // refused map counts, per run, the checks that recorded nothing, memo.landing is the landing in flight, if any, and
 // memo.unnamed holds the unnamed launches whose hold was said, so the end of that hold is said once, and memo.open
@@ -1002,6 +1006,30 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     const ended = last('hornbook-task', n.id);
     if (ended && ['completed', 'failed'].includes(ended.status) && !recorded.has(ended.id) && beingRecorded(ended)) continue;
     if (build && await retryClassified(n, build)) continue;
+    // A failed build of the pump's own claim whose coordinator items all have recorded answers is continued as the same
+    // run, once per source run, by the rule hb task next-step and hb deliver use and under the restart path's guards
+    // (DH-2284). A wait for a place, quota or hold takes no try; every other stop keeps the request line below.
+    if (io.continuation && io.resume && ['IMPLEMENTING', 'REVIEW'].includes(n.stage) && holders.get(n.id) === actor && ended?.status === 'failed') {
+      if (memo.said.has(`resume:${ended.id}:refused`)) continue;
+      let next = null;
+      if (!memo.tried.has(`resume:${ended.id}`) && mine(n.id, 'its build')) { try { next = io.continuation(n.id); } catch { /* unreadable: the request line */ } }
+      if (next?.action === 'resume' && next.run === ended.id && buildFree(n.id) && !placeTaken() && !quotaBlocked('hornbook-task')
+        && !held(n.id, 'build') && !heldRoutes('hornbook-task').length) {
+        once(`resume:${ended.id}`);
+        let out;
+        try { out = await launch(() => io.resume(ended.id)); }
+        catch (e) {
+          need(`resume:${ended.id}:refused`, `run ${ended.id} of ${n.id} has every coordinator item answered, but its resume was refused: ${String(e.message).slice(0, 300)}; run it by hand with hb run --resume ${ended.id} --as ${actor}`);
+          continue;
+        }
+        if (out === FULL) memo.tried.delete(`resume:${ended.id}`);
+        else {
+          say(`resumed run ${ended.id} of ${n.id}: every coordinator item had a recorded answer, and the same run continues`);
+          runs.push({ id: ended.id, workflow: 'hornbook-task', task: n.id, status: 'running', live: true, stale: false, started: now, ended: now });
+          continue;
+        }
+      }
+    }
     // A REVIEW task with a completed conflict repair is asked after repairConflicts(), which may start its recheck (DH-2147).
     if (n.stage === 'REVIEW' && !build && last(CONFLICT_RUN, n.id)?.status === 'completed') { afterRepairs.push(n); continue; }
     ask(`next:${n.stage}:${n.id}`, n.id, `the coordinator at ${n.stage}`, `${n.stage}:${n.id}:${build?.id ?? ''}`, `${n.id} is ${n.stage}${build ? ` and its last build ${build.id.slice(0, 8)} ended ${recorded.get(build.id) ?? build.status}` : ''}: ${n.action}`);
@@ -1895,6 +1923,8 @@ export const pumpStartEnv = (workflow, receipt, env = process.env) => receipt ||
 export const startArgs = (workflow, task, actor, profile, subject) => ['run', workflow, ...(task === undefined ? [] : ['--task', task]), '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', subject ?? 'task'] : workflow === 'hornbook-recheck' ? ['--subject', 'code'] : []), ...(profile === undefined ? [] : ['--profile', profile])];
 // The arguments of the pump's start: startArgs and --json, so a launch with nothing to do answers by status (DH-2246).
 export const pumpLaunchArgs = (...a) => [...startArgs(...a), '--json'];
+// The continuation of a failed build whose coordinator items are all answered (DH-2284); its reply is JSON already.
+export const resumeArgs = (id, actor) => ['run', '--resume', id, '--as', actor];
 
 // The facts and actions of a real project. Every run is checked and started through the hb command itself, so a check
 // here is the same code, on the same host snapshot, as hb run --check.
@@ -2007,6 +2037,18 @@ export function projectIo(project, actor) {
     async answer(id) {
       const r = await hb(runAsync, ['run', '--answer', id, '--as', actor, '--json'], 10 * 60000);
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
+    },
+    // A failed build's continuation by the rule hb task next-step and hb deliver use (DH-2284); null when unreadable.
+    continuation(id) {
+      let claim, task;
+      try { claim = taskScript(project, ['status', id, '--no-fetch', '--json']).claim; task = taskScript(project, show(id)); } catch { return null; }
+      return stoppedContinuation(project, { id, version: task.version, claim, decisions: task.interpretations ?? [] });
+    },
+    // hb run --resume prints its started run as JSON and refuses with an hb: line.
+    async resume(id) {
+      const r = await hb(runAsync, resumeArgs(id, actor), 10 * 60000);
+      try { if (r.ok) return JSON.parse(r.stdout); } catch { /* the refusal below */ }
+      throw new Error(reason(r));
     },
     // An explicit profile goes to every fresh run's own hb run; a run that exists keeps the one it started with.
     async start(workflow, task, receipt, profile, subject, onSpawn) {

@@ -1,0 +1,118 @@
+// DH-2284: a failed build of the pump's own claim whose coordinator items all have recorded answers is continued by the
+// pump as the same run, once, by the rule hb task next-step and hb deliver use (stoppedContinuation); every other stop
+// keeps today's request line. The cycles use a fake io, as test/pump.test.mjs does.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+// A namespace import, so the cases before the helper existed fail on their assertions rather than on the import.
+import * as pump from '../src/pump.mjs';
+
+const NOW = Date.parse('2026-12-17T12:00:00Z');
+const MIN = 60000;
+const at = (minutesAgo) => new Date(NOW - minutesAgo * MIN).toISOString();
+const ACTOR = 'claude:coordinator';
+const RUN = 'run-stopped-1';
+// The brief's next step for such a task, as hb task next-step words it.
+const ACTION = `run ${RUN}: all exact coordinator items are answered; continuation rechecks the recovery gates`;
+const RESUMED = `resumed run ${RUN} of DH-2: every coordinator item had a recorded answer, and the same run continues`;
+
+// One project with DH-2 claimed by `holder`, its last build RUN failed and recorded blocked. `facts` adds the optional
+// continuation(id) and resume(id); `more` adds or replaces io fields.
+function fake({ facts = true, continuation = { action: 'resume', run: RUN, reason: 'all exact coordinator items are answered' }, resume, holder = ACTOR, stage = 'IMPLEMENTING', more = {} } = {}) {
+  const calls = [], lines = [];
+  const runs = [{ id: RUN, workflow: 'hornbook-task', task: 'DH-2', status: 'failed', stale: false, live: false, started: NOW - 90 * MIN, ended: NOW - 30 * MIN }];
+  const io = {
+    runs: () => runs.map((r) => ({ ...r })),
+    recorded: () => new Map([[RUN, 'blocked']]),
+    check(id) { calls.push(`check ${id}`); return { verdict: 'blocked' }; },
+    start(workflow, task) { calls.push(`start ${workflow} ${task}`); return { noWork: 'nothing to start' }; },
+    propose: () => ({ ids: [], free: 0 }),
+    claim(id) { calls.push(`claim ${id}`); },
+    refresh: () => ({ outcome: 'no-op' }),
+    roles: () => ({ coordinator: ACTOR, po: ACTOR }),
+    refining: () => [],
+    status: () => ({ stage, condition: null, claim: { receipt: 'rc-1', actor: { id: holder }, at: at(120) } }),
+    brief: () => ({ claims: [{ task: 'DH-2', actor: { id: holder }, since: at(120), lastActivity: at(30) }], decisions: [], next: [{ id: 'DH-2', stage, action: ACTION }] }),
+    running: () => [],
+    launches: () => ({ tasks: [], unnamed: [] }),
+    ...(facts && {
+      continuation(id) {
+        calls.push(`continuation ${id}`);
+        if (continuation instanceof Error) throw continuation;
+        return continuation;
+      },
+      resume(id) {
+        calls.push(`resume ${id}`);
+        if (resume) return resume(id);
+        // The resumed run is running again under its own id.
+        Object.assign(runs[0], { status: 'running', live: true });
+        return { run: id, workflow: 'hornbook-task', status: 'running', mode: 'resume' };
+      },
+    }),
+    ...more,
+  };
+  const memo = { said: new Set(), tried: new Set(), refused: new Map() };
+  const cycle = (builds = 1) => pump.pumpCycle({ actor: ACTOR, builds, grooms: 0, io, memo, now: NOW, say: (line) => lines.push(line) });
+  return { runs, calls, lines, cycle, resumes: () => calls.filter((c) => c.startsWith('resume ')), needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')) };
+}
+
+test('resumes an answered failed build once', async () => {
+  const p = fake();
+  await p.cycle();
+  await p.cycle();
+  assert.deepEqual(p.resumes(), [`resume ${RUN}`]);
+  assert.deepEqual(p.lines.filter((l) => l === RESUMED), [RESUMED]);
+  assert.ok(p.calls.includes('continuation DH-2'), p.calls.join('\n'));
+  assert.deepEqual(p.needs(), []);
+  // The resumed run fails again: the same pump resumes nothing more and names the stop with today's line.
+  Object.assign(p.runs[0], { status: 'failed', live: false });
+  await p.cycle();
+  assert.deepEqual(p.resumes(), [`resume ${RUN}`]);
+  assert.deepEqual(p.needs(), [`NEEDS COORDINATOR: DH-2 is IMPLEMENTING and its last build ${RUN.slice(0, 8)} ended blocked: ${ACTION}`]);
+});
+
+test('leaves other stops to the coordinator', async () => {
+  const HOLD = { route: 'claude/opus', until: '2026-12-17T18:00:00Z' };
+  const STOP = { account: 'claude', usedPercent: 99, remainingPercent: 1, window: 'seven_day', reset: '2026-12-20T00:00:00Z', observedAt: at(5) };
+  const cases = {
+    'a blocked continuation': { continuation: { action: 'blocked', run: RUN, reason: 'the source claim or claimant changed', nextAction: 'hb task status DH-2' } },
+    'a fresh continuation': { continuation: { action: 'fresh', run: RUN, reason: 'the task version changed', nextAction: `hb run hornbook-task --task DH-2 --as ${ACTOR}` } },
+    'no continuation': { continuation: null },
+    'an unreadable continuation': { continuation: new Error('the ledger could not be read') },
+    'a continuation of another run': { continuation: { action: 'resume', run: 'run-older', reason: 'all exact coordinator items are answered' } },
+    'a claim of another actor at IMPLEMENTING': { holder: 'codex:other' },
+    'a claim of another actor at REVIEW': { holder: 'codex:other', stage: 'REVIEW' },
+    'no free build place': { builds: 0 },
+    'a held route': { more: { holds: (wf) => (wf === 'hornbook-task' ? [HOLD] : []) } },
+    'a held quota': { more: { quota: () => ({ readings: [STOP], workflows: { 'hornbook-task': ['claude'] } }) } },
+    'a launch of the task in progress': { more: { launches: () => ({ tasks: ['DH-2'], unnamed: [] }) } },
+  };
+  for (const [name, { builds = 1, ...given }] of Object.entries(cases)) {
+    const withFacts = fake(given), today = fake({ ...given, facts: false });
+    for (const p of [withFacts, today]) { await p.cycle(builds); await p.cycle(builds); }
+    assert.deepEqual(withFacts.resumes(), [], name);
+    assert.deepEqual(withFacts.needs(), today.needs(), name);
+    if (!given.holder) assert.equal(today.needs().length, 1, name);
+  }
+});
+
+test('a wait for a build place takes no try', async () => {
+  const p = fake();
+  await p.cycle(0);
+  assert.deepEqual(p.resumes(), []);
+  await p.cycle(1);
+  assert.deepEqual(p.resumes(), [`resume ${RUN}`]);
+});
+
+test('names a refused resume once', async () => {
+  const p = fake({ resume: () => { throw new Error('the source started on release 0.12.600, but the active release is 0.12.608'); } });
+  await p.cycle();
+  await p.cycle();
+  assert.deepEqual(p.resumes(), [`resume ${RUN}`]);
+  assert.deepEqual(p.needs(), [`NEEDS COORDINATOR: run ${RUN} of DH-2 has every coordinator item answered, but its resume was refused: the source started on release 0.12.600, but the active release is 0.12.608; run it by hand with hb run --resume ${RUN} --as ${ACTOR}`]);
+  assert.ok(!p.lines.includes(RESUMED));
+});
+
+test('the real io resumes with hb run --resume under the pump actor', () => {
+  assert.equal(typeof pump.resumeArgs, 'function', 'src/pump.mjs exports resumeArgs, the argument list its real io runs');
+  assert.deepEqual(pump.resumeArgs(RUN, ACTOR), ['run', '--resume', RUN, '--as', ACTOR]);
+});

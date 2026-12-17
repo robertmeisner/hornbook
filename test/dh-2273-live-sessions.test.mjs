@@ -95,6 +95,9 @@ test('only a live session of the same actor on the same project is listed, never
   const dir = path.join(home, '.hornbook', 'sessions');
   fs.mkdirSync(dir, { recursive: true });
   const record = (name, project, actor, at = AT) => fs.writeFileSync(path.join(dir, name), JSON.stringify({ projects: { [projectKey(project)]: { 'r-1': { hb: 'h', actor, at } } } }));
+  // The project's relay (pseudo) record, which several callers share; written first, since its sweep removes dead records.
+  markOriented({ pseudo: true }, { project: '/p', hb: 'h', release: 'r-1', actor: 'claude:coord', env, now: AT });
+  assert.ok(fs.readdirSync(dir).some((f) => f.startsWith('pseudo-')));
   const cases = [
     ['400-1.json', '/p', 'claude:coord'], // its process has ended
     ['410-5.json', '/p', 'claude:coord'], // its pid runs again with another start time
@@ -108,8 +111,8 @@ test('only a live session of the same actor on the same project is listed, never
   const mine = JSON.parse(fs.readFileSync(path.join(dir, '200-777.json'), 'utf8'));
   mine.projects[projectKey('/p')]['r-2'] = { hb: 'h', actor: 'claude:coord', at: '2026-12-17T01:00:00.000Z' };
   fs.writeFileSync(path.join(dir, '200-777.json'), JSON.stringify(mine));
-  // The project's relay (pseudo) record, which several callers share.
-  markOriented({ pseudo: true }, { project: '/p', hb: 'h', release: 'r-1', actor: 'claude:coord', env, now: AT });
+  // The dead and restarted records are still there, so only the lister's liveness test leaves them out.
+  assert.ok(['400-1.json', '410-5.json', '200-777.json'].every((f) => fs.existsSync(path.join(dir, f))));
 
   const listed = (own) => liveSessions({ project: '/p', actor: 'claude:coord', own, env });
   assert.deepEqual(listed({ pid: 210, start: '888' }), [{ pid: 200, actor: 'claude:coord', folder: live, at: '2026-12-17T01:00:00.000Z' }]);

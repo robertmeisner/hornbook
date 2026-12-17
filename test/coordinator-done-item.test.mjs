@@ -1,5 +1,5 @@
 // DH-2283: a coordinator: item names only the coordinator's own action, the run's later steps are run: items, and a
-// done answer clears only that action, in the implement and implement-continue prompts of hornbook-task.yaml. The text
+// done answer clears only that action, in the implement and implement-continue prompts of hornbook-task.yaml, and in the fix prompt (DH-2289). The text
 // is read from the workflow source with whitespace collapsed; nothing is run and no file is written.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

@@ -4,7 +4,7 @@ DH-2307 changes how the ledger cache keeps a ledger snapshot. It now keeps a lis
 
 The change cuts the peak memory of every measured command by 42 to 67%. A read whose cache is one ledger commit behind is about 2.4 times faster. The cache on disk stays under 400 MB across two script versions; the release's reaches 1 GB.
 
-Measured as whole commands, the changed script meets the 40% time target and the 50% memory target only for the memory of `status` one commit ahead. After this change, most of each command's cost is the model build and task derivation that run after the read. The task excludes both, and they are the same code in both scripts. The coordinator decided that criterion 3 is met by these recorded ratios: its 40% target applies to the ledger read this task changes, and the remaining work moves to DH-2323 (see Decision below).
+Measured as whole commands, the changed script meets the 40% time target and the 50% memory target only for the memory of `status` one commit ahead. After this change, most of each command's cost is the model build and task derivation that run after the read. The task excludes both, and they are the same code in both scripts. The coordinator decided that criterion 3 is met by these recorded ratios: its 40% target applies to the ledger read this task changes, and the remaining work moves to DH-2323. Criterion 4 (memory) has no coordinator decision yet (see Decision below).
 
 ## Setup
 
@@ -103,7 +103,7 @@ The model build, the parsed store and the history caches are excluded from DH-23
 
 ## Decision
 
-Recorded by the coordinator in this run's input, 2026-12-17: criterion 3 is met by the time ratios as recorded above, with byte-identical output in every pair. Its 40% target applies to the ledger read this task changes, which falls to 0.66 to 0.9 s. The remaining time is in the model build (`buildModel`), the parsed-store rewrite and `list`'s history refill. That code is excluded here and its work is moved to DH-2323. The answer names criterion 3 only. The coordinator's item raised criteria 3 and 4 together, and the remaining memory is in the same excluded code, so this record reads the decision as covering criterion 4's memory ratios as recorded too.
+Recorded by the coordinator in this run's input, 2026-12-17: criterion 3 is met by the time ratios as recorded above, with byte-identical output in every pair. Its 40% target applies to the ledger read this task changes, which falls to 0.66 to 0.9 s. The remaining time is in the model build (`buildModel`), the parsed-store rewrite and `list`'s history refill. That code is excluded here and its work is moved to DH-2323. The answer names criterion 3 only. Criterion 4 is not met: only the memory of `status` one commit ahead (33%) is within its 50% target, and miss status (56%), miss list (58%) and ahead list (52%) are above it. The remaining memory is in the same excluded code, mainly the model build. Criterion 4 is open for a coordinator decision; this record makes none.
 
 Evidence for the read itself, from single in-process probes of `readLedger` on the same ledger (estimates, not paired runs; the 1.19 GB peak is the release's read, the 0.85 s is this change's):
 

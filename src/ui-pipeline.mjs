@@ -5,13 +5,12 @@
 // folder, plus history and code findings for differing patches. Decisions are made in chat.
 import { age, listArgs, errorView } from './ui-backlog.mjs';
 import { dateText, escapeHtml as esc, howLink, panel as sharedPanel, taskLink } from './ui-components.mjs';
-import { statePath } from './names.mjs';
-import { readJson } from './util.mjs';
-import { duration } from './ui-numbers.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { stageStrip } from './ui-stage-strip.mjs';
 import { ledgerHistory, pileUp } from './flow-pace.mjs';
 import { laneConflicts, laneState } from './lane.mjs';
+// DH-2275: the lane panel's pieces belong to the landing page now; this view borrows them until DH-2277 removes it.
+import { MARK, landingFacts, openLane, recheckArgs, recheckState } from './ui-landing.mjs';
 import { priorityRank } from '../components/backlog/lib/groom.mjs';
 
 const idNumber = (id) => Number(/(\d+)$/.exec(id)?.[1] ?? Infinity);
@@ -23,63 +22,12 @@ const files = (list) => list.map((f) => `<code>${esc(f)}</code>`).join(' ');
 const oneLine = (key, title, anchor, text) => `<section class="panel pl-panel"><div class="pl-line"><h2>${title}</h2>${howLink(key, 'pipeline', anchor)}<span class="pl-none">${text}</span></div></section>`;
 const panel = (key, title, anchor, html) => sharedPanel(title, `${howLink(key, 'pipeline', anchor)}${html}`, 'pl-panel');
 
-// A node marker: a filled circle with a tick for a clean merge, a ring with a bang for a differing patch or a task left out.
-const MARK = {
-  clean: '<svg class="pl-mark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="var(--ok)"/><path d="M4.6 8.2 7 10.5l4.4-4.8" fill="none" stroke="var(--panel)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  warn: '<svg class="pl-mark" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="var(--panel)" stroke="var(--warn)" stroke-width="1.6"/><path d="M8 4.6v4.2M8 11.2v.1" stroke="var(--warn)" stroke-width="1.8" stroke-linecap="round"/></svg>',
-};
-
 // DH-1886: the shared stage strip, IDEA to ACCEPTANCE, under the panel's Stages heading; DH-2196: the stage that piles up
 // from the ledger history the Overview reads too, none when that read failed.
 function stagesPanel(project, tasks, read, now) {
   let pile = null;
   try { pile = pileUp(read(ledgerHistory(project)).history ?? [], tasks, new Date(now).toISOString()); } catch { /* no mark */ }
   return panel(project.key, 'Stages', 'stages', stageStrip(project.key, { tasks }, pile));
-}
-
-const recheckArgs = (project, id) => [['history', id], ['findings', id, '--subject', 'code']]
-  .map((args) => [...args, '--ref', project.ledger, '--no-fetch']);
-
-function recheckState(project, step, read) {
-  const unknown = 'recheck status unknown';
-  try {
-    const [historyArgs, findingsArgs] = recheckArgs(project, step.task);
-    const rows = read(historyArgs).history.filter((r) => r.type === 'recheck');
-    // Older project scripts omit recheck targets.
-    if (rows.some((r) => !r.subject || (r.subject === 'code' && !r.head))) return unknown;
-    const receipts = new Set(rows.filter((r) => r.subject === 'code' && r.head === step.merge).map((r) => r.receipt));
-    if (!receipts.size) return 'land needs its recheck';
-    const open = read(findingsArgs).findings.filter((f) => receipts.has(f.receipt)).length;
-    return 'recheck recorded' + (open ? `, ${open} open finding${open === 1 ? '' : 's'}` : '');
-  } catch { return unknown; }
-}
-
-function landingFacts({ stage, since, next, conflicts, checks, checking }, now) {
-  if (stage === 'pushed' || stage === 'landed in part') {
-    if (checking) {
-      stage = checks === 'checking' ? 'checking' : 'check interrupted';
-      since = checking.at;
-    } else if (checks === 'failed') stage = 'checks failed';
-  }
-  const split = next.startsWith('hb lane split');
-  // Keep the primary command without the CLI's process details or alternative recovery paths.
-  const primary = next.split(/ \(| once /, 1)[0];
-  const [label, action, command = primary] = {
-    checking: ['Checks running', 'Nothing to do.', ''],
-    'checks passed': ['Checks passed', 'The coordinator lands the tasks.'],
-    'checks failed': ['Checks failed', split ? 'The coordinator splits the lane to isolate the failure.' : 'The coordinator fixes the problem and reruns the checks.', split ? primary : 'hb lane check'],
-    'check interrupted': ['Checks stopped without a result', 'The coordinator reruns the checks.', 'hb lane check'],
-    prepared: ['Ready for checks', 'The coordinator starts the checks.'],
-    empty: ['Lane empty', conflicts.length ? 'The coordinator drops the lane before resolving conflicts.' : 'The coordinator adds tasks to the lane.', conflicts.length ? 'hb lane drop' : next],
-    pushed: ['Changes pushed', 'The coordinator records the landing.'],
-    'landed in part': ['Landing partly recorded', 'The coordinator resolves outstanding issues and finishes recording the landing.'],
-    landed: ['Landing recorded', 'The coordinator cleans up the lane.'],
-  }[stage];
-  const start = Date.parse(since);
-  const elapsed = Number.isFinite(start)
-    ? `<time class="ticking" datetime="${new Date(start).toISOString()}" title="${dateText(since)} UTC">${duration(Math.max(0, now - start))}</time>`
-    : 'time unknown';
-  return `<dl class="pl-facts"><dt>Landing</dt><dd>${label} · ${elapsed}</dd><dt>What to do</dt><dd>${action}${command ? `<br><code>${esc(command)}</code>` : ''}</dd></dl>`;
 }
 
 // The open lane's steps on one track in lane order, the tasks it left out beside it, its check and its next step.
@@ -134,7 +82,6 @@ export const PIPELINE_STYLE = `.pl-line{display:flex;flex-wrap:wrap;align-items:
 .pl-track .pl-node::after{content:"";flex:0 0 26px;height:2px;margin:0 8px 0 2px;border-radius:var(--radius-sm);background:linear-gradient(90deg,var(--chroma-1),var(--chroma-2),var(--chroma-3));box-shadow:0 0 8px color-mix(in srgb,var(--chroma-2) 60%,transparent)}.pl-track .pl-node:last-child::after{display:none}
 .pl-mark{flex:0 0 16px}.pl-state{color:var(--muted)}.pl-differs .pl-state,.pl-off .pl-state{color:var(--warn)}
 .pl-offs{list-style:none;margin:8px 0 0 24px;padding:8px 0 0 12px;border-left:2px dashed var(--warn);display:flex;flex-direction:column;gap:6px}
-.pl-facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:14px 0 0;padding-top:10px;border-top:1px solid var(--glass-line);font-size:var(--text-md)}.pl-facts dt{color:var(--muted)}.pl-facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .pl-panel h3{margin:0 0 8px;font-size:var(--text-md)}.pl-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
 .pl-chips li{padding:2px 10px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);transition:border-color .2s,box-shadow .2s}.pl-chips li:hover{border-color:color-mix(in srgb,var(--accent) 45%,transparent);box-shadow:var(--glow)}
 .pl-groups{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));align-items:start;gap:10px;margin-top:14px}
@@ -142,24 +89,12 @@ export const PIPELINE_STYLE = `.pl-line{display:flex;flex-wrap:wrap;align-items:
 .pl-members{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px;font-size:var(--text-md)}.pl-members .pl-state{display:block;font-size:var(--text-sm)}
 .pl-first{color:var(--warn);font-size:var(--text-xs)}.pl-panel code{overflow-wrap:anywhere}
 @media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){.pl-ready,.pl-group{animation:hb-reveal linear both;animation-timeline:view();animation-range:entry 0px entry min(160px,100%)}.pl-group:nth-child(even){animation-range:entry min(40px,25%) entry min(200px,100%)}}}
-@media (max-width:600px){.pl-track{flex-direction:column;gap:4px;margin-left:7px;border-left:2px solid;border-image:linear-gradient(180deg,var(--chroma-1),var(--chroma-2),var(--chroma-3)) 1}.pl-track .pl-node{padding:2px 0;margin-left:-9px}.pl-track .pl-node::after{display:none}.pl-panel{padding:var(--space-3)}.pl-facts{grid-template-columns:1fr}}`;
+@media (max-width:600px){.pl-track{flex-direction:column;gap:4px;margin-left:7px;border-left:2px solid;border-image:linear-gradient(180deg,var(--chroma-1),var(--chroma-2),var(--chroma-3)) 1}.pl-track .pl-node{padding:2px 0;margin-left:-9px}.pl-track .pl-node::after{display:none}.pl-panel{padding:var(--space-3)}}`;
 
 // DH-1979: the open landing's task ids for the menu's Pipeline cue, from the lane state this view reads (a local file: no
 // process, no ledger read); null without an open landing or when its state cannot be read.
 export function landingOf(project) {
   try { const state = laneState(project.dir); return state.lane ? state.steps.map((s) => s.task) : null; } catch { return null; }
-}
-
-function openLane(project) {
-  try {
-    const state = laneState(project.dir);
-    // For partial landings laneState dates the receipts, not the failed rerun.
-    if (state.stage === 'landed in part' && state.checks === 'failed') {
-      const lane = readJson(statePath(project.dir, 'integration/lane/current.json'), null);
-      state.since = lane?.id === state.lane ? lane.result?.at : null;
-    }
-    return state;
-  } catch (e) { return { lane: null, problem: String(e?.message ?? e).split('\n')[0] }; }
 }
 
 // What the page shows on `/p/<project>/pipeline`; `now` is the page clock that ages closed lanes' conflicts.

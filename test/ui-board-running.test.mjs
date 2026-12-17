@@ -41,7 +41,7 @@ test('the board opens with a Running now column of the builds, refinements and l
   assert.equal(running.length, 4, 'four cards');
   assert.match(card(running, 'DH-1'), /<span class="card-title">Build one<\/span><a class="card-live" href="\/p\/shop\/workflows\/run\/build-run-1"[^>]*><span class="live-dot" aria-hidden="true"><\/span>building · implement <time class="ticking" datetime="[^"]+">3 min 05 s<\/time><\/a>/);
   assert.match(card(running, 'DH-2'), /<span class="card-title">Refine two<\/span><a class="card-live"[^>]*><span class="live-dot" aria-hidden="true"><\/span>refining · draft <time class="ticking"[^>]*>3 min 05 s<\/time>/);
-  for (const id of ['DH-3', 'DH-4']) assert.match(card(running, id), /<a class="card-live" href="\/p\/shop\/pipeline"[^>]*><span class="live-dot" aria-hidden="true"><\/span>landing · checking <time class="ticking" datetime="[^"]+">5 min 00 s<\/time><\/a>/, `${id} lands`);
+  for (const id of ['DH-3', 'DH-4']) assert.match(card(running, id), /<a class="card-live" href="\/p\/shop\/workflows\/landing\/lane-1"[^>]*><span class="live-dot" aria-hidden="true"><\/span>landing · checking <time class="ticking" datetime="[^"]+">5 min 00 s<\/time><\/a>/, `${id} lands`);
   assert.deepEqual(cols.find((c) => c.stage === 'VERIFY').cards.map((c) => />(DH-\d+)<\/a>/.exec(c)[1]), ['DH-3', 'DH-4'], 'the stage columns keep their cards');
   assert.ok(!board({}, { live: LIVE, lane: LANE }).includes('Nothing running now'));
 });

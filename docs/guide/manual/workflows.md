@@ -16,7 +16,7 @@ A settled run's verdict, time, tokens and cost come from the project's run journ
 
 Click a row outside its links and button to update the details while keeping your place. To jump to the step graph, click Inspect at the end of the row or use Tab to reach it and press Enter or Space. Inspect works again on the highlighted run. The highlighted row controls both panels. The task number opens the task and the workflow name opens the full run, even with scripting off.
 
-Filter by task to see every [build](glossary.md#build), [groom](glossary.md#groom) or [landing](glossary.md#landing) run of one task, and open a run for its steps. A Blocked or Failed verdict is where to look first; a run's page says at which step and why. Controls such as resume or cancel stay in Archon.
+Filter by task to see every [build](glossary.md#build), [groom](glossary.md#groom) or [landing](glossary.md#landing) run of one task, and open a run for its steps. A [landing](glossary.md#landing) is a row of this list too: the open lane heads it as one `Landing` row with its tasks and current step, each closed lane is a recorded row with its outcome, and Inspect on a landing row opens [its landing page](#the-landing-page). A Blocked or Failed verdict is where to look first; a run's page says at which step and why. Controls such as resume or cancel stay in Archon.
 
 ## The run panel
 
@@ -73,6 +73,20 @@ Everything here is read from the run's own recorded sources: the artifacts folde
 ### How to use it
 
 Use it to find out why a step was slow or failed: open the step, look at its failed calls and its longest tools, and search the log for the message. A model that differs from the bound one is worth a note to the coordinator.
+
+## The landing page
+
+### What it shows
+
+One landing at `/p/<project>/workflows/landing/<lane id>`: the lane id and the branch it lands on, its steps in order, Merge, Full check and Land, then Release where the pump releases after each landing, and its tasks. For an open lane the current step is marked and shows its state, a clock counting from when it reached it and a `What to do` line naming who acts and the command. A closed lane shows its outcome (Landed, Landed in part or Dropped), when it closed and, where the pump releases, the release activated after it. Each task links to its page and says how it joined: merged cleanly, its patch differs from the reviewed one with whether its recheck is recorded and how many findings it left open, already on the integration branch, or left out with the files that conflicted.
+
+### The rule
+
+The steps follow the lane's recorded stage: a lane no task joined yet is at Merge; waiting for checks, and checks running, passed, failed or stopped, are Full check; pushed, partly recorded and recorded are Land. Release shows only where the pump releases after landing (`pump.release` in `hornbook.json`): it is pending until a release is activated after the landing, then names that release. In the Workflows filters Landed counts as passed, Landed in part as blocked and Dropped as failed. The landing page and its rows read only the project's local files; only a task whose patch differs reads its history and code findings for the recheck status.
+
+### How to use it
+
+Open it from a landing row's Inspect, from the Overview's Landing row or from a Running now card on the Tasks board. Read the current step and `What to do` first: the coordinator acts on it, so a step that waits long is worth asking about. A task whose patch differs needs its recheck before the lane lands.
 
 ## Available workflows
 

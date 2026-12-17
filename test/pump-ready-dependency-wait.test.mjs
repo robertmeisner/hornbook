@@ -7,7 +7,7 @@ import { proposalOf, pumpCycle } from '../src/pump.mjs';
 
 const ACTOR = 'claude:coordinator';
 const NOW = Date.parse('2026-12-11T12:00:00Z');
-const PLAIN = 'DH-50 is READY and waits (dependency DH-49 is REFINING); this pump builds it once each dependency is DONE or overridden with hb task override DH-50 --dependency <dep> --reason <why>';
+const PLAIN = 'DH-50 is READY and waits (dependency DH-49 is REFINING); this pump builds it once each dependency has landed (ACCEPTANCE or DONE) or is overridden with hb task override DH-50 --dependency <dep> --reason <why>';
 
 // One project's facts as plain values; every claim and start is kept in `calls`, every status read in `reads`.
 // `waits`, `holds` and `status` may be swapped between cycles.

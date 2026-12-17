@@ -911,7 +911,7 @@ test('a task waiting for a declared dependency is not groomed and is told once w
   assert.deepEqual(await p.cycle(0, 3), { builds: 0, grooms: 1 });
   await p.cycle(0, 3);
   assert.deepEqual(p.calls, ['start hornbook-groom DH-51']);
-  assert.deepEqual(p.lines.filter((l) => l.includes('DH-50')), ['DH-50 waits (dependency DH-49 is REFINING); this pump grooms it once each dependency is DONE or overridden with hb task override DH-50 --dependency <id> --reason <why>']);
+  assert.deepEqual(p.lines.filter((l) => l.includes('DH-50')), ['DH-50 waits (dependency DH-49 is REFINING); this pump grooms it once each dependency has landed (ACCEPTANCE or DONE) or is overridden with hb task override DH-50 --dependency <id> --reason <why>']);
   stages['DH-50'] = { dependencyWaits: [] };
   await p.cycle(0, 3);
   assert.deepEqual(p.calls, ['start hornbook-groom DH-51', 'start hornbook-groom DH-50']);

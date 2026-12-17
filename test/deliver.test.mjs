@@ -500,7 +500,7 @@ test('delivery of a REFINING task waiting for a declared dependency stops, namin
   });
   const result = await deliver(project, 'DH-1', AT, deps);
   assert.equal(result.outcome, 'blocked', JSON.stringify(result));
-  assert.equal(result.reason, `DH-1 waits (dependency DH-9 is REFINING); delivery starts its groom once each dependency is DONE or overridden with hb task override DH-1 --dependency <id> --reason <why> --as ${AT}; nothing launched`);
+  assert.equal(result.reason, `DH-1 waits (dependency DH-9 is REFINING); delivery starts its groom once each dependency has landed (ACCEPTANCE or DONE) or is overridden with hb task override DH-1 --dependency <id> --reason <why> --as ${AT}; nothing launched`);
   assert.deepEqual([deps.calls, deps.resumed], [[], []]);
 });
 

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, heavyCheckSettings, heavyWorkers, identityGone, loadAverage, processIdentity, WORKERS_ENV } from './heavy-checks.mjs';
+import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, heavyCheckSettings, heavyWorkers, identityGone, loadAverage, machineSnapshot, processIdentity, WORKERS_ENV } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
 import { workspaceLfs } from './lfs-bytes.mjs';
@@ -521,8 +521,9 @@ function adoptGroomEvidence(result, source, run, dir, sourceLog) {
 const shellCannotStart = (status) => status === 126 || status === 127;
 
 // A short check (DH-1667) may take the top slot, which a long check leaves free so quick checks never wait behind suites.
-async function admitHeavyCheck(root, short = false) {
-  const holder = await acquireHeavyCheck({ project: process.cwd(), run: runIdOf(root), env: process.env, short });
+// The kind (build, groom, rerun or conflict) tells other waiters what holds the slot (DH-2304).
+async function admitHeavyCheck(root, short, kind) {
+  const holder = await acquireHeavyCheck({ project: process.cwd(), run: runIdOf(root), env: process.env, short, kind });
   heavySlot = holder;
   return holder;
 }
@@ -574,8 +575,9 @@ function retainTiming(root, entry) {
 // The slot holder's own wait for one admission, kept apart from the check's time. null when the limit is off, which
 // admits nothing; a wait that ran out kept its elapsed time without a slot; unmeasured when storage failed at once.
 // shortcut: the rule is also written in src/integrate.mjs; upgrade: one shared module when heavy-checks.mjs may change.
-const admissionOf = (holder) => !holder ? null : holder.slot !== null ? { state: 'measured', ms: holder.waitedMs }
-  : !holder.fallback ? null : holder.waitedMs > 0 ? { state: 'timed-out', ms: holder.waitedMs } : { state: 'unmeasured', ms: null };
+// A wait that found every slot held keeps who held them, as kinds and this/other/unknown projects (DH-2304).
+const admissionOf = (holder) => !holder ? null : holder.slot !== null ? { state: 'measured', ms: holder.waitedMs, ...(holder.heldBy && { heldBy: holder.heldBy }) }
+  : !holder.fallback ? null : holder.waitedMs > 0 ? { state: 'timed-out', ms: holder.waitedMs, ...(holder.heldBy && { heldBy: holder.heldBy }) } : { state: 'unmeasured', ms: null };
 // The timed top-level subtotal per file of a durations sidecar (it lists only the slow tests, so it is a partial measure).
 function sidecarSubtotals(file) {
   try {
@@ -977,7 +979,7 @@ async function groomBaseline(outDir) {
         const available = !executable || (executable.includes('/') || executable.includes('\\')
           ? executableFile(path.resolve(worktree, executable))
           : (process.env.PATH ?? '').split(path.delimiter).some((p) => executableFile(path.resolve(worktree, p, executable))));
-        const slot = available ? await admitHeavyCheck(root, !!tiers) : null;
+        const slot = available ? await admitHeavyCheck(root, !!tiers, 'groom') : null;
         const load = slot ? loadAverage() : null;
         const recorded = available ? await runRecorded('groom-' + log, command, process.env, seconds, path.join(dir, log), { cwd: worktree, slot }) : null;
         const check = recorded ? recorded.res : { status: null, timedOut: false, stdout: '', stderr: 'cannot start ' + executable };
@@ -1081,7 +1083,7 @@ async function baselineEvidence(root, tiers, release, seconds, env, checkSetup, 
       const results = path.join(dir, `${i}.json`), log = path.join(dir, `${i}.log`);
       fs.rmSync(results, { force: true });
       const load = loadAverage();
-      const slot = await admitHeavyCheck(root, true);
+      const slot = await admitHeavyCheck(root, true, 'rerun');
       const { res, durationMs } = await runRecorded(`baseline-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: results }, seconds, log, { cwd: worktree, slot });
       const finished = !res.timedOut && res.status !== null;
       const status = finished ? testResults(results)?.find((x) => x.id === id)?.status ?? null : null;
@@ -1224,7 +1226,7 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
     if (i < 20) {
       const log = path.join(own, `${i}.log`), file = path.join(own, `${i}.json`);
       fs.rmSync(file, { force: true }); fs.rmSync(log, { force: true });
-      const slot = await admitHeavyCheck(root, true);
+      const slot = await admitHeavyCheck(root, true, 'rerun');
       const { res, durationMs } = await runRecorded(`isolated-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: file }, seconds, log, { slot });
       const executionId = randomUUID();
       item.isolated = { exitCode: res.status, timedOut: res.timedOut, log, results: file, durationMs, executionId };
@@ -1549,8 +1551,11 @@ async function checks(outDir, step = null, flag) {
   for (const [name, command] of list) {
     // Every check shares the machine-wide heavy-check limit, the quick-tier implement check too (DH-636, DH-1241); only
     // that quick check is short (DH-1667).
-    const slot = await admitHeavyCheck(root, !!tiers && step === 'implement');
+    const slot = await admitHeavyCheck(root, !!tiers && step === 'implement', 'build');
     const load = loadAverage();
+    // DH-2304: who else held slots and how many test runs the machine had at admission; diagnostic, so a throw records null.
+    let machine = null;
+    try { machine = machineSnapshot({ env: process.env, project: process.cwd() }); } catch { /* diagnostic only */ }
     const t = performance.now();
     const testFile = tiers && step !== 'implement' ? path.resolve(outDir, `test-results-${sha256(name).slice(0, 16)}.json`) : null;
     if (testFile) { fs.rmSync(testFile, { force: true }); fs.rmSync(durationsOf(testFile), { force: true }); }
@@ -1594,7 +1599,7 @@ async function checks(outDir, step = null, flag) {
     const ids = testFile ? testResults(testFile)?.map((x) => x.id) : null, sub = testFile ? sidecarSubtotals(durationsOf(testFile)) : {};
     const wait = admissionOf(slot);
     retainTiming(root, { id: executionId, kind: 'check', run: process.env.WORKFLOW_ID ?? null, phase, tier: tiers ? tierOf(tiers, step) : 'full', check: name, durationMs, exitCode: res.status, timedOut: !!res.timedOut,
-      ...(owesSuite && res.status === 0 && { owesSuite: true }), ...(wait && { wait }), ...(Object.keys(fileMs).length && { files: fileMs }), ...(Object.keys(sub).length && { sub }), ...(ids && { ids: ids.slice(0, MAX_TIMED_IDS) }) });
+      ...(owesSuite && res.status === 0 && { owesSuite: true }), ...(wait && { wait }), machine, ...(Object.keys(fileMs).length && { files: fileMs }), ...(Object.keys(sub).length && { sub }), ...(ids && { ids: ids.slice(0, MAX_TIMED_IDS) }) });
     console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
     slow(r);
     if (res.status !== 0) console.log(text.replace(/^# hb-test-file .*\r?\n?/gm, '').slice(-2000));
@@ -3589,7 +3594,7 @@ async function conflictChecks(outDir, c) {
       // Each check of a tiered contract names its failing test files in its own results file, as the stop check's do.
       const testFile = tiers ? path.resolve(outDir, `conflict-test-results-${sha256(name).slice(0, 16)}.json`) : null;
       if (testFile) { fs.rmSync(testFile, { force: true }); fs.rmSync(durationsOf(testFile), { force: true }); }
-      const slot = await admitHeavyCheck(outDir);
+      const slot = await admitHeavyCheck(outDir, false, 'conflict');
       const recorded = await runRecorded(name, command, { ...env, ...(testFile && { HB_TEST_RESULTS: testFile }) }, seconds, path.join(outDir, `conflict-check-${name}.log`), { slot, exclusive: true, stopAware: true });
       if (!recorded) return { reason: `check ${name} was stopped` };
       const { res, durationMs, log, text } = recorded;
@@ -3606,7 +3611,7 @@ async function conflictChecks(outDir, c) {
           for (const id of ids) {
             const n = alone++, file = path.resolve(outDir, `conflict-alone-${n}.json`);
             fs.rmSync(file, { force: true });
-            const one = await runRecorded(`alone-${n}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: file }, seconds, path.join(outDir, `conflict-alone-${n}.log`), { slot: await admitHeavyCheck(outDir, true), exclusive: true, stopAware: true });
+            const one = await runRecorded(`alone-${n}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: file }, seconds, path.join(outDir, `conflict-alone-${n}.log`), { slot: await admitHeavyCheck(outDir, true, 'conflict'), exclusive: true, stopAware: true });
             if (!one) return { reason: `check ${name} was stopped` };
             if (one.res.status !== 0 || testResults(file)?.find((y) => y.id === id)?.status !== 'passed') break;
             passedAlone.push({ id, log: one.log, results: file, durationMs: one.durationMs });

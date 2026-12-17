@@ -712,7 +712,7 @@ export function laneCheck(project) {
         // that a passed afterFix record marked wholeSuite stands in its full check's place, which does not run (DH-1455).
         const changed = [];
         // One slot from the first check command through the last (DH-1797); none is taken when the setup failed.
-        if (failure === null) slot = acquireHeavyCheckSync({ project, run: lane.id, env });
+        if (failure === null) slot = acquireHeavyCheckSync({ project, run: lane.id, env, kind: 'lane' });
         // DH-1895: each test file a lane task's own merged patch added or changed runs once alone, under the held slot. A
         // file its own results list marks failed ends the check; a pass or an unknown verdict is printed only.
         const own = failure === null && singleTest ? ownTestFiles(project, steps, wt) : [];

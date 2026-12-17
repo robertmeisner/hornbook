@@ -57,10 +57,12 @@ test('the skill names each duty with its reason and the tools for it', () => {
   for (const phrase of ['`hb run --check', '`deliverables`', '`hb deliverables protect', '`incomplete`']) assert.ok(kept?.includes(phrase), phrase);
   assert.ok(skill.includes('`hb projects` lists every project this hb has run in'));
   // The coordinator leads the person through the process visually, from the command that supplies the data.
-  for (const phrase of ['show the person its steps once', "with the host's visualization tool where the host has one (a diagram), otherwise as a table, never as a paragraph",
+  // DH-2306: scope and progress are shown visually every time, not only in multi-step reports.
+  const visual = ['Whenever you tell a person about scope or progress', 'a diagram or chart widget where the host has one, otherwise a table, never as a paragraph'];
+  for (const phrase of ['show the person its steps once', ...visual,
     '`hb report --flow`', "Keep the host's task list current", 'what waits on the person comes first']) assert.ok(skill.includes(phrase), phrase);
   const report = read('components/delivery/skills/hb-report/SKILL.md');
-  for (const phrase of ['show the person its steps once', 'never as a paragraph', '`hb report --flow`', "Keep the host's task list current", 'what waits on the person comes first']) assert.ok(report.includes(phrase), `hb-report: ${phrase}`);
+  for (const phrase of ['show the person its steps once', ...visual, 'never as a paragraph', '`hb report --flow`', "Keep the host's task list current", 'what waits on the person comes first']) assert.ok(report.includes(phrase), `hb-report: ${phrase}`);
   for (const d of duties) assert.match(d, / Reason: \S/, d.slice(0, 60));
   for (const phrase of [
     'the one goal at the head of `docs/goals.md` and measure your own work against it', 'how what the project builds is structured', 'how it looks and how a person uses it', 'product owner still decides what the product does',

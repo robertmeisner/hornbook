@@ -70,6 +70,8 @@ nodes:
       Return every finding exactly once, with `receipt` and `finding` exactly as selection.json lists them (the ledger receipt path, such as receipts/<id>/<file>.json, and the finding id, such as B1), never the `evidence/` copy of the receipt or the finding's text, a non-empty reason, and evidence as a list of references that exist. Each reference has one of these forms and nothing else:
       - "evidence/<file>" for a file under $ARTIFACTS_DIR/evidence/, with no line number.
       - "<commit>:<path>" or "<commit>:<path>:<line>", where <commit> is a commit id in hexadecimal.
+      - "ledger:<path>" or "ledger:<path>:<line>", the file at the "ledger" commit in selection.json.
+      - "<commit>", a full commit id (all 40 or 64 hexadecimal characters) with no path, for a finding about a commit as a whole.
       Cite code at the finding's head or another commit id. Cite a ledger file (a task file, receipt or version, including another task's) as "<ledger>:<path>" or "<ledger>:<path>:<line>", with <ledger> the full "ledger" value in selection.json, or by its copy under evidence/. Cite a commit of a sibling checkout beside the project that the task's paths name (for example ../<name>/... or <name>/...) as `<commit>:<path>[:<line>]` with the path inside that checkout, not the task path. A file under the run's artifacts folder is cited only as `evidence/<file>`, never under a commit. Never use a branch name, remote ref, tag or HEAD, and write each path in full, exactly as git ls-tree --name-only <commit> <folder> lists it, never shortened. Do not edit anything.
 
   - id: save-proposal

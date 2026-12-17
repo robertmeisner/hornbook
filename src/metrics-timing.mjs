@@ -12,6 +12,8 @@ export const timingCatalogue = {
   'timing.build.share': { name: 'Build check share', definition: "Median over builds of the observed primary check execution time as a share of the build's positive recorded wall time; builds without a positive wall time or with unaccounted executions are partial", unit: '%', source: SOURCE },
   'timing.wait.ms': { name: 'Slot admission wait', definition: "Median measured wait of a heavy-check admission by source; an admission whose wait was not measured is eligible but not measured", unit: 'ms', source: SOURCE },
   'timing.rerun.ms': { name: 'Named-test rerun time', definition: 'Elapsed ms of actual reruns of one named test (classification at the head and the claim baseline, and lane reruns alone) by source and observed outcome; the value is the total', unit: 'ms', source: SOURCE },
+  'timing.wait.holders': { name: 'Slot holders while builds waited', definition: "Build check waits that found every slot held, by the holder's kind and project value: the number of waits and their total measured wait. A wait counts once with its full wait in each kind and project it names, so the rows of one wait can add up to more than it lasted; the `all` row counts each wait once. A wait recorded before holders were kept is eligible but not measured", unit: 'ms', source: SOURCE },
+  'timing.check.busy': { name: 'Machine busy at build check start', definition: 'Median number of slots held besides its own (holders) and of test runs outside a slot (outside) and inside one (inSlots) when a build check was admitted; a check recorded before these figures were kept, or whose figures could not be read, is eligible but not measured', unit: 'count', source: SOURCE },
   'timing.step.ms': { name: 'Workflow step time', definition: 'Recorded wall ms of each named workflow step, review rounds and separately identified attempts kept apart; the value is the median of observed samples', unit: 'ms', source: SOURCE },
 };
 
@@ -19,6 +21,10 @@ const TIERS = ['quick', 'full', 'afterFix'];
 const PHASES = ['stop-quick', 'stop-verify', 'verify', 'post-fix', 'final-gate', 'required-check'];
 const OUTCOMES = ['passed', 'failed', 'timed-out'];
 const WAITS = ['measured', 'timed-out', 'unmeasured'];
+// The holder kinds and projects DH-2304 records; anything else reads as unknown, so no other text leaves here.
+// shortcut: the kind list is also in heavy-checks.mjs (not exported there); upgrade: export it once that module changes again.
+const HOLDER_KINDS = new Set(['build', 'groom', 'rerun', 'conflict', 'lane', 'landing', 'acceptance', 'test-command', 'unknown']);
+const PROJECTS = new Set(['this', 'other', 'unknown']);
 const NAME = /^[\w.:@+-]{1,80}$/;
 const FILE = /^[\w./@+-]{1,200}$/;
 const HEX32 = /^[0-9a-f]{32}$/;
@@ -51,7 +57,19 @@ const numberMap = (value, re, limit = 5000) => {
 // A wait observation: only a known state with its elapsed time, or the unmeasured state.
 function waitOf(value) {
   if (!object(value) || !WAITS.includes(value.state)) return null;
-  return value.state === 'unmeasured' ? { state: 'unmeasured', ms: null } : ms(value.ms) === null ? null : { state: value.state, ms: value.ms };
+  if (value.state === 'unmeasured') return { state: 'unmeasured', ms: null };
+  if (ms(value.ms) === null) return null;
+  const heldBy = holdersOf(value.heldBy);
+  return { state: value.state, ms: value.ms, ...(heldBy && { heldBy }) };
+}
+const holdersOf = (list) => (!Array.isArray(list) ? null : list.slice(0, 1000).map((h) => ({
+  kind: HOLDER_KINDS.has(h?.kind) ? h.kind : 'unknown', project: PROJECTS.has(h?.project) ? h.project : 'unknown' })));
+const count = (v) => (Number.isInteger(v) && v >= 0 ? v : null);
+// The machine at a check's admission (DH-2304): undefined before it was recorded, null when it could not be read or is malformed.
+function machineOf(row) {
+  if (!Object.hasOwn(row, 'machine')) return undefined;
+  const m = row.machine, holders = holdersOf(m?.holders), outside = count(m?.suites?.outside), inSlots = count(m?.suites?.inSlots);
+  return holders && outside !== null && inSlots !== null ? { holders: holders.length, outside, inSlots } : null;
 }
 
 // The check and rerun observations of one run, read from its bound artifacts folder. `gaps` counts what the report cannot
@@ -71,7 +89,7 @@ export function readBuildTiming(dir, run) {
     const check = text(row.check, NAME);
     if (row.kind === 'check' && check && TIERS.includes(row.tier) && PHASES.includes(row.phase)) {
       const files = numberMap(row.files, FILE), sub = numberMap(row.sub, FILE);
-      executions.set(id, { id, phase: row.phase, tier: row.tier, check, durationMs: row.durationMs, owes: row.owesSuite === true, wait: waitOf(row.wait), files, sub,
+      executions.set(id, { id, phase: row.phase, tier: row.tier, check, durationMs: row.durationMs, owes: row.owesSuite === true, wait: waitOf(row.wait), machine: machineOf(row), files, sub,
         ids: Array.isArray(row.ids) ? row.ids.filter((x) => text(x, FILE)).slice(0, 5000) : [], legacy: false });
     } else if (row.kind === 'rerun' && ['head', 'baseline'].includes(row.source) && OUTCOMES.includes(row.outcome)) {
       reruns.set(id, { id, source: row.source, outcome: row.outcome, durationMs: row.durationMs });
@@ -288,6 +306,30 @@ export function computeTiming(sources, [since, until], by, { groupKeyOf, groupDi
       waits.push({ source, dimensions, eligible: items.length, measured: measured.length, totalMs: sum(measured), medianMs: median(measured) });
     }
   }
+  // Who held the slots while a build check waited (DH-2304). An entry with a `machine` key is new: its wait without holders
+  // found a free slot and is no holder wait. An older entry's wait is eligible but not recorded.
+  const holders = [];
+  const holderWaits = checks.filter((c) => c.source === 'build' && c.wait?.ms != null && (c.wait.heldBy || c.machine === undefined));
+  for (const [dimensions, items] of scopes(holderWaits)) {
+    if (!items.length) continue;
+    const recorded = items.filter((c) => c.wait.heldBy);
+    const eligible = items.length, notRecorded = eligible - recorded.length;
+    const byHolder = new Map();
+    for (const c of recorded) for (const key of new Set(c.wait.heldBy.map((h) => `${h.kind}\0${h.project}`))) addTo(byHolder, key, c.wait.ms);
+    holders.push({ kind: 'all', project: 'all', dimensions, waits: recorded.length, totalMs: sum(recorded.map((c) => c.wait.ms)), eligible, notRecorded });
+    for (const key of [...byHolder.keys()].sort()) {
+      const [kind, project] = key.split('\0');
+      holders.push({ kind, project, dimensions, waits: byHolder.get(key).length, totalMs: sum(byHolder.get(key)), eligible, notRecorded });
+    }
+  }
+  // Other held slots and test runs at each build check's admission; an older entry or an unreadable snapshot is not measured.
+  const busy = [];
+  for (const [dimensions, items] of scopes(checks.filter((c) => c.source === 'build'))) {
+    if (!items.length) continue;
+    const seen = items.map((c) => c.machine).filter(Boolean);
+    busy.push({ dimensions, eligible: items.length, measured: seen.length,
+      holders: median(seen.map((m) => m.holders)), outside: median(seen.map((m) => m.outside)), inSlots: median(seen.map((m) => m.inSlots)) });
+  }
   // Named reruns, each actual one once, by source and observed outcome.
   const rerunObs = [
     ...runs.flatMap((r) => r.timing.reruns.map((x) => ({ ...x, startedAt: r.startedAt, release: r.release }))),
@@ -317,11 +359,11 @@ export function computeTiming(sources, [since, until], by, { groupKeyOf, groupDi
         usage: { input: field('input'), cacheRead: field('cacheRead'), output: field('output'), usd: field('usd') } });
     }
   }
-  return { suite, phases, builds, files, waits, reruns, steps, gaps, buildGap, hostTimed: host.length };
+  return { suite, phases, builds, files, waits, holders, busy, reruns, steps, gaps, buildGap, hostTimed: host.length };
 }
 
 // Catalogue rows of the headline measures, in the shape of the other measures.
-export function timingRows({ suite, builds, waits, reruns, steps, gaps }) {
+export function timingRows({ suite, builds, waits, holders = [], busy = [], reruns, steps, gaps }) {
   const coverage = (n, partial) => (!n ? 'unavailable' : partial ? 'partial' : 'complete');
   const partial = gaps.build > 0 || gaps.host > 0;
   const rows = [];
@@ -329,6 +371,15 @@ export function timingRows({ suite, builds, waits, reruns, steps, gaps }) {
   const shares = builds.filter((b) => b.sharePercent !== null);
   if (builds.length) rows.push({ measureId: 'timing.build.share', dimensions: {}, value: median(shares.map((b) => b.sharePercent)), sampleSize: shares.length, eligibleCount: builds.length, sourceCoverage: coverage(shares.length, shares.length < builds.length || builds.some((b) => b.coverage === 'partial')) });
   for (const w of waits) rows.push({ measureId: 'timing.wait.ms', dimensions: { source: w.source, ...w.dimensions }, value: w.medianMs, sampleSize: w.measured, eligibleCount: w.eligible, sourceCoverage: coverage(w.measured, w.measured < w.eligible) });
+  for (const h of holders) {
+    const part = h.notRecorded > 0 || gaps.build > 0;
+    rows.push({ measureId: 'timing.wait.holders', dimensions: { kind: h.kind, project: h.project, ...h.dimensions }, value: h.totalMs, sampleSize: h.waits,
+      eligibleCount: h.kind === 'all' ? h.eligible : part ? null : h.waits, sourceCoverage: coverage(h.waits, part) });
+  }
+  for (const b of busy) for (const figure of ['holders', 'outside', 'inSlots']) {
+    rows.push({ measureId: 'timing.check.busy', dimensions: { figure, ...b.dimensions }, value: b[figure], sampleSize: b.measured, eligibleCount: b.eligible,
+      sourceCoverage: coverage(b.measured, b.measured < b.eligible || gaps.build > 0) });
+  }
   for (const r of reruns) rows.push({ measureId: 'timing.rerun.ms', dimensions: { source: r.source, outcome: r.outcome, ...r.dimensions }, value: r.totalMs, sampleSize: r.count, eligibleCount: partial ? null : r.count, sourceCoverage: coverage(r.count, partial) });
   for (const s of steps) rows.push({ measureId: 'timing.step.ms', dimensions: { workflow: s.workflow, node: s.node, ...s.dimensions }, value: s.medianMs, sampleSize: s.samples, eligibleCount: gaps.build > 0 ? null : s.samples, sourceCoverage: coverage(s.samples, gaps.build > 0) });
   return rows;
@@ -351,6 +402,10 @@ export function formatTiming(t, textLabel) {
       f.trend.length ? f.trend.map((x) => `${bucket(x.dimensions)}: ${na(x.medianMs)}`).join('; ') : '–']));
   table('Slot admission waits', 'Source | Scope | Eligible | Measured | Total ms | Median ms',
     t.waits.map((w) => [w.source, bucket(w.dimensions), w.eligible, w.measured, w.totalMs, na(w.medianMs)]));
+  table('Slot holders while builds waited', 'Kind | Project | Scope | Waits | Total wait ms | Not recorded',
+    (t.holders ?? []).map((h) => [h.kind, h.project, bucket(h.dimensions), h.waits, h.totalMs, h.notRecorded]));
+  table('Machine at build check start', 'Scope | Checks | Measured | Median holders | Median runs outside | Median runs in slots',
+    (t.busy ?? []).map((b) => [bucket(b.dimensions), b.eligible, b.measured, na(b.holders), na(b.outside), na(b.inSlots)]));
   table('Named-test reruns', 'Source | Outcome | Scope | Count | Total ms | Median ms',
     t.reruns.map((r) => [r.source, r.outcome, bucket(r.dimensions), r.count, r.totalMs, na(r.medianMs)]));
   const usage = (u) => (u.known ? `${u.value} (${u.known} of ${u.eligible})` : `unavailable (0 of ${u.eligible})`);

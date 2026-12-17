@@ -51,7 +51,7 @@ function fake({ facts = true, continuation = { action: 'resume', run: RUN, reaso
     ...more,
   };
   const memo = { said: new Set(), tried: new Set(), refused: new Map() };
-  const cycle = (builds = 1) => pump.pumpCycle({ actor: ACTOR, builds, grooms: 0, io, memo, now: NOW, say: (line) => lines.push(line) });
+  const cycle = (builds = 1, opts = {}) => pump.pumpCycle({ actor: ACTOR, builds, grooms: 0, io, memo, now: NOW, say: (line) => lines.push(line), ...opts });
   return { runs, calls, lines, cycle, resumes: () => calls.filter((c) => c.startsWith('resume ')), needs: () => lines.filter((l) => l.startsWith('NEEDS COORDINATOR: ')) };
 }
 
@@ -101,6 +101,51 @@ test('a wait for a build place takes no try', async () => {
   assert.deepEqual(p.resumes(), []);
   await p.cycle(1);
   assert.deepEqual(p.resumes(), [`resume ${RUN}`]);
+});
+
+// DH-2290: each guard alone keeps the pump from the continuation read, which starts processes in the real io.
+test('a build that could not start costs no continuation read', async () => {
+  const HOLD = { route: 'claude/opus', until: '2026-12-17T18:00:00Z' };
+  const STOP = { account: 'claude', usedPercent: 99, remainingPercent: 1, window: 'seven_day', reset: '2026-12-20T00:00:00Z', observedAt: at(5) };
+  const cases = {
+    'no free build place': { builds: 0 },
+    'no place under --total': { opts: { total: 0 } },
+    'a held route': { more: { holds: (wf) => (wf === 'hornbook-task' ? [HOLD] : []) } },
+    'a held quota': { more: { quota: () => ({ readings: [STOP], workflows: { 'hornbook-task': ['claude'] } }) } },
+    'a launch of the task in progress': { more: { launches: () => ({ tasks: ['DH-2'], unnamed: [] }) } },
+  };
+  for (const [name, { builds = 1, opts, ...given }] of Object.entries(cases)) {
+    const p = fake(given);
+    await p.cycle(builds, opts);
+    assert.ok(!p.calls.includes('continuation DH-2'), `${name}, cycle 1: ${p.calls.join(', ')}`);
+    await p.cycle(builds, opts);
+    assert.ok(!p.calls.includes('continuation DH-2'), `${name}, cycle 2: ${p.calls.join(', ')}`);
+    assert.deepEqual(p.resumes(), [], name);
+  }
+});
+
+// DH-2290: a source run in quota custody is left to the handoff, as hb deliver leaves it, and takes no try.
+test('leaves a build held for a usage-limit handoff to the handoff', async () => {
+  const HELD = `run ${RUN} is held for a usage-limit handoff`;
+  const cases = {
+    'custody of the source run': () => HELD,
+    'an unreadable custody': () => { throw new Error('the journal could not be read'); },
+  };
+  for (const [name, read] of Object.entries(cases)) {
+    let custody = read;
+    const asked = [];
+    const p = fake({ more: { custody(id) { asked.push(id); return id === RUN ? custody(id) : null; } } }), today = fake({ facts: false });
+    for (const q of [p, today]) { await q.cycle(); await q.cycle(); }
+    assert.deepEqual(p.resumes(), [], name);
+    assert.deepEqual(p.needs(), today.needs(), name);
+    assert.equal(today.needs().length, 1, name);
+    assert.ok(asked.length && asked.every((id) => id === RUN), `${name}: ${asked.join(', ')}`);
+    // The handoff gives the run back: the try was not taken, so the next cycle continues it once.
+    custody = () => null;
+    await p.cycle();
+    await p.cycle();
+    assert.deepEqual(p.resumes(), [`resume ${RUN}`], name);
+  }
 });
 
 test('names a refused resume once', async () => {

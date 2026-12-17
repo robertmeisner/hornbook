@@ -406,6 +406,33 @@ test('both Jev probes re-check the recorded requests through the launcher, offli
   assert.deepEqual(readHistory(dir).map((r) => r.probe), ['jev-adjudication', 'jev-acceptance']);
 });
 
+// DH-2311: the recorded answer with c0 and c1 replaced, written under TEST_TMP for the stub to return.
+const jevCitations = (dir, name, c0, c1) => {
+  const answer = readJson(path.join(fixtureDir, 'jev-adjudication-answer.json'));
+  Object.assign(answer.decisions.c0, c0);
+  Object.assign(answer.decisions.c1, c1);
+  const file = path.join(dir, `${name}.json`);
+  fs.writeFileSync(file, JSON.stringify(answer));
+  return file;
+};
+
+test("F-JEV-2 accepts the 2026-12-17 citation answers: c0 needs_review true, c1 selected true", async () => {
+  const dir = project('jev-2026-12-17');
+  const file = jevCitations(dir, 'answer', { status: 'needs_review', value: true, probability: 0.75 }, { status: 'selected', value: true, probability: 0.85 });
+  const result = await runProbe(probeOf('jev-adjudication'), jevContext(dir, { HB_JEV_STUB_ANSWER: file, HB_JEV_STUB_EXIT: '2' }));
+  assert.equal(result.record.result, 'unchanged', result.record.detail);
+  assert.deepEqual(result.checks.filter((c) => !c.ok), []);
+});
+
+test('F-JEV-2 still flags a citation Jev confidently selects as false', async () => {
+  const dir = project('jev-selected-false');
+  const file = jevCitations(dir, 'answer', { status: 'selected', value: false, probability: 0.9 }, {});
+  const result = await runProbe(probeOf('jev-adjudication'), jevContext(dir, { HB_JEV_STUB_ANSWER: file }));
+  assert.equal(result.record.result, 'changed');
+  assert.match(result.record.detail, /F-JEV-2: /);
+  assert.deepEqual(result.checks.filter((c) => !c.ok).map((c) => c.finding), ['F-JEV-2']);
+});
+
 test('the stub launcher covers selected, needs_review, exit 1, exit 2, no JSON, a timeout and no launcher', async () => {
   const dir = project('jev-modes');
   const prose = ['1 request; price not reported'];

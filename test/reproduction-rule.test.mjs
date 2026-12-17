@@ -48,3 +48,10 @@ test('hb-testing requires seeing a reproduction fail for the defect before fixin
     assert.ok(bullet.includes(phrase), `the baseline test rule names ${phrase}`);
   }
 });
+
+test('fix adds a missing red commit at the claim baseline outside the task branch, never merged in', () => {
+  const fix = prompt('fix', '        ');
+  for (const phrase of [
+    'scratch worktree', 'Claim baseline:', record, 'never merge, rebase or cherry-pick',
+  ]) assert.ok(fix.includes(phrase), `fix names ${phrase}`);
+});

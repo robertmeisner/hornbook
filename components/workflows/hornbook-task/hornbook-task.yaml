@@ -410,7 +410,7 @@ nodes:
 
             {{skill-rules:hb-project-shape}}
 
-            Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards.
+            Integration-target merges already on the task branch before this run are allowed. During this run, do not merge, rebase, pull or cherry-pick another branch into the task branch; the coordinator integrates afterwards. When a blocker asks for a missing or invalid red commit, commit the reproduction test alone in a detached scratch worktree at the task's `Claim baseline:`, as the implement step does, watch the assertion that shows the defect fail there, never merge, rebase or cherry-pick that commit into the task branch, and write $ARTIFACTS_DIR/reproduction.json naming it.
 
             Never push the task branch: commit on this branch only. For a claimed task, hb run tries to publish the branch to origin when the run passes. A set `workflowRemote` replaces origin.
 

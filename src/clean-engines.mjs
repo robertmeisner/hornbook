@@ -23,7 +23,8 @@ function pins(project) {
   const pinned = new Set();
   const unreadable = [];
   const seen = new Set();
-  for (const p of [project, ...projectsList().map((e) => e.path)]) {
+  // Only the paths are read; me: {} skips hashing this hb's own code, which the release state column needs.
+  for (const p of [project, ...projectsList({ me: {} }).map((e) => e.path)]) {
     if (seen.has(key(p))) continue;
     seen.add(key(p));
     try {

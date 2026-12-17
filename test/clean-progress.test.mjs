@@ -63,7 +63,7 @@ function gitCalls(fn) {
 
 const hb = (project, ...args) => cp.spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'clean', ...args, '--project', project], { encoding: 'utf8', windowsHide: true });
 const json = (r) => { try { return JSON.parse(r.stdout); } catch { assert.fail(`stdout is not JSON (status ${r.status}):\n${r.stdout}\n${r.stderr}`); } };
-const KEYS = ['failed', 'keep', 'remove', 'removed'];
+const KEYS = ['engines', 'failed', 'keep', 'remove', 'removed'];
 const summary = (items) => items.map((i) => `${i.kind} ${path.basename(i.name)}: ${i.reason.replace(/[\d.]+ MB$/, 'n MB')}`);
 
 test('the git processes a plan starts do not grow with the kept branches, and the plan stays the same', () => {

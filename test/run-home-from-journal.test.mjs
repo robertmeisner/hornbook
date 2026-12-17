@@ -3,7 +3,7 @@ import cp from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { engineHome, engineHomes, withArchonHome } from '../src/archon-home.mjs';
+import { engineHome, withArchonHome } from '../src/archon-home.mjs';
 import { checkRun, runHomeFor } from '../src/archon.mjs';
 import { statePath } from '../src/names.mjs';
 import { syncBuiltins } from './runtime-fakes.cjs';
@@ -60,7 +60,7 @@ test('a known launch home answers alone, otherwise every home is checked for amb
   }
 });
 
-// DH-2185: a run started under another Archon home is found in the home its launch line records, once the known homes miss.
+// DH-2185: a run started under another Archon home is found in the home its launch line records, which is asked first (DH-2334).
 const OUTSIDE = path.join(TEST_TMP, 'other-base', 'hornbook-engines', '0.19.0');
 const stubArchon = (bin, owners, calls) => {
   const original = cp.spawnSync;
@@ -91,7 +91,7 @@ test('a run held only by the existing home its launch recorded, outside the curr
   try {
     const found = withArchonHome({ bin }, () => runHomeFor(TEST_TMP, 'run-2'));
     assert.deepEqual(found, { home: OUTSIDE, bin, version: '0.19.0', detail: { id: 'run-2', workflow_name: 'hornbook-task', status: 'paused' } });
-    assert.deepEqual(calls, [...engineHomes().map((h) => h.home), OUTSIDE]);
+    assert.deepEqual(calls, [OUTSIDE]);
   } finally { restore(); }
 });
 

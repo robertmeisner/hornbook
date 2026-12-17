@@ -32,7 +32,7 @@ const plain = (line) => line
 export async function continuousPump(project, actor, {
   say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), start, carried = null, expectRelease, expectHb, handoff = {}, ...options
 } = {}) {
-  fenceSuccessor(project, { expectRelease, expectHb, carried }, handoff);
+  fenceSuccessor(project, { expectRelease, expectHb, carried, actor }, handoff);
   if (options.startup !== undefined || existsSync(join(homedir(), '.local/state/hornbook/startup'))) {
     const { continuousStartup } = await import('./startup.mjs');
     options = continuousStartup(project, actor, { ...options, grooms: options.grooms ?? GROOMS, land: options.land === true },

@@ -299,19 +299,40 @@ function recordable(env) {
   try { fs.mkdirSync(dirOf(env), { recursive: true }); fs.accessSync(dirOf(env), fs.constants.W_OK); return true; } catch { return false; }
 }
 
+const procRoot = (env) => (testRun(env) && env.HB_PROC_ROOT) || '/proc';
+
+// Whether process pid still runs with this start time (a reused pid has another); false when the table cannot be read.
+function alive(pid, start, env) {
+  try { const stat = fs.readFileSync(path.join(procRoot(env), String(pid), 'stat'), 'utf8'); return stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19] === String(start); } catch { return false; }
+}
+
 // Removes the records of sessions whose process is gone or was replaced (another start time on the same pid).
 function sweep(env) {
-  const proc = (testRun(env) && env.HB_PROC_ROOT) || '/proc';
-  if (!fs.existsSync(proc)) return;
+  if (!fs.existsSync(procRoot(env))) return;
   let names = [];
   try { names = fs.readdirSync(dirOf(env)); } catch { return; }
   for (const name of names) {
     const m = /^(\d+)-(\d+)\.json$/.exec(name);
     if (!m) continue;
-    let alive = false;
-    try { const stat = fs.readFileSync(path.join(proc, m[1], 'stat'), 'utf8'); alive = stat.slice(stat.lastIndexOf(') ') + 2).split(' ')[19] === m[2]; } catch { alive = false; }
-    if (!alive) try { fs.rmSync(path.join(dirOf(env), name), { force: true }); } catch { /* another sweep took it */ }
+    if (!alive(m[1], m[2], env)) try { fs.rmSync(path.join(dirOf(env), name), { force: true }); } catch { /* another sweep took it */ }
   }
+}
+
+// DH-2272: the first live agent session, as `<pid>:<start>`, whose own record holds an hb start mark of `actor` on this
+// project, release and hb, made no earlier than `activated` (null: any time, as orientation() takes it); else null.
+// Reads only; the pseudo record is never counted, since hb start copies every session's mark into it and nothing ends it.
+export function actorOriented({ project, release, hb, actor, activated = null, env = process.env }) {
+  if (!actor) return null;
+  let names = [];
+  try { names = fs.readdirSync(dirOf(env)).sort(); } catch { return null; }
+  for (const name of names) {
+    const m = /^(\d+)-(\d+)\.json$/.exec(name);
+    if (!m || !alive(m[1], m[2], env)) continue;
+    const session = { pid: Number(m[1]), start: m[2] };
+    const mark = readSession(session, project, env).projects?.[projectKey(project)]?.[release];
+    if (mark?.hb === hb && mark.actor === actor && !(activated && String(mark.at ?? '') < activated)) return `${m[1]}:${m[2]}`;
+  }
+  return null;
 }
 
 // Commands that only read, and the run forms that wait for, check or cancel a run: they run unoriented, after the

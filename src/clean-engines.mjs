@@ -7,11 +7,18 @@ import path from 'node:path';
 import { engineHomes, isLegacyEngine } from './archon-home.mjs';
 import { activeRelease } from './archon.mjs';
 import { projectsList } from './changes.mjs';
-import { bytesOf } from './clean-releases.mjs';
 import { storeDir } from './util.mjs';
 
 const OPEN = ['pending', 'queued', 'running', 'paused'];
 const mb = (bytes) => (bytes / 2 ** 20).toFixed(1);
+// Bytes from lstat alone, as bytesOf counts them; an old home may hold a run in flight, so an entry that vanishes
+// while it is walked counts as nothing instead of stopping hb clean.
+function bytesOf(p) {
+  try {
+    const st = fs.lstatSync(p);
+    return st.isDirectory() ? fs.readdirSync(p).reduce((n, name) => n + bytesOf(path.join(p, name)), st.size) : st.size;
+  } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return 0; throw e; }
+}
 const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
 const folders = (dir) => {
   try { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort(); } catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return []; throw e; }

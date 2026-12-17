@@ -13,7 +13,7 @@ const named = (id) => `    ${id} Idea ${id.slice(3)}: hb task goal-fit ${id} yes
 // A project whose only tasks are n ideas filed with hb task new (fixture tasks start at REFINING). Built once per n.
 const ideas = (n) => snapshot(`dh-2316 ideas ${n}`, () => {
   const p = fixtures.tasks(0);
-  for (let i = 1; i <= n; i++) task(p.project, ['new', `Idea ${i}`], { as: CO });
+  for (let i = 1; i <= n; i++) task(p.project, ['new', `Idea ${i}`, '--coordinator', CO], { as: CO });
   return p;
 });
 const read = (project) => brief(project, { fetch: false, now: NOW, archon: emptyArchon });

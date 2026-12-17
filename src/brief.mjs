@@ -441,12 +441,11 @@ export function missingPointer(project) {
   return out.length ? out : null;
 }
 
-// What to do for each file that lacks the pointer; the block follows when AGENTS.md needs it (needsBlock).
-export const pointerAdvice = (missing) => `${missing.map(({ file, committed }) => (file === 'CLAUDE.md'
-  ? 'CLAUDE.md neither names hb nor imports AGENTS.md: add the line @AGENTS.md to it and commit it'
-  : committed ? 'AGENTS.md does not name hb, so an agent that reads only it does not find the harness: append these lines at its end and commit it'
-    : 'no AGENTS.md is committed, so an agent that reads only it does not find the harness: create it with these lines and commit it')).join('; ')} (hb writes nothing)`;
-export const needsBlock = (missing) => missing.some((m) => m.file === 'AGENTS.md');
+// An optional note for each file that lacks the pointer (DH-2270): every host hb supports finds hb without it, so it
+// is neither a warning nor a next step, and the files stay the project's own.
+export const pointerAdvice = (missing) => `optional: ${missing.map(({ file, committed }) => `${file === 'CLAUDE.md'
+  ? 'CLAUDE.md neither names hb nor imports AGENTS.md'
+  : committed ? 'AGENTS.md does not name hb' : 'no AGENTS.md is committed'} (only an agent on a host that reads nothing but ${file} needs hb's lines)`).join('; ')}; hb doctor --pointer prints them (hb writes nothing)`;
 
 // --- who you are ---
 
@@ -884,7 +883,7 @@ function rulesRows(rules) {
   if (unavailable) return unavailable;
   return [`  AGENTS.md ${rules.agents ? 'committed' : 'absent'}`, `  CLAUDE.md ${rules.claude ? 'committed' : 'absent'}`,
     `  policy.append ${rules.policyAppend}`, `  delegations ${rules.delegations ?? 'unknown'}`, `  read them with ${rules.where}`,
-    ...(rules.pointerMissing ? [`  ${pointerAdvice(rules.pointerMissing)}${needsBlock(rules.pointerMissing) ? `: ${POINTER_LINES.join(' ')}` : ''}`] : [])];
+    ...(rules.pointerMissing ? [`  ${pointerAdvice(rules.pointerMissing)}`] : [])];
 }
 
 function goalsRows(goals) {

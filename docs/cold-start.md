@@ -24,7 +24,7 @@ hb init                                           # ends with: next: hb apply --
 hb apply --as <host>:<name>                       # your own name; records you as coordinator and product owner; then the two commands under "Setup files to save"
 hb start --as <host>:<name>                       # your roles and, with no task yet, how to make the first one; writes refuse before it
 hb task role-default owner=human:<name> --channel "<their words>" --as <host>:<name>   # the owner the person named
-hb doctor --pointer >> AGENTS.md
+hb doctor --pointer >> AGENTS.md                  # optional: only for a host that reads nothing but AGENTS.md
 git add -A; git commit -m "Add Hornbook"; git push
 ```
 

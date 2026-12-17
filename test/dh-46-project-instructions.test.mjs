@@ -4,11 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { POINTER_LINES } from '../src/brief.mjs';
 import { doctor, instructionWarnings } from '../src/doctor.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { git } from './backlog-helpers.mjs';
 
-const NO_FILE = 'no project instruction file: commit an AGENTS.md (and a CLAUDE.md that imports it) so every agent, machine and workflow worktree sees the project\'s rules';
+// A project without its own instruction files is valid (DH-2270): no warning names them, and none tells anyone to add one.
+const NO_FILE = /no project instruction file|AGENTS\.md|CLAUDE\.md/;
+const fileWarnings = (warnings) => warnings.filter((w) => NO_FILE.test(w));
 const NOT_COMMITTED = (names) => `project instruction file not committed: ${names} exist only in this checkout; workflow worktrees and other machines do not see them`;
 
 function gitDir() {
@@ -59,42 +62,46 @@ test('an uncommitted CLAUDE.md alone is named in the warning', () => {
   assert.deepEqual(instructionWarnings(project), [NOT_COMMITTED('CLAUDE.md')]);
 });
 
-test('a tracked file deleted from the checkout counts as absent', () => {
+test('a tracked file deleted from the checkout counts as absent, so it is not named as not committed', () => {
   const project = gitDir();
   writeAndCommit(project, 'AGENTS.md');
   fs.rmSync(path.join(project, 'AGENTS.md'));
-  assert.deepEqual(instructionWarnings(project), [NO_FILE]);
+  assert.deepEqual(instructionWarnings(project), []);
 });
 
-test('a folder outside git only warns when no instruction file exists', () => {
+test('a folder outside git gets no instruction warning, with or without an instruction file', () => {
   const dir = nonGitDir();
-  assert.deepEqual(instructionWarnings(dir), [NO_FILE]);
+  assert.deepEqual(instructionWarnings(dir), []);
   fs.writeFileSync(path.join(dir, 'AGENTS.md'), 'rules\n');
   assert.deepEqual(instructionWarnings(dir), []);
 });
 
-test('doctor includes the instruction warning without an active release', () => {
+test('doctor gives no instruction warning without an active release', () => {
   const project = gitDir();
-  assert.ok(doctor(project).warnings.includes(NO_FILE));
+  assert.deepEqual(fileWarnings(doctor(project).warnings), []);
 });
 
-test('doctor includes the instruction warning with an active release', () => {
+test('doctor gives no instruction warning with an active release', () => {
   const dir = nonGitDir();
   fs.mkdirSync(path.join(dir, '.harness/releases/test'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.harness/active.json'), JSON.stringify({ release: 'test' }));
   fs.writeFileSync(path.join(dir, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', components: {}, plugins: [], skills: {}, tools: {} }));
-  assert.ok(doctor(dir).warnings.includes(NO_FILE));
+  assert.deepEqual(fileWarnings(doctor(dir).warnings), []);
 });
 
-test('doctor CLI exits 0 and prints the instruction warning as a warn line', () => {
+test('doctor CLI exits 0 and prints the missing hb lines as one optional info line, without a warn or next line', () => {
   const dir = gitDir();
   const cli = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
   const json = spawnSync(process.execPath, [cli, 'doctor', '--project', dir, '--json'], { encoding: 'utf8', windowsHide: true });
   assert.equal(json.status, 0, json.stderr);
-  assert.ok(JSON.parse(json.stdout).warnings.includes(NO_FILE));
+  const report = JSON.parse(json.stdout);
+  assert.deepEqual(fileWarnings(report.warnings), []);
+  assert.deepEqual(report.pointerMissing, [{ file: 'AGENTS.md', committed: false }]);
   const text = spawnSync(process.execPath, [cli, 'doctor', '--project', dir], { encoding: 'utf8', windowsHide: true });
   assert.equal(text.status, 0, text.stderr);
-  assert.match(text.stdout, /^warn  no project instruction file/m);
+  assert.match(text.stdout, /^info {2}optional: .*hb doctor --pointer/m);
+  assert.doesNotMatch(text.stdout, /^(warn|next:) .*(no project instruction file|AGENTS\.md|CLAUDE\.md)/m);
+  for (const line of POINTER_LINES) assert.ok(!text.stdout.includes(line), line);
 });
 
 test('this repository carries committed instruction files', () => {

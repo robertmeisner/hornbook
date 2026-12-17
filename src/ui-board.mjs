@@ -9,9 +9,10 @@ import { runStep } from './run-step.mjs';
 import { spawnGit } from '../components/backlog/lib/ledger.mjs';
 import { currentWorkflow } from './names.mjs';
 import { FOLD_AT, age, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
-import { badge, byStage, escapeHtml as esc, howLink, problems, taskLink } from './ui-components.mjs';
+import { badge, byStage, dateText, escapeHtml as esc, howLink, problems, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { landingHref } from './ui-landing.mjs';
+import { laneConflicts } from './lane.mjs';
 import { runHref } from './ui-workflows.mjs';
 
 // DH-1371: below 760 px one stage at a time: a stage chip marks itself current and its column `shown`, with no jump.
@@ -57,6 +58,9 @@ export const BOARD_STYLE = `
 .stage-col[data-stage=needs-you] .stage-card{border-left:3px solid var(--warn);animation:hb-attention 1.2s ease-out 1}
 @media (prefers-reduced-motion: reduce){.stage-col[data-stage=needs-you] .stage-card{animation:none}}
 .card-live{max-width:100%;overflow-wrap:anywhere}
+.stage-card .card-land{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 6px;color:var(--muted);font-size:var(--text-xs);overflow-wrap:anywhere}
+.card-land.ready{color:var(--ok)}.card-land .card-held{color:var(--warn);font-weight:600}
+.card-land time{font-variant-numeric:tabular-nums}.card-land code{overflow-wrap:anywhere}.card-land details{flex-basis:100%;margin:0}.card-land details code{margin-right:6px}
 .task-row .card-live,.stage-card .card-live{display:flex;flex-wrap:wrap;align-items:center;gap:6px;align-self:flex-start;color:var(--accent);font-size:var(--text-xs);text-decoration:none;overflow-wrap:anywhere}
 .task-row .card-live time,.stage-card .card-live time{color:var(--muted);font-variant-numeric:tabular-nums}
 .stage-col[data-stage=with-agents] h2{color:var(--muted)}
@@ -130,6 +134,28 @@ export function runningNow(project, live, lane, now) {
   return [...items, ...(lane.steps ?? []).filter((s) => s?.task && !seen.has(s.task)).map((s) => ({ id: s.task, line }))];
 }
 
+// DH-2276: how many conflicting files a VERIFY card lists before the rest fold.
+const FILES_SHOWN = 2;
+
+// DH-2276: a VERIFY card's landing mark, from the newest recorded conflict of its task (laneConflicts) or none: "in
+// conflict" with how long ago a landing left the task out (the exact UTC time on hover) and the files, those past
+// FILES_SHOWN folded; else "ready to land".
+export function landMark(conflict, now) {
+  if (!conflict) return '<div class="card-land ready">ready to land</div>';
+  const code = (list) => list.map((f) => `<code>${esc(f)}</code>`).join(' ');
+  const { files = [], at } = conflict;
+  const ago = age(at, now);
+  const when = ago ? ` · left out <time datetime="${esc(at)}" title="${esc(dateText(at))} UTC">${ago} ago</time>` : '';
+  const rest = files.length > FILES_SHOWN ? `<details class="fold"><summary>${files.length - FILES_SHOWN} more ${files.length - FILES_SHOWN === 1 ? 'file' : 'files'}</summary>${code(files.slice(FILES_SHOWN))}</details>` : '';
+  return `<div class="card-land conflict"><span><span class="card-held">in conflict</span>${when}</span>${files.length ? `<span>on ${code(files.slice(0, FILES_SHOWN))}</span>` : ''}${rest}</div>`;
+}
+
+// DH-2276: each task's recorded conflict, from the open lane and lanes closed in the last 24 hours; none without a
+// project folder or when the records cannot be read.
+function conflictsOf(project, now) {
+  try { return new Map((project.dir ? laneConflicts(project.dir, { now }) : []).map((c) => [c.task, c])); } catch { return new Map(); }
+}
+
 // DH-1578: the line that stands in for what waits on people and agents while the page's start report runs.
 export const LOADING_WAITING = 'Loading what waits on people and agents; this page reloads itself.';
 
@@ -144,19 +170,25 @@ export const allDoneLink = (href, total) => `<li class="stage-more"><a class="st
 // to `allHref`; selected: the task whose stage-column card is marked current; href: a card's address for a task id, by
 // default its stable address (DH-1441); loading: the page's start report still runs, so one loading line stands in place of
 // the Needs you and With agents columns (DH-1578); live: each task's run in progress (runsByTask), shown on its cards;
-// lane: the open landing (laneState), whose tasks join live's in the Running now column (DH-1982).
+// lane: the open landing (laneState), whose tasks join live's in the Running now column (DH-1982) and whose steps carry
+// no landing mark on their VERIFY cards (DH-2276).
 export function boardView(project, { read, now, dates, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false, live = new Map(), lane = null }) {
   const link = (id) => (href ? `<a class="task-link" href="${esc(href(id))}">${esc(id)}</a>` : taskLink(project.key, id));
   const tasks = read(listArgs(project)).tasks ?? [];
   let created = new Map();
   let problem = '';
   try { created = dates(); } catch (e) { problem = String(e?.message ?? e).split('\n').filter(Boolean).at(-1) ?? 'unreadable'; }
+  // DH-2276: a VERIFY task outside the open lane's steps and without children waits for a landing, as the Pipeline's
+  // Waiting at VERIFY panel counts it; its card says whether it can land. Conflicts are read once, only with such a task.
+  const steps = new Set((lane?.steps ?? []).map((s) => s?.task));
+  const waits = (t) => t.stage === 'VERIFY' && !steps.has(t.id) && !t.children?.length;
+  const conflicts = tasks.some(waits) ? conflictsOf(project, now) : new Map();
   const card = (t) => {
     const when = age(created.get(t.id), now);
     // DH-1840: a claimant shows only when it is unusual: not the task's own coordinator, and not on a finished task.
     const tag = t.claimant && t.claimant !== t.coordinator && t.stage !== 'DONE' ? `claimed by ${t.claimant}` : t.condition;
     const on = t.id === selected;
-    return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`${t.stage}:${t.id}`)}"><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${liveLine(project, live.get(t.id), now)}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
+    return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`${t.stage}:${t.id}`)}"><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${liveLine(project, live.get(t.id), now)}${waits(t) ? landMark(conflicts.get(t.id), now) : ''}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
   };
   // DH-1480, DH-1750: a narrow window starts on the selected task's stage, else on urgent work: Needs you when it holds
   // an item, else Running now (DH-1982), else With agents when that does, else VERIFY when it holds a task, else the

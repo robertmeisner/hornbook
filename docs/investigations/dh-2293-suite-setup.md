@@ -2,7 +2,7 @@
 
 A landing waits for the whole test suite, so a process kind that hundreds of test files start again and again slows every landing. This report counts the git and Node processes a sample of the suite starts, estimates each kind's share of the sample's test time, and asks whether a shared test helper can cut one of them. The task's rule was: change a shared helper only for a kind that holds at least 10% of the sample's summed test time and falls by at least 25%. **No kind a shared test helper can cut reaches 10%, so no helper was changed.** The largest repeated setup is git that the product itself starts, mostly to work out the backlog remote again on every ledger git call; a product follow-up is proposed below.
 
-**Answer in short.** The 46-file sample (every 20th suite file) ran 418 tests, all passing, in 485.9 s of summed test time at load 22.6 to 28.8. It started 10,155 git processes and 544 Node processes. At a typical 10 ms each, git is about 102 s, roughly 21% of the test time; every Node script kind is below 8%. But only 7% of the git starts come from the shared test helpers (`test/*-helpers.mjs`, `test/*-fixture.mjs` and the other non-test modules under `test/`), about 1.4% of the test time (3% even if every helper push is counted at 135 ms); 86% come from product code under `components/`, `src/` and `bin/` or its copies in test projects, which this task may not change.
+**Answer in short.** The 46-file sample (every 20th suite file) ran 418 tests, all passing, in 485.9 s of summed test time at load 22.6 to 28.8. It started 10,155 git processes and 544 Node processes. At a typical 10 ms each, git is about 102 s, roughly 21% of the test time; every Node script kind is below 8%. **The largest kind a shared test helper can cut is the git the helpers start themselves: 693 starts (7% of the git), about 15 s or 3.1% of the summed test time.** The helpers' Node starts come next at about 8 s (1.6%). No kind a shared helper can cut reaches 10%. Product code under `components/`, `src/` and `bin/`, or its copies in test projects, starts 86% of the git, about 86 s or 18% of the test time; this task may not change it.
 
 ## Setup
 
@@ -101,7 +101,7 @@ The second run passed the same 418 tests with 0 failures. It traced 9,959 git st
 | Shared test helpers | 693 | 7.0% | 66 | 13.8% |
 | The runner (`test/run-suite.mjs`) | 0 | 0% | 4 | 0.8% |
 
-Of the helpers' git, `test/backlog-helpers.mjs` started 633, `test/ledger-history-fixture.mjs` 36, `test/groom-baseline-fixture.mjs` 19 and `test/run-retrospective-helpers.mjs` 4. By subcommand the helpers ran `rev-parse` 139, `config` 120, `remote` 74, `push` 64, `init` 44, `update-ref` 33, `for-each-ref` 31, `commit` 24, `worktree` 23 and fewer of the rest. At the typical times above that is about 7 s, or about 15 s if every push and clone takes as long as the slowest measured ones: 1.4% to 3% of the 485.9 s. The helpers' 66 Node starts (`gate.mjs` 38 from the groom baseline fixture, `task.mjs` 26 and `hb.mjs` 2 from `run()` in `test/backlog-helpers.mjs`) are 7 to 17 s, 1.5% to 3.6%. Even the test files' own git added to the helpers' stays under 10%.
+Of the helpers' git, `test/backlog-helpers.mjs` started 633, `test/ledger-history-fixture.mjs` 36, `test/groom-baseline-fixture.mjs` 19 and `test/run-retrospective-helpers.mjs` 4. By subcommand the helpers ran `rev-parse` 139, `config` 120, `remote` 74, `push` 64, `init` 44, `update-ref` 33, `for-each-ref` 31, `commit` 24, `worktree` 23 and fewer of the rest. At each subcommand's typical time above (push 135 ms with its commit, clone 61 ms, config 5 ms, 10 ms for the rest) that is about 15 s, 3.1% of the 485.9 s; the 64 pushes are more than half of it. The helpers' 66 Node starts (`gate.mjs` 38 from the groom baseline fixture, `task.mjs` 26 and `hb.mjs` 2 from `run()` in `test/backlog-helpers.mjs`) are about 8 s at the isolated-home times (1.6%), 17 s at the real-home ones (3.6%). Even the test files' own git added to the helpers' stays under 10%.
 
 ### What the product's git is
 
@@ -118,12 +118,30 @@ Together about 1,900 of those 5,815 starts (a third) answer the same questions a
 
 ## The decision
 
-No kind a shared test helper can cut holds 10% of the sample's summed test time. The helpers' own git is about 1.4% of the test time (at most about 3%), and cutting all of it would not move the git total by 25%. Every Node script kind is below 8%, and the Node processes the helpers start (`run()` with the `cli`, `groom` or `viaProgram` options, the groom baseline fixture) are deliberate end-to-end checks of a real `hb` or task-script process. So, by the task's stop rule, the build delivers the profiler and this report and changes no helper.
+No kind a shared test helper can cut holds 10% of the sample's summed test time. The largest, the helpers' own git, is about 3.1% (693 starts, about 15 s), and cutting all of it would not move the git total by 25%. Product code starts 86% of the git, about 18% of the test time. Every Node script kind is below 8%, and the Node processes the helpers start (`run()` with the `cli`, `groom` or `viaProgram` options, the groom baseline fixture) are deliberate end-to-end checks of a real `hb` or task-script process. So, by the task's stop rule, the build delivers the profiler and this report and changes no helper.
 
 Simpler options considered and set aside:
 
 - **Fewer `git config` calls in `clone()` of `test/backlog-helpers.mjs`** (one clone plus five config calls). Writing the identity and settings into the clone's config file at once, or passing them with `-c` to the clone, saves at most five starts per clone, about 25 ms. The helpers' `config` calls are a small part of the 795, so this would be far below 10%.
 - **Caching more fixtures.** `test/backlog-helpers.mjs` already copies shared templates (`fixtures`, `sharedSnapshot`), so a project's `init`, refine and claim are built once per day and copied after that. What is left in the test files is the git that the code under test starts.
+
+## Before and after
+
+No helper changed, so the second profile is the same code on the same 46 files, run once more at the task head:
+
+```sh
+node scripts/profile-suite-setup.mjs --files-from setup-before.json --out setup-after.json
+```
+
+| | Before | After |
+|---|---|---|
+| Tests, pass, fail | 418, 418, 0 | 418, 418, 0 |
+| Summed test time | 485.9 s | 376.7 s |
+| Load at start → end | 22.55 → 25.70 | 11.62 → 15.49 |
+| git starts | 10,155 | 11,701 |
+| Node starts | 544 | 543 |
+
+The test totals are equal and nothing failed. The git count rose by 1,546 (15%) with no code change: `config` +788, `rev-parse` +171, `fetch` +81, `push` +78, `symbolic-ref` +72, `merge` +63 and `fast-import` +61. Most of it is in files that build shared backlog fixture templates, such as `backlog-landed.test.mjs` (568 → 1,052, with an `init` only after) and `lane-upgrade-mark.test.mjs` (63 → 258). The likely cause, not traced, is that the after run built templates the before run copied from an earlier run, since a template is reused only while it is younger than two hours. So a count on this sample moves by about 15% with the template cache alone, and a fix aimed at a 25% cut must be measured with the cache in the same state both times. Even if all 1,546 extra starts were the helpers' own, their git would be about 2,240 starts, roughly 30 s or 6% to 8% of the summed test time: still under 10%.
 
 ## Proposed follow-up
 

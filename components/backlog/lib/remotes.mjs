@@ -31,6 +31,8 @@ let memo = null;
 export const openRemoteMemo = () => { memo = new Map(); };
 // Called right after the call adds a worktree or writes a remote's URL, a url.* rewrite or core.worktree.
 export const forgetRemoteMemo = () => { memo?.clear(); };
+// A failed transfer may be retried within the call (a lost race or connection): the retry checks the route afresh.
+const settled = (res) => { if (!res?.ok) forgetRemoteMemo(); return res; };
 export const closeRemoteMemo = () => { memo = null; };
 const ask = (git) => (cwd, args, options) => {
   const key = memo && REMEMBERED.test(args.join('\0')) && JSON.stringify([cwd, args, Boolean(options?.bytes), Boolean(options?.raw)]);
@@ -284,7 +286,7 @@ export const originRoute = {
   ref: (branch) => `refs/remotes/origin/${branch}`,
   branch: 'hb/backlog',
   detail: (text) => text.trim(),
-  run: (git, cwd, args, refs, env) => git(cwd, [...args, 'origin', ...refs], { allowFail: true, env }),
+  run: (git, cwd, args, refs, env) => settled(git(cwd, [...args, 'origin', ...refs], { allowFail: true, env })),
 };
 
 export const workflowRef = (model, branch) => (model.route ?? originRoute).ref(branch);
@@ -460,7 +462,7 @@ export function resolveWorkflowRoute(project, { primary, checkout, alias }, git)
         const isolated = args[0] === 'push' ? ['--recurse-submodules=no', '--no-follow-tags']
           : args[0] === 'fetch' ? ['--recurse-submodules=no', '--no-tags', '--no-prune-tags'] : [];
         const env = selected.hosted ? quietHostedTrace : quietRouteTrace;
-        return transfer(cwd, [...args, ...isolated, alias, ...refs], { allowFail: true, config: settings, env });
+        return settled(transfer(cwd, [...args, ...isolated, alias, ...refs], { allowFail: true, config: settings, env }));
       } catch { throw refuse(`Git could not run the bound request to ${this.alias}`); }
     },
   };

@@ -148,11 +148,12 @@ else process.stdout.write('{}');
   fs.mkdirSync(statePath(project, 'releases/fixture-1.0.0'), { recursive: true });
   fs.writeFileSync(statePath(project, 'releases/fixture-1.0.0/release.json'), JSON.stringify({ id: 'fixture-1.0.0', components: { archon: { kind: 'tool', enabled: true, version: VERSION } }, tools: { archon: tool } }));
   if (wait) {
-    // The real script runs on as task-real.mjs once the marker is there; its entry check reads process.argv[1].
+    // The real script runs on from a copy of bin once the marker is there, since its command modules import the task.mjs
+    // beside them (DH-2298); its entry check reads process.argv[1].
     const script = statePath(project, 'bin/task.mjs');
-    const real = statePath(project, 'bin/task-real.mjs');
-    fs.renameSync(script, real);
-    fs.writeFileSync(script, waitingScript(marker, `process.argv[1] = ${JSON.stringify(real)};\nawait import(${JSON.stringify(`./${path.basename(real)}`)});`));
+    const real = statePath(project, 'bin-real/task.mjs');
+    fs.cpSync(path.dirname(script), path.dirname(real), { recursive: true });
+    fs.writeFileSync(script, waitingScript(marker, `process.argv[1] = ${JSON.stringify(real)};\nawait import(${JSON.stringify('../bin-real/task.mjs')});`));
   }
   return { project, env };
 }

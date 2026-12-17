@@ -1,5 +1,6 @@
 // Counts git processes: `node --import <file URL of this file> task.mjs ...` (Bun: `--preload <this file>`) with HB_TEST_GIT_LOG naming a file
-// appends one JSON line per git process. Without it, and when node --test loads this file, it does nothing.
+// appends one JSON line per git process ({ args, status, ms, pid, cwd }: pid is the process that started git, cwd its
+// folder, DH-2324). Without it, and when node --test loads this file, it does nothing.
 import fs from 'node:fs';
 import cp from 'node:child_process';
 import { syncBuiltins } from './runtime-fakes.cjs';
@@ -26,7 +27,7 @@ if (log) {
     const text = (t) => (options?.encoding && options.encoding !== 'buffer' ? t : Buffer.from(t));
     const res = fake ? { pid: 0, status: 128, signal: null, stdout: text(''), stderr: text(`${failErr}\n`), output: [null, text(''), text(`${failErr}\n`)] }
       : original.call(this, command, args, options);
-    if (command === 'git') fs.appendFileSync(log, `${JSON.stringify({ args, status: res.status, ms: Math.round(performance.now() - start) })}\n`);
+    if (command === 'git') fs.appendFileSync(log, `${JSON.stringify({ args, status: res.status, ms: Math.round(performance.now() - start), pid: process.pid, cwd: options?.cwd ?? process.cwd() })}\n`);
     if (command === 'git' && hold && args[0] === hold && res.status !== 0) waitForRelease();
     return res;
   };

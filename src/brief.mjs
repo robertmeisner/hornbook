@@ -515,7 +515,7 @@ function rulesOf(project, backlog) {
 }
 
 // The project's goals: the first lines of docs/goals.md, and how many tasks not yet built say nothing about them.
-// missingFit is null when the list could not be read or its script is older than the goalFit field.
+// missingFit and ideasWithoutFit are null when the list could not be read or its script is older than the goalFit field.
 // review (DH-1300) is the last goal review's age in days and its partly or no answers, { days: null } before any; it is
 // absent without goal questions or with a task script older than them.
 const GOALS_FILE = 'docs/goals.md';
@@ -533,7 +533,10 @@ function goalsOf(project, tasks, now, read) {
     if (!last) return { days: null };
     return { days: Math.max(0, Math.floor((Date.parse(now) - Date.parse(last.time)) / 86400000)), weak: g.questions.filter((q) => q.review === last.id && q.answer !== 'yes').length };
   }) : null;
-  return { file: GOALS_FILE, lines, missingFit: known ? tasks.filter((t) => ['REFINING', 'READY'].includes(t.stage) && !t.goalFit).length : null, ...(review && { review }) };
+  // DH-2316: an IDEA moves on to grooming only once its goal fit is recorded; a groom hold or a pause keeps it out on purpose.
+  const ideas = known ? tasks.filter((t) => t.stage === 'IDEA' && !t.goalFit && !t.groomHold && t.condition !== 'PAUSED').sort((a, b) => (b.ordinal ?? 0) - (a.ordinal ?? 0)) : null;
+  return { file: GOALS_FILE, lines, missingFit: known ? tasks.filter((t) => ['REFINING', 'READY'].includes(t.stage) && !t.goalFit).length : null,
+    ideasWithoutFit: ideas && { count: ideas.length, newest: ideas.slice(0, 5).map(({ id, title }) => ({ id, title })) }, ...(review && { review }) };
 }
 
 // The optimisation log (DH-1496): its active entries and those whose weight is below the flag, overdue for a re-test or
@@ -891,11 +894,22 @@ function rulesRows(rules) {
     ...(rules.pointerMissing ? [`  ${pointerAdvice(rules.pointerMissing)}`] : [])];
 }
 
+// The ideas no groom picks up until their goal fit is recorded (DH-2316), each with the command that moves it on.
+function ideaRows(ideas) {
+  if (!ideas?.count) return [];
+  const more = ideas.count - ideas.newest.length;
+  return [`  ideas no groom picks up until their goal fit is recorded: ${ideas.count}`,
+    ...ideas.newest.map((t) => `    ${t.id} ${t.title}: hb task goal-fit ${t.id} yes|partly|no "<reason>" --as <coordinator>`),
+    ...(more > 0 ? [`    and ${more} more: hb task list`] : []),
+    '    or close one not worth doing: hb task close <id> --kind not-a-fit|obsolete --reason "<one sentence>" --as <po>'];
+}
+
 function goalsRows(goals) {
   const unavailable = unavailableRows(goals);
   if (unavailable) return unavailable;
   return [...(goals.lines ? goals.lines.map((l) => `  ${l}`) : [`  no ${goals.file}; write the project's goals there as a short numbered list`]),
     `  tasks at REFINING or READY without a goal-fit record: ${goals.missingFit ?? 'unknown'}`,
+    ...ideaRows(goals.ideasWithoutFit),
     ...(goals.review ? [`  ${reviewLine(goals.review)}`] : [])];
 }
 

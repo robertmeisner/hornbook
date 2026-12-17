@@ -169,7 +169,7 @@ test('hb brief shows the first lines of docs/goals.md and counts the open tasks 
   const { project } = groomed();
   const read = () => brief(project, { fetch: false, now: NOW, archon: emptyArchon });
   const none = read();
-  assert.deepEqual(none.goals, { file: 'docs/goals.md', lines: null, missingFit: 1 });
+  assert.deepEqual(none.goals, { file: 'docs/goals.md', lines: null, missingFit: 1, ideasWithoutFit: { count: 0, newest: [] } });
   assert.ok(briefText(none).endsWith("\ngoals\n  no docs/goals.md; write the project's goals there as a short numbered list\n  tasks at REFINING or READY without a goal-fit record: 1"));
 
   const lines = ['# Goals', ...Array.from({ length: 9 }, (_, i) => `${i + 1}. Goal ${i + 1}`)];
@@ -177,6 +177,6 @@ test('hb brief shows the first lines of docs/goals.md and counts the open tasks 
   fs.writeFileSync(path.join(project, 'docs/goals.md'), `${lines.join('\n\n')}\n`);
   fit(project);
   const shown = read();
-  assert.deepEqual(shown.goals, { file: 'docs/goals.md', lines: lines.slice(0, 8), missingFit: 0 });
+  assert.deepEqual(shown.goals, { file: 'docs/goals.md', lines: lines.slice(0, 8), missingFit: 0, ideasWithoutFit: { count: 0, newest: [] } });
   assert.ok(briefText(shown).endsWith(`\ngoals\n${lines.slice(0, 8).map((l) => `  ${l}`).join('\n')}\n  tasks at REFINING or READY without a goal-fit record: 0`));
 });

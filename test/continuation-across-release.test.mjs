@@ -10,7 +10,7 @@ import { stoppedContinuation } from '../components/backlog/lib/continuation.mjs'
 import { answerRun } from '../src/archon.mjs';
 import { withArchonHome } from '../src/archon-home.mjs';
 import { treeHash } from '../src/util.mjs';
-import { setup, task as ledgerTask } from './backlog-helpers.mjs';
+import { git, setup, task as ledgerTask } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 // The ledger is changed and read at once, so no read may reuse a fetch (DH-1251).
@@ -42,7 +42,7 @@ function answeredSource({ active = { release: 'test' }, lockFingerprint } = {}) 
   write('artifacts/implement-stop.json', { coordinatorItems: questions, remaining: questions });
   const decisions = questions.map((question) => ({ taskVersion: version, run, question, done: 'Done at the named location.' }));
   const input = { id: 'APP-1', version, claim, decisions };
-  return { record, write, input, select: () => stoppedContinuation(project, input) };
+  return { project, artifacts, proof, provenance, record, write, input, select: () => stoppedContinuation(project, input) };
 }
 
 test('an answered source on another release or lock names the start-over command that keeps its answers', () => {
@@ -71,6 +71,27 @@ test('a source on another release that still needs a decision or was spend-stopp
   const stopped = spent.select();
   assert.equal(stopped.action, 'blocked');
   assert.match(stopped.reason, /spend-stopped; preserve its limit record and resolve the limit/);
+});
+
+test('a later stop of the start-over run continues by its own answers', () => {
+  const f = answeredSource({ active: { release: 'new' } }), second = '00000000-0000-4000-8000-000000000002';
+  assert.equal(f.select().action, 'fresh');
+  // The start-over run started on `new`, in a worktree on the task branch, and stopped on its own item.
+  const worktree = path.join(f.project, 'worktree'), secondArtifacts = path.join(f.project, 'second');
+  fs.mkdirSync(worktree);
+  git(worktree, 'init', '-q', '-b', 'task-run');
+  fs.cpSync(f.artifacts, secondArtifacts, { recursive: true });
+  const proof = { ...f.proof, release: 'new' }, provenance = { ...f.provenance, ...proof, run: second };
+  fs.writeFileSync(path.join(secondArtifacts, 'run-record.json'), JSON.stringify({ ...f.record, run: second, workingPath: worktree, provenance }));
+  fs.writeFileSync(path.join(secondArtifacts, 'provenance.json'), JSON.stringify(provenance));
+  fs.appendFileSync(path.join(f.project, '.harness/runs.jsonl'), '\n' + [{ run: second, workflow: 'hornbook-task', deliveryLaunch: proof }, { run: second, workflow: 'hornbook-task', artifacts: secondArtifacts }].map((r) => JSON.stringify(r)).join('\n'));
+  const pending = f.select();
+  assert.equal(pending.action, 'blocked');
+  assert.doesNotMatch(pending.reason, /more than one stopped source/);
+  assert.match(pending.reason, /unanswered coordinator items/);
+  f.input.decisions.push(...questions.map((question) => ({ taskVersion: version, run: second, question, done: 'Done again.' })));
+  const resumed = f.select();
+  assert.deepEqual([resumed.action, resumed.run], ['resume', second], resumed.reason);
 });
 
 // As pausedRun in run-answer-console.test.mjs: a paused decision run of DH-1 on release `test`, its one item answered.

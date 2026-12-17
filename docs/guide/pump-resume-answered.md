@@ -1,6 +1,6 @@
 # Hornbook guide: A stopped build whose questions are all answered
 
-When a build of a task stopped to ask the coordinator something and failed, and the PO has since recorded an answer for every item it asked, [`hb pump`](parallel.md#keeping-the-places-full) continues that build by itself, as the same run, once. It already does the same for a build that paused to ask.
+When a build of a task stopped to ask the coordinator something and failed, and the PO has since recorded an answer for every item it asked, [`hb pump`](parallel.md#keeping-the-places-full) continues that build by itself, as the same run, once, as it does for a build that paused to ask.
 
 The pump decides by the same rule as `hb task next-step` and `hb deliver`: it continues the run only when that rule says `hb run --resume <run-id>`, so it never continues a run they would not. It does so only for a task at IMPLEMENTING or REVIEW whose claim the pump's `--as` actor holds and whose coordinator or PO it is, and only when a build could start now: a build place is free, `--total` and quota pacing allow it, and neither the task's launch nor the build's provider route is held. While it waits for a place, a pace or a hold it tries again in a later cycle; until then the task keeps its usual `NEEDS COORDINATOR:` line.
 

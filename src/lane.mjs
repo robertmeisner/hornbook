@@ -669,8 +669,8 @@ export function laneCheck(project) {
         const check = (name, command, tier, extra = {}) => {
           fs.mkdirSync(hostFolder, { recursive: true });
           const key = randomBytes(8).toString('hex'), results = path.join(hostFolder, `results-${key}.json`), notes = [];
-          // An afterFix command writes HB_CHANGED_WHOLE_SUITE when it ran the whole of its check (DH-1455).
-          const whole = tier === 'afterFix' ? path.join(hostFolder, `whole-suite-${key}`) : null;
+          // A quick or afterFix command writes HB_CHANGED_WHOLE_SUITE when it ran the whole of its check (DH-1455, DH-2341).
+          const whole = tier === 'afterFix' || tier === 'quick' ? path.join(hostFolder, `whole-suite-${key}`) : null;
           const cmdEnv = { ...env, ...extra, ...(whole && { HB_CHANGED_WHOLE_SUITE: whole }) };
           let log = '';
           const r = keptHostCheck(project, lane.id, {
@@ -708,9 +708,10 @@ export function laneCheck(project) {
           if (list) lists[tier].set(name, list);
           return list && whole && fs.existsSync(whole) ? { ...r, timing: { ...r.timing, wholeSuite: true } } : r;
         };
-        // A passed afterFix record is printed only: reuse and the verify receipts hold the whole-suite records alone, except
-        // that a passed afterFix record marked wholeSuite stands in its full check's place, which does not run (DH-1455).
-        const changed = [];
+        // A passed quick or afterFix record is printed only: reuse and the verify receipts hold the whole-suite records alone,
+        // except that a passed record marked wholeSuite stands in its full check's place, which does not run (DH-1455); a
+        // whole quick record also spares its afterFix twin (DH-2341).
+        const changed = [], quickWhole = new Map();
         // One slot from the first check command through the last (DH-1797); none is taken when the setup failed.
         if (failure === null) slot = acquireHeavyCheckSync({ project, run: lane.id, env, kind: 'lane' });
         // DH-1895: each test file a lane task's own merged patch added or changed runs once alone, under the held slot. A
@@ -743,16 +744,18 @@ export function laneCheck(project) {
           withheld ??= proofProblem();
           const r = check(name, command, 'quick');
           if (failure !== null) { records.push(r); quickFailed = true; break; }
+          if (r.timing?.wholeSuite && Object.hasOwn(checks, name)) quickWhole.set(name, r);
         }
         for (const [name, command] of failure === null ? afterFix : []) {
+          if (quickWhole.has(name)) { lines.push(`changed check ${name}: the quick tier ran the whole check; not run again`); continue; }
           withheld ??= proofProblem();
           lines.push(`changed check ${name}: quick proof ${withheld ? 'withheld: ' + withheld : 'supplied'}`);
           changed.push(check(name, command, 'afterFix', { HB_CHANGED_BASE: base, ...(!withheld && { HB_QUICK_PASS_TREE: tree }) }));
           if (failure !== null) { records.push(...changed); changedFailed = true; break; }
         }
         for (const [name, command] of failure === null ? list : []) {
-          const ran = changed.find((c) => c.name === name && c.timing?.wholeSuite);
-          if (ran) lines.push(`${name}: the changed tier ran the whole suite; not run again`);
+          const ran = quickWhole.get(name) ?? changed.find((c) => c.name === name && c.timing?.wholeSuite);
+          if (ran) lines.push(`${name}: the ${ran.timing.tier === 'quick' ? 'quick' : 'changed'} tier ran the whole suite; not run again`);
           records.push(ran ?? check(name, command, 'full'));
           if (failure !== null) break;
         }

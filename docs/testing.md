@@ -74,6 +74,7 @@ To run chosen test files under Bun, see [Test files under Bun](testing-bun.md).
   - `git(cwd, ...args)` runs git and returns trimmed stdout.
   - `makeProject()` copies a shared snapshot of a bare remote and a clone `p` with one commit under a fresh folder in `TEST_TMP`, and returns `{ root, remote, project }`.
   - `clone(root, remote, name)` clones the remote, sets a test identity and copies the task script into `.harness/bin`.
+  - **Process starts.** The git these helpers start themselves is about 7% of the git a sample of the suite starts; 86% is started by the code under test, so these helpers were left as they are ([DH-2293 report](investigations/dh-2293-suite-setup.md)).
   - **Read window.** `run()` and `task()` leave `HB_FETCH_WINDOW` unset, so a read reuses the project's last fetch inside the product's 30-second window and a test file that reads a ledger it wrote itself fetches far less (DH-1251). A test that reads after a change made outside the project (another clone, a direct push or `importCommits` to the remote, a hook, an `hb` child process of another clone) sets `HB_FETCH_WINDOW=0` itself, per call in `env` or for the file in `process.env`; otherwise it reads the older ledger.
   - `task(project, args, { as, env, fail, anyExit })` runs the task script in a child process; it returns parsed JSON for `--json` calls, and stderr when `fail` is set and the command fails as expected.
   - `setup(n)` copies the shared `fixtures.tasks(n)` snapshot built from a fresh project with `init` and `n` refined tasks `DH-1` to `DH-n`.
@@ -137,6 +138,15 @@ To measure one file, run it alone and read the `ℹ duration_ms` line at the end
 ```
 node --test test/snapshot.test.mjs
 ```
+
+To see which setup processes the suite repeats (DH-2293), count them on a sample of its files:
+
+```
+node scripts/profile-suite-setup.mjs --out before.json
+node scripts/profile-suite-setup.mjs --files-from before.json --out after.json
+```
+
+Without `--files` (a list of test files) the sample is every 20th file of the sorted list the whole suite runs; `--files-from` reuses the list of an earlier output. The files run through `test/run-suite.mjs` in batches of at most 12, the runner's limit on named files, and never as the whole suite. The JSON gives, per file and in total, git processes by subcommand, Node processes by the script they run, the test, pass and fail counts, the summed top-level test time (`ms`) and the load average at the start and end of each batch. git is counted by a shim first on `PATH` that logs with shell builtins and `exec`s the real git, so `execFileSync`, `spawnSync`, async `spawn` and child Node processes are all seen; Node is counted by the same script loaded through `NODE_OPTIONS`. `uncounted` names what it cannot see: a child started with an environment that drops the shim from `PATH`, the counter from `NODE_OPTIONS` or its log folder, and git started by an absolute path. The first measurement, and why it changed no helper, is in [the DH-2293 report](investigations/dh-2293-suite-setup.md).
 
 Measured with DH-68, the full suite at ad91471 (167 tests) took 325290 and 414064 ms with the Defender exclusion of `~/.dev-harness` in place, and 423258 and 485842 ms with `HB_TEST_TMP` outside every exclusion. The first run was quiet; the other three ran while another project's tests used the machine. Measured with DH-88 in four quiet runs, the full suite at 67a4808 (219 tests) took 312610 and 318491 ms with the exclusion in place, and 312935 and 324406 ms with `HB_TEST_TMP` outside every exclusion.
 

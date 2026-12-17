@@ -11,13 +11,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { allRunsListing, taskOf } from './archon.mjs';
 import { runList } from './brief.mjs';
-import { builderIdentity, compiled, hbId } from './identity.mjs';
+import { builderIdentity, compiled, hbId, startEnv } from './identity.mjs';
 import { checkExecution } from './integrate.mjs';
 import { laneWaiting } from './lane.mjs';
+import { statePath } from './names.mjs';
 import { readActive } from './project.mjs';
 import { appendEvent } from './project-events.mjs';
 import { sourceCheckout } from './source-release.mjs';
 import { monitorDir, monitorPath, primaryOf, pumpLockAddress } from './pump-status.mjs';
+import { runAsync } from './util.mjs';
 
 const HERE = fileURLToPath(import.meta.url);
 const MINUTE = 60000;
@@ -25,6 +27,9 @@ const HANDOFF_MS = 5 * MINUTE;
 const STALL_FLOOR_MS = 10 * MINUTE;
 const LANDING_GRACE_MS = 10 * MINUTE;
 const READS_EVERY_MS = 5 * MINUTE;
+// DH-2338: the decisions read runs on its own 5-minute timer and ends before the next one is due.
+const DECISIONS_EVERY_MS = 5 * MINUTE;
+const DECISIONS_TIMEOUT_MS = 4 * MINUTE;
 // DH-2258: a wall gap this much longer than the process gap between two polls is a computer asleep or paused.
 const PAUSE_MS = 2 * MINUTE;
 const PAUSES_KEPT = 10;
@@ -228,7 +233,24 @@ export function startState(project, { now = Date.now, hb = installedHb() } = {})
   } catch { /* none saved yet, or unreadable: a silent baseline */ }
   return state;
 }
-const defaultIo = { readStatus: readStatusFile, probe: (project) => probePump(project), readInFlight: (project) => readRunsAndLane(project) };
+// DH-2338: the brief's decisions (each { task, kind, text }), read by the project's task script as an asynchronous child
+// with `brief --json --no-fetch --now <iso>`. HB_TASK_CACHE=read opens the task cache read-only, as hb clean's listing
+// does, so the read writes no cache file. Rejects when the script fails, times out or prints no decisions list.
+export async function readDecisions(project, nowIso, { timeout = DECISIONS_TIMEOUT_MS } = {}) {
+  const cwd = path.resolve(project);
+  const env = { ...process.env, HB_PROJECT: cwd, HB_TASK_CACHE: 'read' };
+  delete env.GIT_DIR;
+  const r = await runAsync(process.execPath, [statePath(cwd, 'bin/task.mjs'), 'brief', '--json', '--no-fetch', '--now', nowIso], { cwd, env, ...startEnv(env), timeout });
+  if (!r.ok) throw new Error(`task brief failed: ${firstLine(r.error?.message ?? (r.stderr.trim() || `exited ${r.status ?? 'by a signal'}`))}`);
+  let data;
+  try { data = JSON.parse(r.stdout); } catch { throw new Error('task brief did not print JSON'); }
+  if (!Array.isArray(data?.decisions)) throw new Error('task brief printed no decisions list');
+  return data.decisions;
+}
+// An injected io without readDecisions reads none.
+const defaultIo = { readStatus: readStatusFile, probe: (project) => probePump(project), readInFlight: (project) => readRunsAndLane(project), readDecisions };
+// A decision's key: its task, kind and text, so each owner question of one task counts on its own.
+const decisionKey = (d) => JSON.stringify([d?.task ?? null, d?.kind ?? null, d?.text ?? null]);
 
 // The holds a status verifies, keyed by workflow, route and domain, or null when it verifies none: only a status whose
 // pump has completed a cycle (a new pump's first status holds no route yet). A last hold the status no longer lists is
@@ -249,7 +271,10 @@ function verifiedHolds(known, last) {
 // The monitor loop: a tick every `every` ms reads the status file and probes the lock; the runs and the lane are read
 // only when the status's phase, lastOutput, landingSince or held changed, else at most every 5 minutes, and a failing
 // read is retried no more often than that. The first read is a baseline with one `monitor started` event, except for the
-// runs and lane state.reported carries (DH-2325), whose changes it reports. Each tick writes monitor.json. `ticks` and `signal` end it; tests inject io, now and sleep.
+// runs and lane state.reported carries (DH-2325), whose changes it reports. Each tick writes monitor.json.
+// DH-2338: io.readDecisions, when given, reads the brief's decisions every 5 minutes, failing or not, in the background;
+// each decision new since the last good read is one `needs` event. state.reported.decisions carries the last good keys
+// over a restart; without them the first read is a silent baseline. `ticks` and `signal` end it; tests inject io, now and sleep.
 // DH-2217: each tick first compares the primary checkout's active release with the one the monitor started on; when both
 // are known, differ and no restart onto it failed yet, it appends `restarting` and calls restart(to), which answers
 // startMonitor's { code, line }. On code 0 a successor is up and the loop ends at once, writing nothing more, and resolves
@@ -312,6 +337,18 @@ export async function monitorLoop(project, {
   const saved = state.reported ?? {};
   if (saved.runs && typeof saved.runs === 'object' && !Array.isArray(saved.runs)) runs = new Map(Object.entries(saved.runs));
   if (typeof saved.lane?.stage === 'string') lane = { task: saved.lane.task ?? null, stage: saved.lane.stage };
+  // DH-2338: the last good decisions' keys, or null for a silent first read. A read runs in the background; its answer
+  // is taken at the next tick, and no second read starts while one is in flight.
+  let decisions = Array.isArray(saved.decisions) ? new Set(saved.decisions.filter((k) => typeof k === 'string')) : null;
+  let decisionsAt = -Infinity, decisionsRead = null, decisionsDone = null;
+  const takeDecisions = ({ list, error }) => {
+    if (error) return fail('decisions', firstLine(error?.message ?? error));
+    recover('decisions');
+    const next = new Map(list.map((d) => [decisionKey(d), d]));
+    for (const [k, d] of decisions ? next : []) if (!decisions.has(k)) add({ kind: 'needs', task: d.task ?? null, state: d.kind ?? null, detail: d.text ?? null });
+    decisions = new Set(next.keys());
+    state.reported = { ...state.reported, decisions: [...decisions] };
+  };
   for (let tick = 0; tick < ticks && !signal?.aborted; tick++) {
     if (tick) { await sleep(every); if (signal?.aborted) break; }
     const t = now(), clock = processNow();
@@ -335,6 +372,15 @@ export async function monitorLoop(project, {
       if (await handOver(`${state.release} -> ${to}`, to, { release: to, ...(moved && { hb: installed.fingerprint }) })) return 'restarted';
     } else if (restart && moved && state.restartFailed?.hb !== installed.fingerprint) {
       if (await handOver(`hb ${hbId(state.hb)} -> ${hbId(installed)}`, state.release, { ...state.restartFailed, hb: installed.fingerprint })) return 'restarted';
+    }
+    if (decisionsDone) { const done = decisionsDone; decisionsDone = decisionsRead = null; takeDecisions(done); }
+    if (io.readDecisions && !decisionsRead && t - decisionsAt >= DECISIONS_EVERY_MS) {
+      decisionsAt = t;
+      const at = new Date(t).toISOString();
+      decisionsRead = (async () => io.readDecisions(project, at))().then((list) => {
+        if (!Array.isArray(list)) throw new Error('no decisions list');
+        decisionsDone = { list };
+      }).catch((error) => { decisionsDone = { error }; });
     }
     try {
       const status = io.readStatus(project);

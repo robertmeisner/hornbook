@@ -95,8 +95,9 @@ test('a decision that appears while the monitor restarts is still announced; not
   assert.deepEqual(needs(fresh), []);
 });
 
-// A project whose task script records its arguments and its HB_TASK_CACHE to `record`, then answers `body` with `code`.
-function scripted(body, code = 0) {
+// A project whose task script records its arguments and its HB_TASK_CACHE to `record`, then answers `body` with `code`,
+// or never ends when `hang`.
+function scripted(body, code = 0, hang = false) {
   const dir = project();
   const record = path.join(TEST_TMP, `record${n++}.json`);
   fs.mkdirSync(path.join(dir, '.hornbook', 'bin'), { recursive: true });
@@ -104,6 +105,7 @@ function scripted(body, code = 0) {
 fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({ argv: process.argv.slice(2), cache: process.env.HB_TASK_CACHE ?? null, project: process.env.HB_PROJECT ?? null }));
 process.stdout.write(${JSON.stringify(body)});
 process.exitCode = ${code};
+${hang ? 'setInterval(() => {}, 1000);' : ''}
 `);
   return { dir, recorded: () => JSON.parse(fs.readFileSync(record, 'utf8')) };
 }
@@ -123,4 +125,6 @@ test('the default reader asks the task script for the brief read-only and writes
   const failing = scripted('', 3);
   await assert.rejects(readDecisions(failing.dir, at), /task brief failed: exited 3/);
   await assert.rejects(readDecisions(scripted('{"claims":[]}').dir, at), /printed no decisions list/);
+  // A task script that never ends is ended at the read's bound, so the next 5-minute read can start.
+  await assert.rejects(readDecisions(scripted('', 0, true).dir, at, { timeout: 300 }), /task brief failed/);
 });

@@ -148,11 +148,12 @@ export function openLanding(project) {
   };
 }
 
-// Every closed lane as a landing record, newest closed first; an unreadable record or one without an id or closing time
-// is left out.
+// Every closed lane as a landing record, newest closed first; an unreadable record, one without an id or closing time,
+// and a dropped lane no task joined (DH-2286: nothing failed) are left out.
 export function closedLandings(project) {
   const on = releaseOn(project), history = on ? activations(project) : [];
-  return closedLanes(project.dir).filter((l) => typeof l?.id === 'string' && typeof l.closed === 'string' && Number.isFinite(Date.parse(l.closed)))
+  return closedLanes(project.dir).filter((l) => typeof l?.id === 'string' && typeof l.closed === 'string' && Number.isFinite(Date.parse(l.closed))
+    && !(l.outcome === 'dropped' && !tasksOf(l).length))
     .sort((a, b) => Date.parse(b.closed) - Date.parse(a.closed)).map((lane) => {
       const outcome = typeof lane.outcome === 'string' ? lane.outcome : null, released = on && outcome !== 'dropped';
       const release = released ? releaseAfter(history, lane.closed) : null;

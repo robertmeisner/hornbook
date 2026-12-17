@@ -162,3 +162,13 @@ test("the release step follows the pump's release rule", async (t) => {
     assert.ok(!landingRows(await list(plain)).map(text).join(' ').includes('release'), 'and no release in its rows');
   }
 });
+
+test('a dropped landing that no task joined is left out of the list', async (t) => {
+  const project = fixture(t, { closed: [closedLane('lane-a', 'landed', 1, ['DH-11']), closedLane('lane-e', 'dropped', 0.5, [])] });
+  for (const q of ['', 'workflow=landing']) {
+    const shown = landingRows(await list(project, q));
+    assert.deepEqual(shown.map((r) => /data-landing="([^"]+)"/.exec(r)[1]), ['lane-a'], `only the landed lane with ${q || 'no filter'}`);
+    assert.match(text(shown[0]), /^DH-11 landing \S Passed Landed /);
+  }
+  await assert.rejects(page(project, 'lane-e'), /^Error: No such landing\.$/, 'and its page is not found');
+});

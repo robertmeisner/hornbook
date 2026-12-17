@@ -1,5 +1,5 @@
 // DH-2283: a coordinator: item names only the coordinator's own action, the run's later steps are run: items, and a
-// done answer clears only that action, in the implement and implement-continue prompts of hornbook-task.yaml. The text
+// done answer clears only that action, in the implement and implement-continue prompts of hornbook-task.yaml, and in the fix prompt (DH-2289). The text
 // is read from the workflow source with whitespace collapsed; nothing is run and no file is written.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -35,4 +35,10 @@ test('a done answer clears only the coordinator action in implement and implemen
 
 test('the old sentence that let a done item cover everything in it is gone', () => {
   assert.ok(!implement.includes('neither repeat nor raise it.'));
+});
+
+test('a done answer clears only the coordinator action in the fix node too', () => {
+  const fix = section('        - id: fix', '        - id: fix-check');
+  assert.ok(fix.includes(DONE));
+  assert.ok(fix.includes("is still this run's work"));
 });

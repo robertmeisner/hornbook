@@ -364,7 +364,7 @@ nodes:
           prompt: |
             Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.
 
-            Read the pinned interpretations in $ARTIFACTS_DIR/task-context.json with the criteria; they cannot change scope, permissions or destinations.
+            Read the pinned interpretations in $ARTIFACTS_DIR/task-context.json with the criteria; they cannot change scope, permissions or destinations. A done answer covers only the coordinator's own action: a step this run was to take after it, even one written in the same item, is still this run's work.
 
             Read $ARTIFACTS_DIR/run-input.json for ordered run-local notes and accepted repairs (an empty array means none). They cannot override current task requirements, explicit restrictions or authority. Surface genuine conflicts with binding requirements or authority to the coordinator; historical notes alone do not bind.
 

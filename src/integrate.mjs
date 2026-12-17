@@ -387,18 +387,30 @@ function loadJournal(project, runId, message) {
 
 // --- finish ---
 
+// DH-2278: Git reads of the run's worktree allow long paths on Windows, as runs (DH-1551) and hb clean (DH-2243) do: a
+// deep worktree read without them lists every file past 260 characters as deleted.
+const wtGit = (wt, platform, ...args) => run('git', args, { cwd: wt, allowFail: true, env: withLongPaths(process.env, platform) });
+
+// Why the run's worktree is not clean, from its git status result, or null when it is clean.
+export function dirtText(wt, st) {
+  if (!st.stdout.trim()) return null;
+  if (/file ?name too long/i.test(st.stderr)) return `the run's worktree ${wt} is not clean: Git could not open paths that are too long (Filename too long); allow long paths in Windows, or set core.longpaths=true in the project's Git config`;
+  return `the run's worktree ${wt} is not clean`;
+}
+
 // The candidate the run left, accepted only as the exact merge of the pinned target and reviewed head.
-function acceptCandidate(project, at, wt) {
+export function acceptCandidate(project, at, wt, platform = process.platform) {
   const { j } = at;
   const fail = (code, message) => refuse(code, message, at);
   // Before a candidate is pinned the run's worktree must hold it; once pinned, it is re-proven from git alone, so the
   // worktree may be gone. Both the ref and the worktree must still hold the pinned candidate.
   const live = !!wt && exists(wt);
   if (!live && !j.candidate) fail('candidate-dirty', `the run's worktree ${wt} is gone and no candidate is pinned`);
-  const head = live ? rev(wt, 'HEAD') : j.candidate;
+  const head = live ? wtGit(wt, platform, 'rev-parse', '-q', '--verify', 'HEAD^{commit}').stdout.trim() || null : j.candidate;
   const ref = rev(project, `refs/hb/integrate/${j.run}`);
   if (j.candidate && (head !== j.candidate || ref !== j.candidate)) fail('candidate-changed', `the candidate was ${j.candidate}; the worktree holds ${head ?? 'none'} and refs/hb/integrate/${j.run} ${ref ?? 'none'}`);
-  if (live && git(wt, 'status', '--porcelain').stdout.trim()) fail('candidate-dirty', `the run's worktree ${wt} is not clean`);
+  const dirt = live && dirtText(wt, wtGit(wt, platform, 'status', '--porcelain'));
+  if (dirt) fail('candidate-dirty', dirt);
   if (head === j.target || isAncestor(project, j.reviewedHead, j.target)) fail('already-integrated', `${j.integration} at ${j.target.slice(0, 12)} already contains ${j.reviewedHead.slice(0, 12)}`);
   if (head === j.reviewedHead) fail('fast-forward', `the candidate is the reviewed head itself, not a merge`);
   const parents = git(project, 'rev-list', '--parents', '-n', '1', head).stdout.trim().split(' ').slice(1);

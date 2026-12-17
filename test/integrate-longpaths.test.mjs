@@ -73,7 +73,7 @@ test('the candidate check reads the run worktree with long paths on Windows and 
 test('an ordinary dirty worktree keeps the candidate-dirty text', () => {
   const { repo, wt, at } = landing();
   fs.writeFileSync(path.join(wt, 'a.txt'), 'changed\n');
-  assert.throws(() => integrate.acceptCandidate(repo, at, wt, 'win32'), (e) => e.code === 'candidate-dirty' && e.message === `the run's worktree ${wt} is not clean`);
+  assert.throws(() => integrate.acceptCandidate(repo, at, wt, 'win32'), (e) => e.code === 'candidate-dirty' && e.message.includes(`[candidate-dirty]: the run's worktree ${wt} is not clean; journal`));
 });
 
 test('a status read that met a path too long says so in the refusal', () => {

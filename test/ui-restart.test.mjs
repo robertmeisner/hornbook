@@ -5,6 +5,7 @@
 // fetch, timers and location; one case restarts a real `hb ui` child.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
@@ -15,6 +16,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { EventEmitter, box, install, openConsole, optionsFor, output, pageUrl, until } from './ui-workflow-helpers.mjs';
 import { statePath } from '../src/names.mjs';
 import { openUi } from '../src/ui.mjs';
+import { listInChild } from '../src/ui-own-runs.mjs';
 import { pageRecordPath } from '../src/ui-state.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 
@@ -116,6 +118,31 @@ test('restart replaces the process: 202, the same program, port and project, and
   assert.deepEqual(args, [FACTS.execPath, ...FACTS.execArgv, FACTS.entry, 'ui', '--project', dir, '--port', String(page.port)], 'args[0] is the executable, then the same entry, projects and bound port');
   assert.equal(env, process.env);
   assert.equal(page.ended.filter((child) => child.pid >= 71000 && child.pid < 72000).length, 0, 'the console the page started is not ended');
+});
+
+// DH-2343: a run-list child still running when the page restarts is ended and collected before execve, so the new
+// process image inherits no child it does not know. The stand-in records its pid and never exits.
+test('restart ends and collects a run-list child still running before execve', async (t) => {
+  const dir = install(shop(), { release: 'rel-1' });
+  const scratch = fs.mkdtempSync(path.join(TEST_TMP, 'restart-list-'));
+  const pids = path.join(scratch, 'pids');
+  const hangs = path.join(scratch, 'hangs.cjs');
+  fs.writeFileSync(hangs, `require('fs').appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n');\nsetInterval(() => {}, 1000);\n`);
+  const started = () => (fs.existsSync(pids) ? fs.readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number) : []);
+  t.after(() => {
+    for (const pid of started()) { try { process.kill(pid, 'SIGKILL'); } catch { /* already ended */ } }
+    fs.rmSync(scratch, { recursive: true, force: true });
+  });
+  const seen = [];
+  const execve = () => { for (const pid of started()) { try { process.kill(pid, 0); seen.push([pid, 'alive']); } catch (e) { seen.push([pid, e.code]); } } };
+  const runList = (d, homes, opts) => listInChild(d, { script: hangs, ms: 60000, homes, ...opts });
+  const page = await start(t, dir, { restart: { ...FACTS, execve }, runList, countMs: 50 });
+  assert.equal((await request(page.url, { path: '/p/shop/help' })).status, 200);
+  await until(() => started().length, 'the run-list stand-in', 20000);
+  assert.equal((await restartPost(page.url, tokenOf(await banner(page, dir)))).status, 202);
+  assert.equal(await page.run, 0);
+  assert.ok(seen.length, 'execve was called with a stand-in started');
+  assert.deepEqual(seen.filter(([, state]) => state !== 'ESRCH'), [], 'every stand-in is gone and collected when execve is called');
 });
 
 test('restart failure: an execve that throws prints the reason and the exact command and resolves 1', async (t) => {

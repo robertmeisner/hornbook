@@ -52,9 +52,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     removes the files hb installed and its state files (ledger, active, pending, local, ui and providers .json)
     and keeps every other file under ${STATE_DIRS[0]}/ (${STATE_DIRS[1]}/ in a project on the old name): runs.jsonl, last-run*.log, releases/, build/,
     replaced/ and the rest. hb clean also leaves run records and Archon artifacts and logs, except as hb clean --records
-    archives them. A saved release no run used may be rebuilt by hb apply. --remove-records removes the kept records
-    under the state folder too; it does not separately target an Archon workspace outside the state folder. It is
-    refused inside a workflow run
+    archives them and hb clean --yes removes the workflow copies of finished runs. A saved release no run used may be
+    rebuilt by hb apply. --remove-records removes the kept records under the state folder too; it does not separately
+    target an Archon workspace outside the state folder. It is refused inside a workflow run
   uninstall --all [--yes]               list what hb keeps outside the project folder; --yes removes it
     lists the project's run worktrees (under Archon's workspaces folder) and local hb/ branches, each with its size,
     uncommitted changes and the commits no other branch holds; Archon's workspace folder for the project; the project
@@ -123,8 +123,8 @@ const USAGE = `hb <command> [--project dir] [--help]
   report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]
     each stage with its count and the tasks that moved since, and what waits on a person: the data for a flow picture;
     --per-task gives each task's minutes in each stage and its person wait instead
-  clean [--archive] [--yes] [--json]    list merged run branches and finished run worktrees; --yes removes
-    them; task branches are always kept, and run records and logs too except as --records archives them. --archive also takes a DONE or CLOSED task's
+  clean [--archive] [--yes] [--json]    list merged run branches, finished run worktrees and the workflow copies of
+    finished runs; --yes removes them; task branches are always kept, and run records and logs too except as --records archives them. --archive also takes a DONE or CLOSED task's
     worktree kept only for its own commits, changes or an unfinished journal, and a no-run Archon worktree: it saves a
     bundle and a diff in .hornbook/archive/<date>/ before removing the worktree, and leaves its branch
   clean --records --older-than <days> [--yes] [--json]

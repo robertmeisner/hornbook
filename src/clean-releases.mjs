@@ -19,7 +19,7 @@ const LAST = 3;
 const mb = (bytes) => (bytes / 2 ** 20).toFixed(1);
 
 // Bytes from lstat alone; a link counts as itself.
-function bytesOf(p) {
+export function bytesOf(p) {
   const st = fs.lstatSync(p);
   return st.isDirectory() ? fs.readdirSync(p).reduce((n, name) => n + bytesOf(path.join(p, name)), st.size) : st.size;
 }

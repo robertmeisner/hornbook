@@ -65,13 +65,30 @@ const readList = (file, commit) => attempt(() => { const l = deserialize(fs.read
 
 // The blob store (DH-2307): each ledger file's text once, by blob id, shared by every task-script version, in pieces
 // piece-*.bin written whole and renamed into place. A piece is a 4-byte id-section length, the CRC-32 of everything after
-// these 8 bytes, the ids (node:v8) and then their texts in the same order (node:v8), so its ids read without its texts
-// and a damaged piece is refused. A piece that cannot be read counts as missing: its texts are read from git again.
+// these 8 bytes, the ids (node:v8) and then their texts in the same order as one joined string with the end offset of
+// each (node:v8), so its ids read without its texts and a damaged piece is refused. The joined string lands in V8's large
+// object space at once and each text is a slice of it, so a read copies no text from young to old space; a piece holds
+// either texts of one-byte characters only or the others, so a single wide character never doubles a piece's memory.
+// A piece that cannot be read counts as missing: its texts are read from git again.
 const PIECE_TEXT = 16 << 20;
 // Compaction keeps a piece of at least this size whose texts are all live and new to the result.
 const FULL_PIECE = 8 << 20;
 const MAX_PIECES = 64;
 const PIECE = /^piece-[0-9a-z]+-\d+-\d+\.bin$/;
+const WIDE = /[^\x00-\xff]/;
+// The texts of a piece's joined string and end offsets, or null when they do not fit its `count` ids.
+const pieceTexts = (body, count) => {
+  if (!Array.isArray(body) || body.length !== 2 || typeof body[0] !== 'string' || !Array.isArray(body[1]) || body[1].length !== count) return null;
+  const [all, ends] = body;
+  const texts = [];
+  let from = 0;
+  for (const end of ends) {
+    if (!Number.isInteger(end) || end < from || end > all.length) return null;
+    texts.push(all.slice(from, end));
+    from = end;
+  }
+  return from === all.length ? texts : null;
+};
 const blobRoot = (common, route) => common && path.join(common, route ? `hb/workflow/${route}/blobs` : 'hb/blobs');
 function blobStore(dir, readOnly, liveIds) {
   const pieceIds = new Map();
@@ -102,14 +119,32 @@ function blobStore(dir, readOnly, liveIds) {
     return ids;
   };
   const drop = (name) => { pieceIds.set(name, null); if (!readOnly) attempt(() => fs.rmSync(path.join(dir, name), { force: true })); };
+  // One buffer, as large as the largest piece to read, that every piece is read into: deserialize copies the texts out, so
+  // reading the store allocates one buffer and not one per piece; it is let go when the read ends.
+  let scratch = Buffer.alloc(0);
+  const sized = (list, run) => {
+    const largest = list.reduce((m, name) => Math.max(m, attempt(() => fs.statSync(path.join(dir, name)).size, 0)), 0);
+    if (scratch.length < largest) scratch = Buffer.allocUnsafe(largest);
+    try { return run(); } finally { scratch = Buffer.alloc(0); }
+  };
+  const readPiece = (name) => {
+    const fd = fs.openSync(path.join(dir, name), 'r');
+    try {
+      const size = fs.fstatSync(fd).size;
+      if (scratch.length < size) scratch = Buffer.allocUnsafe(size);
+      let at = 0;
+      for (let n; at < size && (n = fs.readSync(fd, scratch, at, size - at, at)); at += n);
+      return scratch.subarray(0, at);
+    } finally { fs.closeSync(fd); }
+  };
   // The ids and texts of a whole piece, or null (and a damaged piece removed) when it cannot be read.
   const piece = (name) => {
     const read = attempt(() => {
-      const buf = fs.readFileSync(path.join(dir, name));
+      const buf = readPiece(name);
       if (buf.length < 8 || buf.readUInt32LE(4) !== crc32(buf.subarray(8))) return null;
       const head = idsOf(buf, buf.length);
-      const texts = head && deserialize(buf.subarray(8 + head.n));
-      return head && Array.isArray(texts) && texts.length === head.ids.length && texts.every((t) => typeof t === 'string') ? [head.ids, texts] : null;
+      const texts = head && pieceTexts(deserialize(buf.subarray(8 + head.n)), head.ids.length);
+      return texts ? [head.ids, texts] : null;
     });
     if (read) pieceIds.set(name, read[0]); else drop(name);
     return read;
@@ -117,7 +152,8 @@ function blobStore(dir, readOnly, liveIds) {
   let seq = 0;
   const write = (entries) => {
     const ids = serialize(entries.map((e) => e[0]));
-    const body = Buffer.concat([ids, serialize(entries.map((e) => e[1]))]);
+    let end = 0;
+    const body = Buffer.concat([ids, serialize([entries.map((e) => e[1]).join(''), entries.map((e) => (end += e[1].length))])]);
     const head = Buffer.alloc(8);
     head.writeUInt32LE(ids.length, 0);
     head.writeUInt32LE(crc32(body), 4);
@@ -125,21 +161,24 @@ function blobStore(dir, readOnly, liveIds) {
     writeFile(path.join(dir, name), Buffer.concat([head, body]));
     if (fs.existsSync(path.join(dir, name))) pieceIds.set(name, entries.map((e) => e[0]));
   };
-  // Writes [id, text] entries as pieces of at most PIECE_TEXT characters each.
+  // Writes [id, text] entries as pieces of at most PIECE_TEXT characters each, one-byte texts apart from wide ones.
   const writeAll = (entries) => {
-    let batch = [], size = 0;
-    for (const e of entries) {
-      batch.push(e);
-      size += e[1].length;
-      if (size >= PIECE_TEXT) { write(batch); batch = []; size = 0; }
+    const wide = entries.filter((e) => WIDE.test(e[1]));
+    for (const group of [wide.length ? entries.filter((e) => !WIDE.test(e[1])) : entries, wide]) {
+      let batch = [], size = 0;
+      for (const e of group) {
+        batch.push(e);
+        size += e[1].length;
+        if (size >= PIECE_TEXT) { write(batch); batch = []; size = 0; }
+      }
+      if (batch.length) write(batch);
     }
-    if (batch.length) write(batch);
   };
   const bytes = () => names().reduce((sum, f) => sum + attempt(() => fs.statSync(path.join(dir, f)).size, 0), 0);
   const sizeFile = path.join(dir, 'size');
   // Rewrites the store to the texts `live` names: a full piece whose texts are all live and new is kept as it is, the rest
   // are read one at a time, their live texts written anew and the piece removed. A piece written meanwhile is not touched.
-  const compact = (live) => {
+  const compact = (live) => sized(names(), () => {
     const done = new Set();
     let pending = [], size = 0;
     for (const name of names()) {
@@ -162,18 +201,20 @@ function blobStore(dir, readOnly, liveIds) {
     }
     if (pending.length) writeAll(pending);
     writeFile(sizeFile, `${bytes()}\n`);
-  };
+  });
   return {
     // Into `into`, the stored text of every id in `want` (of every stored id when want is null) that `into` lacks.
     texts(want, into) {
       if (!dir || want?.size === 0) return into;
-      for (const name of names()) {
-        const ids = header(name);
-        if (!ids || (want && !ids.some((id) => want.has(id) && !into.has(id)))) continue;
-        const read = piece(name);
-        if (read) read[0].forEach((id, i) => { if ((!want || want.has(id)) && !into.has(id)) into.set(id, read[1][i]); });
-      }
-      return into;
+      const list = names().filter((name) => { const ids = header(name); return ids && (!want || ids.some((id) => want.has(id) && !into.has(id))); });
+      return sized(list, () => {
+        for (const name of list) {
+          if (want && !header(name)?.some((id) => want.has(id) && !into.has(id))) continue;
+          const read = piece(name);
+          if (read) read[0].forEach((id, i) => { if ((!want || want.has(id)) && !into.has(id)) into.set(id, read[1][i]); });
+        }
+        return into;
+      });
     },
     // Stores the [id, text] entries the store lacks; when it has grown past twice its size after the last compaction, or
     // holds too many pieces, compacts it to the texts the kept file lists name.

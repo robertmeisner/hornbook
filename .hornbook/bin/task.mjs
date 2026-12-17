@@ -35,7 +35,7 @@ import { readRunJournal } from './lib/run-journal.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
 import { parseTaskArgs } from './lib/task-args.mjs';
 import { RedactRefusal, readStrings, rewriteHistory, valueMapper } from './lib/redact.mjs';
-import { guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
+import { closeRemoteMemo, forgetRemoteMemo, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, openRemoteMemo, originRoute, pushWorkflowRefs, quietHostedTrace, quietRouteTrace, resolveWorkflowRoute, workflowConfig, workflowRef } from './lib/remotes.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -3498,6 +3498,7 @@ const commands = {
 
     const dir = path.join(os.tmpdir(), `hb-refresh-${id}-${process.pid}-${randomBytes(3).toString('hex')}`);
     const added = git(call.project, ['worktree', 'add', '-q', '--detach', dir, call.route.key ? head : remote.ref], { allowFail: true });
+    forgetRemoteMemo();
     if (!added.ok) throw new Error(`cannot create a temporary worktree at ${dir}: ${added.err || `git exited ${added.status}`}; nothing was merged or pushed.`);
     const drop = () => {
       const res = git(call.project, ['worktree', 'remove', '--force', dir], { allowFail: true });
@@ -5170,6 +5171,7 @@ function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr
   setGitEnv(env);
   setRefNotice((line) => out('stderr', `${line}\n`));
   clearRefs();
+  openRemoteMemo();
 }
 
 // Parses the arguments and returns the command to run, or null when the help already answered the call.
@@ -5225,6 +5227,7 @@ function fail(e) {
 function end() {
   const { stdout, stderr, status, store } = call;
   call = null;
+  closeRemoteMemo();
   setGitEnv();
   setRefNotice();
   clearRefs();

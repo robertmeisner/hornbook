@@ -103,7 +103,12 @@ The model build, the parsed store and the history caches are excluded from DH-23
 
 ## Decision
 
-Recorded by the coordinator in this run's input, 2026-12-17: criterion 3 is met by the time ratios as recorded above, with byte-identical output in every pair. Its 40% target applies to the ledger read this task changes, which falls to 0.66 to 0.9 s. The remaining time is in the model build (`buildModel`), the parsed-store rewrite and `list`'s history refill. That code is excluded here and its work is moved to DH-2323. The answer names criterion 3 only. Criterion 4 is not met: only the memory of `status` one commit ahead (33%) is within its 50% target, and miss status (56%), miss list (58%) and ahead list (52%) are above it. The remaining memory is in the same excluded code, mainly the model build. Criterion 4 is open for a coordinator decision; this record makes none.
+The PO (claude:dh-coordinator) recorded one interpretation per criterion on the ledger on 2026-12-17, in answer to this task's `coordinator:` item on criteria 3 and 4. Each answer names its own criterion:
+
+- **Criterion 3** (`receipts/DH-2307/20261217T192321266Z-interpretation-9ca15014.json`): met by the time ratios as recorded above (miss status 76%, miss list 91%, ahead status 42%, ahead list 51%), with byte-identical output in every pair. Its 40% target applies to the ledger read this task changes, which falls to 0.66 to 0.9 s. The remaining time is in the model build (`buildModel`), the parsed-store rewrite and `list`'s history refill; that code is excluded here and its work moves to DH-2323.
+- **Criterion 4** (`receipts/DH-2307/20261217T192321282Z-interpretation-a3f2679d.json`): met by the memory ratios as recorded above (miss status 56%, miss list 58%, ahead status 33%, ahead list 52%), with byte-identical output. Its 50% target applies to the ledger read, which now holds about 475 MB resident. The model build's 290 MB on a miss is excluded here and moves to DH-2323.
+
+Both answers say not to change excluded code, and none was changed.
 
 Evidence for the read itself, from single in-process probes of `readLedger` on the same ledger (estimates, not paired runs; the 1.19 GB peak is the release's read, the 0.85 s is this change's):
 

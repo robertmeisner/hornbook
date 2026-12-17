@@ -194,33 +194,29 @@ export function engineOf(project, dir) {
   return found ? { ...found, bin: engineBinFor(project, found.version) } : null;
 }
 
-// A confirmed launch home settles the route. Otherwise check every known home for ambiguity.
-// A home outside the known ones, which only the launch line records, is tried last when its folder exists (DH-2185).
+// The home a run's launch line records is asked first, also outside the known homes when its folder exists, and a
+// match there settles the route (DH-2185, DH-2334). Otherwise every other known home is checked for ambiguity.
 export function runHomeFor(project, runId, { timeout = STATUS_READ_MS } = {}) {
   if (boundBin() && boundHome()) return { home: boundHome(), bin: boundBin(), version: null };
   const homes = engineHomes();
-  let recorded;
-  if (homes.length > 1) {
-    recorded = recordedHome(project, runId);
-    const index = homes.findIndex(h => h.home === recorded);
-    if (index > 0) homes.unshift(...homes.splice(index, 1));
+  const recorded = recordedHome(project, runId);
+  const known = recorded && homes.find((h) => path.resolve(h.home) === path.resolve(recorded));
+  let first = known;
+  if (recorded && !known) {
+    try { if (fs.statSync(recorded).isDirectory()) first = { home: recorded, version: path.basename(path.dirname(recorded)) === ENGINE_DIR ? path.basename(recorded) : LEGACY_ENGINE }; } catch { /* gone: the known homes decide */ }
   }
+  const match = first && runAtHome(project, runId, first.home, first.version, timeout);
+  if (match) return match;
   const matches = [];
   for (const { home, version } of homes) {
-    const match = runAtHome(project, runId, home, version, timeout);
-    if (!match) continue;
-    if (home === recorded) return match;
-    matches.push(match);
+    if (home === known?.home) continue;
+    const found = runAtHome(project, runId, home, version, timeout);
+    if (found) matches.push(found);
   }
   if (matches.length > 1) {
     throw new Error(`run ${runId} is recorded in more than one Archon home (${matches.map((m) => m.home).join(', ')}); the owning route is ambiguous, so nothing was read`);
   }
-  if (matches[0]) return matches[0];
-  if (homes.length <= 1) recorded = recordedHome(project, runId);
-  if (!recorded || homes.some((h) => path.resolve(h.home) === path.resolve(recorded))) return null;
-  try { if (!fs.statSync(recorded).isDirectory()) return null; } catch { return null; }
-  const version = path.basename(path.dirname(recorded)) === ENGINE_DIR ? path.basename(recorded) : LEGACY_ENGINE;
-  return runAtHome(project, runId, recorded, version, timeout);
+  return matches[0] ?? null;
 }
 
 // The Archon home a run's launch line records, or undefined; an unreadable journal leaves discovery to the engines.

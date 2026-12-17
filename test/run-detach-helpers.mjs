@@ -18,20 +18,34 @@ const lockFiles = (project, ref) => {
   const dir = path.resolve(project, git(project, 'rev-parse', '--git-common-dir'));
   return [path.join(dir, `${ref}.lock`), path.join(dir, 'packed-refs.lock')].filter((f) => fs.existsSync(f));
 };
+const STALE_MS = 60000;
 // Removes the lock files older than 60 seconds (STALE_LOCK_MS in src/archon.mjs): a killed process left them. True when
 // one was removed.
-const removeStale = (files, now) => files.filter((f) => { try { if (now() - fs.statSync(f).mtimeMs <= 60000) return false; fs.rmSync(f); return true; } catch { return false; } }).length > 0;
+const removeStale = (files, now) => files.filter((f) => { try { if (now() - fs.statSync(f).mtimeMs <= STALE_MS) return false; fs.rmSync(f); return true; } catch { return false; } }).length > 0;
 // Every record ref with the holder its blob names, or null when the blob is unreadable.
 export const recordHolders = (project) => git(project, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/hb/record').split('\n').filter(Boolean)
   .map((line) => { const [sha, ref] = line.split(' '); return { sha, ref, holder: holderOf(project, sha) }; });
 const commandOf = (pid) => { try { return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean).join(' '); } catch { return null; } };
 
+// Resolves after ms, or as soon as one of files is gone (its git process finished, or someone removed it). Watching the
+// files starts no process.
+export const untilGone = (ms, files) => new Promise((resolve) => {
+  const watchers = [];
+  const done = () => { clearTimeout(timer); for (const w of watchers) w.close(); resolve(); };
+  const timer = setTimeout(done, ms);
+  for (const f of files) {
+    try { watchers.push(fs.watch(f, () => { if (!fs.existsSync(f)) done(); }).on('error', done)); } catch { done(); }
+  }
+  if (files.some((f) => !fs.existsSync(f))) done();
+});
+
 // Waits until no record ref is held. A ref whose holder on this machine has ended is deleted at once, as the product's own
 // next locker would; a ref still held after waitMs fails with its run, holder pid, host and, where /proc has it, command.
 // A git lock file older than 60 seconds in the way of that delete is removed first (DH-1815); a ref whose delete still
-// fails counts as still held, so a younger lock file fails the wait at waitMs, named, instead of looping forever.
-// now and wait are the clock and the timer, which a test replaces.
-export async function clearRecordLocks(project, { waitMs = 120000, pollMs = 50, now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
+// fails counts as still held, so a younger lock file fails the wait at waitMs, named, instead of looping forever. While
+// only such younger lock files are in the way, one timer waits until the youngest is 60 seconds old, it is gone or waitMs
+// ends, with no git process meanwhile (DH-2336). now and wait are the clock and the timer, which a test replaces.
+export async function clearRecordLocks(project, { waitMs = 120000, pollMs = 50, now = Date.now, wait = untilGone } = {}) {
   for (const end = now() + waitMs; ;) {
     const refs = recordHolders(project);
     const live = [];
@@ -49,7 +63,10 @@ export async function clearRecordLocks(project, { waitMs = 120000, pollMs = 50, 
         return `${ref} by ${holder ? `process ${holder.pid} on ${holder.host}${command ? ` (${command})` : ''}` : 'an unreadable holder'}${inWay}`;
       }).join('; ')}`);
     }
-    await wait(pollMs, []);
+    const locks = live.every((l) => l.locks?.length) ? live.flatMap((l) => l.locks) : [];
+    const ages = locks.map((f) => { try { return now() - fs.statSync(f).mtimeMs; } catch { return null; } });
+    const aged = locks.length && !ages.includes(null) ? Math.min(STALE_MS + 1 - Math.min(...ages), end - now()) : 0;
+    await wait(Math.max(pollMs, aged), aged ? locks : []);
   }
 }
 

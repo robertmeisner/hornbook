@@ -314,21 +314,32 @@ function retryFixture(t) {
   t.after(() => { busy.releaseSync(); fs.rmSync(dir, { recursive: true, force: true }); });
   return { dir, repo, out, shared, ready, done, resume, order, post, run, git, prepare, body, nodeBody, caller, approve, machine };
 }
+// Waits for the marker file a started process writes once it is ready. A wait that reaches its ceiling without the marker
+// fails naming it, and never reads on as if the marker had come (DH-2336).
+function markerWait(file, child, output, ended, ceilingMs) {
+  return new Promise((resolve, reject) => {
+    const cancel = whenReady(file, () => (fs.existsSync(file) ? resolve() : reject(new Error(`ready marker ${file} did not come within ${ceilingMs ?? 60000} ms: ${output()}`))), ceilingMs);
+    child.once('error', (e) => { cancel(); reject(e); });
+    child.once('exit', () => { cancel(); reject(new Error(ended + output())); });
+  });
+}
+// The contender takes no heavy-check slot, as the fixture's other commands (HB_HEAVY_CHECKS 0): a slot the machine's other
+// checks hold would keep it from its ready marker past the wait (DH-2336).
+const contenderEnv = (r, node) => ({ ...process.env, ...r.machine, HB_HEAVY_CHECKS: '0', ...retryCaller(node) });
 async function interruptRetryFixture(t, r, mode, { ceilingMs } = {}) {
   r.prepare(mode);
   // The first command completes before the check runner, as it does in the workflow node.
   const [first, second] = r.nodeBody(mode);
   const saved = r.run(first, r.caller(mode), first[0] === 'save-review' ? r.approve : '');
   assert.equal(saved.status, 0, saved.stderr);
-  const child = spawn(process.execPath, [retryGate, ...second], { cwd: r.repo, env: { ...process.env, ...r.machine, ...retryCaller(r.caller(mode)) }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  const child = spawn(process.execPath, [retryGate, ...second], { cwd: r.repo, env: contenderEnv(r, r.caller(mode)), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   const owner = processIdentity(child.pid);
   t.after(() => { if (!identityGone(owner)) child.kill('SIGTERM'); });
   let stderr = ''; child.stderr.on('data', (b) => { stderr += b; }); child.stdout.resume();
   const exited = new Promise((resolve) => child.once('exit', (code) => resolve(code)));
-  await new Promise((resolve, reject) => {
-    const cancel = whenReady(r.done, resolve, ceilingMs);
-    child.once('error', (e) => { cancel(); reject(e); });
-    child.once('exit', () => { cancel(); reject(new Error('check exited before ready: '+stderr)); });
+  await markerWait(r.done, child, () => stderr, 'check exited before ready: ', ceilingMs).catch(async (e) => {
+    if (!identityGone(owner)) { child.kill('SIGTERM'); await exited; }
+    throw e;
   });
   const info = JSON.parse(fs.readFileSync(r.ready, 'utf8'));
   const check = processIdentity(info.pid), supervisor = processIdentity(info.supervisor);
@@ -432,16 +443,12 @@ test('interrupted post-fix contender respects a failure completed before its loc
     "let once=false;",
     "fs.readFileSync=function(file,...args){if(String(file)===lock&&!once){once=true;fs.writeFileSync("+JSON.stringify(paused)+",'ready');fs.readSync(0,Buffer.alloc(1),0,1,null);}return read.call(this,file,...args);};",
   ].join('\n'));
-  const child = spawn(process.execPath, ['--import', preload, retryGate, 'fix-route', r.out, '2'], { cwd: r.repo, env: { ...process.env, ...r.machine, ...retryCaller('save-review-r2') }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const child = spawn(process.execPath, ['--import', preload, retryGate, 'fix-route', r.out, '2'], { cwd: r.repo, env: contenderEnv(r, 'save-review-r2'), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   const owner = processIdentity(child.pid);
   t.after(() => { if (!identityGone(owner)) child.kill('SIGTERM'); });
   let stderr = ''; child.stderr.on('data', b => { stderr += b; }); child.stdout.resume();
   const exited = new Promise(resolve => child.once('exit', code => resolve(code)));
-  await new Promise((resolve, reject) => {
-    const cancel = whenReady(paused, resolve);
-    child.once('error', e => { cancel(); reject(e); });
-    child.once('exit', () => { cancel(); reject(new Error('contender ended before pause: '+stderr)); });
-  });
+  await markerWait(paused, child, () => stderr, 'contender ended before pause: ');
   fs.writeFileSync(fail, '');
   const a = r.body('deferred');
   assert.equal(a.status, 0, a.stderr); assert.equal(a.stdout, 'fix\n');

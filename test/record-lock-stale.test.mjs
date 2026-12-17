@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { DEAD_PID, installDeadPid } from './dead-pid.mjs';
-import { clearRecordLocks, gitStarts } from './run-detach-helpers.mjs';
+import { clearRecordLocks, gitStarts, untilGone } from './run-detach-helpers.mjs';
 import { withRecordLock } from '../src/archon.mjs';
 
 const restoreKill = installDeadPid();
@@ -74,6 +74,19 @@ test('clearRecordLocks starts no git process while a lock file younger than 60 s
     const young = waits.filter((w) => w.at < staleAt), round = young[0]?.starts;
     assert.equal(young.length, 1, `one wait while the lock file is young, not one per poll: ${young.length} waits, ${gitStarts() - base} git starts`);
     assert.ok(round > 0 && gitStarts() - base <= 2 * round + 1, `one round of git reads before the wait and one after: ${round} before, ${gitStarts() - base} in all`);
+  } finally { s.cleanup(); }
+});
+
+// DH-2336: a git process holds packed-refs.lock only briefly, so its removal ends that wait at once, not 50 seconds later.
+test('clearRecordLocks goes on as soon as a younger lock file is gone, without waiting for it to age', async () => {
+  const s = staleRepo(10000);
+  try {
+    const waits = [];
+    // The lock goes after the watch on it is set up, as a git process ending meanwhile would remove it.
+    const wait = (ms, files) => { waits.push(ms); const waiting = untilGone(ms, files); if (files.length) fs.rmSync(s.lock); return waiting; };
+    await guard(clearRecordLocks(s.repo, { waitMs: 120000, wait }), 10000);
+    assert.ok(waits[0] > 40000, `the wait was for the lock file to age: ${waits.join(', ')} ms`);
+    assert.equal(git(s.repo, 'for-each-ref', '--format=%(refname)', 'refs/hb/record'), '', 'the ref is deleted');
   } finally { s.cleanup(); }
 });
 

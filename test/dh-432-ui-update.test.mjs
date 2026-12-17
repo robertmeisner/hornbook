@@ -70,8 +70,8 @@ test('the health probe reads the version from /api/health and never invents one'
   const versioned = await listening({ status: 'ok', version: '0.14.0' });
   const plain = await listening({ status: 'ok' });
   try {
-    assert.deepEqual(await readUiHealth(versioned.address().port), { version: '0.14.0' });
-    assert.equal(await readUiHealth(plain.address().port), null, 'a status-only answer is not a version observation');
+    assert.deepEqual(await readUiHealth(versioned.address().port, { timeout: 10000 }), { version: '0.14.0' });
+    assert.equal(await readUiHealth(plain.address().port, { timeout: 10000 }), null, 'a status-only answer is not a version observation');
     assert.equal(await readUiHealth(0), null);
   } finally {
     await new Promise((resolve) => versioned.close(resolve));

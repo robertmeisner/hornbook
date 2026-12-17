@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { countedReceipts, validateReceipt } from '../components/backlog/lib/state.mjs';
 import { releaseAtTime, releaseTimeline } from './metrics-flow.mjs';
+import { jevAdviceRows, jevCatalogue } from './metrics-jev.mjs';
 import { laterFixRows, laterFixesCatalogue, unavailableLaterFixRows } from './metrics-later-fixes.mjs';
 import { firstTimeRound } from './runs.mjs';
 import { statePath } from './names.mjs';
@@ -66,6 +67,7 @@ export const qualityCatalogue = {
     source: LANE_SOURCE,
   },
   ...laterFixesCatalogue,
+  ...jevCatalogue,
 };
 
 const text = (value) => (typeof value === 'string' && value.trim() ? value : null);
@@ -387,5 +389,6 @@ export function qualityRows(sources, window, by, helpers) {
     rows.push(...(ledger.tipModel ? laterFixRows(ledger, window, gaps) : unavailableLaterFixRows()));
   }
   rows.push(...laneRows(sources, window));
+  rows.push(...jevAdviceRows(sources, window));
   return rows;
 }

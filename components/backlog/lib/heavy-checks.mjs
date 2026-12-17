@@ -427,16 +427,41 @@ function scan(dir, limit, me, context, from = 1) {
   return null;
 }
 
-// The occupied slots as report text, and whether one of them cannot be proven free or held (unverifiable).
-function holdersOf(dir, limit, env) {
-  const held = [];
+// The occupied slots as report text, whether one of them cannot be proven free or held (unverifiable), and who holds
+// them as run records may name them (DH-2304): the holder's kind and whether it works in this project's checkout.
+function holdersOf(dir, limit, env, checkout) {
+  const held = [], heldBy = [];
   let unverifiable = false;
   for (let n = 1; n <= limit; n++) {
     const state = stateOf(path.join(dir, slotName(n)), n, env);
-    if (state.state === 'held' && state.meta) held.push(`${state.meta.project} (run ${state.meta.run}${state.live?.length ? `; custody held by pid ${state.live.join(', ')}` : ''})`);
-    else if (state.state === 'unverifiable') { unverifiable = true; held.push(`slot ${n} (unverifiable: ${state.why})`); }
+    if (state.state === 'held' && state.meta) {
+      held.push(`${state.meta.project} (run ${state.meta.run}${state.live?.length ? `; custody held by pid ${state.live.join(', ')}` : ''})`);
+      heldBy.push(holderOf(state.meta, checkout));
+    } else if (state.state === 'unverifiable') { unverifiable = true; held.push(`slot ${n} (unverifiable: ${state.why})`); }
   }
-  return { text: held.length ? `held by ${held.join(', ')}` : 'another contender holds the open slot', unverifiable };
+  return { text: held.length ? `held by ${held.join(', ')}` : 'another contender holds the open slot', unverifiable, heldBy };
+}
+
+// A marker from a release before DH-2304 names no kind. Only `this`, `other` or `unknown` leaves this module, never a path.
+const KINDS = new Set(['build', 'groom', 'rerun', 'conflict', 'lane', 'landing', 'acceptance', 'test-command']);
+const holderOf = (meta, checkout) => ({
+  kind: KINDS.has(meta.kind) ? meta.kind : 'unknown',
+  project: typeof meta.checkout !== 'string' || typeof checkout !== 'string' ? 'unknown' : meta.checkout === checkout ? 'this' : 'other',
+});
+
+// The project's main checkout, read from its `.git` without a git process: a folder is the project itself, a `gitdir:` file
+// (a worktree) points at a folder whose `commondir` names the main `.git`. Anything else, a submodule's file included, is null.
+export function checkoutOf(project) {
+  const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  try {
+    const dotGit = path.join(project, '.git');
+    if (fs.statSync(dotGit).isDirectory()) return real(project);
+    const gitdir = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotGit, 'utf8'))?.[1];
+    if (!gitdir) return null;
+    const own = path.resolve(project, gitdir);
+    const common = fs.readFileSync(path.join(own, 'commondir'), 'utf8').trim();
+    return common ? real(path.dirname(path.resolve(own, common))) : null;
+  } catch { return null; }
 }
 
 const span = (ms) => (ms >= 60000 ? `${Math.round(ms / 60000)} minutes` : `${ms} ms`);
@@ -468,7 +493,7 @@ function settingsOf(options) {
 const identityOf = (meta) => ({ pid: meta.pid, start: meta.start });
 
 // The holder of one slot, or an idle holder when the limit is off, storage is unusable, or a slot cannot be verified.
-function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log, env }) {
+function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log, env, heldBy }) {
   let own = { ...meta };
   let abandoned = false;
   const stillMine = () => {
@@ -485,6 +510,7 @@ function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log, e
     waitedMs,
     stopWaitMs,
     fallback: slot === null,
+    ...(heldBy && { heldBy }),
     get pid() { return own.pid; },
     get start() { return own.start; },
     get custody() { return own.custody ?? null; },
@@ -514,9 +540,9 @@ function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log, e
   return h;
 }
 
-function idleHolder(waitedMs, fallback, log) {
+function idleHolder(waitedMs, fallback, log, heldBy) {
   return {
-    slot: null, file: null, custody: null, waitedMs, fallback,
+    slot: null, file: null, custody: null, waitedMs, fallback, ...(heldBy && { heldBy }),
     supervise: () => true,
     releaseSync: () => true,
     release: async () => true,
@@ -577,6 +603,9 @@ function myIdentity(options) {
     run: String(options.run ?? 'unknown'),
     at: new Date().toISOString(),
     short: options.short === true,
+    // DH-2304: what kind of work holds the slot and the main checkout it works in; older readers ignore both.
+    kind: String(options.kind ?? 'unknown'),
+    checkout: checkoutOf(String(options.project ?? process.cwd())),
     ...(process.platform === 'linux' ? { custody: randomBytes(16).toString('hex') } : {}),
   };
 }
@@ -603,7 +632,7 @@ export async function acquireHeavyCheck(options = {}) {
   if (error) return idleHolder(0, true, log);
   const me = myIdentity(options);
   const started = performance.now();
-  let announced = false, nextReport = waitLimitMs, mine = null;
+  let announced = false, nextReport = waitLimitMs, mine = null, heldBy;
   const top = topSlot(settings.limit, options.short === true), kept = keptFor(settings.limit, top);
   try {
     for (;;) {
@@ -621,10 +650,13 @@ export async function acquireHeavyCheck(options = {}) {
       const waited = Math.round(performance.now() - started);
       if (got) {
         if (announced) log(`slot ${got.slot} admitted after ${seconds(waited)} s`);
-        return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log, env: context.env });
+        return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log, env: context.env, heldBy });
       }
       if (!announced) {
-        log(`waiting for a slot; ${holdersOf(dir, settings.limit, context.env).text}; waiting until a slot is free${place(ahead)}${kept}`);
+        // The holders the first blocked pass found are what this wait remembers (DH-2304).
+        const holders = holdersOf(dir, settings.limit, context.env, me.checkout);
+        heldBy = holders.heldBy;
+        log(`waiting for a slot; ${holders.text}; waiting until a slot is free${place(ahead)}${kept}`);
         announced = true;
       }
       if (waited >= nextReport) {
@@ -632,7 +664,7 @@ export async function acquireHeavyCheck(options = {}) {
         // A live holder ends with its check; a slot that cannot be proven free or held would block every build forever.
         if (holders.unverifiable) {
           log(`still waiting after ${span(nextReport)}; ${holders.text}; running without a slot`);
-          return idleHolder(waited, true, log);
+          return idleHolder(waited, true, log, heldBy);
         }
         log(`still waiting after ${span(nextReport)}; ${holders.text}; waiting until a slot is free${place(ahead)}${kept}`);
         nextReport += Math.max(waitLimitMs, pollMs);
@@ -650,7 +682,7 @@ export function acquireHeavyCheckSync(options = {}) {
   if (error) return idleHolder(0, true, log);
   const me = myIdentity(options);
   const started = performance.now();
-  let announced = false, nextReport = waitLimitMs, mine = null;
+  let announced = false, nextReport = waitLimitMs, mine = null, heldBy;
   const top = topSlot(settings.limit, options.short === true), kept = keptFor(settings.limit, top);
   try {
     for (;;) {
@@ -668,10 +700,13 @@ export function acquireHeavyCheckSync(options = {}) {
       const waited = Math.round(performance.now() - started);
       if (got) {
         if (announced) log(`slot ${got.slot} admitted after ${seconds(waited)} s`);
-        return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log, env: context.env });
+        return holderFor({ ...got, meta: me, waitedMs: waited, waitLimitMs, stopWaitMs, log, env: context.env, heldBy });
       }
       if (!announced) {
-        log(`waiting for a slot; ${holdersOf(dir, settings.limit, context.env).text}; waiting until a slot is free${place(ahead)}${kept}`);
+        // The holders the first blocked pass found are what this wait remembers (DH-2304).
+        const holders = holdersOf(dir, settings.limit, context.env, me.checkout);
+        heldBy = holders.heldBy;
+        log(`waiting for a slot; ${holders.text}; waiting until a slot is free${place(ahead)}${kept}`);
         announced = true;
       }
       if (waited >= nextReport) {
@@ -679,7 +714,7 @@ export function acquireHeavyCheckSync(options = {}) {
         // A live holder ends with its check; a slot that cannot be proven free or held would block every build forever.
         if (holders.unverifiable) {
           log(`still waiting after ${span(nextReport)}; ${holders.text}; running without a slot`);
-          return idleHolder(waited, true, log);
+          return idleHolder(waited, true, log, heldBy);
         }
         log(`still waiting after ${span(nextReport)}; ${holders.text}; waiting until a slot is free${place(ahead)}${kept}`);
         nextReport += Math.max(waitLimitMs, pollMs);
@@ -687,4 +722,55 @@ export function acquireHeavyCheckSync(options = {}) {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(pollMs, nextReport - waited));
     }
   } finally { finishWait(mine, context); }
+}
+
+// A test runner by its command line (DH-2304): Node's --test, bun test, pytest, go test, cargo test, jest or vitest.
+const RUNNER_TOOLS = /^(pytest|py\.test|jest|vitest)(\.[cm]?js)?$/;
+function isTestRunner(args) {
+  const tool = path.basename(args[0] ?? '').replace(/\.exe$/i, '');
+  if (/^node(js)?$/.test(tool) && args.includes('--test')) return true;
+  if (['bun', 'go', 'cargo'].includes(tool) && args[1] === 'test') return true;
+  return args.some((a, i) => RUNNER_TOOLS.test(path.basename(a)) || (a === '-m' && args[i + 1] === 'pytest'));
+}
+
+// What else ran when a build check was admitted (DH-2304): the other held slots, as { kind, project }, and the test runs on
+// the machine, once per process tree, split by whether they run under a held slot. A process that vanished or whose command
+// line cannot be read is skipped; one whose environment cannot be read counts as outside a slot. null only when the
+// process folder cannot be listed or the system is not Linux. It names no path, command line or environment value.
+export function machineSnapshot({ env = process.env, project = process.cwd(), pid = process.pid } = {}) {
+  if (process.platform !== 'linux') return null;
+  const root = env.HB_TEST_PROC_ROOT || '/proc';
+  let names;
+  try { names = fs.readdirSync(root).filter((name) => /^\d+$/.test(name)); } catch { return null; }
+  const parents = new Map(), runners = new Map();
+  for (const name of names) {
+    let args;
+    try { args = fs.readFileSync(path.join(root, name, 'cmdline')).toString().split('\0').filter(Boolean); } catch { continue; }
+    try {
+      const stat = fs.readFileSync(path.join(root, name, 'stat'), 'utf8');
+      parents.set(Number(name), Number(stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/)[1]));
+    } catch { /* no parent known: it starts its own tree */ }
+    if (!isTestRunner(args)) continue;
+    let inSlot = false;
+    try { inSlot = fs.readFileSync(path.join(root, name, 'environ')).toString().split('\0').includes(`${ADMITTED_ENV}=1`); } catch {}
+    runners.set(Number(name), inSlot);
+  }
+  // This process's own ancestors are not other runs; a runner under another runner belongs to that runner's tree.
+  const mine = new Set();
+  for (let p = pid; Number.isInteger(p) && p > 0 && !mine.has(p); p = parents.get(p)) mine.add(p);
+  const underRunner = (p) => { for (let q = parents.get(p), seen = 0; Number.isInteger(q) && q > 0 && seen < 4096; q = parents.get(q), seen++) if (runners.has(q)) return true; return false; };
+  const suites = { inSlots: 0, outside: 0 };
+  for (const [p, inSlot] of runners) if (!mine.has(p) && !underRunner(p)) suites[inSlot ? 'inSlots' : 'outside']++;
+  const holders = [];
+  const checkout = checkoutOf(project);
+  try {
+    const dir = lockDirectory(env);
+    for (const file of fs.readdirSync(dir)) {
+      const n = Number(/^slot-(\d+)\.lock$/.exec(file)?.[1]);
+      if (!n) continue;
+      const state = stateOf(path.join(dir, file), n, env);
+      if (state.state === 'held' && state.meta && state.meta.pid !== pid) holders.push(holderOf(state.meta, checkout));
+    }
+  } catch { /* no slot folder: no holders */ }
+  return { holders, suites };
 }

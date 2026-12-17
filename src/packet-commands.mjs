@@ -115,7 +115,7 @@ export function packetResults(project, { criteria, release, integrated, singleTe
         const id = `acceptance-${integrated.slice(0, 12)}`;
         // DH-2206: the commands share one short slot and run as admitted, so the test command inside them waits only for
         // other short checks, never behind whole suites; an already admitted parent's slot covers them (no second slot).
-        const slot = base[ADMITTED_ENV] || base[CUSTODY_ENV] ? null : acquireHeavyCheckSync({ project, run: id, short: true });
+        const slot = base[ADMITTED_ENV] || base[CUSTODY_ENV] ? null : acquireHeavyCheckSync({ project, run: id, short: true, kind: 'acceptance' });
         try {
           const admitted = slot ? { ...env, ...admittedEnv(slot) } : env;
           for (const e of due) {

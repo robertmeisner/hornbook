@@ -129,7 +129,7 @@ async function main() {
   try { limit = admission.heavyCheckSettings(process.env, process.cwd()).limit; } catch { limit = admission.DEFAULT_HEAVY_CHECKS; }
   const admitted = Boolean(process.env[admission.ADMITTED_ENV] || process.env[admission.CUSTODY_ENV]);
   let slot = null;
-  if (!admitted && limit > 0) slot = await admission.acquireHeavyCheck({ project: process.cwd(), run: `test-bun-${process.pid}`, env: process.env });
+  if (!admitted && limit > 0) slot = await admission.acquireHeavyCheck({ project: process.cwd(), run: `test-bun-${process.pid}`, env: process.env, kind: 'test-command' });
   if (admitted || slot?.slot != null) {
     admittedEnv = { [admission.ADMITTED_ENV]: '1' };
     const custody = slot?.custody ?? process.env[admission.CUSTODY_ENV];

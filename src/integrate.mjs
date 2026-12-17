@@ -571,8 +571,8 @@ export const admittedEnv = (holder, note = null) => holds(holder) ? { [ADMITTED_
 // DH-1797: with `slot`, a holder the caller already took, the check runs under it and neither takes nor gives back a
 // slot; `wait` says whether this check's result carries that admission's wait. A failed version-2 registration under it
 // marks the holder `kept`, so the caller leaves the slot for a contender as this function does with its own.
-export function runHostCheck(command, { cwd, project, run, env = process.env, slot = null, wait: withWait = true, watch, then = (result) => result }) {
-  const holder = slot ?? acquireHeavyCheckSync({ project, run, env });
+export function runHostCheck(command, { cwd, project, run, env = process.env, slot = null, wait: withWait = true, watch, kind = 'landing', then = (result) => result }) {
+  const holder = slot ?? acquireHeavyCheckSync({ project, run, env, kind });
   const wait = withWait ? admissionOf(holder) : null;
   const releaseOwn = () => { if (!slot) holder.releaseSync(); };
   const file = path.join(os.tmpdir(), `hb-heavy-${process.pid}-${randomBytes(6).toString('hex')}`);

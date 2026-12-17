@@ -4065,7 +4065,8 @@ const commands = {
       const d = model.derived(task(model, id).id);
       // A receipt written while the task is paused would not count (validReceipts), so none is written.
       if (d.condition === 'PAUSED') throw refuse(`${id} is paused; a groom hold is recorded only after its PO resumes it with hb task resume ${id} --channel "<words>" --as <po>`);
-      if (d.stage !== 'REFINING') throw refuse(`${id} is ${d.stage}; a groom hold is recorded only on a REFINING task`);
+      // An idea may be held too, so a coordinator writing its fast-lane card keeps the pump away from its first save (DH-2281).
+      if (!['IDEA', 'REFINING'].includes(d.stage)) throw refuse(`${id} is ${d.stage}; a groom hold is recorded only on an IDEA or REFINING task`);
       decides(model, id, actor, ['coordinator', 'po'], 'hold the groom of');
       return { message: `${cleared ? 'Clear the groom hold of' : 'Hold the groom of'} ${id}`, changes: [newReceipt('groom-hold', id, { reason, ...(cleared && { cleared: true }) }, actor, coordinatorFor(model, task(model, id), actor.id) ? 'coordinator' : 'po')] };
     });

@@ -193,10 +193,10 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
 }
 
 // DH-1310: the controls the script shows; hidden, so a page without scripting is today's page. DH-1481: one toolbar holds
-// the legend, these and the selection line.
+// the legend and these. DH-2369: a visually hidden polite live region tells a screen reader which task is chosen.
 const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom" data-zoom="in">Zoom in</button>'
   + '<button type="button" class="conn-zoom" data-zoom="out">Zoom out</button><button type="button" class="conn-zoom" data-zoom="fit">Fit</button></div>'
-  + '<p class="conn-selection" aria-live="polite" hidden><a class="conn-open"></a></p>';
+  + '<p class="conn-chosen sr-only" aria-live="polite"></p>';
 
 // DH-1310: the page's one inline script. A drag (mouse, pen, one finger) pans and the wheel, a pinch and the buttons zoom
 // by rewriting the SVG viewBox, whose aspect stays the first one. DH-1379: the first view sizes the SVG to the box's
@@ -206,9 +206,10 @@ const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom
 // view with no kept view and nothing chosen is that whole-width view, not kept for the tab, so every open stage column
 // shows; a phone keeps the floor. The height is scaled alike, never fitted, so a project of hundreds of
 // tasks stays readable. A click on a task without a drag selects it and fades what is not on its path (DH-1380) and leaves
-// the view; Fit frames the lit tasks while a task is selected (DH-1680), all of them, below the floor when it must (DH-2368). The view is kept per project in the tab's
+// the view; Fit frames the lit tasks while a task is selected (DH-1680), all of them, below the floor when it must (DH-2368), beside a detail pane floating over the box (DH-2375). The view is kept per project in the tab's
 // sessionStorage and restored on return; only a first visit on a chosen task frames its path. The box fills the window
 // under its top. The pure parts are top-level functions; a box is [x, y, width, height] in diagram units.
+// DH-2369: a plain click on the chosen card's id is not prevented, so the card's own link opens the task.
 const SCRIPT = `
 function lit(edges, id) {
   const ids = new Set([id]), on = new Set();
@@ -247,7 +248,7 @@ function pan(box, dx, dy, scale) {
 }
 (() => {
   const q = (sel) => document.querySelector(sel);
-  const scroll = q('.conn-scroll'), svg = q('.conn-graph'), bar = q('.conn-bar'), more = q('.conn-more'), selection = q('.conn-selection'), open = q('.conn-open');
+  const scroll = q('.conn-scroll'), svg = q('.conn-graph'), bar = q('.conn-bar'), more = q('.conn-more'), said = q('.conn-chosen');
   if (!scroll || !svg || !bar || !more) return;
   const first = svg.getAttribute('viewBox'), base = first.split(' ').map(Number);
   const nodes = Array.from(svg.querySelectorAll('.node'));
@@ -332,13 +333,21 @@ function pan(box, dx, dy, scale) {
       else zoom(v === 'in' ? 1.2 : 1 / 1.2, r.left + r.width / 2, r.top + r.height / 2);
     });
   }
+  // The box's client rect, narrowed to the part left of a detail pane floating over its right side; a pane
+  // above or below the box, as on a phone, leaves it whole.
+  const seen = () => {
+    const v = scroll.getBoundingClientRect(), p = document.querySelector('.task-pane')?.getBoundingClientRect();
+    const over = p && p.left > v.left && p.left < v.left + v.width && p.top < v.top + v.height && p.top + p.height > v.top;
+    return over ? { left: v.left, top: v.top, width: p.left - v.left, height: v.height } : v;
+  };
   // The view framing the chosen task's lit path, with a margin; a path too big for the box at the floor centres the
-  // chosen task and the note says the diagram continues, unless \`all\` (Fit) frames the whole path below the floor.
+  // chosen task and the note says the diagram continues, unless \`all\` (Fit) frames the whole path below the floor,
+  // beside the detail pane.
   const frame = (all = false) => {
     const t = lit(links, chosen.getAttribute('data-id')), place = (n) => n.getAttribute('transform').match(/-?[0-9.]+/g).map(Number);
     const at = nodes.filter((n) => t.ids.has(n.getAttribute('data-id'))).map(place), [cx, cy] = place(chosen);
     const x = Math.min(...at.map((p) => p[0])) - 40, y = Math.min(...at.map((p) => p[1])) - 40;
-    const view = scroll.getBoundingClientRect(), b = [x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y];
+    const view = all ? seen() : scroll.getBoundingClientRect(), b = [x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y];
     if (all) more.hidden = true;
     else if (b[2] / view.width > 12 / 11 || b[3] / view.height > 12 / 11) more.hidden = false;
     set(fitTo(b, view, svg.getBoundingClientRect(), base, [cx, cy, ${W}, ${H}], all ? Infinity : 12 / 11));
@@ -356,11 +365,7 @@ function pan(box, dx, dy, scale) {
       h.textContent = s + ' · ' + n;
       h.classList.toggle('faded', !n);
     }
-    selection.hidden = !t;
-    if (!t) return;
-    // The task's id and title are the link, so a person clicks what they read.
-    open.setAttribute('href', chosen.getAttribute('href'));
-    open.textContent = chosen.getAttribute('aria-label');
+    if (said) said.textContent = t ? chosen.getAttribute('aria-label') : '';
   };
   scroll.addEventListener('click', (e) => {
     const dragged = moved;
@@ -368,6 +373,8 @@ function pan(box, dx, dy, scale) {
     if (dragged) return e.preventDefault();
     const node = e.target.closest('.node');
     if (node && (e.ctrlKey || e.shiftKey || e.metaKey || e.button > 0)) return;
+    // The chosen card's id is drawn as a link, so a plain click on it follows the card's own address.
+    if (node && node === chosen && e.target.closest('.node-id')) return;
     if (node) e.preventDefault();
     pick(node);
   });
@@ -389,7 +396,7 @@ function pan(box, dx, dy, scale) {
 const legend = () => `<ul class="conn-legend" aria-label="Link kinds">${KINDS.map(([kind, label]) => `<li data-kind="${kind}"><svg width="34" height="10" aria-hidden="true"><line class="edge-${kind}" x1="1" y1="5" x2="33" y2="5"/></svg>${label}</li>`).join('')}</ul>`;
 
 // DH-1442: the Links layout of the Tasks page (src/ui-tasks.mjs): the diagram of `tasks`, the `list --all` rows, with its
-// notice, toolbar (legend, controls and selection line) and script. Open work and, hidden, the finished tasks a selection
+// notice, toolbar (legend and controls) and script. Open work and, hidden, the finished tasks a selection
 // lights by default; `allDone` draws every task. `selected` starts selected with its path lit; `href(over)` is the Tasks address with some values
 // replaced, which each card links. runs: { states, unavailable } from the Workflows run read.
 export function linksDiagram(project, { tasks, runs, allDone = false, selected = null, href }) {
@@ -427,6 +434,7 @@ export const LINKS_STYLE = `
 .conn-graph .ended{display:none}
 .conn-graph.has-selection .ended:not(.faded){display:inline}
 .node.selected .node-box{stroke:var(--accent);stroke-width:3}
+.conn-graph .node.selected .node-id{fill:var(--accent);text-decoration:underline}
 .node.ended .node-box{fill:var(--panel-2)}
 .conn-graph .node.ended .node-title,.conn-graph .node.ended .node-stage{fill:var(--muted)}
 .conn-graph .node.ended[data-ended=DONE] .node-stage{fill:var(--done)}
@@ -435,12 +443,10 @@ export const LINKS_STYLE = `
 .conn-scroll.pannable .conn-graph{overflow:visible}
 .conn-more{margin:8px 0 0;font-size:var(--text-sm);color:var(--muted)}.conn-more[hidden]{display:none}
 .conn-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.conn-bar[hidden],.conn-selection[hidden]{display:none}
+.conn-bar[hidden]{display:none}
 .conn-zoom{padding:3px 12px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2);color:var(--text);font:inherit;font-size:var(--text-sm);font-weight:var(--weight-strong);cursor:pointer}
 .conn-zoom:hover{border-color:var(--accent);color:var(--accent)}
-.conn-zoom:focus-visible,.conn-open:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.conn-selection{margin:0;font-size:var(--text-sm);color:var(--muted)}
-.conn-open{font-weight:600;color:var(--accent)}
+.conn-zoom:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .edge path,.conn-legend line{fill:none;stroke-width:1.6}
 .edge-parent path,line.edge-parent{stroke:var(--muted)}
 .edge-dependency path,line.edge-dependency{stroke:var(--text);stroke-dasharray:7 4}

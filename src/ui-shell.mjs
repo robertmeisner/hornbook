@@ -20,6 +20,7 @@ import { stopScript } from './ui-stop.mjs';
 const ICONS = {
   console: '<svg class="icon glyph-console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
   menu: '<svg class="icon glyph-menu" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>',
+  fold: '<svg class="icon glyph-fold" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M6 2.75v10.5M10.6 6.1 8.7 8l1.9 1.9"/></svg>',
   board: '<svg class="icon glyph-board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M6 2.75v10.5M10 2.75v10.5"/></svg>',
 };
 function sidebarBrand({ name, logo } = {}) {
@@ -63,6 +64,18 @@ const DARK = '--bg:#07060e;--panel:#13111f;--panel-2:#1c1930;--line:#2c2846;--te
 const GREEN = '--bg:#f3f6f5;--panel:#ffffff;--panel-2:#f2f6f4;--line:#dfe6e3;--text:#0d1f1b;--muted:#52645f;--accent:#00463c;--accent-soft:#e3efeb;--badge-bg:#cbe1da;--brand:#e6f5c8;--band:#00463c;--band-soft:#0d5c4f;--band-line:#1f6a5d;--band-text:#ffffff;--band-muted:#b4d3ca;--done:#2f5d12;--done-bg:#e6f5c8;--trouble:#d9452f;--trouble-text:#c03a25;--trouble-bg:#fdebe7;--warn:#8a5a00;--warn-bg:#fff3d6;--elev-1:0 1px 2px rgba(13,31,27,.06);--elev-2:0 4px 12px rgba(13,31,27,.1);--elev-3:0 12px 32px rgba(13,31,27,.16);--dot:#5f716c;--stage-idea:#617087;--stage-refining:#a75c05;--stage-ready:#0b7d72;--stage-implementing:#2563eb;--stage-review:#7c3aed;--stage-verify:#077995;--stage-acceptance:#c2410c;--stage-done:#117f3a;--stage-closed:#666f7f;--ok-step:#f3faea;--ok-step-line:#cfe8ad;--bad-step:#fdf1ee;--glass:#ffffff;--glass-2:#f2f6f4;--glass-line:#dfe6e3;--glass-hi:0 0 0 transparent;--sheen:transparent;--chroma-1:#00463c;--chroma-2:#2f8f6f;--chroma-3:#7cc9a8;--chroma-4:#c9ec9a;--chroma:linear-gradient(100deg,#00463c,#2f8f6f);--chroma-strong:linear-gradient(100deg,#00463c,#00463c);--chroma-soft:linear-gradient(100deg,#e3efeb,#e3efeb);--brand-text:linear-gradient(100deg,#e6f5c8,#e6f5c8);--glow:0 4px 12px rgba(13,31,27,.1);--ca-1:transparent;--ca-2:transparent;--ground:#f3f6f5;--aura-opacity:0;--streak-opacity:0;--grain-opacity:0;--photo-opacity:0;--radius:10px;--radius-lg:14px;--hue-turn:0;--photo-veil:none;--photo-veil-phone:none';
 const GREEN_DARK = '--bg:#0b1714;--panel:#11211d;--panel-2:#172b26;--line:#24403a;--text:#e9f1ee;--muted:#9fb3ad;--accent:#2bb39a;--accent-soft:#12352e;--badge-bg:#12352e;--brand:#c9ec9a;--band:#0e3029;--band-soft:#174438;--band-line:#215548;--band-text:#e9f1ee;--band-muted:#9fc0b6;--done:#c9ec9a;--done-bg:#1e3a2c;--trouble:#ff8a76;--trouble-text:#ff8a76;--trouble-bg:#3a1a15;--warn:#f0c36a;--warn-bg:#33270f;--elev-1:0 1px 2px rgba(0,0,0,.5);--elev-2:0 6px 18px rgba(0,0,0,.45);--elev-3:0 16px 40px rgba(0,0,0,.55);--dot:#8fa39d;--stage-idea:#79899f;--stage-refining:#d97706;--stage-ready:#0d998c;--stage-implementing:#5183ef;--stage-review:#9d6bf1;--stage-verify:#0893b4;--stage-acceptance:#f0500f;--stage-done:#16a34a;--stage-closed:#9ca3af;--ok-step:#14271f;--ok-step-line:#2c5a3a;--bad-step:#2a1512;--glass:#11211d;--glass-2:#172b26;--glass-line:#24403a;--glass-hi:0 0 0 transparent;--sheen:transparent;--chroma-1:#2bb39a;--chroma-2:#2f8f6f;--chroma-3:#7cc9a8;--chroma-4:#c9ec9a;--chroma:linear-gradient(100deg,#2bb39a,#7cc9a8);--chroma-strong:linear-gradient(100deg,#0e5f52,#0e5f52);--chroma-soft:linear-gradient(100deg,#12352e,#12352e);--brand-text:linear-gradient(100deg,#c9ec9a,#c9ec9a);--glow:0 6px 18px rgba(0,0,0,.45);--ca-1:transparent;--ca-2:transparent;--ground:#0b1714;--aura-opacity:0;--streak-opacity:0;--grain-opacity:0;--photo-opacity:0;--radius:10px;--radius-lg:14px;--hue-turn:0;--photo-veil:none;--photo-veil-phone:none';
 
+// DH-2370: the menu fold, run in the theme switch's head script, so a stored fold (`hb-menu`) marks the root before the
+// body is parsed and the first layout is already folded; the style folds only wider than the 760 px phone breakpoint. Each
+// sync names the button and, while folded, gives every menu link its name as a title (a console link keeps its hint).
+const FOLD_SCRIPT = `(function(){var K='hb-menu',d=document,r=d.documentElement;
+try{if(localStorage.getItem(K)==='folded')r.setAttribute('data-menu','folded')}catch(e){}
+function sync(){var f=r.getAttribute('data-menu')==='folded',t=f?'Open the menu':'Fold the menu',b=d.querySelectorAll('#fold-button')[0],a=d.querySelectorAll('.sidebar .section-link,.sidebar .foot-link,.sidebar .console-link');
+if(b){b.setAttribute('aria-expanded',String(!f));b.setAttribute('aria-label',t);b.title=t}
+for(var i=0;i<a.length;i++){var l=a[i],s=l.dataset;if(s.tip==null){s.tip=l.getAttribute('title')||'';s.name=[].filter.call(l.childNodes,function(n){return n.nodeType===3}).map(function(n){return n.textContent}).join('').trim()}
+var w=f?s.name+(s.tip?' · '+s.tip:''):s.tip;if(w)l.title=w;else l.removeAttribute('title')}}
+d.addEventListener('DOMContentLoaded',sync);
+d.addEventListener('click',function(e){if(!(e.target&&e.target.closest&&e.target.closest('#fold-button')))return;var f=r.getAttribute('data-menu')!=='folded';if(f)r.setAttribute('data-menu','folded');else r.removeAttribute('data-menu');sync();try{if(f)localStorage.setItem(K,'folded');else localStorage.removeItem(K)}catch(e){}});})();`;
+
 // DH-1381: the theme switch. It runs in the head before the style, so the first paint already has the stored theme;
 // DH-1569: a missing, unknown (the old System included) or blocked value sets none, so the neutral palette follows the
 // system setting. Clicks are delegated, as the buttons are parsed after it runs. DH-1737: that default is the Auto
@@ -73,7 +86,8 @@ try{v=localStorage.getItem(K)}catch(e){}
 if(v!=='light'&&v!=='dark'&&v!=='green')v=null;
 function apply(){if(v)r.setAttribute('data-theme',v);else r.removeAttribute('data-theme');var b=d.querySelectorAll('[data-theme-choice]');for(var i=0;i<b.length;i++)b[i].setAttribute('aria-pressed',String(b[i].getAttribute('data-theme-choice')===(v||'auto')))}
 apply();d.addEventListener('DOMContentLoaded',apply);
-d.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-theme-choice]');if(!b)return;v=b.getAttribute('data-theme-choice');if(v==='auto')v=null;apply();try{if(v)localStorage.setItem(K,v);else localStorage.removeItem(K)}catch(e){}});})();</script>`;
+d.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-theme-choice]');if(!b)return;v=b.getAttribute('data-theme-choice');if(v==='auto')v=null;apply();try{if(v)localStorage.setItem(K,v);else localStorage.removeItem(K)}catch(e){}});})();${FOLD_SCRIPT}</script>`;
+const FOLD_BUTTON = `<button class="fold-button" id="fold-button" type="button" aria-expanded="true" aria-label="Fold the menu" title="Fold the menu">${ICONS.fold}</button>`;
 const THEMES = [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['green', 'Green']];
 const THEME_SWITCH = `<div class="theme-switch" role="group" aria-label="Theme">${THEMES.map(([v, label]) => `<button type="button" data-theme-choice="${v}" aria-pressed="false">${label}</button>`).join('')}</div>`;
 
@@ -159,6 +173,21 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 .brand{display:flex;flex:none;overflow-wrap:anywhere;align-items:center;gap:9px;padding:0 8px;font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;letter-spacing:-.01em;color:var(--brand);background:var(--brand-text);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
 @media (forced-colors: active){.brand{background:none;-webkit-text-fill-color:currentColor}}
 .brand-mark{object-fit:contain;flex:none;width:24px;height:24px}
+.brand-row{display:flex;flex:none;align-items:center;justify-content:space-between;gap:var(--space-1)}
+.brand-row .brand{flex:1 1 auto;min-width:0}
+.fold-button{display:none;flex:none;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--muted);cursor:pointer}
+.fold-button:hover{background:var(--glass-2);color:var(--text)}
+/* Folded, the menu is a 64 px strip of the logo mark and the link icons; a count sits as a small mark on its
+   icon. Font size 0 hides the words but keeps them as the links' names. */
+@media (min-width:761px){.fold-button{display:inline-flex}
+:root[data-menu=folded] .app{grid-template-columns:64px minmax(0,1fr)}
+:root[data-menu=folded] .sidebar{padding-inline:8px}
+:root[data-menu=folded] .brand-row{flex-direction:column;gap:var(--space-2)}
+:root[data-menu=folded] .brand{gap:0;padding:0;font-size:0}
+:root[data-menu=folded] .fold-button .icon{transform:scaleX(-1)}
+:root[data-menu=folded] :is(.project-switcher,.side-body .host-load,.sidebar .menu,.theme-switch,.foot-row,.sidebar .ext){display:none}
+:root[data-menu=folded] :is(.section-link,.foot-link,.console-link){position:relative;justify-content:center;gap:0;padding-inline:0;font-size:0}
+:root[data-menu=folded] .nav-cue{position:absolute;top:-2px;right:-2px;margin:0;padding:0 var(--space-1)}}
 .side-body{display:contents}
 .menu-button{display:none;align-items:center;gap:6px;min-height:36px;padding:4px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel);color:var(--text);font:inherit;font-weight:600;cursor:pointer}
 .project-switcher{display:flex;flex-direction:column;gap:5px;padding:0 4px;font-size:var(--text-xs);font-weight:var(--weight-strong);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
@@ -521,7 +550,7 @@ ${REST_SCRIPT}
 <aside class="sidebar">
 <button class="menu-button" type="button" aria-expanded="false" aria-controls="side-body" onclick="var o=this.parentNode.classList.toggle('open');this.setAttribute('aria-expanded',o);this.querySelector('.menu-label').textContent=o?'Close':'Menu'">${ICONS.menu} <span class="menu-label">Menu</span></button>
 <div class="side-body" id="side-body">
-${sidebarBrand(all ? undefined : current.brand)}
+<div class="brand-row">${sidebarBrand(all ? undefined : current.brand)}${FOLD_BUTTON}</div>
 ${switcher(projects, current, view, views, all)}
 <nav class="sections" aria-label="Views">
 ${nav(views, view, key, all, all ? {} : navCues(current, running, landing))}

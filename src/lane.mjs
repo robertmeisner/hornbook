@@ -41,6 +41,8 @@ const folder = (project, lane) => path.join(home(project), lane.id);
 const now = () => new Date().toISOString();
 const short = (sha) => String(sha ?? 'none').slice(0, 12);
 const SETUP_DOC = 'docs/guide/checks.md "Check setup"';
+// DH-2376: the bisect's extra runs of a failing file at the lane's base before it names a merge.
+const BASE_RERUNS = 2;
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 const head = (lane) => lane.steps.at(-1)?.merge ?? lane.base;
 // The contained tasks (DH-2199); a lane from before them has none.
@@ -656,20 +658,32 @@ export function laneCheck(project) {
         // fails at is the suspect. A file missing at a commit does not fail there; a checkout or run that cannot be
         // made is said as bisectSkipped (DH-2350) and leaves the name match below to decide. It runs in the check's
         // settle, under the slot the suite held (DH-1666).
+        // DH-2376: before a merge is named, the file runs at the base up to BASE_RERUNS more times, and a failure there
+        // names no task; a named task none of whose merged files is linked to the failure is marked possiblyFlaky.
         const bisectOf = (file, admitted) => {
-          const fails = (commit) => {
+          // The run's output, with whether it failed; null where the file is missing at the commit.
+          const at = (commit) => {
             // The release's lfs environment, as the worktree add has it: no smudge where lfs runs as pointers (DH-1517).
             const co = run('git', ['checkout', '-q', '--detach', commit], { cwd: wt, allowFail: true, env });
             if (!co.ok) throw new Error(`cannot check out ${short(commit)}: ${String(co.stderr || co.stdout || '').trim().split('\n').pop() || 'git checkout failed'}`);
-            if (!git(wt, 'cat-file', '-e', `${commit}:${file}`).ok) return false;
+            if (!git(wt, 'cat-file', '-e', `${commit}:${file}`).ok) return null;
             const r = soloRun(project, lane.id, file, { results: path.join(hostFolder, 'bisect.json'), singleTest, cwd: wt, execution, keepOutput, env: { ...env, ...admitted } });
             // Only a run that reports the file failed counts; a timeout or a run that listed nothing proves no failure (DH-2350).
             if (!r.passed && !repeatFailure(r)) throw new Error(`the run of ${file} alone at ${short(commit)} ${r.timedOut ? 'timed out' : `exited ${r.exitCode ?? 'without a status'} and listed no failure`}; output ${r.output}`);
-            return !r.passed;
+            return { failed: !r.passed, text: fs.readFileSync(path.join(project, r.output), 'utf8') };
           };
           try {
-            if (fails(steps[0].base)) bisect = { file, base: steps[0].base };
-            else { const s = steps.find((x) => fails(x.merge)); if (s) bisect = { file, task: s.task, merge: s.merge }; }
+            const base = steps[0].base, first = at(base), kept = first ? [first.text] : [];
+            if (first?.failed) { bisect = { file, base }; return; }
+            let hit = null;
+            const s = steps.find((x) => (hit = at(x.merge))?.failed);
+            if (!s) return;
+            for (let i = 0; first && i < BASE_RERUNS; i++) {
+              const again = at(base);
+              if (again.failed) { bisect = { file, base }; return; }
+              kept.push(again.text);
+            }
+            bisect = { file, task: s.task, merge: s.merge, ...(!linked(project, s, file, hit.text, kept) && { possiblyFlaky: true }) };
           } catch (e) { bisectSkipped = { file, reason: e.message }; }
         };
         let coverageAsked = false;
@@ -810,6 +824,10 @@ export function laneCheck(project) {
       // Each suspect's claimant and the route that repairs it, printed and never started (DH-1291). A lane's task is at
       // VERIFY, which hb run hornbook-task refuses, so the route sends it back first (DH-1444).
       for (const id of suspects) {
+        if (bisect?.possiblyFlaky && id === bisect.task) {
+          lines.push(`possibly flaky: ${id}: ${bisect.file} fails first at its merge, but its change touches neither ${bisect.file} nor a file it imports, and the failing run names none of its files that the passing runs at the base do not; no reject is suggested: try the lane again after ${lane.integration} moves`);
+          continue;
+        }
         let claimant = null;
         // The status carries no meta: the implementer role's holder is the task's implementer field.
         try { const s = fresh(project, ['status', id, '--json']); claimant = s.claim?.actor?.id || s.roles?.implementer?.holder || null; } catch { /* named as unrecorded */ }
@@ -831,6 +849,20 @@ export function laneCheck(project) {
       return { ok, head: candidate, checks: records, suspects, ...(bisect && { bisect }), ...(bisectSkipped && { bisectSkipped }), lines };
     });
   }));
+}
+
+// DH-2376: whether the step's own merged files are linked to the failure of `file`: they hold the file, a file it imports
+// by a relative JavaScript or TypeScript specifier at the merge, or a file the failing run (`text`) names that no passing
+// run at the base (`kept`) names. shortcut: direct relative imports only; an indirect cause is marked possibly flaky and
+// retried, never rejected.
+function linked(project, s, file, text, kept) {
+  const changed = out(project, 'diff', '--name-only', s.base, s.merge).split('\n').filter(Boolean);
+  const source = git(project, 'show', `${s.merge}:${file}`);
+  const bare = (f) => f.replace(/\.[cm]?[jt]sx?$/, '');
+  const imports = [...(source.ok ? source.stdout : '').matchAll(/(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"](\.\.?\/[^'"]+)['"]/g)]
+    .map((m) => path.posix.join(path.posix.dirname(file), m[1]));
+  return changed.some((f) => f === file || imports.some((i) => f === i || bare(f) === bare(i) || bare(f) === `${i}/index`)
+    || (text.includes(f) && !kept.some((k) => k.includes(f))));
 }
 
 // A lane check's attempt record goes when the check ends, however it ends. One the check found was left by a check that

@@ -12,6 +12,10 @@ The cues come from what the page already reads: the project's waiting items, its
 
 The All projects Overview (`/overview`) shows no cues: its menu entries open one project, while its top bar counts every project. Overview, Documents, Metrics, Setup, Improvements and the sidebar footer carry no cue.
 
+## Fold the menu
+
+On a window wider than a phone, the button beside the logo folds the menu into a narrow strip of the logo and each link's icon, and the page uses the width it frees. Point at an icon to see its view's name; screen readers still read the name. The Workflows number stays as a small mark on its icon. The project picker, theme switch, computer load and address row are hidden until you press the same button to open the menu again. Your browser remembers the choice across pages and reloads. On a phone the Menu button works as before.
+
 ## Project name and logo
 
 When you select a project, its name and logo can appear above the Project dropdown, including in the phone menu. All projects keeps the Hornbook name and logo. The dropdown labels, project addresses, browser tab titles and Hornbook page icon stay the same.

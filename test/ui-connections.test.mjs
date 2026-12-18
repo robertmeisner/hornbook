@@ -324,7 +324,7 @@ function live(tasks = FOCUS_TASKS, query = { allDone: true }, rect = RECT, store
   const edge = (pair) => svg.querySelectorAll('.edge').find((g) => `${g.getAttribute('data-from')}>${g.getAttribute('data-to')}` === pair);
   const button = (name) => q('.conn-bar').querySelectorAll('.conn-zoom').find((b) => b.getAttribute('data-zoom') === name);
   const box = () => svg.getAttribute('viewBox').split(' ').map(Number);
-  return { body, doc, win, scroll: q('.conn-scroll'), svg, bar: q('.conn-bar'), selection: q('.conn-selection'), open: q('.conn-open'), node, edge, button, box, first: svg.getAttribute('viewBox') };
+  return { body, doc, win, scroll: q('.conn-scroll'), svg, bar: q('.conn-bar'), said: q('.conn-chosen'), node, edge, button, box, first: svg.getAttribute('viewBox') };
 }
 
 // A browser tab's sessionStorage: strings by key.
@@ -341,11 +341,12 @@ function at(box, x, y, r) {
 const near = (actual, expected, what) => assert.ok(Math.abs(actual - expected) <= 1e-9 * Math.max(1, Math.abs(expected)), `${what}: ${actual} is not ${expected}`);
 const nearAll = (actual, expected, what) => expected.forEach((v, i) => near(actual[i], v, `${what}[${i}]`));
 
-test('the Connections body carries one inline script, keyboard buttons for Zoom in, Zoom out and Fit, and a selection bar', () => {
+test('the Connections body carries one inline script, keyboard buttons for Zoom in, Zoom out and Fit, and no selection line but a hidden live region', () => {
   const { body } = render(FOCUS_TASKS);
   assert.deepEqual(body.match(/<script\b[^>]*>/g), ['<script>'], 'exactly one script, with no src');
   for (const name of ['Zoom in', 'Zoom out', 'Fit']) assert.match(body, new RegExp(`<button type="button"[^>]*>${name}</button>`), `${name} is a button the keyboard reaches`);
-  assert.match(body, /<p class="conn-selection"[^>]*><a class="conn-open"><\/a><\/p>/, 'a selection bar that is one link, the task\'s id and title');
+  assert.ok(!body.includes('conn-selection') && !body.includes('conn-open'), 'DH-2369: no selection line above the diagram');
+  assert.match(body, /<p class="conn-chosen sr-only" aria-live="polite"><\/p>/, 'a visually hidden polite live region, empty until a task is chosen');
   assert.ok(!body.includes('conn-name'), 'no separate name span');
   assert.match(body, /<div class="conn-bar" hidden>/, 'the bar is hidden until the script runs, so a page without scripting is unchanged');
   assert.ok(!/https?:\/\/(?!www\.w3\.org\/2000\/svg)/.test(body), 'no outside address');
@@ -356,11 +357,14 @@ test('the Connections body carries one inline script, keyboard buttons for Zoom 
   assert.match(STYLE, /\.conn-scroll\.pannable\{[^}]*overflow:hidden;[^}]*touch-action:none;[^}]*cursor:grab/);
 });
 
-// DH-2362 (replaces DH-2353's nowrap case): the link is the task's id and title, so a long title wraps on a phone.
-test('DH-2362: the selection bar\'s link may wrap, so a long title stays inside a phone screen', () => {
-  const rule = STYLE.match(/(?:^|[},\n])\.conn-open\{[^}]*\}/);
-  assert.ok(rule, 'the link has its own rule');
-  assert.ok(!/white-space:nowrap/.test(rule[0]), `no nowrap in ${rule[0]}`);
+// DH-2369 (replaces DH-2362's wrapping selection line): only the chosen card's id is drawn as a link, in the accent
+// colour and underlined as the page's links are; other cards' ids keep the card text.
+test('DH-2369: the chosen card\'s id is styled as a link, and no other card\'s id is', () => {
+  const rule = STYLE.match(/(?:^|[},\n])\.conn-graph \.node\.selected \.node-id\{([^}]*)\}/);
+  assert.ok(rule, 'the chosen card\'s id has its own rule');
+  assert.match(rule[1], /fill:var\(--accent\)/, 'in the accent colour');
+  assert.match(rule[1], /text-decoration:underline/, 'and underlined');
+  assert.deepEqual(STYLE.match(/[^}\n]*\.node-id\{[^}]*(?:accent|underline)[^}]*\}/g), [rule[0].replace(/^[},\n]/, '')], 'no other rule draws an id as a link');
 });
 
 test('a drag of more than 4 pixels pans the viewBox by the distance in diagram units; a press without it does not', () => {
@@ -533,19 +537,19 @@ const fadedOf = (svg) => [...svg.querySelectorAll('.node'), ...svg.querySelector
   .map((x) => x.getAttribute('data-id') ?? `${x.getAttribute('data-from')}>${x.getAttribute('data-to')}`).sort();
 
 test('clicking a task highlights its whole path up and down and its own related links, fades the rest; again or the background clears it', () => {
-  const { svg, scroll, node, edge, selection } = live();
+  const { svg, scroll, node, edge, said } = live();
   const faded = () => fadedOf(svg);
   assert.equal(fire(node('DH-3'), 'click'), true);
   // DH-1 up by a dependency; DH-4 (child), DH-5 (depends on DH-4) and DH-6 (child of DH-5) down; DH-2 by its reference.
   assert.deepEqual(faded(), ['DH-7'], 'only DH-7 fades: every link is on the path or touches DH-3');
   for (const pair of ['DH-2>DH-3', 'DH-3>DH-1', 'DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4', 'DH-6>DH-5']) assert.ok(!edge(pair).classList.contains('faded'), `${pair} stays`);
   assert.ok(svg.classList.contains('has-selection') && node('DH-3').classList.contains('selected'));
-  assert.equal(selection.hidden, false);
+  assert.equal(said.textContent, 'DH-3: Focus', 'the live region names the chosen task');
   const opacity = /\.conn-graph\.has-selection \.faded\{opacity:([\d.]+)\}/.exec(STYLE);
   assert.ok(opacity && Number(opacity[1]) <= 0.15, 'a faded part is almost transparent');
   fire(node('DH-3'), 'click');
   assert.deepEqual(faded(), [], 'clicking it again clears every fade');
-  assert.ok(!svg.classList.contains('has-selection') && selection.hidden);
+  assert.ok(!svg.classList.contains('has-selection') && said.textContent === '', 'and the live region is emptied');
   fire(node('DH-6'), 'click');
   // Up from DH-6: DH-5, DH-4 (DH-5 depends on it), DH-3 (its parent), DH-1; the related DH-5>DH-3 is not followed.
   assert.deepEqual(faded(), ['DH-2', 'DH-2>DH-3', 'DH-5>DH-3', 'DH-7'], 'DH-6 lights DH-5, DH-4, DH-3 and DH-1');
@@ -670,6 +674,23 @@ test('DH-1481: a chosen task whose lit path is wider than the box starts at 11/1
   outShowsMore(page, 'after Fit');
 });
 
+test('DH-2375: on a wide window Fit draws the chosen task\'s whole path inside the box and left of the detail pane floating over its right third', () => {
+  const page = live(FOCUS_TASKS, { allDone: true, selected: 'DH-6' }, RECT, session(), 1440);
+  const { svg, doc, box } = page, pane = { left: RECT.left + RECT.width * 2 / 3, top: RECT.top, width: RECT.width / 3, height: RECT.height };
+  doc.querySelector('.task-pane').getBoundingClientRect = () => ({ ...pane });
+  fire(page.button('fit'), 'click');
+  const r = svg.getBoundingClientRect(), lit = svg.querySelectorAll('.node').filter((x) => !x.classList.contains('faded'));
+  assert.ok(lit.length > 1, 'a path of several tasks is lit');
+  for (const n of lit) {
+    const [x, y] = placeOf(n), h = Number(n.querySelector('.node-box').getAttribute('height'));
+    for (const [px, py] of [[x, y], [x + NODE_W, y + h]]) {
+      const [cx, cy] = onScreen(box(), px, py, r), id = n.getAttribute('data-id');
+      assert.ok(cx >= RECT.left && cy >= RECT.top && cy <= RECT.top + RECT.height, `${id} corner ${px},${py} is drawn at ${cx},${cy}, outside the box`);
+      assert.ok(cx <= pane.left, `${id} corner ${px},${py} is drawn at ${cx}, under the pane from ${pane.left}`);
+    }
+  }
+});
+
 test('the depends on and blocks labels are hidden without a selection and shown only on lit links with one', () => {
   const style = STYLE;
   assert.match(style, /\.conn-graph \.edge-end\{[^}]*display:none[^}]*\}/, 'hidden by default');
@@ -703,20 +724,30 @@ test('the link ends on one side of a card take distinct heights at least 11 unit
   assert.equal(new Set(ends.map((e) => e.labels[0])).size, 6, 'so no two blocks labels share a height');
 });
 
-test('a plain click on a task is prevented and names it in the bar as one link, its id and title; a modified or middle click is left alone', () => {
-  const { svg, node, open, doc } = live();
+// DH-2369: the chosen card's own id is the link that opens the task; a click anywhere else on a card chooses it.
+test('a plain click on a card\'s title, box or id chooses it; then a plain click on its id follows its address; a modified or middle click is left alone', () => {
+  const { svg, node, said } = live();
+  const part = (id, cls) => node(id).querySelector(cls);
   for (const mod of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true }, { button: 1 }]) {
     assert.equal(fire(node('DH-3'), 'click', mod), false, `${JSON.stringify(mod)} reaches the task's detail`);
     assert.ok(!svg.classList.contains('has-selection') && !node('DH-3').classList.contains('selected'), `${JSON.stringify(mod)} selects nothing`);
   }
-  assert.equal(fire(node('DH-3'), 'click'), true, 'a plain click selects instead of following the link');
-  assert.equal(open.getAttribute('href'), '/p/shop/tasks?task=DH-3&amp;done=all', 'the link keeps the Links layout and the Done choice');
-  assert.equal(open.textContent, node('DH-3').getAttribute('aria-label'), 'the link reads as the card\'s name');
-  assert.equal(open.textContent, 'DH-3: Focus');
-  const bar = doc.querySelector('.conn-selection');
-  assert.deepEqual(bar.children.map((k) => k.tag), ['a'], 'the line holds one link and nothing else');
-  assert.equal(doc.querySelector('.conn-name'), null, 'no name span');
-  assert.ok(!open.textContent.startsWith('Open '), 'no Open text');
+  assert.equal(fire(part('DH-3', '.node-id'), 'click'), true, 'an id of a card not chosen chooses it instead of following the link');
+  assert.ok(node('DH-3').classList.contains('selected'));
+  fire(svg, 'click');
+  assert.equal(fire(part('DH-3', '.node-title'), 'click'), true, 'a plain click on the title chooses instead of following the link');
+  assert.ok(node('DH-3').classList.contains('selected') && svg.classList.contains('has-selection'), 'DH-3 is chosen, its path lit');
+  assert.equal(said.textContent, 'DH-3: Focus', 'the live region names the chosen task\'s id and title');
+  const id = part('DH-3', '.node-id');
+  assert.equal(fire(id, 'click'), false, 'a click on the chosen card\'s id is not prevented');
+  assert.equal(id.closest('.node').getAttribute('href'), '/p/shop/tasks?task=DH-3&amp;done=all', 'so it follows the card\'s address, on the Links layout with the Done choice');
+  assert.ok(node('DH-3').classList.contains('selected'), 'and leaves the choice as it is');
+  assert.equal(fire(part('DH-4', '.node-id'), 'click'), true, 'another card\'s id chooses that card');
+  assert.ok(node('DH-4').classList.contains('selected') && !node('DH-3').classList.contains('selected'));
+  assert.equal(said.textContent, node('DH-4').getAttribute('aria-label'));
+  assert.equal(fire(part('DH-3', '.node-box'), 'click'), true, 'a click on a card\'s box chooses it');
+  assert.ok(node('DH-3').classList.contains('selected'));
+  for (const mod of [{ ctrlKey: true }, { button: 1 }]) assert.equal(fire(id, 'click', mod), false, `${JSON.stringify(mod)} on the id is left alone`);
 });
 
 test('Help and the guide describe moving, zooming and highlighting the whole path of the Tasks Links diagram', () => {
@@ -792,7 +823,7 @@ test('DH-1566: a selected path\'s compact Done and Closed cards show their statu
 });
 
 // DH-1481 criterion 1: finished tasks hidden, named on the one notice line (DH-2371 took the console note away).
-test('DH-1481: one toolbar holds the legend, the three zoom buttons and the selection line, under at most one muted notice', () => {
+test('DH-1481: one toolbar holds the legend and the three zoom buttons, under at most one muted notice', () => {
   const { body } = render(HISTORY);
   assert.ok(!body.includes('<p class="lead">'), 'no lead paragraph');
   assert.equal((body.match(/class="conn-toolbar"/g) ?? []).length, 1, 'one toolbar');
@@ -800,8 +831,8 @@ test('DH-1481: one toolbar holds the legend, the three zoom buttons and the sele
   const [toolbar] = doc.querySelectorAll('.conn-toolbar');
   assert.equal(toolbar.querySelectorAll('.conn-legend').length, 1, 'the legend is in the toolbar');
   assert.deepEqual(toolbar.querySelectorAll('.conn-zoom').map((b) => b.getAttribute('data-zoom')), ['in', 'out', 'fit'], 'Zoom in, Zoom out and Fit are in it');
-  assert.equal(toolbar.querySelectorAll('.conn-selection').length, 1, 'and the selection line');
-  for (const cls of ['.conn-legend', '.conn-zoom', '.conn-selection']) assert.equal(doc.querySelectorAll(cls).length, toolbar.querySelectorAll(cls).length, `no ${cls} outside it`);
+  assert.equal(doc.querySelectorAll('.conn-selection').length, 0, 'DH-2369: and no selection line');
+  for (const cls of ['.conn-legend', '.conn-zoom']) assert.equal(doc.querySelectorAll(cls).length, toolbar.querySelectorAll(cls).length, `no ${cls} outside it`);
   const above = body.slice(0, body.indexOf('<div class="conn-scroll">'));
   const notices = above.match(/<p class="muted[^"]*">[\s\S]*?<\/p>/g) ?? [];
   assert.equal(notices.length, 1, 'one muted notice above the diagram');
@@ -932,14 +963,13 @@ test('DH-1394: Fit with a task selected fits the view to its lit tasks, finished
 
 // DH-1442 criterion 2: a chosen task (`?links=1&task=<id>` or `/task/<id>?links=1`) starts selected, its whole path lit.
 test('DH-1442: the chosen task starts selected with its path lit, finished tasks on it included', () => {
-  const { svg, node, edge, selection, open } = live(HISTORY_8, { selected: 'DH-3' });
+  const { svg, node, edge, said } = live(HISTORY_8, { selected: 'DH-3' });
   assert.ok(svg.classList.contains('has-selection'), 'a selection from the start');
   assert.ok(node('DH-3').classList.contains('selected'), 'DH-3 is the selected card');
   assert.deepEqual(fadedOf(svg), ['DH-8', 'DH-8>DH-1'], 'only DH-8, off the path, and its link fade');
   for (const id of ['DH-1', 'DH-2', 'DH-4']) assert.ok(!node(id).classList.contains('faded'), `${id} is lit`);
   for (const pair of ['DH-3>DH-1', 'DH-1>DH-2']) assert.ok(!edge(pair).classList.contains('faded'), `${pair} is lit`);
-  assert.equal(selection.hidden, false, 'the bar names it');
-  assert.equal(open.textContent, node('DH-3').getAttribute('aria-label'), 'the link reads as the card\'s name');
+  assert.equal(said.textContent, node('DH-3').getAttribute('aria-label'), 'the live region names it');
   const none = live(HISTORY_8, {});
   assert.ok(!none.svg.classList.contains('has-selection') && none.svg.getAttribute('data-selected') === null, 'no chosen task: no selection');
   const gone = render(HISTORY_8, { selected: 'DH-9' }).body;

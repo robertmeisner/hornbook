@@ -203,7 +203,9 @@ const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom
 // by rewriting the SVG viewBox, whose aspect stays the first one. DH-1379: the first view sizes the SVG to the box's
 // inner width, never below 11/12 of natural size so 12-unit card text stays 11 px or more (DH-1481), and the box clips
 // the rest with a note that the diagram continues; Fit with nothing selected widens the viewBox past that floor until the
-// whole width shows (DH-1751); the height is scaled alike, never fitted, so a project of hundreds of
+// whole width shows (DH-1751). DH-2352: on a desktop window, wider than the page's 760-pixel phone breakpoint, the first
+// view with no kept view and nothing chosen is that whole-width view, not kept for the tab, so every open stage column
+// shows; a phone keeps the floor. The height is scaled alike, never fitted, so a project of hundreds of
 // tasks stays readable. A click on a task without a drag selects it and fades what is not on its path (DH-1380) and leaves
 // the view; Fit frames the lit tasks while a task is selected (DH-1680). The view is kept per project in the tab's
 // sessionStorage and restored on return; only a first visit on a chosen task frames its path. The box fills the window
@@ -377,6 +379,7 @@ function pan(box, dx, dy, scale) {
   const back = (kept ?? '').split(' ').map(Number);
   if (back.length === 4 && back.every(Number.isFinite) && back[2] > 0 && back[3] > 0) set(back);
   else if (chosen) frame();
+  else if (innerWidth > 760) { const all = whole(); if (all) { svg.setAttribute('viewBox', all.join(' ')); more.hidden = true; } }
   bar.hidden = false;
 })();
 `;

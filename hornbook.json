@@ -116,7 +116,11 @@
           "codex:dh-coordinator"
         ]
       }
-    ]
+    ],
+    "commitEmails": [
+      "946465+robertmeisner@users.noreply.github.com"
+    ],
+    "commitEmailsSince": "2026-12-18T18:00:00Z"
   },
   "agents": [
     "claude",

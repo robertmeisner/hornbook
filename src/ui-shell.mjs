@@ -208,7 +208,7 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 :root[data-menu=folded] :is(${FOLD_LINKS}){position:relative}
 :root[data-menu=folded]:not([data-menu-moving]) :is(${FOLD_LINKS}){justify-content:center;gap:0;padding-inline:0;font-size:0}
 :root[data-menu=folded] .nav-cue{position:absolute;top:-2px;right:-2px;margin:0;padding:0 var(--space-1)}
-/* DH-2379: the logo row keeps the strip's content width (64 px less padding and border), so the logo stays put while the
+/* The logo row keeps the strip's content width (64 px less padding and border), so the logo stays put while the
    strip narrows. While it folds, the names (their line height and colour follow --menu-names from 1 to 0) and the parts
    it hides stay, clipped and fading, with each icon at its folded place. */
 :root[data-menu-moving] .sidebar{overflow-x:hidden}

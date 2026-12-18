@@ -25,10 +25,10 @@ test('the fold button sits by the logo, named Fold the menu, and the head applie
   assert.ok(row, 'the brand row holds the logo and then the fold button');
   for (const attr of ['class="fold-button"', 'type="button"', 'aria-expanded="true"', 'aria-label="Fold the menu"', 'title="Fold the menu"']) assert.ok(row[2].includes(attr), `the button has ${attr}: ${row[2]}`);
   const head = html.slice(0, html.indexOf('<body>'));
-  const script = /<script id="menu-fold">([\s\S]*?)<\/script>/.exec(head)?.[1] ?? '';
+  const script = /<script id="theme-switch">([\s\S]*?)<\/script>/.exec(head)?.[1] ?? '';
   assert.match(script, /localStorage\.getItem\(K\)==='folded'\)r\.setAttribute\('data-menu','folded'\)/, 'the head script marks the root from the stored choice');
   assert.match(script, /K='hb-menu'/, 'the choice is kept under one key');
-  assert.ok(head.indexOf('id="menu-fold"') < head.indexOf('<style>'), 'it runs before the style, as the theme switch does');
+  assert.ok(head.indexOf('id="theme-switch"') < head.indexOf('<style>'), 'it runs in the theme switch\'s script, before the style');
 });
 
 test('the folded rules apply only wider than the phone breakpoint, and the fold button shows only there', () => {

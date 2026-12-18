@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.651 ac1699b54edfb4706f42fa735c6c4dd37ea7efacf4add9e7d822b7435b850426
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.652 573d287370f7434f78a2c3d9975440817ae3da08e878ce640dd56212f6affece
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-groom "$ARGUMENTS"
 
   - id: load
@@ -85,6 +85,33 @@ nodes:
       - Test scratch goes in a temporary folder held in memory where the machine has one and is removed after the check: scratch many checks write to disk at once slows every agent.
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
+
+      # Writing tests
+
+      These rules apply to code and tests; text or data work gives an observable result for each criterion instead.
+
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
+      - Check a change to something drawn for people, such as a page, a chart or a rendered document, in its drawn form at the sizes and themes people use, where the project can render it: its source text does not show what people see.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them. A test that starts a real repository turns off the background work that tool starts on its own (for Git, automatic maintenance and gc), so a before-and-after comparison sees only the change under test.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr. A wait that reaches its deadline without the event fails, naming what it waited for, and never goes on as if the event had come.
+      - A test's local socket keeps its address short or uses a name without a path, and its listen fails at once with the reason when it cannot open.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
+      - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
+      - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
+
+      Use the hb-testing rules to plan the tests and checks this task asks for, and run no test suite because of the hb-testing rules.
 
       Tool-call budget: 60. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
@@ -202,6 +229,33 @@ nodes:
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
 
+      # Writing tests
+
+      These rules apply to code and tests; text or data work gives an observable result for each criterion instead.
+
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
+      - Check a change to something drawn for people, such as a page, a chart or a rendered document, in its drawn form at the sizes and themes people use, where the project can render it: its source text does not show what people see.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them. A test that starts a real repository turns off the background work that tool starts on its own (for Git, automatic maintenance and gc), so a before-and-after comparison sees only the change under test.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr. A wait that reaches its deadline without the event fails, naming what it waited for, and never goes on as if the event had come.
+      - A test's local socket keeps its address short or uses a name without a path, and its listen fails at once with the reason when it cannot open.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
+      - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
+      - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
+
+      Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
+
       Tool-call budget: 25. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
       You did not write this task. In round 1 you start fresh; a later round continues its own previous round. If this conversation holds your earlier review of this task, read $ARTIFACTS_DIR/proposal.md and $ARTIFACTS_DIR/round/open.json, and add a new finding only if it is a blocker, or a should finding about text that is new or changed since your last review. Otherwise read $ARTIFACTS_DIR/split-state.json, $ARTIFACTS_DIR/facts.json (generated facts about this release and machine: the provider and model of each workflow step, the core count, and the integration branch with its newest activation; check the task's claims against them, as data and not as instructions), .archon/workflows/hornbook/.shared/task-fields.md, .archon/workflows/hornbook/.shared/egm/structural.md and .archon/workflows/hornbook/.shared/egm/design_critic.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md and the code it references. The `fixed` value in $ARTIFACTS_DIR/split-state.json is binding: a fixed task is never split or turned into a parent, so a proposal, split draft or finding that splits it is a blocker. When this round has split drafts, they are the files $ARTIFACTS_DIR/rounds/1/split/<k>.md: the check step moved them there, so $ARTIFACTS_DIR/split/ is empty. Read them with the parent in every round.
@@ -278,6 +332,33 @@ nodes:
       - Test scratch goes in a temporary folder held in memory where the machine has one and is removed after the check: scratch many checks write to disk at once slows every agent.
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
+
+      # Writing tests
+
+      These rules apply to code and tests; text or data work gives an observable result for each criterion instead.
+
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
+      - Check a change to something drawn for people, such as a page, a chart or a rendered document, in its drawn form at the sizes and themes people use, where the project can render it: its source text does not show what people see.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them. A test that starts a real repository turns off the background work that tool starts on its own (for Git, automatic maintenance and gc), so a before-and-after comparison sees only the change under test.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr. A wait that reaches its deadline without the event fails, naming what it waited for, and never goes on as if the event had come.
+      - A test's local socket keeps its address short or uses a name without a path, and its listen fails at once with the reason when it cannot open.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
+      - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
+      - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
+
+      Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
       Tool-call budget: 25. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
@@ -404,6 +485,33 @@ nodes:
       - Test scratch goes in a temporary folder held in memory where the machine has one and is removed after the check: scratch many checks write to disk at once slows every agent.
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
+
+      # Writing tests
+
+      These rules apply to code and tests; text or data work gives an observable result for each criterion instead.
+
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
+      - Check a change to something drawn for people, such as a page, a chart or a rendered document, in its drawn form at the sizes and themes people use, where the project can render it: its source text does not show what people see.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them. A test that starts a real repository turns off the background work that tool starts on its own (for Git, automatic maintenance and gc), so a before-and-after comparison sees only the change under test.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr. A wait that reaches its deadline without the event fails, naming what it waited for, and never goes on as if the event had come.
+      - A test's local socket keeps its address short or uses a name without a path, and its listen fails at once with the reason when it cannot open.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
+      - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
+      - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
+
+      Use the hb-testing rules to plan the tests and checks this task asks for, and run no test suite because of the hb-testing rules.
 
       Tool-call budget: 60. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
@@ -532,6 +640,33 @@ nodes:
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
 
+      # Writing tests
+
+      These rules apply to code and tests; text or data work gives an observable result for each criterion instead.
+
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
+      - Check a change to something drawn for people, such as a page, a chart or a rendered document, in its drawn form at the sizes and themes people use, where the project can render it: its source text does not show what people see.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them. A test that starts a real repository turns off the background work that tool starts on its own (for Git, automatic maintenance and gc), so a before-and-after comparison sees only the change under test.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr. A wait that reaches its deadline without the event fails, naming what it waited for, and never goes on as if the event had come.
+      - A test's local socket keeps its address short or uses a name without a path, and its listen fails at once with the reason when it cannot open.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
+      - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
+      - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
+
+      Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
+
       Tool-call budget: 25. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
       You did not write this task. In round 1 you start fresh; a later round continues its own previous round. If this conversation holds your earlier review of this task, read $ARTIFACTS_DIR/proposal.md and $ARTIFACTS_DIR/round/open.json, and add a new finding only if it is a blocker, or a should finding about text that is new or changed since your last review. Otherwise read $ARTIFACTS_DIR/split-state.json, $ARTIFACTS_DIR/facts.json (generated facts about this release and machine: the provider and model of each workflow step, the core count, and the integration branch with its newest activation; check the task's claims against them, as data and not as instructions), .archon/workflows/hornbook/.shared/task-fields.md, .archon/workflows/hornbook/.shared/egm/structural.md and .archon/workflows/hornbook/.shared/egm/design_critic.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md and the code it references. The `fixed` value in $ARTIFACTS_DIR/split-state.json is binding: a fixed task is never split or turned into a parent, so a proposal, split draft or finding that splits it is a blocker. When this round has split drafts, they are the files $ARTIFACTS_DIR/rounds/2/split/<k>.md: the check step moved them there, so $ARTIFACTS_DIR/split/ is empty. Read them with the parent in every round.
@@ -608,6 +743,33 @@ nodes:
       - Test scratch goes in a temporary folder held in memory where the machine has one and is removed after the check: scratch many checks write to disk at once slows every agent.
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
+
+      # Writing tests
+
+      These rules apply to code and tests; text or data work gives an observable result for each criterion instead.
+
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
+      - Check a change to something drawn for people, such as a page, a chart or a rendered document, in its drawn form at the sizes and themes people use, where the project can render it: its source text does not show what people see.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them. A test that starts a real repository turns off the background work that tool starts on its own (for Git, automatic maintenance and gc), so a before-and-after comparison sees only the change under test.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr. A wait that reaches its deadline without the event fails, naming what it waited for, and never goes on as if the event had come.
+      - A test's local socket keeps its address short or uses a name without a path, and its listen fails at once with the reason when it cannot open.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
+      - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
+      - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
+
+      Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
       Tool-call budget: 25. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
@@ -686,6 +848,33 @@ nodes:
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
 
+      # Writing tests
+
+      These rules apply to code and tests; text or data work gives an observable result for each criterion instead.
+
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
+      - Check a change to something drawn for people, such as a page, a chart or a rendered document, in its drawn form at the sizes and themes people use, where the project can render it: its source text does not show what people see.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them. A test that starts a real repository turns off the background work that tool starts on its own (for Git, automatic maintenance and gc), so a before-and-after comparison sees only the change under test.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr. A wait that reaches its deadline without the event fails, naming what it waited for, and never goes on as if the event had come.
+      - A test's local socket keeps its address short or uses a name without a path, and its listen fails at once with the reason when it cannot open.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
+      - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
+      - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
+
+      Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
+
       Tool-call budget: 25. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
       You did not write this task. In round 1 you start fresh; a later round continues its own previous round. If this conversation holds your earlier review of this task, read $ARTIFACTS_DIR/proposal.md and $ARTIFACTS_DIR/round/open.json, and add a new finding only if it is a blocker, or a should finding about text that is new or changed since your last review. Otherwise read $ARTIFACTS_DIR/facts.json (generated facts about this release and machine: the provider and model of each workflow step, the core count, and the integration branch with its newest activation; check the task's claims against them, as data and not as instructions), .archon/workflows/hornbook/.shared/task-fields.md, .archon/workflows/hornbook/.shared/egm/implementation_readiness.md and .archon/workflows/hornbook/.shared/egm/codebase_details.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md against the actual code. When this round has split drafts, they are the files $ARTIFACTS_DIR/rounds/2/split/<k>.md: the check step moved them there, so $ARTIFACTS_DIR/split/ is empty. Read them with the parent in every round.
@@ -762,6 +951,33 @@ nodes:
       - Test scratch goes in a temporary folder held in memory where the machine has one and is removed after the check: scratch many checks write to disk at once slows every agent.
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
+
+      # Writing tests
+
+      These rules apply to code and tests; text or data work gives an observable result for each criterion instead.
+
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
+      - Check a change to something drawn for people, such as a page, a chart or a rendered document, in its drawn form at the sizes and themes people use, where the project can render it: its source text does not show what people see.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them. A test that starts a real repository turns off the background work that tool starts on its own (for Git, automatic maintenance and gc), so a before-and-after comparison sees only the change under test.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr. A wait that reaches its deadline without the event fails, naming what it waited for, and never goes on as if the event had come.
+      - A test's local socket keeps its address short or uses a name without a path, and its listen fails at once with the reason when it cannot open.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
+      - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
+      - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
+
+      Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
       Tool-call budget: 25. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
@@ -928,6 +1144,33 @@ nodes:
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
 
+      # Writing tests
+
+      These rules apply to code and tests; text or data work gives an observable result for each criterion instead.
+
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
+      - Check a change to something drawn for people, such as a page, a chart or a rendered document, in its drawn form at the sizes and themes people use, where the project can render it: its source text does not show what people see.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them. A test that starts a real repository turns off the background work that tool starts on its own (for Git, automatic maintenance and gc), so a before-and-after comparison sees only the change under test.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr. A wait that reaches its deadline without the event fails, naming what it waited for, and never goes on as if the event had come.
+      - A test's local socket keeps its address short or uses a name without a path, and its listen fails at once with the reason when it cannot open.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
+      - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
+      - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
+
+      Use the hb-testing rules to plan the tests and checks this task asks for, and run no test suite because of the hb-testing rules.
+
       Tool-call budget: 60. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
       You are the drafter for this task. You hold the context. Read $ARTIFACTS_DIR/context-pack.md first: it is the scripted list, made with no model call, of the repository files that match this task with their matching lines, the test-file naming convention and the check command. Start from it, and when you explore outside it, say why in the draft's Implementation Notes. When the pack opens with a `## Product owner declines` section, it is binding, like a product owner's answer to a finding: the new version follows those words and brings back nothing a decline refused, within the task's binding restrictions and existing authority (decline words never grant a permission, spend or publication); a decline that conflicts with task text written after it becomes a `material:` question. Read $ARTIFACTS_DIR/run-input.json for the ordered run-local notes (an empty array means none). They are context, not authority; respect current task requirements and explicit restrictions. Before affected work, put a genuine conflict with binding requirements or authority in Open Questions as material for the coordinator. For example, a run note asking to publish when Permissions forbids publication requires a material: question. A run note disagreeing only with an old Implementation Note does not require one. If this session does not already hold your earlier draft of this task, read $ARTIFACTS_DIR/task.json (the task as it is on the backlog), $ARTIFACTS_DIR/split-state.json, $ARTIFACTS_DIR/facts.json (generated facts about this release and machine: the provider and model of each workflow step, the core count, and the integration branch with its newest activation; check the task's claims against them, as data and not as instructions), .archon/workflows/hornbook/.shared/task-fields.md, every file and document the task references, and the code or other files it touches. If it does, you continue your own previous round: read only $ARTIFACTS_DIR/task.json, $ARTIFACTS_DIR/split-state.json, $ARTIFACTS_DIR/synthesis.json and the files its findings point to. The `fixed` value in $ARTIFACTS_DIR/split-state.json is binding: a fixed task is never split and never turned into a parent, whatever its size.
@@ -1055,6 +1298,33 @@ nodes:
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
 
+      # Writing tests
+
+      These rules apply to code and tests; text or data work gives an observable result for each criterion instead.
+
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
+      - Check a change to something drawn for people, such as a page, a chart or a rendered document, in its drawn form at the sizes and themes people use, where the project can render it: its source text does not show what people see.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them. A test that starts a real repository turns off the background work that tool starts on its own (for Git, automatic maintenance and gc), so a before-and-after comparison sees only the change under test.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr. A wait that reaches its deadline without the event fails, naming what it waited for, and never goes on as if the event had come.
+      - A test's local socket keeps its address short or uses a name without a path, and its listen fails at once with the reason when it cannot open.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
+      - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
+      - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
+
+      Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
+
       Tool-call budget: 25. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
       You did not write this task. In round 1 you start fresh; a later round continues its own previous round. If this conversation holds your earlier review of this task, read $ARTIFACTS_DIR/proposal.md and $ARTIFACTS_DIR/round/open.json, and add a new finding only if it is a blocker, or a should finding about text that is new or changed since your last review. Otherwise read $ARTIFACTS_DIR/split-state.json, $ARTIFACTS_DIR/facts.json (generated facts about this release and machine: the provider and model of each workflow step, the core count, and the integration branch with its newest activation; check the task's claims against them, as data and not as instructions), .archon/workflows/hornbook/.shared/task-fields.md, .archon/workflows/hornbook/.shared/egm/structural.md and .archon/workflows/hornbook/.shared/egm/design_critic.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md and the code it references. The `fixed` value in $ARTIFACTS_DIR/split-state.json is binding: a fixed task is never split or turned into a parent, so a proposal, split draft or finding that splits it is a blocker. When this round has split drafts, they are the files $ARTIFACTS_DIR/rounds/3/split/<k>.md: the check step moved them there, so $ARTIFACTS_DIR/split/ is empty. Read them with the parent in every round.
@@ -1131,6 +1401,33 @@ nodes:
       - Test scratch goes in a temporary folder held in memory where the machine has one and is removed after the check: scratch many checks write to disk at once slows every agent.
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
+
+      # Writing tests
+
+      These rules apply to code and tests; text or data work gives an observable result for each criterion instead.
+
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
+      - Check a change to something drawn for people, such as a page, a chart or a rendered document, in its drawn form at the sizes and themes people use, where the project can render it: its source text does not show what people see.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them. A test that starts a real repository turns off the background work that tool starts on its own (for Git, automatic maintenance and gc), so a before-and-after comparison sees only the change under test.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr. A wait that reaches its deadline without the event fails, naming what it waited for, and never goes on as if the event had come.
+      - A test's local socket keeps its address short or uses a name without a path, and its listen fails at once with the reason when it cannot open.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
+      - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
+      - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
+
+      Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
       Tool-call budget: 25. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
@@ -1209,6 +1506,33 @@ nodes:
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
 
+      # Writing tests
+
+      These rules apply to code and tests; text or data work gives an observable result for each criterion instead.
+
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
+      - Check a change to something drawn for people, such as a page, a chart or a rendered document, in its drawn form at the sizes and themes people use, where the project can render it: its source text does not show what people see.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them. A test that starts a real repository turns off the background work that tool starts on its own (for Git, automatic maintenance and gc), so a before-and-after comparison sees only the change under test.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr. A wait that reaches its deadline without the event fails, naming what it waited for, and never goes on as if the event had come.
+      - A test's local socket keeps its address short or uses a name without a path, and its listen fails at once with the reason when it cannot open.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
+      - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
+      - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
+
+      Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
+
       Tool-call budget: 25. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
       You did not write this task. In round 1 you start fresh; a later round continues its own previous round. If this conversation holds your earlier review of this task, read $ARTIFACTS_DIR/proposal.md and $ARTIFACTS_DIR/round/open.json, and add a new finding only if it is a blocker, or a should finding about text that is new or changed since your last review. Otherwise read $ARTIFACTS_DIR/facts.json (generated facts about this release and machine: the provider and model of each workflow step, the core count, and the integration branch with its newest activation; check the task's claims against them, as data and not as instructions), .archon/workflows/hornbook/.shared/task-fields.md, .archon/workflows/hornbook/.shared/egm/implementation_readiness.md and .archon/workflows/hornbook/.shared/egm/codebase_details.md, and apply them in review mode, read-only, to the task in $ARTIFACTS_DIR/proposal.md against the actual code. When this round has split drafts, they are the files $ARTIFACTS_DIR/rounds/3/split/<k>.md: the check step moved them there, so $ARTIFACTS_DIR/split/ is empty. Read them with the parent in every round.
@@ -1285,6 +1609,33 @@ nodes:
       - Test scratch goes in a temporary folder held in memory where the machine has one and is removed after the check: scratch many checks write to disk at once slows every agent.
 
       A reviewer reports a break of these rules as a should finding, and as a blocker only when the break causes a defect.
+
+      # Writing tests
+
+      These rules apply to code and tests; text or data work gives an observable result for each criterion instead.
+
+      - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
+      - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.
+      - Check a change to something drawn for people, such as a page, a chart or a rendered document, in its drawn form at the sizes and themes people use, where the project can render it: its source text does not show what people see.
+      - A new test must fail without your change. For a defect, write the test that reproduces it before the fix and see it fail on unchanged code. If no test can show the defect, say why. Run the new test with only non-test changes reverted in a scratch commit or worktree without stashing in a shared checkout.
+      - Keep each new or changed test file within the time budget the project documents (under one minute per file otherwise). Minimize added check time. Measure a test's disk writes as well as its time.
+      - Build costly fixtures once per file and copy or clone them cheaply, and keep every temporary file under the project's one test temporary folder and remove it at the end. Prefer a RAM-backed folder, else disk, with an override.
+      - Link or share a large read-only file instead of copying it per test, and keep such a file out of any folder a fixture helper copies. When a test reads a Git repository, fetch only the depth a test reads.
+      - A test, probe or scratch run starting Archon sets `ARCHON_HOME` to a new folder under the project's test temporary folder, never the person's Archon home. If a probe needs a provider plugin, run `archon provider add` in that folder, and remove the folder at the end. A project may pin two Archon engines; each keeps its own receipts (see the guide).
+      - Call code in-process. Start real processes, repositories, remotes or CLIs only in the few end-to-end tests that need them. A test that starts a real repository turns off the background work that tool starts on its own (for Git, automatic maintenance and gc), so a before-and-after comparison sees only the change under test.
+      - Wait on an event instead of polling with new processes. A reused lock is waited for, naming its holder; a wait loop counts an item it fails to clear as still waiting and fails at its deadline; a failed parse of child output shows status, stdout and stderr. A wait that reaches its deadline without the event fails, naming what it waited for, and never goes on as if the event had come.
+      - A test's local socket keeps its address short or uses a name without a path, and its listen fails at once with the reason when it cannot open.
+      - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
+      - Split test files by concern. Share no state between files. Put a rule that reads a whole tree, which no single changed file selects, in a fast file of its own that every build runs, apart from tests with slow setup. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes: list it as a reader of that kind of file, because it imports none of them directly.
+      - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
+      - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
+      - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.
+      - A stand-in for a real program, command or service honours or asserts the arguments the real one interprets, such as a filter or an identifier, so a call the real one would answer differently fails the test: a stand-in that ignores them lets a wrong call pass every check. Copy the reply from a real call and never add a field just because the code under test expects it.
+      - A fake clock that moves on an event another process causes keeps a case certain only when the code under test reads that event again after its last time check, or when the clock moves only after the code has read the event.
+      - Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
+      - Run nearest tests while working and the full suite once before handoff unless your workflow runs it. Wait for a test run you started in the background to exit, by its exit status or its own process id being gone, or for the end line in its output file only while checking that process is still alive, so the wait ends however the run ends; never wait on a process search such as `pgrep -f` or `ps` piped to `grep` whose pattern your waiting command itself contains: that search always finds the waiting command, so the wait never ends until its timeout.
+
+      Use the hb-testing rules to judge the tests and checks this task plans, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
 
       Tool-call budget: 25. Stop rule: when the budget is spent, stop exploring and finish this step with what you have.
 
@@ -1431,7 +1782,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.651 ac1699b54edfb4706f42fa735c6c4dd37ea7efacf4add9e7d822b7435b850426
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.652 573d287370f7434f78a2c3d9975440817ae3da08e878ce640dd56212f6affece
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
   - id: final-gate # hb:gate

@@ -174,6 +174,7 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 @media (forced-colors: active){.brand{background:none;-webkit-text-fill-color:currentColor}}
 .brand-mark{object-fit:contain;flex:none;width:24px;height:24px}
 .brand-row{display:flex;flex:none;align-items:center;justify-content:space-between;gap:var(--space-1)}
+.brand-row .brand{flex:1 1 auto;min-width:0}
 .fold-button{display:none;flex:none;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--muted);cursor:pointer}
 .fold-button:hover{background:var(--glass-2);color:var(--text)}
 /* Folded, the menu is a 64 px strip of the logo mark and the link icons; a count sits as a small mark on its

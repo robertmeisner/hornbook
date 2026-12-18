@@ -147,4 +147,16 @@ new MutationObserver((list, o) => { for (const m of list) for (const n of m.adde
     assert.deepEqual(phone.menu, { open: true, body: true, switcher: true, label: 'Close' }, 'the Menu button opens the menu with its project picker');
     assert.ok(phone.opened.links.every((l) => l.words > 0), 'every link shows its words in the phone menu');
   });
+
+  test('at 1440 px a long project name wraps beside the fold button, which stays inside the open menu', async () => {
+    if (lookup.error) throw lookup.error;
+    const named = { ...project, brand: { name: 'research-notes-of-a-long-project' } };
+    const page = path.join(TEST_TMP, 'named.html');
+    fs.writeFileSync(page, shell([named], named, 'tasks', '<h1>Tasks</h1>', { views: REGISTERED }));
+    const fit = await withPage(browser, pathToFileURL(page).href, { width: 1440, features, preload: `try{localStorage.removeItem('hb-menu')}catch(e){}` }, ({ evaluate }) => evaluate(`(() => {
+      const side = document.querySelector('.sidebar'), s = side.getBoundingClientRect(), b = document.getElementById('fold-button').getBoundingClientRect();
+      return { inside: b.left >= s.left && b.right <= s.right, scrolls: side.scrollWidth > side.clientWidth };
+    })()`));
+    assert.deepEqual(fit, { inside: true, scrolls: false }, 'the fold button is inside the menu and the menu does not scroll sideways');
+  });
 });

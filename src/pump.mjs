@@ -206,7 +206,8 @@ export function launchOutcomes(project) {
 //   of the JSON of hb lane <sub> run beside the check (recheck), on the pump's --profile when it has one; conflicts?() -> [{ task, at, landed?, files? }] the closed lanes recorded
 //   (closedLaneConflicts), optional and none without it; activated?(sha) -> the named commit time or the time of the newest activation commit on origin's
 //   integration branch, null when none (DH-1856), optional, and without it only this pump's own release or the 20-minute limit ends a repair's wait; openConflicts?() -> [{ task, at, withIntegration }] the open lane
-//   recorded (openLaneConflicts), optional and none without it; verifying() is also read, outside land, when either finds one; releaseOn?() -> true under pump.release (pumpReleaseOn) and
+//   recorded (openLaneConflicts), optional and none without it; integrationHead?() -> the commit origin's integration branch is at, read
+//   from origin itself, or null when unread (DH-2350), optional, and without it a lane held for a broken base waits for a new reviewed head; verifying() is also read, outside land, when either finds one; releaseOn?() -> true under pump.release (pumpReleaseOn) and
 //   release?(branch) -> a promise of hb release's steps after syncIntegration, or its failure: optional, none without them
 //   pause?(ms) -> a promise that settles after ms, for the release retry (DH-1541); setTimeout without it
 //   retro?() -> { setting, lastRetro, firstRun, accepted, landed } (readRetroFacts), or throws on a bad setting; optional,
@@ -1609,7 +1610,14 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     }
     // A task whose lane failed waits, held, until its reviewed head changes; a task the prep left out waits until its
     // reviewed head or its fast-lane state changes, so a recorded diff attestation lets it join the next lane (DH-1519).
+    // A task held for a failure already at the lane's base also goes once origin's integration head moves from that
+    // base (DH-2350); the head is read at most once per cycle, and an io without it, or a failed read, keeps the hold.
     const holds = (memo.landHeld ??= new Map());
+    let integrationHead;
+    const movedFrom = (base) => {
+      if (integrationHead === undefined) { try { integrationHead = io.integrationHead?.() ?? null; } catch { integrationHead = null; } }
+      return !!integrationHead && integrationHead !== base;
+    };
     const fastState = (s) => JSON.stringify([s?.fastLane?.eligible ?? null, s?.fastLane?.reason ?? null]);
     const set = [];
     // Highest priority first; sort is stable, so the ledger's order holds within one priority.
@@ -1618,7 +1626,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (set.length >= size || busy(id) || condition === 'PAUSED') continue;
       if (holds.has(id)) {
         const held = holds.get(id), s = readStatus(id);
-        if (s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast)) {
+        if (!(held.base && movedFrom(held.base)) && s?.reviewedHead === held.head && (held.fast === undefined || fastState(s) === held.fast)) {
           const ready = held.tools?.every(({ tool, entry }) => {
             const release = tool === 'archon' ? readJson(path.join(releasePath(io.project, readActive(io.project).release), 'release.json')) : null;
             return toolReady(io.project, release, tool, entry);
@@ -1637,7 +1645,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       need(`land:prep:${set.join(' ')}:${e.message}`, `hb lane prep ${set.join(' ')} was refused: ${quote(e)}; nothing was pushed`); return; }
     // A contained task (DH-2199), whose reviewed head origin's branch already holds, joins the lane as a merged one does.
     const heads = new Map([...(prep.steps ?? []), ...(prep.contained ?? [])].map((s) => [s.task, s.reviewedHead]));
-    const hold = (ids) => { for (const id of ids) holds.set(id, { head: heads.get(id) ?? readStatus(id)?.reviewedHead ?? null }); };
+    const hold = (ids, base) => { for (const id of ids) holds.set(id, { head: heads.get(id) ?? readStatus(id)?.reviewedHead ?? null, ...(base && { base }) }); };
     const waiting = Map.groupBy(prep.waiting ?? [], (w) => w.task);
     for (const [id, tools] of waiting) {
       const s = readStatus(id);
@@ -1703,9 +1711,17 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       const suspects = (check.suspects ?? []).filter((id) => heads.has(id));
       const held = suspects.length ? suspects : ids;
       if (!(await drop(`the checks of the lane ${ids.join(' ')} failed`))) return false;
-      hold(held);
+      // DH-2350: a bisect that found the failure at the lane's base names the integration branch, not a task.
+      const base = !suspects.length && check.bisect?.base && !check.bisect.task ? check.bisect.base : null;
+      hold(held, base);
+      const done = `the checks of the lane ${ids.join(' ')} failed and the lane was dropped; nothing was pushed.`;
+      if (base) {
+        need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}:base:${base}`, `${done} ${check.bisect.file} already fails alone at the lane's base ${base.slice(0, 12)}, so the integration branch itself fails its checks and needs a repair task; no task of the lane is named. ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until the integration branch moves from ${base.slice(0, 12)} or ${held.length === 1 ? 'its' : 'a'} reviewed head changes`);
+        return false;
+      }
       const repairs = (check.lines ?? []).filter((l) => l.startsWith('repair: '));
-      need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}`, `the checks of the lane ${ids.join(' ')} failed and the lane was dropped; nothing was pushed. ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until ${held.length === 1 ? 'its' : 'their'} reviewed head changes${repairs.length ? `; ${repairs.join('; ')}` : `; ${suspects.length ? '' : 'no single task is named by the failing output; '}fix the cause first`}; the other tasks go in a later lane`);
+      const unnamed = check.bisectSkipped ? `the bisect of ${check.bisectSkipped.file} did not run: ${check.bisectSkipped.reason}; run ${check.bisectSkipped.file} alone at the lane's base to tell a broken integration branch from a lane task; ` : 'no single task is named by the failing output; ';
+      need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}`, `${done} ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until ${held.length === 1 ? 'its' : 'their'} reviewed head changes${repairs.length ? `; ${repairs.join('; ')}` : `; ${suspects.length ? '' : unnamed}fix the cause first`}; the other tasks go in a later lane`);
       return false;
     };
     if (!(await checked(prep))) return;
@@ -2202,6 +2218,12 @@ export function projectIo(project, actor) {
       const branch = integrationBranch(project);
       const r = branch ? git(project, 'log', '-1', '--format=%cI', '--grep=^Activate ', `refs/remotes/origin/${branch}`, '--') : null;
       return (r?.ok && r.stdout.trim()) || null;
+    },
+    // DH-2350: origin's integration head, asked of origin itself, since a cycle whose tasks are all held runs no prep and fetches nothing.
+    integrationHead() {
+      const branch = integrationBranch(project);
+      const r = branch ? run('git', ['ls-remote', 'origin', `refs/heads/${branch}`], { cwd: project, allowFail: true, timeout: 60000 }) : null;
+      return (r?.ok && r.stdout.split(/\s/)[0]) || null;
     },
     laneSetting: () => pumpLaneSetting(project),
     // hb release itself, as a process of its own so cycles go on beside it; its steps, or a throw naming its failed steps.

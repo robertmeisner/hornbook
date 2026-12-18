@@ -24,7 +24,7 @@ import { liveOwner, processStart } from './retrospect.mjs';
 import { exists, git, markTempOwner, readJson, run, runAsync, writeJsonAtomic } from './util.mjs';
 import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../components/backlog/lib/ledger.mjs';
 import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
-import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
+import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, PROSE, wordMergeFile } from './wordmerge.mjs';
 import { toolWaitLine, toolWaits } from './tools.mjs';
@@ -619,7 +619,7 @@ export function laneCheck(project) {
       sweepLaneCheckTemps();
       const dir = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-'))), wt = path.join(dir, 'wt');
       const records = [];
-      let failure = null, quickFailed = false, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, slot = null, waitKept = false, ownFailed = null;
+      let failure = null, quickFailed = false, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, bisectSkipped = null, slot = null, waitKept = false, ownFailed = null;
       try {
         outIn(env, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
         added = true;
@@ -654,18 +654,23 @@ export function laneCheck(project) {
         const lists = { quick: new Map(), afterFix: new Map(), full: new Map() };
         // DH-1485: a file that failed alone runs at the lane's base, then at each merge in order; the first merge it
         // fails at is the suspect. A file missing at a commit does not fail there; a checkout or run that cannot be
-        // made leaves the name match below to decide. It runs in the check's settle, under the slot the suite held (DH-1666).
+        // made is said as bisectSkipped (DH-2350) and leaves the name match below to decide. It runs in the check's
+        // settle, under the slot the suite held (DH-1666).
         const bisectOf = (file, admitted) => {
           const fails = (commit) => {
             // The release's lfs environment, as the worktree add has it: no smudge where lfs runs as pointers (DH-1517).
-            if (!run('git', ['checkout', '-q', '--detach', commit], { cwd: wt, allowFail: true, env }).ok) throw new Error('checkout');
+            const co = run('git', ['checkout', '-q', '--detach', commit], { cwd: wt, allowFail: true, env });
+            if (!co.ok) throw new Error(`cannot check out ${short(commit)}: ${String(co.stderr || co.stdout || '').trim().split('\n').pop() || 'git checkout failed'}`);
             if (!git(wt, 'cat-file', '-e', `${commit}:${file}`).ok) return false;
-            return !soloRun(project, lane.id, file, { results: path.join(hostFolder, 'bisect.json'), singleTest, cwd: wt, execution, keepOutput, env: { ...env, ...admitted } }).passed;
+            const r = soloRun(project, lane.id, file, { results: path.join(hostFolder, 'bisect.json'), singleTest, cwd: wt, execution, keepOutput, env: { ...env, ...admitted } });
+            // Only a run that reports the file failed counts; a timeout or a run that listed nothing proves no failure (DH-2350).
+            if (!r.passed && !repeatFailure(r)) throw new Error(`the run of ${file} alone at ${short(commit)} ${r.timedOut ? 'timed out' : `exited ${r.exitCode ?? 'without a status'} and listed no failure`}; output ${r.output}`);
+            return !r.passed;
           };
           try {
             if (fails(steps[0].base)) bisect = { file, base: steps[0].base };
             else { const s = steps.find((x) => fails(x.merge)); if (s) bisect = { file, task: s.task, merge: s.merge }; }
-          } catch { /* the name match decides */ }
+          } catch (e) { bisectSkipped = { file, reason: e.message }; }
         };
         let coverageAsked = false;
         const check = (name, command, tier, extra = {}) => {
@@ -685,6 +690,9 @@ export function laneCheck(project) {
               if (progress?.cleanupConfirmed === false) {
                 cleanupConfirmed = false;
                 fs.writeFileSync(path.join(dir, 'setup-check.json'), JSON.stringify({ cleanupConfirmed, results }));
+                // DH-2350: the bisect this failure would start is skipped, since stray processes may still use the worktree; it is said.
+                const file = progress.confirmed ?? progress.retries?.find(([, x]) => repeatFailure(x))?.[0];
+                if (file && singleTest && !k && steps.length > 1) bisectSkipped = { file, reason: 'the check process cleanup is unconfirmed, so nothing more runs in its worktree' };
               }
               try {
                 log = fs.readFileSync(path.join(project, rec.output), 'utf8');
@@ -791,6 +799,8 @@ export function laneCheck(project) {
       // finds no suspect, and the batch is halved instead.
       const suspects = bisect ? (bisect.task ? [bisect.task] : [])
         : failure === null ? [] : steps.filter((s) => out(project, 'diff', '--name-only', s.base, s.merge).split('\n').some((f) => f && failure.includes(f))).map((s) => s.task);
+      const skippedRun = bisectSkipped && `run ${bisectSkipped.file} alone at the lane's base ${short(steps[0]?.base ?? lane.base)} to tell a broken ${lane.integration} from a lane task`;
+      if (bisectSkipped) lines.push(`bisect not run: ${bisectSkipped.file}: ${bisectSkipped.reason}; ${skippedRun}`);
       if (bisect) lines.push(bisect.task ? `bisected: ${bisect.file} passes alone at the lane's base and fails first at the merge of ${bisect.task} (${short(bisect.merge)})`
         : `bisected: ${bisect.file} already fails alone at the lane's base ${short(bisect.base)}; the failure predates the lane, so no task of the lane is named${noSetup ? `; ${noSetup}` : ''}`);
       // Each suspect's claimant and the route that repairs it, printed and never started (DH-1291). A lane's task is at
@@ -809,11 +819,12 @@ export function laneCheck(project) {
         : `the checks failed on the lane head ${short(candidate)}; nothing is pushed. ${suspects.length && suspects.length < lane.steps.length
           ? `${bisect ? `${bisect.file} fails first at the merge of ${bisect.task}` : `The failing output names files that ${suspects.join(' ')} changed`}; next: hb lane split ${suspects.join(' ')} (named tasks are excluded and wait for a later lane)`
           : bisect ? `${bisect.file} already fails at the lane's base, so a split does not remove the failure; next: fix the cause on the target and run hb lane check again`
+          : bisectSkipped ? `No task is named because the bisect did not run (see the bisect not run: line); before any split, ${skippedRun}: a file that fails there is not removed by a split; otherwise next: hb lane split (keeps the first half, rounded up; the rest wait for a later lane)`
           : 'No single task is named by the failing output; next: hb lane split (keeps the first half, rounded up; the rest wait for a later lane)'}, or hb lane split <task>... to exclude named tasks into a later lane. With no names, hb lane split keeps the first half, rounded up; the rest wait for a later lane`);
       // DH-2222: what the check printed, through its verdict, stays with its result; hb lane status shows it, also once closed.
       lane.result.lines = [...lines];
       save(project, lane);
-      return { ok, head: candidate, checks: records, suspects, lines };
+      return { ok, head: candidate, checks: records, suspects, ...(bisect && { bisect }), ...(bisectSkipped && { bisectSkipped }), lines };
     });
   }));
 }

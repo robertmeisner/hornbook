@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { commitEmailSettings, landingPrivacy } from '../src/landing-privacy.mjs';
+import { commitIdentityWarning } from '../src/doctor.mjs';
 
 const AT = '2026-12-18T19:00:00Z';
 // Domains the public-domain rule does not skip, so only the setting can allow them in a file.
@@ -64,4 +65,11 @@ test('malformed domain: an entry that is only @, holds a second @ or a space is 
   }
   const { dir, base } = repo(['Dev@Example.invalid', ' @team.invalid ']);
   assert.deepEqual(commitEmailSettings(dir, base), { ok: true, emails: ['dev@example.invalid', '@team.invalid'], since: null });
+});
+
+test('hb doctor does not warn for a checkout address a domain entry allows, and still warns for a subdomain', () => {
+  const { dir, base } = repo(['@team.invalid']);
+  git(dir, {}, 'update-ref', 'refs/remotes/origin/main', base);
+  assert.equal(commitIdentityWarning(dir, 'main', 'Dev@Team.invalid'), null);
+  assert.match(commitIdentityWarning(dir, 'main', 'dev@sub.team.invalid'), /is not one integration\.commitEmails at origin\/main lists/);
 });

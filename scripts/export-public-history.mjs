@@ -2,8 +2,10 @@
 // Writes main's history and its release tags into a new bare repository with each private text of a map file replaced,
 // then scans what it wrote and prints each match's place and category, never a value (DH-2384). Usage:
 //   node scripts/export-public-history.mjs --map <file> [--public <text>]... <source> <destination>
-// The map file holds one `<private text><TAB><replacement>` pair per line. docs/costs.md is left out and its file versions
-// are never read. Exit 0 when the scan finds nothing, 1 when it finds matches, 2 on a refusal or error.
+// The map file holds one `<private text><TAB><replacement>` pair per line; a private text is replaced in any letter case
+// (A to Z, even inside longer words) and with each slash written as a slash, a backslash or a run of backslashes (see
+// replacer). docs/costs.md is left out and its file versions are never read. Exit 0 when the scan finds nothing, 1 when
+// it finds matches, 2 on a refusal or error.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
@@ -50,15 +52,23 @@ export function parseMap(text) {
   return pairs;
 }
 
-// Exact, case-sensitive substring replacement, longest private text first, in one pass. Works on bytes (latin1 strings),
-// so text that is not UTF-8 keeps its bytes.
+// Substring replacement in one pass, longest private text first (file order among equal lengths). A private text also
+// matches its other letter cases (A to Z only, even inside longer words), and each run of backslashes or a slash in it
+// matches any run of backslashes or a slash. Each separator of the replacement is written as the matched text's first
+// separator run; a private text without one keeps its replacement as given. Works on bytes (latin1 strings), so text
+// that is not UTF-8 keeps its bytes.
+const SEPARATOR = /\\+|\//g;
 export function replacer(pairs) {
   const bytes = (s) => Buffer.from(s, 'utf8').toString('latin1');
-  const table = new Map([...pairs].map(([k, v]) => [bytes(k), bytes(v)]));
-  if (!table.size) return (s) => s;
-  const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp([...table.keys()].sort((a, b) => b.length - a.length).map(escape).join('|'), 'g');
-  return (s) => s.replace(re, (m) => table.get(m));
+  const table = [...pairs].map(([k, v]) => [bytes(k), bytes(v)]).sort((a, b) => b[0].length - a[0].length);
+  if (!table.length) return (s) => s;
+  const literal = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[A-Za-z]/g, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`);
+  const pattern = (k) => k.split(SEPARATOR).map(literal).join(String.raw`(?:\\+|\/)`);
+  const re = new RegExp(table.map(([k]) => `(${pattern(k)})`).join('|'), 'g');
+  return (s) => s.replace(re, (m, ...groups) => {
+    const [k, v] = table[groups.slice(0, table.length).findIndex((g) => g !== undefined)];
+    return /[\\/]/.test(k) ? v.replace(SEPARATOR, m.match(/\\+|\//)[0]) : v;
+  });
 }
 
 const inside = (child, parent) => {

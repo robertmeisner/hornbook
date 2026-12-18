@@ -18,6 +18,7 @@ import { lockFingerprint } from './resolve.mjs';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { admittedEnv, atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';
+import { landingPrivacy } from './landing-privacy.mjs';
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { liveOwner, processStart } from './retrospect.mjs';
@@ -1002,6 +1003,12 @@ export function laneLand(project, { actor }) {
       // receipts are owed: record-batch checks the ledger roles, not integration.allow.
       const allowed = permission(project, tip, lane.integration, actor);
       if (!allowed.ok) throw new Error(`${allowed.reason}; nothing is ${pushed ? 'recorded' : 'pushed or recorded'}`);
+      // DH-2383: a lane about to push is checked for unlisted commit addresses and private material it adds.
+      if (!pushed && !noPush) {
+        const privacy = landingPrivacy(project, tip, lane.base, H);
+        if (!privacy.ok) throw new Error(`the privacy check refused the lane, nothing is pushed or recorded:\n${privacy.lines.join('\n')}`);
+        lines.push(...privacy.lines);
+      }
       // After the push a task that already holds this lane's verify receipt, or that was given up, is done: nothing is
       // recorded for it twice.
       const givenUp = new Set((lane.givenUp ?? []).map((g) => g.task));

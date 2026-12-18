@@ -28,10 +28,12 @@ const put = (repo, name, body) => {
   fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
   fs.writeFileSync(path.join(repo, name), body);
 };
-const dates = (n) => ({ GIT_AUTHOR_DATE: `${1700000000 + n * 100} +0100`, GIT_COMMITTER_DATE: `${1700000050 + n * 100} -0200` });
-const commit = (repo, n, message) => execFileSync('git', ['-c', 'user.name=Q Doe', '-c', `user.email=${ADDRESS}`, 'commit', '-q', '-m', message], {
-  cwd: repo, env: { ...process.env, ...dates(n) }, windowsHide: true,
+// The suite's isolated environment names a test identity, so the fixture's private identity is set the same way.
+const fixtureEnv = (n) => ({
+  ...process.env, GIT_AUTHOR_NAME: 'Q Doe', GIT_AUTHOR_EMAIL: ADDRESS, GIT_COMMITTER_NAME: 'Q Doe', GIT_COMMITTER_EMAIL: ADDRESS,
+  GIT_AUTHOR_DATE: `${1700000000 + n * 100} +0100`, GIT_COMMITTER_DATE: `${1700000050 + n * 100} -0200`,
 });
+const commit = (repo, n, message) => execFileSync('git', ['commit', '-q', '-m', message], { cwd: repo, env: fixtureEnv(n), windowsHide: true });
 
 // The fixture: three commits on main, an annotated release tag, a `wip` tag and a second branch.
 const source = path.join(root, 'source');
@@ -50,9 +52,7 @@ put(source, 'notes.md', 'owner moved\n');
 put(source, 'ci.md', `runs in ${PLACEHOLDER_HOME}/work\n`);
 git(source, 'add', '-A');
 commit(source, 2, `Second\n\nCo-Authored-By: Helper <${COAUTHOR}>`);
-execFileSync('git', ['-c', 'user.name=Q Doe', '-c', `user.email=${ADDRESS}`, 'tag', '-a', '0.1.0', '-m', `Release by ${ADDRESS}`], {
-  cwd: source, env: { ...process.env, ...dates(2) }, windowsHide: true,
-});
+execFileSync('git', ['tag', '-a', '0.1.0', '-m', `Release by ${ADDRESS}`], { cwd: source, env: fixtureEnv(2), windowsHide: true });
 git(source, 'rm', '-q', 'docs/costs.md');
 commit(source, 3, `Third, see ${DOMAIN}`);
 git(source, 'tag', 'wip');

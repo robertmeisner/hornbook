@@ -33,7 +33,7 @@ const restore = (project, kept) => {
 const forgetResults = (project) => {
   const root = path.join(hbDir(project), 'cache');
   for (const v of fs.existsSync(root) ? fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()) : []) {
-    for (const f of fs.readdirSync(path.join(root, v.name)).filter((f) => f.startsWith('result-') || f === 'parsed.json')) fs.rmSync(path.join(root, v.name, f));
+    for (const f of fs.readdirSync(path.join(root, v.name)).filter((f) => f.startsWith('result-') || /^parsed.*\.json$/.test(f))) fs.rmSync(path.join(root, v.name, f));
   }
 };
 const files = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).map((f) => path.join(dir, f)).filter((f) => fs.statSync(f).isFile()) : []);

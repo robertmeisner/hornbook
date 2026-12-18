@@ -90,6 +90,7 @@ import { report as buildReport, render as renderReport, flowOf, flowText } from 
 import { manifestName, manifestPath, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
 import { economyOptions } from '../src/pump-economy.mjs';
 import { exists, run } from '../src/util.mjs';
+import { closeCommittedMemo, openCommittedMemo } from '../src/committed-state.mjs';
 import { formatRelease, release as releaseProject } from '../src/release.mjs';
 import { formatUpgrade, updateReport, upgrade, upgradeExitCode } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
@@ -101,6 +102,9 @@ import { guardProject, withLocalGit } from './hb-gates.mjs';
 import { guardStagedGitContext, guardStagedWorkflow, inStateScripts, localOrientationGate } from './hb-project.mjs';
 
 export async function beforeProject(cmd, args, opts) {
+  // One hb run command, its orientation gate included, asks git once for each committed release-state read it repeats;
+  // dispatch closes the memo when the command ends or waits (DH-2324).
+  if (cmd === 'run' && !opts.help) openCommittedMemo();
   // hb ui inspect reads no project, page server or ledger, so it runs in any folder (DH-1943).
   if (cmd === 'ui' && args[0] === 'inspect') {
     const port = opts.port ?? '3090';
@@ -368,6 +372,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   }
 
   async function runHost(snapshot) {
+    // The host reads the release state itself; this process forgets its reads before it waits (DH-2324).
+    closeCommittedMemo();
     const child = spawn(process.execPath, [path.join(snapshot, 'bin/hb.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', ...startEnv(), windowsHide: true });
     const handlers = new Map();
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])]) {
@@ -1205,6 +1211,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       }
       if (opts.check) checkTiming = { record: 0, verify: 0, receipt: 0, filing: 0, costRecord: 0, taskSizes: 0, retire: 0 };
       const recordStart = performance.now();
+      // --wait waits for the workflow to finish: no read after it may come from before it (DH-2324).
+      if (opts.wait !== undefined) closeCommittedMemo();
       const r = readOnlyResult ?? (opts.wait !== undefined ? (recovery ? await checkRun(project, opts.wait, actor, { recovery }) : await waitRun(project, opts.wait, actor))
         : await checkRun(project, opts.check, actor, { digest: opts.digest, reconcile: opts.reconcile, close: opts.close, reverify: opts.reverify, recovery, timing: checkTiming }));
       if (checkTiming) checkTiming.record = performance.now() - recordStart;
@@ -1541,6 +1549,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
           // A valid --wait on a run that has not written its provenance yet waits for it; --check and --detach do not.
           let selected;
           try {
+            if (opts.wait !== undefined && !opts.detach) closeCommittedMemo();
             selected = opts.wait !== undefined && !opts.detach ? await untilStarted(() => hostForRun(runId), { runId, actor, onStale: (detail) => staleReport(project, runId, detail) }) : hostForRun(runId);
           } catch (err) {
             const hold = operatorStops(project).get(runId);
@@ -1685,6 +1694,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         process.exitCode = err.exitCode ?? 1;
       }
     } finally {
+      closeCommittedMemo();
       const line = checkTiming && checkTimingLine(checkTiming);
       if (line) console.error(line);
     }

@@ -126,7 +126,9 @@ const USAGE = `hb <command> [--project dir] [--help]
   clean [--archive] [--yes] [--json]    list merged run branches, finished run worktrees and the workflow copies of
     finished runs; --yes removes them; task branches are always kept, and run records and logs too except as --records archives them. --archive also takes a DONE or CLOSED task's
     worktree kept only for its own commits, changes or an unfinished journal, and a no-run Archon worktree: it saves a
-    bundle and a diff in .hornbook/archive/<date>/ before removing the worktree, and leaves its branch
+    bundle and a diff in .hornbook/archive/<date>/ before removing the worktree, and leaves its branch. It also names
+    each Archon engine home and program no listed project's active release pins, with its size and run count, or why
+    it is still in use; it never removes one, as deleting an engine home deletes that engine's run records
   clean --records --older-than <days> [--yes] [--json]
     list each run of a DONE or CLOSED task whose passed, blocked or interrupted verdict is that old, with its size;
     --yes packs each into .hornbook/records-archive/<run-id>.tar.gz with a line in index.jsonl, then removes its

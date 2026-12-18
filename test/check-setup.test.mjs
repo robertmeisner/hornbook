@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { processIdentity, identityGone } from '../components/workflows/.shared/heavy-checks.mjs';
+import { acquireHeavyCheckSync, processIdentity, identityGone } from '../components/workflows/.shared/heavy-checks.mjs';
 import { whenReady } from '../components/workflows/.shared/process-tree.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -306,24 +306,40 @@ function retryFixture(t) {
     return results.at(-1);
   };
   const post = path.join(out, 'post-fix/1');
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return { dir, repo, out, shared, ready, done, resume, order, post, run, git, prepare, body, nodeBody, caller, approve };
+  // A busy machine (DH-2336): a slot store whose only heavy-check slot a live process (this test) holds, as the suites of a
+  // landing hold the suite's shared store. A contender that waits for admission here never writes its ready marker.
+  const machine = { HB_HOME: path.join(dir, 'hb-home'), HB_HEAVY_CHECKS: '1' };
+  const busy = acquireHeavyCheckSync({ project: repo, run: 'busy-machine', env: machine, kind: 'build', log: () => {} });
+  assert.equal(busy.slot, 1, 'the fixture holds the busy machine\'s only slot');
+  t.after(() => { busy.releaseSync(); fs.rmSync(dir, { recursive: true, force: true }); });
+  return { dir, repo, out, shared, ready, done, resume, order, post, run, git, prepare, body, nodeBody, caller, approve, machine };
 }
-async function interruptRetryFixture(t, r, mode) {
+// Waits for the marker file a started process writes once it is ready. A wait that reaches its ceiling without the marker
+// fails naming it, and never reads on as if the marker had come (DH-2336).
+function markerWait(file, child, output, ended, ceilingMs) {
+  return new Promise((resolve, reject) => {
+    const cancel = whenReady(file, () => (fs.existsSync(file) ? resolve() : reject(new Error(`ready marker ${file} did not come within ${ceilingMs ?? 60000} ms: ${output()}`))), ceilingMs);
+    child.once('error', (e) => { cancel(); reject(e); });
+    child.once('exit', () => { cancel(); reject(new Error(ended + output())); });
+  });
+}
+// The contender takes no heavy-check slot, as the fixture's other commands (HB_HEAVY_CHECKS 0): a slot the machine's other
+// checks hold would keep it from its ready marker past the wait (DH-2336).
+const contenderEnv = (r, node) => ({ ...process.env, ...r.machine, HB_HEAVY_CHECKS: '0', ...retryCaller(node) });
+async function interruptRetryFixture(t, r, mode, { ceilingMs } = {}) {
   r.prepare(mode);
   // The first command completes before the check runner, as it does in the workflow node.
   const [first, second] = r.nodeBody(mode);
   const saved = r.run(first, r.caller(mode), first[0] === 'save-review' ? r.approve : '');
   assert.equal(saved.status, 0, saved.stderr);
-  const child = spawn(process.execPath, [retryGate, ...second], { cwd: r.repo, env: { ...process.env, ...retryCaller(r.caller(mode)) }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  const child = spawn(process.execPath, [retryGate, ...second], { cwd: r.repo, env: contenderEnv(r, r.caller(mode)), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   const owner = processIdentity(child.pid);
   t.after(() => { if (!identityGone(owner)) child.kill('SIGTERM'); });
   let stderr = ''; child.stderr.on('data', (b) => { stderr += b; }); child.stdout.resume();
   const exited = new Promise((resolve) => child.once('exit', (code) => resolve(code)));
-  await new Promise((resolve, reject) => {
-    const cancel = whenReady(r.done, resolve);
-    child.once('error', (e) => { cancel(); reject(e); });
-    child.once('exit', () => { cancel(); reject(new Error('check exited before ready: '+stderr)); });
+  await markerWait(r.done, child, () => stderr, 'check exited before ready: ', ceilingMs).catch(async (e) => {
+    if (!identityGone(owner)) { child.kill('SIGTERM'); await exited; }
+    throw e;
   });
   const info = JSON.parse(fs.readFileSync(r.ready, 'utf8'));
   const check = processIdentity(info.pid), supervisor = processIdentity(info.supervisor);
@@ -427,16 +443,12 @@ test('interrupted post-fix contender respects a failure completed before its loc
     "let once=false;",
     "fs.readFileSync=function(file,...args){if(String(file)===lock&&!once){once=true;fs.writeFileSync("+JSON.stringify(paused)+",'ready');fs.readSync(0,Buffer.alloc(1),0,1,null);}return read.call(this,file,...args);};",
   ].join('\n'));
-  const child = spawn(process.execPath, ['--import', preload, retryGate, 'fix-route', r.out, '2'], { cwd: r.repo, env: { ...process.env, ...retryCaller('save-review-r2') }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const child = spawn(process.execPath, ['--import', preload, retryGate, 'fix-route', r.out, '2'], { cwd: r.repo, env: contenderEnv(r, 'save-review-r2'), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
   const owner = processIdentity(child.pid);
   t.after(() => { if (!identityGone(owner)) child.kill('SIGTERM'); });
   let stderr = ''; child.stderr.on('data', b => { stderr += b; }); child.stdout.resume();
   const exited = new Promise(resolve => child.once('exit', code => resolve(code)));
-  await new Promise((resolve, reject) => {
-    const cancel = whenReady(paused, resolve);
-    child.once('error', e => { cancel(); reject(e); });
-    child.once('exit', () => { cancel(); reject(new Error('contender ended before pause: '+stderr)); });
-  });
+  await markerWait(paused, child, () => stderr, 'contender ended before pause: ');
   fs.writeFileSync(fail, '');
   const a = r.body('deferred');
   assert.equal(a.status, 0, a.stderr); assert.equal(a.stdout, 'fix\n');
@@ -453,4 +465,17 @@ test('interrupted post-fix contender respects a failure completed before its loc
   assert.notEqual(r.run(['approved', r.out], 'approved').status, 0);
   const next = r.body('deferred');
   assert.equal(next.status, 0, next.stderr); assert.equal(next.stdout, 'fix\n', 'the complete failure keeps the normal fix route');
+});
+
+
+// DH-2336: a check that stays alive without ever writing its marker; the wait for it reaches its ceiling.
+test('interrupted post-fix stops naming its ready marker when the marker never comes', { skip: process.platform !== 'linux', timeout: 120000 }, async (t) => {
+  const r = retryFixture(t);
+  fs.writeFileSync(path.join(r.repo, 'check.cjs'), "const fs=require('fs');const n=process.argv[2];fs.appendFileSync("+JSON.stringify(r.order)+",n+'\\n');if(n==='second')setInterval(()=>{},1000);");
+  r.git('add', 'check.cjs'); r.git('commit', '-qm', 'fixture check that never gets ready');
+  await assert.rejects(interruptRetryFixture(t, r, 'deferred', { ceilingMs: 1000 }), (err) => {
+    assert.notEqual(err.code, 'ENOENT', err.message);
+    assert.ok(err.message.includes(r.done), err.message);
+    return true;
+  });
 });

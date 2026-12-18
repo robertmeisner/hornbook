@@ -108,6 +108,8 @@ const QUICK_NAMES = [
   'pump-adjudication-recorded',
   // DH-1179 requires both quota files in quick; quota ran in 0.9 s and pump-quota in 0.7 s through the runner on 2026-11-29.
   'pump-quota', 'quota', 'readme-start', 'reproduction-rule', 'review-contract', 'review-range',
+  // DH-2340's answer test runs the real hb task interpret on two small ledgers with Archon stubbed; 2.7 to 3.0 s in node --test solo at load 25 on 2026-12-17.
+  'run-answer-criteria',
   'run-builder', 'run-reused-skills', 'run-suite-changed', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
   // DH-879's shipped-text regression reads six source files with fs and ran in 146 ms solo on 2026-11-17.
   'sessions', 'shipped-text',
@@ -161,15 +163,33 @@ export function quickFiles(cwd = process.cwd()) {
 // slow tests there through test/test-durations-reporter.mjs (DH-997). A reporter given explicitly replaces Node's default one, and
 // reporters on NODE_OPTIONS (the gate's file-times) add to ours, so spec is added only when NODE_OPTIONS names none.
 // A copy of this runner without a reporter file beside it (a probe project) runs without that file, and never fails for it.
-export function resultsReporters(env, durations = null) {
+// extra: the coverage run's own reporter (coverageRun), which also needs spec added beside it.
+export function resultsReporters(env, durations = null, extra = []) {
   const dir = path.dirname(fileURLToPath(import.meta.url));
   const own = [];
   for (const [name, destination] of [['test-results-reporter.mjs', env.HB_TEST_RESULTS && path.resolve(env.HB_TEST_RESULTS)], ['test-durations-reporter.mjs', durations]]) {
     const file = path.join(dir, name);
     if (destination && fs.existsSync(file)) own.push('--test-reporter=' + pathToFileURL(file).href, '--test-reporter-destination=' + destination);
   }
+  own.push(...extra);
   if (!own.length) return [];
   return /--test-reporter\b/.test(env.NODE_OPTIONS ?? '') ? own : ['--test-reporter=spec', '--test-reporter-destination=stdout', ...own];
+}
+
+// DH-2328: with HB_TEST_COVERAGE set (the lane sets it on one landing check a UTC day), a whole-suite run (an empty resolved
+// file list) also measures which lines and branches of src/ and components/ the tests ran, and its reporter writes a summary
+// first to a pending file the runner publishes at HB_TEST_COVERAGE when the run passed. root is the disk test root, which the
+// run uses as HB_TEST_TMP, so Node's raw coverage files under the run's TMPDIR never fill the in-memory root. null for any
+// other run, and in a copy of this runner without the reporter file beside it.
+export function coverageRun({ env, files, home }) {
+  const reporter = path.join(path.dirname(fileURLToPath(import.meta.url)), 'test-coverage-reporter.mjs');
+  if (!env.HB_TEST_COVERAGE || files.length || !fs.existsSync(reporter)) return null;
+  const pending = path.resolve(env.HB_TEST_COVERAGE) + '.pending';
+  return {
+    args: ['--experimental-test-coverage', '--test-coverage-include=src/**', '--test-coverage-include=components/**',
+      '--test-reporter=' + pathToFileURL(reporter).href, '--test-reporter-destination=' + pending],
+    pending, root: diskRoot(home),
+  };
 }
 
 // Where this run writes the durations of its slow tests (DH-997), or null: beside the HB_TEST_RESULTS file when it is set (the gate
@@ -620,6 +640,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       catch (e) { console.error(`heavy checks: cannot use the slot store: ${e.message}; running without a slot`); }
     }
   }
+  // The coverage run's scratch goes on disk: set before the fixture cache and the root are named from HB_TEST_TMP (DH-2328).
+  const coverage = coverageRun({ env: process.env, files, home: os.homedir() });
+  if (coverage) process.env.HB_TEST_TMP = coverage.root;
   // The fixture cache is named before the root replaces HB_TEST_TMP, and the root is made before anything under it (DH-1726).
   process.env.HB_TEST_FIXTURES ||= fixturesFolder(process.env, os.homedir());
   const root = prepareTestRoot(process.env, os.homedir());
@@ -646,7 +669,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const durations = durationsFile({ env, args, root, now: new Date(), pid: process.pid });
   const results = env.HB_TEST_RESULTS && path.resolve(env.HB_TEST_RESULTS);
   const pending = results && results + '.pending';
-  const reporters = resultsReporters({ ...env, HB_TEST_RESULTS: pending }, durations);
+  const reporters = resultsReporters({ ...env, HB_TEST_RESULTS: pending }, durations, coverage?.args);
+  if (coverage) {
+    fs.rmSync(coverage.pending, { force: true });
+    fs.mkdirSync(path.dirname(coverage.pending), { recursive: true });
+  }
   if (results) {
     for (const file of [results, pending]) fs.rmSync(file, { force: true });
     fs.writeFileSync(results + '.live', '[]');
@@ -661,6 +688,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const stallDir = stallDumpDir(env);
   if (stallDir) env.HB_TEST_STALL_DIR = stallDir;
   delete env.HB_TEST_RESULTS;
+  delete env.HB_TEST_COVERAGE;
   env.HB_TEST_PROCESS_REGISTRY = registry;
   // After the isolation filter, which drops HB_* names: the test process runs under the slot, so a test command it starts takes none.
   if (admission && (admitted || slot?.slot != null)) {
@@ -705,6 +733,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (pending && fs.existsSync(pending)) {
     if (!interrupted && result.status != null && !leaks.length) fs.renameSync(pending, results);
     else fs.unlinkSync(pending);
+  }
+  // A summary is published only from a passed run; an empty one (no coverage event) is dropped.
+  if (coverage && fs.existsSync(coverage.pending)) {
+    if (!interrupted && !leaks.length && exitCodeOf(result) === 0 && fs.statSync(coverage.pending).size) fs.renameSync(coverage.pending, path.resolve(process.env.HB_TEST_COVERAGE));
+    else fs.unlinkSync(coverage.pending);
   }
   // A folder that stays locked is named, and does not fail a run that passed (removeSuite does the same for an entry).
   if (stopped) try { fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10 }); } catch (e) { console.error(`cannot remove ${runDir}: ${e.message}`); }

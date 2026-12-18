@@ -30,6 +30,7 @@ import { composedLines, PROSE, wordMergeFile } from './wordmerge.mjs';
 import { toolWaitLine, toolWaits } from './tools.mjs';
 import { lockName, sharedWorkflowFile, statePath } from './names.mjs';
 import { upgradeBuilding } from './upgrade-mark.mjs';
+import { coverageEnv } from './test-coverage.mjs';
 
 const ACTOR = /^[a-z]+:\S+$/;
 
@@ -595,7 +596,7 @@ export function laneCheck(project) {
       const execution = checkExecution(project, release);
       if (!execution) throw new Error(`release ${release} has no valid check limit`);
       const env = runGitEnv(project, release);
-      for (const key of ['HB_QUICK_PASS_TREE', 'HB_CHANGED_BASE', 'HB_FULL_PASS_HEAD', 'HB_CHANGED_WHOLE_SUITE']) delete env[key];
+      for (const key of ['HB_QUICK_PASS_TREE', 'HB_CHANGED_BASE', 'HB_FULL_PASS_HEAD', 'HB_CHANGED_WHOLE_SUITE', 'HB_TEST_COVERAGE']) delete env[key];
       const singleTest = singleTestOf(project, release);
       const tiersFile = sharedWorkflowFile(releasePath(project, release), 'check-tiers.json');
       let tiers;
@@ -666,15 +667,18 @@ export function laneCheck(project) {
             else { const s = steps.find((x) => fails(x.merge)); if (s) bisect = { file, task: s.task, merge: s.merge }; }
           } catch { /* the name match decides */ }
         };
+        let coverageAsked = false;
         const check = (name, command, tier, extra = {}) => {
           fs.mkdirSync(hostFolder, { recursive: true });
+          // DH-2328: the first afterFix or full command that runs may take the day's coverage; reruns alone and bisects never do.
+          const coverage = tier !== 'quick' && !coverageAsked ? ((coverageAsked = true), coverageEnv(project)) : {};
           const key = randomBytes(8).toString('hex'), results = path.join(hostFolder, `results-${key}.json`), notes = [];
           // An afterFix command writes HB_CHANGED_WHOLE_SUITE when it ran the whole of its check (DH-1455).
           const whole = tier === 'afterFix' ? path.join(hostFolder, `whole-suite-${key}`) : null;
           const cmdEnv = { ...env, ...extra, ...(whole && { HB_CHANGED_WHOLE_SUITE: whole }) };
           let log = '';
           const r = keptHostCheck(project, lane.id, {
-            name, command, cwd: wt, candidate, execution, setup, env: { ...cmdEnv, HB_TEST_RESULTS: results }, source: 'lane', release, results, tier,
+            name, command, cwd: wt, candidate, execution, setup, env: { ...cmdEnv, ...coverage, HB_TEST_RESULTS: results }, source: 'lane', release, results, tier,
             // The first record alone carries the admission's wait, so metrics count one admission per lane check.
             slot, wait: !waitKept, watch: singleTest && { singleTest, execution },
             settle: (rec, admitted, progress) => {

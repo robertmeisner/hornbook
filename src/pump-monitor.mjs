@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { allRunsListing, taskOf } from './archon.mjs';
+import { engineListings, mergeListings, taskOf } from './archon.mjs';
 import { runList } from './brief.mjs';
 import { builderIdentity, compiled, hbId } from './identity.mjs';
 import { checkExecution } from './integrate.mjs';
@@ -199,18 +199,30 @@ function limitsOf(project) {
 // The runs and the lane as the monitor needs them: each run's own Archon status from every known home's run list, read
 // without saving a listing and without any run's detail, and the lane's stage. { runs, lane, unavailable } as
 // readInFlight of src/waiting.mjs answers, whose run reader saves listings and reads paused runs' detail.
+// DH-2339: each home's list is taken on its own, so one home that cannot be listed (an older engine's, say) no longer
+// hides the runs of the others: `runs` holds the rows of the homes that answered, each with its `home`, `unread` the
+// homes that did not, and unavailable.runs names those by engine.
 export function readRunsAndLane(project) {
   const unavailable = {};
-  let runs = [], lane = [];
+  let runs = [], lane = [], unread;
   try {
-    runs = runList({ runs: () => allRunsListing(project, { save: false }) })
-      .map((r) => ({ id: String(r.id), workflow: r.workflow_name ?? null, task: taskOf(r), state: r.status }));
-  } catch (e) { unavailable.runs = `Archon runs: ${firstLine(e.message)}`; }
+    const failed = [];
+    for (const entry of engineListings(project, { save: false })) {
+      try {
+        runs.push(...runList({ runs: () => mergeListings([entry]) })
+          .map((r) => ({ id: String(r.id), workflow: r.workflow_name ?? null, task: taskOf(r), state: r.status, home: entry.home })));
+      } catch (e) { failed.push({ home: entry.home, reason: `engine ${entry.version ?? 'unknown'}: ${firstLine(e.message)}` }); }
+    }
+    if (failed.length) {
+      unavailable.runs = `Archon runs: ${failed.map((f) => f.reason).join('; ')}`;
+      unread = failed.map((f) => f.home);
+    }
+  } catch (e) { runs = []; unavailable.runs = `Archon runs: ${firstLine(e.message)}`; }
   try {
     const { lane: item } = laneWaiting(project);
     if (item) lane = [{ kind: 'lane', id: item.id, stage: item.stage }];
   } catch (e) { unavailable.lane = `lane: ${firstLine(e.message)}`; }
-  return { runs, lane, unavailable };
+  return { runs, lane, unavailable, ...(unread && { unread }) };
 }
 // DH-2233: the hb code this process would load now, as the pump's hbDrift compares it: its version and code fingerprint,
 // read without writing hb's identity cache (the monitor writes only under monitor/); null when it cannot be read.
@@ -311,6 +323,8 @@ export async function monitorLoop(project, {
   // DH-2325: what the previous monitor last read is this one's baseline; each part is taken only when well formed.
   const saved = state.reported ?? {};
   if (saved.runs && typeof saved.runs === 'object' && !Array.isArray(saved.runs)) runs = new Map(Object.entries(saved.runs));
+  // DH-2339: the homes whose runs the baseline never held; their rows are taken silently when they first answer.
+  let unseen = new Set(runs && Array.isArray(saved.unseen) ? saved.unseen : []);
   if (typeof saved.lane?.stage === 'string') lane = { task: saved.lane.task ?? null, stage: saved.lane.stage };
   for (let tick = 0; tick < ticks && !signal?.aborted; tick++) {
     if (tick) { await sleep(every); if (signal?.aborted) break; }
@@ -347,16 +361,20 @@ export async function monitorLoop(project, {
       if (t - readAt >= READS_EVERY_MS || (!retry && key !== statusKey)) {
         readAt = t;
         const read = io.readInFlight(project);
-        if ('runs' in read.unavailable) fail('runs', read.unavailable.runs);
-        else {
-          recover('runs');
+        // DH-2339: a read some homes answered (`unread` names the others) reports their changes and keeps the last state
+        // of the runs it did not see. A home unread since the baseline is taken silently once it answers.
+        const partial = Array.isArray(read.unread);
+        if ('runs' in read.unavailable) fail('runs', read.unavailable.runs); else recover('runs');
+        if (partial || !('runs' in read.unavailable)) {
           for (const r of runs ? read.runs : []) {
             const old = runs.get(r.id);
-            if (old !== r.state) add({ kind: 'run', run: r.id, workflow: r.workflow, task: r.task, state: r.state, previous: old ?? null });
+            if (old !== r.state && !unseen.has(r.home)) add({ kind: 'run', run: r.id, workflow: r.workflow, task: r.task, state: r.state, previous: old ?? null });
           }
-          runs = new Map(read.runs.map((r) => [r.id, r.state]));
-          inFlight = { runs: read.runs };
-          state.reported = { ...state.reported, runs: Object.fromEntries(runs) };
+          unseen = new Set(runs ? [...unseen].filter((h) => read.unread?.includes(h)) : read.unread);
+          runs = new Map([...(partial && runs ? runs : []), ...read.runs.map((r) => [r.id, r.state])]);
+          inFlight = { runs: partial ? [...runs].map(([id, s]) => ({ id, state: s })) : read.runs };
+          const { unseen: _, ...kept } = state.reported ?? {};
+          state.reported = { ...kept, runs: Object.fromEntries(runs), ...(unseen.size && { unseen: [...unseen] }) };
         }
         if ('lane' in read.unavailable) fail('lane', read.unavailable.lane);
         else {

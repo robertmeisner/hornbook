@@ -1719,14 +1719,17 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       const base = !suspects.length && check.bisect?.base && !check.bisect.task ? check.bisect.base : null;
       // DH-2351: a failure that names no task holds the lane against its start, its first step's base; a contained
       // entry's base is the parent of an older merge, so a lane of contained tasks only keeps the plain hold.
-      const start = !suspects.length && !base ? result.steps?.[0]?.base ?? null : null;
+      // DH-2377: a task the bisect names but marks possibly flaky is held against the lane's start in the same way.
+      const flaky = !!check.bisect?.possiblyFlaky && suspects.includes(check.bisect.task);
+      const start = (!suspects.length && !base) || flaky ? result.steps?.[0]?.base ?? null : null;
       hold(held, base ?? start);
       const done = `the checks of the lane ${ids.join(' ')} failed and the lane was dropped; nothing was pushed.`;
       if (base) {
         need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}:base:${base}`, `${done} ${check.bisect.file} already fails alone at the lane's base ${base.slice(0, 12)}, so the integration branch itself fails its checks and needs a repair task; no task of the lane is named. ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until the integration branch moves from ${base.slice(0, 12)} or ${held.length === 1 ? 'its' : 'a'} reviewed head changes`);
         return false;
       }
-      const repairs = (check.lines ?? []).filter((l) => l.startsWith('repair: '));
+      // A possibly flaky task gets the lane's `possibly flaky:` line in place of a reject route.
+      const repairs = (check.lines ?? []).filter((l) => l.startsWith(flaky ? 'possibly flaky: ' : 'repair: '));
       const unnamed = check.bisectSkipped ? `the bisect of ${check.bisectSkipped.file} did not run: ${check.bisectSkipped.reason}; run ${check.bisectSkipped.file} alone at the lane's base to tell a broken integration branch from a lane task; ` : 'no single task is named by the failing output; ';
       need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}${start ? `:base:${start}` : ''}`, `${done} ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until ${start ? `the integration branch moves from ${start.slice(0, 12)} or ` : ''}${held.length === 1 ? 'its' : 'their'} reviewed head changes${repairs.length ? `; ${repairs.join('; ')}` : `; ${suspects.length ? '' : unnamed}fix the cause first`}; the other tasks go in a later lane`);
       return false;

@@ -10,6 +10,8 @@ Tasks and Decisions count each task once per view. Both pages also list work wai
 
 The cues come from what the page already reads: the project's waiting items, its running count and the open landing's state, the one the landing page reads; they start no process and add no ledger read. They update with the page's live update, as the top bar counters do, without a reload and without moving the keyboard focus. They show in the phone menu too, and in Light, Dark and Green.
 
+The sidebar's bottom links end with **Star on GitHub**, a star icon that opens Hornbook's GitHub repository in a new tab, where you can star the project; its address is the `repository` field of Hornbook's `package.json`.
+
 The All projects Overview (`/overview`) shows no cues: its menu entries open one project, while its top bar counts every project. Overview, Documents, Metrics, Setup, Improvements and the sidebar footer carry no cue.
 
 ## Fold the menu

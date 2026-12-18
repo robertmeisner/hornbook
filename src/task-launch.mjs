@@ -390,7 +390,7 @@ export function spawnGated(bin, args, { stdio = 'pipe', ...opts } = {}) {
 // Workflow runs give way to hb's own checks (DH-2354): the gated child runs 10 niceness steps below hb, at most 19, before
 // its program's own code runs. Lowering only ever lowers; a child that is gone or refuses still starts at hb's priority.
 export function startLowered(child) {
-  if (validPid(child.pid)) {
+  if (process.platform !== 'win32' && validPid(child.pid)) {
     try { os.setPriority(child.pid, Math.min(os.getPriority() + 10, 19)); } catch { /* starts at hb's own priority */ }
   }
   child.stdio[3]?.end('start\n');

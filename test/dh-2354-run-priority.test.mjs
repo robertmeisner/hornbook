@@ -67,3 +67,11 @@ child.on('close', (code) => { process.exitCode = code; });
   const child = spawn(process.execPath, [helper], { cwd: project, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   assert.deepEqual(await report(child), [Math.min(n + 15, 19), Math.min(n + 15, 19)]);
 });
+
+test('Windows: a build keeps hb\'s own priority', { skip: process.platform !== 'win32' && 'only Windows keeps the priority unchanged' }, async () => {
+  const child = spawnTaskArchon(null, process.execPath, ['-e', 'console.log(require("os").getPriority())'], opts);
+  let out = '';
+  child.stdout.on('data', (data) => { out += data; });
+  assert.equal((await once(child, 'close'))[0], 0);
+  assert.equal(Number(out.trim()), n);
+});

@@ -180,6 +180,22 @@ The scan (DH-1955) reads the named files and every file under each named folder 
 
 Each match prints as `<path>:<line>: <category>`, followed by one count line; the matched text is never printed, in output or in errors. Binary files are skipped and counted. The scan exits 1 when anything matched, 0 when nothing did and 2 on an error such as a missing path or an unreadable list. The source checkout is scanned with `--exclude .hornbook --exclude .claude --exclude .agents --exclude .archon` for the generated folders; `hornbook.json` (this machine's account folders, which the profile check needs as absolute paths) and `test/fixtures/probe/jev-acceptance.json` (hash-pinned to a recorded answer) are kept and excluded as well. Scanning the exported candidate's `tree/` with the private list, without those excludes, is the coordinator's step before any publication decision.
 
+### Making a public copy of main's history
+
+```sh
+node scripts/export-public-history.mjs --map ../private-map.tsv [--public <text>]... . ../hornbook-public.git
+```
+
+The public copy keeps main's whole history, because that history shows how hb delivers work (DH-2384). The script writes a new bare repository holding main's commits in order, with their messages and author and committer dates, and the release tags (`1.2.3` or `v1.2.3` names that point into main). Every other branch, every other tag and the `hb/backlog` ledger stay out, and commit and tag signatures and Git replacement objects are not carried. `docs/costs.md` is left out of every commit and its file versions are never read. The script changes nothing in the source and pushes nothing; publishing the copy stays the owner's decision.
+
+The map file holds one pair per line: the private text, a tab, and its replacement, such as the owner's private e-mail address and the GitHub no-reply address. Keep it outside the repository, like the scan's list: the script refuses a map file inside the source. Each private text is replaced in author, committer and tagger identities, messages, file names and text file versions. Matching is exact, case-sensitive and by substring, longest private text first, in one pass, so an address is replaced whole before its shorter domain and a replacement is never matched again. File versions holding a NUL byte are binary: they are copied unchanged and counted as skipped.
+
+The script then scans what it wrote with the scan's rules above, with the map's private texts as the `term` list. A `--public <text>`, given once per text, is a text the maintainer reviewed as not private, such as an AI co-author service address in commit trailers or a placeholder home path in tests; the scan removes it from each line before it looks. Each match prints as its place and category, never its value: `<commit> author: email`, `<commit> message:<line>: home-path`, `<commit> <path>:<line>: term`, or `tag <name> ...` for a tag, where `<commit>` is the commit's id in the source and a file name that itself matched is printed as `(file with a private name)`. A line with the copy's commit and release tag counts and a count line follow.
+
+The script exits 0 when the scan finds nothing, 1 when it finds matches and 2 on a refusal or error. It refuses, writing nothing, an existing destination, a destination inside the source checkout, a map file inside the source checkout and a malformed map line, which it names by its line number only. A failure partway leaves the destination, says it is incomplete and exits 2; the script deletes no folder, so remove that destination before the next run. On main it takes about five minutes on the build machine (measured once, 2026-12-18).
+
+Commit ids that messages and files cite keep naming the old commits: the copy's commits get new ids, and the cited ids are not rewritten. A replaced text inside a hash-pinned fixture, such as `test/fixtures/probe/jev-acceptance.json`, breaks that fixture's check in the copy, so such a fixture is cleaned on main first, through its own task, before the copy is made for publication.
+
 ## Building a Bun-compiled hb
 
 Node stays the runtime of every release. A maintainer can build hb as one Bun-compiled program for trials (DH-1112); nothing installs or publishes it. Run from a Linux x64 checkout with Node.js 22 or newer, npm, `tar` and access to registry.npmjs.org:

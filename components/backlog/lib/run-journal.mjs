@@ -74,6 +74,15 @@ export function scanJournal(bytes) {
   return { rows, ranges };
 }
 
+// DH-2372: read-only; true only when the journal has damaged ranges and a valid hb recover run-journal review covers them.
+export function journalReviewed(project) {
+  try {
+    const bytes = fs.readFileSync(statePath(project, 'runs.jsonl'));
+    const { ranges } = scanJournal(bytes);
+    return ranges.length > 0 && reviewed(project, bytes, ranges);
+  } catch { return false; }
+}
+
 // Decisions need the whole history. Reporting can still extract intact rows independently.
 export function readRunJournal(project, task) {
   const file = stateRel(project, 'runs.jsonl');

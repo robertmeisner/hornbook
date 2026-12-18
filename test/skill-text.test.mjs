@@ -169,7 +169,8 @@ const allowedNames = [...JSON.parse(fs.readFileSync(path.join(REPO, 'profiles/de
 function missingSkills(workflow, id, text) {
   const allowed = skillsLine(text);
   if (!allowed) return [];
-  return allowedNames.filter((name) => new RegExp(`(?<![\\w-])${name}(?![\\w-])`).test(text) && !allowed.includes(name))
+  // A step that holds the skill's whole body needs no skill call for it (DH-2365: the groom draft names the hb-testing rules it inlines).
+  return allowedNames.filter((name) => new RegExp(`(?<![\\w-])${name}(?![\\w-])`).test(text) && !allowed.includes(name) && !(bodies[name] && contains(text, bodies[name])))
     .map((name) => `${workflow} ${id} names ${name} without allowing it`);
 }
 
@@ -191,6 +192,7 @@ test('skill list naming detects whole names in prompt forms', () => {
     assert.deepEqual(missingSkills('workflow', 'step', `  skills: [hb-engineering]\n  ${form}`), []);
   }
   assert.deepEqual(missingSkills('workflow', 'step', '  skills: [ponytail]\n  use hb-engineeringer'), []);
+  assert.deepEqual(missingSkills('workflow', 'step', `  skills: [ponytail]\n  the hb-engineering rules\n${bodies['hb-engineering']}`), [], 'a step holding the whole body');
 });
 
 // Archon loads a Claude step's skills only from the project's and the user's skill folders, never from inside a plugin, and

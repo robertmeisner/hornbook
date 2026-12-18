@@ -14,7 +14,8 @@ import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, en
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
-import { branchMismatches, cache, call, callerGroups, callerOf, checksNoneDeclaration, fastLaneProposalOf, harness, hasGoalFit, idOrder, load, loadLocal, mismatchText, openTasks, out, ownerHolder, print, resumeOwners, shareLine, sizeOf, stepView, task } from '../task.mjs';
+import { branchMismatches, cache, call, callerGroups, callerOf, checksNoneDeclaration, fastLaneProposalOf, harness, hasGoalFit, idOrder, load, loadLocal, mismatchText, openTasks, out, ownerHolder, print, resumeOwners, shareLine, sizeOf, stepView, task, acceptanceWait } from '../task.mjs';
+import { waitText } from '../lib/after-landing-wait.mjs';
 
 // Files and changed lines of a range, with code, tests and docs apart. A rename is one file, its lines counted from the
 // new path; a binary file counts as a file with no lines. Null when git cannot diff the range.
@@ -119,8 +120,9 @@ const NEXT_STAGES = ['READY', 'IMPLEMENTING', 'REVIEW', 'VERIFY', 'ACCEPTANCE'];
 
 const ids = (list) => (list.length ? list.join(', ') : 'none');
 
-// The one next action of a task, from its stage and derived state (acceptance point #2).
-function nextAction(model, t, d) {
+// The one next action of a task, from its stage and derived state (acceptance point #2); `wait` is its after-landing
+// wait at ACCEPTANCE (DH-2359), if any.
+function nextAction(model, t, d, wait) {
   const id = t.id;
   if (d.condition === 'PAUSED') return 'paused: resume needs the PO, owner or a delegated human';
   // A parent's stage follows its children and has no gates of its own; its action is to follow them.
@@ -141,6 +143,7 @@ function nextAction(model, t, d) {
   // A reviewed fast-lane task waits on the coordinator's diff attestation while its command would not refuse (DH-1812).
   if (d.stage === 'VERIFY' && d.fastLane?.next) return `attest: inspect the diff and attest it with ${d.fastLane.next}`;
   if (d.stage === 'VERIFY') return `verify: integrate into ${liveBranch(model.hb, t.meta.integration) || 'main'} and record verify`;
+  if (wait) return `waits: ${waitText(wait)}`;
   return ownerHolder(model, t) ? `accept: ${ownerHolder(model, t)} runs hb task accept ${id} or reject` : `accept: ${NO_OWNER}`;
 }
 
@@ -224,7 +227,8 @@ function briefPlan(model) {
 // A paused task's READY approval counts for nothing until a person lifts the pause, so it is not asked for (DH-1773).
 // An unclaimed, unpaused task at REFINING with no children whose last groom left split drafts at its version waits for
 // hb task split, not for the READY approval hb task ready would refuse (DH-1274, DH-1909); runs.jsonl is read once.
-function briefDecisions(model, ordered) {
+// A task whose after-landing check still waits (`waits`, DH-2359) is not asked to be accepted yet.
+function briefDecisions(model, ordered, waits = new Map()) {
   const runsFile = call && statePath(call.project, 'runs.jsonl'); // briefOf called in-process has no project and no runs
   let runs;
   const read = () => (runs ??= fs.readFileSync(runsFile, 'utf8'));
@@ -232,7 +236,7 @@ function briefDecisions(model, ordered) {
     const d = model.derived(t.id);
     const split = d.stage === 'REFINING' && d.condition !== 'PAUSED' && !d.claim && !model.children.get(t.id)
       && lastGroomSplit(countedReceipts(model, t.id).valid, t.id, t.version, runsFile, read);
-    const decisions = taskDecisions(model, t, d).filter((x) => !(x.kind === 'po-approval' && (d.condition === 'PAUSED' || split)));
+    const decisions = taskDecisions(model, t, d).filter((x) => !(x.kind === 'po-approval' && (d.condition === 'PAUSED' || split)) && !(x.kind === 'acceptance' && waits.has(t.id)));
     return split ? [...decisions, { task: t.id, kind: 'split', run: split.run, count: split.count,
       text: `split into its ${split.count} children with hb task split ${t.id} --run ${split.run} --as <coordinator>` }] : decisions;
   });
@@ -268,9 +272,12 @@ export function briefOf(base, { ended } = {}) {
       lastActivity: lease?.lastActivity ?? null, expires: lease?.expires ?? null, expired: lease?.expired ?? false, legacy: c.legacy,
       paused: model.derived(t.id).condition === 'PAUSED' }];
   });
+  // The ACCEPTANCE tasks whose after-landing check cannot be made yet (DH-2359): they wait, and are no decision.
+  const waits = new Map(ordered.flatMap((t) => { const w = acceptanceWait(model, t.id); return w ? [[t.id, w]] : []; }));
+  const waiting = [...waits].map(([task, w]) => ({ task, ...w }));
   const next = ordered.flatMap((t) => {
     const d = model.derived(t.id);
-    return NEXT_STAGES.includes(d.stage) ? [{ id: t.id, stage: d.stage, action: nextAction(model, t, d), ...(d.route && { route: d.route }) }] : [];
+    return NEXT_STAGES.includes(d.stage) ? [{ id: t.id, stage: d.stage, action: nextAction(model, t, d, waits.get(t.id)), ...(d.route && { route: d.route }) }] : [];
   });
   // Tasks delivered outside the workflows (hb task direct), DONE ones included, counted on a line of their own.
   const direct = ordered.filter((t) => model.derived(t.id).route === 'direct').map((t) => t.id);
@@ -282,7 +289,7 @@ export function briefOf(base, { ended } = {}) {
   // READY tasks the pump and hb deliver would start but cannot, as no coordinator or PO may also build them (DH-2153).
   const buildSplit = buildSplits(model, ordered.map((t) => t.id), { readyOnly: true });
   const stoppedCount = buildSplit.reduce((n, g) => n + g.tasks.length, 0);
-  const decisions = briefDecisions(model, ordered);
+  const decisions = briefDecisions(model, ordered, waits);
   const rows = receiptsInOrder(model);
   const delegations = rows.filter(({ r }) => r.type === 'delegation')
     .map(({ r }) => ({ role: r.role ?? null, delegate: r.delegate ?? null, scope: r.scope ?? null, actor: r.actor?.id ?? null, at: r.at ?? null }));
@@ -310,6 +317,7 @@ export function briefOf(base, { ended } = {}) {
     ...(held.length ? ['held', ...held.map((h) => `  ${heldLine(h)}`)] : []),
     ...(hotFiles.length ? ['hot files', ...hotFiles.map((h) => `  ${shareLine(h)}`)] : []),
     'decisions', ...(decisions.length ? decisions.flatMap((d) => [`  ${d.task} ${d.kind}: ${d.text}`, ...(d.settle ? [`    settle: ${d.settle}`] : [])]) : ['  none']),
+    ...(waiting.length ? ['waiting', ...waiting.map((w) => `  ${w.task} ${waitText(w)}`)] : []),
     'delegations', ...(delegations.length ? delegations.map((d) => `  ${d.role} ${d.delegate} scope ${d.scope} by ${d.actor} at ${d.at}`) : ['  none']),
   ].join('\n');
   const short = [
@@ -322,11 +330,12 @@ export function briefOf(base, { ended } = {}) {
     ...(buildSplit.length ? [shortLine('builds stopped', buildSplit.map(splitText), stoppedCount)] : []),
     ...(held.length ? [shortLine('held', held.map((h) => startHoldText(h.task, h)))] : []),
     shortLine('decisions', decisions.map((d) => `${d.task} ${d.kind}`)),
+    ...(waiting.length ? [shortLine('waiting', waiting.map((w) => `${w.task} until ${w.until}`))] : []),
     shortLine('claims', claims.map((c) => `${c.task} ${c.actor.id}${c.expired ? ' EXPIRED' : ''}`)),
     shortLine('delegations', delegations.map((d) => `${d.delegate} ${d.scope}`)),
   ].join('\n');
   ended?.save();
-  return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), ...(held.length && { held }), decisions, delegations, runs, text, short,
+  return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), ...(held.length && { held }), decisions, waiting, delegations, runs, text, short,
     ...(direct.length && { direct }), ...(hotFiles.length && { hotFiles }), ...(buildSplit.length && { buildSplit }) };
 }
 

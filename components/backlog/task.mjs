@@ -660,8 +660,10 @@ export const shareLine = (h) => `${h.path}: ${h.tasks} READY tasks share it`;
 const verifyOf = (valid) => valid.filter((r) => r.type === 'verify' || r.type === 'direct').at(-1);
 
 // DH-2359: the after-landing line a task at ACCEPTANCE still waits for at model.now, timed from its verify receipt, or null.
-export function acceptanceWait(model, id, valid = countedReceipts(model, id).valid) {
+export function acceptanceWait(model, id, valid) {
   if (model.derived(id).stage !== 'ACCEPTANCE') return null;
+  // Read the receipts only at ACCEPTANCE: the brief asks for every task, and ended ones keep their stored view (DH-2294).
+  valid ??= countedReceipts(model, id).valid;
   return afterLandingWait(task(model, id).sections, verifyOf(valid)?.at, model.now);
 }
 

@@ -15,6 +15,7 @@ import { checkProposal as checkRecheckProposal, freshnessProblems, receiptFindin
 import { MAX_REQUEST_CHARS, acceptanceAnswers, acceptanceRequest, adjudicationAnswers, askAdjudication, acceptanceSources, callJev, codePassages, receiptCite, requestSize, scrub } from '../lib/jev.mjs';
 import { manifestName, statePath, currentWorkflow, sharedWorkflowFile } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
+import { pumpLanding } from '../lib/pump-landing.mjs';
 import { workflowRef } from '../lib/remotes.mjs';
 import { assertTaskTarget, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, commands, control, coordinatorFor, decides, EMPTY_PO, fastLaneProposalOf, goalFitHow, hasGoalFit, load, MASKED_TYPES, newReceipt, out, print, printNext, roleFor, setMetaField, sizeOf, TARGET_FIELDS, task, write } from '../task.mjs';
 
@@ -683,7 +684,12 @@ export default {
       if (result.supportOver && !reason) throw refuse(`${result.supportOver}; attest the overage with --reason "<why>"`);
       return { message: `Attest fast lane diff for ${id}`, changes: [newReceipt('fast-lane-diff', id, { taskVersion: t.version, selection: selection.file, base, head: d.reviewedHead, digest: result.digest, attestation: 'eligible', ...(reason && { reason }) }, actor, 'coordinator')] };
     });
-    print(opts, { id, ledger: res.commit }, `Diff attested for ${id}; continue with hb deliver ${id} --as <coordinator>.`);
+    // DH-2360: a landing pump lands the task itself; hb deliver would take the integration lock and hold its lane up.
+    const next = pumpLanding(call.project);
+    const deliver = `continue with hb deliver ${id} --as <coordinator>`;
+    const pump = 'the pump lands it in its next lane';
+    print(opts, { id, ledger: res.commit, next }, `Diff attested for ${id}; ${next === 'pump' ? `${pump}: a landing pump runs, so hb deliver ${id} is not needed and would hold the lane up; hb brief shows the landing`
+      : next === 'unknown' ? `the pump's state could not be read: if a landing pump runs, ${pump} and hb deliver is not needed; if none runs, ${deliver}` : deliver}.`);
   },
 
   interpret(opts) {

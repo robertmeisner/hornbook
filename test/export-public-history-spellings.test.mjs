@@ -62,5 +62,5 @@ test('first run clean: one map line per private text gives a clean copy on the f
   assert.match(r.stdout, / 0 matches$/m);
   const everything = (git(dest, 'log', '--all', '-p', '--format=%an %ae %cn %ce%n%B', '--', '.')).toLowerCase();
   for (const s of [NAME, HOST]) assert.ok(!everything.includes(s.toLowerCase()), 'no private text in any letter case');
-  assert.ok(everything.includes('buildhost') && everything.includes(winPath(DBS, 'users', 'user')), 'the replacements are in the copy');
+  assert.ok(everything.includes('buildhost') && everything.includes(winPath(DBS, 'users', 'user').toLowerCase()), 'the replacements are in the copy');
 });

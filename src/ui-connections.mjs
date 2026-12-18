@@ -333,13 +333,21 @@ function pan(box, dx, dy, scale) {
       else zoom(v === 'in' ? 1.2 : 1 / 1.2, r.left + r.width / 2, r.top + r.height / 2);
     });
   }
+  // The box's client rect, narrowed to the part left of a detail pane floating over its right side (DH-2375); a pane
+  // above or below the box, as on a phone, leaves it whole.
+  const seen = () => {
+    const v = scroll.getBoundingClientRect(), p = document.querySelector('.task-pane')?.getBoundingClientRect();
+    const over = p && p.left > v.left && p.left < v.left + v.width && p.top < v.top + v.height && p.top + p.height > v.top;
+    return over ? { left: v.left, top: v.top, width: p.left - v.left, height: v.height } : v;
+  };
   // The view framing the chosen task's lit path, with a margin; a path too big for the box at the floor centres the
-  // chosen task and the note says the diagram continues, unless \`all\` (Fit) frames the whole path below the floor.
+  // chosen task and the note says the diagram continues, unless \`all\` (Fit) frames the whole path below the floor,
+  // beside the detail pane.
   const frame = (all = false) => {
     const t = lit(links, chosen.getAttribute('data-id')), place = (n) => n.getAttribute('transform').match(/-?[0-9.]+/g).map(Number);
     const at = nodes.filter((n) => t.ids.has(n.getAttribute('data-id'))).map(place), [cx, cy] = place(chosen);
     const x = Math.min(...at.map((p) => p[0])) - 40, y = Math.min(...at.map((p) => p[1])) - 40;
-    const view = scroll.getBoundingClientRect(), b = [x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y];
+    const view = all ? seen() : scroll.getBoundingClientRect(), b = [x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y];
     if (all) more.hidden = true;
     else if (b[2] / view.width > 12 / 11 || b[3] / view.height > 12 / 11) more.hidden = false;
     set(fitTo(b, view, svg.getBoundingClientRect(), base, [cx, cy, ${W}, ${H}], all ? Infinity : 12 / 11));

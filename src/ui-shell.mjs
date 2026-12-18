@@ -26,8 +26,9 @@ const ICONS = {
   board: '<svg class="icon glyph-board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M6 2.75v10.5M10 2.75v10.5"/></svg>',
 };
 // DH-2381: Hornbook's home on GitHub, from the package's repository field, so it changes in that one line; with no
-// https address there the link is left out. Its words are its name; the title is the new-tab hint.
-const REPOSITORY = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).repository;
+// https address there, or no readable package.json beside src (a copy of bin and src only), the link is left out.
+// Its words are its name; the title is the new-tab hint.
+const REPOSITORY = (() => { try { return JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).repository; } catch { return undefined; } })();
 export const starLink = (address) => typeof address === 'string' && address.startsWith('https://')
   ? `<a class="console-link" title="Opens a new tab" href="${escape(address)}" target="_blank" rel="noopener noreferrer">${ICONS.star} Star on GitHub <span class="ext" aria-hidden="true">↗</span></a>` : '';
 function sidebarBrand({ name, logo } = {}) {

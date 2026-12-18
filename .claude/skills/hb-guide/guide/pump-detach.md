@@ -20,7 +20,7 @@ hb pump --as claude:coordinator --economy --land --continuous --detach
 
 ## A pump keeps the priority of the session that starts it
 
-A pump, detached or not, runs at the processor priority (on Linux and macOS, the niceness) of the chat or terminal that starts it, and so do its landing checks. If that session itself runs lowered, at niceness 15 for example, it starts a pump whose landings lose the processor to every other piece of work on the computer. hb never changes a process's priority.
+A pump, detached or not, runs at the processor priority (on Linux and macOS, the niceness) of the chat or terminal that starts it, and so do its landing checks. If that session itself runs lowered, at niceness 15 for example, it starts a pump whose landings lose the processor to every other piece of work on the computer. hb starts its workflow runs 10 priority steps below the hb that starts them, as the Shared cores item of [Working in parallel](parallel.md#working-in-parallel) says, and never changes the priority of the pump or its landing checks.
 
 Another program can also lower a pump that is already running, and with it the work the pump starts from then on: for example another project's script that lowers this project's processes while its own checks run. `hb brief` and `hb doctor` then name the lowered pump the same way, and a restart at normal priority holds only until that program acts again.
 

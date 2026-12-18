@@ -156,17 +156,56 @@ export function validateReceipt(r) {
 
 // --- model ---
 
-// The shapes of the parsed store's entries (DH-1513): a task file's version, a receipt's sha256 and problems. A task file is
+// The shapes of the parsed store's entries (DH-1513): a task file's version, a receipt's sha256, problems, task and type
+// (DH-2332), never the receipt's parsed form, which would make the store as large as the receipts themselves. A task file is
 // still parsed on every build: keeping its parsed form made the store 13 times larger and a read no faster (DH-1513 record).
 const HASH = /^[0-9a-f]{64}$/;
 const storedTask = (e) => HASH.test(e.v);
-const storedReceipt = (e) => HASH.test(e.h) && Array.isArray(e.p) && e.p.every((x) => typeof x === 'string');
+const storedReceipt = (e) => HASH.test(e.h) && Array.isArray(e.p) && e.p.every((x) => typeof x === 'string') && typeof e.t === 'string';
+const byOrder = (a, b) => a.order - b.order || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
+
+// A model's receipts by task (DH-2332). A receipt the parsed store knows is grouped by its stored task and parsed only when
+// that task's list is first read, so a status reads the text of its own task's receipts alone. Every read of a list, or of
+// all lists, sees the full list sorted by ledger order, the same list a build without a store makes.
+class Receipts extends Map {
+  #later = new Map();
+  // The list of `task` as built so far, made when missing, without parsing a deferred receipt.
+  own(task) {
+    let list = super.get(task);
+    if (!list) super.set(task, (list = []));
+    return list;
+  }
+  defer(task, make) {
+    this.own(task);
+    const later = this.#later.get(task);
+    if (later) later.push(make); else this.#later.set(task, [make]);
+  }
+  #fill(task) {
+    const later = this.#later.get(task);
+    if (!later) return;
+    this.#later.delete(task);
+    const list = super.get(task);
+    for (const make of later) list.push(make());
+    list.sort(byOrder);
+  }
+  #fillAll() { for (const task of [...this.#later.keys()]) this.#fill(task); }
+  get(task) { this.#fill(task); return super.get(task); }
+  values() { this.#fillAll(); return super.values(); }
+  entries() { this.#fillAll(); return super.entries(); }
+  [Symbol.iterator]() { this.#fillAll(); return super[Symbol.iterator](); }
+  forEach(fn, self) { this.#fillAll(); return super.forEach(fn, self); }
+}
+// hash is the sha256 of the receipt blob, so an adjudication can bind the exact findings it weighed.
+// `commit` of an entry is the ledger commit that wrote the receipt, so the commit a landing names is kept as `landed`
+// (empty when it names none, so the ledger commit is never taken for it).
+const receiptEntry = (data, file, pos, hash) => ({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), file, order: pos.index, commit: pos.commit, hash });
 
 // With a parsed store (lib/cache.mjs parsedStore) and the blob id of each file name, a task file or receipt whose blob the
-// store holds is not versioned, validated or hashed again, and one it lacks is computed and put. The model is the same.
+// store holds is not versioned, validated or hashed again, and one it lacks is computed and put. A receipt it holds is
+// looked up by blob before it is parsed, and parsed only when its task's list is read (Receipts). The model is the same.
 export function buildModel(files, order, store = null, blobs = null) {
   const tasks = new Map();
-  const receipts = new Map();
+  const receipts = new Receipts();
   const errors = [];
   const taskErrors = [];
   const newer = [];
@@ -206,6 +245,14 @@ export function buildModel(files, order, store = null, blobs = null) {
           if (blob && !hit) store.put(blob, { v: version });
         }
       } else if (/^receipts\/[^/]+\/[^/]+\.json$/.test(name)) {
+        const blob = store && blobs?.get(name);
+        const hit = blob ? store.get(blob, storedReceipt) : undefined;
+        if (hit && TYPES.has(hit.y)) {
+          if (hit.p.length) errors.push(`${name}: ${hit.p.join(', ')}`);
+          const pos = order.get(name) ?? { index: seq++, commit: null };
+          receipts.defer(hit.t, () => receiptEntry(JSON.parse(text), name, pos, hit.h));
+          continue;
+        }
         const data = JSON.parse(text);
         // A type this hb does not know was written by a newer hb (a rollback across the release that added it): the receipt
         // is left out of the model, so it never counts for a gate, and hb task verify names it as a warning, not an error.
@@ -213,19 +260,13 @@ export function buildModel(files, order, store = null, blobs = null) {
           newer.push(`${name}: receipt type ${data.type} is not known to this hb (written by a newer hb); it is not counted`);
           continue;
         }
-        const blob = store && TYPES.has(data.type) && blobs?.get(name);
-        const hit = blob ? store.get(blob, storedReceipt) : undefined;
-        const problems = hit?.p ?? validateReceipt(data);
+        const problems = validateReceipt(data);
         if (problems.length) errors.push(`${name}: ${problems.join(', ')}`);
         const pos = order.get(name) ?? { index: seq++, commit: null };
-        const list = receipts.get(data.task) ?? [];
-        // hash is the sha256 of the receipt blob, so an adjudication can bind the exact findings it weighed.
-        // `commit` of an entry is the ledger commit that wrote the receipt, so the commit a landing names is kept as `landed`
-        // (empty when it names none, so the ledger commit is never taken for it).
-        list.push({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), file: name, order: pos.index, commit: pos.commit, hash: hit?.h ?? sha256(text) });
-        if (!hit) receiptValidity.set(list.at(-1), !problems.length);
-        receipts.set(data.task, list);
-        if (blob && !hit) store.put(blob, { h: list.at(-1).hash, p: problems });
+        const list = receipts.own(data.task);
+        list.push(receiptEntry(data, name, pos, sha256(text)));
+        receiptValidity.set(list.at(-1), !problems.length);
+        if (blob && TYPES.has(data.type) && typeof data.task === 'string') store.put(blob, { h: list.at(-1).hash, p: problems, t: data.task, y: data.type });
       }
     } catch (e) {
       const diagnostic = `${name}: ${e.message}`;
@@ -234,7 +275,8 @@ export function buildModel(files, order, store = null, blobs = null) {
       if (/^tasks\/[^/]+\.md$/.test(name)) taskErrors.push(diagnostic);
     }
   }
-  for (const list of receipts.values()) list.sort((a, b) => a.order - b.order);
+  // The lists built so far; a deferred receipt is sorted in when its list is read.
+  for (const list of Map.prototype.values.call(receipts)) list.sort(byOrder);
   let defaults = {};
   try { defaults = roleDefaults(files); } catch { /* an invalid setting names nobody */ }
   return { tasks, receipts, errors, taskErrors, newer, versions, versionRaw, handoverLists, config, hb, hbError, defaults, pointState: newPointState(receipts), ...linkTasks(tasks) };

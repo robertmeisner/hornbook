@@ -6,6 +6,7 @@ import { deserialize, serialize } from 'node:v8';
 import fs from 'node:fs';
 import path from 'node:path';
 import { crc32 } from 'node:zlib';
+import { randomUUID } from 'node:crypto';
 
 const KEEP_VERSIONS = 4;
 // File lists kept per version.
@@ -368,17 +369,35 @@ export function runReads(common) {
   };
 }
 
-// The parsed store (DH-1513): what buildModel computed for each task file and receipt, by blob id, in `file` (or in memory
-// only when null). The file is read once, on the first get; an unreadable file or an entry `check` refuses is a miss.
-// save(blobs) writes, only after a put, the entries of the given snapshot blobs that this store got or put; a readOnly store never writes.
-export function parsedStore(file, readOnly = false) {
+// The parsed store (DH-1513): what buildModel computed for each task file and receipt, by blob id, in the version folder
+// `dir` (or in memory only when null). Its entries are a pure function of the blob, so it is add-only (DH-2332): a store is
+// every readable parsed-*.json file there, base and added, read once on the first get and unioned; an unreadable file or
+// an entry `check` refuses is a miss. save(blobs), only after a put, writes the entries put since in a new added file and
+// never replaces, truncates or rewrites a store file: a rename over a file waits for its data to reach the disk. When the
+// added files would pass PARSED_ADDED it merges instead: a new base of the entries of the given snapshot blobs this store
+// got or put, then it removes the files it read. A file another process removed meanwhile, or a second base, is no error:
+// the next read unions them and the next merge collapses them. A readOnly store never writes.
+export const PARSED_ADDED = 16;
+const PARSED = /^parsed-[0-9a-f-]+\.(base|added)\.json$/;
+export function parsedStore(dir, readOnly = false) {
   let disk = null;
+  const read = new Set();
   const kept = new Map();
-  let misses = 0;
+  const fresh = new Map();
   const load = () => {
     if (disk) return disk;
-    const d = file && readJson(file);
-    return (disk = new Map(d?.entries && typeof d.entries === 'object' && !Array.isArray(d.entries) ? Object.entries(d.entries) : []));
+    disk = new Map();
+    for (const f of (dir ? attempt(() => fs.readdirSync(dir), []) : []).filter((f) => PARSED.test(f)).sort()) {
+      read.add(f);
+      const d = readJson(path.join(dir, f));
+      if (d?.entries && typeof d.entries === 'object' && !Array.isArray(d.entries)) for (const [b, e] of Object.entries(d.entries)) if (!disk.has(b)) disk.set(b, e);
+    }
+    return disk;
+  };
+  const write = (kind, entries) => {
+    const name = `parsed-${randomUUID()}.${kind}.json`;
+    writeFile(path.join(dir, name), JSON.stringify({ entries }));
+    return name;
   };
   return {
     get(blob, check) {
@@ -387,13 +406,22 @@ export function parsedStore(file, readOnly = false) {
       kept.set(blob, e);
       return e;
     },
-    put(blob, entry) { kept.set(blob, entry); misses++; },
+    put(blob, entry) { kept.set(blob, entry); fresh.set(blob, entry); },
     save(blobs) {
-      if (!file || !misses || readOnly) return;
-      const entries = {};
-      for (const b of blobs) if (kept.has(b)) entries[b] = kept.get(b);
-      writeFile(file, JSON.stringify({ entries }));
-      misses = 0;
+      if (!dir || !fresh.size || readOnly) return;
+      load();
+      const added = [...read].filter((f) => f.endsWith('.added.json'));
+      if (added.length < PARSED_ADDED) {
+        read.add(write('added', Object.fromEntries(fresh)));
+      } else {
+        const entries = {};
+        for (const b of blobs) if (kept.has(b)) entries[b] = kept.get(b);
+        const base = write('base', entries);
+        for (const f of read) attempt(() => fs.rmSync(path.join(dir, f), { force: true }));
+        read.clear();
+        read.add(base);
+      }
+      fresh.clear();
     },
   };
 }
@@ -470,7 +498,7 @@ export function openCache(common, scriptHash, route, { readOnly = false } = {}) 
 
   return {
     snapshot,
-    parsed: () => (parsed ??= parsedStore(dir && path.join(dir, 'parsed.json'), readOnly)),
+    parsed: () => (parsed ??= parsedStore(dir, readOnly)),
     // The newest stored snapshot (held in memory first, then the file lists by age) whose commit `accept` takes, other than
     // `except` (DH-994). `accept` judges a commit by its id alone, so only the chosen list is read; a stored list that is not
     // valid, or whose texts are missing without `fill` (as for snapshot), is skipped. null when there is none.

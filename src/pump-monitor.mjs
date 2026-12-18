@@ -616,7 +616,8 @@ export async function monitorStatus(project, { io = defaultIo, now = Date.now(),
   // DH-2148: an Economy pump's pool caps, with builds its build role's places (capped, or else the pool total).
   const pool = known?.economy === true && Number.isInteger(known.pool?.total) && known.pool.roles ? known.pool : null;
   const settings = known && 'builds' in known ? { builds: pool ? pool.roles.build ?? pool.total : known.builds, grooms: known.grooms, land: known.land === true, ...(pool && { pool }) } : null;
-  return { monitor, pump, lastCycleAt: known?.lastCycleAt ?? null, lastOutput: known?.lastOutput ?? null, settings };
+  // DH-2355: the niceness the pump recorded, beside settings (null when none is recorded).
+  return { monitor, pump, lastCycleAt: known?.lastCycleAt ?? null, lastOutput: known?.lastOutput ?? null, settings, niceness: known?.niceness ?? null };
 }
 
 export function monitorStatusText(r) {

@@ -25,6 +25,7 @@ import { appWorktrees, recentFirst, updateCommand } from './app-worktrees.mjs';
 import { flowLines, flowPart, HISTORY } from './flow-pace.mjs';
 import { movesLines, nextMoves, pluginRefusal } from './brief-moves.mjs';
 import { economyStartWords } from './pump-economy.mjs';
+import { loweredClause } from './pump-priority.mjs';
 import { issuesLines, issuesPart } from './brief-issues.mjs';
 import { coverageLines, coveragePart } from './test-coverage.mjs';
 import { agentSession, liveSessionLines, liveSessions } from './session.mjs';
@@ -624,11 +625,13 @@ function monitorLine(m) {
 function pumpLine(m) {
   if (m.unavailable) return `pump: unavailable (${m.unavailable})`;
   const line = `pump: ${m.pump.state} (${m.pump.reason})`;
-  if (['stopped', 'unavailable'].includes(m.pump.state) || !m.settings) return line;
+  if (['stopped', 'unavailable'].includes(m.pump.state)) return line;
+  // DH-2355: a pump running lowered says so, and how to start it at normal priority.
+  if (!m.settings) return `${line}${loweredClause(m.niceness)}`;
   const { builds, grooms, land, pool } = m.settings;
   // DH-2148: an Economy pump runs by the agent pool's places, named as its start line names them.
   const pace = pool ? economyStartWords(pool) : `builds ${builds ?? 'unknown'}, grooms ${grooms}`;
-  return `${line}; ${pace}, ${land ? 'landing' : 'not landing (started without --land)'}`;
+  return `${line}; ${pace}, ${land ? 'landing' : 'not landing (started without --land)'}${loweredClause(m.niceness)}`;
 }
 
 // --- the brief ---

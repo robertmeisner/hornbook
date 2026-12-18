@@ -207,7 +207,7 @@ const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom
 // view with no kept view and nothing chosen is that whole-width view, not kept for the tab, so every open stage column
 // shows; a phone keeps the floor. The height is scaled alike, never fitted, so a project of hundreds of
 // tasks stays readable. A click on a task without a drag selects it and fades what is not on its path (DH-1380) and leaves
-// the view; Fit frames the lit tasks while a task is selected (DH-1680). The view is kept per project in the tab's
+// the view; Fit frames the lit tasks while a task is selected (DH-1680), all of them, below the floor when it must (DH-2368). The view is kept per project in the tab's
 // sessionStorage and restored on return; only a first visit on a chosen task frames its path. The box fills the window
 // under its top. The pure parts are top-level functions; a box is [x, y, width, height] in diagram units.
 const SCRIPT = `
@@ -230,10 +230,11 @@ function lit(edges, id) {
 }
 // The viewBox that centres box \`lit\` in the client rect \`view\` at the largest scale up to full size (one pixel per unit, whatever size the first view has),
 // never below 11/12 so 12-unit card text stays 11 px (DH-1481); a \`lit\` too big for that centres box \`focus\` instead.
-// r is the SVG's client rect and base the first viewBox, whose aspect stays.
-function fitTo(lit, view, r, base, focus = lit) {
+// r is the SVG's client rect and base the first viewBox, whose aspect stays; \`most\` is the most units per pixel, so
+// Infinity always shows the whole of \`lit\` (DH-2368).
+function fitTo(lit, view, r, base, focus = lit, most = 12 / 11) {
   const s0 = Math.max(base[2] / r.width, base[3] / r.height), need = Math.max(1, lit[2] / view.width, lit[3] / view.height);
-  const s = Math.min(12 / 11, need), c = need > s ? focus : lit, w = base[2] * s / s0, h = base[3] * s / s0;
+  const s = Math.min(most, need), c = need > s ? focus : lit, w = base[2] * s / s0, h = base[3] * s / s0;
   return [c[0] + c[2] / 2 - (view.left + view.width / 2 - r.left - r.width / 2) * s - w / 2,
     c[1] + c[3] / 2 - (view.top + view.height / 2 - r.top - r.height / 2) * s - h / 2, w, h];
 }
@@ -278,10 +279,11 @@ function pan(box, dx, dy, scale) {
   const scale = (b) => { const r = svg.getBoundingClientRect(); return Math.max(b[2] / r.width, b[3] / r.height); };
   const zoom = (factor, x, y) => {
     const b = box(), r = svg.getBoundingClientRect(), s = scale(b), all = whole();
-    set(zoomAbout(b, factor, b[0] + b[2] / 2 + (x - r.left - r.width / 2) * s, b[1] + b[3] / 2 + (y - r.top - r.height / 2) * s, base, Math.max(base[2] * 4, all ? all[2] : 0)));
+    set(zoomAbout(b, factor, b[0] + b[2] / 2 + (x - r.left - r.width / 2) * s, b[1] + b[3] / 2 + (y - r.top - r.height / 2) * s, base, Math.max(base[2] * 4, all ? all[2] : 0, widest)));
   };
   const down = new Map();
-  let start = null, moved = false, spread = 0, chosen = null;
+  // widest: the viewBox width of the last Fit on a chosen task, which zoom out reaches too (DH-2368).
+  let start = null, moved = false, spread = 0, chosen = null, widest = 0;
   const pair = () => { const [a, b] = [...down.values()]; return [Math.hypot(a.x - b.x, a.y - b.y), (a.x + b.x) / 2, (a.y + b.y) / 2]; };
   const restart = () => {
     const [p] = down.values();
@@ -325,21 +327,22 @@ function pan(box, dx, dy, scale) {
       if (v === 'fit') {
         set(base); fitSize();
         const all = whole();
-        if (chosen) frame();
+        if (chosen) { frame(true); widest = box()[2]; }
         else if (all) { set(all); more.hidden = true; }
       }
       else zoom(v === 'in' ? 1.2 : 1 / 1.2, r.left + r.width / 2, r.top + r.height / 2);
     });
   }
   // The view framing the chosen task's lit path, with a margin; a path too big for the box at the floor centres the
-  // chosen task and the note says the diagram continues.
-  const frame = () => {
+  // chosen task and the note says the diagram continues, unless \`all\` (Fit, DH-2368) frames the whole path below the floor.
+  const frame = (all = false) => {
     const t = lit(links, chosen.getAttribute('data-id')), place = (n) => n.getAttribute('transform').match(/-?[0-9.]+/g).map(Number);
     const at = nodes.filter((n) => t.ids.has(n.getAttribute('data-id'))).map(place), [cx, cy] = place(chosen);
     const x = Math.min(...at.map((p) => p[0])) - 40, y = Math.min(...at.map((p) => p[1])) - 40;
     const view = scroll.getBoundingClientRect(), b = [x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y];
-    if (b[2] / view.width > 12 / 11 || b[3] / view.height > 12 / 11) more.hidden = false;
-    set(fitTo(b, view, svg.getBoundingClientRect(), base, [cx, cy, ${W}, ${H}]));
+    if (all) more.hidden = true;
+    else if (b[2] / view.width > 12 / 11 || b[3] / view.height > 12 / 11) more.hidden = false;
+    set(fitTo(b, view, svg.getBoundingClientRect(), base, [cx, cy, ${W}, ${H}], all ? Infinity : 12 / 11));
   };
   // Selecting the chosen task again, or nothing, clears the highlight and leaves the view.
   const pick = (node) => {

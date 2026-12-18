@@ -20,6 +20,7 @@ import { missingPointer, pointerAdvice } from './brief.mjs';
 import { partsOf, thisHb, versionsOf } from './changes.mjs';
 import { integrationBranch, pendingIntegrationRelease } from './session.mjs';
 import { appWorktrees, routeIntegration } from './app-worktrees.mjs';
+import { commitEmailSettings } from './landing-privacy.mjs';
 
 // What is shared and what the project pins, said where the versions are shown.
 export const SPLIT = 'hb itself is one program, shared on the machine or kept per project. The active release pins the parts below, including the task script that runs every hb task command. Runs, deliveries and lanes use the verified retained host of their release. hb lane land can finish a checked lane through the verified active-release host after the usual orientation and landing checks.';
@@ -118,6 +119,17 @@ export function integrationWarnings({ integration, legacyIntegration, legacyReti
     if (legacy && legacy !== legacyRetiredHead) warnings.push(`legacy branch ${legacyIntegration} head ${legacy.slice(0, 12)} differs from recorded retired head ${legacyRetiredHead.slice(0, 12)}; the coordinator must investigate`);
   } else if (target && legacy && target !== legacy) warnings.push(`integration branches differ: ${integration} ${target.slice(0, 12)}; ${legacyIntegration} ${legacy.slice(0, 12)}; the temporary legacy drain needs the coordinator's attention`);
   return warnings;
+}
+
+// DH-2383: when hornbook.json at origin/<integration> (as last fetched; nothing is fetched) lists integration.commitEmails,
+// one warning when the address commits here use (`email`, as git config reads it) is unset or unlisted. It names the
+// folder and the setting, never the address.
+export function commitIdentityWarning(project, integration, email) {
+  if (!integration) return null;
+  const { emails } = commitEmailSettings(project, `refs/remotes/origin/${integration}`);
+  const address = String(email ?? '').trim().toLowerCase();
+  if (!emails || (address && emails.includes(address))) return null;
+  return `the commit address git uses in ${project} (user.email) is ${address ? 'not one' : 'unset, not one'} integration.commitEmails at origin/${integration} lists, so a landing stops on commits made here; set a listed address in this checkout's own git configuration with git config user.email`;
 }
 
 const claimRefresh = 'git fetch --prune origin "+refs/heads/hb/*:refs/remotes/origin/hb/*"';
@@ -859,6 +871,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     const listed = route.key ? route.run(routeGit, project, ['ls-remote', '--heads'], []) : null;
     report.warnings.push(...integrationWarnings(report.backlog.settings, listed ? { ok: listed.ok, stdout: listed.out } : git(project, 'ls-remote', '--heads', 'origin')));
   }
+  const identity = commitIdentityWarning(project, report.backlog.settings?.integration ?? integrationBranch(project, env), git(project, 'config', 'user.email').stdout);
+  if (identity) report.warnings.push(identity);
   const steps = nextSteps(project, { probe, env });
   const manualFile = active.release && path.join(releasePath(project, active.release), 'release.json');
   const manualRelease = manualFile && exists(manualFile) ? readJson(manualFile) : null;

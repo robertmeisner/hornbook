@@ -81,12 +81,12 @@ const stageRow = (body) => [...body.matchAll(/<a class="strip-tile[^"]*" href="(
 test('a project Overview shows a count per open stage, each linking its Tasks board, and no summary table; All projects keeps the summary', async () => {
   const tasks = [{ id: 'DH-10', title: 'Ten', stage: 'READY' }, { id: 'DH-11', title: 'Eleven', stage: 'VERIFY' }, { id: 'DH-12', title: 'Twelve', stage: 'DONE' }];
   const body = await render([shop()], { one: true, read: async () => ({ tasks }) });
-  assert.deepEqual(stageRow(body), STAGES.map((s) => [s, s === 'READY' || s === 'VERIFY' ? '1' : '0', `/p/shop/tasks#stage-${s}`]), 'the seven open stages in order, READY 1 and VERIFY 1');
+  assert.deepEqual(stageRow(body), STAGES.map((s) => [s, s === 'READY' || s === 'VERIFY' ? '1' : '0', `/p/shop/tasks?layout=board#stage-${s}`]), 'the seven open stages in order, READY 1 and VERIFY 1');
   assert.ok(!body.includes('ov-summary'), 'no summary table on a project page');
   const all = await render([shop(), laboratory()]);
   assert.equal(summary(all).rows.length, 2, 'All projects keeps the summary table');
   // DH-2220: All projects draws each project's stage strip; the fake lists carry no stages, so every count is 0.
-  assert.deepEqual(stageRow(all), ['shop', 'laboratory-of-long-names'].flatMap((key) => STAGES.map((s) => [s, '0', `/p/${key}/tasks#stage-${s}`])), 'and one stage strip per project');
+  assert.deepEqual(stageRow(all), ['shop', 'laboratory-of-long-names'].flatMap((key) => STAGES.map((s) => [s, '0', `/p/${key}/tasks?layout=board#stage-${s}`])), 'and one stage strip per project');
 });
 
 test('a project whose task list cannot be read says so in place of the stage row and still draws Needs you and Running now', async () => {

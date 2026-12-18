@@ -60,7 +60,7 @@ test('a task pane\'s Description and History sections are direct children of div
     derived: { stage: 'IMPLEMENTING', condition: null, advice: [], open: {} },
   };
   const read = (args) => (args[0] === 'list' ? { tasks: [] } : args[0] === 'show' ? show : args[0] === 'findings' ? { advice: [] } : { history: [] });
-  const href = (over) => tasksHref('shop', { task: 'DH-5', list: true, ...over });
+  const href = (over) => tasksHref('shop', { task: 'DH-5', layout: 'list', ...over });
   const html = tasksView(project, { read, selected: 'DH-5', ctx: { now: 0 }, href });
   // Walk the tags, keeping the open elements, and note the parents of each section by its heading.
   const VOID = new Set(['br', 'img', 'input', 'meta', 'link', 'hr', 'wbr', 'source', 'col', 'area']);

@@ -43,14 +43,14 @@ test('the Tasks detail pane beside the board', async (t) => {
   // DH-1578: Tasks answers before the start report, so the board is read once that report has answered.
   const url = await readyUrl(out);
   const at = (route) => readAt(new URL(route, url).toString());
-  const plain = await at('/p/shop/tasks');
-  const selected = await at('/p/shop/tasks?task=DH-1');
-  const addressed = await at('/p/shop/task/DH-1');
+  const plain = await at('/p/shop/tasks?layout=board');
+  const selected = await at('/p/shop/tasks?task=DH-1&layout=board');
+  const addressed = await at('/p/shop/task/DH-1?layout=board');
 
   await t.test('cards link their detail', () => {
     const cards = cardsOf(plain);
     assert.deepEqual(cards.map((c) => c.id).sort(), ['DH-1', 'DH-2', 'DH-3'], 'every task has its card');
-    for (const c of cards) assert.equal(c.idHref, `/p/shop/tasks?task=${c.id}`, `${c.id}: the id selects the task on the Tasks address`);
+    for (const c of cards) assert.equal(c.idHref, `/p/shop/tasks?task=${c.id}&amp;layout=board`, `${c.id}: the id selects the task on the Tasks address`);
     assert.equal(paneOf(plain), null, 'no task is selected, so no pane');
     assert.ok(!cards.some((c) => c.whole.includes('aria-current')), 'no card is marked current');
   });
@@ -76,7 +76,7 @@ test('the Tasks detail pane beside the board', async (t) => {
   await t.test('unreadable selection', async () => {
     const cards = cardsOf(plain).map((c) => c.id);
     for (const q of ['..%2Fx', '-x']) {
-      const body = await at(`/p/shop/tasks?task=${q}`); // readAt asserts status 200
+      const body = await at(`/p/shop/tasks?task=${q}&layout=board`); // readAt asserts status 200
       assert.deepEqual(cardsOf(body).map((c) => c.id), cards, `?task=${q}: the whole board stays`);
       assert.equal(paneOf(body), null, `?task=${q}: a value that is not a plain id selects nothing`);
     }

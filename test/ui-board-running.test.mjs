@@ -98,7 +98,7 @@ test('the Tasks route reads the open landing for the board and the list, and the
   let asked = 0;
   const ownRuns = async () => { asked += 1; return { runs: [run('build-run-1', 'hornbook-task', 'implement', { user_message: 'Backlog task DH-1 (version 1): Build one' })] }; };
   const route = (q) => TASKS_VIEW.route({ project: { ...project(), dir }, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(q), ctx: { now: NOW, ownRuns }, read: async () => ({ tasks: TASKS }) });
-  const running = columns(await route(''))[0];
+  const running = columns(await route('layout=board'))[0];
   assert.deepEqual([running.stage, running.count], ['running-now', 3]);
   assert.equal(running.cards.filter((c) => c.includes('landing · prepared')).length, 2, 'the lane read from its state file');
   asked = 0;
@@ -122,7 +122,7 @@ test('the board and list follow the launched step without a console', async t =>
   launch(dir, 'build-run-1');
   for (const [step, effort] of [['implement', 'low'], ['review', 'high']]) {
     const ownRuns = async () => ({ runs: [run('build-run-1', 'hornbook-task', step)] });
-    for (const q of ['', 'layout=list']) {
+    for (const q of ['layout=board', 'layout=list']) {
       const html = await TASKS_VIEW.route({ project: project({ dir }), parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(q),
         ctx: { now: NOW, ownRuns }, read: async () => ({ tasks: TASKS }) });
       assert.ok(html.includes('building · ' + step + ' · planned gpt-6.3-astra, assigned ' + effort + ' <time'));

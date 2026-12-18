@@ -28,7 +28,7 @@ const LIVE = (states = {}) => ({ states: new Map(Object.entries(states)), unavai
 function render(tasks, { runs = LIVE(), allDone = false, selected = null, key = project.key } = {}) {
   const reads = [];
   const read = (args) => { reads.push(args); return args[0] === 'list' ? { tasks } : args[0] === 'show' ? { id: args[1], meta: { title: 'Shown' } } : {}; };
-  const href = (over) => tasksHref(key, { task: selected, links: '1', allDone, ...over });
+  const href = (over) => tasksHref(key, { task: selected, allDone, ...over });
   const body = tasksBoard({ ...project, key }, { read, runs, allDone, selected, href, ctx: { now: 0 } });
   return { body, reads };
 }
@@ -60,7 +60,7 @@ test('each node shows its id, two-line title, colour hook, condition and run sta
     assert.equal(n.stage, stage, `${n.id}: the node carries its stage, which the shared stage colours key on`);
     assert.equal(n.label, null, `${n.id}: DH-1842: no stage word, the column names it`);
     assert.equal(n.shownId, n.id, `${n.id}: the id`);
-    assert.equal(n.href, `/p/shop/tasks?task=${n.id}&amp;links=1&amp;done=all`, `${n.id}: the node links its task on the Links layout, keeping the Done choice`);
+    assert.equal(n.href, `/p/shop/tasks?task=${n.id}&amp;done=all`, `${n.id}: the node links its task on the Links layout, keeping the Done choice`);
   }
   assert.equal(at['DH-2'].condition, 'paused');
   assert.equal(at['DH-3'].condition, 'claimed by codex:w1');
@@ -159,7 +159,7 @@ test('the default shows open work without DONE and CLOSED and their edges, ?done
   assert.ok(!/data-stage="(?:DONE|CLOSED)"/.test(open), 'no DONE or CLOSED node or column');
   assert.deepEqual(pairs(open), ['DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4', 'DH-6>DH-5'], 'and their edges');
   assert.deepEqual(columns(open), ['IDEA', 'REFINING', 'READY']);
-  assert.match(open, /or <a href="\/p\/shop\/tasks\?links=1&amp;done=all">show all tasks<\/a>/, 'the page offers ?done=all on the Links layout');
+  assert.match(open, /or <a href="\/p\/shop\/tasks\?done=all">show all tasks<\/a>/, 'the page offers ?done=all on the Links layout');
   const all = render(tasks, { allDone: true }).body;
   assert.deepEqual(ids(all), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7'], '?done=all renders DONE and CLOSED');
   assert.deepEqual(pairs(all), ['DH-2>DH-3', 'DH-3>DH-1', 'DH-4>DH-3', 'DH-5>DH-3', 'DH-5>DH-4', 'DH-6>DH-5']);
@@ -249,7 +249,7 @@ test('every node links its task on the Links layout, the detail links the diagra
   const url = await pageUrl(out);
   const at = (route) => readAt(new URL(route, url).toString());
   const all = await at('/p/shop/tasks?links=1');
-  assert.deepEqual(nodes(all).map((n) => [n.id, n.href]).sort(), [['DH-1', '/p/shop/tasks?task=DH-1&amp;links=1'], ['DH-2', '/p/shop/tasks?task=DH-2&amp;links=1'], ['DH-3', '/p/shop/tasks?task=DH-3&amp;links=1']]);
+  assert.deepEqual(nodes(all).map((n) => [n.id, n.href]).sort(), [['DH-1', '/p/shop/tasks?task=DH-1'], ['DH-2', '/p/shop/tasks?task=DH-2'], ['DH-3', '/p/shop/tasks?task=DH-3']]);
   assert.deepEqual(edges(all).map((e) => [e.kind, e.from, e.to]), [['parent', 'DH-2', 'DH-1']], 'the recorded parent link from the real list read');
   assert.match(all, /<a class="section-link on" href="\/p\/shop\/tasks"><svg[\s\S]*?<\/svg> Tasks<\/a>/, 'the nav marks Tasks current');
   assert.ok(!/<\/svg> Connections</.test(all), 'and has no Connections entry');
@@ -261,13 +261,13 @@ test('every node links its task on the Links layout, the detail links the diagra
   const detail = await at('/p/shop/task/DH-2');
   const back = /<a class="connections-link" href="([^"]+)">/.exec(detail);
   assert.ok(back, 'the task detail links the diagram');
-  assert.equal(back[1], '/p/shop/tasks?task=DH-2&amp;links=1');
+  assert.equal(back[1], '/p/shop/tasks?task=DH-2');
   const chosen = await at('/p/shop/tasks?task=DH-2&links=1');
   assert.deepEqual(nodes(chosen).map((n) => n.id).sort(), ['DH-1', 'DH-2', 'DH-3'], 'the link returns the whole diagram');
   assert.match(chosen, /<svg class="conn-graph"[^>]* data-selected="DH-2"/, 'with DH-2 chosen');
   assert.match(chosen, /<article class="task-pane"><header class="pane-head"><h2 class="pane-title" title="DH-2 /, 'beside its pane');
   const help = await at('/p/shop/help');
-  assert.match(help, /<strong>Tasks<\/strong>[^]*?or, with Links, draws each task in its stage column/, 'Help names the Links layout in the Tasks sentence');
+  assert.match(help, /<strong>Tasks<\/strong> opens on Links[^]*?and Links draws each task in its stage column/, 'Help names the Links layout in the Tasks sentence');
   assert.ok(!help.includes('<strong>Connections</strong>'), 'and no Connections view');
   assert.equal(ledger(), before, 'no ledger commit is written');
   signals.emit('SIGINT');
@@ -658,14 +658,14 @@ test('a plain click on a task is prevented and names it in the bar with its Open
     assert.ok(!svg.classList.contains('has-selection') && !node('DH-3').classList.contains('selected'), `${JSON.stringify(mod)} selects nothing`);
   }
   assert.equal(fire(node('DH-3'), 'click'), true, 'a plain click selects instead of following the link');
-  assert.equal(open.getAttribute('href'), '/p/shop/tasks?task=DH-3&amp;links=1&amp;done=all', 'Open keeps the Links layout and the Done choice');
+  assert.equal(open.getAttribute('href'), '/p/shop/tasks?task=DH-3&amp;done=all', 'Open keeps the Links layout and the Done choice');
   assert.equal(open.textContent, 'Open DH-3');
   assert.equal(doc.querySelector('.conn-name').textContent, 'DH-3: Focus');
 });
 
 test('Help and the guide describe moving, zooming and highlighting the whole path of the Tasks Links diagram', () => {
   assert.ok(TASKS_VIEW.style.includes(LINKS_STYLE), 'the Tasks page carries the diagram style');
-  assert.match(TASKS_VIEW.help, /^<strong>Tasks<\/strong>[^]*?or, with Links, draws each task in its stage column/);
+  assert.match(TASKS_VIEW.help, /^<strong>Tasks<\/strong>[^]*?and Links draws each task in its stage column/);
   for (const word of ['Drag', 'pinch', 'Fit', 'highlight', 'whole path', 'finished tasks on its path', 'toolbar', 'fills the window', '11 px', 'frames']) assert.ok(TASKS_VIEW.help.includes(word), `Help names ${word}`);
   for (const file of ['docs/guide/ui-tasks.md', 'docs/guide/features.md']) { // DH-1536: the README's feature list moved to features.md
     const lines = fs.readFileSync(path.join(import.meta.dirname, '..', file), 'utf8').split('\n').filter((l) => l.includes('highlights the whole path'));
@@ -694,7 +694,7 @@ function card(body, id) {
 test('DH-1394: the open-work view carries the finished tasks on open paths as hidden cards and counts every finished task, its size unchanged', () => {
   const page = render(HISTORY).body;
   const openOnly = render(HISTORY.filter((t) => t.stage !== 'DONE')).body;
-  assert.match(page, /<p class="muted conn-note">3 finished tasks are hidden: select a task to show those on its path, or <a href="\/p\/shop\/tasks\?links=1&amp;done=all">show all tasks<\/a>\.<\/p>/);
+  assert.match(page, /<p class="muted conn-note">3 finished tasks are hidden: select a task to show those on its path, or <a href="\/p\/shop\/tasks\?done=all">show all tasks<\/a>\.<\/p>/);
   for (const id of ['DH-1', 'DH-2']) {
     const c = card(page, id);
     assert.ok(c, `${id} is a card`);
@@ -725,7 +725,7 @@ test('DH-1566: a selected path\'s compact Done and Closed cards show their statu
   for (const [id, title, stage, label] of [['DH-1', 'Shipped', 'DONE', 'Done'], ['DH-2', 'Shipped first', 'CLOSED', 'Closed']]) {
     const c = card(page, id);
     assert.ok(c, `${id} is a card`);
-    assert.match(c.tag, new RegExp(`^<a class="node ended" href="/p/shop/tasks\\?task=${id}&amp;links=1" [^>]*data-ended="${stage}" aria-label="${id}, ${label}: ${title}"`), `${id}: link, data-ended and accessible name`);
+    assert.match(c.tag, new RegExp(`^<a class="node ended" href="/p/shop/tasks\\?task=${id}" [^>]*data-ended="${stage}" aria-label="${id}, ${label}: ${title}"`), `${id}: link, data-ended and accessible name`);
     assert.doesNotMatch(c.tag, /data-stage/, `${id} has no data-stage`);
     assert.equal(c.h, 48, `${id} stays compact`);
     const inner = new RegExp(`data-id="${id}"[^>]*>([\\s\\S]*?)</a>`).exec(page)[1];

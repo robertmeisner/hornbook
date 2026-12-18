@@ -30,9 +30,11 @@ const SCHEMES = ['light', 'dark'];
 // follow-up task. Empty while every view passes.
 const EXCEPTIONS = [];
 
-// Every view in the page's route table at its address; Tasks is drawn as its board, its list and one task's detail.
+// Every view in the page's route table at its address; Tasks is drawn as its board, its list and one task's detail beside the
+// board. DH-2344: the Links layout the page opens on is a diagram a person pans and zooms, whose 11 px card text and
+// off-window columns are its design, so these rules leave it out.
 const ROUTES = REGISTERED.flatMap(({ id, label }) => (id === 'tasks'
-  ? [['Tasks board', '/p/shop/tasks'], ['Tasks list', '/p/shop/tasks?layout=list'], ["One task's detail", '/p/shop/task/DH-1']]
+  ? [['Tasks board', '/p/shop/tasks?layout=board'], ['Tasks list', '/p/shop/tasks?layout=list'], ["One task's detail", '/p/shop/task/DH-1?layout=board']]
   : [[label, `/p/shop/${id}`]]));
 
 const LONG = 'keep every read-only page of the selected project small, fast to open and easy to read for a person on a phone or a wide window';

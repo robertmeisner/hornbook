@@ -1,6 +1,6 @@
 # Tasks
 
-The Tasks view shows every task of the project on a board of [stage](glossary.md#stage) columns, and one task's page beside it when you pick a card. The board is at `/p/<project>/tasks`, and each task has the stable address `/p/<project>/task/<id>`. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+The Tasks view shows every task of the project on a board of [stage](glossary.md#stage) columns, and one task's page beside it when you pick a card. The Tasks view opens on its Links layout at `/p/<project>/tasks`; the board is one click away in its switch, at `/p/<project>/tasks?layout=board`, and each task has the stable address `/p/<project>/task/<id>`. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
 ## Stage columns
 

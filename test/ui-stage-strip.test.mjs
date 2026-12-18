@@ -41,7 +41,7 @@ test('a person sees the stage strip on the Overview: seven tiles with their coun
 test('every stage count is a link to that stage on the Tasks board, and keeps its live key', async () => {
   for (const page of [await overview()]) {
     const drawn = tiles(strips(page)[0]);
-    assert.deepEqual(drawn.map((t) => t.href), OPEN.map((s) => `/p/shop/tasks#stage-${s}`));
+    assert.deepEqual(drawn.map((t) => t.href), OPEN.map((s) => `/p/shop/tasks?layout=board#stage-${s}`));
     for (const s of OPEN) assert.match(page, new RegExp(`<li data-stage="${s}" data-key="stage:shop:${s}">`), `${s} keeps its live key`);
   }
 });
@@ -132,7 +132,7 @@ test('a stage name never breaks inside itself, a tile is never narrower than its
 // stub document with the address `hash`; returns the document, the window and the shown column and current tab. The
 // creation-date read fails on the folder that is no repository, which leaves the cards without ages.
 async function phoneBoard(hash) {
-  const html = await TASKS_VIEW.route({ project: { ...project, dir: TEST_TMP, needsYou: [{ id: 'IDEA-1', outcome: 'Decision' }] }, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(), ctx: { now: 0 },
+  const html = await TASKS_VIEW.route({ project: { ...project, dir: TEST_TMP, needsYou: [{ id: 'IDEA-1', outcome: 'Decision' }] }, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('layout=board'), ctx: { now: 0 },
     read: async (_, args) => (args[0] === 'list' ? { tasks: TASKS } : {}) });
   const script = /<script id="stage-pick">([\s\S]*?)<\/script>/.exec(html)?.[1];
   assert.ok(script, 'the board page has its pick script');

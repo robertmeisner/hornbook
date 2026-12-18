@@ -540,7 +540,9 @@ test('DH-1841 close: a plain click on the board pane\'s Close removes the pane i
   assert.deepEqual(calls.assigned, [], 'no navigation');
   const list = await listPage('DH-5');
   const links = tasksBoard(project, { read: pageRead, selected: 'DH-5', ctx: { now: 0 }, runs: { states: new Map(), unavailable: [] }, href: (over) => tasksHref('shop', { task: 'DH-5', layout: 'links', ...over }) });
-  assert.ok(!list.includes('class="pane-close"') && !links.includes('class="pane-close"'), 'no Close on the list or Links layouts');
+  // DH-2345: Links has a Close too, a plain link to the Links address without the task.
+  assert.ok(!list.includes('class="pane-close"'), 'no Close on the list without a search');
+  assert.ok(links.includes('<a class="pane-close" href="/p/shop/tasks">Close</a>'), 'Close on Links goes to Links without the task');
 });
 
 test('DH-1841 copy: a plain click on Copy link copies the full stable address and reads Copied; a refused copy reads Copy failed; no clipboard is a link', async () => {

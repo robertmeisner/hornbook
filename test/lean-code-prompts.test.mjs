@@ -13,7 +13,7 @@ const local = (kind, dir, include) => ({ kind, source: { type: 'local', path: pa
 async function render(flow, lean = false) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'lean-code-'));
   const build = flow === 'hornbook-task';
-  const skills = build ? ['hb-engineering', 'hb-testing', 'hb-project-shape'] : ['hb-project-shape'];
+  const skills = build ? ['hb-engineering', 'hb-testing', 'hb-project-shape'] : ['hb-project-shape', 'hb-testing'];
   writeJson(path.join(dir, 'harness.json'), {
     name: 'fixture', version: '1.0.0', agents: ['claude'],
     archon: { provider: 'claude', model: 'opus', effort: 'high', workflowSkills: build ? [...skills, 'ponytail'] : skills },

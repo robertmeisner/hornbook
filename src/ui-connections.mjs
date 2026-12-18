@@ -207,7 +207,7 @@ const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom
 // view with no kept view and nothing chosen is that whole-width view, not kept for the tab, so every open stage column
 // shows; a phone keeps the floor. The height is scaled alike, never fitted, so a project of hundreds of
 // tasks stays readable. A click on a task without a drag selects it and fades what is not on its path (DH-1380) and leaves
-// the view; Fit frames the lit tasks while a task is selected (DH-1680), all of them, below the floor when it must (DH-2368). The view is kept per project in the tab's
+// the view; Fit frames the lit tasks while a task is selected (DH-1680), all of them, below the floor when it must (DH-2368), beside a detail pane floating over the box (DH-2375). The view is kept per project in the tab's
 // sessionStorage and restored on return; only a first visit on a chosen task frames its path. The box fills the window
 // under its top. The pure parts are top-level functions; a box is [x, y, width, height] in diagram units.
 // DH-2369: a plain click on the chosen card's id is not prevented, so the card's own link opens the task.
@@ -334,13 +334,21 @@ function pan(box, dx, dy, scale) {
       else zoom(v === 'in' ? 1.2 : 1 / 1.2, r.left + r.width / 2, r.top + r.height / 2);
     });
   }
+  // The box's client rect, narrowed to the part left of a detail pane floating over its right side; a pane
+  // above or below the box, as on a phone, leaves it whole.
+  const seen = () => {
+    const v = scroll.getBoundingClientRect(), p = document.querySelector('.task-pane')?.getBoundingClientRect();
+    const over = p && p.left > v.left && p.left < v.left + v.width && p.top < v.top + v.height && p.top + p.height > v.top;
+    return over ? { left: v.left, top: v.top, width: p.left - v.left, height: v.height } : v;
+  };
   // The view framing the chosen task's lit path, with a margin; a path too big for the box at the floor centres the
-  // chosen task and the note says the diagram continues, unless \`all\` (Fit) frames the whole path below the floor.
+  // chosen task and the note says the diagram continues, unless \`all\` (Fit) frames the whole path below the floor,
+  // beside the detail pane.
   const frame = (all = false) => {
     const t = lit(links, chosen.getAttribute('data-id')), place = (n) => n.getAttribute('transform').match(/-?[0-9.]+/g).map(Number);
     const at = nodes.filter((n) => t.ids.has(n.getAttribute('data-id'))).map(place), [cx, cy] = place(chosen);
     const x = Math.min(...at.map((p) => p[0])) - 40, y = Math.min(...at.map((p) => p[1])) - 40;
-    const view = scroll.getBoundingClientRect(), b = [x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y];
+    const view = all ? seen() : scroll.getBoundingClientRect(), b = [x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y];
     if (all) more.hidden = true;
     else if (b[2] / view.width > 12 / 11 || b[3] / view.height > 12 / 11) more.hidden = false;
     set(fitTo(b, view, svg.getBoundingClientRect(), base, [cx, cy, ${W}, ${H}], all ? Infinity : 12 / 11));

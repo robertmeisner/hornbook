@@ -685,6 +685,23 @@ test('DH-1481: a chosen task whose lit path is wider than the box starts at 11/1
   outShowsMore(page, 'after Fit');
 });
 
+test('DH-2375: on a wide window Fit draws the chosen task\'s whole path inside the box and left of the detail pane floating over its right third', () => {
+  const page = live(FOCUS_TASKS, { allDone: true, selected: 'DH-6' }, RECT, session(), 1440);
+  const { svg, doc, box } = page, pane = { left: RECT.left + RECT.width * 2 / 3, top: RECT.top, width: RECT.width / 3, height: RECT.height };
+  doc.querySelector('.task-pane').getBoundingClientRect = () => ({ ...pane });
+  fire(page.button('fit'), 'click');
+  const r = svg.getBoundingClientRect(), lit = svg.querySelectorAll('.node').filter((x) => !x.classList.contains('faded'));
+  assert.ok(lit.length > 1, 'a path of several tasks is lit');
+  for (const n of lit) {
+    const [x, y] = placeOf(n), h = Number(n.querySelector('.node-box').getAttribute('height'));
+    for (const [px, py] of [[x, y], [x + NODE_W, y + h]]) {
+      const [cx, cy] = onScreen(box(), px, py, r), id = n.getAttribute('data-id');
+      assert.ok(cx >= RECT.left && cy >= RECT.top && cy <= RECT.top + RECT.height, `${id} corner ${px},${py} is drawn at ${cx},${cy}, outside the box`);
+      assert.ok(cx <= pane.left, `${id} corner ${px},${py} is drawn at ${cx}, under the pane from ${pane.left}`);
+    }
+  }
+});
+
 test('the depends on and blocks labels are hidden without a selection and shown only on lit links with one', () => {
   const style = STYLE;
   assert.match(style, /\.conn-graph \.edge-end\{[^}]*display:none[^}]*\}/, 'hidden by default');

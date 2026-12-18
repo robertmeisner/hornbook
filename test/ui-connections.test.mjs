@@ -617,7 +617,28 @@ function framesLit({ svg, box }, rect, scale, what) {
   near(r.width / box()[2], scale, `${what}: pixels per unit`);
 }
 
-test('Fit with a selection centres its lit tasks in the scroll box at the largest scale up to full size, not under 11/12; clearing keeps the view, Fit then shows the whole width', () => {
+// DH-2368: Fit on a chosen task draws its whole lit path inside the scroll box, below the 11/12 floor when it must,
+// without the note that the diagram continues, at the largest scale that shows it (within the 1% the SVG's whole-pixel
+// size moves it); returns the pixels per unit.
+function fitsPath(page, what, rect = RECT) {
+  const b = litBox(page.svg), scale = Math.min(1, rect.width / b[2], rect.height / b[3]);
+  const got = page.svg.getBoundingClientRect().width / page.box()[2];
+  assert.ok(Math.abs(got - scale) <= scale / 100, `${what}: ${got} pixels per unit, not the ${scale} that fits the path`);
+  framesLit(page, rect, got, what);
+  assert.equal(page.doc.querySelector('.conn-more').hidden, true, `${what}: no note says the diagram continues`);
+  return scale;
+}
+
+// DH-2368: Zoom out never narrows the viewBox, here three times over.
+function outShowsMore(page, what) {
+  for (let i = 1; i <= 3; i++) {
+    const before = page.box()[2];
+    fire(page.button('out'), 'click');
+    assert.ok(page.box()[2] >= before - 1e-9, `${what}, Zoom out ${i}: the viewBox is ${page.box()[2]} wide, narrower than ${before}`);
+  }
+}
+
+test('Fit with a selection centres its lit tasks in the scroll box at the largest scale up to full size, under 11/12 when it must; clearing keeps the view, Fit then shows the whole width', () => {
   const page = live();
   const { svg, node, box, button, first } = page;
   assert.ok(svg.getBoundingClientRect().width > RECT.width, 'the diagram is wider than the scroll box');
@@ -625,7 +646,7 @@ test('Fit with a selection centres its lit tasks in the scroll box at the larges
   fire(button('fit'), 'click');
   const wide = litBox(svg)[2];
   assert.ok(wide > RECT.width * 12 / 11, 'the chain is wider than the box at 11/12');
-  centredOnTask(page, 'DH-6', 'DH-6 in a narrow box');
+  assert.ok(fitsPath(page, 'DH-6 in a narrow box') < 11 / 12, 'DH-2368: below the floor');
   // A box a little narrower than the chain: the view zooms out to fit it, between 11/12 and full size.
   const rect = { left: 10, top: 20, width: wide / 1.04, height: 900 }, roomy = live(FOCUS_TASKS, { allDone: true }, rect);
   fire(roomy.node('DH-6'), 'click');
@@ -642,16 +663,17 @@ test('Fit with a selection centres its lit tasks in the scroll box at the larges
   wholeWidth(page, 'Fit after the selection is cleared');
 });
 
-test('DH-1481: a chain too tall for the box at 11/12 is drawn at 11/12 with the selected task centred', () => {
+test('DH-2368: Fit on a chain too tall for the box at 11/12 draws the whole chain, below the floor, and Zoom out then shows more', () => {
   const tasks = Array.from({ length: 30 }, (_, i) => ({ id: `DH-${i + 1}`, title: `Step ${i + 1}`, stage: 'IDEA', dependencies: i ? [`DH-${i}`] : [] }));
   const page = live(tasks);
   fire(page.node('DH-15'), 'click');
   assert.deepEqual(fadedOf(page.svg), [], 'the whole chain is lit');
   fire(page.button('fit'), 'click');
-  centredOnTask(page, 'DH-15', 'Fit');
+  assert.ok(fitsPath(page, 'Fit') < 11 / 12, 'below the floor');
+  outShowsMore(page, 'after Fit');
 });
 
-test('DH-1481: a chosen task whose lit path is wider than the box starts and fits at 11/12, centred on the task', () => {
+test('DH-1481: a chosen task whose lit path is wider than the box starts at 11/12, centred on the task; DH-2368: Fit shows the whole path and Zoom out then shows more', () => {
   const tasks = NINE.slice(0, 7).map((stage, i) => ({ id: `DH-${i + 1}`, title: `Step ${i + 1}`, stage, dependencies: i ? [`DH-${i}`] : [] }));
   const page = live(tasks, { selected: 'DH-3' });
   assert.deepEqual(fadedOf(page.svg), [], 'the whole chain is lit');
@@ -659,7 +681,8 @@ test('DH-1481: a chosen task whose lit path is wider than the box starts and fit
   centredOnTask(page, 'DH-3', 'first view');
   for (let i = 0; i < 3; i++) fire(page.button('out'), 'click');
   fire(page.button('fit'), 'click');
-  centredOnTask(page, 'DH-3', 'after Fit');
+  assert.ok(fitsPath(page, 'after Fit') < 11 / 12, 'after Fit: below the floor');
+  outShowsMore(page, 'after Fit');
 });
 
 test('the depends on and blocks labels are hidden without a selection and shown only on lit links with one', () => {
@@ -821,7 +844,7 @@ test('DH-1481: Fit with a task selected frames that task\'s lit path, not the fi
   fire(button('fit'), 'click');
   const framed = box();
   assert.notEqual(svg.getAttribute('viewBox'), first, 'Fit framed the selection\'s path');
-  centredOnTask(page, 'DH-6', 'Fit');
+  fitsPath(page, 'Fit');
   fire(button('in'), 'click');
   fire(scroll, 'pointerdown', { clientX: 100, clientY: 100 });
   fire(scroll, 'pointermove', { clientX: 160, clientY: 140 });
@@ -832,10 +855,9 @@ test('DH-1481: Fit with a task selected frames that task\'s lit path, not the fi
   nearAll(box(), framed, 'Fit frames the lit path of DH-6');
   assert.ok(node('DH-6').classList.contains('selected') && svg.classList.contains('has-selection'), 'and keeps the selection');
   const preset = live(HISTORY_8, { selected: 'DH-3' });
-  const start = preset.box();
   fire(preset.button('out'), 'click');
   fire(preset.button('fit'), 'click');
-  nearAll(preset.box(), start, 'a chosen task: Fit frames its path as the first view did');
+  fitsPath(preset, 'DH-2368: a chosen task: Fit frames its whole path');
   fire(svg, 'click');
   fire(button('fit'), 'click');
   wholeWidth(page, 'DH-1751: with nothing highlighted Fit shows the whole diagram width');

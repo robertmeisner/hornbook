@@ -11,6 +11,8 @@ import path from 'node:path';
 import { isLegacyEngine } from './archon-home.mjs';
 import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
+import { journalNotes } from './journal-damage.mjs';
+import { addressOf } from './ui-documents.mjs';
 import { errorView } from './ui-backlog.mjs';
 import { bar, chip, dash, details, escapeHtml as esc, howLink, label, newTab, panel, sign, signOf, stableLink, table, taskLink as taskPart } from './ui-components.mjs';
 import { runUsage } from './metrics-costs.mjs';
@@ -47,14 +49,19 @@ const stamp = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : null);
 
 // ---- the run journal and its records (recorded history, no console needed) ----
 
+// DH-2372: the page's journal damage notes come from src/journal-damage.mjs.
+export { journalNotes };
+
 export function readJournal(dir) {
-  const out = { verdicts: [], resumes: new Map(), adoptions: new Map(), profiles: new Map(), launches: new Map(), launched: new Set(), homes: new Set(), runHomes: new Map(), unreadable: 0, missing: false, error: null };
+  const out = { verdicts: [], resumes: new Map(), adoptions: new Map(), profiles: new Map(), launches: new Map(), launched: new Set(), homes: new Set(), runHomes: new Map(), unreadable: 0, zeroed: [], missing: false, error: null };
   let content;
   try { content = readRunJournal(dir); } catch (e) { out.error = e.message; return out; }
   if (content === null) { out.missing = true; return out; }
   const latest = new Map();
-  for (const { row, invalid } of runJournalRows(content)) {
-    if (invalid) { out.unreadable++; continue; }
+  for (const { row, invalid, zeroed, line } of runJournalRows(content)) {
+    // DH-2372: a line of zeros left by an interrupted write, and whether the row after the zeros was read.
+    if (invalid) { out.unreadable++; if (zeroed) out.zeroed.push({ line, bytes: zeroed, read: false }); continue; }
+    if (out.zeroed.at(-1)?.line === line) out.zeroed.at(-1).read = true;
     if (!isObject(row) || typeof row.run !== 'string') continue;
     out.launched.add(row.run);
     if (row.recovery === 'resume' && Number.isSafeInteger(row.attempt) && row.attempt > (out.resumes.get(row.run) ?? 0)) {
@@ -807,8 +814,10 @@ async function workflowsView(project, ctx, query) {
   }
   const openRow = open && landingMatches(list.f, open) ? [open] : [];
   const rows = [...(list.f.page === 1 ? openRow : []), ...running, ...settledRows(recorded, liveById)];
-  const sources = [problem ? `The open landing's state cannot be read: ${problem}` : null, journal.error ? `The run journal cannot be read: ${journal.error}` : journal.missing ? 'This project has no run journal yet.' : null,
-    journal.unreadable ? `${journal.unreadable} unreadable journal line${journal.unreadable === 1 ? ' was' : 's were'} skipped.` : null].filter(Boolean);
+  const sources = [problem ? `The open landing's state cannot be read: ${problem}` : null, journal.error ? `The run journal cannot be read: ${journal.error}` : journal.missing ? 'This project has no run journal yet.' : null].filter(Boolean);
+  // shortcut: the guide link opens the project's Documents copy of run-records.md, absent where a project does not commit
+  // hb's guide; link hb's own guide when hb ui serves it.
+  const damage = journalNotes(project.dir, journal).map((n) => `<p class="unavailable">${esc(n.text)}${n.guide ? ` <a href="${esc(addressOf(project.key, n.guide.file))}#${n.guide.anchor}">${esc(n.guide.text)}</a>` : ''}</p>`).join('');
   const explicit = rows.find(r => !r.landing && rowKey(r) === query?.get('inspect'));
   let row = explicit ?? rows.find(r => r.active && !r.landing);
   let chosen, refused = null;
@@ -840,7 +849,7 @@ async function workflowsView(project, ctx, query) {
   const archon = archonLink(ctx);
   const region = (key, body) => `<div data-live="${key}"><div data-key="${key}" style="display:contents">${body}</div></div>`;
   return `<h1>Workflows</h1>${howLink(project.key, 'workflows', 'the-run-list')}
-${archon ? `<p class="archon-open">${archon}</p>\n` : ''}${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${notes(live)}${liveNote(ctx, live, own)}${drawn.filter((d) => d !== chosen).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
+${archon ? `<p class="archon-open">${archon}</p>\n` : ''}${sources.map((s) => `<p class="unavailable">${esc(s)}</p>`).join('')}${damage}${notes(live)}${liveNote(ctx, live, own)}${drawn.filter((d) => d !== chosen).flatMap((d) => d.errors).map((e) => `<p class="unavailable">${esc(e.source)} is unavailable: ${esc(e.reason)}.</p>`).join('')}
 ${split(table, region('run-panel', facts), region('run-graph', graph))}
 ${catalogue(project, defs, usualFigures(journal, readRecord, defs.map((d) => d.name), ctx))}`;
 }

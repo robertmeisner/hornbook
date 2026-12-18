@@ -1,6 +1,7 @@
 // DH-1435: the shipped hb-project-shape skill says how to shape a project so parallel agents work well, and the groom's drafter
 // and grill reviewers, the build's implement, review and fix steps and the recheck step get its body in their prompts.
-// One offline build of the groom, task and recheck workflows; the prompts read are the text the agents get.
+// DH-2365: the groom's drafter and grill reviewers and the recheck step get the hb-testing body too.
+// One offline build of the groom, task and recheck workflows, shared by the cases; the prompts read are the text the agents get.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -56,17 +57,19 @@ function project() {
   return dir;
 }
 
+// The one build, made on first use; each node's own text, whitespace collapsed: from its id line to the next node's.
+let builtOnce;
+const built = () => (builtOnce ??= buildRelease(project(), { outDir: path.join(tmp, 'out') }));
+async function nodesOf(workflow) {
+  const { lines, nodes } = parseNodes(fs.readFileSync(path.join((await built()).dir, 'archon/hornbook', workflow, `${workflow}.yaml`), 'utf8'));
+  return Object.fromEntries(nodes.map((n, i) => [n.id, lines.slice(n.line, nodes[i + 1]?.line ?? lines.length).join('\n').replace(/\s+/g, ' ')]));
+}
+
 test('AC 3: each of the eight steps holds the whole skill body in its built prompt', async () => {
-  const built = await buildRelease(project(), { outDir: path.join(tmp, 'out') });
-  // Each node's own text, whitespace collapsed: from its id line to the next node's.
-  const nodesOf = (workflow) => {
-    const { lines, nodes } = parseNodes(fs.readFileSync(path.join(built.dir, 'archon/hornbook', workflow, `${workflow}.yaml`), 'utf8'));
-    return Object.fromEntries(nodes.map((n, i) => [n.id, lines.slice(n.line, nodes[i + 1]?.line ?? lines.length).join('\n').replace(/\s+/g, ' ')]));
-  };
   const body = skillBody(read(SKILL)).replace(/\s+/g, ' ');
-  const groom = nodesOf('hornbook-groom');
-  const task = nodesOf('hornbook-task');
-  const recheck = nodesOf('hornbook-recheck');
+  const groom = await nodesOf('hornbook-groom');
+  const task = await nodesOf('hornbook-task');
+  const recheck = await nodesOf('hornbook-recheck');
   const steps = {
     'groom draft': groom['draft-r1'], 'grill-structure': groom['grill-structure-r1'], 'grill-risk': groom['grill-risk-r1'],
     implement: task.implement, 'implement-continue': task['implement-continue'], review: task['review-r1'], fix: task['fix-r1'],
@@ -75,6 +78,17 @@ test('AC 3: each of the eight steps holds the whole skill body in its built prom
   for (const [step, text] of Object.entries(steps)) {
     assert.ok(text, `${step} is a built step`);
     assert.ok(text.includes(body), `${step} holds the whole skill body`);
+  }
+});
+
+test('DH-2365 AC 1: the groom draft, both grills and the recheck hold the whole hb-testing body in their built prompts', async () => {
+  const body = skillBody(read('components/delivery/skills/hb-testing/SKILL.md')).replace(/\s+/g, ' ');
+  const groom = await nodesOf('hornbook-groom');
+  const recheck = await nodesOf('hornbook-recheck');
+  const steps = { 'groom draft': groom['draft-r1'], 'grill-structure': groom['grill-structure-r1'], 'grill-risk': groom['grill-risk-r1'], recheck: recheck.review };
+  for (const [step, text] of Object.entries(steps)) {
+    assert.ok(text, `${step} is a built step`);
+    assert.ok(text.includes(body), `${step} holds the whole hb-testing body`);
   }
 });
 

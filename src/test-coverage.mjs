@@ -22,6 +22,21 @@ export function coverageEnv(project, { now = Date.now() } = {}) {
   return { HB_TEST_COVERAGE: summaryFile(project) };
 }
 
+// After the command coverageEnv asked ends: when it wrote neither the summary nor its pending file since the day's marker
+// was made (it ran named files, was interrupted, or ignores the variable), the marker is removed, so a later landing check
+// the same day asks again. A command that wrote either keeps the day spent. Returns whether the day was given back.
+export function coverageGiveBack(project, coverage) {
+  const file = coverage?.HB_TEST_COVERAGE;
+  if (!file) return false;
+  const dir = folder(project), mtime = (f) => fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs ?? -1;
+  const marker = fs.readdirSync(dir).find((name) => name.startsWith('started-'));
+  if (!marker) return false;
+  const since = mtime(path.join(dir, marker));
+  if ([file, `${file}.pending`].some((f) => mtime(f) >= since)) return false;
+  fs.rmSync(path.join(dir, marker), { force: true });
+  return true;
+}
+
 // The brief's `coverage` part, or null when no summary is saved; an unreadable summary throws for the brief to name.
 export function coveragePart(project) {
   const file = summaryFile(project);

@@ -21,4 +21,6 @@ A value that is not a list of non-empty strings, or not a UTC time, stops the la
 
 A landing that passes prints one line: `privacy check: <n> commit(s) and <m> changed file(s) checked; no unlisted address or private material`.
 
+**Reading the result later.** The lane keeps what `hb lane land` found. Under `hb pump --land` the pump's log (`.hornbook/monitor/pump.log` for a detached pump) repeats the pass line right after its `landed ...` line. `hb lane status` with no open lane prints the last closed lane's pass line after its `last closed lane` line, and its `--json` carries it in `last.privacy`. After a refused landing, `hb lane status` on the open lane prints the refusal lines under `privacy check refused the lane on <short head>:`, as long as the lane head is the one checked. Lanes closed before this was added, and projects that list no address, show nothing.
+
 **hb doctor.** When `hornbook.json` at the local `origin/<integration>` ref (as last fetched; doctor does not fetch) sets `integration.commitEmails`, `hb doctor` warns once when the main checkout's git `user.email` is unset or not listed, naming the folder and the setting but not the address. Archon's workspace `source` folder links to the main checkout, so runs commit under that checkout's setting.

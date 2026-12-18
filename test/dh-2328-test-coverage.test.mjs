@@ -14,6 +14,8 @@ import testCoverage from './test-coverage-reporter.mjs';
 import { coverageEnv } from '../src/test-coverage.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { statePath } from '../src/names.mjs';
+import { laneCheck, lanePrep } from '../src/lane.mjs';
+import { fixture } from './lane-fixture.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
 const archon = { runs: () => ({ runs: [] }), get: () => ({}) };
@@ -99,4 +101,35 @@ test('hb brief shows a test coverage section only when a summary is saved', () =
     '  least covered: src/m4.mjs lines 40.0%, branches 25.0%',
     `  summary: ${path.relative(project, latest)}`,
   ]);
+});
+
+// The owner's rejection of 2026-12-18: the day's request went to a command that wrote no summary, the marker stayed and no
+// later landing check that day asked again. A lane check whose afterFix command collects nothing (as a run of named changed
+// files does) gives the day back; one that wrote its pending summary keeps it spent. Fixture evidence only: the afterFix
+// command is a fake script that, with COV_WRITE, writes the pending file the runner's reporter would write.
+test('a landing check whose afterFix command wrote no summary gives the day back, and one that wrote it keeps the day', () => {
+  process.env.HB_HEAVY_CHECKS = '0';
+  for (const write of [false, true]) {
+    const p = fixture();
+    const rel = path.join(p.project, '.harness/releases/test');
+    fs.writeFileSync(path.join(rel, 'afterfix.cjs'), `const fs = require('fs');
+fs.appendFileSync(${JSON.stringify(path.join(p.root, 'asked.log'))}, (process.env.HB_TEST_COVERAGE || '-') + '\\n');
+if (process.env.COV_WRITE && process.env.HB_TEST_COVERAGE) fs.writeFileSync(process.env.HB_TEST_COVERAGE + '.pending', '{}');
+`);
+    const shared = path.join(rel, 'archon/hornbook/.shared');
+    const full = JSON.parse(fs.readFileSync(path.join(shared, 'checks.json'), 'utf8'));
+    const node = `"${process.execPath.replaceAll('\\', '/')}" "${path.join(rel, 'afterfix.cjs').replaceAll('\\', '/')}"`;
+    fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, afterFix: { test: node } }));
+    const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+    assert.equal(prep.ok, true, prep.lines.join('\n'));
+    if (write) process.env.COV_WRITE = '1';
+    try {
+      const checked = laneCheck(p.project);
+      assert.equal(checked.ok, true, checked.lines.join('\n'));
+    } finally { delete process.env.COV_WRITE; }
+    const latest = path.resolve(statePath(p.project, 'integration', 'coverage', 'latest.json'));
+    // The afterFix command was the one asked.
+    assert.deepEqual(fs.readFileSync(path.join(p.root, 'asked.log'), 'utf8').trim().split('\n'), [latest]);
+    assert.deepEqual(coverageEnv(p.project), write ? {} : { HB_TEST_COVERAGE: latest });
+  }
 });

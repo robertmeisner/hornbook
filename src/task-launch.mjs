@@ -372,29 +372,47 @@ export function handoffTaskAttempt(attempt, pid, archon = false) {
   writeJsonAtomic(attempt.file, { ...attempt, owner });
 }
 
-// The POSIX child waits on a pipe before exec, preserving the PID recorded for Archon. Losing the spawning process
-// before the handoff closes the pipe without authorizing the exec. Windows has no exec handoff, so a crash in its
-// spawn/identity window leaves explicit uncertainty until the exact run can be established.
+// POSIX starts go through a /bin/sh gate that waits on fd 3 for "start" before exec, so the program keeps the PID hb
+// recorded and the niceness hb gave the gate. Losing the spawning process before the start closes the pipe without
+// authorizing the exec. Windows has no exec handoff and no lowering.
+const GATE = 'IFS= read -r ready <&3 && [ "$ready" = start ] || exit 1; exec 3<&-; exec "$@"';
+// A program that cannot run starts directly, so Node reports the start failure as before instead of the gate's exit 127.
+const runnable = (bin, env) => (bin.includes('/') ? [bin] : ((env ?? process.env).PATH ?? '').split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, bin)))
+  .some((file) => { try { fs.accessSync(file, fs.constants.X_OK); return fs.statSync(file).isFile(); } catch { return false; } });
+export function spawnGated(bin, args, { stdio = 'pipe', ...opts } = {}) {
+  if (process.platform === 'win32' || !runnable(bin, opts.env)) return spawn(bin, args, { ...opts, stdio, windowsHide: true });
+  const io = typeof stdio === 'string' ? [stdio, stdio, stdio] : stdio;
+  const child = spawn('/bin/sh', ['-c', GATE, 'hb-launch', bin, ...args], { ...opts, stdio: [...io.slice(0, 3), 'pipe'], windowsHide: true });
+  child.stdio[3]?.on('error', () => {});
+  return child;
+}
+
+// Workflow runs give way to hb's own checks (DH-2354): the gated child runs 10 niceness steps below hb, at most 19, before
+// its program's own code runs. Lowering only ever lowers; a child that is gone or refuses still starts at hb's priority.
+export function startLowered(child) {
+  if (validPid(child.pid)) {
+    try { os.setPriority(child.pid, Math.min(os.getPriority() + 10, 19)); } catch { /* starts at hb's own priority */ }
+  }
+  child.stdio[3]?.end('start\n');
+}
+
+// Windows has no exec handoff, so a crash in its spawn/identity window leaves explicit uncertainty until the exact run can
+// be established.
 export function spawnTaskArchon(attempt, bin, args, { cwd, env, detached, engine }) {
   // From 0.19 a held checkout queues by default. Keep the immediate refusal for every ordinary start.
   if (args[0] === 'workflow' && args[1] === 'run' && compareVersions(engine, '0.19.0') >= 0) args = [...args, '--no-wait'];
-  const gated = attempt && process.platform !== 'win32';
-  if (attempt && !gated) writeJsonAtomic(attempt.file, { ...attempt, owner: ownerOf(process.pid), handoff: true });
-  const child = spawn(gated ? '/bin/sh' : bin,
-    gated ? ['-c', 'IFS= read -r ready <&3 && [ "$ready" = start ] || exit 1; exec 3<&-; exec "$@"', 'hb-launch', bin, ...args] : args,
-    { cwd, env, detached, windowsHide: true, stdio: gated ? ['ignore', 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'] });
-  const gate = gated ? child.stdio[3] : null;
-  gate?.on('error', () => {});
+  if (attempt && process.platform === 'win32') writeJsonAtomic(attempt.file, { ...attempt, owner: ownerOf(process.pid), handoff: true });
+  const child = spawnGated(bin, args, { cwd, env, detached, stdio: ['ignore', 'pipe', 'pipe'] });
   if (attempt) {
     try { handoffTaskAttempt(attempt, child.pid ?? process.pid, !!child.pid); }
     catch (error) {
-      gate?.end();
+      child.stdio[3]?.end();
       // Preserve the unresolved evidence and surface the failure through the caller's normal child error path.
       child.once('spawn', () => child.emit('error', error));
       return child;
     }
   }
-  gate?.end('start\n');
+  startLowered(child);
   return child;
 }
 

@@ -34,7 +34,7 @@ test('a copy of hb with no package.json beside src loads the shell and leaves th
   // The lane's program-files install copies bin and src only; loading the shell there must not crash.
   const copy = fs.mkdtempSync(path.join(TEST_TMP, 'hb-github-link-'));
   try {
-    fs.cpSync(new URL('../src', import.meta.url), path.join(copy, 'src'), { recursive: true });
+    for (const dir of ['src', 'components/backlog']) fs.cpSync(new URL(`../${dir}`, import.meta.url), path.join(copy, dir), { recursive: true });
     const bare = await import(pathToFileURL(path.join(copy, 'src/ui-shell.mjs')).href);
     const html = bare.shell([project], project, 'tasks', '<h1>Tasks</h1>', { views: REGISTERED, pagePort: 4000, running: 0 });
     assert.ok(footOf(html).includes('Backlog.md') && !html.includes('Star on GitHub'), 'the shell renders without the link');

@@ -52,7 +52,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
   const url = await pageUrl(out);
   for (const [address, want] of [['/overview', ['overview']], ['/p/shop/overview', ['overview']], ['/p/shop/workflows', ['today', 'runs', 'run-panel', 'run-graph']],
-    ['/p/shop/tasks', ['board']], ['/p/shop/tasks?layout=list', ['rows']]]) {
+    ['/p/shop/tasks?layout=board', ['board']], ['/p/shop/tasks?layout=list', ['rows']]]) {
     const body = await page(url, address);
     assert.deepEqual(parts(body), want, `${address} has its live part`);
     assert.ok(script(body), `${address} carries the live script`);
@@ -61,7 +61,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   const listed = await page(url, '/p/shop/workflows');
   assert.match(listed, /<tr data-run="[^"]+" data-key="run:[^"]+"/, 'each run row is keyed');
   assert.ok(listed.indexOf('class="run-filter"') < listed.indexOf('data-live="runs"') && listed.indexOf('class="run-filter"') > listed.indexOf('data-live="today"'), 'the filter form sits outside the live parts');
-  const board = await page(url, '/p/shop/tasks');
+  const board = await page(url, '/p/shop/tasks?layout=board');
   assert.match(board, /<div class="stage-scroll"[^>]*><div data-live="board">/, 'the board updates inside its scroll box');
   assert.ok(board.indexOf('class="tasks-bar"') < board.indexOf('data-live="board"') && board.indexOf('class="stage-tabs"') < board.indexOf('data-live="board"'), 'the Find bar and stage buttons stay outside');
   const address = `/p/shop/workflows/run/${ID}`;
@@ -142,7 +142,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   const finished = await page(url, address);
   assert.ok(/<h1>.*Passed/.test(finished));
   assert.deepEqual(parts(finished), []);
-  for (const address of [`/p/shop/workflows/run/${settled}`, '/p/shop/tasks?links=1']) {
+  for (const address of [`/p/shop/workflows/run/${settled}`, '/p/shop/tasks?links=1', '/p/shop/tasks']) {
     const body = await page(url, address);
     assert.deepEqual(parts(body), [], `${address} has no live part`);
     assert.ok(!script(body) && !body.includes('id="live-status"'), `${address} carries no live script or status line`);

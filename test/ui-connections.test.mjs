@@ -366,6 +366,11 @@ test('the Connections body carries one inline script, keyboard buttons for Zoom 
   assert.match(STYLE, /\.conn-scroll\.pannable\{[^}]*overflow:hidden;[^}]*touch-action:none;[^}]*cursor:grab/);
 });
 
+// DH-2353: on a 390-pixel phone the Open link broke 'DH-' from its number.
+test('DH-2353: the Open link of the selection bar never breaks inside, so a task id stays on one line', () => {
+  assert.match(STYLE, /(?:^|[},\n])\.conn-open\{[^}]*white-space:nowrap/);
+});
+
 test('a drag of more than 4 pixels pans the viewBox by the distance in diagram units; a press without it does not', () => {
   const { scroll, svg, node, box, first } = live();
   const b0 = box();

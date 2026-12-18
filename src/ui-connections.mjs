@@ -440,7 +440,7 @@ export const LINKS_STYLE = `
 .conn-zoom:hover{border-color:var(--accent);color:var(--accent)}
 .conn-zoom:focus-visible,.conn-open:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .conn-selection{margin:0;font-size:var(--text-sm);color:var(--muted)}
-.conn-open{font-weight:600;color:var(--accent)}
+.conn-open{font-weight:600;color:var(--accent);white-space:nowrap}
 .edge path,.conn-legend line{fill:none;stroke-width:1.6}
 .edge-parent path,line.edge-parent{stroke:var(--muted)}
 .edge-dependency path,line.edge-dependency{stroke:var(--text);stroke-dasharray:7 4}

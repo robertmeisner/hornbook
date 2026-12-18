@@ -1,6 +1,6 @@
 # Hornbook guide: landing
 
-This page covers the acceptance packet and its criterion command results, the integration target, work delivered outside the workflows, protected branches, `hb deliver --batch` and landing on a private workflow remote.
+This page covers the acceptance packet and its criterion command results, the integration target, work delivered outside the workflows, protected branches, `hb deliver --batch`, landing privacy and landing on a private workflow remote.
 
 ### Acceptance packet
 
@@ -109,6 +109,10 @@ hb promote APP-3 APP-4 --to main
   - the check fails, or a lane command is refused: the next step `hb lane status` prints. See [early retries and failure advice](parallel.md#integrating-several-tasks-in-one-batch).
 
   The CLI exits 1 in each of these cases. No task reaching VERIFY also gives `blocked`, with no lane.
+
+### Landing privacy
+
+A project that lists `integration.commitEmails` has each landing stop on a commit under an unlisted address or a line that adds a private address, home-folder path or host name; see [landing privacy](landing-privacy.md).
 
 ### Landing on a private workflow remote
 

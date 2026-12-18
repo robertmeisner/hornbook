@@ -1,0 +1,24 @@
+# Hornbook guide: Landing privacy
+
+A landing can stop work that would publish a private e-mail address, a home-folder path or the machine's name. This page says how a project turns the check on, what it stops and what to do next.
+
+**Turning it on.** Two settings in `hornbook.json` decide it, read at origin's tip of the integration branch, as `integration.allow` is, so a task branch cannot change them for its own landing:
+
+- `integration.commitEmails`: the exact addresses commits may be made under, for example a GitHub no-reply address. Absent or empty, nothing is checked and landings work as before. Addresses compare regardless of case, and hb's own identities (`hb-integrate@localhost`, `hb-conflict@localhost`, `hb@localhost`) are always allowed.
+- `integration.commitEmailsSince`: an ISO 8601 UTC time such as `2026-12-18T18:00:00Z`. A commit whose committer time is earlier is not checked for its address, so commits made before a project switched addresses still land.
+
+A value that is not a list of non-empty strings, or not a UTC time, stops the landing naming the setting.
+
+**What is checked.** `hb lane land` (also under `hb pump --land`) checks the lane before it pushes, and the hornbook-integrate finish checks its candidate before its push intent, both after the `integration.allow` read:
+
+- each new commit's author and committer address, against `integration.commitEmails`;
+- each line the landing adds (`git diff -U0`; binary files and `docs/costs.md` are skipped) for a private e-mail address or a home-folder path, by the rules of `scripts/scan-private-material.mjs` (shipped in `src/private-material.mjs`), and for the landing machine's host name: its first label as a whole word regardless of case, never `localhost`. Lines already on the integration branch are not checked.
+
+**When it stops.** Nothing is pushed or recorded. The lane prints, and the finish refuses with `private-material`, one line per finding: `commit <short hash>: its author address is not in integration.commitEmails`, or `<file>:<line>: <rule>` with the line number in the new file and the rule `email`, `home-path` or `host-name`. The private value is never printed. The last line says what to do next:
+
+- for a commit, the coordinator decides how it is made again under a listed address on its task branch (for example a rebase with `--reset-author`, after which the changed head is reviewed again), or adds the address to `integration.commitEmails` through a task;
+- for a line, remove the value from it on the task branch.
+
+A landing that passes prints one line: `privacy check: <n> commit(s) and <m> changed file(s) checked; no unlisted address or private material`.
+
+**hb doctor.** When `hornbook.json` at the local `origin/<integration>` ref (as last fetched; doctor does not fetch) sets `integration.commitEmails`, `hb doctor` warns once when the main checkout's git `user.email` is unset or not listed, naming the folder and the setting but not the address. Archon's workspace `source` folder links to the main checkout, so runs commit under that checkout's setting.

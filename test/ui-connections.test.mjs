@@ -356,7 +356,8 @@ test('the Connections body carries one inline script, keyboard buttons for Zoom 
   const { body } = render(FOCUS_TASKS);
   assert.deepEqual(body.match(/<script\b[^>]*>/g), ['<script>'], 'exactly one script, with no src');
   for (const name of ['Zoom in', 'Zoom out', 'Fit']) assert.match(body, new RegExp(`<button type="button"[^>]*>${name}</button>`), `${name} is a button the keyboard reaches`);
-  assert.match(body, /<p class="conn-selection"[^>]*><span class="conn-name"><\/span> <a class="conn-open"><\/a><\/p>/, 'a selection bar with the task name and its Open link');
+  assert.match(body, /<p class="conn-selection"[^>]*><a class="conn-open"><\/a><\/p>/, 'a selection bar that is one link, the task\'s id and title');
+  assert.ok(!body.includes('conn-name'), 'no separate name span');
   assert.match(body, /<div class="conn-bar" hidden>/, 'the bar is hidden until the script runs, so a page without scripting is unchanged');
   assert.ok(!/https?:\/\/(?!www\.w3\.org\/2000\/svg)/.test(body), 'no outside address');
   assert.equal(render([]).body.includes('<script'), false, 'no diagram, no script');
@@ -366,9 +367,11 @@ test('the Connections body carries one inline script, keyboard buttons for Zoom 
   assert.match(STYLE, /\.conn-scroll\.pannable\{[^}]*overflow:hidden;[^}]*touch-action:none;[^}]*cursor:grab/);
 });
 
-// DH-2353: on a 390-pixel phone the Open link broke 'DH-' from its number.
-test('DH-2353: the Open link of the selection bar never breaks inside, so a task id stays on one line', () => {
-  assert.match(STYLE, /(?:^|[},\n])\.conn-open\{[^}]*white-space:nowrap/);
+// DH-2362 (replaces DH-2353's nowrap case): the link is the task's id and title, so a long title wraps on a phone.
+test('DH-2362: the selection bar\'s link may wrap, so a long title stays inside a phone screen', () => {
+  const rule = STYLE.match(/(?:^|[},\n])\.conn-open\{[^}]*\}/);
+  assert.ok(rule, 'the link has its own rule');
+  assert.ok(!/white-space:nowrap/.test(rule[0]), `no nowrap in ${rule[0]}`);
 });
 
 test('a drag of more than 4 pixels pans the viewBox by the distance in diagram units; a press without it does not', () => {
@@ -688,16 +691,20 @@ test('the link ends on one side of a card take distinct heights at least 11 unit
   assert.equal(new Set(ends.map((e) => e.labels[0])).size, 6, 'so no two blocks labels share a height');
 });
 
-test('a plain click on a task is prevented and names it in the bar with its Open link; a modified or middle click is left alone', () => {
+test('a plain click on a task is prevented and names it in the bar as one link, its id and title; a modified or middle click is left alone', () => {
   const { svg, node, open, doc } = live();
   for (const mod of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true }, { button: 1 }]) {
     assert.equal(fire(node('DH-3'), 'click', mod), false, `${JSON.stringify(mod)} reaches the task's detail`);
     assert.ok(!svg.classList.contains('has-selection') && !node('DH-3').classList.contains('selected'), `${JSON.stringify(mod)} selects nothing`);
   }
   assert.equal(fire(node('DH-3'), 'click'), true, 'a plain click selects instead of following the link');
-  assert.equal(open.getAttribute('href'), '/p/shop/tasks?task=DH-3&amp;done=all', 'Open keeps the Links layout and the Done choice');
-  assert.equal(open.textContent, 'Open DH-3');
-  assert.equal(doc.querySelector('.conn-name').textContent, 'DH-3: Focus');
+  assert.equal(open.getAttribute('href'), '/p/shop/tasks?task=DH-3&amp;done=all', 'the link keeps the Links layout and the Done choice');
+  assert.equal(open.textContent, node('DH-3').getAttribute('aria-label'), 'the link reads as the card\'s name');
+  assert.equal(open.textContent, 'DH-3: Focus');
+  const bar = doc.querySelector('.conn-selection');
+  assert.deepEqual(bar.children.map((k) => k.tag), ['a'], 'the line holds one link and nothing else');
+  assert.equal(doc.querySelector('.conn-name'), null, 'no name span');
+  assert.ok(!open.textContent.startsWith('Open '), 'no Open text');
 });
 
 test('Help and the guide describe moving, zooming and highlighting the whole path of the Tasks Links diagram', () => {
@@ -922,7 +929,7 @@ test('DH-1442: the chosen task starts selected with its path lit, finished tasks
   for (const id of ['DH-1', 'DH-2', 'DH-4']) assert.ok(!node(id).classList.contains('faded'), `${id} is lit`);
   for (const pair of ['DH-3>DH-1', 'DH-1>DH-2']) assert.ok(!edge(pair).classList.contains('faded'), `${pair} is lit`);
   assert.equal(selection.hidden, false, 'the bar names it');
-  assert.equal(open.textContent, 'Open DH-3');
+  assert.equal(open.textContent, node('DH-3').getAttribute('aria-label'), 'the link reads as the card\'s name');
   const none = live(HISTORY_8, {});
   assert.ok(!none.svg.classList.contains('has-selection') && none.svg.getAttribute('data-selected') === null, 'no chosen task: no selection');
   const gone = render(HISTORY_8, { selected: 'DH-9' }).body;

@@ -298,6 +298,28 @@ test('a task the failed check names stays held after the integration branch move
   assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane check', 'lane land'], p.lines.join('\n'));
 });
 
+// DH-2377: a task the bisect names but marks possibly flaky is held against the lane's start, as an unnamed failure is,
+// and the NEEDS COORDINATOR line carries the lane's `possibly flaky:` line in place of a reject route.
+test('a possibly flaky task is said to be possibly flaky and joins a lane again once the integration branch moves', async () => {
+  const file = 'test/flaky.test.mjs', flaky = `possibly flaky: DH-2: ${file} fails first at its merge, but its change touches neither ${file} nor a file it imports; no reject is suggested: try the lane again after main moves`;
+  let head = 'b'.repeat(40);
+  const failing = { ok: false, suspects: ['DH-2'], bisect: { file, task: 'DH-2', merge: 'DH-2-merge', possiblyFlaky: true }, lines: [`bisected: ${file} passes alone at the lane's base and fails first at the merge of DH-2 (DH-2-merge)`, flaky] };
+  const p = project({ verify: ['DH-1', 'DH-2'], checks: [failing], stepBase: () => head });
+  p.io.integrationHead = () => head;
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1 DH-2', 'lane check', 'lane drop']);
+  assert.equal(p.needs().length, 1, p.lines.join('\n'));
+  assert.ok(p.needs()[0].includes(flaky), p.needs()[0]);
+  assert.doesNotMatch(p.needs()[0], /hb task reject/);
+  p.calls.length = 0;
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane check', 'lane land'], p.lines.join('\n'));
+  p.calls.length = 0;
+  head = 'c'.repeat(40);
+  await p.cycle(true);
+  assert.ok(p.lanes()[0]?.startsWith('lane prep') && p.lanes()[0].split(' ').includes('DH-2'), p.lines.join('\n'));
+});
+
 test('refused before the suite: an existing lane, or a task whose PO and coordinator the actor is not, gets no prep or check and one line', async () => {
   const existing = project({ lane: { id: 'lane-old', steps: [{ task: 'DH-1' }] } });
   await existing.cycle(true);

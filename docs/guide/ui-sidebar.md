@@ -14,7 +14,7 @@ The All projects Overview (`/overview`) shows no cues: its menu entries open one
 
 ## Fold the menu
 
-On a window wider than a phone, the button beside the logo folds the menu into a narrow strip of the logo and each link's icon, and the page uses the width it frees. Point at an icon to see its view's name; screen readers still read the name. The Workflows number stays as a small mark on its icon. The project picker, theme switch, computer load and address row are hidden until you press the same button to open the menu again. Your browser remembers the choice across pages and reloads. On a phone the Menu button works as before.
+On a window wider than a phone, the button beside the logo folds the menu into a narrow strip of the logo and each link's icon, and the page uses the width it frees. Point at an icon to see its view's name; screen readers still read the name. The Workflows number stays as a small mark on its icon. The project picker, theme switch, computer load and address row are hidden until you press the same button to open the menu again. The menu folds and opens with a short animation: it narrows or widens while the page follows, the link names fade, and the button glides to its new place. A page that opens already folded does not animate, and with reduced motion enabled the change is instant. Your browser remembers the choice across pages and reloads. On a phone the Menu button works as before.
 
 ## Project name and logo
 

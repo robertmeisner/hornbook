@@ -67,14 +67,32 @@ const GREEN_DARK = '--bg:#0b1714;--panel:#11211d;--panel-2:#172b26;--line:#24403
 // DH-2370: the menu fold, run in the theme switch's head script, so a stored fold (`hb-menu`) marks the root before the
 // body is parsed and the first layout is already folded; the style folds only wider than the 760 px phone breakpoint. Each
 // sync names the button and, while folded, gives every menu link its name as a title (a console link keeps its hint).
-const FOLD_SCRIPT = `(function(){var K='hb-menu',d=document,r=d.documentElement;
+// DH-2379: a click, wider than a phone and without reduced motion, marks the root `data-menu-moving` for 200 ms: the grid
+// column moves from its old to its new width, the button glides from its measured old box (first, last, invert, play),
+// the link names fade and the parts the fold hides fade and collapse. The page's first layout runs none of it.
+const FOLD_HIDES = '.project-switcher,.side-body .host-load,.sidebar .menu,.theme-switch,.foot-row,.sidebar .ext';
+const FOLD_LINKS = '.section-link,.foot-link,.console-link';
+const FOLD_SCRIPT = `(function(){var K='hb-menu',d=document,r=d.documentElement,run=[];
 try{if(localStorage.getItem(K)==='folded')r.setAttribute('data-menu','folded')}catch(e){}
 function sync(){var f=r.getAttribute('data-menu')==='folded',t=f?'Open the menu':'Fold the menu',b=d.querySelectorAll('#fold-button')[0],a=d.querySelectorAll('.sidebar .section-link,.sidebar .foot-link,.sidebar .console-link');
 if(b){b.setAttribute('aria-expanded',String(!f));b.setAttribute('aria-label',t);b.title=t}
 for(var i=0;i<a.length;i++){var l=a[i],s=l.dataset;if(s.tip==null){s.tip=l.getAttribute('title')||'';s.name=[].filter.call(l.childNodes,function(n){return n.nodeType===3}).map(function(n){return n.textContent}).join('').trim()}
 var w=f?s.name+(s.tip?' · '+s.tip:''):s.tip;if(w)l.title=w;else l.removeAttribute('title')}}
 d.addEventListener('DOMContentLoaded',sync);
-d.addEventListener('click',function(e){if(!(e.target&&e.target.closest&&e.target.closest('#fold-button')))return;var f=r.getAttribute('data-menu')!=='folded';if(f)r.setAttribute('data-menu','folded');else r.removeAttribute('data-menu');sync();try{if(f)localStorage.setItem(K,'folded');else localStorage.removeItem(K)}catch(e){}});})();`;
+function parts(){var a=[],l=d.querySelectorAll('${FOLD_HIDES}'),i,e,s,g;for(i=0;i<l.length;i++){e=l[i];if(!e.getClientRects().length)continue;s=getComputedStyle(e);for(g=e.parentNode;getComputedStyle(g).display==='contents';g=g.parentNode);
+a.push([e,{opacity:1,height:e.offsetHeight+'px',paddingTop:s.paddingTop,paddingBottom:s.paddingBottom,borderTopWidth:s.borderTopWidth,borderBottomWidth:s.borderBottomWidth,marginTop:s.marginTop,marginBottom:s.marginBottom},{opacity:0,height:'0px',paddingTop:'0px',paddingBottom:'0px',borderTopWidth:'0px',borderBottomWidth:'0px',marginTop:'0px',marginBottom:-(parseFloat(getComputedStyle(g).rowGap)||0)+'px'}])}return a}
+function move(f){var b=d.getElementById('fold-button'),app=d.querySelector('.app'),go=!!(b&&app&&app.animate)&&matchMedia('(min-width:761px) and (prefers-reduced-motion:no-preference)').matches,first,from,h,last,o,p,i,done;
+if(go){first=b.getBoundingClientRect();from=getComputedStyle(app).gridTemplateColumns;h=b.parentNode.offsetHeight}
+for(i=0;i<run.length;i++)run[i].cancel();run=[];
+if(go)r.setAttribute('data-menu-moving','');else r.removeAttribute('data-menu-moving');
+if(f)r.setAttribute('data-menu','folded');else r.removeAttribute('data-menu');sync();if(!go)return;
+o={duration:200,easing:'cubic-bezier(.2,.8,.2,1)',fill:'forwards'};if(!f)p=parts();
+run.push(app.animate({gridTemplateColumns:[from,getComputedStyle(app).gridTemplateColumns]},o),b.parentNode.animate({marginBottom:[h-b.parentNode.offsetHeight+'px','0px']},o),d.querySelector('.sidebar').animate([{'--menu-names':0,offset:f?1:0}],o));
+last=b.getBoundingClientRect();if(f)p=parts();
+run.push(b.animate({transform:['translate('+(first.left-last.left)+'px,'+(first.top-last.top)+'px)','none']},o));
+for(i=0;i<p.length;i++)run.push(p[i][0].animate(f?[p[i][1],p[i][2]]:[p[i][2],p[i][1]],o));
+done=run;Promise.all(run.map(function(a){return a.finished})).then(function(){if(run!==done)return;r.removeAttribute('data-menu-moving');for(i=0;i<run.length;i++)run[i].cancel();run=[]},function(){})}
+d.addEventListener('click',function(e){if(!(e.target&&e.target.closest&&e.target.closest('#fold-button')))return;var f=r.getAttribute('data-menu')!=='folded';move(f);try{if(f)localStorage.setItem(K,'folded');else localStorage.removeItem(K)}catch(e){}});})();`;
 
 // DH-1381: the theme switch. It runs in the head before the style, so the first paint already has the stored theme;
 // DH-1569: a missing, unknown (the old System included) or blocked value sets none, so the neutral palette follows the
@@ -177,17 +195,29 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 .brand-row .brand{flex:1 1 auto;min-width:0}
 .fold-button{display:none;flex:none;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--muted);cursor:pointer}
 .fold-button:hover{background:var(--glass-2);color:var(--text)}
+@property --menu-names{syntax:'<number>';inherits:true;initial-value:1}
 /* Folded, the menu is a 64 px strip of the logo mark and the link icons; a count sits as a small mark on its
    icon. Font size 0 hides the words but keeps them as the links' names. */
 @media (min-width:761px){.fold-button{display:inline-flex}
 :root[data-menu=folded] .app{grid-template-columns:64px minmax(0,1fr)}
 :root[data-menu=folded] .sidebar{padding-inline:8px}
-:root[data-menu=folded] .brand-row{flex-direction:column;gap:var(--space-2)}
+:root[data-menu=folded] .brand-row{flex-direction:column;gap:var(--space-2);width:47px}
 :root[data-menu=folded] .brand{gap:0;padding:0;font-size:0}
 :root[data-menu=folded] .fold-button .icon{transform:scaleX(-1)}
-:root[data-menu=folded] :is(.project-switcher,.side-body .host-load,.sidebar .menu,.theme-switch,.foot-row,.sidebar .ext){display:none}
-:root[data-menu=folded] :is(.section-link,.foot-link,.console-link){position:relative;justify-content:center;gap:0;padding-inline:0;font-size:0}
-:root[data-menu=folded] .nav-cue{position:absolute;top:-2px;right:-2px;margin:0;padding:0 var(--space-1)}}
+:root[data-menu=folded]:not([data-menu-moving]) :is(${FOLD_HIDES}){display:none}
+:root[data-menu=folded] :is(${FOLD_LINKS}){position:relative}
+:root[data-menu=folded]:not([data-menu-moving]) :is(${FOLD_LINKS}){justify-content:center;gap:0;padding-inline:0;font-size:0}
+:root[data-menu=folded] .nav-cue{position:absolute;top:-2px;right:-2px;margin:0;padding:0 var(--space-1)}
+/* DH-2379: the logo row keeps the strip's content width (64 px less padding and border), so the logo stays put while the
+   strip narrows. While it folds, the names (their line height and colour follow --menu-names from 1 to 0) and the parts
+   it hides stay, clipped and fading, with each icon at its folded place. */
+:root[data-menu-moving] .sidebar{overflow-x:hidden}
+:root[data-menu-moving] :is(.brand,${FOLD_LINKS}){white-space:nowrap}
+:root[data-menu-moving] :is(.brand,${FOLD_HIDES}){overflow:hidden}
+:root[data-menu-moving] :is(${FOLD_LINKS}){-webkit-text-fill-color:color-mix(in srgb,currentcolor calc(var(--menu-names) * 100%),transparent);line-height:calc(1.5 * var(--menu-names))}
+:root[data-menu-moving] :is(${FOLD_LINKS}) svg{flex:none}
+:root[data-menu=folded][data-menu-moving] :is(${FOLD_LINKS}){padding-left:16px}
+:root[data-menu-moving] .fold-button .icon{transition:transform .2s var(--ease)}}
 .side-body{display:contents}
 .menu-button{display:none;align-items:center;gap:6px;min-height:36px;padding:4px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel);color:var(--text);font:inherit;font-weight:600;cursor:pointer}
 .project-switcher{display:flex;flex-direction:column;gap:5px;padding:0 4px;font-size:var(--text-xs);font-weight:var(--weight-strong);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}

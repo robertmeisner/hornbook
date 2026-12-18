@@ -78,6 +78,28 @@ async function linkNames(browser, sessionId) {
   return nodes.filter((n) => n.role?.value === 'link' && !n.ignored).map((n) => n.name?.value ?? '');
 }
 const features = [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' }];
+const motion = [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'no-preference' }];
+const clear = `try{localStorage.removeItem('hb-menu')}catch(e){}`;
+// DH-2379: runs in the drawn page: the finite animations on the grid and in the menu (a live dot's endless pulse and
+// the backdrop's drift are not the fold's).
+function menuAnimations() {
+  const app = document.querySelector('.app');
+  return document.getAnimations().filter((a) => { const t = a.effect?.target; return t && (t === app || t.closest?.('.sidebar')) && Number.isFinite(a.effect.getComputedTiming().endTime); });
+}
+// Clicks the fold button, holds every animation the click started at its middle and measures, then ends them; the
+// sidebar's width and the button's box before, halfway and after, and whether the root is still marked as moving.
+const glide = `(() => {
+  const box = () => { const s = document.querySelector('.sidebar').getBoundingClientRect(), b = document.getElementById('fold-button').getBoundingClientRect(); return { sidebar: s.width, left: b.left, top: b.top }; };
+  const start = box();
+  document.getElementById('fold-button').click();
+  const mine = (${menuAnimations})();
+  for (const a of mine) { a.pause(); a.currentTime = a.effect.getComputedTiming().endTime / 2; }
+  const mid = box(), moving = document.documentElement.hasAttribute('data-menu-moving');
+  for (const a of mine) a.finish();
+  return Promise.all(mine.map((a) => a.finished)).then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    .then(() => ({ start, mid, end: box(), count: mine.length, moving, after: document.documentElement.hasAttribute('data-menu-moving') }));
+})()`;
+const between = (v, a, b, what) => assert.ok(v > Math.min(a, b) && v < Math.max(a, b), `${what} ${v} lies strictly between ${a} and ${b}`);
 
 let lookup;
 try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
@@ -158,5 +180,44 @@ new MutationObserver((list, o) => { for (const m of list) for (const n of m.adde
       return { inside: b.left >= s.left && b.right <= s.right, scrolls: side.scrollWidth > side.clientWidth };
     })()`));
     assert.deepEqual(fit, { inside: true, scrolls: false }, 'the fold button is inside the menu and the menu does not scroll sideways');
+  });
+
+  test('at 1440 px a click narrows the menu over its animation while the button glides under the logo, and opening reverses both', async () => {
+    if (lookup.error) throw lookup.error;
+    const seen = await withPage(browser, url, { width: 1440, features: motion, preload: clear }, async ({ evaluate }) => {
+      const open = await evaluate(`(${layout})()`);
+      const fold = await evaluate(glide);
+      const folded = await evaluate(`(${layout})()`);
+      const unfold = await evaluate(glide);
+      const reopened = await evaluate(`(${layout})()`);
+      return { open, fold, folded, unfold, reopened };
+    });
+    const instant = await withPage(browser, url, { width: 1440, features, preload: clear }, ({ evaluate }) => evaluate(click('#fold-button')));
+    const { open, fold, folded, unfold, reopened } = seen;
+    for (const [name, run] of [['folding', fold], ['opening', unfold]]) {
+      assert.ok(run.count >= 3, `${name} runs the grid's, the button's and the names' animations: ${run.count}`);
+      assert.ok(run.moving && !run.after, `the root is marked as moving only while ${name}`);
+      between(run.mid.sidebar, run.start.sidebar, run.end.sidebar, `halfway through ${name}, the sidebar's width`);
+      between(run.mid.left, run.start.left, run.end.left, `halfway through ${name}, the button's left`);
+      between(run.mid.top, run.start.top, run.end.top, `halfway through ${name}, the button's top`);
+    }
+    assert.ok(fold.end.top > fold.start.top && fold.end.left < fold.start.left, 'folding moves the button from beside the logo to under it');
+    assert.deepEqual(folded, instant, 'once folding ends, the layout equals the one an instant fold gives');
+    assert.deepEqual(reopened, open, 'once opening ends, the layout equals the first one');
+  });
+
+  test('a page that opens folded runs no animation on the menu, and with reduced motion a click folds it at once', async () => {
+    if (lookup.error) throw lookup.error;
+    const preload = `try{localStorage.setItem('hb-menu','folded')}catch(e){}
+document.addEventListener('DOMContentLoaded', () => { window.first = { width: document.querySelector('.sidebar').getBoundingClientRect().width, running: (${menuAnimations})().length }; });`;
+    const stored = await withPage(browser, url, { width: 1440, features: motion, preload }, ({ evaluate }) => evaluate(`({ first: window.first, running: (${menuAnimations})().length })`));
+    assert.ok(stored.first.width <= 72, `the menu is folded at first layout: ${stored.first.width}`);
+    assert.deepEqual([stored.first.running, stored.running], [0, 0], 'no animation runs on the menu or the grid');
+    const reduced = await withPage(browser, url, { width: 1440, features, preload: clear }, ({ evaluate }) => evaluate(`(() => {
+      document.getElementById('fold-button').click();
+      return { width: document.querySelector('.sidebar').getBoundingClientRect().width, running: (${menuAnimations})().length, moving: document.documentElement.hasAttribute('data-menu-moving') };
+    })()`));
+    assert.ok(reduced.width <= 72, `the sidebar has its folded width right after the click: ${reduced.width}`);
+    assert.deepEqual([reduced.running, reduced.moving], [0, false], 'no animation runs and the root is not marked as moving');
   });
 });

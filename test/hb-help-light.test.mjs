@@ -9,6 +9,13 @@ import { TEST_TMP } from './temp-root.mjs';
 
 const root = fs.realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 const answers = JSON.parse(fs.readFileSync(new URL('./fixtures/hb-help-light.json', import.meta.url)));
+// `hb task help new` forwards to the project's pinned script (.hornbook/bin), which a release activation moves; the frozen
+// answer belongs to the source script, and the forwarded one is the pinned script's own (DH-2361).
+const taskHelp = script => {
+  const { stdout, stderr, status } = spawnSync(process.execPath, [script, 'help', 'new'], { windowsHide: true, cwd: root, encoding: 'utf8' });
+  return { stdout, stderr, status };
+};
+const pinned = taskHelp(path.join(root, '.hornbook/bin/task.mjs'));
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).version;
 const git = (...args) => execFileSync('git', args, { windowsHide: true, cwd: root, encoding: 'utf8' }).trim();
 const revision = git('status', '--porcelain', '--', 'bin', 'src', 'components/backlog/lib', 'package.json') ? 'unknown' : git('rev-parse', 'HEAD');
@@ -57,10 +64,14 @@ function trace(cwd, args) {
   return { stdout, stderr, status, modules, ui, bench };
 }
 
+test('the source task script keeps the frozen task help answer', () => {
+  assert.deepEqual(taskHelp(path.join(root, 'components/backlog/task.mjs')), answers['help task new']);
+});
+
 test('forwarded task help stays light while ordinary tasks load the full CLI before project checks', () => {
   for (const args of [['help', 'new'], ['new', '--help']]) {
     const { stdout, stderr, status, ui, bench } = trace(root, ['task', ...args]);
-    assert.deepEqual({ stdout, stderr, status }, answers['help task new']);
+    assert.deepEqual({ stdout, stderr, status }, pinned);
     assert.equal(ui + bench, 0);
   }
   // An empty project exercises startup without depending on the checkout's live backlog.
@@ -83,7 +94,7 @@ test('help and version keep their answers without loading dashboard or benchmark
     if (cwd === root) commands.push('', 'help', 'help run', 'run --help', 'help task new', 'help nosuch');
     for (const command of commands) {
       const { stdout, stderr, status, modules, ui, bench } = trace(cwd, command ? command.split(' ') : []);
-      const expected = answers[command === 'run --help' ? 'help run' : command === 'help' || !command ? '--help' : command];
+      const expected = command === 'help task new' ? pinned : answers[command === 'run --help' ? 'help run' : command === 'help' || !command ? '--help' : command];
       const expand = s => s.replaceAll('{root}', cwd).replaceAll('{version}', version).replaceAll('{revision}', cwd === root ? revision : 'unknown');
       assert.deepEqual({ status, stdout, stderr }, { status: expected.status, stdout: expand(expected.stdout), stderr: expand(expected.stderr) }, command);
       const summary = `${cwd === root ? 'checkout' : 'packed'} hb ${command}: ${modules.size} modules, ${ui} UI, ${bench} benchmark`;

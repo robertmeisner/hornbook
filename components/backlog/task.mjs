@@ -877,7 +877,7 @@ const HELP = `usage: task.mjs <command> [args]
   docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--initial-prefix DH] [--adopt]
                                        create or adopt the ledger and the backlog/ checkout; --prefix sets it while the ledger holds no task, --initial-prefix only when creating
-  new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?, priority?} (priority: high, medium or low)
+  new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?, priority?, scope?, excluded?, plan?, acceptance?, dod?, environment?, permissions?, paths?} (priority: high, medium or low; acceptance, dod and paths: arrays of one-line strings)
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
                                        add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>;
                                        Open Questions and Implementation Notes are edited and saved without a new task version

@@ -19,9 +19,9 @@ function homePath(line) {
   return false;
 }
 
-function email(line) {
+function email(line, allowed) {
   for (const m of line.matchAll(EMAIL)) {
-    if (PUBLIC_DOMAIN.test(m[2])) continue;
+    if (PUBLIC_DOMAIN.test(m[2]) || allowed(m[0])) continue;
     // The user part of a `<scheme>://user@host` URL, ssh://git@host/ included.
     const token = line.slice(0, m.index).split(/[\s'"`(<\[]/).pop();
     if (token.includes('://')) continue;
@@ -46,12 +46,12 @@ export function hostMatcher(host) {
   return !label || label.toLowerCase() === 'localhost' ? () => false : termMatcher([label]);
 }
 
-// Categories found per line of a text: [{ line, category }], no values.
-export function scanText(text, term = () => false, host = () => false) {
+// Categories found per line of a text: [{ line, category }], no values. `allowed(address)` true skips an address (DH-2385).
+export function scanText(text, term = () => false, host = () => false, allowed = () => false) {
   const found = [];
   text.split(/\r?\n/).forEach((line, i) => {
     if (homePath(line)) found.push({ line: i + 1, category: 'home-path' });
-    if (email(line)) found.push({ line: i + 1, category: 'email' });
+    if (email(line, allowed)) found.push({ line: i + 1, category: 'email' });
     if (term(line)) found.push({ line: i + 1, category: 'term' });
     if (host(line)) found.push({ line: i + 1, category: 'host-name' });
   });

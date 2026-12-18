@@ -20,7 +20,7 @@ import { missingPointer, pointerAdvice } from './brief.mjs';
 import { partsOf, thisHb, versionsOf } from './changes.mjs';
 import { integrationBranch, pendingIntegrationRelease } from './session.mjs';
 import { appWorktrees, routeIntegration } from './app-worktrees.mjs';
-import { commitEmailSettings } from './landing-privacy.mjs';
+import { commitEmailSettings, emailAllowed } from './landing-privacy.mjs';
 
 // What is shared and what the project pins, said where the versions are shown.
 export const SPLIT = 'hb itself is one program, shared on the machine or kept per project. The active release pins the parts below, including the task script that runs every hb task command. Runs, deliveries and lanes use the verified retained host of their release. hb lane land can finish a checked lane through the verified active-release host after the usual orientation and landing checks.';
@@ -128,7 +128,7 @@ export function commitIdentityWarning(project, integration, email) {
   if (!integration) return null;
   const { emails } = commitEmailSettings(project, `refs/remotes/origin/${integration}`);
   const address = String(email ?? '').trim().toLowerCase();
-  if (!emails || (address && emails.includes(address))) return null;
+  if (!emails || (address && emailAllowed(emails, address))) return null;
   return `the commit address git uses in ${project} (user.email) is ${address ? 'not one' : 'unset, not one'} integration.commitEmails at origin/${integration} lists, so a landing stops on commits made here; set a listed address in this checkout's own git configuration with git config user.email`;
 }
 

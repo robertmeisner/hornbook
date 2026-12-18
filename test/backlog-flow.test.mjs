@@ -162,7 +162,7 @@ describe('backlog flow', () => {
     assert.ok(rules.has('needs-label'));
     assert.ok(rules.has('stale'));
     fs.writeFileSync(path.join(ruleDir, 'dup.mjs'), "export default { id: 'stale', check: () => [] };\n");
-    assert.match(task(project, ['groom'], { fail: true }), /duplicate grooming rule stale/);
+    assert.match(task(project, ['groom', '--now', now], { fail: true }), /duplicate grooming rule stale/);
   });
 
 

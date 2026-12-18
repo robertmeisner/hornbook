@@ -41,7 +41,7 @@ function attest(project) {
 }
 
 const live = { schema: 1, pid: process.pid, land: true, endedReason: null };
-const endedPid = () => spawnSync(process.execPath, ['-e', '']).pid;
+const endedPid = () => spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
 
 test('with a landing pump running the attest says the pump lands the task, names no hb deliver step, and --json has next "pump"', () => {
   const project = reviewedFastLaneTask();

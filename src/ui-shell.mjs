@@ -1,6 +1,7 @@
 // The hb ui page frame (DH-1278): the base style, brand, project switcher, nav and `shell`. It follows the owner's
 // mockups (DH-1259): Hornbook brand, project switcher, nav in a fixed order, a footer with the page address, Help and
 // the console link, and a top bar with the breadcrumb and live counters.
+import fs from 'node:fs';
 import { BRAND_MARK } from './ui-brand-mark.mjs';
 import { NAV_ORDER, dash, escapeHtml as escape, repeatsBacklog } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
@@ -21,8 +22,15 @@ const ICONS = {
   console: '<svg class="icon glyph-console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
   menu: '<svg class="icon glyph-menu" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>',
   fold: '<svg class="icon glyph-fold" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M6 2.75v10.5M10.6 6.1 8.7 8l1.9 1.9"/></svg>',
+  star: '<svg class="icon glyph-star" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m8 1.9 1.85 3.75 4.15.6-3 2.92.7 4.13L8 11.35 4.3 13.3l.7-4.13-3-2.92 4.15-.6z"/></svg>',
   board: '<svg class="icon glyph-board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M6 2.75v10.5M10 2.75v10.5"/></svg>',
 };
+// DH-2381: Hornbook's home on GitHub, from the package's repository field, so it changes in that one line; with no
+// https address there, or no readable package.json beside src (a copy of bin and src only), the link is left out.
+// Its words are its name; the title is the new-tab hint.
+const REPOSITORY = (() => { try { return JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).repository; } catch { return undefined; } })();
+export const starLink = (address) => typeof address === 'string' && address.startsWith('https://')
+  ? `<a class="console-link" title="Opens a new tab" href="${escape(address)}" target="_blank" rel="noopener noreferrer">${ICONS.star} Star on GitHub <span class="ext" aria-hidden="true">↗</span></a>` : '';
 function sidebarBrand({ name, logo } = {}) {
   const fallback = logo ? ` onerror="this.onerror=null;this.src=document.querySelector('link[rel=icon]').href"` : '';
   return `<span class="brand"><img class="brand-mark" src="${logo || BRAND_MARK}" alt="" width="24" height="24"${fallback}>${escape(name || 'Hornbook')}</span>`;
@@ -591,6 +599,7 @@ ${load}<footer class="side-foot">
 <a class="foot-link${view === 'manual' ? ' on' : ''}" href="/p/${key}/manual">${MANUAL_VIEW.icon} Manual</a>
 ${outwardLink('console', 'Archon console')}
 ${outwardLink('board', 'Backlog.md')}
+${starLink(REPOSITORY)}
 ${THEME_SWITCH}
 <div class="foot-row"><span class="address">127.0.0.1:${pagePort}</span>${stop ? `<button type="button" class="stop-button" id="stop-button" data-stop-token="${escape(stop.token)}">Turn off</button>` : ''}</div>
 ${stop ? `<span id="stop-status" class="stop-status" role="status"></span><script id="stop-page">${stopScript(stop.token, stop.command)}</script>` : ''}

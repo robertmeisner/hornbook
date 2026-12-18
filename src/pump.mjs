@@ -1611,7 +1611,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     // A task whose lane failed waits, held, until its reviewed head changes; a task the prep left out waits until its
     // reviewed head or its fast-lane state changes, so a recorded diff attestation lets it join the next lane (DH-1519).
     // A task held for a failure already at the lane's base also goes once origin's integration head moves from that
-    // base (DH-2350); the head is read at most once per cycle, and an io without it, or a failed read, keeps the hold.
+    // base (DH-2350), as a task held for a failure that names no task does from the lane's start (DH-2351); the head is
+    // read at most once per cycle, and an io without it, or a failed read, keeps the hold.
     const holds = (memo.landHeld ??= new Map());
     let integrationHead;
     const movedFrom = (base) => {
@@ -1713,7 +1714,10 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       if (!(await drop(`the checks of the lane ${ids.join(' ')} failed`))) return false;
       // DH-2350: a bisect that found the failure at the lane's base names the integration branch, not a task.
       const base = !suspects.length && check.bisect?.base && !check.bisect.task ? check.bisect.base : null;
-      hold(held, base);
+      // DH-2351: a failure that names no task holds the lane against its start, its first step's base; a contained
+      // entry's base is the parent of an older merge, so a lane of contained tasks only keeps the plain hold.
+      const start = !suspects.length && !base ? result.steps?.[0]?.base ?? null : null;
+      hold(held, base ?? start);
       const done = `the checks of the lane ${ids.join(' ')} failed and the lane was dropped; nothing was pushed.`;
       if (base) {
         need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}:base:${base}`, `${done} ${check.bisect.file} already fails alone at the lane's base ${base.slice(0, 12)}, so the integration branch itself fails its checks and needs a repair task; no task of the lane is named. ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until the integration branch moves from ${base.slice(0, 12)} or ${held.length === 1 ? 'its' : 'a'} reviewed head changes`);
@@ -1721,7 +1725,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       }
       const repairs = (check.lines ?? []).filter((l) => l.startsWith('repair: '));
       const unnamed = check.bisectSkipped ? `the bisect of ${check.bisectSkipped.file} did not run: ${check.bisectSkipped.reason}; run ${check.bisectSkipped.file} alone at the lane's base to tell a broken integration branch from a lane task; ` : 'no single task is named by the failing output; ';
-      need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}`, `${done} ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until ${held.length === 1 ? 'its' : 'their'} reviewed head changes${repairs.length ? `; ${repairs.join('; ')}` : `; ${suspects.length ? '' : unnamed}fix the cause first`}; the other tasks go in a later lane`);
+      need(`land:failed:${held.map((id) => `${id}@${heads.get(id)}`).join(' ')}${start ? `:base:${start}` : ''}`, `${done} ${held.join(' ')} ${held.length === 1 ? 'waits' : 'wait'} until ${start ? `the integration branch moves from ${start.slice(0, 12)} or ` : ''}${held.length === 1 ? 'its' : 'their'} reviewed head changes${repairs.length ? `; ${repairs.join('; ')}` : `; ${suspects.length ? '' : unnamed}fix the cause first`}; the other tasks go in a later lane`);
       return false;
     };
     if (!(await checked(prep))) return;

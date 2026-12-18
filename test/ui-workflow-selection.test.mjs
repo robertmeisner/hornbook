@@ -31,6 +31,15 @@ const preload = `
     await replies[index](fail);
     await new Promise(requestAnimationFrame);
   };
+  // Each scroll's behavior, and a promise for the end of the latest one.
+  const by = window.scrollBy;
+  window.scrolls = [];
+  window.scrollBy = function (options) {
+    scrolls.push(options?.behavior);
+    window.glided = new Promise(resolve => addEventListener('scrollend', resolve, { once: true }));
+    return by.apply(this, arguments);
+  };
+  window.chose = (i, depth) => [new URL(location.href).searchParams.get('inspect') === rows()[i].dataset.key, history.length === depth];
   window.rows = () => [...document.querySelectorAll('tr[data-run]')];
   window.pick = i => rows()[i].querySelector('button');
   window.graphVisible = () => {
@@ -92,13 +101,16 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     assert.equal(await evaluate(`document.querySelector('.run-panel').getBoundingClientRect().left >=
       document.querySelector('.runs-main').getBoundingClientRect().right`), true);
     assert.deepEqual(reads, [id(1)], 'only the default needs detail');
+    const depth = await evaluate('history.length');
     await evaluate('window.original = document; scrollTo(0, 100); rows()[1].querySelector(".run-step").click(); answer(0)');
     assert.deepEqual(await evaluate('snapshot()'), expected(2, 'live-'));
     assert.equal(await evaluate('scrollY'), 100);
+    assert.deepEqual(await evaluate(`[...chose(1, ${depth}), original === document]`), [true, true, true], 'a row click names its run in place');
     await evaluate('window.late = tick(); pick(2).click(); pick(3).focus()');
     await enter(browser, sessionId);
     await evaluate('answer(3)');
-    assert.equal(await evaluate('graphVisible()'), true, 'keyboard Inspect reveals the graph');
+    assert.equal(await evaluate('glided.then(graphVisible)'), true, 'keyboard Inspect reveals the graph');
+    assert.deepEqual(await evaluate(`[...chose(3, ${depth}), original === document]`), [true, true, true], 'Inspect names its run in place');
     await evaluate('scrollTo(0, 100); answer(2)');
     await evaluate('answer(1).then(() => late)');
     assert.equal(await evaluate('scrollY'), 100, 'late replies leave the page alone');
@@ -112,14 +124,20 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     }
     await evaluate('pick(3).click(); answer(9)');
     assert.deepEqual(await evaluate('snapshot()'), expected(10, 'done-'));
+    assert.equal(await evaluate('glided.then(graphVisible)'), true, 'repeat Inspect glides to the graph');
+    assert.deepEqual(await evaluate('scrolls'), ['smooth', 'smooth']);
     records.splice(0, 4);
     save();
     await evaluate('window.next = tick(); answer(10).then(() => next)');
     assert.deepEqual(await evaluate('snapshot()'), expected(1, 'live-'));
+    assert.deepEqual(await evaluate(`[location.href, history.length === ${depth}]`), [url, true], 'a gone choice leaves the address');
   });
   const filtered = url + '?task=DH-1&page=2';
-  await withPage(browser, filtered, { width: 390, preload, features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, async ({ evaluate }) => {
+  const still = { width: 390, preload, features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] };
+  let chosen;
+  await withPage(browser, filtered, still, async ({ evaluate }) => {
     assert.deepEqual(await evaluate('snapshot()'), [[], null, null, null]);
+    const depth = await evaluate('window.marker = history.length');
     await evaluate(`document.querySelector('.run-more').open = true;
       document.querySelector('.run-filter input').value = 'draft';
       pick(9).focus(); scrollTo(0, 140); rows()[9].querySelector(".when").click(); answer(0)`);
@@ -132,14 +150,21 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     assert.deepEqual(await evaluate('snapshot()'), [[id(48)], id(48), 'revised', 'revised']);
     assert.equal(await evaluate(`document.querySelector('.run-panel').getBoundingClientRect().top >=
       document.querySelector('.runs-main').getBoundingClientRect().bottom && document.documentElement.scrollWidth <= innerWidth`), true);
-    assert.deepEqual(await evaluate(`[location.href, document.querySelector('.run-filter input').value,
-      document.querySelector('.run-more').open, document.activeElement === pick(9), scrollY]`), [filtered, 'draft', true, true, 140]);
+    chosen = await evaluate('location.href');
+    assert.equal(chosen, filtered + '&' + new URLSearchParams({ inspect: await evaluate('rows()[9].dataset.key') }));
+    assert.deepEqual(await evaluate(`[marker, history.length, document.querySelector('.run-filter input').value,
+      document.querySelector('.run-more').open, document.activeElement === pick(9), scrollY]`), [depth, depth, 'draft', true, true, 140]);
     await evaluate('pick(9).click(); answer(2)');
     assert.equal(await evaluate('graphVisible()'), true, 'Inspect the selected run');
     await evaluate('scrollTo(0, 140); pick(9).click(); answer(3)');
     assert.equal(await evaluate('graphVisible()'), true, 'repeat Inspect');
+    assert.deepEqual(await evaluate('[location.href, marker, history.length, scrolls]'), [chosen, depth, depth, ['instant', 'instant']]);
     await evaluate('scrollTo(0, 140); window.next = tick(); answer(4).then(() => next)');
     assert.equal(await evaluate('scrollY'), 140, 'refresh does not repeat Inspect');
+  });
+  await withPage(browser, chosen, still, async ({ evaluate }) => {
+    await evaluate('window.next = tick(); answer(0).then(() => next)');
+    assert.deepEqual(await evaluate('[snapshot(), location.href]'), [[[id(48)], id(48), 'revised', 'revised'], chosen], 'a reload keeps the run');
   });
   clock += MIN;
   await withPage(browser, url, { width: 1440, preload }, async ({ evaluate }) => {

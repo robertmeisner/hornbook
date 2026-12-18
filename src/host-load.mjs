@@ -7,14 +7,16 @@ import os from 'node:os';
 import { duration } from './ui-numbers.mjs';
 
 // One short program run as a promise of its output on exit 0, as src/ui-update-check.mjs does (options last, windowsHide).
-const run = (bin, args, signal) => new Promise((resolve, reject) => {
-  const child = execFile(bin, args, { signal, maxBuffer: 1 << 16, windowsHide: true });
+const run = (bin, args, signal, env) => new Promise((resolve, reject) => {
+  const child = execFile(bin, args, { signal, env, maxBuffer: 1 << 16, windowsHide: true });
   let stdout = '';
   child.stdout?.on('data', (d) => { stdout += d; });
   child.on('error', reject);
   child.on('close', (code) => (code === 0 ? resolve({ stdout }) : reject(new Error(`${bin} exited ${code}`))));
 });
 const WSL_POWERSHELL = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe';
+// DH-2367: the interop socket of WSL's own first process, which answers as long as WSL runs.
+const WSL_OWN_INTEROP = '/run/WSL/1_interop';
 const SAMPLE_MS = 500;
 const GB = 2 ** 30;
 
@@ -65,11 +67,27 @@ const wait = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
 });
 
-async function fromPowerShell(bin, signal) {
+async function fromPowerShell(bin, signal, env) {
   const encoded = Buffer.from(WINDOWS_SCRIPT, 'utf16le').toString('base64');
-  const { stdout } = await run(bin, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], signal);
+  const { stdout } = await run(bin, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], signal, env);
   return fromWindows(stdout);
 }
+
+// DH-2367: WSL's PowerShell reading. A long-running hb ui keeps the WSL_INTEROP socket of the terminal that started it,
+// which stops answering once that terminal closes; then one more try goes through WSL's own socket, and the socket that
+// answered is used for later readings, so a dead one costs its wait once. `call(env, signal)` is the PowerShell call.
+export function wslPowerShell({ call = (env, signal) => fromPowerShell(WSL_POWERSHELL, signal, env), env = process.env, exists = fs.existsSync } = {}) {
+  let socket = env.WSL_INTEROP;
+  const tryWith = (s, signal) => call(s === undefined ? env : { ...env, WSL_INTEROP: s }, signal).catch(() => ({}));
+  return async (signal) => {
+    const numbers = await tryWith(socket, signal);
+    if (Object.keys(numbers).length || socket === WSL_OWN_INTEROP || signal?.aborted || !exists(WSL_OWN_INTEROP)) return numbers;
+    const own = await tryWith(WSL_OWN_INTEROP, signal);
+    if (Object.keys(own).length) socket = WSL_OWN_INTEROP;
+    return own;
+  };
+}
+let wslReading;
 
 async function fromLinux(signal) {
   const [stat, disks] = [() => fs.readFileSync('/proc/stat', 'utf8').split('\n')[0], () => fs.readFileSync('/proc/diskstats', 'utf8')];
@@ -90,14 +108,16 @@ async function fromNode(signal) {
 
 // One reading. `dir` is the project folder, whose disk's free space counts. In WSL the Linux disk grows inside the
 // Windows system drive, so the smaller free space counts; a PowerShell that cannot start leaves only the free space.
-export async function readHostLoad({ dir = process.cwd(), signal } = {}) {
-  const wsl = process.platform === 'linux' && /microsoft/i.test(os.release());
+// `wsl` and `windows` (WSL's PowerShell reading, wslPowerShell's) let tests stand in for WSL.
+export async function readHostLoad({ dir = process.cwd(), signal, wsl = process.platform === 'linux' && /microsoft/i.test(os.release()), windows } = {}) {
   const local = freeOf(dir);
   let numbers;
-  if (process.platform === 'win32' || wsl) {
-    numbers = await fromPowerShell(wsl ? WSL_POWERSHELL : 'powershell.exe', signal).catch(() => ({}));
-    if (wsl) numbers.freeBytes = Math.min(local ?? Infinity, numbers.freeBytes ?? Infinity);
-    else numbers.freeBytes = local ?? numbers.freeBytes;
+  if (wsl) {
+    numbers = { ...await (windows ?? (wslReading ??= wslPowerShell()))(signal) };
+    numbers.freeBytes = Math.min(local ?? Infinity, numbers.freeBytes ?? Infinity);
+  } else if (process.platform === 'win32') {
+    numbers = await fromPowerShell('powershell.exe', signal).catch(() => ({}));
+    numbers.freeBytes = local ?? numbers.freeBytes;
   } else {
     numbers = { ...(process.platform === 'linux' ? await fromLinux(signal).catch(() => ({})) : await fromNode(signal).catch(() => ({}))), freeBytes: local };
   }

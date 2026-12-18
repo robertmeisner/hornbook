@@ -32,6 +32,8 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 
 The explanation shows the sample time and age and stays open across updates. The age keeps ticking even on a static page. After three minutes the line says **Old**. Missing values are named in the explanation and omitted from the line. Without any readings the line stays hidden.
 
+In WSL, `hb ui` reads these numbers from Windows through the connection to Windows it inherited from the terminal that started it. When that connection stops answering, for example after that terminal closes, `hb ui` falls back to WSL's own connection to Windows and keeps using it.
+
 `hb ui` samples about once a minute while a page is open. Pages show the last reading without waiting for a new one. Overview and Tasks pick up new readings as they refresh. Documents, Decisions and Help keep the reading from when the page opened.
 
 ## How it moves

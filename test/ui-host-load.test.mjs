@@ -128,6 +128,50 @@ test('Windows numbers are capped at 100, disk busy is 100 minus idle, and a miss
   assert.equal(diskBusy(disks(1000, 0), disks(1250, 900), 1000), 25);
 });
 
+// DH-2367: under WSL a dead inherited WSL_INTEROP socket (its terminal closed) falls back to WSL's own once and is
+// remembered; a stand-in takes the place of the PowerShell call and records the socket each call goes through.
+const DEAD = '/run/WSL/3710464_interop';
+const OWN = '/run/WSL/1_interop';
+const windowsAnswer = '{"cpu":90,"idle":97,"gpu":2,"free":1024}';
+function standIn(answers) {
+  const sockets = [];
+  const call = async (env) => { sockets.push(env.WSL_INTEROP); if (!answers(env.WSL_INTEROP)) throw new Error('UtilAcceptVsock accept4 failed 110'); return (await hostLoadModule()).fromWindows(windowsAnswer); };
+  return { sockets, call };
+}
+
+test("criterion 1: under WSL a socket that stopped answering falls back to WSL's own, which later readings use alone", async () => {
+  const { readHostLoad, wslPowerShell } = await hostLoadModule();
+  const { sockets, call } = standIn((s) => s === OWN);
+  const windows = wslPowerShell({ call, env: { WSL_INTEROP: DEAD }, exists: (p) => p === OWN });
+  const read = () => readHostLoad({ dir: TEST_TMP, wsl: true, windows });
+  const { at, ...first } = await read();
+  assert.deepEqual(first, { cpu: 90, gpu: 2, disk: 3, freeBytes: 1024 }, 'all three activities and the smaller Windows free space');
+  assert.deepEqual(sockets, [DEAD, OWN]);
+  await read();
+  assert.deepEqual(sockets, [DEAD, OWN, OWN], 'the second reading calls only the remembered socket');
+});
+
+test('criterion 2: under WSL a socket that answers at once is called once per reading', async () => {
+  const { readHostLoad, wslPowerShell } = await hostLoadModule();
+  const { sockets, call } = standIn(() => true);
+  const windows = wslPowerShell({ call, env: { WSL_INTEROP: '/run/WSL/42_interop' }, exists: () => true });
+  for (let i = 0; i < 2; i += 1) assert.equal((await readHostLoad({ dir: TEST_TMP, wsl: true, windows })).cpu, 90);
+  assert.deepEqual(sockets, ['/run/WSL/42_interop', '/run/WSL/42_interop']);
+});
+
+test('under WSL, when no socket answers, the reading holds only the project disk\'s free space', async () => {
+  const { readHostLoad, wslPowerShell } = await hostLoadModule();
+  const { sockets, call } = standIn(() => false);
+  const windows = wslPowerShell({ call, env: { WSL_INTEROP: DEAD }, exists: () => true });
+  const { at, ...reading } = await readHostLoad({ dir: TEST_TMP, wsl: true, windows });
+  assert.deepEqual(Object.keys(reading), ['freeBytes']);
+  assert.ok(reading.freeBytes > 1024, "the project disk's own free space");
+  assert.deepEqual(sockets, [DEAD, OWN]);
+  const missing = standIn(() => false);
+  await wslPowerShell({ call: missing.call, env: { WSL_INTEROP: DEAD }, exists: () => false })();
+  assert.deepEqual(missing.sockets, [DEAD], "without WSL's own socket there is no second try");
+});
+
 const shopFixture = () => snapshot('ui-host-load-shop', () => setup(1));
 
 test('a reader that never answers lets every page be served; twenty page loads in a minute cause one reading, none cause none', async (t) => {

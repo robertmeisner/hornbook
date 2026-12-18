@@ -68,6 +68,21 @@ A copy is listed for removal when its run's last verdict is passed, or is blocke
 
 A run whose copy is gone is not proved again by a later check: before it records a verdict, `hb run --check` may read the copy to prove an older run's billing cohort or a groom's surfaces, but a copy goes only after the verdict is recorded, and a repeated check records nothing new. Run artifacts, logs, `runs.jsonl`, `archon.db`, the engine homes and programs and the shared `store/` stay.
 
+## Old engine folders and programs
+
+Each Archon engine version a machine ran keeps its own home, `<base>/hornbook-engines/<version>`, and its own program, `<hb home>/tools/archon/<version>`, and both stay after every project has moved to a newer engine. `hb clean`, `hb clean --yes` and `--json` (under `engines`) report them, in their own `clean: engines` progress phase, after the listing. A version counts as used when the active release of this project or of any project `hb projects` lists pins it; used homes and programs are not named.
+
+For each other home the report names its size, the number of runs its Archon run list names and its program with that program's size, and says either that no project uses it or why it is still in use:
+
+- Archon lists one of its runs as pending, queued, running or paused;
+- one of its runs of this project has no recorded verdict;
+- it has no engine program here, so hb cannot list its runs;
+- hb did not read its run list (no run of this project is recorded there), so it cannot tell what the home holds.
+
+A program whose version has no home and no pin is named on its own line with its size. The legacy Archon base (engine 0.14.0) is never named as a home, and its program 0.14.0 counts as in use while the base holds runs. When the active release of a listed project cannot be read, the report names that project and calls no home or program unused. A run list that cannot be read stops `hb clean` before it reports anything.
+
+hb never removes an engine home or program, not even with `--yes`: deleting a home deletes that engine's run records (its database, artifacts and logs), so removing one is a person's decision, made once the report says no project uses it.
+
 ## When the journal blocks work
 
 A damaged entry anywhere in `.hornbook/runs.jsonl` (legacy `.harness/runs.jsonl`) can hide a launch. The refusal gives the path, line number counting from one and byte count. A valid entry appended later leaves the damaged line in place. A complete final object needs no trailing newline.

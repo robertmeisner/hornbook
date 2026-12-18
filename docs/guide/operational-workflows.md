@@ -92,7 +92,7 @@ hb run staging-release --as <host>:<name>
 hb run --wait <run-id>
 ```
 
-`hb run` starts the run under a supervisor and prints its id. The run's journal line goes into `runs.jsonl` in the project state folder and its artifacts folder holds `provenance.json` and the `record` step's `staging-release.json`. `hb run --check <run-id> --as <you>` records the verdict: `passed` when the run completed and its gate completed, `blocked` otherwise, with the failed step's message. `hb runs report` counts the workflow's runs, passes, wall time and cost under its own name. A run without a task keeps no [deliverables](runs.md#workflow-deliverables), and the artifacts folder is cleaned up later, so a project that needs a lasting release log has `record` write it to a place it keeps.
+`hb run` starts the run under a supervisor and prints its id. The run's journal line goes into `runs.jsonl` in the project state folder and its artifacts folder holds `provenance.json` and the `record` step's `staging-release.json`. `hb run --check <run-id> --as <you>` records the verdict: `passed` when the run completed with its gate, and `blocked`, with the reason, when a step failed or the gate did not complete. `hb runs report` counts the workflow's runs, passes, wall time and cost under its own name. A run without a task keeps no [deliverables](runs.md#workflow-deliverables), and the artifacts folder is cleaned up later, so a project that needs a lasting release log has `record` write it to a place it keeps.
 
 ## What hb ui shows
 

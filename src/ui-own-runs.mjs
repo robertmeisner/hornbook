@@ -23,25 +23,31 @@ const CHILD = path.join(builderRoot, 'src/ui-runs-child.mjs');
 // One answer read in a child hb (`script`, given `input` and an `out` file), so no read step runs on the page server's
 // thread. The child writes { [key] } or { error } to the file; one alive after `ms` is ended with its process tree and the
 // read fails, so a hung child never keeps its read in flight. `what` names the read in its errors. A test names in `ready`
-// the file its stand-in writes once started, so the bound cannot run out while the stand-in is still starting.
-export function answerInChild(script, input, { ms, ready = '', key, what }) {
+// the file its stand-in writes once started, so the bound cannot run out while the stand-in is still starting. DH-2343: an
+// aborted `signal` (the page stopping) ends the child's tree at once and fails the read after its close, so it is collected.
+export function answerInChild(script, input, { ms, ready = '', key, what, signal }) {
   return new Promise((resolve, reject) => {
+    const stoppedError = () => new Error(`the page stopped the read of ${what}`);
+    if (signal?.aborted) { reject(stoppedError()); return; }
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-ui-runs-'));
     const out = path.join(tmp, 'answer.json');
-    let late = false, settled = false, timer, cancel = () => {};
+    let late = false, stopped = false, settled = false, timer, cancel = () => {};
     const done = (failure) => {
       if (settled) return;
       settled = true;
       cancel();
       clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
       let answer = null;
       try { answer = JSON.parse(fs.readFileSync(out, 'utf8')); } catch { /* the child wrote no answer */ }
       fs.rmSync(tmp, { recursive: true, force: true });
       if (answer && Object.hasOwn(answer, key)) resolve(answer[key]);
+      else if (stopped) reject(stoppedError());
       else if (late) reject(new Error(`${what} gave no answer within ${ms / 1000} seconds; its reader was ended`));
       else reject(failure ?? new Error(answer?.error ?? `${what} reader ended without an answer`));
     };
     let child;
+    const stop = () => { stopped = true; cancel(); clearTimeout(timer); endTree(child, { graceMs: 0 }); };
     try {
       child = spawn(process.execPath, [script, JSON.stringify({ ...input, out })], { ...startEnv(process.env), stdio: 'ignore', detached: DETACHED, windowsHide: true });
     } catch (e) { done(e); return; }
@@ -49,13 +55,14 @@ export function answerInChild(script, input, { ms, ready = '', key, what }) {
     child.on('close', () => done());
     // The answer waits for close, so a killed child is reaped before the read fails.
     cancel = whenReady(ready, () => { timer = setTimeout(() => { late = true; endTree(child, { graceMs: 0 }); }, ms); });
+    signal?.addEventListener('abort', stop, { once: true });
   });
 }
 
 // One project's run list read in a child hb (src/ui-runs-child.mjs), so no listing step (saved-listing parse, run marks,
 // saving) runs on the page server's thread.
-export const listInChild = (dir, { script = CHILD, ms = CHILD_MS, ready = '', homes = [] } = {}) =>
-  answerInChild(script, { dir, homes, limit: 1000, timeout: LIST_MS }, { ms, ready, key: 'listed', what: "Archon's run list" });
+export const listInChild = (dir, { script = CHILD, ms = CHILD_MS, ready = '', homes = [], signal } = {}) =>
+  answerInChild(script, { dir, homes, limit: 1000, timeout: LIST_MS }, { ms, ready, key: 'listed', what: "Archon's run list", signal });
 
 // Answers kept by key: `start()` runs while no answer is kept, its answer is kept for `reuseMs` after it came, so a load past
 // the bound (`timeoutMs`) gets `late` and the late answer serves the next load. A read still in flight `timeoutMs` after it
@@ -93,16 +100,23 @@ function inProgress(listed, dir, { launched }) {
 // Keep the last successful list separately so a failed or late refresh can serve it without delaying retries.
 // Only display readers use this fallback. The update checker needs a fresh idle signal.
 // `childScript`, `childMs` and `childReady` name the default list's child, its bound and its ready file, for tests.
-// `list(dir, homes)` is given the homes the project's run journal names.
-export function ownRunsReader({ fallback = true, childScript = CHILD, childMs = CHILD_MS, childReady = '', list = (dir, homes) => listInChild(dir, { script: childScript, ms: childMs, ready: childReady, homes }), now = () => Date.now(), timeoutMs = 3000, reuseMs = OWN_REUSE_MS } = {}) {
+// `list(dir, homes, { signal })` is given the homes the project's run journal names and the owner's stop `signal`
+// (DH-2343); the reader's `settled()` waits until every list it started has settled.
+export function ownRunsReader({ fallback = true, childScript = CHILD, childMs = CHILD_MS, childReady = '', signal, list = (dir, homes, opts) => listInChild(dir, { script: childScript, ms: childMs, ready: childReady, homes, ...opts }), now = () => Date.now(), timeoutMs = 3000, reuseMs = OWN_REUSE_MS } = {}) {
   const read = keptAnswers({ now, timeoutMs, reuseMs, late: `Archon's run list gave no answer within ${timeoutMs / 1000} seconds` });
   const last = new Map();
-  return async ({ dir }) => {
-    const answer = await read(dir, async () => {
-      const journal = readJournal(dir);
-      const runs = inProgress(await list(dir, [...journal.homes]), dir, journal);
-      if (fallback) last.set(dir, { runs, staleAt: now() });
-      return { runs };
+  const pending = new Set();
+  const reader = async ({ dir }) => {
+    const answer = await read(dir, () => {
+      const job = (async () => {
+        const journal = readJournal(dir);
+        const runs = inProgress(await list(dir, [...journal.homes], { signal }), dir, journal);
+        if (fallback) last.set(dir, { runs, staleAt: now() });
+        return { runs };
+      })();
+      pending.add(job);
+      job.then(() => pending.delete(job), () => pending.delete(job));
+      return job;
     });
     const previous = last.get(dir);
     if (!answer.error || !previous) return answer;
@@ -111,6 +125,8 @@ export function ownRunsReader({ fallback = true, childScript = CHILD, childMs = 
     last.delete(dir);
     return answer;
   };
+  reader.settled = () => Promise.allSettled([...pending]);
+  return reader;
 }
 
 export function hasOpenLanding(project) {

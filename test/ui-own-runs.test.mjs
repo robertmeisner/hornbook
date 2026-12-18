@@ -17,6 +17,7 @@ import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { readJournal, runHref } from '../src/ui-workflows.mjs';
 import { homeRuns, homesShim, setEnv } from './archon-homes-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { whenReady } from '../components/backlog/lib/process-tree.mjs';
 
 const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const cb = { id: 'cb1' };
@@ -273,4 +274,23 @@ test('a known landing survives an unavailable run list alone and in a partial to
     return /<span class="counter running[^"]*">(.*?)<\/span><\/a>/.exec(html)[1].replace(/<[^>]+>/g, '');
   };
   assert.deepEqual([await label([p]), await label([p, other])], ['— runs · 1 landing', '1 run ? · 1 landing']);
+});
+
+// DH-2343: a read the page stops (its stop signal) ends its child at once, after the child's close, instead of after the
+// child's bound; an already stopped page starts no child.
+test('a run-list read the page stops ends its child at once instead of waiting for its bound', async (t) => {
+  const p = project();
+  const file = path.join(p.dir, 'pid');
+  const stop = new AbortController();
+  t.after(() => { try { process.kill(Number(fs.readFileSync(file, 'utf8')), 'SIGKILL'); } catch { /* already ended */ } });
+  const read = ownRunsReader({ childScript: HANGS, childMs: 20000, childReady: file, timeoutMs: 60000, signal: stop.signal });
+  const reading = read(p);
+  await new Promise((resolve) => { whenReady(file, resolve); });
+  stop.abort();
+  const got = await reading;
+  assert.match(got.error ?? '', /the page stopped/, JSON.stringify(got));
+  assert.throws(() => process.kill(Number(fs.readFileSync(file, 'utf8')), 0), { code: 'ESRCH' }, 'the stand-in is ended and collected');
+  fs.rmSync(file);
+  assert.match((await read(p)).error ?? '', /the page stopped/, 'a stopped page answers at once');
+  assert.ok(!fs.existsSync(file), 'a stopped page starts no child');
 });

@@ -388,10 +388,12 @@ export async function openUi(named = [], options = {}) {
   const startRelease = activeFacts(projects[0].dir).release;
   const release = { at: now().getTime(), id: startRelease };
   // DH-1600: the Updates on GitHub check, started only by its own timer below, with its own run-list reader bounded at 30 s.
-  const updates = updateChecker({ runs: ownRunsReader({ fallback: false, list: runList, now: () => now().getTime(), timeoutMs: LIST_MS }), now: () => now().getTime(), signal: reads.signal, ...updateCheck });
+  // DH-2343: both run-list readers stop their children with the page, and finish() waits for them to be collected.
+  const updateRuns = ownRunsReader({ fallback: false, list: runList, signal: reads.signal, now: () => now().getTime(), timeoutMs: LIST_MS });
+  const updates = updateChecker({ runs: updateRuns, now: () => now().getTime(), signal: reads.signal, ...updateCheck });
   // Inspecting a row must not prime the full run page with an older state.
   const reader = reuseMs => runStateReader({ read: runRead, reuseMs, now: () => now().getTime() });
-  const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, startRelease, release, projects, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, now: () => now().getTime(), timeoutMs: countMs }), runState: reader(), inspectState: reader(0), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf, startWaitMs };
+  const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, startRelease, release, projects, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, signal: reads.signal, now: () => now().getTime(), timeoutMs: countMs }), runState: reader(), inspectState: reader(0), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf, startWaitMs };
   // DH-1980: `hostLoad` reads how busy the computer is (src/host-load.mjs's readHostLoad, which hb ui passes); none
   // given, the top bar shows no readout, so a test starts no PowerShell. Its free space is the first project's disk's.
   state.hostLoad = hostLoad && hostLoadReader({ read: ({ signal }) => hostLoad({ dir: projects[0].dir, signal }), now: () => now().getTime(), signal: reads.signal });
@@ -470,7 +472,7 @@ export async function openUi(named = [], options = {}) {
     reads.abort();
     // A pending report may settle only when its worker exits.
     await endReaders(projects);
-    await Promise.allSettled([...inflight]);
+    await Promise.allSettled([...inflight, state.ownRuns.settled(), updateRuns.settled()]);
     // Only a record this process wrote is removed: a later page for the same project has replaced it with its own pid.
     for (const file of pageRecords.splice(0)) {
       try { if (readJson(file, null)?.pid === process.pid) fs.rmSync(file, { force: true }); } catch { /* leave an unreadable record */ }

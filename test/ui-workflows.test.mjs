@@ -412,7 +412,8 @@ test('bookkeeping: completed and skipped script steps that are no gate are marks
   assert.ok(!chart.includes('flow-folded') && !/bookkeeping steps?</.test(chart), 'no bookkeeping disclosure');
   for (const id of ['prep', 'tidy']) assert.match(chart, new RegExp(`data-node="${id}"[^>]*href="#card-${id}"`), `${id}'s mark opens its card on the page (DH-1794)`);
   assert.ok(!chart.includes('Show all steps') && !chart.includes('bookkeeping steps hidden') && !chart.includes('steps=all'), 'no toggle and no hidden-steps line');
-  assert.ok(!/<script\b/.test(chart.replace(/<script id="release-(?:reload|restart)">[\s\S]*?<\/script>/g, '')), 'the chart needs no script');
+  // DH-2386: the flow-lit script lights lines on pointing or tapping; showing the steps still needs no script.
+  assert.ok(!/<script\b/.test(chart.replace(/<script id="(?:release-(?:reload|restart)|flow-lit)">[\s\S]*?<\/script>/g, '')), 'the chart needs no script');
   const old = await page(s.url, `/p/shop/workflows/run/${ID(70)}?steps=all`);
   assert.deepEqual(drawnIds(old).sort(), drawnIds(chart).sort(), 'the old ?steps=all address draws the same chart');
   assert.ok(!old.includes('Hide bookkeeping steps'));

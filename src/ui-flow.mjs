@@ -257,7 +257,9 @@ function connectors(list, pos, row, track, m, data) {
     a.outgoing.push(color);
     b.incoming.push(color);
     const quiet = a.reached && b.reached && n.taken.has(d) ? '' : ' stroke-dasharray="4 4" opacity="0.62"';
-    return `<g class="edge" ${data}from="${esc(d)}" ${data}to="${esc(n.id)}"><path class="${edge}" d="${path()}" stroke="color-mix(in srgb,var(--chroma-${color}) 78%,var(--text))"${quiet}/></g>`;
+    // DH-2386: a wide transparent copy of the line takes the pointer, so a 1.75 px line is easy to point at or tap.
+    const line = path();
+    return `<g class="edge" ${data}from="${esc(d)}" ${data}to="${esc(n.id)}"><path class="${edge}" d="${line}" stroke="color-mix(in srgb,var(--chroma-${color}) 78%,var(--text))"${quiet}/><path class="hit" d="${line}"/></g>`;
   }).join('');
   return { edges, rowHeight };
 }
@@ -374,8 +376,28 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
   return `<div class="flow">
 <input type="radio" class="flow-mode fm-flow" name="flow-${key}" id="${id('flow')}" checked><label class="fm-label" for="${id('flow')}">Flow</label>${time}
 ${note}${off}${pairs}${drawing}
-${phone}${skipped}${ahead}</div>`;
+${phone}${skipped}${ahead}<script id="flow-lit">${FLOW_SCRIPT}</script></div>`;
 }
+
+// DH-2386: pointing at a line or a step (or focusing a step) lights it: the chart gets `flow-lit`, each lit line `lit`,
+// each step at a lit line's end `lit-end`; a tap or click pins it until the same thing or anything else is tapped. A
+// pin survives the live update that swaps the chart. Listeners sit on the document, so one run of this script serves.
+export const FLOW_SCRIPT = `(function(){if(window.hbFlowLit)return;window.hbFlowLit=1;var d=document,pin=null,S='.flow-chart g.edge,.time-chart g.edge,.flow-bar,.time-bar';
+function of(t){return t&&t.closest?t.closest(S):null}
+function light(el){
+for(var x of d.querySelectorAll('.flow-lit,.lit,.lit-end'))x.classList.remove('flow-lit','lit','lit-end');
+if(!el||!el.isConnected)return;
+var c=el.closest('.flow-chart,.time-chart'),p=c.matches('.time-chart')?'data-time-':'data-',id=el.getAttribute(p+'node'),bars=c.querySelectorAll('['+p+'node]');
+var mark=function(v){for(var b of bars)if(b.getAttribute(p+'node')===v)b.classList.add('lit-end')};
+c.classList.add('flow-lit');if(id!==null)mark(id);
+for(var g of c.querySelectorAll('g.edge'))if(g===el||(id!==null&&(g.getAttribute(p+'from')===id||g.getAttribute(p+'to')===id))){g.classList.add('lit');mark(g.getAttribute(p+'from'));mark(g.getAttribute(p+'to'))}}
+function same(a,b){return a.matches('g.edge')===b.matches('g.edge')&&!!a.closest('.time-chart')===!!b.closest('.time-chart')&&['data-from','data-to','data-node','data-time-from','data-time-to','data-time-node'].every(function(k){return a.getAttribute(k)===b.getAttribute(k)})}
+d.addEventListener('pointerover',function(e){if(e.pointerType!=='touch')light(of(e.target)||pin)});
+d.addEventListener('pointerout',function(e){if(!e.relatedTarget)light(pin)});
+d.addEventListener('focusin',function(e){light(of(e.target)||pin)});
+d.addEventListener('click',function(e){var el=of(e.target);pin=el&&el!==pin?el:null;light(pin)});
+new MutationObserver(function(){if(pin&&!pin.isConnected){pin=[].find.call(d.querySelectorAll(S),function(x){return same(pin,x)})||null;light(pin)}}).observe(d.body||d.documentElement,{childList:true,subtree:true});
+})();`;
 
 // DH-1688: a plan (a definition page) as one column of step cards in the order the steps run, an arrow to the next and
 // no lines or Time view, so nothing is drawn over text. A round step is one card under its name without `-r<N>`, with its
@@ -575,6 +597,9 @@ export const FLOW_STYLE = `
 .flow-edges{position:absolute;left:var(--label);top:calc(2 * var(--row));width:calc(100% - var(--label));height:calc(var(--rows) * var(--row));overflow:visible;pointer-events:none;z-index:0;filter:drop-shadow(0 0 3px var(--ca-1))}
 .flow-edges path{fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .flow-edges .e-time{display:none}.time-chart .e-time{display:inline}
+.flow-edges .hit{stroke:transparent;stroke-width:12;pointer-events:stroke}
+.flow-lit .flow-edges g:not(.lit) path{opacity:.15}.flow-edges .lit path:not(.hit){opacity:1;stroke-width:3.5}
+:is(.flow-bar,.time-bar).lit-end{border-color:var(--accent);box-shadow:inset 2px 0 0 var(--lane),0 0 0 2px var(--accent)}
 .round-skip{margin:6px 0 0}
 .flow-later{margin:8px 0 0}.flow-later summary{cursor:pointer;color:var(--muted)}.flow-later p{margin:6px 0 2px}.fm-time:checked~.flow-later{display:none}
 :is(.flow-bar,.time-bar,.fl-step)[aria-current]{outline:2px solid var(--accent);outline-offset:1px}

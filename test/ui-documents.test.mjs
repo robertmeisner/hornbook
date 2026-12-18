@@ -298,7 +298,9 @@ test('raw HTML is escaped and no external address becomes a fetched resource or 
   assert.deepEqual(hrefs(doc), ['/p/shop/docs/docs/other.md'], 'the only link in the document is the indexed one');
   assert.ok(doc.includes('<span class="doc-unlinked">(https://evil.example/page)</span>'), 'an external address is inert text');
   assert.ok(doc.includes('<span class="doc-image">remote picture</span>') && doc.includes('<span class="doc-image">local picture</span>'), 'an image is never fetched');
-  for (const found of hrefs(withoutBrand(res.body))) assert.match(found, /^(?:\/|#|http:\/\/127\.0\.0\.1:\d+\/$)/, `every link is local or loopback: ${found}`);
+  // DH-2381: the one outside address is Hornbook's GitHub home, the package's repository field.
+  const { repository } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  for (const found of hrefs(withoutBrand(res.body)).filter((u) => u !== repository)) assert.match(found, /^(?:\/|#|http:\/\/127\.0\.0\.1:\d+\/$)/, `every link is local or loopback: ${found}`);
 });
 
 // DH-1378: the README's top (comments, centred presentational tags, badges) reads as text, and the safety rules stay.

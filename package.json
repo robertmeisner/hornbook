@@ -3,6 +3,7 @@
   "version": "0.12.655",
   "description": "Builds versioned, locally installable AI coding harnesses from remote and local components.",
   "type": "module",
+  "repository": "https://github.com/robertmeisner/hornbook",
   "bin": {
     "hb": "bin/hb.mjs"
   },

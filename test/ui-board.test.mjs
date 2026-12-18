@@ -94,7 +94,9 @@ test('the nav links Tasks and no Board or Backlog, Help describes the board, and
   // One self-contained document: every address is local, and nothing is loaded from outside. DH-1858: Help's Photos part
   // links each photo's page, its photographer and the licence, which are links a person follows, not loads. DH-1859: the
   // view's photo is one of the files credits.json names, served by hb ui itself.
-  const credits = new Set([CREDITS.licenceUrl, ...CREDITS.files.flatMap((f) => [f.photo, f.profile])]);
+  // DH-2381: besides the photo credits, the one outside address is Hornbook's GitHub home, the package's repository field.
+  const { repository } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const credits = new Set([CREDITS.licenceUrl, ...CREDITS.files.flatMap((f) => [f.photo, f.profile]), repository]);
   for (const page of [board, help].map(withoutBrand)) {
     assert.equal((page.match(/<html/g) ?? []).length, 1);
     assert.ok(!/<link\b|<script\b[^>]*\ssrc=|@import|url\(/i.test(page), 'no outside asset');

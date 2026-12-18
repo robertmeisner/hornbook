@@ -108,6 +108,16 @@ function defects() {
     }
     return right - left > 2 && bottom - top > 2 ? { left, right, top, bottom } : null;
   };
+  // DH-2345: as in hb ui inspect's overlap rule, a line and a box of which exactly one lies on a floating sheet (an
+  // absolute or fixed box with an opaque or frosted background) are in different layers, so neither crowds the other.
+  const sheetOf = (el) => {
+    for (let e = el; e && e !== doc; e = e.parentElement) {
+      const s = getComputedStyle(e);
+      if ((s.position === 'absolute' || s.position === 'fixed') && (s.backdropFilter !== 'none' || /^rgb\(/.test(s.backgroundColor))) return e;
+    }
+    return null;
+  };
+  const apart = (a, b) => { const [x, y] = [sheetOf(a), sheetOf(b)]; return x !== y && !(x && y); };
   const lines = [];
   const boxes = [];
   for (const el of document.body.querySelectorAll('*')) {
@@ -120,7 +130,7 @@ function defects() {
     if (!bordered && text(el) && !/^H[1-6]$/.test(el.tagName) && !el.closest('table, pre, code, svg')) lines.push([el, r]);
   }
   for (const [el, t] of lines) {
-    const hit = boxes.find(([box, b]) => b.top - t.bottom < 7.95 && b.top - t.bottom > -1 && b.left < t.right && b.right > t.left && !el.contains(box) && !box.contains(el)
+    const hit = boxes.find(([box, b]) => b.top - t.bottom < 7.95 && b.top - t.bottom > -1 && b.left < t.right && b.right > t.left && !el.contains(box) && !box.contains(el) && !apart(el, box)
       && !(box.parentElement === el.parentElement && /flex|grid/.test(getComputedStyle(el.parentElement).display)));
     if (hit) add('text-gap', el, `"${text(el).slice(0, 40)}" is ${Math.round((hit[1].top - t.bottom) * 10) / 10} px above ${name(hit[0])}`);
   }

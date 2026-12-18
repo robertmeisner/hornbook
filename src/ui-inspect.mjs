@@ -202,6 +202,15 @@ export function rules() {
     .filter((top, i, tops) => i === 0 || top - tops[i - 1] > Math.min(...rects.map((b) => b.height)) / 2).length;
   const quote = (el) => `"${el.textContent.replace(/\s+/g, ' ').trim().slice(0, 40)}"`;
   if (doc.scrollWidth > width + 1) add('sideways-scroll', doc, `the page is ${doc.scrollWidth} px wide in a ${width} px window`);
+  // DH-2345: the floating sheet an element lies on: its nearest absolute or fixed box (itself included) with an opaque or
+  // frosted background, which hides the page under it. The covered rule below checks that nothing lies over the sheet.
+  const sheetOf = (el) => {
+    for (let e = el; e && e !== doc; e = e.parentElement) {
+      const s = getComputedStyle(e);
+      if ((s.position === 'absolute' || s.position === 'fixed') && (s.backdropFilter !== 'none' || /^rgb\(/.test(s.backgroundColor))) return e;
+    }
+    return null;
+  };
   // Each visible element with text of its own, with the rectangles its own text is drawn in.
   const texts = [];
   for (const el of document.body.querySelectorAll('*')) {
@@ -222,7 +231,7 @@ export function rules() {
       .map((r) => ({ left: Math.max(r.left, clip.left), right: Math.min(r.right, clip.right), top: Math.max(r.top, clip.top), bottom: Math.min(r.bottom, clip.bottom) }))
       .filter((r) => r.right > r.left && r.bottom > r.top);
     if (!rects.length) continue;
-    texts.push({ el, rects });
+    texts.push({ el, rects, sheet: sheetOf(el) });
     // broken-word: a word of up to 20 letters or a task id whose drawn rectangles lie on more than one line. Only a text
     // node drawn on several lines can hold one; a path or other long run with no spaces may break where it must.
     for (const n of nodes) {
@@ -261,7 +270,8 @@ export function rules() {
     }
     if (across || down) add('cut-off', el, `${quote(el)} needs ${el.scrollWidth} x ${el.scrollHeight} px in a box of ${el.clientWidth} x ${el.clientHeight} that hides the rest`);
   }
-  // overlap: text rectangles bucketed by 40 px bands of the page, so a long page stays quick.
+  // overlap: text rectangles bucketed by 40 px bands of the page, so a long page stays quick. Text of the page under a
+  // floating sheet is hidden by it, so a pair of which exactly one lies on a sheet is not drawn text over text.
   const bands = new Map();
   for (const t of texts) for (const r of t.rects) {
     for (let b = Math.floor(r.top / 40); b <= Math.floor(r.bottom / 40); b += 1) {
@@ -272,7 +282,7 @@ export function rules() {
   for (const list of bands.values()) {
     for (let i = 0; i < list.length; i += 1) for (let j = i + 1; j < list.length; j += 1) {
       const [a, b] = [list[i], list[j]];
-      if (a.t === b.t || a.t.el.contains(b.t.el) || b.t.el.contains(a.t.el)) continue;
+      if (a.t === b.t || a.t.el.contains(b.t.el) || b.t.el.contains(a.t.el) || (a.t.sheet !== b.t.sheet && !(a.t.sheet && b.t.sheet))) continue;
       const x = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
       const y = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
       if (x > 2 && y > 2) add('overlap', a.t.el, `${quote(a.t.el)} crosses ${quote(b.t.el)} (${name(b.t.el)}) by ${Math.round(x)} x ${Math.round(y)} px`);

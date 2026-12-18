@@ -30,7 +30,7 @@ A finding names its shot, its rule, the element and a short detail. Only visible
 
 - `sideways-scroll`: the page is wider than the window.
 - `cut-off`: text ends past the window's edge outside a box that scrolls sideways, or overflows its own box where that box hides the overflow without an ellipsis. hb ui shortens some text with an ellipsis on purpose, so that is not a finding, and a decoration the box clips, such as a glow, is not text.
-- `overlap`: the drawn text of two elements, neither inside the other, crosses by more than 2 px both ways. Text a box hides, such as the lines a line clamp cuts, is not drawn text.
+- `overlap`: the drawn text of two elements, neither inside the other, crosses by more than 2 px both ways. Text a box hides, such as the lines a line clamp cuts, is not drawn text, and neither is page text under a floating sheet, a box positioned absolutely or fixed with an opaque or frosted background, such as the Tasks pane on a wide window; the `covered` rule checks that nothing lies over the sheet itself.
 - `broken-word`: a word of up to 20 letters, or a task id such as `DH-1737`, is drawn on two or more lines, as `IMPLEME` over `NTING`. A path or another long run with no spaces may break where it has to, so that is not a finding.
 - `covered`: a floating element with text (an open popover or dialog, a tooltip, or anything positioned absolutely or fixed) has, at its centre or an inset corner inside the window, an element in front of it that is neither inside it nor one of its ancestors. An element that lets clicks through is tested as if it took them, so it is judged by the order it is drawn in.
 

@@ -298,7 +298,9 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
     await withPage(browser, url + '?verdict=passed', { ...still, width }, async ({ evaluate, sessionId }) => {
       if (width === 1440) await browser.send('Emulation.setDeviceMetricsOverride',
         { width, height: 899, deviceScaleFactor: 1, mobile: false }, sessionId);
-      await evaluate('pick(0).click(); answer(0)');
+      // The inspect reveals its graph with a smooth scroll; wait for it to end, or it can still move the page
+      // after the last row is centred below.
+      await evaluate('pick(0).click(); answer(0).then(() => scrolls.length && glided)');
       assert.equal(await evaluate('rows().length'), 6);
       assert.ok(await evaluate('snapshot()[3]'));
       const before = await evaluate('rows()[5].scrollIntoView({block:"center"}); scrollY');

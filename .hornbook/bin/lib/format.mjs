@@ -168,11 +168,12 @@ export function renderTask(meta, sections) {
   return `---\n${stringifyYaml(meta)}\n---\n\n${blocks.join('\n\n')}\n`;
 }
 
-// The bare task `new` writes: every section but Final Summary, each with its hint and marker lines. A given description
-// (even an empty one) fills the Description section and gets no hint.
-export function renderSkeleton(meta, description) {
-  const blocks = Object.entries(SECTIONS).filter(([k]) => k !== 'summary').map(([k, s]) => (
-    k === 'description' && description !== undefined ? sectionBlock(k, description) : sectionBlock(k, s.list ? [] : '', s.hint)));
+// The task `new` writes: every section but Final Summary, each with its hint and marker lines. A given section (even an
+// empty one) is filled and gets no hint; a list section takes its items as text, written numbered and unticked (DH-2361).
+export function renderSkeleton(meta, given = {}) {
+  const blocks = Object.entries(SECTIONS).filter(([k]) => k !== 'summary').map(([k, s]) => (given[k] === undefined
+    ? sectionBlock(k, s.list ? [] : '', s.hint)
+    : sectionBlock(k, s.list ? given[k].map((text) => ({ checked: false, text: text.trim() })) : given[k])));
   return `---\n${stringifyYaml(meta)}\n---\n\n${blocks.join('\n\n')}\n`;
 }
 

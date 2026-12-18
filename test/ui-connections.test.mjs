@@ -10,9 +10,7 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import { git, link, setup, snapshot } from './backlog-helpers.mjs';
-import { TEST_TMP } from './temp-root.mjs';
 import { boxFor, install, optionsFor, output, pageUrl, readAt, startUi } from './ui-page-helpers.mjs';
-import { runObject, stubArchon } from './ui-workflow-helpers.mjs';
 import { STAGES } from '../src/ui-components.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import { LINKS_STYLE, connections } from '../src/ui-connections.mjs';
@@ -198,37 +196,28 @@ test('a failing run source leaves every node and edge, names the run state unava
   assert.match(body, /<strong>Run states not shown:<\/strong> the run source is unavailable: Archon run list \(answered 500\)/);
 });
 
-test('DH-1387: with no console started, one quiet line links the console and no card carries run text', () => {
+// DH-2371 changed DH-1387: the run states come from hb's own run list, so no run in progress is no note, not a console line.
+test('DH-1387: with no run in progress, no note shows and no card carries run text', () => {
   const tasks = [{ id: 'DH-1', title: 'A', stage: 'READY' }, { id: 'DH-2', title: 'B', stage: 'IDEA', dependencies: ['DH-1'] }];
-  const runs = { states: new Map(), unavailable: [{ source: 'Archon console', reason: 'no console is running', idle: true }] };
-  const { body } = render(tasks, { runs });
+  const { body } = render(tasks, { runs: LIVE() });
   assert.ok(!body.includes('Run states not shown'), 'no warning box');
-  const quiet = body.match(/<p class="muted conn-note">[\s\S]*?<\/p>/g) ?? [];
-  assert.equal(quiet.length, 1, 'one quiet line');
-  assert.match(quiet[0], /href="\/p\/shop\/open\/console"/);
+  assert.ok(!body.includes('conn-note') && !body.includes('No console is running'), 'no quiet line');
   assert.deepEqual(nodes(body).map((n) => [n.id, n.run ?? '']), [['DH-2', ''], ['DH-1', '']], 'no run text on any card');
   assert.equal(edges(body).length, 1, 'the edge stays');
 });
 
-test('the run read gives each task its newest active run, waiting when paused, and names a console that fails', async (t) => {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(TEST_TMP, 'ui-conn-runs-')));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: dir }] });
-  t.after(() => stub.close());
-  const [cb] = stub.codebases;
-  for (const [id, task, status, startedAt] of [['run-0001-a', 'DH-1', 'running', 0], ['run-0002-b', 'DH-2', 'running', 1000], ['run-0003-b', 'DH-2', 'paused', 2000], ['run-0004-c', 'DH-3', 'completed', 3000]]) {
-    stub.runs.set(id, { run: runObject({ id, status, origin: dir, codebase: cb, startedAt, message: `Backlog task ${task} (version abc): T` }), events: [] });
-  }
-  const read = await taskRunStates({ dir }, { consoleUrl: stub.url, legacy: false });
+// DH-2371: the read is hb's own run list (the ctx.ownRuns answer), not the console's; a failing list is named.
+test('the run read gives each task its newest active run, waiting when paused, and names a run list that fails', async () => {
+  const runs = [['run-0001-a', 'DH-1', 'running', 0], ['run-0002-b', 'DH-2', 'running', 1000], ['run-0003-b', 'DH-2', 'paused', 2000], ['run-0004-c', 'DH-3', 'completed', 3000]]
+    .map(([id, task, status, at]) => ({ id, status, started_at: new Date(at).toISOString(), user_message: `Backlog task ${task} (version abc): T` }));
+  const read = await taskRunStates({ dir: '' }, Promise.resolve({ runs }));
   assert.deepEqual(read.unavailable, []);
   assert.deepEqual([...read.states].sort(), [['DH-1', 'running'], ['DH-2', 'waiting']], 'the newest active run counts; a settled run gives none');
-  assert.ok(stub.requests.every((r) => r.method === 'GET'), 'only GETs');
-  stub.failing = { '/api/dashboard/runs': 500 };
-  const failed = await taskRunStates({ dir }, { consoleUrl: stub.url, legacy: false });
-  assert.deepEqual(failed.unavailable, [{ source: 'Archon run list', reason: 'answered 500' }]);
+  const failed = await taskRunStates({ dir: '' }, Promise.resolve({ error: 'list failed' }));
+  assert.deepEqual(failed.unavailable, [{ source: "Archon's run list", reason: 'list failed' }]);
   assert.equal(failed.states.size, 0);
-  const down = await taskRunStates({ dir }, { consoleUrl: null, legacy: false });
-  assert.deepEqual(down.unavailable.map((u) => [u.source, u.idle]), [['Archon console', true]], 'no console started reads as idle');
+  const loading = await taskRunStates({ dir: '' }, null);
+  assert.deepEqual([loading.states.size, loading.unavailable], [0, []], 'no list read yet: no state and no problem');
 });
 
 // DH-1 the parent of DH-2; DH-3 unlinked.
@@ -253,9 +242,9 @@ test('every node links its task on the Links layout, the detail links the diagra
   assert.deepEqual(edges(all).map((e) => [e.kind, e.from, e.to]), [['parent', 'DH-2', 'DH-1']], 'the recorded parent link from the real list read');
   assert.match(all, /<a class="section-link on" href="\/p\/shop\/tasks"><svg[\s\S]*?<\/svg> Tasks<\/a>/, 'the nav marks Tasks current');
   assert.ok(!/<\/svg> Connections</.test(all), 'and has no Connections entry');
-  // The fixture's console is a 0.14.0 console, which the run read does not read: named once, nothing invented.
-  assert.equal((all.match(/the run source is unavailable/g) ?? []).length, 1);
-  assert.ok(nodes(all).every((n) => n.run === 'run state unavailable'));
+  // DH-2371: the run states come from hb's own run list (empty here), so the fixture's 0.14.0 console changes nothing.
+  assert.ok(!all.includes('the run source is unavailable') && !all.includes('No console is running'));
+  assert.ok(nodes(all).every((n) => n.run === null));
   const css = all.slice(all.indexOf('<style>'), all.indexOf('</style>'));
   for (const stage of [...STAGES, 'CLOSED']) assert.match(css, new RegExp(`\\[data-stage=${stage}\\]\\{--dot:var\\(--stage-${stage.toLowerCase()}\\)\\}`), `the shell carries a colour for ${stage}, from its stage token (DH-1845)`);
   const detail = await at('/p/shop/task/DH-2');
@@ -833,10 +822,9 @@ test('DH-1566: a selected path\'s compact Done and Closed cards show their statu
   }
 });
 
-// DH-1481 criterion 1: finished tasks hidden and no console started, the two notes of the old layout.
+// DH-1481 criterion 1: finished tasks hidden, named on the one notice line (DH-2371 took the console note away).
 test('DH-1481: one toolbar holds the legend and the three zoom buttons, under at most one muted notice', () => {
-  const runs = { states: new Map(), unavailable: [{ source: 'Archon console', reason: 'no console is running', idle: true }] };
-  const { body } = render(HISTORY, { runs });
+  const { body } = render(HISTORY);
   assert.ok(!body.includes('<p class="lead">'), 'no lead paragraph');
   assert.equal((body.match(/class="conn-toolbar"/g) ?? []).length, 1, 'one toolbar');
   const doc = parse(body.replace(/<script>[\s\S]*?<\/script>/, ''));
@@ -849,7 +837,7 @@ test('DH-1481: one toolbar holds the legend and the three zoom buttons, under at
   const notices = above.match(/<p class="muted[^"]*">[\s\S]*?<\/p>/g) ?? [];
   assert.equal(notices.length, 1, 'one muted notice above the diagram');
   assert.match(notices[0], /3 finished tasks are hidden/, 'naming the hidden finished tasks');
-  assert.match(notices[0], /No console is running[\s\S]*href="\/p\/shop\/open\/console"/, 'and the console, with its link');
+  assert.ok(!notices[0].includes('console'), 'and no console (DH-2371)');
   assert.ok(above.indexOf('conn-note') < above.indexOf('conn-toolbar'), 'the notice is over the toolbar');
   assert.ok(!render(HISTORY.filter((t) => t.stage !== 'DONE')).body.includes('<p class="muted'), 'nothing hidden and a console: no notice');
 });

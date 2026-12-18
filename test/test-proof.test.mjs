@@ -186,3 +186,27 @@ test('gate.mjs test-changes counts an advice item whose id field names the entry
   assert.match(unnamed.stderr, /T2 removed-test test\/a\.test\.mjs:9/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// DH-2378: a reviewer may name test changes as a range (T5–T9, T5-T9, T5 to T9); the gate reads it as naming every id in it.
+test('gate.mjs test-changes counts an id inside a range of ids in the advice, and refuses one outside it', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'test-proof-gate-range-'));
+  const gate = (name, ids, text) => {
+    const out = path.join(dir, name);
+    fs.mkdirSync(path.join(out, 'reviews'), { recursive: true });
+    const findings = ids.map((n) => ({ id: `T${n}`, kind: 'removed-test', path: 'test/a.test.mjs', line: n, text: 'x' }));
+    fs.writeFileSync(path.join(out, 'test-changes.json'), JSON.stringify({ v: 1, findings }));
+    fs.writeFileSync(path.join(out, 'reviews/01.json'), JSON.stringify({ n: 1, verdict: 'approve', findings: [], advice: [{ id: 'A3', text }] }));
+    return spawnSync(process.execPath, [path.join(ROOT, 'components/workflows/.shared/gate.mjs'), 'test-changes', out], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  };
+  for (const [name, range] of [['en-dash', 'T5–T9'], ['hyphen', 'T5-T9'], ['to', 'T5 to T9']]) {
+    const ok = gate(name, [5, 6, 7, 8, 9], `${range} moved to the split file; criterion #1 still holds`);
+    assert.equal(ok.status, 0, `${range}: ${ok.stderr}`);
+    assert.match(ok.stdout, /^test changes: 5 named in the review advice$/m);
+  }
+  const outside = gate('outside', [5, 6, 7, 8], 'T5–T7 moved to the split file; criterion #1 still holds');
+  assert.equal(outside.status, 1);
+  assert.match(outside.stderr, /not named in the last review's advice/);
+  assert.match(outside.stderr, /T8 removed-test test\/a\.test\.mjs:8/);
+  assert.doesNotMatch(outside.stderr, /T[567] removed-test/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

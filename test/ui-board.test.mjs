@@ -354,7 +354,8 @@ test('the Tasks route reads the runs in progress, finds each run’s task by its
   assert.equal(asked, 2, 'a list with a pane reads them for its live line (DH-1841)');
   asked = 0;
   await route('layout=list&links=1');
-  assert.equal(asked, 0, 'the Links layout reads none');
+  assert.equal(asked, 1, 'the Links layout reads them once for its run states (DH-2371)');
+  asked = 0;
   await route('layout=board', ownRuns, true);
   assert.equal(asked, 0, 'while the start report runs (the warm reads of every project), the board reads no runs');
   const journal = { launches: new Map([['r-1', { task: 'DH-1' }]]) };

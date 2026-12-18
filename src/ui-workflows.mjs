@@ -403,22 +403,20 @@ function summarize(drawn, ctx, record = null) {
 // The task an Archon run is for: its launch row in the journal, else the task its message names.
 const runTask = (run, journal) => journal.launches.get(run.id)?.task ?? /^Backlog task (\S+)/.exec(run.user_message ?? '')?.[1] ?? null;
 
-// DH-1234: each task's newest active run as `running`, or `waiting` when Archon has paused it at its decision wait, from
-// the journal and console list this view reads. `unavailable` names each failing source; then no state is known. A
-// checkout with no registered codebase has no live runs, so that is not a failure.
-export async function taskRunStates(project, ctx) {
-  const journal = readJournal(project.dir);
-  const live = await liveRuns(project, ctx, journal);
-  const unavailable = live.legacy ? [{ source: 'Archon console', reason: 'it is a 0.14.0 console, which this page does not read' }]
-    : live.unavailable.filter((u) => u.reason !== NO_CODEBASE);
+// DH-1234: each task's newest active run as `running`, or `waiting` when Archon has paused it at its decision wait.
+// DH-2371: from hb's own run list (`own`, the ctx.ownRuns answer the board, Workflows and the top bar read, or null while
+// the page's start report runs), so no console is needed. `unavailable` names that list when it cannot be read.
+export async function taskRunStates(project, own) {
+  const answer = (await own) ?? { runs: [] };
   const states = new Map();
-  if (unavailable.length) return { states, unavailable };
-  const active = live.runs.filter((x) => ACTIVE.has(x.status)).sort((a, b) => (stamp(b.started_at) ?? 0) - (stamp(a.started_at) ?? 0));
+  if (answer.error) return { states, unavailable: [{ source: "Archon's run list", reason: answer.error }] };
+  const journal = readJournal(project.dir);
+  const active = (answer.runs ?? []).filter((x) => ACTIVE.has(x.status)).sort((a, b) => (stamp(b.started_at) ?? 0) - (stamp(a.started_at) ?? 0));
   for (const run of active) {
     const task = runTask(run, journal);
     if (task && !states.has(task)) states.set(task, run.status === 'paused' ? 'waiting' : 'running');
   }
-  return { states, unavailable };
+  return { states, unavailable: [] };
 }
 
 

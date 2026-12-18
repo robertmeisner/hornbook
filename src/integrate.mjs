@@ -682,7 +682,8 @@ export function singleTestOf(project, release) {
 // given, sees the record of a check that did not exit 0 and returns the final one (DH-1000); the record file is written once.
 // It runs under the slot the check held, with the environment that names its own runs admitted (DH-1666).
 // DH-1167: `timing` keeps the check's own identity, finish time, source, pinned release, tier and slot wait (and the results file
-// of a lane suite) with the record. It is diagnostic, except that keptPass reads `tier` and `wholeSuite` (DH-1455).
+// of a lane suite) with the record. It is diagnostic, except that keptPass reads `tier` and `wholeSuite` of a lane's quick
+// or afterFix record (DH-1455, DH-2341).
 // DH-1797: `slot` and `wait` pass through to runHostCheck, for checks run under a slot their caller holds.
 export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle, source = 'integration', release = null, tier = 'full', results = null, slot = null, watch, wait = true }) {
   return runHostCheck(command, { cwd, project, run, env, slot, watch, wait, then: ({ progress, exitCode, durationMs, loadAverage, wait, outputSha256, outputBytes }, admitted) => {
@@ -698,8 +699,8 @@ export function keptHostCheck(project, run, { name, command, cwd, candidate, exe
 // Whether kept host-check records are a complete pass of `checks` at `candidate` under `execution` that can stand for a
 // new run: the release still configures exactly these check commands, and there is one passed record per check, in
 // order, each with its retained log still matching its recorded hash. It trusts what the host itself wrote into the
-// project's git-ignored integration folder in the state folder: the records and the logs. A lane's afterFix record marked
-// `timing.wholeSuite` ran the whole of its check, so it stands for that check under the changed command (DH-1455).
+// project's git-ignored integration folder in the state folder: the records and the logs. A lane's quick or afterFix record
+// marked `timing.wholeSuite` ran the whole of its check, so it stands for that check under its tier's command (DH-1455, DH-2341).
 export function keptPass(project, run, records, { checks, candidate, release, execution }) {
   const list = Object.entries(checks ?? {});
   if (!list.length || !execution || !Array.isArray(records) || records.length !== list.length) return false;
@@ -708,7 +709,7 @@ export function keptPass(project, run, records, { checks, candidate, release, ex
   if (!validSetup(command)) return false;
   return records.every((c, i) => {
     if (!keptSetup(project, run, c?.setup, { command, candidate, execution })) return false;
-    if (c?.name !== list[i][0] || (c.command !== list[i][1] && !(c.timing?.tier === 'afterFix' && c.timing.wholeSuite === true)) || c.candidate !== candidate || c.exitCode !== 0 || JSON.stringify(c.execution) !== JSON.stringify(execution)) return false;
+    if (c?.name !== list[i][0] || (c.command !== list[i][1] && !(['quick', 'afterFix'].includes(c.timing?.tier) && c.timing.wholeSuite === true)) || c.candidate !== candidate || c.exitCode !== 0 || JSON.stringify(c.execution) !== JSON.stringify(execution)) return false;
     if (typeof c.output !== 'string' || !hostLog(project, run).test(c.output)) return false;
     try { return sha256(fs.readFileSync(path.join(project, c.output))) === c.outputSha256; } catch { return false; }
   });

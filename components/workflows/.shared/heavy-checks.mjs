@@ -359,6 +359,10 @@ function aheadOf(dir, mine, env, landing) {
   return { ahead, above };
 }
 
+// A held record is a landing by its kind; a record with no kind (releases before DH-2304) is one when its run is an
+// `hb lane check`, named `lane-<time>-<hex>` (DH-2363).
+const isLanding = (meta) => (meta && 'kind' in meta ? LANDING.has(meta.kind) : typeof meta?.run === 'string' && meta.run.startsWith('lane-'));
+
 // The slots held by landing checks machine-wide, by slot number.
 function landingsHeld(dir, env) {
   const held = new Set();
@@ -366,7 +370,7 @@ function landingsHeld(dir, env) {
     const n = Number(/^slot-(\d+)\.lock$/.exec(file)?.[1]);
     if (!n) continue;
     const state = stateOf(path.join(dir, file), n, env);
-    if (state.state === 'held' && LANDING.has(state.meta?.kind)) held.add(n);
+    if (state.state === 'held' && isLanding(state.meta)) held.add(n);
   }
   return held;
 }

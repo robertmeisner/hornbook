@@ -48,7 +48,7 @@ const stamp = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : null);
 // ---- the run journal and its records (recorded history, no console needed) ----
 
 export function readJournal(dir) {
-  const out = { verdicts: [], resumes: new Map(), adoptions: new Map(), profiles: new Map(), launches: new Map(), launched: new Set(), homes: new Set(), unreadable: 0, missing: false, error: null };
+  const out = { verdicts: [], resumes: new Map(), adoptions: new Map(), profiles: new Map(), launches: new Map(), launched: new Set(), homes: new Set(), runHomes: new Map(), unreadable: 0, missing: false, error: null };
   let content;
   try { content = readRunJournal(dir); } catch (e) { out.error = e.message; return out; }
   if (content === null) { out.missing = true; return out; }
@@ -67,7 +67,8 @@ export function readJournal(dir) {
     // The host can write the profile separately from the launch receipt.
     if (row.profile?.id && !out.profiles.has(row.run)) out.profiles.set(row.run, row.profile);
     // DH-1693: the Archon homes the project's runs ran under, read beside the default one.
-    if (typeof row.archonHome === 'string' && row.archonHome) out.homes.add(row.archonHome);
+    // DH-2358: and per run the last home its rows record, where the page reads that run's sources.
+    if (typeof row.archonHome === 'string' && row.archonHome) { out.homes.add(row.archonHome); out.runHomes.set(row.run, row.archonHome); }
     if (row.verdict) latest.set(`${row.run}#${row.attempt ?? 0}`, row);
     else if (row.launch && !out.launches.has(row.run)) out.launches.set(row.run, row);
   }
@@ -578,7 +579,7 @@ export async function readActive(project, ctx, journal, visible = () => true) {
     const d = drawnById.get(run.id);
     const workflow = run.workflow_name;
     const artifacts = (d || index < limits(ctx).drawn) && (runArtifactsOf(d?.run, run.id) ?? runArtifactsOf(run, run.id));
-    const sources = artifacts ? currentSources(runSources(project, run.id, { artifacts }, readRecord), journal, run) : null;
+    const sources = artifacts ? currentSources(runSources(project, run.id, withHome(journal, run.id, { artifacts }), readRecord), journal, run) : null;
     const plan = launchPlan(project, journal, run.id, workflow, sources, plans);
     if (d) {
       d.definition = plan ?? d.definition;
@@ -757,9 +758,11 @@ async function inspectRun(project, ctx, data, row) {
   const detail = state?.detail;
   if (detail && (detail.id !== id || runOwner(detail, checkoutOf(project.dir), journal.launched) === 'other')) return null;
   const artifacts = run && (runArtifactsOf(drawn?.run ?? detail, id) ?? runArtifactsOf(run, id));
-  const sources = runSources(project, id, verdict || { artifacts }, readRecord);
+  const sources = runSources(project, id, withHome(journal, id, verdict || { artifacts }), readRecord);
   const evidence = run ? currentSources(sources, journal, run) : sources;
   const record = evidence.record;
+  // DH-2358: a settled run whose sources are refused hands back why, for the panel to say.
+  if (!run && sources.refused) return { refused: sources.refused };
   if (!run && (!record || (record.attempt ?? 0) !== (row.attempt ?? 0))) return null;
   if (!drawn && !detail && !record) return null;
   drawn ||= withDefinition(project, { run: detail ?? (run || { id, workflow_name: workflow, status: record.status }),
@@ -808,9 +811,11 @@ async function workflowsView(project, ctx, query) {
     journal.unreadable ? `${journal.unreadable} unreadable journal line${journal.unreadable === 1 ? ' was' : 's were'} skipped.` : null].filter(Boolean);
   const explicit = rows.find(r => !r.landing && rowKey(r) === query?.get('inspect'));
   let row = explicit ?? rows.find(r => r.active && !r.landing);
-  let chosen;
+  let chosen, refused = null;
   while (row) {
     chosen = await inspectRun(project, ctx, data, row);
+    refused = chosen?.refused ?? null;
+    if (refused) chosen = null;
     if (!row.active || !chosen || chosen.summary.unread) break;
     reconcileRun(row, chosen);
     if (!matches(list.f, row)) rows.splice(rows.indexOf(row), 1);
@@ -820,12 +825,13 @@ async function workflowsView(project, ctx, query) {
   }
   const summary = chosen?.summary;
   const title = row && (row.task ?? row.workflow ?? 'Run') + (row.attempt ? ` · attempt ${row.attempt}` : '');
+  const because = refused ? `: ${esc(refused)}` : '';
   const facts = !row ? '' : !row.active && !chosen
-    ? `<p class="unavailable">Details unavailable for run ${esc(row.run)}.</p>`
+    ? `<p class="unavailable">Details unavailable for run ${esc(row.run)}${because}.</p>`
     : runPanel(project, { title, row, summary: summary?.unread ? null : summary });
   const graph = !row ? '' : summary?.graph.nodes.length && !summary.unread
     ? graphSection(project, chosen, summary, ctx, row.run)
-    : `<p class="unavailable">Step graph unavailable for run ${esc(row.run)}. ${(chosen?.errors ?? []).map(e => `${esc(e.source)} is unavailable: ${esc(e.reason)}.`).join(' ')}</p>`;
+    : `<p class="unavailable">Step graph unavailable for run ${esc(row.run)}${because}. ${(chosen?.errors ?? []).map(e => `${esc(e.source)} is unavailable: ${esc(e.reason)}.`).join(' ')}</p>`;
   const counts = [live.reader && shownActive.length > drawn.length ? `Round, step, tokens and cost are read for the newest ${drawn.length} active runs; the other ${shownActive.length - drawn.length} show a dash, open them in Archon.` : null].filter(Boolean);
   const outOfRange = list.f.page > 1 && !list.shown.length;
   const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, rows, row, ctx.now);
@@ -974,7 +980,7 @@ async function runView(project, ctx, id, q, query) {
   const drawn = listed ?? withDefinition(project, { run: detail ? { ...detail, workflow_name: detail.workflow_name ?? workflow } : inProgress?.status === 'paused' ? inProgress : { id, status: sources?.record?.status ?? null, workflow_name: workflow }, events: [],
     definition: null, errors }, workflow);
   const artifacts = !first && (runArtifactsOf(drawn.run, id) ?? runArtifactsOf(found ?? inProgress, id));
-  const evidence = currentSources(artifacts ? runSources(project, id, { artifacts }, readRecord) : sources, journal, inProgress ?? drawn.run);
+  const evidence = currentSources(artifacts ? runSources(project, id, withHome(journal, id, { artifacts }), readRecord) : sources, journal, inProgress ?? drawn.run);
   drawn.definition = launchPlan(project, journal, id, workflow, evidence, new Map(), first && verdictRow(journal, id)?.release) ?? drawn.definition;
   const facts = evidence?.record ?? (sources?.refused ? record : null);
   const summary = summarize(drawn, ctx, detail ? { ...facts, ...archonNodes(detail) } : facts);
@@ -1012,10 +1018,14 @@ ${notes(live)}${card}${graph}
 ${page.detail.html}`;
 }
 
-// The run's newest verdict row, with the Claude configuration its launch row names when the verdict row has none.
+// DH-2358: a run's row with the Archon home the run journal records for it, the row's own first.
+const withHome = (journal, id, row) => ({ ...row, archonHome: row.archonHome || journal.runHomes?.get(id) });
+
+// The run's newest verdict row, with the Claude configuration its launch row names when the verdict row has none, and its
+// recorded Archon home.
 function verdictRow(journal, id) {
   const row = journal.verdicts.find((v) => v.run === id);
-  return row && { ...row, claudeConfig: row.claudeConfig ?? journal.launches.get(id)?.claudeConfig };
+  return row && withHome(journal, id, { ...row, claudeConfig: row.claudeConfig ?? journal.launches.get(id)?.claudeConfig });
 }
 
 // One artifact of a run the project's journal records; it reads no console.

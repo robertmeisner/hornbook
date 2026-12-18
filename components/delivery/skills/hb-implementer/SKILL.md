@@ -20,6 +20,7 @@ The implementer claims a READY task and builds it on its own branch. A task name
 - Record friction: `hb task lesson "<what got in your way>" --task <id> --as <you>`
 
 Write and change tests by the `hb-testing` skill.
+Put a unit's new text, code or data in its own file, as the `hb-project-shape` skill says.
 
 ## When to stop and hand it to the coordinator
 

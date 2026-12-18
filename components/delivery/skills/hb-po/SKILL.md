@@ -11,6 +11,8 @@ With the coordinator, define concrete goals from the owner’s stated purpose in
 
 Before READY, critically assess demonstrated need, fit to the project's goal, proportionate scope, an observable outcome, and a task written for people: a plain title saying what a person gains, an opening of two to four plain sentences and outcome first criteria. Check that it names accounts by profile or role and holds no person's e-mail address or other private detail. After a passed groom, still decline, narrow, defer or close. Use existing records; the coordinator records goal fit when roles differ.
 
+Ask for criteria whose checks are focused tests or observable inspections that each run alone, as the `hb-testing` skill says.
+
 For owner acceptance, compare evidence with the goal and state conclusions and limits in the handoff or decision record; a checklist alone proves no progress, and acceptance is the owner’s decision.
 
 ## What you decide, one command each

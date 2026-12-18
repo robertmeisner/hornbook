@@ -19,6 +19,7 @@ In 21 independent reviews of this harness's own changes, 17 found a real defect,
 
 - **Every change**
   - [ ] Where does an agent meet each new rule or command of this change? A rule reachable only by reading a guide is a finding.
+  - [ ] Does each unit of work sit in its own file, as the hb-project-shape skill says? A break is a should finding, a blocker only when it causes a defect.
 - **Code that pushes, writes or records evidence**
   - [ ] Is every path that writes checked for authority before it writes?
   - [ ] What does a second run of the same command do after a crash between two of its steps?

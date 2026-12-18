@@ -59,6 +59,10 @@ nodes:
     prompt: |
       {{skill-rules:hb-project-shape}}
 
+      {{skill-rules:hb-testing}}
+
+      Use the hb-testing rules to judge the tests the change makes, and run no test suite because of the hb-testing rules: a break of them is a should finding, a blocker only when it causes a defect.
+
       You have no earlier context and you decide nothing: you recheck, and the coordinator decides. Read $ARTIFACTS_DIR/selection.json. It names the recheck target, the selected findings and why the target needs a recheck; for "subject": "code" it also holds "mergeScope": null, or { from, merges } naming the integration-branch merges that follow the last independent review or code recheck when those merges are all that is new. The source receipts are copied under $ARTIFACTS_DIR/evidence/receipts/, the task is in $ARTIFACTS_DIR/evidence/task.json, and the task file itself is copied under $ARTIFACTS_DIR/evidence/ by its ledger path, for example evidence/tasks/<file>.md.
 
       Read the whole target, not only the findings:

@@ -149,12 +149,14 @@ describe('backlog flow', () => {
     const ruleDir = path.join(project, '.harness/rules/my-rules');
     fs.mkdirSync(ruleDir, { recursive: true });
     fs.writeFileSync(path.join(ruleDir, 'labels.mjs'), "export default { id: 'needs-label', check: (t) => (t.meta.labels?.length ? [] : ['no labels']) };\n");
-    const args = ['groom', '--json', '--now', '2027-01-01T00:00:00.000Z', '--no-fetch'];
+    // DH-2349: one --now past staleDays (14) after the fixtures are made, so the case holds on any date.
+    const now = new Date(Date.now() + 30 * 864e5).toISOString();
+    const args = ['groom', '--json', '--now', now, '--no-fetch'];
     const a = task(project, args);
     const b = task(project, args);
     assert.deepEqual(a, b);
     for (const cmd of [['list'], ['status', 'DH-1'], ['who'], ['history']]) {
-      assert.equal(JSON.stringify(task(project, [...cmd, '--json', '--now', '2027-01-01T00:00:00.000Z', '--no-fetch'])), JSON.stringify(task(project, [...cmd, '--json', '--now', '2027-01-01T00:00:00.000Z', '--no-fetch'])));
+      assert.equal(JSON.stringify(task(project, [...cmd, '--json', '--now', now, '--no-fetch'])), JSON.stringify(task(project, [...cmd, '--json', '--now', now, '--no-fetch'])));
     }
     const rules = new Set(a.findings.map((f) => f.rule));
     assert.ok(rules.has('needs-label'));

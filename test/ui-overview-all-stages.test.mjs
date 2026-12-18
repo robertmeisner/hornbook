@@ -54,7 +54,7 @@ test('All projects draws one strip per project, headed by its name, after the su
 
 test('every tile on All projects links its project\'s tasks at that stage and carries its live key', async () => {
   for (const s of strips(panel(await render([project('shop'), project('lab')])))) {
-    assert.deepEqual(tiles(s.strip).map((t) => [t.href, t.key]), STAGES.map((st) => [`/p/${s.name}/tasks#stage-${st}`, `stage:${s.name}:${st}`]));
+    assert.deepEqual(tiles(s.strip).map((t) => [t.href, t.key]), STAGES.map((st) => [`/p/${s.name}/tasks?layout=board#stage-${st}`, `stage:${s.name}:${st}`]));
   }
 });
 

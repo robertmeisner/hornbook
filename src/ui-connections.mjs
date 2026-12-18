@@ -4,7 +4,6 @@
 // read at the page's ledger revision gives the nodes and edges; the Workflows view's live run list gives each node's run
 // state. DH-1310: an inline script pans, zooms and highlights.
 import { STAGES, escapeHtml as esc, problems } from './ui-components.mjs';
-import { idleLine, isIdle } from './ui-workflows.mjs';
 
 const ORDER = [...STAGES, 'CLOSED'];
 const ENDED = new Set(['DONE', 'CLOSED']);
@@ -396,12 +395,10 @@ const legend = () => `<ul class="conn-legend" aria-label="Link kinds">${KINDS.ma
 export function linksDiagram(project, { tasks, runs, allDone = false, selected = null, href }) {
   const graph = connections(tasks, { show: allDone ? null : 'open', finished: !allDone });
   const left = allDone ? 0 : tasks.filter((t) => ENDED.has(t.stage)).length;
-  // DH-1387: no console started is the usual state; an idle read has an empty map, so cards carry no run text.
-  const idle = isIdle(runs);
-  const run = runs.unavailable.length && !idle ? null : runs.states;
-  // DH-1481: the hidden finished tasks and an idle console share one muted line; idleLine's words lose their paragraph.
-  const notes = [left ? `${left} finished task${left === 1 ? ' is' : 's are'} hidden: select a task to show those on its path, or <a href="${esc(href({ allDone: true }))}">show all tasks</a>.` : '',
-    idle ? idleLine(project.key, 'run states are not shown').replace(/^<p[^>]*>|<\/p>$/g, '') : ''].filter(Boolean);
+  // DH-2371: the run states come from hb's own run list, which needs no console; only an unreadable list leaves them out.
+  const run = runs.unavailable.length ? null : runs.states;
+  // DH-1481: the hidden finished tasks are named on one muted line.
+  const notes = left ? [`${left} finished task${left === 1 ? ' is' : 's are'} hidden: select a task to show those on its path, or <a href="${esc(href({ allDone: true }))}">show all tasks</a>.`] : [];
   const runProblem = run === null ? [`the run source is unavailable: ${runs.unavailable.map((u) => `${u.source} (${u.reason})`).join('; ')}`] : [];
   const link = (id) => href({ task: id });
   return `${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}${notes.length ? `<p class="muted conn-note">${notes.join(' ')}</p>` : ''}

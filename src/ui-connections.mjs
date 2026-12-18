@@ -231,7 +231,7 @@ function lit(edges, id) {
 // The viewBox that centres box \`lit\` in the client rect \`view\` at the largest scale up to full size (one pixel per unit, whatever size the first view has),
 // never below 11/12 so 12-unit card text stays 11 px (DH-1481); a \`lit\` too big for that centres box \`focus\` instead.
 // r is the SVG's client rect and base the first viewBox, whose aspect stays; \`most\` is the most units per pixel, so
-// Infinity always shows the whole of \`lit\` (DH-2368).
+// Infinity always shows the whole of \`lit\`.
 function fitTo(lit, view, r, base, focus = lit, most = 12 / 11) {
   const s0 = Math.max(base[2] / r.width, base[3] / r.height), need = Math.max(1, lit[2] / view.width, lit[3] / view.height);
   const s = Math.min(most, need), c = need > s ? focus : lit, w = base[2] * s / s0, h = base[3] * s / s0;
@@ -282,7 +282,7 @@ function pan(box, dx, dy, scale) {
     set(zoomAbout(b, factor, b[0] + b[2] / 2 + (x - r.left - r.width / 2) * s, b[1] + b[3] / 2 + (y - r.top - r.height / 2) * s, base, Math.max(base[2] * 4, all ? all[2] : 0, widest)));
   };
   const down = new Map();
-  // widest: the viewBox width of the last Fit on a chosen task, which zoom out reaches too (DH-2368).
+  // widest: the viewBox width of the last Fit on a chosen task, which zoom out reaches too.
   let start = null, moved = false, spread = 0, chosen = null, widest = 0;
   const pair = () => { const [a, b] = [...down.values()]; return [Math.hypot(a.x - b.x, a.y - b.y), (a.x + b.x) / 2, (a.y + b.y) / 2]; };
   const restart = () => {
@@ -334,7 +334,7 @@ function pan(box, dx, dy, scale) {
     });
   }
   // The view framing the chosen task's lit path, with a margin; a path too big for the box at the floor centres the
-  // chosen task and the note says the diagram continues, unless \`all\` (Fit, DH-2368) frames the whole path below the floor.
+  // chosen task and the note says the diagram continues, unless \`all\` (Fit) frames the whole path below the floor.
   const frame = (all = false) => {
     const t = lit(links, chosen.getAttribute('data-id')), place = (n) => n.getAttribute('transform').match(/-?[0-9.]+/g).map(Number);
     const at = nodes.filter((n) => t.ids.has(n.getAttribute('data-id'))).map(place), [cx, cy] = place(chosen);

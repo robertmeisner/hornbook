@@ -94,7 +94,8 @@ test('flow and time', () => {
     step('finish', ['build'], { durationMs: MIN }),
   ];
   const html = renderFlow({ nodes }, 'run');
-  assert.ok(!html.includes('<script'), 'the switch needs no script');
+  // DH-2386: the one script lights lines on pointing or tapping; the Flow and Time switch needs none.
+  assert.ok(!html.replace(/<script id="flow-lit">[\s\S]*?<\/script>/, '').includes('<script'), 'the switch needs no script');
   assert.match(html, /<input type="radio" class="flow-mode fm-flow"[^>]* checked><label[^>]*>Flow<\/label><input type="radio" class="flow-mode fm-time"[^>]*><label[^>]*>Time<\/label>/, 'a Flow and Time radio switch');
   const time = timeOf(html);
   for (const n of nodes) {

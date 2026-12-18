@@ -319,26 +319,31 @@ function create(file, slot, me) {
 // never waits behind whole suites; a long waiter records limit-1, so a short waiter behind it may take the top slot.
 const topSlot = (limit, short) => (short || limit < 2 ? limit : limit - 1);
 const keptFor = (limit, top) => (top < limit ? `; slot ${limit} is kept for short checks` : '');
+// DH-2346: landing checks (an hb lane check, an integration host check) together hold at most one long slot fewer than
+// there are, so builds keep a long slot while a landing runs; below a limit of 3 the single long slot stays theirs.
+const LANDING = new Set(['lane', 'landing']);
+const landingCap = (limit, kind, short) => (LANDING.has(kind) && !short && topSlot(limit, false) >= 2 ? topSlot(limit, false) - 1 : null);
 const ARRIVAL = /^wait-(\d+)-\d+-[0-9a-f]+\.json$/;
 
 // The cause of DH-1755: the wall clock can repeat a millisecond or step back between two arrivals (a loaded host's clock is
 // corrected in steps), and a tie fell to the random suffix, so a later waiter could sort ahead. Each arrival is therefore
 // placed after every recorded one.
-function arrive(dir, me, limit) {
+function arrive(dir, me, limit, cap) {
   let at = Date.now();
   for (const name of fs.readdirSync(dir)) { const match = ARRIVAL.exec(name); if (match) at = Math.max(at, Number(match[1]) + 1); }
   const file = path.join(dir, `wait-${at}-${me.pid}-${randomBytes(6).toString('hex')}.json`);
-  writeAtomic(file, { pid: me.pid, start: me.start, project: me.project, run: me.run, at, limit });
+  writeAtomic(file, { pid: me.pid, start: me.start, project: me.project, run: me.run, at, limit, ...(cap && { kind: me.kind, cap }) });
   return file;
 }
 
 // The number of live waiters that arrived before this one, by arrival time and then file name, and the highest limit
 // among them; a record without a limit counts as the machine limit. A record whose process is confirmed gone leaves
-// the line and is removed; an unreadable or incomplete record cannot hold it.
-function aheadOf(dir, mine, env) {
+// the line and is removed; an unreadable or incomplete record cannot hold it. A landing held back by its cap does not
+// hold back a waiter that is not a landing; later landings keep their place behind it (DH-2346).
+function aheadOf(dir, mine, env, landing) {
   const name = path.basename(mine);
   const at = Number(ARRIVAL.exec(name)[1]);
-  let ahead = 0, above = 0, machine;
+  let ahead = 0, above = 0, machine, landings;
   for (const other of fs.readdirSync(dir)) {
     const match = ARRIVAL.exec(other);
     if (!match || Number(match[1]) > at || (Number(match[1]) === at && other >= name)) continue;
@@ -347,10 +352,36 @@ function aheadOf(dir, mine, env) {
     try { record = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
     if (!Number.isInteger(record?.pid) || record.pid <= 0) continue;
     if (ended({ pid: record.pid, start: record.start })) { try { fs.rmSync(file, { force: true }); } catch {} continue; }
+    if (!landing && Number.isInteger(record.cap) && record.cap > 0 && (landings ??= landingsHeld(dir, env)).size >= record.cap) continue;
     ahead++;
     above = Math.max(above, Number.isInteger(record.limit) && record.limit > 0 ? record.limit : (machine ??= heavyCheckSettings({ ...env, HB_HEAVY_CHECKS: '' }).limit));
   }
   return { ahead, above };
+}
+
+// The slots held by landing checks machine-wide, by slot number.
+function landingsHeld(dir, env) {
+  const held = new Set();
+  for (const file of fs.readdirSync(dir)) {
+    const n = Number(/^slot-(\d+)\.lock$/.exec(file)?.[1]);
+    if (!n) continue;
+    const state = stateOf(path.join(dir, file), n, env);
+    if (state.state === 'held' && LANDING.has(state.meta?.kind)) held.add(n);
+  }
+  return held;
+}
+
+// One admission pass: the place in line, then a free slot unless the landing cap holds this waiter back; a held-back
+// landing names the long slot it leaves to builds.
+function admit(dir, mine, me, top, cap, context) {
+  const line = aheadOf(dir, mine, context.env, LANDING.has(me.kind));
+  const landings = cap ? landingsHeld(dir, context.env) : null;
+  if (landings?.size >= cap) {
+    let n = 1;
+    while (n < top && landings.has(n)) n++;
+    return { ahead: line.ahead, capped: `; slot ${n} is kept for build checks while another landing check runs` };
+  }
+  return { ahead: line.ahead, capped: '', got: scan(dir, top, me, context, line.ahead ? line.above + 1 : 1) };
 }
 
 const place = (ahead) => (ahead ? `; ${ahead} waiter${ahead === 1 ? '' : 's'} ahead in line` : '');
@@ -634,15 +665,14 @@ export async function acquireHeavyCheck(options = {}) {
   const started = performance.now();
   let announced = false, nextReport = waitLimitMs, mine = null, heldBy;
   const top = topSlot(settings.limit, options.short === true), kept = keptFor(settings.limit, top);
+  const cap = landingCap(settings.limit, me.kind, options.short === true);
   try {
     for (;;) {
-      let got, ahead;
+      let got, ahead, capped;
       try {
-        mine ??= arrive(dir, me, top);
-        const line = aheadOf(dir, mine, context.env);
-        ahead = line.ahead;
+        mine ??= arrive(dir, me, top, cap);
         // Only slots above every earlier waiter's limit are open while that waiter waits (DH-1673).
-        got = scan(dir, top, me, context, ahead ? line.above + 1 : 1);
+        ({ got, ahead, capped } = admit(dir, mine, me, top, cap, context));
       } catch (e) {
         log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
         return idleHolder(Math.round(performance.now() - started), true, log);
@@ -656,7 +686,7 @@ export async function acquireHeavyCheck(options = {}) {
         // The holders the first blocked pass found are what this wait remembers (DH-2304).
         const holders = holdersOf(dir, settings.limit, context.env, me.checkout);
         heldBy = holders.heldBy;
-        log(`waiting for a slot; ${holders.text}; waiting until a slot is free${place(ahead)}${kept}`);
+        log(`waiting for a slot; ${holders.text}; waiting until a slot is free${place(ahead)}${kept}${capped}`);
         announced = true;
       }
       if (waited >= nextReport) {
@@ -666,7 +696,7 @@ export async function acquireHeavyCheck(options = {}) {
           log(`still waiting after ${span(nextReport)}; ${holders.text}; running without a slot`);
           return idleHolder(waited, true, log, heldBy);
         }
-        log(`still waiting after ${span(nextReport)}; ${holders.text}; waiting until a slot is free${place(ahead)}${kept}`);
+        log(`still waiting after ${span(nextReport)}; ${holders.text}; waiting until a slot is free${place(ahead)}${kept}${capped}`);
         nextReport += Math.max(waitLimitMs, pollMs);
       }
       await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, nextReport - waited)));
@@ -684,15 +714,14 @@ export function acquireHeavyCheckSync(options = {}) {
   const started = performance.now();
   let announced = false, nextReport = waitLimitMs, mine = null, heldBy;
   const top = topSlot(settings.limit, options.short === true), kept = keptFor(settings.limit, top);
+  const cap = landingCap(settings.limit, me.kind, options.short === true);
   try {
     for (;;) {
-      let got, ahead;
+      let got, ahead, capped;
       try {
-        mine ??= arrive(dir, me, top);
-        const line = aheadOf(dir, mine, context.env);
-        ahead = line.ahead;
+        mine ??= arrive(dir, me, top, cap);
         // Only slots above every earlier waiter's limit are open while that waiter waits (DH-1673).
-        got = scan(dir, top, me, context, ahead ? line.above + 1 : 1);
+        ({ got, ahead, capped } = admit(dir, mine, me, top, cap, context));
       } catch (e) {
         log(`cannot use coordination storage ${dir}: ${e.message}; running without a slot`);
         return idleHolder(Math.round(performance.now() - started), true, log);
@@ -706,7 +735,7 @@ export function acquireHeavyCheckSync(options = {}) {
         // The holders the first blocked pass found are what this wait remembers (DH-2304).
         const holders = holdersOf(dir, settings.limit, context.env, me.checkout);
         heldBy = holders.heldBy;
-        log(`waiting for a slot; ${holders.text}; waiting until a slot is free${place(ahead)}${kept}`);
+        log(`waiting for a slot; ${holders.text}; waiting until a slot is free${place(ahead)}${kept}${capped}`);
         announced = true;
       }
       if (waited >= nextReport) {
@@ -716,7 +745,7 @@ export function acquireHeavyCheckSync(options = {}) {
           log(`still waiting after ${span(nextReport)}; ${holders.text}; running without a slot`);
           return idleHolder(waited, true, log, heldBy);
         }
-        log(`still waiting after ${span(nextReport)}; ${holders.text}; waiting until a slot is free${place(ahead)}${kept}`);
+        log(`still waiting after ${span(nextReport)}; ${holders.text}; waiting until a slot is free${place(ahead)}${kept}${capped}`);
         nextReport += Math.max(waitLimitMs, pollMs);
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(pollMs, nextReport - waited));

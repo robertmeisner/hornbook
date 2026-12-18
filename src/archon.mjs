@@ -44,7 +44,7 @@ import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, keepRunRecords, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
-import { ACTIVE, RUN_ID, beginTaskAttempt, listedBuild, deferredLaunch, taskLaunchInventory, inspectTaskLaunch, launchTaskId, repositoryOf, spawnTaskArchon, taskIdInRun } from './task-launch.mjs';
+import { ACTIVE, RUN_ID, beginTaskAttempt, listedBuild, deferredLaunch, taskLaunchInventory, inspectTaskLaunch, launchTaskId, repositoryOf, spawnGated, spawnTaskArchon, startLowered, taskIdInRun } from './task-launch.mjs';
 import { stillWorking, withProgress } from './progress.mjs';
 import { diskCheck } from './disk-capacity.mjs';
 import { memoryTmpFor } from './run-memory-tmp.mjs';
@@ -5075,9 +5075,11 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
 
 // The one place hb's answer route starts Archon. Archon's answer command may run the rest of the workflow itself (a live
 // console in the same home takes it over instead, so the answer refuses while one is live, DH-2221), so the child is
-// detached and outlives the command; a test may pass another start function.
-function startAnswerProcess(bin, args, opts) {
-  return spawn(bin, args, { ...opts, windowsHide: true });
+// detached and outlives the command; a test may pass another start function. It starts lowered like every run (DH-2354).
+export function startAnswerProcess(bin, args, opts) {
+  const child = spawnGated(bin, args, opts);
+  startLowered(child);
+  return child;
 }
 
 // The environment the answering Archon process gets, and the one the rest of the workflow runs in when that process runs

@@ -20,7 +20,7 @@ hb pump --as claude:coordinator --economy --land --continuous --detach
 
 ## A pump keeps the priority of the session that starts it
 
-A pump, detached or not, runs at the processor priority (on Linux and macOS, the niceness) of the chat or terminal that starts it, and so do its landing checks. A chat app that runs its agents lowered, at niceness 15 for example, starts a pump whose landings lose the processor to every other piece of work on the computer. hb never changes a process's priority.
+A pump, detached or not, runs at the processor priority (on Linux and macOS, the niceness) of the chat or terminal that starts it, and so do its landing checks. A chat app that runs its agents lowered, at niceness 15 for example, starts a pump whose landings lose the processor to every other piece of work on the computer. hb starts its workflow runs 10 priority steps below the hb that starts them, as the Shared cores item of [Working in parallel](parallel.md#working-in-parallel) says, and never changes the priority of the pump or its landing checks.
 
 The pump records its niceness in its status file (`monitor/pump-status.json`, key `niceness`) when it starts and at each cycle; on Windows it records none. When that niceness is above 0:
 

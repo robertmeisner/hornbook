@@ -175,7 +175,7 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 .brand-row{display:flex;flex:none;align-items:center;justify-content:space-between;gap:var(--space-1)}
 .fold-button{display:none;flex:none;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--muted);cursor:pointer}
 .fold-button:hover{background:var(--glass-2);color:var(--text)}
-/* DH-2370: folded, the menu is a 64 px strip of the logo mark and the link icons; a count sits as a small mark on its
+/* Folded, the menu is a 64 px strip of the logo mark and the link icons; a count sits as a small mark on its
    icon. Font size 0 hides the words but keeps them as the links' names. */
 @media (min-width:761px){.fold-button{display:inline-flex}
 :root[data-menu=folded] .app{grid-template-columns:64px minmax(0,1fr)}

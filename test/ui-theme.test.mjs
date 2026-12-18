@@ -41,7 +41,7 @@ function run(stored, { throws = false, store = new Map(stored === undefined ? []
 
 test('the head holds one inline theme script before the style element that reads the stored choice', () => {
   const scripts = head.match(/<script\b[^>]*>/g) ?? [];
-  assert.deepEqual(scripts, ['<script id="theme-switch">', '<script id="page-rest">'], 'the inline theme script, then the rest script (DH-1941), with no src');
+  assert.deepEqual(scripts, ['<script id="theme-switch">', '<script id="menu-fold">', '<script id="page-rest">'], 'the inline theme script, the menu fold (DH-2370), then the rest script (DH-1941), with no src');
   assert.ok(head.indexOf('<script') < head.indexOf('<style>'), 'the script runs before the style element, so the first paint has the theme');
   assert.ok(script.includes("'hb-theme'") && script.includes('localStorage.getItem('), 'it reads the localStorage key');
 });

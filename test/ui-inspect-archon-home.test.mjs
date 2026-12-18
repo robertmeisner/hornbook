@@ -66,8 +66,9 @@ const inspect = (id) => page(f.url, `/p/shop/workflows?inspect=run:${id}:0`);
 test('recorded home: Inspect draws the run', async () => {
   const body = await inspect(ID(1));
   assert.ok(body.includes('<section class="panel graph-section"'), 'the step graph is drawn');
-  assert.ok(!body.includes('Details unavailable'), 'the run panel reads the run');
-  assert.ok(!body.includes('Step graph unavailable'));
+  // The page's selection script holds the bare words for a failed live read, so the server's own lines are looked for.
+  assert.ok(!body.includes(`Details unavailable for run ${ID(1)}`), 'the run panel reads the run');
+  assert.ok(!body.includes(`Step graph unavailable for run ${ID(1)}`));
 });
 
 test('recorded home: run page reads the sources', async () => {

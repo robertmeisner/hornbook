@@ -7,7 +7,7 @@ import path from 'node:path';
 import { maskValue } from '../lib/private-email.mjs';
 import { CHECKLIST, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, openQuestions, parseTask, runBudget, taskCheckFinding, taskVersion } from '../lib/format.mjs';
 import { dirtyFiles, git } from '../lib/ledger.mjs';
-import { expectedChildren, loadRules, parallelSettings, refuse, startHoldText } from '../lib/groom.mjs';
+import { expectedChildren, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
 import { CLOSED, STAGE, countedReceipts, decider, liveBranch, makeActor, pumpConfirmSetting, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, continuingVersions, versionContinues } from '../lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from '../lib/adjudicate.mjs';
@@ -17,7 +17,7 @@ import { manifestName, statePath, currentWorkflow, sharedWorkflowFile } from '..
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { pumpLanding } from '../lib/pump-landing.mjs';
 import { workflowRef } from '../lib/remotes.mjs';
-import { assertTaskTarget, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, commands, control, coordinatorFor, decides, EMPTY_PO, fastLaneProposalOf, goalFitHow, hasGoalFit, load, MASKED_TYPES, newReceipt, out, print, printNext, roleFor, setMetaField, sizeOf, TARGET_FIELDS, task, write } from '../task.mjs';
+import { assertTaskTarget, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, commands, control, coordinatorFor, decides, EMPTY_PO, fastLaneProposalOf, goalFitHow, hasGoalFit, load, MASKED_TYPES, newReceipt, out, mainCheckout, print, printNext, roleFor, setMetaField, sizeOf, TARGET_FIELDS, task, write } from '../task.mjs';
 
 // Receipt types a workflow run produces; decisions, claims and releases have their own commands.
 const BATCH_TYPES = new Set(['draft', 'grill', 'recheck', 'review', 'run', 'verify']);
@@ -642,7 +642,10 @@ export default {
         taskVersion: t.version, attestation: 'observable', ...(signs && { basis: 'signs' }),
       }, actor, 'coordinator')] };
     });
-    print(opts, { id, ledger: res.commit }, opts.full ? `Full route selected for ${id}; run hb run hornbook-groom --task ${id}, then hb deliver ${id} --as <coordinator>.` : STAGE[selectedStage] >= STAGE.IMPLEMENTING ? `Fast lane selected for ${id}; continue with hb deliver ${id} --as <coordinator>.` : `Fast lane selected for ${id}; after inspecting the task, the PO can run hb task ready ${id} --channel "<approval>" --as <po>.`);
+    // A paused run of the task puts off the groom this route needs, so its cancel comes first (DH-2382).
+    const paused = opts.full ? pausedRuns(mainCheckout()).get(id) ?? [] : [];
+    const cancel = paused.map((run) => `run ${run} of ${id} is paused, and hb puts off every new start of ${id} while it stands; cancel it first (its commits stay on the task branch): hb run --cancel ${run} --as ${actor.id}; then `).join('');
+    print(opts, { id, ledger: res.commit, ...(paused.length && { pausedRuns: paused }) }, opts.full ? `Full route selected for ${id}; ${cancel}run hb run hornbook-groom --task ${id}, then hb deliver ${id} --as <coordinator>.` : STAGE[selectedStage] >= STAGE.IMPLEMENTING ? `Fast lane selected for ${id}; continue with hb deliver ${id} --as <coordinator>.` : `Fast lane selected for ${id}; after inspecting the task, the PO can run hb task ready ${id} --channel "<approval>" --as <po>.`);
   },
 
   'fast-lane-diff'(opts) {

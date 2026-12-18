@@ -11,7 +11,7 @@ import { maskValue, privateEmails } from './lib/private-email.mjs';
 import { appendNote, SECTIONS, parseTask, renderTask, setField, sha256, stamp, stringifyYaml, taskFileName, taskSize } from './lib/format.mjs';
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkoutHead, clearRefs, dirtyFiles, fetchFailure, fetchLedger, git, ledgerPath, pointReader, readLedger, redactionOf, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
-import { byOrdinal, expectedChildren, leaseOf, parallelSettings, proposeSet, refuse } from './lib/groom.mjs';
+import { byOrdinal, expectedChildren, leaseOf, parallelSettings, pausedRuns, proposeSet, refuse } from './lib/groom.mjs';
 import { NO_OWNER, admissionSetting, asker, buildModel, countedReceipts, delegated, effectiveRoles, handoverResumeOwner, holdsRole, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, ownerOf, snapshotFile, stageGuard, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
 import { nextStep } from './lib/next-step.mjs';
 import { afterLandingWait } from './lib/after-landing-wait.mjs';
@@ -667,6 +667,16 @@ export function acceptanceWait(model, id, valid) {
   return afterLandingWait(task(model, id).sections, verifyOf(valid)?.at, model.now);
 }
 
+// The main checkout, whose state folder holds hb's run records (a linked worktree has none).
+export function mainCheckout() {
+  const common = commonDir(call.project);
+  return common && path.basename(common) === '.git' ? path.dirname(common) : call.project;
+}
+
+// The paused runs of each task in hb's run journal (DH-2382), read once per loaded model, so a command that shows many
+// tasks reads the journal once.
+export const pausedRunsOf = (model) => (model.pausedRuns ??= pausedRuns(mainCheckout()));
+
 // The facts nextStep reads for one task and one actor; a null actor holds no role.
 export function stepView(model, id, actor) {
   const t = task(model, id);
@@ -698,6 +708,7 @@ export function stepView(model, id, actor) {
     ? openTasks(model).filter((o) => o.id !== id && !model.children.has(o.id) && (liveBranch(model.hb, o.meta.integration) || 'main') === integration
       && (coordinatorFor(model, o, actor.id) || roleFor(model, o, 'po', actor.id)) && model.derived(o.id).stage === 'VERIFY').map((o) => o.id) : [];
   let nextReady = null;
+  const pausedRunIds = ['IDEA', 'REFINING'].includes(d.stage) ? pausedRunsOf(model).get(id) ?? [] : [];
   if (d.stage === 'DONE') try { nextReady = proposeSet(model, null, 1, parallelSettings(model.hb)).tasks[0]?.id ?? null; } catch { /* the proposal is advice only */ }
   return {
     id, stage: d.stage, paused: d.condition === 'PAUSED', children: model.children.get(id) ?? [], actor: actor?.id ?? null, roles, via, lead, canResume, handoverOwner,
@@ -707,7 +718,7 @@ export function stepView(model, id, actor) {
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, admission: admissionSetting(model).value, integration, route: model.route, version: d.version,
-    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, nextReady, file: t.file ? `backlog/${t.file}` : null,
+    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, nextReady, pausedRuns: pausedRunIds, file: t.file ? `backlog/${t.file}` : null,
     continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
       ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation') }) : null,
   };

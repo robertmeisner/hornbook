@@ -598,7 +598,7 @@ export const FLOW_STYLE = `
 .flow-edges path{fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .flow-edges .e-time{display:none}.time-chart .e-time{display:inline}
 .flow-edges .hit{stroke:transparent;stroke-width:12;pointer-events:stroke}
-.flow-lit .edge:not(.lit) path{opacity:.15}.flow-edges .lit path:not(.hit){opacity:1;stroke-width:3.5}
+.flow-lit .flow-edges g:not(.lit) path{opacity:.15}.flow-edges .lit path:not(.hit){opacity:1;stroke-width:3.5}
 :is(.flow-bar,.time-bar).lit-end{border-color:var(--accent);box-shadow:inset 2px 0 0 var(--lane),0 0 0 2px var(--accent)}
 .round-skip{margin:6px 0 0}
 .flow-later{margin:8px 0 0}.flow-later summary{cursor:pointer;color:var(--muted)}.flow-later p{margin:6px 0 2px}.fm-time:checked~.flow-later{display:none}

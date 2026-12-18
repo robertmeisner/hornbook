@@ -161,20 +161,20 @@ test('metrics charts: the chart grid track shrinks to a 390 px phone', () => {
   assert.deepEqual(fixed, [], 'no chart track has a fixed minimum wider than a phone');
 });
 
-// DH-1441: above 1100 px the Tasks board and the selected task's pane sit side by side, the pane sticky; at 1100 px and
-// below, the breakpoint the list layout already uses, they stack. No other breakpoint touches the pane.
-test('tasks pane: beside the board with a sticky pane, one column at 1100px, and no other pane breakpoint', () => {
+// DH-1441, DH-2345: above 1100 px the Tasks board or diagram keeps one full-width column and the selected task's pane
+// floats over it; at 1100 px and below, the breakpoint the list layout already uses, they stack with a static pane. No
+// other breakpoint touches the pane.
+test('tasks pane: floating over a one-column board above 1100px, one column with a static pane at 1100px, and no other pane breakpoint', () => {
   const css = TASKS_VIEW.style;
   const blocks = mediaBlocks(css);
   const wide = blocks.reduce((c, b) => c.replace(b.whole, ''), css);
-  const tracks = values(wide, '.tasks-view.on-board', 'grid-template-columns');
-  assert.equal(tracks.length, 1, 'one on-board column rule');
-  assert.equal(tracks[0].replace(/\([^()]*\)/g, '()').trim().split(/\s+/).length, 2, `two tracks: ${tracks[0]}`);
-  assert.deepEqual(values(wide, '.tasks-view.on-board>.task-pane', 'position'), ['sticky'], 'the pane is sticky');
+  assert.deepEqual(values(wide, '.tasks-view.on-board', 'grid-template-columns'), [], 'no on-board column rule outside the width blocks');
   const pane = blocks.filter((b) => /\.task-pane|\.tasks-view/.test(b.body));
-  assert.deepEqual(pane.map((b) => b.query), ['(max-width:1100px)'], 'one pane breakpoint, at 1100px');
-  assert.deepEqual(values(pane[0].body, '.tasks-view.on-board', 'grid-template-columns'), ['1fr'], 'one column at 1100px');
-  assert.deepEqual(values(pane[0].body, '.tasks-view.on-board>.task-pane', 'position'), ['static'], 'a static pane at 1100px');
+  assert.deepEqual(pane.map((b) => b.query), ['(min-width:1101px)', '(max-width:1100px)'], 'one pane breakpoint, at 1100px');
+  assert.deepEqual(values(pane[0].body, '.tasks-view.on-board', 'grid-template-columns'), ['minmax(0,1fr)'], 'one column above 1100px');
+  assert.deepEqual(values(pane[0].body, '.tasks-view.on-board>.task-pane', 'position'), ['absolute'], 'a floating pane above 1100px');
+  assert.deepEqual(values(pane[1].body, '.tasks-view.on-board', 'grid-template-columns'), ['1fr'], 'one column at 1100px');
+  assert.deepEqual(values(pane[1].body, '.tasks-view.on-board>.task-pane', 'position'), ['static'], 'a static pane at 1100px');
 });
 
 // DH-1471, DH-1844: a phone header is one row: the Theme switch lives in the sidebar content behind the Menu button, at

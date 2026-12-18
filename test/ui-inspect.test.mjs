@@ -24,12 +24,14 @@ const page = (body) => `<!doctype html><html><head><meta name="viewport" content
 </head><body>${body}</body></html>`;
 const PAGES = {
   // A clean page: a deliberate ellipsis, a wide row inside a box that scrolls sideways and (DH-1977) a tile whose
-  // decoration a box clips while its text fits, as the Workflows view's today strip draws one, are not findings.
+  // decoration a box clips while its text fits, as the Workflows view's today strip draws one, and (DH-2345) words a
+  // floating panel hides, are not findings.
   '/clean': page(`<h1>A clean page</h1><p>Short words that fit.</p>
 <div style="width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">A long title shortened with an ellipsis on purpose</div>
 <div style="overflow-x:auto;width:200px"><div style="width:600px">A wide row in a box that scrolls sideways</div></div>
 <style>#tile{position:relative;overflow:hidden;width:169px;padding:14px}#tile::after{content:"";position:absolute;top:-48px;right:-40px;width:130px;height:130px}</style>
-<div id="tile"><b style="display:block">3 runs</b> today</div>`),
+<div id="tile"><b style="display:block">3 runs</b> today</div>
+<div style="position:relative"><p>Words a floating panel hides</p><div style="position:absolute;top:0;left:0;width:300px;background:#fff;color:#000">A floating panel over them</div></div>`),
   // A 1000 px row scrolls a 390 px window sideways; a box hides its long text without an ellipsis; two lines cross.
   '/defects': page(`<div style="width:1000px;height:10px"></div>
 <div id="cut" style="width:100px;overflow:hidden;white-space:nowrap">Words that run on past the edge of their box</div>

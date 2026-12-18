@@ -180,6 +180,8 @@ describe('every view, drawn', { skip }, () => {
   <p id="above" style="margin:0">A line 2 px above a box</p><div id="boxed" style="margin-top:2px;height:20px;border:1px solid"></div>
   <details><summary>Folded</summary><p id="folded" style="font-size:8px">Closed text</p></details>
   <p id="first">First line of text</p><p id="second" style="margin-top:-1.6em">Second line drawn over it</p>
+  <p id="beside" style="margin:0">A line 2 px above a floating panel</p><div style="position:relative"><p id="hidden" style="margin:2px 0 0">Words a floating panel hides</p>
+  <div id="sheet" style="position:absolute;top:2px;left:0;width:300px;border:1px solid;background:#fff;color:#000">A floating panel over them</div></div>
   <div id="cut" style="width:100px;overflow:hidden;white-space:nowrap">Words that run on past the edge of their box</div>
   <div id="narrow" style="width:90px;overflow-wrap:anywhere">IMPLEMENTING</div></body></html>`;
     const server = http.createServer((req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(planted); });
@@ -200,7 +202,7 @@ describe('every view, drawn', { skip }, () => {
       assert.equal(at('overlap', 'p#first').length, 1, `${width} ${scheme}: the two lines drawn over each other`);
       assert.equal(at('broken-word', 'div#narrow').length, 1, `${width} ${scheme}: the word broken over two lines`);
     }
-    assert.equal(found.length, 40, `only the planted defects are reported, not the row in its scroll box or the folded text:\n${found.map((d) => d.line).join('\n')}`);
+    assert.equal(found.length, 40, `only the planted defects are reported, not the row in its scroll box, the folded text or the page under a floating panel (DH-2345):\n${found.map((d) => d.line).join('\n')}`);
   });
 });
 

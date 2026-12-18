@@ -1,6 +1,6 @@
 # Tasks
 
-The Tasks view shows every task of the project on a board of [stage](glossary.md#stage) columns, and one task's page beside it when you pick a card. The Tasks view opens on its Links layout at `/p/<project>/tasks`; the board is one click away in its switch, at `/p/<project>/tasks?layout=board`, and each task has the stable address `/p/<project>/task/<id>`. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
+The Tasks view shows every task of the project on a board of [stage](glossary.md#stage) columns, and one task's page in a panel over its right edge when you pick a card. The Tasks view opens on its Links layout at `/p/<project>/tasks`; the board is one click away in its switch, at `/p/<project>/tasks?layout=board`, and each task has the stable address `/p/<project>/task/<id>`. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md).
 
 ## Stage columns
 
@@ -18,7 +18,7 @@ The backlog ledger decides a task's stage: a task enters a stage only when that 
 
 ### How to use it
 
-Read the board left to right to see where work piles up, and start with Needs you; the stage chips take you to a column in one click. Click a card's id to open its page beside the board. The Board, List and Links switch above shows the same tasks as a list or as a map of their links; with no task chosen, the list opens the first task waiting on you, else on an agent. To jump to a task, type its id or a few words of its title in Find beside the switch and press Enter: an id opens the task, and words list the tasks that hold them all. Use Previous and Next to see 20 matches at a time. On Board and List, select an id to open the task below the results. Close or browser Back returns to the same results. The address keeps the search and page when you switch layouts, for example `?layout=list&find=release&page=2`. `hb task list` prints the same tasks from a project checkout.
+Read the board left to right to see where work piles up, and start with Needs you; the stage chips take you to a column in one click. Click a card's id to open its page in a compact panel floating over the board's right edge; on a wide window the board keeps its full width and scrolls each column clear of the panel, and Close or Esc puts the panel away, on Links as on the board. The Board, List and Links switch above shows the same tasks as a list or as a map of their links; with no task chosen, the list opens the first task waiting on you, else on an agent. To jump to a task, type its id or a few words of its title in Find beside the switch and press Enter: an id opens the task, and words list the tasks that hold them all. Use Previous and Next to see 20 matches at a time. On Board and List, select an id to open the task below the results. Close or browser Back returns to the same results. The address keeps the search and page when you switch layouts, for example `?layout=list&find=release&page=2`. `hb task list` prints the same tasks from a project checkout.
 
 ## A task's page
 
@@ -32,7 +32,7 @@ Everything on the page is the task as the ledger holds it at the page's revision
 
 ### How to use it
 
-Copy link copies the task's full stable address to the clipboard and then reads Copied (Copy failed if the browser refuses), without leaving the page; in a browser with no clipboard, or in the Links layout, it opens that address. On Board and List, Close or browser Back brings the same range of matches back into view. Without a search, Close on Board takes the pane away and keeps the board where it was. On a wide window the pane fits the window, so its last lines can be reached by scrolling inside it. Links shows the task among the tasks it depends on and those that depend on it. `hb task show <id>` prints the same task in full from a project checkout.
+Copy link copies the task's full stable address to the clipboard and then reads Copied (Copy failed if the browser refuses), without leaving the page; in a browser with no clipboard, or in the Links layout, it opens that address. On Board and List, Close or browser Back brings the same range of matches back into view. Without a search, Close on Board takes the pane away and keeps the board where it was; on Links it goes back to the diagram without the task, and Esc does the same outside a text field. On a wide window the pane fits the window, so its last lines can be reached by scrolling inside it. Links shows the task among the tasks it depends on and those that depend on it. `hb task show <id>` prints the same task in full from a project checkout.
 
 ## Description
 

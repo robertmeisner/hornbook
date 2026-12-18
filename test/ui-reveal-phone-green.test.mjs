@@ -41,12 +41,14 @@ test('at 1100 px and below the stacked task pane no longer clips its own overflo
   assert.deepEqual(list, [], 'the task list keeps its own overflow');
 });
 
-test('on a wide window the board pane stays sticky, bounded and scrolls by itself', () => {
-  const wide = paneRules(blocks(TASKS_VIEW.style, '@media').rest);
-  assert.ok(wide.length > 0, 'a rule outside every media block selects the board pane');
+// DH-2345: above 1100 px the pane floats over the board, bounded like the board's box, and scrolls by itself.
+test('on a wide window the board pane floats, bounded, and scrolls by itself', () => {
+  const wide = blocks(TASKS_VIEW.style, '@media (min-width:1101px){').bodies.flatMap(paneRules);
+  assert.ok(wide.length > 0, 'a min-width:1101px rule selects the board pane');
+  assert.deepEqual(paneRules(blocks(TASKS_VIEW.style, '@media').rest), [], 'no rule outside the width blocks selects the board pane');
   const body = wide.map(([, b]) => b).join(';');
-  assert.equal(decl(body, 'position').at(-1), 'sticky');
-  assert.equal(decl(body, 'max-height').at(-1), 'calc(100vh - 160px)');
+  assert.equal(decl(body, 'position').at(-1), 'absolute');
+  assert.equal(decl(body, 'max-height').at(-1), 'max(360px,calc(100vh - 220px))');
   assert.equal(decl(body, 'overflow').at(-1), 'auto');
 });
 

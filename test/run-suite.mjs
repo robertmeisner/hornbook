@@ -266,7 +266,10 @@ const TEXT_READERS = [
   [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session|identity|cli-origin|session|dashboard-status|brief))\.mjs$/, 'hb-help-light'],
   ['test/fixtures/hb-help-light.json', 'hb-help-light'],
   [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session))\.mjs$/, 'delivery-entry dh-455-cli-identity dh-787-cli-first-run hornbook-store next-step person-name probe promote readme-quickstart release-command run-message run-settled-check trust uninstall-records'],
-  ['components/backlog/task.mjs', 'backlog-landed backlog-overlap backlog-run backlog-settings-owner next-step'],
+  // DH-2347: backlog-result-cache and backlog-invariants run or patch the task script through test/backlog-helpers.mjs and
+  // import no command module; each caused a landing send-back (DH-2291, DH-2298). Solo 7.5 s and 41 s at load 27 to 30 on 2026-12-18.
+  [/^components\/backlog\/(?:task|commands\/[^/]+)\.mjs$/, 'backlog-invariants backlog-landed backlog-overlap backlog-result-cache backlog-run ' +
+    'backlog-settings-owner next-step'],
   ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-51-brief dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report'],
   [/^components\/(?:authoring|delivery\/skills)\/hb-archon\/SKILL\.md$/, 'dh-776-node-policy'],
   ['components/delivery/skills/hb-batch/SKILL.md', 'backlog-settings-owner'],

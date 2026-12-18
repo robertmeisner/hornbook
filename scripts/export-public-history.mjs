@@ -262,7 +262,7 @@ async function main(argv) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (e) => {
-    console.error(`export-public-history: ${e instanceof Refusal ? e.message : 'unexpected error'}`);
+    console.error(`export-public-history: ${e instanceof Refusal ? e.message : `unexpected error (${e.code ?? e.name})`}`);
     process.exitCode = 2;
   });
 }

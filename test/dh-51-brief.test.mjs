@@ -25,7 +25,7 @@ process.env.HB_FETCH_WINDOW = '0';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NOW = '2000-01-01T00:00:00.000Z';
 const LATER = new Date(Date.parse(NOW) + 5 * 60000).toISOString();
-const KEYS = ['ledger', 'now', 'settings', 'stages', 'closed', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
+const KEYS = ['ledger', 'now', 'settings', 'stages', 'closed', 'claims', 'next', 'plan', 'decisions', 'waiting', 'delegations', 'runs', 'text', 'short'];
 const PART_KEYS = ['appWorktrees', 'nextMoves', 'release', 'runs', 'lane', 'staleBranches', 'backlog', 'flow', 'changed', 'implementGuidance', 'spend', 'quota', 'rules', 'goals'];
 const POINTER = 'task: hb brief shows the current claims, runs and next steps';
 const CAP = 'Backlog summary only; run hb brief for runs, releases and changes, and hb start --as <host>:<name> for your role and your next command.';
@@ -123,7 +123,7 @@ describe('hb task brief: the backlog part', () => {
     assert.equal(b.ledger, tip);
     assert.deepEqual(Object.keys(b.stages), STATUSES);
     for (const stage of STATUSES) assert.equal(b.stages[stage], 0, stage);
-    for (const key of ['claims', 'next', 'decisions', 'delegations', 'runs']) assert.deepEqual(b[key], [], key);
+    for (const key of ['claims', 'next', 'decisions', 'waiting', 'delegations', 'runs']) assert.deepEqual(b[key], [], key);
     const headings = b.text.split('\n').filter((line) => !line.startsWith(' '));
     assert.deepEqual(headings, ['backlog', 'stages', 'claims', 'next', 'plan', 'decisions', 'delegations']);
     // The settings view marks a value the ledger does not store as the default; the read above stored nothing.

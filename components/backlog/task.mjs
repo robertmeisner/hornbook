@@ -60,6 +60,9 @@ function scriptHash() {
 // The mark of the code that decides the owner and version answers (DH-2333): another script version's folder with the
 // same mark lends them (cache.mjs, storedAnswers).
 export const answerMark = (dir = HERE) => filesHash(dir, ['lib/format.mjs', 'lib/ledger.mjs', 'lib/state.mjs']);
+// The mark of the code that decides the delivered-diff answers and the ledger file lists (DH-2348): another script
+// version's folder with the same mark lends them (cache.mjs, storedAnswers and openCache).
+export const readMark = (dir = HERE) => filesHash(dir, ['lib/fast-lane.mjs', 'lib/ledger.mjs']);
 
 export function harness() {
   let release = 'unknown';
@@ -73,8 +76,9 @@ export function harness() {
 
 const ownHash = () => (call.scriptHash ??= scriptHash());
 const ownMark = () => (call.answerMark ??= answerMark());
+const ownReadMark = () => (call.readMark ??= readMark());
 // HB_TASK_CACHE=read (the hb clean listing, DH-1906) reads the stored disk cache and writes no cache file.
-export const cache = () => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key, { readOnly: call.env.HB_TASK_CACHE === 'read', mark: ownMark() }));
+export const cache = () => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key, { readOnly: call.env.HB_TASK_CACHE === 'read', mark: ownMark(), readMark: ownReadMark() }));
 export const routeRef = (branch) => call.route.ref(branch);
 export const routeName = () => call.route.alias;
 export const rawGit = (cwd, args, options) => git(cwd, args, { ...options, raw: true });

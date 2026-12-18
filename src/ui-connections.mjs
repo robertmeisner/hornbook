@@ -210,6 +210,7 @@ const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom
 // the view; Fit frames the lit tasks while a task is selected (DH-1680). The view is kept per project in the tab's
 // sessionStorage and restored on return; only a first visit on a chosen task frames its path. The box fills the window
 // under its top. The pure parts are top-level functions; a box is [x, y, width, height] in diagram units.
+// DH-2369: a plain click on the chosen card's id is not prevented, so the card's own link opens the task.
 const SCRIPT = `
 function lit(edges, id) {
   const ids = new Set([id]), on = new Set();
@@ -362,7 +363,7 @@ function pan(box, dx, dy, scale) {
     if (dragged) return e.preventDefault();
     const node = e.target.closest('.node');
     if (node && (e.ctrlKey || e.shiftKey || e.metaKey || e.button > 0)) return;
-    // DH-2369: the chosen card's id is drawn as a link, so a plain click on it follows the card's own address.
+    // The chosen card's id is drawn as a link, so a plain click on it follows the card's own address.
     if (node && node === chosen && e.target.closest('.node-id')) return;
     if (node) e.preventDefault();
     pick(node);

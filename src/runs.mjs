@@ -4,6 +4,7 @@ import { readJson, writeJsonAtomic } from './util.mjs';
 import { stepTotalsOf } from './costs.mjs';
 import { activeWallMs } from './run-wall.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
+import { lineItems } from './journal-damage.mjs';
 
 export function calculateReport(content, records, { days = '7', end, now = new Date() } = {}, { latest, unreadableLines } = latestVerdicts(content)) {
   end ??= now.toISOString().slice(0, 10);
@@ -190,11 +191,13 @@ export function readRunJournal(project) {
   catch (e) { if (e.code !== 'ENOENT') throw e; return null; }
 }
 
+// Each item carries its physical line number in runs.jsonl, empty lines counted, as the delivery refusal names it.
+// DH-2372: a line starting with zero bytes gives a lost-row item, then the row after the zeros (src/journal-damage.mjs).
 export function* runJournalRows(content) {
-  for (const line of (content ?? '').split('\n')) {
-    if (!line) continue;
-    try { yield { row: JSON.parse(line) }; }
-    catch { yield { invalid: true }; }
+  let line = 0;
+  for (const text of (content ?? '').split('\n')) {
+    line++;
+    if (text) yield* lineItems(text, line);
   }
 }
 

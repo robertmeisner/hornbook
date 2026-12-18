@@ -20,6 +20,7 @@ import { readActive } from './project.mjs';
 import { activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, uiLine } from './archon.mjs';
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-home.mjs';
 import { listArgs } from './ui-backlog.mjs';
+import { allArgs } from './ui-tasks.mjs';
 import { escapeHtml } from './ui-components.mjs';
 import { hostLoadReader } from './host-load.mjs';
 import { readMetrics } from './ui-metrics.mjs';
@@ -291,9 +292,10 @@ function handler(state) {
         return answer.location ? redirect(answer.location) : send(res, answer.status, answer.body, method);
       }
       // DH-1440: Board and Backlog folded into Tasks; their old addresses keep `?done=all` and the Backlog's `?task=`.
+      // DH-2344: the Board's names the board layout, as Tasks opens on Links.
       if ((parts[2] === 'board' || parts[2] === 'backlog') && parts.length === 3) {
         const q = url.searchParams;
-        const keep = [q.get('done') === 'all' && 'done=all', parts[2] === 'backlog' && q.has('task') && `task=${encodeURIComponent(q.get('task'))}`].filter(Boolean);
+        const keep = [parts[2] === 'board' && 'layout=board', q.get('done') === 'all' && 'done=all', parts[2] === 'backlog' && q.has('task') && `task=${encodeURIComponent(q.get('task'))}`].filter(Boolean);
         return redirect(`/p/${encodeURIComponent(project.key)}/tasks${keep.length ? `?${keep.join('&')}` : ''}`);
       }
       // DH-1442: Connections folded into the Tasks Links layout; `?show=all` is the Done choice and `?focus=` the chosen task.
@@ -374,8 +376,8 @@ export async function openUi(named = [], options = {}) {
   const read = pageReader(tracked, reads.signal);
   for (const project of projects) {
     // DH-1578: the page pins the fetched tip and reads its task list at once (DH-1324), so Tasks answers before the
-    // start report does.
-    try { const ledger = pinProject(project); read(project, listArgs({ ledger })).catch(() => {}); healthy += 1; } catch (e) { project.error = e.message; }
+    // start report does; DH-2344: with the all-tasks list its default Links layout draws.
+    try { const ledger = pinProject(project); for (const args of [listArgs({ ledger }), allArgs({ ledger })]) read(project, args).catch(() => {}); healthy += 1; } catch (e) { project.error = e.message; }
     for (const view of views) view.load?.(project, { metrics, signal: reads.signal, now });
   }
   if (!healthy) {
@@ -433,7 +435,7 @@ export async function openUi(named = [], options = {}) {
     if (failedStart.has(project)) return start(project);
     if (project.error) return null;
     if (!refreshing.has(project)) {
-      const warm = async (next) => { await warmViews(state, next); await read(next, listArgs(next)); };
+      const warm = async (next) => { await warmViews(state, next); await Promise.all([read(next, listArgs(next)), read(next, allArgs(next))]); };
       const run = refreshProject(project, { tipOf, read: tracked, now: now().toISOString(), warm, idle: () => idle(state) })
         .then((ledger) => { if (ledger && !ended) say(`hb: ui: ${project.key} now reads ledger revision ${ledger.slice(0, 12)}`); }, () => {})
         .finally(() => refreshing.delete(project));
@@ -451,7 +453,7 @@ export async function openUi(named = [], options = {}) {
       report.then(() => inflight.delete(report), () => inflight.delete(report));
       return report;
     };
-    const warm = async (next) => { await warmViews(state, next); await read(next, listArgs(next)); };
+    const warm = async (next) => { await warmViews(state, next); await Promise.all([read(next, listArgs(next)), read(next, allArgs(next))]); };
     const run = startReport(project, { read: reportOf, now: now().toISOString(), warm, idle: () => idle(state) })
       .then(() => { project.error = null; failedStart.delete(project); }, (e) => { project.error = e.message; failedStart.add(project); })
       .finally(() => state.starting.delete(project));

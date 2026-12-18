@@ -1,5 +1,5 @@
 // DH-1886: the stage strip hb ui draws on a project's Overview (and per project on All projects), one row of tiles IDEA to
-// ACCEPTANCE, each the stage's task count and a link to that stage's column on the Tasks board. The in-flight stages
+// ACCEPTANCE, each the stage's task count and a link to that stage's column on the Tasks board (`?layout=board`, DH-2344). The in-flight stages
 // (REFINING to ACCEPTANCE) carry a bar scaled to the largest of their counts, and the stage flow-pace's pileUp names piles
 // up with its reason (DH-2196). The shell adds STAGE_STRIP_STYLE to every page once, so both views draw it alike.
 import { STAGES, escapeHtml as esc } from './ui-components.mjs';
@@ -14,7 +14,7 @@ export function stageStrip(projectKey, list, pile = null) {
   const count = new Map(OPEN.map((s) => [s, 0]));
   for (const t of list.tasks ?? []) if (count.has(t.stage)) count.set(t.stage, count.get(t.stage) + 1);
   const max = Math.max(0, ...FLIGHT.map((s) => count.get(s)));
-  const base = `/p/${encodeURIComponent(projectKey)}/tasks#stage-`;
+  const base = `/p/${encodeURIComponent(projectKey)}/tasks?layout=board#stage-`;
   const tiles = OPEN.map((s) => {
     const n = count.get(s), on = s === pile?.stage;
     const bar = FLIGHT.includes(s) ? `<span class="strip-bar"><span style="width:${max ? Math.round((n / max) * 100) : 0}%"></span></span>` : '';

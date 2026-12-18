@@ -92,7 +92,7 @@ test('the bisect checks out each commit with the release lfs environment', () =>
 });
 
 test('a failure that predates the lane', () => {
-  const { p } = lane();
+  const { p, prep } = lane();
   process.env.BISECT_ALWAYS = '1';
   let checked;
   try { checked = laneCheck(p.project); } finally { delete process.env.BISECT_ALWAYS; }
@@ -102,8 +102,29 @@ test('a failure that predates the lane', () => {
   assert.equal(lines.length, 1, checked.lines.join('\n'));
   assert.ok(lines[0].includes(FILE) && /predates the lane/.test(lines[0]), lines[0]);
   assert.equal(checked.lines.filter((l) => l.startsWith('repair:')).length, 0, checked.lines.join('\n'));
+  // DH-2350: the result tells the pump that the integration branch itself fails.
+  assert.deepEqual(checked.bisect, { file: FILE, base: prep.steps[0].base });
   // The rerun at the lane head and the one at the base; no merge is run.
   assert.equal(runs().length, 2);
+});
+
+// DH-2350: a checkout the bisect cannot make is said with its commit, and the name match still decides the suspects.
+test('a bisect whose checkout of the base fails says so', () => {
+  const { p, prep } = lane();
+  const base = prep.steps[0].base;
+  // A post-checkout hook's exit status is git checkout's; the worktree add at the lane head passes it.
+  fs.writeFileSync(path.join(p.project, '.git/hooks/post-checkout'), `#!/bin/sh
+if [ "$2" = "${base}" ]; then echo "checkout refused at the base" >&2; exit 1; fi
+`, { mode: 0o755 });
+  const checked = laneCheck(p.project);
+  assert.equal(checked.ok, false, checked.lines.join('\n'));
+  const skipped = checked.lines.filter((l) => l.startsWith('bisect not run:'));
+  assert.equal(skipped.length, 1, checked.lines.join('\n'));
+  assert.ok(skipped[0].includes(FILE) && skipped[0].includes(base.slice(0, 12)), skipped[0]);
+  assert.deepEqual(bisected(checked), [], checked.lines.join('\n'));
+  assert.equal(checked.bisectSkipped?.file, FILE);
+  assert.equal(checked.bisect, undefined);
+  assert.deepEqual(checked.suspects, ['DH-1', 'DH-3'], checked.lines.join('\n'));
 });
 
 test('no singleTest', () => {

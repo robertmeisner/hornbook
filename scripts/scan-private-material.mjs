@@ -8,58 +8,11 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { scanText, termMatcher } from '../src/private-material.mjs';
+
+export { scanText, termMatcher };
 
 const COSTS = 'docs/costs.md';
-const SEP = String.raw`(?:\\+|/)`;
-// Not preceded by a word character, `$`, `}`, `)`, `.` or `-`, so a relative path such as `$T/home/xdg` is no match; nor by
-// `>`, so a path after a placeholder such as `<T>\home\x` is no match either.
-const HOME = new RegExp(String.raw`(?<![\w$}).\->])(?:${SEP}home${SEP}|${SEP}Users${SEP}|[A-Za-z]:${SEP}Users${SEP})([<\w][\w.<>-]*)`, 'g');
-const PLACEHOLDER_NAMES = new Set(['alice', 'bob', 'carol', 'me', 'u', 'x', 'someone', 'tester', 'user', 'you', 'bench', 'codex', 'ok']);
-const EMAIL = /([\w.+-]+)@((?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,})(?![\w.-]*\w)/g;
-const PUBLIC_DOMAIN = /(?:^|\.)(?:example\.(?:com|org|net)|users\.noreply\.github\.com)$|\.(?:invalid|test)$/i;
-
-const privateName = (raw) => {
-  const name = raw.replace(/[.-]+$/, '');
-  return !name.startsWith('<') && !PLACEHOLDER_NAMES.has(name.toLowerCase()) && !name.toLowerCase().startsWith('a-person');
-};
-
-function homePath(line) {
-  for (const m of line.matchAll(HOME)) if (privateName(m[1])) return true;
-  return false;
-}
-
-function email(line) {
-  for (const m of line.matchAll(EMAIL)) {
-    if (PUBLIC_DOMAIN.test(m[2])) continue;
-    // The user part of a `<scheme>://user@host` URL, ssh://git@host/ included.
-    const token = line.slice(0, m.index).split(/[\s'"`(<\[]/).pop();
-    if (token.includes('://')) continue;
-    // An SSH remote git@host:path, also in a rewrite key such as url.git@host:.
-    if (/(?:^|\.)git$/.test(m[1]) && /^[:/]/.test(line[m.index + m[0].length] ?? '')) continue;
-    return true;
-  }
-  return false;
-}
-
-const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-export function termMatcher(terms) {
-  const words = terms.map((t) => t.trim()).filter(Boolean);
-  if (!words.length) return () => false;
-  const re = new RegExp(String.raw`(?<!\w)(?:${words.map(escape).join('|')})(?!\w)`, 'i');
-  return (line) => re.test(line);
-}
-
-// Categories found per line of a text: [{ line, category }], no values.
-export function scanText(text, term = () => false) {
-  const found = [];
-  text.split(/\r?\n/).forEach((line, i) => {
-    if (homePath(line)) found.push({ line: i + 1, category: 'home-path' });
-    if (email(line)) found.push({ line: i + 1, category: 'email' });
-    if (term(line)) found.push({ line: i + 1, category: 'term' });
-  });
-  return found;
-}
-
 const posix = (p) => p.split(path.sep).join('/');
 const skipped = (rel, display, excludes) => [rel, display].some((p) => p === COSTS || p.startsWith(COSTS + '/'))
   || excludes.some((x) => rel.startsWith(x) || display.startsWith(x));

@@ -22,6 +22,7 @@ import { toolWaitLine, toolWaits } from './tools.mjs';
 import { exists, git, markTempOwner, readJson, run, sha256 } from './util.mjs';
 import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
 import { inherited, withConfigEntry, withLongPaths } from './git-longpaths.mjs';
+import { landingPrivacy } from './landing-privacy.mjs';
 
 export const INTEGRATE = 'hornbook-integrate';
 
@@ -33,7 +34,7 @@ export const REFUSALS = {
   'no-run': 'final', 'ambiguous-launch': 'hold', 'no-journal': 'final', 'wrong-actor': 'retry', 'run-failed': 'final', 'run-mismatch': 'final',
   'fast-forward': 'final', 'already-integrated': 'final', 'candidate-parents': 'final', 'candidate-tree': 'final', 'candidate-dirty': 'final',
   'candidate-changed': 'final', 'evidence-missing': 'final', 'checks-altered': 'final', 'check-failed': 'retry', 'release-changed': 'final',
-  'task-changed': 'final', 'target-moved': 'final', 'range-differs': 'retry', permission: 'retry', 'lock-held': 'retry', 'push-failed': 'retry',
+  'task-changed': 'final', 'target-moved': 'final', 'range-differs': 'retry', permission: 'retry', 'private-material': 'retry', 'lock-held': 'retry', 'push-failed': 'retry',
   'bad-merge-suffix': 'final', 'protected-target': 'final', 'route-changed': 'hold',
   'ambiguous-update': 'hold', 'not-contained': 'hold', 'receipt-refused': 'hold', 'reconciled-already': 'final', 'no-reconcile-window': 'retry',
   'acceptance-blocked': 'retry', 'ledger-unreadable': 'retry', 'run-active': 'retry', 'digest-refused': 'final', 'already-finished': 'final', 'close-refused': 'final',
@@ -924,7 +925,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       window = true;
     }
     if (reconcile && !window) stray('no-reconcile-window', '--reconcile applies only to a target that equals the candidate after a recorded intent without push proof');
-    let show;
+    let show, privacyLine = null;
     for (let attempt = 0; attempt < 5; attempt++) {
       show = freshRead(project, ['show', j.task, '--json'], fail);
       // Authority is re-read from the ledger at every finish: the launch actor must still be the task's coordinator or PO.
@@ -943,6 +944,10 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
         if (before !== j.target) fail('target-moved', `${remote}'s ${j.integration} is at ${before ?? 'none'}, not the pinned ${j.target}, before the update`);
         const allowed = permission(project, before, j.integration, j.actor);
         if (!allowed.ok) fail('permission', allowed.reason);
+        // DH-2383: unlisted commit addresses and private material the candidate adds, with the settings at that tip.
+        const privacy = landingPrivacy(project, before, j.target, candidate);
+        if (!privacy.ok) fail('private-material', privacy.lines.join('\n'));
+        privacyLine = privacy.lines[0] ?? null;
         const nonce = randomBytes(8).toString('hex');
         const prepared = freshRead(project, ['integration-fence', '--base', range.ledger, '--attempt', nonce, '--json'], fail);
         try { workflowPushRoute(project, routeGit, { route: route.key ? route : undefined }); }
@@ -1023,7 +1028,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     progress('done', { stage });
     return {
       ...record, journal: at.file,
-      recorded: { task: j.task, integration: j.integration, candidate, receipts: 1, status: stage, reconciled: j.reconciled, checks: checks.map((c) => `${c.name} ${c.exitCode}`), loadSensitive: loadSensitiveOf(checks) },
+      recorded: { task: j.task, integration: j.integration, candidate, receipts: 1, status: stage, reconciled: j.reconciled, checks: checks.map((c) => `${c.name} ${c.exitCode}`), loadSensitive: loadSensitiveOf(checks), ...(privacyLine && { privacy: privacyLine }) },
     };
   });
 }

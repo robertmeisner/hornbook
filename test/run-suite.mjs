@@ -192,6 +192,20 @@ export function coverageRun({ env, files, home }) {
   };
 }
 
+// The start of a coverage run: an empty pending file, which the reporter overwrites. A run that does not pass leaves it,
+// the lane's sign that this run collected, so that day's coverage stays spent (coverageGiveBack in src/test-coverage.mjs).
+export function coverageStart(coverage) {
+  fs.mkdirSync(path.dirname(coverage.pending), { recursive: true });
+  fs.writeFileSync(coverage.pending, '');
+}
+
+// The end: a passed run publishes its summary at destination, or drops an empty one (no coverage event).
+export function coverageSettle(coverage, destination, passed) {
+  if (!passed || !fs.existsSync(coverage.pending)) return;
+  if (fs.statSync(coverage.pending).size) fs.renameSync(coverage.pending, path.resolve(destination));
+  else fs.unlinkSync(coverage.pending);
+}
+
 // Where this run writes the durations of its slow tests (DH-997), or null: beside the HB_TEST_RESULTS file when it is set (the gate
 // gives each check its own results file, and so do `hb lane check` and the hornbook-integrate host check, so each gets its own),
 // else a whole-suite run (no arguments) takes test-durations/<UTC time>-<pid>.json under the test root,
@@ -677,10 +691,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const results = env.HB_TEST_RESULTS && path.resolve(env.HB_TEST_RESULTS);
   const pending = results && results + '.pending';
   const reporters = resultsReporters({ ...env, HB_TEST_RESULTS: pending }, durations, coverage?.args);
-  if (coverage) {
-    fs.rmSync(coverage.pending, { force: true });
-    fs.mkdirSync(path.dirname(coverage.pending), { recursive: true });
-  }
+  if (coverage) coverageStart(coverage);
   if (results) {
     for (const file of [results, pending]) fs.rmSync(file, { force: true });
     fs.writeFileSync(results + '.live', '[]');
@@ -741,11 +752,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (!interrupted && result.status != null && !leaks.length) fs.renameSync(pending, results);
     else fs.unlinkSync(pending);
   }
-  // A summary is published only from a passed run; an empty one (no coverage event) is dropped.
-  if (coverage && fs.existsSync(coverage.pending)) {
-    if (!interrupted && !leaks.length && exitCodeOf(result) === 0 && fs.statSync(coverage.pending).size) fs.renameSync(coverage.pending, path.resolve(process.env.HB_TEST_COVERAGE));
-    else fs.unlinkSync(coverage.pending);
-  }
+  if (coverage) coverageSettle(coverage, process.env.HB_TEST_COVERAGE, !interrupted && !leaks.length && exitCodeOf(result) === 0);
   // A folder that stays locked is named, and does not fail a run that passed (removeSuite does the same for an entry).
   if (stopped) try { fs.rmSync(runDir, { recursive: true, force: true, maxRetries: 10 }); } catch (e) { console.error(`cannot remove ${runDir}: ${e.message}`); }
   // Released once the test process and what it left are ended; a tree that cannot be confirmed stopped keeps the slot.

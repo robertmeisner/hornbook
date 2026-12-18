@@ -729,11 +729,14 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   // A request this pump said from the brief that the brief no longer lists has been handled: said once, then forgotten,
   // so a request that comes back is said again.
   const listed = new Set([...(brief.decisions ?? []).map((d) => `${d.kind}:${d.task}`), ...(brief.next ?? []).map((n) => `next:${n.stage}:${n.id}`)]);
+  // An acceptance the brief now holds back for a timed after-landing check (DH-2359) is said as that wait, not as handled.
+  const afterLanding = new Map((brief.waiting ?? []).map((w) => [`acceptance:${w.task}`, w]));
   for (const [id, o] of open) {
     if (listed.has(id)) continue;
     open.delete(id);
     for (const key of o.keys) memo.said.delete(key);
-    say(`HANDLED: ${o.task} no longer waits for ${o.what}`);
+    const w = afterLanding.get(id);
+    say(w ? `${o.task} waits until ${w.until} for its after-landing check` : `HANDLED: ${o.task} no longer waits for ${o.what}`);
   }
   const holders = new Map((brief.claims ?? []).map((c) => [c.task, c.actor?.id ?? null]));
   const claims = new Map((brief.claims ?? []).map((c) => [c.task, c]));

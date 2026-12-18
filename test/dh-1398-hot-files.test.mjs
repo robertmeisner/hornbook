@@ -9,7 +9,7 @@ const COORD = 'claude:coord';
 const NOW = '2000-01-01T00:00:00.000Z';
 // The keys of next --parallel and of the backlog brief before DH-1405, for a backlog with nothing claimed.
 const NEXT_KEYS = ['free', 'inFlight', 'ledger', 'max', 'reason', 'skipped', 'tasks'];
-const BRIEF_KEYS = ['ledger', 'now', 'settings', 'stages', 'closed', 'claims', 'next', 'plan', 'decisions', 'delegations', 'runs', 'text', 'short'];
+const BRIEF_KEYS = ['ledger', 'now', 'settings', 'stages', 'closed', 'claims', 'next', 'plan', 'decisions', 'waiting', 'delegations', 'runs', 'text', 'short'];
 
 // A project whose READY tasks name these path lists, one task each; built once per fixture name.
 const fixture = (name, lists) => snapshot(name, () => {

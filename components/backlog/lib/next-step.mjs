@@ -7,7 +7,8 @@
 //   'claimant' | 'implementer', lead: whether the actor is the task's own coordinator or PO field, which hb deliver,
 //   hb lane land and hornbook-integrate require (a delegation does not do), canResume: whether a resume by the actor
 //   counts, advice (the count of should task findings, which do not block), po, owner, coordinator, implementer, claimant, waits, openTask, openCode, onlyPo, goalFit, reviewNeed,
-//   integration, version, verify, integrated, handoverOwner (the human owner an accepted handover names while agents hold po
+//   integration, version, verify, integrated, afterLanding (the after-landing wait still running at ACCEPTANCE,
+//   lib/after-landing-wait.mjs, or null), handoverOwner (the human owner an accepted handover names while agents hold po
 //   and owner, state.mjs handoverResumeOwner; on a paused task without one, the project's human owner, state.mjs
 //   projectOwner), peers: [id] (other VERIFY tasks the actor lands with this one),
 //   nextReady: the task a pool agent would claim next, once this one is DONE, file: the task's path in the checkout }
@@ -15,6 +16,7 @@
 // or a sentence; a sentence that leads into commands ends with a colon.
 
 import { workflowRef } from './remotes.mjs';
+import { waitText } from './after-landing-wait.mjs';
 
 export const ADMISSION = '--admission "<the instruction you follow and your capacity decision>"';
 
@@ -192,6 +194,8 @@ function stepFor(v) {
       if (has('claimant') && !v.peers?.length) return mine(deliver(v, as));
       return mine(`hb lane prep ${[id, ...(v.peers ?? [])].join(' ')}`, 'hb lane check', `hb lane land --as ${as}`);
     case 'ACCEPTANCE': {
+      // DH-2359: a timed after-landing check cannot be made yet, so nobody is told to accept before it ends.
+      if (v.afterLanding) return wait(`${id} waits: ${waitText(v.afterLanding)}; acceptance follows that check (hb task show ${id})`);
       const bound = `hb task accept ${id} --expect-version ${v.version} --expect-verify ${v.verify ?? '<verify receipt>'}${v.integrated ? ` --expect-integrated ${v.integrated}` : ''}`;
       const accept = `${bound} --channel "<the decision and where it was said>" --as ${has('owner') ? as : v.owner || '<owner>'}`;
       const check = `check the integrated result on ${v.integration} against the acceptance criteria (hb task show ${id}), then`;

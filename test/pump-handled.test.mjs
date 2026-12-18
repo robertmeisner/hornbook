@@ -32,7 +32,7 @@ function fake(briefs) {
   };
   const memo = { said: new Set(), tried: new Set() };
   const cycle = () => pumpCycle({ actor: ACTOR, builds: 2, grooms: 1, io, memo, now: NOW, say: (line) => lines.push(line) });
-  return { run: async () => { while (briefs.length) await cycle(); return lines.filter((l) => /^(NEEDS COORDINATOR|HANDLED):/.test(l)); } };
+  return { run: async () => { while (briefs.length) await cycle(); return lines.filter((l) => /^(NEEDS COORDINATOR|HANDLED):| waits until /.test(l)); } };
 }
 
 test('an acceptance the brief drops is said handled once', async () => {
@@ -60,4 +60,12 @@ test('a request that comes back is printed again', async () => {
   const lines = await fake([{ decisions: [ACCEPT] }, {}, { decisions: [ACCEPT] }]).run();
   const asked = `NEEDS COORDINATOR: DH-1 waits for acceptance: ${ACCEPT.text}`;
   assert.deepEqual(lines, [asked, 'HANDLED: DH-1 no longer waits for acceptance', asked]);
+});
+
+// DH-2359: an acceptance the brief holds back for a timed after-landing check is said as that wait, once, not as handled.
+test('an acceptance that now waits for its after-landing check is said as a wait', async () => {
+  const until = '2026-12-18T12:00:00.000Z';
+  const waiting = [{ task: 'DH-1', line: '#5', period: 'seven days', until }];
+  const lines = await fake([{ decisions: [ACCEPT] }, { waiting }, { waiting }]).run();
+  assert.deepEqual(lines, [`NEEDS COORDINATOR: DH-1 waits for acceptance: ${ACCEPT.text}`, `DH-1 waits until ${until} for its after-landing check`]);
 });

@@ -197,7 +197,7 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
 // the legend, these and the selection line.
 const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom" data-zoom="in">Zoom in</button>'
   + '<button type="button" class="conn-zoom" data-zoom="out">Zoom out</button><button type="button" class="conn-zoom" data-zoom="fit">Fit</button></div>'
-  + '<p class="conn-selection" aria-live="polite" hidden><span class="conn-name"></span> <a class="conn-open"></a></p>';
+  + '<p class="conn-selection" aria-live="polite" hidden><a class="conn-open"></a></p>';
 
 // DH-1310: the page's one inline script. A drag (mouse, pen, one finger) pans and the wheel, a pinch and the buttons zoom
 // by rewriting the SVG viewBox, whose aspect stays the first one. DH-1379: the first view sizes the SVG to the box's
@@ -247,7 +247,7 @@ function pan(box, dx, dy, scale) {
 }
 (() => {
   const q = (sel) => document.querySelector(sel);
-  const scroll = q('.conn-scroll'), svg = q('.conn-graph'), bar = q('.conn-bar'), more = q('.conn-more'), selection = q('.conn-selection'), label = q('.conn-name'), open = q('.conn-open');
+  const scroll = q('.conn-scroll'), svg = q('.conn-graph'), bar = q('.conn-bar'), more = q('.conn-more'), selection = q('.conn-selection'), open = q('.conn-open');
   if (!scroll || !svg || !bar || !more) return;
   const first = svg.getAttribute('viewBox'), base = first.split(' ').map(Number);
   const nodes = Array.from(svg.querySelectorAll('.node'));
@@ -356,9 +356,9 @@ function pan(box, dx, dy, scale) {
     }
     selection.hidden = !t;
     if (!t) return;
-    label.textContent = chosen.getAttribute('aria-label');
+    // DH-2362: the task's id and title are the link, so a person clicks what they read.
     open.setAttribute('href', chosen.getAttribute('href'));
-    open.textContent = 'Open ' + chosen.getAttribute('data-id');
+    open.textContent = chosen.getAttribute('aria-label');
   };
   scroll.addEventListener('click', (e) => {
     const dragged = moved;
@@ -440,7 +440,7 @@ export const LINKS_STYLE = `
 .conn-zoom:hover{border-color:var(--accent);color:var(--accent)}
 .conn-zoom:focus-visible,.conn-open:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .conn-selection{margin:0;font-size:var(--text-sm);color:var(--muted)}
-.conn-open{font-weight:600;color:var(--accent);white-space:nowrap}
+.conn-open{font-weight:600;color:var(--accent)}
 .edge path,.conn-legend line{fill:none;stroke-width:1.6}
 .edge-parent path,line.edge-parent{stroke:var(--muted)}
 .edge-dependency path,line.edge-dependency{stroke:var(--text);stroke-dasharray:7 4}

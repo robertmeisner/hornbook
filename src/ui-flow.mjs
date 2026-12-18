@@ -342,7 +342,9 @@ export function renderFlow(graph, mode = 'run', { consoleUrl = null, runId = nul
       return `<div class="cycle pos w" ${data}cycle="${esc(name)}" style="${posStyle(span(drawn), modes)}">${esc(name)} · limit ${Math.max(...numbers)} · ${status}</div>`;
     }).join('');
     const box = kind === 'time' ? 'time' : 'flow';
-    return `<div class="${box}-scroll"><div class="${box}-chart" style="--cols:${cols};--rows:${total};--track:${track}px;--row:${rowHeight}px"><div class="flow-cycles">${brackets}</div><div class="flow-over">${bands}</div><div class="flow-lanes">${laneHtml}</div><svg class="flow-edges" viewBox="0 0 100 ${total}" preserveAspectRatio="none" aria-hidden="true">${edges}</svg></div></div>`;
+    // DH-2390: the bracket row and the heading row are drawn only when the chart holds a bracket or a band.
+    const head = brackets || bands ? `<div class="flow-cycles">${brackets}</div><div class="flow-over">${bands}</div>` : '';
+    return `<div class="${box}-scroll"><div class="${box}-chart" style="--cols:${cols};--rows:${total};--track:${track}px;--row:${rowHeight}px;--head:${head ? 2 : 0}">${head}<div class="flow-lanes">${laneHtml}</div><svg class="flow-edges" viewBox="0 0 100 ${total}" preserveAspectRatio="none" aria-hidden="true">${edges}</svg></div></div>`;
   };
   const checks = [...new Set(all.filter((n) => n.round !== null).map((n) => n.id.match(CHECK)?.[1]).filter(Boolean))];
   // DH-1584: a run's cycle ends in a step named after it (src/build.mjs), so a round's own `fix-check-rN` draws no bracket.
@@ -562,10 +564,10 @@ export const FLOW_STYLE = `
 .flow-scroll{overflow-x:auto;max-width:100%}
 .time-scroll{display:none;overflow-x:auto;max-width:100%}
 .fm-time:checked~.time-scroll{display:block}.fm-time:checked~.flow-scroll{display:none}
-.flow-chart,.time-chart{position:relative;min-width:calc(var(--label) + var(--track))}
-.flow-cycles{position:relative;height:var(--row);margin-left:var(--label)}
-.flow-over{position:absolute;top:var(--row);bottom:0;left:var(--label);right:0}
-.flow-lanes{position:relative;margin-top:var(--row)}
+.flow-chart,.time-chart{position:relative;min-width:calc(var(--label) + var(--track));padding-top:calc(var(--head) * var(--row))}
+.flow-cycles{position:absolute;top:0;left:var(--label);right:0;height:var(--row)}
+.flow-over{position:absolute;top:var(--row);left:var(--label);right:0;height:var(--row)}
+.flow-lanes{position:relative}
 .lane{display:flex;height:calc(var(--rows) * var(--row));box-shadow:inset 0 1px 0 var(--glass-line)}
 .lane-name{position:sticky;left:0;z-index:2;background:linear-gradient(var(--glass),var(--glass)),var(--bg);box-shadow:inset 0 1px 0 var(--glass-line);flex:none;width:var(--label);padding:6px 8px 0 0;box-sizing:border-box;font-size:var(--text-xs);font-weight:600;color:var(--muted);overflow-wrap:anywhere}
 .lane-name::before,.lt-name::before{content:"";display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--lane);vertical-align:1px}
@@ -591,10 +593,11 @@ export const FLOW_STYLE = `
 :is(.flow-bar,.time-bar).hot{background:var(--bad-step);border-color:var(--bad);box-shadow:0 0 0 2px var(--bad-bg)}
 .flow-bar.mark{padding:0;justify-content:center}
 .axis-break{display:none;color:var(--bad);font-weight:700}.time-chart .axis-break{display:inline}
-.band{top:0;bottom:0;background:var(--chroma-soft);border-left:1px dashed var(--glass-line);border-right:1px dashed var(--glass-line)}
-.band-label{position:absolute;top:4px;left:6px;font-size:var(--text-xs);font-weight:600;white-space:nowrap}
+.band{top:0;height:var(--row)}
+.band::before{content:"";position:absolute;top:0;left:0;right:-2px;bottom:calc(-1 * var(--rows) * var(--row));background:var(--chroma-soft);border-left:1px dashed var(--glass-line);border-right:1px dashed var(--glass-line)}
+.band-label{position:absolute;top:4px;left:7px;font-size:var(--text-xs);font-weight:600;white-space:nowrap}
 .cycle{top:4px;height:calc(var(--row) - 8px);box-sizing:border-box;border:1px solid;border-bottom:0;border-image:var(--chroma) 1;font-size:var(--text-xs);text-align:center;color:var(--muted);white-space:nowrap}
-.flow-edges{position:absolute;left:var(--label);top:calc(2 * var(--row));width:calc(100% - var(--label));height:calc(var(--rows) * var(--row));overflow:visible;pointer-events:none;z-index:0;filter:drop-shadow(0 0 3px var(--ca-1))}
+.flow-edges{position:absolute;left:var(--label);top:calc(var(--head) * var(--row));width:calc(100% - var(--label));height:calc(var(--rows) * var(--row));overflow:visible;pointer-events:none;z-index:0;filter:drop-shadow(0 0 3px var(--ca-1))}
 .flow-edges path{fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .flow-edges .e-time{display:none}.time-chart .e-time{display:inline}
 .flow-edges .hit{stroke:transparent;stroke-width:12;pointer-events:stroke}

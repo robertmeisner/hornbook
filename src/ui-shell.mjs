@@ -20,6 +20,7 @@ import { stopScript } from './ui-stop.mjs';
 const ICONS = {
   console: '<svg class="icon glyph-console" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="m4.7 6.2 1.9 1.9-1.9 1.9M8.9 10h2.4"/></svg>',
   menu: '<svg class="icon glyph-menu" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>',
+  fold: '<svg class="icon glyph-fold" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M6 2.75v10.5M10.6 6.1 8.7 8l1.9 1.9"/></svg>',
   board: '<svg class="icon glyph-board" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.2"/><path d="M6 2.75v10.5M10 2.75v10.5"/></svg>',
 };
 function sidebarBrand({ name, logo } = {}) {
@@ -74,6 +75,18 @@ if(v!=='light'&&v!=='dark'&&v!=='green')v=null;
 function apply(){if(v)r.setAttribute('data-theme',v);else r.removeAttribute('data-theme');var b=d.querySelectorAll('[data-theme-choice]');for(var i=0;i<b.length;i++)b[i].setAttribute('aria-pressed',String(b[i].getAttribute('data-theme-choice')===(v||'auto')))}
 apply();d.addEventListener('DOMContentLoaded',apply);
 d.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-theme-choice]');if(!b)return;v=b.getAttribute('data-theme-choice');if(v==='auto')v=null;apply();try{if(v)localStorage.setItem(K,v);else localStorage.removeItem(K)}catch(e){}});})();</script>`;
+// DH-2370: the menu fold. Like the theme switch it runs in the head, so a stored fold (`hb-menu`) marks the root before the
+// body is parsed and the first layout is already folded; the style folds only wider than the 760 px phone breakpoint. Each
+// sync names the button and, while folded, gives every menu link its name as a title (a console link keeps its hint).
+const FOLD_SCRIPT = `<script id="menu-fold">(function(){var K='hb-menu',d=document,r=d.documentElement;
+try{if(localStorage.getItem(K)==='folded')r.setAttribute('data-menu','folded')}catch(e){}
+function sync(){var f=r.getAttribute('data-menu')==='folded',t=f?'Open the menu':'Fold the menu',b=d.getElementById('fold-button'),a=d.querySelectorAll('.sidebar .section-link,.sidebar .foot-link,.sidebar .console-link');
+if(b){b.setAttribute('aria-expanded',String(!f));b.setAttribute('aria-label',t);b.title=t}
+for(var i=0;i<a.length;i++){var l=a[i],s=l.dataset;if(s.tip==null){s.tip=l.getAttribute('title')||'';s.name=[].filter.call(l.childNodes,function(n){return n.nodeType===3}).map(function(n){return n.textContent}).join('').trim()}
+var w=f?s.name+(s.tip?' · '+s.tip:''):s.tip;if(w)l.title=w;else l.removeAttribute('title')}}
+d.addEventListener('DOMContentLoaded',sync);
+d.addEventListener('click',function(e){if(!(e.target&&e.target.closest&&e.target.closest('#fold-button')))return;var f=r.getAttribute('data-menu')!=='folded';if(f)r.setAttribute('data-menu','folded');else r.removeAttribute('data-menu');sync();try{if(f)localStorage.setItem(K,'folded');else localStorage.removeItem(K)}catch(e){}});})();</script>`;
+const FOLD_BUTTON = `<button class="fold-button" id="fold-button" type="button" aria-expanded="true" aria-label="Fold the menu" title="Fold the menu">${ICONS.fold}</button>`;
 const THEMES = [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark'], ['green', 'Green']];
 const THEME_SWITCH = `<div class="theme-switch" role="group" aria-label="Theme">${THEMES.map(([v, label]) => `<button type="button" data-theme-choice="${v}" aria-pressed="false">${label}</button>`).join('')}</div>`;
 
@@ -159,6 +172,20 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 .brand{display:flex;flex:none;overflow-wrap:anywhere;align-items:center;gap:9px;padding:0 8px;font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;letter-spacing:-.01em;color:var(--brand);background:var(--brand-text);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
 @media (forced-colors: active){.brand{background:none;-webkit-text-fill-color:currentColor}}
 .brand-mark{object-fit:contain;flex:none;width:24px;height:24px}
+.brand-row{display:flex;flex:none;align-items:center;justify-content:space-between;gap:var(--space-1)}
+.fold-button{display:none;flex:none;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:var(--radius-sm);background:transparent;color:var(--muted);cursor:pointer}
+.fold-button:hover{background:var(--glass-2);color:var(--text)}
+/* DH-2370: folded, the menu is a 64 px strip of the logo mark and the link icons; a count sits as a small mark on its
+   icon. Font size 0 hides the words but keeps them as the links' names. */
+@media (min-width:761px){.fold-button{display:inline-flex}
+:root[data-menu=folded] .app{grid-template-columns:64px minmax(0,1fr)}
+:root[data-menu=folded] .sidebar{padding-inline:8px}
+:root[data-menu=folded] .brand-row{flex-direction:column;gap:var(--space-2)}
+:root[data-menu=folded] .brand{gap:0;padding:0;font-size:0}
+:root[data-menu=folded] .fold-button .icon{transform:scaleX(-1)}
+:root[data-menu=folded] :is(.project-switcher,.side-body .host-load,.sidebar .menu,.theme-switch,.foot-row,.sidebar .ext){display:none}
+:root[data-menu=folded] :is(.section-link,.foot-link,.console-link){position:relative;justify-content:center;gap:0;padding-inline:0;font-size:0}
+:root[data-menu=folded] .nav-cue{position:absolute;top:-2px;right:-2px;margin:0;padding:0 var(--space-1)}}
 .side-body{display:contents}
 .menu-button{display:none;align-items:center;gap:6px;min-height:36px;padding:4px 12px;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--panel);color:var(--text);font:inherit;font-weight:600;cursor:pointer}
 .project-switcher{display:flex;flex-direction:column;gap:5px;padding:0 4px;font-size:var(--text-xs);font-weight:var(--weight-strong);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
@@ -513,6 +540,7 @@ export function shell(projects, current, view, content, { views, pagePort, runni
 <link rel="icon" type="image/png" href="${BRAND_MARK}">
 ${NOTICE}
 ${THEME_SCRIPT}
+${FOLD_SCRIPT}
 ${REST_SCRIPT}
 <style>${BASE_STYLE}${STAGE_STRIP_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}${live ? LIVE_STYLE : ''}</style></head>
 <body>
@@ -521,7 +549,7 @@ ${REST_SCRIPT}
 <aside class="sidebar">
 <button class="menu-button" type="button" aria-expanded="false" aria-controls="side-body" onclick="var o=this.parentNode.classList.toggle('open');this.setAttribute('aria-expanded',o);this.querySelector('.menu-label').textContent=o?'Close':'Menu'">${ICONS.menu} <span class="menu-label">Menu</span></button>
 <div class="side-body" id="side-body">
-${sidebarBrand(all ? undefined : current.brand)}
+<div class="brand-row">${sidebarBrand(all ? undefined : current.brand)}${FOLD_BUTTON}</div>
 ${switcher(projects, current, view, views, all)}
 <nav class="sections" aria-label="Views">
 ${nav(views, view, key, all, all ? {} : navCues(current, running, landing))}

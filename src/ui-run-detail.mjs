@@ -1,9 +1,9 @@
 // DH-1230: the read-only run detail of hb ui, under a run's page in the Workflows view (/p/<key>/workflows/run/<id>), and
 // its artifact viewer (/p/<key>/workflows/run/<id>/artifact/<path>). It reads only the selected run's recorded sources: the
-// artifacts folder the project's own run journal names (inside the page's Archon home, and, where the workspace links its
-// source, of this checkout), the run's Archon log beside it and the Claude sessions its run record names. Each path is
-// checked against the run id, the run record and the session list before it is opened. Nothing is written, copied or
-// sent, and every recorded value is rendered as escaped text.
+// artifacts folder the project's own run journal names (inside the page's Archon home or the Archon home that journal
+// records for the run, and, where the workspace links its source, of this checkout), the run's Archon log beside it and
+// the Claude sessions its run record names. Each path is checked against the run id, the run record and the session list
+// before it is opened. Nothing is written, copied or sent, and every recorded value is rendered as escaped text.
 import fs from 'node:fs';
 import path from 'node:path';
 import { archonBase } from './archon-home.mjs';
@@ -33,9 +33,12 @@ export function runSources(project, id, row, readRecord, env = process.env) {
   if (path.basename(dir) !== id || path.basename(path.dirname(dir)) !== 'runs' || path.basename(path.dirname(path.dirname(dir))) !== 'artifacts') {
     return { refused: 'its artifacts folder is not this run\'s' };
   }
-  let base = null;
-  try { base = real(archonBase(env)); } catch { /* no Archon home: refused below */ }
-  if (!base || !isInsideDir(dir, base)) return { refused: 'its artifacts folder is outside this page\'s Archon home' };
+  // DH-2358: also the Archon home the run journal records for this run; only an absolute one, never the page's working folder.
+  const home = typeof row.archonHome === 'string' && path.isAbsolute(row.archonHome) ? row.archonHome : null;
+  const inside = [env, ...(home ? [{ ARCHON_HOME: home }] : [])].some((e) => {
+    try { return isInsideDir(dir, real(archonBase(e))); } catch { return false; } // no such Archon home
+  });
+  if (!inside) return { refused: `its artifacts folder is outside this page's Archon home${home ? ' and the Archon home the run journal records for it' : ''}` };
   const source = path.join(path.dirname(path.dirname(path.dirname(dir))), 'source');
   let linked = null;
   try { linked = real(source); } catch { /* a workspace without a source link is proved by the journal alone */ }

@@ -51,7 +51,7 @@ test('the skill names each duty with its reason and the tools for it', () => {
   assert.match(skill, /^---\nname: hb-coordinator\ndescription: "Required: load this skill whenever you act as coordinator in a project that uses the Hornbook harness \(hb\), and read it again after every hb update\. [^\n"]*"\n---\n/, 'front matter with a one-line quoted description that opens with the required sentence');
   assert.match(skill, /A workflow step with one assignment does not act on it\./);
   const duties = skill.split('\n').filter((l) => l.startsWith('- **'));
-  assert.equal(duties.length, 19);
+  assert.equal(duties.length, 20);
   // DH-1637: the deliverables duty names the commands that show a task's handoff.
   const kept = duties.find((d) => d.includes('`hb deliverables list'));
   for (const phrase of ['`hb run --check', '`deliverables`', '`hb deliverables protect', '`incomplete`']) assert.ok(kept?.includes(phrase), phrase);

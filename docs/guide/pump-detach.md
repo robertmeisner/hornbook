@@ -17,3 +17,14 @@ hb pump --as claude:coordinator --economy --land --continuous --detach
 **Stop.** A detached pump runs until it ends by itself, at its cycle limit or on an error, or until a person ends its process with `kill <pid>`, using the process id its start printed or that a second `hb pump`'s refusal names. Closing or restarting the chat that started it does not stop it. It is not started again after a machine or WSL restart; that is [login startup](startup.md).
 
 **A detached continuous pump at a release activation.** A `--continuous --detach` start carries the agent session of the chat that started it to the pump, as a foreground pump carries its own. At each release activation such a pump moves to the new release once the session that started it (or its WSL relay session), or a current agent session of the pump's actor, such as the coordinator's next chat, has run `hb start` on that release; otherwise it waits and, after 60 minutes, ends with `handoff-refused` and a `NEEDS COORDINATOR:` line. See [Hand-over](pump-continuous.md#hand-over).
+
+## A pump keeps the priority of the session that starts it
+
+A pump, detached or not, runs at the processor priority (on Linux and macOS, the niceness) of the chat or terminal that starts it, and so do its landing checks. A chat app that runs its agents lowered, at niceness 15 for example, starts a pump whose landings lose the processor to every other piece of work on the computer. hb never changes a process's priority.
+
+The pump records its niceness in its status file (`monitor/pump-status.json`, key `niceness`) when it starts and at each cycle; on Windows it records none. When that niceness is above 0:
+
+- `hb brief`'s [pump line](flow.md) ends with `; runs lowered at niceness 15, so its landing checks run slowly: stop it and start it again from a session at normal priority`, followed by a link to this section.
+- `hb doctor` warns `pump: process <pid> runs lowered at niceness 15, ...` while that pump holds the project's pump lock and has not ended.
+
+To start it at normal priority, stop it (`kill <pid>`) and start it again from a session that runs at niceness 0: a plain terminal, or on Linux with systemd, from your user's systemd, for example `systemd-run --user --collect --property=KillMode=process hb pump --as <you> --land --continuous --detach`. `ps -o ni= -p <pid>` shows a process's niceness. A pump reniced after its last cycle shows its recorded value until its next cycle.

@@ -1,4 +1,4 @@
-// DH-156: every test process runs with its own home, XDG and hb folders and an empty global Git config (run-suite.mjs), and
+// DH-156: every test process runs with its own home, XDG and hb folders and a global Git config with only maintenance and gc off (run-suite.mjs, DH-2395), and
 // the runner removes its folder. A probe project that never imports temp-root.mjs proves it through npm test.
 // DH-1183: the launching shell's hb, Claude and provider variables do not reach a test; the suite's HB_TEST_* protocol does.
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ import { storeDir } from '../src/util.mjs';
 import { copyRunnerImports } from './runner-copy.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { diskRoot, ramRoot } from './test-root.mjs';
-import { clearOldScratch, isolatedEnv, scratchRoots, testRoot } from './run-suite.mjs';
+import { clearOldScratch, GIT_NO_MAINTENANCE, isolatedEnv, scratchRoots, testRoot } from './run-suite.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const { test: testScript } = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).scripts;
@@ -110,7 +110,7 @@ test('DH-2318: clearing day-old scratch keeps the reusable backlog fixture cache
   assert.deepEqual(fs.readdirSync(root), ['backlog-fixtures']);
 });
 
-test('isolatedEnv puts the home, XDG and hb folders and an empty global Git config under the folder it is given', () => {
+test('isolatedEnv puts the home, XDG and hb folders and a global Git config with maintenance off under the folder it is given', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-'));
   const env = isolatedEnv({ PATH: 'kept', HB_TEST_REAL_HOME: 'C:/account', GIT_AUTHOR_NAME: 'person' }, dir);
   assert.equal(env.PATH, 'kept');
@@ -119,7 +119,7 @@ test('isolatedEnv puts the home, XDG and hb folders and an empty global Git conf
   assert.equal(env.USERPROFILE, env.HOME);
   assert.equal(env.XDG_CONFIG_HOME, path.join(dir, 'iso-xdg'));
   assert.equal(env.HB_HOME, path.join(dir, 'iso-hb-home'));
-  assert.equal(fs.readFileSync(env.GIT_CONFIG_GLOBAL, 'utf8'), '');
+  assert.equal(fs.readFileSync(env.GIT_CONFIG_GLOBAL, 'utf8'), GIT_NO_MAINTENANCE);
   assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
   assert.equal(env.HB_TEST_TMP, path.dirname(dir));
   assert.equal(env.HB_TEST_REAL_HOME, 'C:/account', 'a value the environment already sets is kept');
@@ -191,9 +191,8 @@ test('the process runs isolated', () => {
   assert.equal(process.env.GIT_CONFIG_NOSYSTEM, '1');
   assert.equal(process.env.HB_OLD_NAMES_NOTICED, '1');
   assert.equal(process.env.HB_STILL_WORKING_MS, '86400000');
-  assert.equal(fs.readFileSync(process.env.GIT_CONFIG_GLOBAL, 'utf8'), '');
   const global = spawnSync('git', ['config', '--global', '--includes', '--list'], { encoding: 'utf8', windowsHide: true });
-  assert.equal(global.stdout, '');
+  assert.equal(global.stdout, 'maintenance.auto=false\\ngc.auto=0\\n', 'only maintenance and gc are off (DH-2395)');
   for (const k of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'HB_HOME']) assert.deepEqual(fs.readdirSync(process.env[k]), [], k);
   assert.equal(path.dirname(process.env.HOME), path.dirname(process.env.GIT_CONFIG_GLOBAL));
   assert.equal(path.dirname(path.dirname(process.env.HOME)), process.env.HB_TEST_TMP);

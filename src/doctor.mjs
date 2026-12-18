@@ -24,7 +24,7 @@ import { appWorktrees, routeIntegration } from './app-worktrees.mjs';
 // What is shared and what the project pins, said where the versions are shown.
 export const SPLIT = 'hb itself is one program, shared on the machine or kept per project. The active release pins the parts below, including the task script that runs every hb task command. Runs, deliveries and lanes use the verified retained host of their release. hb lane land can finish a checked lane through the verified active-release host after the usual orientation and landing checks.';
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
-import { POLICY_PARTS_FILE, builderIdentity, builderRoot } from './build.mjs';
+import { POLICY_PARTS_FILE, buildRelease, builderIdentity, builderRoot } from './build.mjs';
 import { compareVersions } from './identity.mjs';
 import { pumpPriorityWarning } from './pump-priority.mjs';
 import { readPumpStatus } from './pump-status.mjs';
@@ -44,8 +44,8 @@ import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { supportsSelection } from './provider-profiles.mjs';
 import { MODELS_FILE, deepseekRelease, modelSets, onDeepseek, providerTable, readModelSet, readModels } from './models.mjs';
-import { RTK_SKIP, isConfigBlockSkip, lineEndingCopies, liveSkips, missingFromTree, missingText, readActive, readLedger, readLocal, readPending, releasePath, shellArg, trackedCodexHook, verify } from './project.mjs';
-import { sourceAgrees, sourceCheckout } from './source-release.mjs';
+import { RTK_SKIP, isConfigBlockSkip, lineEndingCopies, liveSkips, missingFromTree, missingText, neverActivated, readActive, readLedger, readLocal, readPending, releasePath, shellArg, trackedCodexHook, verify } from './project.mjs';
+import { ownCheckout, sourceAgrees, sourceCheckout } from './source-release.mjs';
 import { codexPolicyText, contextLines, ruleContexts } from './rule-contexts.mjs';
 import { builderTools, hostPlatform, pinnedRtk, platformRefusal, providerGap, supportedPlatforms, toolInstalled, toolPath } from './tools.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, treeHash, userHome } from './util.mjs';
@@ -1195,6 +1195,31 @@ function ownUpgradeFinishes(project, target) {
   } catch { return false; }
 }
 
+// DH-2387: hb apply --force builds the manifest's version again, and a build or installed folder already holding that id
+// with other content refuses it ("bump the version"), unless hb apply discards it as never activated (not in hb's own
+// checkout). `probe` is a build made now under the manifest's version: its id and content.
+export const bumpThenForce = (files, replaced, id) => `hb build --bump patch, then hb apply --force: together they activate the next patch release and put its copies of ${files} in place, keeping your versions under ${replaced}/ (hb apply --force alone refuses: ${id} is already built with other content)`;
+export function forceTaken(project, probe) {
+  const taken = ['build', 'releases'].some((folder) => {
+    const have = readJson(path.join(statePath(project, folder, probe.id), 'release.json'), null);
+    return have !== null && have.content !== probe.content;
+  });
+  return taken && (ownCheckout(project) || !neverActivated(project, probe.id));
+}
+
+// hb doctor's own probe for its `modified:` advice: a build in a temporary folder, paid only when drift names an edited
+// file. A build that fails leaves today's advice; the build the person runs then reports it.
+export async function checkForceTaken(project, report) {
+  if (!(report.drift ?? []).some((d) => d.startsWith('modified: '))) return report;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-doctor-'));
+  try {
+    const probe = await buildRelease(project, { outDir: dir, recovery: true });
+    // The taken id, or false.
+    report.forceTaken = forceTaken(project, { id: probe.id, content: readJson(path.join(probe.dir, 'release.json')).content }) && probe.id;
+  } catch { /* today's advice stays */ } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  return report;
+}
+
 // What an agent runs next after doctor: each agent step, the command behind each warning that has one, and otherwise
 // the start screen. A person's step stays under "you:" above.
 export function doctorNext(r) {
@@ -1218,7 +1243,8 @@ export function doctorNext(r) {
   const theirs = new Set(r.preexisting ?? []);
   const replace = [...drifted('modified').filter((p) => !theirs.has(p)), ...drifted('missing')];
   const kept = drifted('modified').filter((p) => theirs.has(p));
-  if (replace.length) out.push(`hb apply --force puts the release's copies of ${replace.join(', ')} back, keeping your versions under ${stateRel(r.project, 'replaced')}/ (or git checkout -- <path> restores a committed copy); then hb doctor again`);
+  if (replace.length && r.forceTaken) out.push(`${bumpThenForce(replace.join(', '), stateRel(r.project, 'replaced'), r.forceTaken)}; then hb doctor again`);
+  else if (replace.length) out.push(`hb apply --force puts the release's copies of ${replace.join(', ')} back, keeping your versions under ${stateRel(r.project, 'replaced')}/ (or git checkout -- <path> restores a committed copy); then hb doctor again`);
   if (kept.length) out.push(`${kept.join(', ')} existed before the harness and changed since: hb apply --force does not replace ${kept.length > 1 ? 'them' : 'it'} (not the harness's file); keep your version by making its folder the component's source, the route hb apply --force names in its collision line (docs/guide.md, "your project already keeps"), or take the adopted version back with git checkout -- <path>; then hb doctor again`);
   if (drifted('unowned').length) out.push(`move ${drifted('unowned').join(', ')} out of the harness folders (a skill or workflow of your own goes in with hb component add); then hb doctor again`);
   if ((r.drift ?? []).some((d) => d.startsWith('reused skill '))) out.push('hb apply');

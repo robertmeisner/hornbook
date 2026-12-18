@@ -63,7 +63,7 @@ import { addComponent, hasUnmanagedOriginPushTarget, initProject, localBareOrigi
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { archiveRecords, formatRecords, publicRuns, recordsPlan } from '../src/records-archive.mjs';
-import { agentAuth, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
+import { agentAuth, checkForceTaken, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { initNextSteps } from '../src/init-next-steps.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { extractRoute } from '../src/extract.mjs';
@@ -731,6 +731,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       // DH-2355: the pump lock's holder, so the priority warning names only the pump that holds the lock, as hb brief does.
       const r = doctor(project, { records: true, external: { pumpHolder: await probePump(project) } });
       if (recovery) r.warnings.push(recovery);
+      await checkForceTaken(project, r);
       if (opts.json) show(r);
       else printDoctor(r);
       if (r.drift.length) process.exitCode = 1;

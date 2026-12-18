@@ -14,6 +14,7 @@ import { statePath } from './names.mjs';
 import { profileAdmission } from './launch-admission.mjs';
 import { GROOMS, hbDrift, hbState, projectIo, pump, pumpLock, pumpSleep, startState } from './pump.mjs';
 import { routeKey } from './route-hold.mjs';
+import { currentNiceness } from './pump-priority.mjs';
 
 const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
 const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
@@ -131,7 +132,7 @@ export function observePump(project, actor, options = {}) {
     open = true;
     held = [];
     read = [];
-    write({ ...changes, cycle: status ? status.cycle + 1 : 0, phase: 'cycle', phaseAt: now() });
+    write({ ...changes, cycle: status ? status.cycle + 1 : 0, phase: 'cycle', phaseAt: now(), niceness: currentNiceness() });
   };
 
   const observedLock = async (...args) => {
@@ -147,6 +148,8 @@ export function observePump(project, actor, options = {}) {
       // warned that landing is the bottleneck, carried like lastOutput so a restarted pump keeps the daily rhythm.
       builds: options.builds ?? null, grooms: options.grooms ?? GROOMS, land: options.land === true,
       flowWarnedAt: typeof prior?.flowWarnedAt === 'string' ? prior.flowWarnedAt : null,
+      // DH-2355: the niceness it runs at, refreshed at each cycle write (null on Windows).
+      niceness: currentNiceness(),
       held: [], holdsRead: null, landingSince: null, endedReason: null, ...(profiled && { profile: options.profile }), ...(continuous && { continuous: true }),
       // DH-2144: a pump that starts work by the agent pool's role places; DH-2148: and the caps it runs by, for the brief.
       ...(options.economy && { economy: true, pool: { total: options.economy.total, roles: options.economy.roles } }),
@@ -178,7 +181,7 @@ export function observePump(project, actor, options = {}) {
   // The pump sleeps only after a cycle that is not its last.
   const observedSleep = (ms, wake) => {
     const at = now();
-    write({ lastCycleAt: at, intervalMs: ms, held, holdsRead: { at, workflows: read }, phase: 'sleeping', phaseAt: at });
+    write({ lastCycleAt: at, intervalMs: ms, held, holdsRead: { at, workflows: read }, phase: 'sleeping', phaseAt: at, niceness: currentNiceness() });
     open = false;
     return tap(sleep, undefined, [ms, wake], () => {}, fail);
   };

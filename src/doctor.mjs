@@ -26,6 +26,8 @@ export const SPLIT = 'hb itself is one program, shared on the machine or kept pe
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
 import { POLICY_PARTS_FILE, builderIdentity, builderRoot } from './build.mjs';
 import { compareVersions } from './identity.mjs';
+import { pumpPriorityWarning } from './pump-priority.mjs';
+import { readPumpStatus } from './pump-status.mjs';
 import { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, originLine } from './cli-origin.mjs';
 
 // Doctor's callers keep importing these from here; the origin reader lives in cli-origin.mjs so activation can share it.
@@ -787,6 +789,14 @@ export function loadWarning({ load15, cores, running }) {
   return `load: the 15-minute load average is ${Math.round(load15 * 10) / 10} on ${cores} cores while ${n} run${n === 1 ? ' is' : 's are'} running or paused; a check that fails or times out now may have failed from load rather than from a defect`;
 }
 
+// DH-2355: whether the process a pump status names is the pump. With the lock probe's answer (`holder`, which hb doctor's
+// command reads first) the lock holder must be that process; without one (hb apply, tests), the process must exist.
+export function pumpAlive(pid, holder) {
+  if (holder !== undefined) return Boolean(holder) && !(holder instanceof Error) && (holder.pid === null || holder.pid === pid);
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
 // `records` (DH-1650) adds the disk the run records use; hb doctor sets it, hb apply leaves it off and pays no walk.
 export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, external = {}, probe, env = process.env, now = () => new Date(), records = false } = {}) {
   const { spend = () => todaySpend(project), projects = () => archonProjects(project), auth, plugins, admission } = external;
@@ -894,6 +904,12 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   try { const profiles = profileStatus(project, { env }); if (profiles) report.profiles = profiles; }
   catch (e) { report.profiles = { status: 'unavailable', reason: e.message.split('\n')[0].trim() }; }
   try { const warning = loadWarning({ ...load(), running }); if (warning) report.warnings.push(warning); } catch { /* no load sample: no warning */ }
+  // DH-2355: a live pump running lowered; a status file that cannot be read, or none, adds nothing.
+  try {
+    const status = (external.pumpStatus ?? (() => readPumpStatus(project)))();
+    const warning = status instanceof Error ? null : pumpPriorityWarning(status, { alive: pumpAlive(status?.pid, external.pumpHolder) });
+    if (warning) report.warnings.push(warning);
+  } catch { /* no pump status: no warning */ }
   if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
   // The recorded callers of each actor, from the verify summary; a mismatch is a warning only and never moves the exit status.
   if (report.backlog.state === 'ok') report.warnings.push(...(report.backlog.verify.identities?.mismatches ?? [])

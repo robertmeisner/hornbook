@@ -29,7 +29,7 @@ import { brief, briefMonitor, briefText, noHarnessProject, NO_HARNESS_TEXT, NO_S
 import { uiState } from '../src/ui-state.mjs';
 import { watch, watchAll } from '../src/waiting.mjs';
 import { readEvents, waitEvents } from '../src/project-events.mjs';
-import { monitorStatus, monitorStatusText, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
+import { monitorStatus, monitorStatusText, probePump, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, releaseOrder, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
 import { agentSession, coordinatorOf, integrationBranch, lastMark, liveSessionLines, liveSessions, markOriented, readSession, releaseGate, upstreamReleases } from '../src/session.mjs';
@@ -720,7 +720,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       let recovery;
       try { if (await recoverRelease(project)) recovery = 'active release rebuilt successfully'; }
       catch (err) { recovery = `active release rebuild failed: ${err.message}`; }
-      const r = doctor(project, { records: true });
+      // DH-2355: the pump lock's holder, so the priority warning names only the pump that holds the lock, as hb brief does.
+      const r = doctor(project, { records: true, external: { pumpHolder: await probePump(project) } });
       if (recovery) r.warnings.push(recovery);
       if (opts.json) show(r);
       else printDoctor(r);

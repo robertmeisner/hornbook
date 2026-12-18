@@ -32,10 +32,11 @@ flow
 ```
 pump: working (2 runs in flight: 1a2b 3c4d); builds 14, grooms 6, not landing (started without --land)
 pump: idle (no run in flight); builds 14, grooms 6, landing
+pump: idle (no run in flight); builds 14, grooms 6, landing; runs lowered at niceness 15, so its landing checks run slowly: stop it and start it again from a session at normal priority (see docs/guide/pump-detach.md#a-pump-keeps-the-priority-of-the-session-that-starts-it)
 pump: stopped (ended: limit)
 ```
 
-A stopped or unavailable pump shows only its state. The settings come from the pump's status file, `monitor/pump-status.json` in the state folder, which records `builds`, `grooms` and `land` as the pump was started (builds from the ledger's `parallel.max` when `--builds` was not given), and `hb monitor status --json` carries them as `settings`.
+A stopped or unavailable pump shows only its state. The settings come from the pump's status file, `monitor/pump-status.json` in the state folder, which records `builds`, `grooms` and `land` as the pump was started (builds from the ledger's `parallel.max` when `--builds` was not given), and `hb monitor status --json` carries them as `settings`. A pump whose recorded `niceness` is above 0 runs lowered, and its line ends with the clause the third example shows; see [a pump keeps the priority of the session that starts it](pump-detach.md#a-pump-keeps-the-priority-of-the-session-that-starts-it).
 
 **The pump's warning.** A running pump reads these flow facts at most once an hour, and when they name landing as the bottleneck it prints one line, at most once per 24 hours:
 

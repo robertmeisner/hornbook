@@ -1754,6 +1754,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     }
     if (landed.ok === false) { need(`land:partial:${landed.lane ?? ids.join(' ')}`, `the lane of ${ids.join(' ')} landed in part: ${(landed.lines ?? []).join('; ').slice(0, 600)}`); return; }
     say(`landed ${(landed.tasks ?? ids).join(' ')} on ${landed.integration ?? 'the integration branch'} at ${String(landed.integrated ?? '').slice(0, 12)}; the pump accepts no task, acceptance stays with each task's owner`);
+    // DH-2388: the landing's privacy check line goes to the pump's log too.
+    for (const l of landed.lines ?? []) if (l.startsWith('privacy check: ')) say(l);
     // The optimisation review runs again once this landing, its release included, has settled (DH-1743).
     memo.landedSinceReview = true;
     // The landing time on the real clock, as the lane's closed time is (DH-1856); the cycle's `now` is older.

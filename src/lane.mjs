@@ -1006,7 +1006,12 @@ export function laneLand(project, { actor }) {
       // DH-2383: a lane about to push is checked for unlisted commit addresses and private material it adds.
       if (!pushed && !noPush) {
         const privacy = landingPrivacy(project, tip, lane.base, H);
-        if (!privacy.ok) throw new Error(`the privacy check refused the lane, nothing is pushed or recorded:\n${privacy.lines.join('\n')}`);
+        // DH-2388: the result stays on the lane for hb lane status; a pass is saved with the push's own save.
+        if (privacy.lines.length) lane.privacy = { head: H, ok: privacy.ok, lines: privacy.lines };
+        if (!privacy.ok) {
+          save(project, lane);
+          throw new Error(`the privacy check refused the lane, nothing is pushed or recorded:\n${privacy.lines.join('\n')}`);
+        }
         lines.push(...privacy.lines);
       }
       // After the push a task that already holds this lane's verify receipt, or that was given up, is done: nothing is
@@ -1182,8 +1187,8 @@ export function laneStatus(project) {
   const lane = readJson(stateFile(project), null);
   if (!lane) {
     const l = closedLanes(project).filter((x) => typeof x?.closed === 'string').reduce((a, b) => (!a || b.closed > a.closed ? b : a), null);
-    const last = l && { lane: l.id, outcome: l.outcome, closed: l.closed, checkLines: checkLinesOf(l.result) };
-    return { lane: null, lines: ['no lane; start one with: hb lane prep <task>...', ...(l ? [`last closed lane ${l.id}: ${l.outcome} at ${l.closed}`, ...checkBlock(l.result)] : [])], last };
+    const last = l && { lane: l.id, outcome: l.outcome, closed: l.closed, checkLines: checkLinesOf(l.result), ...(l.privacy?.lines?.length ? { privacy: l.privacy.lines } : {}) };
+    return { lane: null, lines: ['no lane; start one with: hb lane prep <task>...', ...(l ? [`last closed lane ${l.id}: ${l.outcome} at ${l.closed}`, ...(last.privacy ?? []), ...checkBlock(l.result)] : [])], last };
   }
   const { stage, since, ...state } = stateOf(lane);
   const { head: H, conflicts, checks, checking: c, loadSensitive, next } = state, r = lane.result;
@@ -1205,7 +1210,9 @@ export function laneStatus(project) {
       ...(lane.givenUp ?? []).map((g) => `  ${g.task}: its receipt was given up by ${g.by}`),
       `checks: ${checks}${c ? ` by pid ${c.pid} on ${short(c.head)} since ${c.at}${checks === 'checking' ? '' : '; its process is gone and recorded no result'}` : prefix ? ` on ${short(r.head)}, the last lane commit ${on(lane)} held when they ran` : ''}`,
       ...checkBlock(r),
-      ...(loadSensitive.length ? [loadSensitiveLine(loadSensitive)] : []), `next: ${next}`,
+      ...(loadSensitive.length ? [loadSensitiveLine(loadSensitive)] : []),
+      ...(lane.privacy?.ok === false && lane.privacy.head === H ? [`privacy check refused the lane on ${short(H)}:`, ...lane.privacy.lines.map((l) => `  ${l}`)] : []),
+      `next: ${next}`,
     ],
   };
 }

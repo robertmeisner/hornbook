@@ -64,6 +64,6 @@ child.stdout.pipe(process.stdout);
 child.stderr.pipe(process.stderr);
 child.on('close', (code) => { process.exitCode = code; });
 `);
-  const child = spawn(process.execPath, [helper], { cwd: project, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [helper], { cwd: project, env: process.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   assert.deepEqual(await report(child), [Math.min(n + 15, 19), Math.min(n + 15, 19)]);
 });

@@ -499,6 +499,19 @@ export function taskRuns(project, task) {
   return [...unnamed, ...[...runs].filter(([, st]) => st.task === task && st.started && !st.ended).map(([run, st]) => ({ run, paused: st.paused }))];
 }
 
+// The paused runs of every task, as taskRuns reads them, from one read of runs.jsonl: Map(task -> [run id]). A paused
+// run puts off every new start of its task (matchingTaskRun in src/task-launch.mjs), so the task command and its next
+// step name its cancel (DH-2382). A missing or unreadable journal gives none.
+export function pausedRuns(project) {
+  let text;
+  try { text = fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8'); } catch { return new Map(); }
+  const byTask = new Map();
+  for (const [run, st] of runRows(text).runs) {
+    if (st.task && st.started && !st.ended && st.paused) byTask.set(st.task, [...(byTask.get(st.task) ?? []), run]);
+  }
+  return byTask;
+}
+
 // Who holds a build place (DH-383). A claim is ownership; a place is taken by work in progress. An expired lease keeps
 // its paths but holds no place. `records` is runningTasks' answer: when it is null every unexpired claim holds a
 // place, as before. A claim with no run still holds its place until it has been quiet for IDLE_CLAIM_MS; such a claim

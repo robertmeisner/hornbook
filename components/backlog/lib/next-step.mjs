@@ -11,7 +11,8 @@
 //   lib/after-landing-wait.mjs, or null), handoverOwner (the human owner an accepted handover names while agents hold po
 //   and owner, state.mjs handoverResumeOwner; on a paused task without one, the project's human owner, state.mjs
 //   projectOwner), peers: [id] (other VERIFY tasks the actor lands with this one),
-//   nextReady: the task a pool agent would claim next, once this one is DONE, file: the task's path in the checkout }
+//   nextReady: the task a pool agent would claim next, once this one is DONE, pausedRuns: [run id] (the task's paused runs in
+//   hb's run journal, read at IDEA and REFINING), file: the task's path in the checkout }
 // Returns { mine, lines }: mine is true when the actor is the one who acts. A line is either a command to paste, alone,
 // or a sentence; a sentence that leads into commands ends with a colon.
 
@@ -94,6 +95,12 @@ const noRoles = (v, as) => [
 const fillRoles = (v) => [
   `${v.id} has no coordinator yet: its empty role fields take the project's roles (hb task who lists them), written into ${v.file ?? 'its file under backlog/tasks/'} and saved by the coordinator the project names or by a person, under their own name (hb task save ${v.id} --as <them>); never write a role for yourself that you do not hold`];
 
+// A paused run of the task puts off every new start of it, a groom or a delivery included, so its cancel comes first
+// (DH-2382); the cancel hands the run's commits to the task branch.
+export const cancelLines = (id, runs, as) => (runs ?? []).flatMap((run) => [
+  `run ${run} of ${id} is paused, and hb puts off every new start of ${id} while it stands; cancel it first (its commits stay on the task branch):`,
+  `hb run --cancel ${run} --as ${as}`]);
+
 export function nextStep(v) {
   const step = stepFor(v);
   // A product owner at IDEA, REFINING or READY (no claim yet) may also close the task.
@@ -143,7 +150,7 @@ function stepFor(v) {
       // The first setup only where nothing names a role yet; otherwise the task's empty fields take the project's roles.
       if (!v.coordinator) return wait(...(v.unroled && !v.po && !v.owner ? noRoles(v, as) : fillRoles(v)));
       // Where only the PO's approval is missing the PO's own line stays; hb deliver stops there too.
-      if (solo(v) && (v.openTask || !v.onlyPo)) return mine(deliver(v, as));
+      if (solo(v) && (v.openTask || !v.onlyPo)) return mine(...cancelLines(id, v.pausedRuns, as), deliver(v, as));
       if (v.openTask) {
         return has('coordinator') ? mine(...adjudicate(id, 'task', as))
           : wait(`${id} has open grill findings; its coordinator (${v.coordinator}) weighs them`);
@@ -155,7 +162,7 @@ function stepFor(v) {
       }
       // Grooming is the coordinator's: a PO who does not coordinate waits for the draft and approves it.
       if (has('coordinator')) {
-        return mine(...(v.goalFit ? [] : [`hb task goal-fit ${id} yes|partly|no "<the goals it serves and why>" --as ${as}`]),
+        return mine(...cancelLines(id, v.pausedRuns, as), ...(v.goalFit ? [] : [`hb task goal-fit ${id} yes|partly|no "<the goals it serves and why>" --as ${as}`]),
           `hb run hornbook-groom --task ${id} --as ${as}`, `hb run --wait <the run id it printed> --as ${as}`, `hb task status ${id}`);
       }
       return wait(`${id} is being refined by its coordinator (${v.coordinator}); hb task status ${id} names what READY lacks`);

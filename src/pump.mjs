@@ -1224,7 +1224,14 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       // A task groomed before is not groomed again here: what follows a groom is a coordinator's decision. A regrill asks
       // for one more, after the wait, and a PO decline at once; the key names either so that the pump starts it once.
       if (groomed.has(t.id) || busy(t.id) || (t.regrill && now < Date.parse(t.regrill) + REGRILL_WAIT_MS)) continue;
-      const key = `groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}${t.declined ? `:declined:${t.declined}` : ''}${stopped.has(t.id) ? `:${stopped.get(t.id)}` : ''}`;
+      // A paused run of the task puts off every new start of it (matchingTaskRun), so no groom starts while one stands;
+      // its cancel is named once per run (DH-2382). A run hb retired is settled here as in (a).
+      const pausedOwn = runs.filter((r) => r.status === 'paused' && r.task === t.id && recorded.get(r.id) !== 'retired');
+      if (pausedOwn.length) {
+        for (const r of pausedOwn) need(`paused-groom:${r.id}`, `${t.id} waits for a groom, but its run ${r.id} (${r.workflow}) is paused and hb puts off every new start of ${t.id} while it stands, so this pump starts no groom of it; cancel the run first (its commits stay on the task branch): hb run --cancel ${r.id} --as ${actor}`);
+        continue;
+      }
+      const key =`groom:${t.id}${t.regrill ? `:${t.regrill}` : ''}${t.declined ? `:declined:${t.declined}` : ''}${stopped.has(t.id) ? `:${stopped.get(t.id)}` : ''}`;
       if (memo.tried.has(key)) continue;
       // A groom hold (DH-1627) is on the list row, so a held task costs no status read; the fresh read below catches a new one.
       const holdOf = (x) => x?.groomHold && tell(`groom-hold:${t.id}:${x.groomHold.reason}`, `${t.id} is held from grooming (${x.groomHold.reason}); this pump grooms it once hb task groom-hold ${t.id} --clear --reason <why> is recorded`);

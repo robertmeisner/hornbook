@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fetchFailure, git, isLockRace, lockRetry, refs, staleRefs } from '../lib/ledger.mjs';
-import { commonDir } from '../lib/cache.mjs';
 import { claimChecks, parallelSettings, outsideRepository, passedOver, pathHolders, proposalOrder, proposeSet, refuse, runningTasks, taskRuns, withId } from '../lib/groom.mjs';
 import { CLOSED, STAGE, activeClaim, approves, countedReceipts, effectiveRoles, deriveTask, directGaps, ended, liveBranch, makeActor, validateReceipt, withOwner } from '../lib/state.mjs';
 import { scrub } from '../lib/jev.mjs';
@@ -14,7 +13,7 @@ import { blobPath, readEvidence, sha256 as bytesDigest } from '../lib/evidence.m
 import { showState, statePath, stateRel } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { forgetRemoteMemo, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, workflowRef } from '../lib/remotes.mjs';
-import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, load, mismatchText, newReceipt, out, ownerHolder, ownerInForce, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, TARGET_FIELDS, task, write } from '../task.mjs';
+import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, load, mainCheckout, mismatchText, newReceipt, out, ownerHolder, ownerInForce, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, TARGET_FIELDS, task, write } from '../task.mjs';
 
 const retiredNote = (model, t) => {
   const fields = TARGET_FIELDS.filter((field) => liveBranch(model.hb, t.meta[field]) !== t.meta[field]);
@@ -75,12 +74,6 @@ function restartNote(branch, restart) {
   out('stderr', restart.from === restart.to
     ? `note: ${branch} is already at the head of ${restart.base}, ${s(restart.to)}; this claim's baseline is ${s(restart.to)}\n`
     : `note: ${branch} had no commits of its own; moved it from ${s(restart.from)} to the head of ${restart.base}, ${s(restart.to)}; this claim's baseline is ${s(restart.to)}\n`);
-}
-
-// The main checkout, whose state folder holds hb's run records (a linked worktree has none).
-function mainCheckout() {
-  const common = commonDir(call.project);
-  return common && path.basename(common) === '.git' ? path.dirname(common) : call.project;
 }
 
 // The task's runs with no recorded end, as taskRuns reads them; a missing record file is no runs, and null means the

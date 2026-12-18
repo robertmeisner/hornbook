@@ -356,7 +356,7 @@ function pan(box, dx, dy, scale) {
     }
     selection.hidden = !t;
     if (!t) return;
-    // DH-2362: the task's id and title are the link, so a person clicks what they read.
+    // The task's id and title are the link, so a person clicks what they read.
     open.setAttribute('href', chosen.getAttribute('href'));
     open.textContent = chosen.getAttribute('aria-label');
   };

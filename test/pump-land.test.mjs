@@ -31,8 +31,9 @@ const ONLY = 'no PO approval for the current version';
 // thrown as its refusal). DH-1437: `stages` overrides a task's stage (VERIFY by default) and `conflicts` is the pump's
 // read of the closed lanes, for the recheck after a conflict repair. DH-1519: `fastLanes` maps a task to the fastLane
 // its status shows; a test changes it between cycles, as a recorded diff attestation does. DH-1665: `priorities` maps a
-// task at VERIFY to its priority.
-function project({ priorities = {}, verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null, paused = [], held = false, preps = [], stages = {}, conflicts = null, fastLanes = {}, releaseOn, releases = [] } = {}) {
+// task at VERIFY to its priority. DH-2351: `stepBase`, when set, is called at each ordinary prep and its answer is the
+// `base` every prep step carries, as the lane start is.
+function project({ stepBase, priorities = {}, verify = ['DH-1'], lane = null, roles = {}, checks = [{ ok: true, lines: [] }], drop = null, approval = null, pumpConfirm = true, runs = [], delegations = [], differs = [], lands = [], refresh = null, proposals = {}, recheck = null, confirmRefused = null, paused = [], held = false, preps = [], stages = {}, conflicts = null, fastLanes = {}, releaseOn, releases = [] } = {}) {
   const calls = [], lines = [], rechecks = [], pending = [];
   const latest = new Map(), confirmed = new Set();
   let round = 0;
@@ -75,7 +76,7 @@ function project({ priorities = {}, verify = ['DH-1'], lane = null, roles = {}, 
       if (sub === 'status') return { lane: current?.id ?? null, steps: current?.steps ?? [] };
       // DH-2199: an answer with contained tasks opens the lane, as hb lane prep does.
       if (sub === 'prep' && preps.length) { const next = preps.shift(); if (next instanceof Error) throw next; if (next?.contained?.length) current = { id: 'lane-1', steps: next.steps ?? [], contained: next.contained }; return next; }
-      if (sub === 'prep') { current = { id: 'lane-1', steps: tasks.map((task) => ({ task, reviewedHead: heads[task], ...(differs.length && { samePatch: !differs.includes(task) }) })) }; return { ok: true, steps: current.steps, missing: [], lines: [] }; }
+      if (sub === 'prep') { const base = stepBase?.(); current = { id: 'lane-1', steps: tasks.map((task) => ({ task, reviewedHead: heads[task], ...(base && { base }), ...(differs.length && { samePatch: !differs.includes(task) }) })) }; return { ok: true, steps: current.steps, missing: [], lines: [] }; }
       // A recheck started beside the check settles only once the check has been called.
       if (sub === 'check') {
         for (const settle of rechecks.splice(0)) settle();
@@ -242,6 +243,59 @@ test('a failed check with a skipped bisect gives the reason it did not run', asy
   assert.equal(p.needs().length, 1, p.lines.join('\n'));
   assert.ok(p.needs()[0].includes(reason) && p.needs()[0].includes('app.mjs'), p.needs()[0]);
   assert.doesNotMatch(p.needs()[0], /no single task is named/);
+});
+
+// DH-2351: a failed check that names no task, with no bisect at the base, holds the lane's tasks against the lane start,
+// the base of its first prep step, and they join a lane again once origin's integration head moves from it.
+const unnamedRetry = async (failing) => {
+  const B = 'b'.repeat(40);
+  let head = B;
+  const p = project({ verify: ['DH-1', 'DH-2'], checks: [failing], stepBase: () => head });
+  p.io.integrationHead = () => head;
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1 DH-2', 'lane check', 'lane drop']);
+  p.calls.length = 0;
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), [], p.lines.join('\n'));
+  head = 'c'.repeat(40);
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1 DH-2', 'lane check', 'lane land'], p.lines.join('\n'));
+};
+
+test('a failed check whose bisect was skipped holds the lane until the integration branch moves from its base', async () => {
+  await unnamedRetry({ ok: false, suspects: [], bisectSkipped: { file: 'app.mjs', reason: 'the check process cleanup is unconfirmed' }, lines: [] });
+});
+
+test('a failed check that names no task and has no bisect holds the lane until the integration branch moves from its base', async () => {
+  await unnamedRetry({ ok: false, suspects: [], lines: [] });
+});
+
+test('an unnamed failure says the lane waits for the integration branch to move from its base, and a failed retry is said again', async () => {
+  const B = 'b'.repeat(40), C = 'c'.repeat(40);
+  let head = B;
+  const failing = { ok: false, suspects: [], lines: [] };
+  const p = project({ verify: ['DH-1', 'DH-2'], checks: [failing, { ...failing }], stepBase: () => head });
+  p.io.integrationHead = () => head;
+  await p.cycle(true);
+  assert.equal(p.needs().length, 1, p.lines.join('\n'));
+  assert.ok(p.needs()[0].includes(`until the integration branch moves from ${B.slice(0, 12)} or their reviewed head changes`), p.needs()[0]);
+  head = C;
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1 DH-2', 'lane check', 'lane drop', 'lane prep DH-1 DH-2', 'lane check', 'lane drop']);
+  assert.equal(p.needs().length, 2, p.lines.join('\n'));
+  assert.ok(p.needs()[1].includes(`until the integration branch moves from ${C.slice(0, 12)} or their reviewed head changes`), p.needs()[1]);
+});
+
+test('a task the failed check names stays held after the integration branch moves from the lane\'s base', async () => {
+  let head = 'b'.repeat(40);
+  const p = project({ verify: ['DH-1', 'DH-2'], checks: [{ ok: false, suspects: ['DH-2'], lines: [] }], stepBase: () => head });
+  p.io.integrationHead = () => head;
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1 DH-2', 'lane check', 'lane drop']);
+  p.calls.length = 0;
+  head = 'c'.repeat(40);
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane check', 'lane land'], p.lines.join('\n'));
 });
 
 test('refused before the suite: an existing lane, or a task whose PO and coordinator the actor is not, gets no prep or check and one line', async () => {

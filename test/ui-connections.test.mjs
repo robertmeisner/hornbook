@@ -320,13 +320,14 @@ function fire(target, type, props = {}) {
 
 // The rendered page with its script run: the document, the parts a test drives, and the viewBox as numbers. It draws
 // every task (?done=all), DONE and CLOSED included, as the pan, zoom and highlight cases count them, unless `query` says
-// otherwise; `rect` is the scroll box on screen and `store` the tab's sessionStorage, a new empty one by default.
-function live(tasks = FOCUS_TASKS, query = { allDone: true }, rect = RECT, store = session()) {
+// otherwise; `rect` is the scroll box on screen, `store` the tab's sessionStorage, a new empty one by default, and `width`
+// the window's width, a 390-pixel phone by default (DH-2352).
+function live(tasks = FOCUS_TASKS, query = { allDone: true }, rect = RECT, store = session(), width = 390) {
   const { body } = render(tasks, query);
   const scripts = [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   assert.equal(scripts.length, 1, 'one inline script');
   const doc = parse(body.replace(scripts[0][0], ''), rect);
-  const win = { document: doc, innerHeight: 900, scrollY: 0, sessionStorage: store, listeners: {}, addEventListener: (type, fn) => { win.listeners[type] = fn; } };
+  const win = { document: doc, innerWidth: width, innerHeight: 900, scrollY: 0, sessionStorage: store, listeners: {}, addEventListener: (type, fn) => { win.listeners[type] = fn; } };
   vm.runInNewContext(scripts[0][1], win);
   const q = (sel) => doc.querySelector(sel);
   const svg = q('.conn-graph');
@@ -486,6 +487,37 @@ test('DH-1751: Fit with nothing selected draws every stage column inside the box
   near(rendered(svg, box()), fitted, 'Zoom out from Fit goes no further out');
   fire(button('in'), 'click');
   near(rendered(svg, box()), fitted * 1.2, 'one Zoom in after Fit draws the diagram 1.2 times larger');
+});
+
+// DH-2352: on a desktop window, wider than the page's 760-pixel phone breakpoint, with no kept view and nothing chosen,
+// the first view is Fit's whole-width view; it is not kept for the tab, so the next visit fits the columns open then.
+const DESK = 1440;
+const natural = ({ body }) => /<svg class="conn-graph"[^>]*? viewBox="([^"]+)"/.exec(body)[1];
+test('DH-2352: on a desktop window seven stage columns open at the whole width, without the note, and the view is not kept', () => {
+  const store = session(), page = live(inColumns(7), { allDone: true }, RECT, store, DESK);
+  const opened = wholeWidth({ ...page, first: natural(page) }, 'seven columns, first view at 1440 pixels');
+  assert.ok(opened < 11 / 12, `below the phone's floor: ${opened} pixels per unit`);
+  assert.equal(store.items.size, 0, 'the automatic first view is not kept for the tab');
+  const one = live(inColumns(1), { allDone: true }, RECT, session(), DESK);
+  assert.equal(one.svg.getAttribute('viewBox'), natural(one), 'one column narrower than the box stays at natural size');
+});
+
+test('DH-2352: Zoom out from the desktop first view goes no further out, and Zoom in draws it 1.2 times larger', () => {
+  const { svg, button, box } = live(inColumns(7), { allDone: true }, RECT, session(), DESK);
+  const opened = rendered(svg, box());
+  fire(button('out'), 'click');
+  near(rendered(svg, box()), opened, 'one Zoom out on the first view leaves the scale');
+  fire(button('in'), 'click');
+  near(rendered(svg, box()), opened * 1.2, 'one Zoom in draws the diagram 1.2 times larger');
+});
+
+test('DH-2352: on a desktop window a view kept for the tab, or a chosen task, still decides the first view', () => {
+  const store = session(), page = live(inColumns(7), { allDone: true }, RECT, store, DESK);
+  fire(page.button('in'), 'click');
+  const kept = page.svg.getAttribute('viewBox');
+  assert.equal(live(inColumns(7), { allDone: true }, RECT, store, DESK).svg.getAttribute('viewBox'), kept, 'the kept view is restored unchanged');
+  const chain = NINE.slice(0, 7).map((stage, i) => ({ id: `DH-${i + 1}`, title: `Step ${i + 1}`, stage, dependencies: i ? [`DH-${i}`] : [] }));
+  centredOnTask(live(chain, { selected: 'DH-3' }, RECT, session(), DESK), 'DH-3', 'a chosen task at 1440 pixels');
 });
 
 test('one column narrower than the box keeps its natural size, at the first view and after Fit', () => {

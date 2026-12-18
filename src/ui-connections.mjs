@@ -207,7 +207,7 @@ const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom
 // view with no kept view and nothing chosen is that whole-width view, not kept for the tab, so every open stage column
 // shows; a phone keeps the floor. The height is scaled alike, never fitted, so a project of hundreds of
 // tasks stays readable. A click on a task without a drag selects it and fades what is not on its path (DH-1380) and leaves
-// the view; Fit frames the lit tasks while a task is selected (DH-1680), all of them, below the floor when it must (DH-2368). The view is kept per project in the tab's
+// the view; Fit frames the lit tasks while a task is selected (DH-1680), all of them, below the floor when it must (DH-2368), beside a detail pane floating over the box (DH-2375). The view is kept per project in the tab's
 // sessionStorage and restored on return; only a first visit on a chosen task frames its path. The box fills the window
 // under its top. The pure parts are top-level functions; a box is [x, y, width, height] in diagram units.
 const SCRIPT = `
@@ -333,7 +333,7 @@ function pan(box, dx, dy, scale) {
       else zoom(v === 'in' ? 1.2 : 1 / 1.2, r.left + r.width / 2, r.top + r.height / 2);
     });
   }
-  // The box's client rect, narrowed to the part left of a detail pane floating over its right side (DH-2375); a pane
+  // The box's client rect, narrowed to the part left of a detail pane floating over its right side; a pane
   // above or below the box, as on a phone, leaves it whole.
   const seen = () => {
     const v = scroll.getBoundingClientRect(), p = document.querySelector('.task-pane')?.getBoundingClientRect();

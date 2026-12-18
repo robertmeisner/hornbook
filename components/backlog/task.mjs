@@ -14,6 +14,7 @@ import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.
 import { byOrdinal, expectedChildren, leaseOf, parallelSettings, proposeSet, refuse } from './lib/groom.mjs';
 import { NO_OWNER, admissionSetting, asker, buildModel, countedReceipts, delegated, effectiveRoles, handoverResumeOwner, holdsRole, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, ownerOf, snapshotFile, stageGuard, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
 import { nextStep } from './lib/next-step.mjs';
+import { afterLandingWait } from './lib/after-landing-wait.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
@@ -655,6 +656,15 @@ export const shareLine = (h) => `${h.path}: ${h.tasks} READY tasks share it`;
 
 // --- the next step, for the actor who asks (lib/next-step.mjs holds the table) ---
 
+// The evidence accept takes: the last verify receipt or direct record (hb task direct), from the counted receipts.
+const verifyOf = (valid) => valid.filter((r) => r.type === 'verify' || r.type === 'direct').at(-1);
+
+// DH-2359: the after-landing line a task at ACCEPTANCE still waits for at model.now, timed from its verify receipt, or null.
+export function acceptanceWait(model, id, valid = countedReceipts(model, id).valid) {
+  if (model.derived(id).stage !== 'ACCEPTANCE') return null;
+  return afterLandingWait(task(model, id).sections, verifyOf(valid)?.at, model.now);
+}
+
 // The facts nextStep reads for one task and one actor; a null actor holds no role.
 export function stepView(model, id, actor) {
   const t = task(model, id);
@@ -679,8 +689,7 @@ export function stepView(model, id, actor) {
   const canResume = !!actor && actor.kind === 'human' && (roleFor(model, t, 'po', actor.id) || owner === actor.id || delegated(all, 'po', actor, t)
     || handoverOwner === actor.id);
   const gate = (into) => d.gates.find((g) => g.into === into);
-  // The evidence accept takes: the last verify receipt or direct record (hb task direct).
-  const verify = valid.filter((r) => r.type === 'verify' || r.type === 'direct').at(-1);
+  const verify = verifyOf(valid);
   const integration = liveBranch(model.hb, t.meta.integration) || 'main';
   // The other VERIFY tasks one lane can land with this one: same target, and the actor is coordinator or PO of each, as hb lane land requires.
   const peers = d.stage === 'VERIFY' && lead
@@ -696,7 +705,7 @@ export function stepView(model, id, actor) {
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, admission: admissionSetting(model).value, integration, route: model.route, version: d.version,
-    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, peers, nextReady, file: t.file ? `backlog/${t.file}` : null,
+    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, nextReady, file: t.file ? `backlog/${t.file}` : null,
     continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
       ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation') }) : null,
   };

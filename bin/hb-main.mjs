@@ -167,8 +167,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   // hb start --as <actor>: the role card (the essential rules of every role the actor holds, from the role skills the
   // project has installed), what changed since this agent session last ran hb start here, and the mark that this session
   // now knows this hb and release. Printing it puts the rules into the agent's context; the skills hold the depth.
-  // write: stdout, or stderr under --json, where stdout holds the start screen's JSON.
-  function roleCard(script, write, plan) {
+  // write: stdout, or stderr under --json, where stdout holds the start screen's JSON; mark: what markStart recorded.
+  function roleCard(script, write, plan, mark) {
     const active = readActive(project);
     const env = { ...process.env, HB_PROJECT: project };
     const start = spawnSync(process.execPath, [script, 'start', '--as', opts.as, '--no-fetch', '--json'], { cwd: project, encoding: 'utf8', env, ...startEnv(env), windowsHide: true });
@@ -182,8 +182,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const body = fs.readFileSync(path.join(project, rel), 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').split('\n## Where the detail lives')[0];
       lines.push(`--- ${skill} (${rel})`, ...body.split('\n').filter((l) => l.trim() && !l.startsWith('# ')).slice(0, 25));
     }
-    const me = hbId(thisHb());
-    const session = agentSession();
+    const { session, me } = mark;
     // The paths the reading list names: the copy of each required skill this project has, as the role card reads it.
     const pathOf = (skill) => (skill === 'hb-guide' ? ['.claude/skills/hb-guide/SKILL.md', '.agents/skills/hb-guide/SKILL.md'] : [`.claude/skills/hb-delivery/skills/${skill}/SKILL.md`, `.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`]).find((r) => exists(path.join(project, r)));
     let screen = [];
@@ -194,17 +193,26 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         screen = [before ? `what changed since ${before.release}, which this session knew${plan.change.noSnapshot ? " (the project's history holds no install record of it, so all of it counts as new)" : ''}:` : `this session has not run hb start in this project, so release ${active.release} is all new to it:`,
           ...startScreen(plan.change, { required, pathOf, coordinator, hbChanged: !!before && before.hb !== me })];
       } else if (plan) screen = [`what changed since ${plan.before?.release ?? 'none'} cannot be listed (${plan.error}); run hb changes`, ...readingList([...new Set(['hb-guide', ...required])].map(pathOf).filter(Boolean))];
-      const marked = markOriented(session, { project, hb: me, release: active.release, actor: opts.as });
-      // An agent inside WSL leaves a command in the background (nohup hb ... &); its shell exits and the relay adopts it,
-      // so that command finds the project's relay session, not this one: mark that too (relay callers share it).
-      if (!session.pseudo) markOriented({ pseudo: true }, { project, hb: me, release: active.release, actor: opts.as });
-      lines.push(marked.error
-        ? `hb cannot record that this agent session knows hb ${me} at ${active.release} (${marked.error}); commands that write print the notice instead of refusing`
+      lines.push(mark.error
+        ? `hb cannot record that this agent session knows hb ${me} at ${active.release} (${mark.error}); commands that write print the notice instead of refusing`
         : `this agent session now knows hb ${me} at ${active.release}; after an hb update or a lost context, run hb start --as ${opts.as} again${session.pseudo ? ' (an agent reaching hb through a relay is kept per project: a lost context is not seen, so run it again yourself)' : ''}`);
     } else lines.push('no agent session found for this command, so nothing was marked (hb asks hb start only of a session it finds; an agent runs it from its own session)');
     // DH-2273: another live chat that already acts as this actor here, so the person chooses which goes on.
     const others = liveSessionLines(liveSessions({ project, actor: opts.as, own: session?.pid ? session : null }));
     write([...lines, ...screen, ...others].join('\n'));
+  }
+
+  // DH-2373: hb start marks this agent session as knowing this hb and release before it prints anything, so a start cut
+  // short after its first line (a closed pipe, a time limit, a kill) still counts. Returns { session, me, error }.
+  function markStart() {
+    const session = agentSession();
+    if (!session || session.unknown) return { session };
+    const me = hbId(thisHb()), release = readActive(project).release;
+    const marked = markOriented(session, { project, hb: me, release, actor: opts.as });
+    // An agent inside WSL leaves a command in the background (nohup hb ... &); its shell exits and the relay adopts it,
+    // so that command finds the project's relay session, not this one: mark that too (relay callers share it).
+    if (!session.pseudo) markOriented({ pseudo: true }, { project, hb: me, release, actor: opts.as });
+    return { session, me, error: marked.error };
   }
 
   // What this agent session's hb start has to tell it: null for the short screen (no agent session found, or one that
@@ -1470,6 +1478,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       }
       // An agent session that knew another release (or none) is told what changed, counted on the first line and listed after the role card.
       const plan = opts.as ? changesPlan() : null;
+      const mark = opts.as && res.status === 0 ? markStart() : null;
       const count = plan?.change ? countLine(plan.change) : null;
       // The first line says which hb ran: the project's own or the shared one, and which the project chose.
       const origin = hbOrigin(project);
@@ -1484,7 +1493,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       process.stderr.write(res.stderr ?? '');
       process.exitCode = res.status ?? 1;
       if (!opts.as) return;
-      if (res.status === 0) roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan);
+      if (res.status === 0) roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark);
       else toStderr(`hb: this session was NOT marked as knowing release ${readActive(project).release}: the start screen failed (exit ${res.status ?? 'none'}, above)${opts['no-fetch'] ? '' : '; offline, add --no-fetch'}; run hb start --as ${opts.as} again`);
     },
     version: () => show({ builder: builderIdentity({ writeCache: false }), activeHarness: readActive(project).release }),

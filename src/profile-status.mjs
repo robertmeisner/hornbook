@@ -89,10 +89,18 @@ function check(route, env, probe) {
   }
   const res = probe('codex', ['login', 'status'], { env: { ...env, CODEX_HOME: reference } });
   if (timedOut(res)) return { state: UNKNOWN, detail: 'the codex probe did not answer' };
-  const said = `${res.stdout}\n${res.stderr}`;
-  if (/not logged in|logged out/i.test(said)) return { state: UNAVAILABLE, detail: 'signed out' };
-  if (res.ok && /logged in/i.test(said)) return { state: READY, detail: 'signed in' };
+  const signedIn = codexSignedIn(res);
+  if (signedIn === false) return { state: UNAVAILABLE, detail: 'signed out' };
+  if (signedIn) return { state: READY, detail: 'signed in' };
   return { state: UNKNOWN, detail: 'the codex probe printed no readable status' };
+}
+
+// The sign-in `codex login status` reports, from its result ({ ok, stdout, stderr }): false when signed out, true on a
+// ChatGPT sign-in ("Logged in") or an API-key login ("API key configured"), null when its text cannot be read.
+export function codexSignedIn(res) {
+  const said = `${res.stdout ?? ''}\n${res.stderr ?? ''}`;
+  if (/not logged in|logged out/i.test(said)) return false;
+  return res.ok && /logged in|api key configured/i.test(said) ? true : null;
 }
 
 const unavailableStatus = (release, reason) => ({ status: 'unavailable', release, reason });

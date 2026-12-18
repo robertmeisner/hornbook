@@ -104,32 +104,39 @@ test('hb brief shows a test coverage section only when a summary is saved', () =
 });
 
 // The owner's rejection of 2026-12-18: the day's request went to a command that wrote no summary, the marker stayed and no
-// later landing check that day asked again. A lane check whose afterFix command collects nothing (as a run of named changed
-// files does) gives the day back; one that wrote its pending summary keeps it spent. Fixture evidence only: the afterFix
-// command is a fake script that, with COV_WRITE, writes the pending file the runner's reporter would write.
-test('a landing check whose afterFix command wrote no summary gives the day back, and one that wrote it keeps the day', () => {
+// later landing check that day asked again. A landing check whose afterFix command never collected (a run of named changed
+// files) gives the day back; one whose coverage run collected keeps it spent, whether it passed or failed. Fixture evidence:
+// the afterFix command is a script that runs the runner's own coverageRun, coverageStart and coverageSettle, so it leaves
+// what test/run-suite.mjs leaves, with the reporter's summary written by hand and no suite started.
+const runner = pathToFileURL(path.join(import.meta.dirname, 'run-suite.mjs')).href;
+test('a landing check whose afterFix command never collected gives the day back; a collecting run keeps it, passed or failed', () => {
   process.env.HB_HEAVY_CHECKS = '0';
-  for (const write of [false, true]) {
+  for (const mode of ['named', 'failed', 'passed']) {
     const p = fixture();
     const rel = path.join(p.project, '.harness/releases/test');
-    fs.writeFileSync(path.join(rel, 'afterfix.cjs'), `const fs = require('fs');
+    fs.writeFileSync(path.join(rel, 'afterfix.mjs'), `import fs from 'node:fs';
+import { coverageRun, coverageSettle, coverageStart } from ${JSON.stringify(runner)};
 fs.appendFileSync(${JSON.stringify(path.join(p.root, 'asked.log'))}, (process.env.HB_TEST_COVERAGE || '-') + '\\n');
-if (process.env.COV_WRITE && process.env.HB_TEST_COVERAGE) fs.writeFileSync(process.env.HB_TEST_COVERAGE + '.pending', '{}');
+const coverage = coverageRun({ env: process.env, files: ${JSON.stringify(mode === 'named' ? ['test/a.test.mjs'] : [])}, home: ${JSON.stringify(p.root)} });
+if (coverage) {
+  coverageStart(coverage);
+  ${mode === 'passed' ? "fs.writeFileSync(coverage.pending, JSON.stringify({ at: 'x', totals: {}, files: [] }));" : ''}
+  coverageSettle(coverage, process.env.HB_TEST_COVERAGE, ${mode !== 'failed'});
+}
+process.exit(${mode === 'failed' ? 1 : 0});
 `);
     const shared = path.join(rel, 'archon/hornbook/.shared');
     const full = JSON.parse(fs.readFileSync(path.join(shared, 'checks.json'), 'utf8'));
-    const node = `"${process.execPath.replaceAll('\\', '/')}" "${path.join(rel, 'afterfix.cjs').replaceAll('\\', '/')}"`;
+    const node = `"${process.execPath.replaceAll('\\', '/')}" "${path.join(rel, 'afterfix.mjs').replaceAll('\\', '/')}"`;
     fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, afterFix: { test: node } }));
     const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
     assert.equal(prep.ok, true, prep.lines.join('\n'));
-    if (write) process.env.COV_WRITE = '1';
-    try {
-      const checked = laneCheck(p.project);
-      assert.equal(checked.ok, true, checked.lines.join('\n'));
-    } finally { delete process.env.COV_WRITE; }
+    const checked = laneCheck(p.project);
+    assert.equal(checked.ok, mode !== 'failed', checked.lines.join('\n'));
     const latest = path.resolve(statePath(p.project, 'integration', 'coverage', 'latest.json'));
-    // The afterFix command was the one asked.
-    assert.deepEqual(fs.readFileSync(path.join(p.root, 'asked.log'), 'utf8').trim().split('\n'), [latest]);
-    assert.deepEqual(coverageEnv(p.project), write ? {} : { HB_TEST_COVERAGE: latest });
+    // The afterFix command was the one asked, and only a passed collecting run published a summary.
+    assert.deepEqual(fs.readFileSync(path.join(p.root, 'asked.log'), 'utf8').trim().split('\n'), [latest], mode);
+    assert.equal(fs.existsSync(latest), mode === 'passed', mode);
+    assert.deepEqual(coverageEnv(p.project), mode === 'named' ? { HB_TEST_COVERAGE: latest } : {}, mode);
   }
 });

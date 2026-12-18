@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fixtures, task, tmp, writeJsonFile, commitOnTaskBranch } from './backlog-helpers.mjs';
 import { statePath } from '../components/backlog/lib/names.mjs';
+import { pumpLanding } from '../components/backlog/lib/pump-landing.mjs';
 
 // DH-2360: the attest's closing line names the step that really comes next: the landing pump, hb deliver, or both.
 const DELIVER = 'Diff attested for DH-1; continue with hb deliver DH-1 --as <coordinator>.\n';
@@ -75,3 +76,23 @@ test('with a status file that is not JSON the attest names both steps, each with
   assert.equal(json.next, 'unknown');
 });
 
+test('the pump status reading answers pump, deliver or unknown for each kind of status', () => {
+  const { project } = fixtures.tasks(1);
+  assert.equal(pumpLanding(project), 'deliver');
+  for (const [status, want] of [
+    [live, 'pump'],
+    [{ ...live, endedReason: 'limit' }, 'deliver'],
+    [{ ...live, land: 'yes' }, 'deliver'],
+    [{ ...live, pid: undefined }, 'unknown'],
+    [{ ...live, pid: 0 }, 'unknown'],
+    [[], 'unknown'],
+    ['null', 'unknown'],
+  ]) {
+    pumpStatus(project, status);
+    assert.equal(pumpLanding(project), want, JSON.stringify(status));
+  }
+});
+
+test('a project whose primary checkout cannot be identified answers unknown, not an error', () => {
+  assert.equal(pumpLanding(tmp()), 'unknown');
+});

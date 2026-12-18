@@ -125,13 +125,13 @@ test('one project opens on its Overview with its Project switcher, on 127.0.0.1,
   // DH-1284: the page opens on the Overview; Tasks has its own address (DH-1440). DH-1271: one project has its switcher.
   const landing = await readPage(url);
   assert.match(landing, /<h1>Overview<\/h1>/, 'the page opens on the project Overview');
-  const body = await readAt(new URL('/p/shop/tasks', url).toString());
+  const body = await readAt(new URL('/p/shop/tasks?layout=board', url).toString());
   assert.match(body, /<h1>Tasks<\/h1><a class="how-link" href="\/p\/shop\/manual\/tasks#stage-columns" aria-label="How this works" title="How this works">\?<\/a>\n<details class="ledger-more">/, 'the project Tasks board has its address, with no lead (DH-1846)');
   assert.equal((body.match(/<select id="project-switcher"/g) ?? []).length, 1, 'one project has its Project switcher');
   assert.ok(body.includes('/p/shop/tasks?task=DH-1'), 'the task card selects the task (DH-1441)');
   // DH-1259: the nav reads Tasks, Documents and Metrics; Help moved to the sidebar footer.
   assert.match(body, /<nav class="sections"[\s\S]*href="\/p\/shop\/tasks"[\s\S]*href="\/p\/shop\/docs">[^<]*<svg[\s\S]*Documents<\/a>[\s\S]*href="\/p\/shop\/metrics">[^<]*<svg[\s\S]*Metrics<\/a>[\s\S]*<\/nav>[\s\S]*href="\/p\/shop\/help"/, 'the navigation lists Tasks, Documents and Metrics, and Help follows it');
-  const shopBody = await readAt(new URL('/p/shop/tasks', url).toString());
+  const shopBody = await readAt(new URL('/p/shop/tasks?layout=board', url).toString());
   assert.equal(cons.calls.length, 0, 'the page starts no Archon console by itself');
   const foot = /<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(shopBody)?.[1] ?? '';
   assert.ok(foot.includes('href="/p/shop/open/console"'), 'the Archon console link is the open route');
@@ -261,7 +261,7 @@ test('the Help view keeps its named sections, rerun command and checkout command
   assert.ok(!pane.includes('<iframe') && !pane.includes('class="status"'), 'the Help pane has neither a frame nor a loading layer');
   // DH-1440: Board and Backlog folded into Tasks, so Help names no such view; the Backlog.md footer link stays.
   assert.ok(!/<strong>(?:Board|Backlog)<\/strong>/.test(pane), 'Help names no Board or Backlog view');
-  assert.match(pane, /<strong>Tasks<\/strong> opens as the stage board/, 'Help describes the Tasks board');
+  assert.match(pane, /<strong>Tasks<\/strong> opens on Links[^]*?the switch above it opens the stage board/, 'Help describes the Tasks board');
   assert.match(pane, /<strong>Backlog\.md<\/strong>[^.]*new tab/, 'Help still names the Backlog.md link');
   // DH-1462: Help leads to the manual and names it among the views; the manual sits in the footer beside Help, not in the nav.
   assert.ok(pane.includes('href="/p/shop/manual"'), 'the Help pane links the manual');
@@ -401,7 +401,7 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await readyUrl(out); // DH-1578: Needs you comes from the start report
-  const body = await readAt(new URL('/p/shop/tasks', url).toString());
+  const body = await readAt(new URL('/p/shop/tasks?layout=board', url).toString());
   // DH-1440: the board's Needs you column holds one card per item: the task's id link and one sentence.
   const needs = column(body, 'needs-you');
   // DH-1840: a card leads with its title, then whom it waits on on a line that does not repeat the title.
@@ -414,7 +414,7 @@ test('Needs you names the three waiting cases with their reasons, and task detai
   // DH-1846: the manual's Stage columns section, not a lead on the page, says decisions happen in chat.
   assert.ok(!body.includes('<p class="lead">'), 'the board opens with its content');
   // DH-1320: the instruction meant for agents is not on the Tasks board, list or task page.
-  for (const route of ['/p/shop/tasks', '/p/shop/tasks?layout=list', '/p/shop/task/DH-4']) {
+  for (const route of ['/p/shop/tasks?layout=board', '/p/shop/tasks?layout=list', '/p/shop/task/DH-4']) {
     const page = await readAt(new URL(route, url).toString());
     assert.ok(page.includes('Material-Question-Marker'), `${route} shows the question`);
     for (const agentText of ['backlog/tasks/', 'hb task save']) assert.ok(!page.includes(agentText), `${route} has no "${agentText}"`);
@@ -464,7 +464,7 @@ test('Needs you and the counter hold only what waits on a person; With agents li
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { now: () => new Date(oldest + 2 * 86400000 + 3600000) } }));
   // The page opens on the Overview (DH-1284), so Tasks is read at its own address.
-  const body = await readAt(new URL('/p/shop/tasks', await readyUrl(out)).toString());
+  const body = await readAt(new URL('/p/shop/tasks?layout=board', await readyUrl(out)).toString());
   const items = (html) => [...html.matchAll(/<li class="stage-card"[^>]*>([\s\S]*?)<\/li>/g)].map((m) => m[1].replace(/<span class="age">[^<]*<\/span>/, '').replace(/<[^>]+>/g, ' ').replace(/ +/g, ' ').trim());
   assert.deepEqual(items(column(body, 'needs-you')), ['DH-1 Task 1 waits on human:robert for a decision: Person-Question-Marker', 'DH-4 Task 4 waits on human:robert for PO approval'], 'Needs you lists the person items, each its title, then who it waits on (DH-1840)');
   const agents = column(body, 'with-agents');
@@ -490,7 +490,7 @@ test('a Tasks stage column of 40 tasks shows 8 cards and folds 32 behind a toggl
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   // The page opens on the Overview (DH-1284), so Tasks is read at its own address.
-  const body = await readAt(new URL('/p/shop/tasks', await pageUrl(out)).toString());
+  const body = await readAt(new URL('/p/shop/tasks?layout=board', await pageUrl(out)).toString());
   const group = column(body, 'IDEA');
   const cards = (html) => (html.match(/<li class="stage-card"/g) ?? []).length;
   assert.equal(cards(group), 40, 'every task is still on the page');
@@ -516,7 +516,7 @@ test('the HTTP boundary refuses a foreign Host and a POST, frames the page away 
   assert.equal(foreign.status, 403, 'an unrecognized Host is refused');
   const posted = await rawRequest(url, { method: 'POST' });
   assert.equal(posted.status, 405, 'a method other than GET or HEAD is refused');
-  const head = await rawRequest(new URL('/p/shop/tasks', url).toString(), { method: 'HEAD' });
+  const head = await rawRequest(new URL('/p/shop/tasks?layout=board', url).toString(), { method: 'HEAD' });
   assert.equal(head.status, 200);
   assert.equal(head.body, '', 'HEAD carries no body');
   assert.match(String(head.headers['content-security-policy']), /frame-ancestors 'none'/);
@@ -554,7 +554,7 @@ test('the page serves when the console never answers, reports an unreadable ledg
   assert.ok(!/unavailable/i.test(/<footer class="side-foot">([\s\S]*?)<\/footer>/.exec(landing)?.[1] ?? ''), 'the footer names nothing unavailable');
   assert.ok(landing.includes('href="/p/shop/open/console" target="_blank" rel="noopener noreferrer">'), 'the console link is the open route, opened in a new tab');
   assert.ok(landing.includes('lab cannot be read'), 'the All projects Overview names the unreadable project');
-  const body = await readAt(new URL('/p/shop/tasks', url).toString());
+  const body = await readAt(new URL('/p/shop/tasks?layout=board', url).toString());
   assert.ok(body.includes('/p/shop/tasks?task=DH-1'), 'the healthy project is served');
   const unreadable = await readAt(new URL('/p/lab/tasks', url).toString());
   assert.ok(unreadable.includes('lab cannot be read'), 'the unreadable project is named with its reason');
@@ -570,7 +570,7 @@ test('a selected project ui.menu entry renders as an escaped sidebar link, only 
   const signals = new EventEmitter();
   const run = startUi(t, [a, b], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  const shop = await readAt(new URL('/p/shop/tasks', url).toString());
+  const shop = await readAt(new URL('/p/shop/tasks?layout=board', url).toString());
   assert.ok(shop.includes('<a class="menu-link" href="http://127.0.0.1:6591/">Docs &amp; &lt;b&gt;</a>'), 'the entry is an escaped sidebar link');
   assert.ok(!shop.includes('Lab view'), 'another project menu is not shown');
   assert.ok(!shop.includes('<b>'), 'a menu title is escaped');
@@ -643,7 +643,7 @@ test('no --project carries the current folder', async (t) => {
   const run = startUi(t, [], optionsFor(box, out, { signals, extra: { cwd: dir } }));
   const url = await pageUrl(out);
   assert.equal((await fetch(url, { redirect: 'manual' })).headers.get('location'), '/p/cwd-project/overview', 'the page opens on the current folder');
-  const body = await readAt(new URL('/p/cwd-project/tasks', url).toString());
+  const body = await readAt(new URL('/p/cwd-project/tasks?layout=board', url).toString());
   assert.ok(body.includes('<h1>Tasks</h1><a class="how-link" href="/p/cwd-project/manual/tasks#stage-columns" aria-label="How this works" title="How this works">?</a>\n<details class="ledger-more">') && body.includes('<title>Tasks · cwd-project '), 'the current folder is the project');
   assert.ok(body.includes('/p/cwd-project/tasks?task=DH-1'));
   assert.equal(JSON.parse(fs.readFileSync(statePath(dir, 'ui-page.json'), 'utf8')).project, dir, 'the current folder holds the page start record');
@@ -911,7 +911,7 @@ test('the sidebar nav puts Workflows after Overview and before Tasks, with Tasks
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals }));
   const url = await pageUrl(out);
-  const body = await readAt(new URL('/p/shop/tasks', url).toString());
+  const body = await readAt(new URL('/p/shop/tasks?layout=board', url).toString());
   const nav = section(body, /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/, 'a nav');
   const entries = [...nav.matchAll(/<(a|span) class="section-link([^"]*)"[^>]*>([\s\S]*?)<\/\1>/g)].map(([, tag, cls, inner]) => ({ tag, on: / on\b/.test(cls), label: textOf(inner) }));
   // DH-1440: Board and Backlog folded into Tasks; DH-1442 folds Connections into it too.
@@ -925,8 +925,8 @@ test('the sidebar nav puts Workflows after Overview and before Tasks, with Tasks
   assert.equal(textOf(section(body, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'shop', 'the breadcrumb names the project');
   assert.match(body, /<p class="breadcrumb"><a href="\/p\/shop\/overview">shop<\/a>/, 'and its project link opens the Overview');
   // DH-1440: the old Board and Backlog addresses answer 302 to Tasks, keeping ?done=all and the Backlog's ?task=.
-  for (const [from, to] of [['/p/shop/board?done=all', '/p/shop/tasks?done=all'], ['/p/shop/backlog?task=DH-4', '/p/shop/tasks?task=DH-4'],
-    ['/p/shop/board', '/p/shop/tasks'], ['/p/shop/board?task=DH-4', '/p/shop/tasks'], ['/p/shop/backlog?done=all&task=a%20b%26c', '/p/shop/tasks?done=all&task=a%20b%26c']]) {
+  for (const [from, to] of [['/p/shop/board?done=all', '/p/shop/tasks?layout=board&done=all'], ['/p/shop/backlog?task=DH-4', '/p/shop/tasks?task=DH-4'],
+    ['/p/shop/board', '/p/shop/tasks?layout=board'], ['/p/shop/board?task=DH-4', '/p/shop/tasks?layout=board'], ['/p/shop/backlog?done=all&task=a%20b%26c', '/p/shop/tasks?done=all&task=a%20b%26c']]) {
     const res = await fetch(new URL(from, url), { redirect: 'manual' });
     assert.equal(res.status, 302, `${from} redirects`);
     assert.equal(res.headers.get('location'), to, `${from} redirects to ${to}`);
@@ -1030,7 +1030,7 @@ test('the top bar shows the breadcrumb and the need-you and running counters of 
   const run = startUi(t, [a, b], optionsFor(box, out, { signals, consolePort: async () => stub.port, extra: { health: live, countMs: 30000, runList } }));
   const url = await readyUrl(out); // DH-1578: the counters come from the start reports
   await openConsole(url);
-  const board = await readAt(new URL('/p/shop/tasks', url).toString());
+  const board = await readAt(new URL('/p/shop/tasks?layout=board', url).toString());
   const bar = section(board, /<header class="topbar">([\s\S]*?)<\/header>/, 'a top bar');
   assert.equal(textOf(section(bar, /<p class="breadcrumb">([\s\S]*?)<\/p>/, 'a breadcrumb')), 'shop');
   assert.ok(bar.includes(`<span class="counter amber">${shopNeeds} need you</span>`), 'need you counts the project in view, in amber');
@@ -1117,7 +1117,7 @@ test('DH-1285: a request during a pending start read waits for that read and nev
   const url = await pageUrl(out);
   await until(() => held.length === 1, 'the held start read', 30000);
   const before = ticks;
-  const page = fetch(new URL('/p/shop/tasks', url));
+  const page = fetch(new URL('/p/shop/tasks?layout=board', url));
   await until(() => ticks > before, 'the request to reach the page');
   assert.ok(!out.said.some((l) => START_READS.test(l)), 'the start reads are still running');
   held[0]();
@@ -1432,7 +1432,7 @@ async function counterPage(t, name, { list, countMs = 3000 }) {
   const signals = new EventEmitter();
   const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { countMs, runList: () => list(runObject({ id: 'run-0001-shop', status: 'running', origin: checkout, codebase: { id: 'cb1' } })) } }));
   const url = await pageUrl(out);
-  const bar = async () => section(await readAt(new URL('/p/shop/tasks', url).toString()), /<header class="topbar">([\s\S]*?)<\/header>/, 'a top bar');
+  const bar = async () => section(await readAt(new URL('/p/shop/tasks?layout=board', url).toString()), /<header class="topbar">([\s\S]*?)<\/header>/, 'a top bar');
   const stop = async () => { signals.emit('SIGINT'); assert.equal(await run, 0); };
   return { bar, stop };
 }

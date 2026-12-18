@@ -24,7 +24,7 @@ const showOf = ({ sections = {}, derived = {}, meta = {}, ...rest } = {}) => ({
 // The list layout's pane for `show`, with `code` the code-subject findings read.
 function pane(show, code = { advice: [] }) {
   const read = (args) => (args[0] === 'list' ? { tasks: [] } : args[0] === 'show' ? show : args[0] === 'findings' ? code : { history: [] });
-  const href = (over) => tasksHref('shop', { task: 'DH-5', list: true, ...over });
+  const href = (over) => tasksHref('shop', { task: 'DH-5', layout: 'list', ...over });
   const body = tasksView(project, { read, selected: 'DH-5', ctx: { now: 0 }, href });
   const found = /<article class="task-pane">([\s\S]*)<\/article>/.exec(body);
   assert.ok(found, 'the page has a detail pane');
@@ -57,7 +57,7 @@ test('header: the id and title as an h2, stage and condition chips, one facts ro
   assert.ok(row.includes('waits on human:robert for PO approval') && !row.includes('Pane title'), `the facts row says what the task waits on, without the title: ${row}`);
   for (const id of ['DH-2', 'DH-7', 'DH-8']) assert.ok(row.includes(`<a href="/p/shop/tasks?task=${id}&amp;layout=list">${id}</a>`), `${id} is a link that keeps the layout`);
   assert.match(html, /<a class="stable-link" href="\/p\/shop\/task\/DH-5" title="\/p\/shop\/task\/DH-5">Copy link<\/a>/, 'Copy link is the stable address');
-  assert.match(html, /<a class="connections-link" href="\/p\/shop\/tasks\?task=DH-5&amp;links=1">Links<\/a>/, 'Links opens the diagram');
+  assert.match(html, /<a class="connections-link" href="\/p\/shop\/tasks\?task=DH-5">Links<\/a>/, 'Links opens the diagram');
   assert.ok(!html.includes('Stable link:') && !html.includes('Connections of'), 'neither old paragraph remains');
 });
 
@@ -136,9 +136,9 @@ test('narrow pane first', () => {
   const read = (args) => (args[0] === 'list' ? { tasks } : args[0] === 'show' ? showOf() : args[0] === 'findings' ? { advice: [] } : { history: [] });
   const ctx = { now: 0 };
   const layouts = {
-    Board: tasksBoard(project, { read, selected: 'DH-5', ctx, dates: () => new Map(), href: (over) => tasksHref('shop', { task: 'DH-5', ...over }) }),
-    List: tasksView(project, { read, selected: 'DH-5', ctx, href: (over) => tasksHref('shop', { task: 'DH-5', list: true, ...over }) }),
-    Links: tasksBoard(project, { read, selected: 'DH-5', ctx, runs: { states: new Map(), unavailable: [] }, href: (over) => tasksHref('shop', { task: 'DH-5', links: '1', ...over }) }),
+    Board: tasksBoard(project, { read, selected: 'DH-5', ctx, dates: () => new Map(), href: (over) => tasksHref('shop', { task: 'DH-5', layout: 'board', ...over }) }),
+    List: tasksView(project, { read, selected: 'DH-5', ctx, href: (over) => tasksHref('shop', { task: 'DH-5', layout: 'list', ...over }) }),
+    Links: tasksBoard(project, { read, selected: 'DH-5', ctx, runs: { states: new Map(), unavailable: [] }, href: (over) => tasksHref('shop', { task: 'DH-5', layout: 'links', ...over }) }),
   };
   const narrow = singleColumn(TASKS_VIEW.style);
   for (const [name, body] of Object.entries(layouts)) {
@@ -317,7 +317,7 @@ function fire(target, type, props = {}) {
 const PAGE_TASKS = [{ id: 'DH-5', title: 'Pane title', stage: 'IMPLEMENTING' }, { id: 'DH-6', title: 'Other', stage: 'READY' }, { id: 'DH-7', title: 'Third', stage: 'READY' }];
 const pageRead = (args) => (args[0] === 'list' ? { tasks: PAGE_TASKS } : args[0] === 'show' ? showOf({ id: args[1], meta: { title: `Title of ${args[1]}` } }) : args[0] === 'findings' ? { advice: [] } : { history: [] });
 // The board page with `id` open, as the route renders it, its script last.
-const boardPage = (id) => `${tasksBoard(project, { read: pageRead, selected: id, ctx: { now: 0 }, dates: () => new Map(), href: (over) => tasksHref('shop', { task: id, ...over }) })}<script id="tasks-pane">${PANE_SCRIPT}</script>`;
+const boardPage = (id) => `${tasksBoard(project, { read: pageRead, selected: id, ctx: { now: 0 }, dates: () => new Map(), href: (over) => tasksHref('shop', { task: id, layout: 'board', ...over }) })}<script id="tasks-pane">${PANE_SCRIPT}</script>`;
 // The list page with `id` open, from the route itself.
 const listPage = (id) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(`task=${id}&layout=list`), ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => pageRead(args) });
 
@@ -348,8 +348,8 @@ function live(body, address, pages, { paneTop = 10, fail = false, status = 200, 
 const settle = () => new Promise(setImmediate);
 
 test('DH-1698 click: a plain click on a board card swaps only the pane and pushes its address; the board and its scroll stay', async () => {
-  const to = tasksHref('shop', { task: 'DH-6' });
-  const page = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), { [to]: boardPage('DH-6') });
+  const to = tasksHref('shop', { task: 'DH-6', layout: 'board' });
+  const page = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5', layout: 'board' }), { [to]: boardPage('DH-6') });
   const { doc, calls } = page;
   const board = doc.querySelector('.stage-board'), scroll = doc.querySelector('.stage-scroll'), pane = doc.querySelector('.task-pane');
   scroll.scrollLeft = 140;
@@ -369,7 +369,7 @@ test('DH-1698 click: a plain click on a board card swaps only the pane and pushe
 });
 
 test('DH-1698 back: popstate restores the pane of the previous address; Forward the next', async () => {
-  const at5 = tasksHref('shop', { task: 'DH-5' }), at6 = tasksHref('shop', { task: 'DH-6' });
+  const at5 = tasksHref('shop', { task: 'DH-5', layout: 'board' }), at6 = tasksHref('shop', { task: 'DH-6', layout: 'board' });
   const page = live(boardPage('DH-5'), at5, { [at5]: boardPage('DH-5'), [at6]: boardPage('DH-6') });
   const { win, calls, doc } = page;
   const board = doc.querySelector('.stage-board');
@@ -393,15 +393,15 @@ test('DH-1698 back: popstate restores the pane of the previous address; Forward 
 });
 
 test('DH-1698 ordinary link: Ctrl, Shift, Meta and middle clicks and a failed or refused fetch navigate as a link does', async () => {
-  const to = tasksHref('shop', { task: 'DH-6' });
-  const page = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), { [to]: boardPage('DH-6') });
+  const to = tasksHref('shop', { task: 'DH-6', layout: 'board' });
+  const page = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5', layout: 'board' }), { [to]: boardPage('DH-6') });
   for (const props of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true }, { button: 1 }]) {
     assert.equal(fire(page.cardLink('DH-6'), 'click', props), false, `${JSON.stringify(props)}: the browser follows the link`);
   }
   await settle();
   assert.deepEqual(page.calls.fetched, [], 'no modified click fetches');
   for (const opts of [{ fail: true }, { status: 500 }]) {
-    const broken = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), { [to]: boardPage('DH-6') }, opts);
+    const broken = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5', layout: 'board' }), { [to]: boardPage('DH-6') }, opts);
     fire(broken.cardLink('DH-6'), 'click');
     await settle();
     assert.deepEqual(broken.calls.assigned, [to], `${JSON.stringify(opts)}: the address is opened as a link`);
@@ -409,7 +409,7 @@ test('DH-1698 ordinary link: Ctrl, Shift, Meta and middle clicks and a failed or
     assert.equal(broken.paneTitle(), 'DH-5 Title of DH-5', `${JSON.stringify(opts)}: the pane is unchanged`);
   }
   // A fetched page that is neither a pane nor the board (an error page) is opened as a link too.
-  const odd = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), { [to]: '<h1>Not found</h1>' });
+  const odd = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5', layout: 'board' }), { [to]: '<h1>Not found</h1>' });
   fire(odd.cardLink('DH-6'), 'click');
   await settle();
   assert.deepEqual(odd.calls.assigned, [to], 'nothing to swap: an ordinary navigation');
@@ -417,7 +417,7 @@ test('DH-1698 ordinary link: Ctrl, Shift, Meta and middle clicks and a failed or
 });
 
 test('DH-1698 bare board: the first click on a board with no task open wraps the board in place beside the pane; Back to the board removes the pane', async () => {
-  const bare = tasksHref('shop', {}), to = tasksHref('shop', { task: 'DH-6' });
+  const bare = tasksHref('shop', { layout: 'board' }), to = tasksHref('shop', { task: 'DH-6', layout: 'board' });
   const page = live(boardPage(null), bare, { [to]: boardPage('DH-6'), [bare]: boardPage(null) });
   const { doc, win, calls } = page;
   assert.equal(doc.querySelector('.task-pane'), null, 'the board opens with no pane');
@@ -453,9 +453,9 @@ test('DH-1698 bare board: the first click on a board with no task open wraps the
 
 // DH-1749: the route's bare board under the switch and Find bar, with the results of `?find=title` above the board.
 test('DH-1749 bare board: the first click wraps the board below the Find results, and the Find bar stays above them', async () => {
-  const to = tasksHref('shop', { task: 'DH-6', find: 'title' });
-  const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('find=title'), ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => pageRead(args) });
-  const page = live(body, '/p/shop/tasks?find=title', { [to]: boardPage('DH-6') });
+  const to = tasksHref('shop', { task: 'DH-6', layout: 'board', find: 'title' });
+  const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('layout=board&find=title'), ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => pageRead(args) });
+  const page = live(body, '/p/shop/tasks?layout=board&find=title', { [to]: boardPage('DH-6') });
   const bar = page.doc.querySelector('.tasks-bar'), results = page.doc.querySelector('.find-results'), box = bar.parentNode;
   assert.ok(results, 'the page lists the Find results');
   fire(page.cardLink('DH-6'), 'click');
@@ -470,7 +470,7 @@ test('DH-1749 bare board: the first click wraps the board below the Find results
 });
 
 test('DH-1698 list: the route carries the script; a row click swaps the pane and the layout switch, and a pane above the window is scrolled to', async () => {
-  const to = tasksHref('shop', { task: 'DH-6', list: true });
+  const to = tasksHref('shop', { task: 'DH-6', layout: 'list' });
   const page = live(await listPage('DH-5'), to.replace('DH-6', 'DH-5'), { [to]: await listPage('DH-6') }, { paneTop: -300 });
   const switchHrefs = () => page.doc.querySelector('.tabs').children.map((a) => a.getAttribute('href'));
   assert.ok(switchHrefs().every((h) => h.includes('task=DH-5')), 'the switch keeps DH-5 first');
@@ -491,7 +491,7 @@ test('loading pane: the history read shows the sliding bar, a clock from its sta
   let history;
   const read = (args) => (args[0] === 'list' ? { tasks: [] } : args[0] === 'show' ? showOf() : args[0] === 'findings' ? { advice: [] } : history);
   const at = Date.parse('2026-12-10T10:00:00Z');
-  const render = (now) => tasksView(own, { read, selected: 'DH-5', ctx: { now }, href: (over) => tasksHref('shop', { task: 'DH-5', list: true, ...over }) });
+  const render = (now) => tasksView(own, { read, selected: 'DH-5', ctx: { now }, href: (over) => tasksHref('shop', { task: 'DH-5', layout: 'list', ...over }) });
   render(at);
   const body = render(at + 7000);
   const section = /<section><h2>History<\/h2>([\s\S]*?)<\/section>/.exec(body)?.[1] ?? assert.fail(`no history section: ${body}`);
@@ -512,21 +512,21 @@ test('DH-1841 live run: a task with a run in progress shows its live line in the
   const run = { id: 'run-dh5-review', status: 'running', workflow_name: 'hornbook-task', current_step_name: 'review-r1', started_at: '2026-12-10T10:00:00.000Z', user_message: 'Backlog task DH-5 (version 1): Pane title' };
   const ctx = { now: Date.parse('2026-12-10T10:10:32Z'), limits: { paneWaitMs: 0 }, ownRuns: async () => ({ runs: [run] }) };
   const route = (q) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(q), ctx, read: async (_, args) => pageRead(args) });
-  for (const [name, q] of [['board', 'task=DH-5'], ['list', 'task=DH-5&layout=list']]) {
+  for (const [name, q] of [['board', 'task=DH-5&layout=board'], ['list', 'task=DH-5&layout=list']]) {
     const head = header(await route(q));
     assert.match(head, /<a class="card-live" href="\/p\/shop\/workflows\/run\/run-dh5-review" title="Run run-dh5-review"><span class="live-dot" aria-hidden="true"><\/span>building · review-r1 <time class="ticking" datetime="2026-12-10T10:00:00.000Z">10 min 32 s<\/time><\/a>/, `${name}: the live line in the header: ${head}`);
     assert.ok(head.indexOf('card-live') > head.indexOf('pane-chips'), `${name}: under the chips`);
   }
   run.nodes = [{ nodeId: 'review-r1', state: 'running', execution: { binding: { provider: 'codex', model: { requested: 'astra' }, effort: 'high' } } }];
-  for (const q of ['task=DH-5', 'task=DH-5&layout=list']) {
+  for (const q of ['task=DH-5&layout=board', 'task=DH-5&layout=list']) {
     assert.match(header(await route(q)), /data-live="pane-run".*building · review-r1 · requested astra, assigned high <time/);
   }
   assert.ok(!header(pane(showOf())).includes('card-live'), 'no run in progress: no live line');
 });
 
 test('DH-1841 close: a plain click on the board pane\'s Close removes the pane in place and pushes the board address without task', async () => {
-  const bare = tasksHref('shop', {});
-  const page = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), { [bare]: boardPage(null) });
+  const bare = tasksHref('shop', { layout: 'board' });
+  const page = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5', layout: 'board' }), { [bare]: boardPage(null) });
   const { doc, calls } = page;
   const board = doc.querySelector('.stage-board');
   const close = doc.querySelector('.task-pane').querySelector('.pane-close');
@@ -539,25 +539,25 @@ test('DH-1841 close: a plain click on the board pane\'s Close removes the pane i
   assert.deepEqual(calls.pushed, [bare], 'the board address is pushed');
   assert.deepEqual(calls.assigned, [], 'no navigation');
   const list = await listPage('DH-5');
-  const links = tasksBoard(project, { read: pageRead, selected: 'DH-5', ctx: { now: 0 }, runs: { states: new Map(), unavailable: [] }, href: (over) => tasksHref('shop', { task: 'DH-5', links: '1', ...over }) });
+  const links = tasksBoard(project, { read: pageRead, selected: 'DH-5', ctx: { now: 0 }, runs: { states: new Map(), unavailable: [] }, href: (over) => tasksHref('shop', { task: 'DH-5', layout: 'links', ...over }) });
   assert.ok(!list.includes('class="pane-close"') && !links.includes('class="pane-close"'), 'no Close on the list or Links layouts');
 });
 
 test('DH-1841 copy: a plain click on Copy link copies the full stable address and reads Copied; a refused copy reads Copy failed; no clipboard is a link', async () => {
   const written = [];
   const copyLink = (page) => page.doc.querySelector('.task-pane').querySelector('.stable-link');
-  const page = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), {}, { navigator: { clipboard: { writeText: async (t) => { written.push(t); } } } });
+  const page = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5', layout: 'board' }), {}, { navigator: { clipboard: { writeText: async (t) => { written.push(t); } } } });
   assert.equal(fire(copyLink(page), 'click'), true, 'the click is taken over');
   await settle();
   assert.deepEqual(written, ['http://127.0.0.1:4317/p/shop/task/DH-5'], 'the clipboard holds the origin and the stable address');
   assert.equal(copyLink(page).textContent, 'Copied');
   assert.deepEqual([page.calls.assigned, page.calls.fetched, page.calls.pushed], [[], [], []], 'the page stays');
-  const refused = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), {}, { navigator: { clipboard: { writeText: async () => { throw new Error('denied'); } } } });
+  const refused = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5', layout: 'board' }), {}, { navigator: { clipboard: { writeText: async () => { throw new Error('denied'); } } } });
   fire(copyLink(refused), 'click');
   await settle();
   assert.equal(copyLink(refused).textContent, 'Copy failed');
   assert.deepEqual(refused.calls.assigned, [], 'the page stays');
-  const plain = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5' }), {}, { navigator: {} });
+  const plain = live(boardPage('DH-5'), tasksHref('shop', { task: 'DH-5', layout: 'board' }), {}, { navigator: {} });
   assert.equal(fire(copyLink(plain), 'click'), false, 'with no clipboard the browser follows the link');
 });
 
@@ -575,13 +575,13 @@ test('DH-1841 words first: an advice item shows its text, then a muted kind, id 
 test('DH-1841 waiting line: a decision keeps its question; only the task title is left out', () => {
   const decision = { id: 'DH-5', outcome: 'Decision', result: 'Which layout should we pick?', waitsOn: 'human:robert' };
   const read = (args) => (args[0] === 'list' ? { tasks: [] } : args[0] === 'show' ? showOf() : args[0] === 'findings' ? { advice: [] } : { history: [] });
-  const body = tasksView({ ...project, needsYou: [decision] }, { read, selected: 'DH-5', ctx: { now: 0 }, href: (over) => tasksHref('shop', { task: 'DH-5', list: true, ...over }) });
+  const body = tasksView({ ...project, needsYou: [decision] }, { read, selected: 'DH-5', ctx: { now: 0 }, href: (over) => tasksHref('shop', { task: 'DH-5', layout: 'list', ...over }) });
   const row = /<ul class="pane-facts">([\s\S]*?)<\/ul>/.exec(body)?.[1] ?? '';
   assert.ok(row.includes('waits on human:robert for a decision: Which layout should we pick?'), row);
 });
 
 test('Find leaves the pane and results clear of the sticky bar at 390 px', async () => {
-  const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('task=DH-5&find=title'),
+  const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams('task=DH-5&layout=board&find=title'),
     ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => pageRead(args) });
   const html = shell([project], project, 'tasks', body, { views: [TASKS_VIEW], pagePort: 4000, running: 0 });
   const css = /<style>([\s\S]*?)<\/style>/.exec(html)[1];
@@ -599,7 +599,7 @@ test('Find keeps page two through opening, Back, Close and layout changes', asyn
   const tasks = Array.from({ length: 21 }, (_, i) => ({ id: `DH-${i + 1}`, title: 'A & B', stage: 'READY' }));
   const render = (url) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URL(url, 'http://shop').searchParams,
     ctx: { now: 0, limits: { paneWaitMs: 0 } }, read: async (_, args) => args[0] === 'list' ? { tasks } : pageRead(args) });
-  for (const layout of ['', 'layout=list&']) {
+  for (const layout of ['layout=board&', 'layout=list&']) {
     const query = layout + 'find=A+%26+B&page=2';
     const bare = '/p/shop/tasks?' + query, to = '/p/shop/tasks?task=DH-21&' + query;
     const body = await render(bare);
@@ -612,7 +612,7 @@ test('Find keeps page two through opening, Back, Close and layout changes', asyn
       await settle();
       assert.equal(doc.querySelector('.task-pane').scrolled, 1);
       assert.equal(doc.querySelector('.pane-close').getAttribute('href'), bare);
-      assert.equal(doc.querySelector('.connections-link').getAttribute('href'), '/p/shop/tasks?task=DH-21&links=1&find=A+%26+B&page=2');
+      assert.equal(doc.querySelector('.connections-link').getAttribute('href'), '/p/shop/tasks?task=DH-21&find=A+%26+B&page=2');
       for (const tab of doc.querySelector('.tabs').children) {
         const params = new URL(tab.getAttribute('href'), 'http://shop').searchParams;
         assert.deepEqual(['find', 'page', 'task'].map((key) => params.get(key)), ['A & B', '2', 'DH-21']);

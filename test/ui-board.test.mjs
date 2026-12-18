@@ -56,7 +56,7 @@ test('GET /p/<key>/tasks shows the stage columns in order, each task in its stag
   const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { now: () => new Date(now) } }));
   // DH-1578: Needs you comes from the start report, which Tasks does not wait for.
   const url = await readyUrl(out);
-  const body = await readAt(new URL('/p/shop/tasks', url).toString());
+  const body = await readAt(new URL('/p/shop/tasks?layout=board', url).toString());
   const cols = columns(body);
   assert.deepEqual(cols.map((c) => c.stage), ORDER, 'one column per stage, Needs you first');
   assert.deepEqual(cols.map((c) => c.label), ['Needs you', 'With agents', ...ORDER.slice(2)]);
@@ -66,11 +66,11 @@ test('GET /p/<key>/tasks shows the stage columns in order, each task in its stag
   assert.deepEqual(at.READY.ids, ['DH-2']);
   for (const c of cols) assert.equal(c.count, ['needs-you', 'with-agents'].includes(c.stage) ? c.cards.split('<li').length - 1 : c.ids.length, `the ${c.stage} count`);
   assert.deepEqual(at['needs-you'].ids, ['DH-3'], 'the waiting task is in Needs you');
-  assert.ok(at['needs-you'].cards.includes('href="/p/shop/tasks?task=DH-3"'), 'with its id link, which selects it (DH-1441)');
+  assert.ok(at['needs-you'].cards.includes('href="/p/shop/tasks?task=DH-3&amp;layout=board"'), 'with its id link, which selects it (DH-1441)');
   assert.match(at['needs-you'].cards, /<span class="card-title">Task 3<\/span><span class="card-wait">waits on human:robert for a decision: Pick &lt;b&gt;one&lt;\/b&gt;\?<\/span>/, 'its title, then one sentence naming whom it waits on, escaped (DH-1840)');
   assert.deepEqual(at['with-agents'].ids, [], 'nothing waits on an agent');
   for (const agentText of ['backlog/tasks/', 'hb task save']) assert.ok(!body.includes(agentText), `the Board has no "${agentText}"`);
-  assert.match(at.REFINING.cards, /href="\/p\/shop\/tasks\?task=DH-1">DH-1<\/a><span class="age">3d<\/span>/, 'the age comes from the ledger creation date');
+  assert.match(at.REFINING.cards, /href="\/p\/shop\/tasks\?task=DH-1&amp;layout=board">DH-1<\/a><span class="age">3d<\/span>/, 'the age comes from the ledger creation date');
   assert.ok(!body.includes('Ages not shown'), 'the date read succeeded');
   signals.emit('SIGINT');
   assert.equal(await run, 0);
@@ -85,12 +85,12 @@ test('the nav links Tasks and no Board or Backlog, Help describes the board, and
   const url = await pageUrl(out);
   const first = await fetch(url, { redirect: 'manual' });
   assert.equal(first.headers.get('location'), '/p/shop/overview', 'the page opens on the Overview (DH-1284)');
-  const board = await readAt(new URL('/p/shop/tasks', url).toString());
+  const board = await readAt(new URL('/p/shop/tasks?layout=board', url).toString());
   const nav = /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/.exec(board)[1];
   assert.match(nav, /<a class="section-link on" href="\/p\/shop\/tasks"><svg[\s\S]*?<\/svg> Tasks<\/a>/, 'the nav links Tasks, current');
   assert.ok(!/<\/svg> (?:Board|Backlog)<\/a>/.test(nav), 'the nav has no Board or Backlog entry');
   const help = await readAt(new URL('/p/shop/help', url).toString());
-  assert.match(help, /<strong>Tasks<\/strong> opens as the stage board: every task as a compact card in a column for its stage/, 'Help describes the board');
+  assert.match(help, /<strong>Tasks<\/strong> opens on Links[^]*?the switch above it opens the stage board[^]*?The board shows every task as a compact card in a column for its stage/, 'Help describes the board');
   // One self-contained document: every address is local, and nothing is loaded from outside. DH-1858: Help's Photos part
   // links each photo's page, its photographer and the licence, which are links a person follows, not loads. DH-1859: the
   // view's photo is one of the files credits.json names, served by hb ui itself.
@@ -201,8 +201,8 @@ test('the Tasks route reads ?done=all from the query for the board: the plain ad
   // No checkout: the date read fails and the cards show without ages.
   const project = { key: 'shop', name: 'shop', ledger: 'abc123', needsYou: [], dir: TEST_TMP };
   const route = async (q) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(q), ctx: { now: NOW }, read: async () => ({ tasks }) });
-  assert.equal(columns(await route('')).find((c) => c.stage === 'DONE').ids.length, 8);
-  assert.equal(columns(await route('done=all')).find((c) => c.stage === 'DONE').ids.length, 14);
+  assert.equal(columns(await route('layout=board')).find((c) => c.stage === 'DONE').ids.length, 8);
+  assert.equal(columns(await route('layout=board&done=all')).find((c) => c.stage === 'DONE').ids.length, 14);
 });
 
 test('the Board of a 1,300-task ledger with 1,000 DONE stays at or under 300,000 bytes', () => {
@@ -240,7 +240,7 @@ test('the board makes one task read and one date read for 3 or 30 tasks, and a f
 test('with a pane open the stage row sits in one scroll box with no hint, and the style lets the box scroll', async () => {
   const tasks = [{ id: 'DH-1', title: 'One', stage: 'IDEA', ordinal: 1 }, { id: 'DH-2', title: 'Two', stage: 'READY', ordinal: 2 }];
   const project = { key: 'shop', name: 'shop', ledger: 'abc123', needsYou: [], dir: TEST_TMP };
-  const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'task', 'DH-2'], query: new URLSearchParams(), ctx: { now: NOW },
+  const body = await TASKS_VIEW.route({ project, parts: ['p', 'shop', 'task', 'DH-2'], query: new URLSearchParams('layout=board'), ctx: { now: NOW },
     read: async (_, args) => (args[0] === 'list' ? { tasks } : args[0] === 'show' ? { id: args[1], meta: { title: 'Two' } } : {}) });
   assert.ok(body.includes('<article class="task-pane">'), 'the pane is open');
   assert.equal(body.split('class="stage-scroll"').length, 2, 'one scroll box');
@@ -341,10 +341,10 @@ test('the Tasks route reads the runs in progress, finds each run’s task by its
   let asked = 0;
   const ownRuns = async () => { asked += 1; return { runs: [run('newest-run-2', 'hornbook-task', 'implement', { user_message: 'Backlog task DH-2 (version 1): Two' }), run('older-run-22', 'hornbook-groom', 'draft', { user_message: 'Backlog task DH-2 (version 0): Two' })] }; };
   const route = (q, runs = ownRuns, loading = false) => TASKS_VIEW.route({ project, parts: ['p', 'shop', 'tasks'], query: new URLSearchParams(q), ctx: { now: NOW, ownRuns: runs, loading }, read: async () => ({ tasks }) });
-  const body = await route('');
+  const body = await route('layout=board');
   assert.match(cardOf(body, 'DH-2'), /href="\/p\/shop\/workflows\/run\/newest-run-2"[^>]*><span class="live-dot" aria-hidden="true"><\/span>building · implement/, 'the newest run of the task');
   assert.ok(!cardOf(body, 'DH-1').includes('card-live'));
-  assert.ok(!(await route('', async () => ({ error: 'list failed' }))).includes('card-live'), 'an unreadable list leaves the cards plain');
+  assert.ok(!(await route('layout=board', async () => ({ error: 'list failed' }))).includes('card-live'), 'an unreadable list leaves the cards plain');
   asked = 0;
   await route('layout=list');
   assert.equal(asked, 1, 'a list with no pane reads them for its Running now group (DH-1982)');
@@ -353,7 +353,7 @@ test('the Tasks route reads the runs in progress, finds each run’s task by its
   asked = 0;
   await route('layout=list&links=1');
   assert.equal(asked, 0, 'the Links layout reads none');
-  await route('', ownRuns, true);
+  await route('layout=board', ownRuns, true);
   assert.equal(asked, 0, 'while the start report runs (the warm reads of every project), the board reads no runs');
   const journal = { launches: new Map([['r-1', { task: 'DH-1' }]]) };
   assert.deepEqual([...runsByTask([{ id: 'r-1', user_message: 'Backlog task DH-2 (x)' }, { id: 'r-2', user_message: 'other' }], journal).keys()], ['DH-1'], 'the journal row wins over the message, and a run with no task is left out');

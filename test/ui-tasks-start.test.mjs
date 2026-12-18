@@ -66,7 +66,7 @@ test('criterion 2: with the start report held, the page listens and Tasks answer
   // Every other view waits for the start report.
   let overview = null;
   fetch(new URL('/p/shop/overview', (await pageUrl(p.out))).toString()).then((r) => r.text()).then((b) => { overview = b; }, (e) => { overview = e; });
-  const board = await p.get('/p/shop/tasks');
+  const board = await p.get('/p/shop/tasks?layout=board');
   assert.equal(p.held.length, 1, 'Tasks answered before the start report was released');
   const want = task(p.dir, ['list', '--ref', p.ledger, '--no-fetch', '--json']).tasks.map((x) => x.id).sort();
   assert.deepEqual(want, ['DH-1', 'DH-2']);
@@ -78,6 +78,9 @@ test('criterion 2: with the start report held, the page listens and Tasks answer
   const list = await p.get('/p/shop/tasks?layout=list');
   assert.ok(!list.includes('task-row selected'), 'the List selects no task');
   assert.equal(overview, null, 'the Overview still waits for the start report');
+  // DH-2344: the default address draws Links, which also answers while the start report is held.
+  assert.match(await p.get('/p/shop/tasks'), /<svg class="conn-graph"/, 'the plain address draws the Links diagram before the release');
+  assert.equal(p.held.length, 1, 'and the start report is still held');
   await p.release();
   await until(() => overview !== null, 'the Overview after the release');
   assert.ok(typeof overview === 'string' && overview.includes('<main class="main">'), 'the Overview answers after the release');
@@ -87,10 +90,10 @@ test('criterion 2: with the start report held, the page listens and Tasks answer
 test('criterion 3: once the held start report answers, Board and List equal those of a page whose report was never held', async (t) => {
   const [held, plain] = await Promise.all([page(t, 'start-later', { hold: true }), page(t, 'start-plain')]);
   assert.equal(held.ledger, plain.ledger, 'both pages read the same ledger revision');
-  assert.ok((await held.get('/p/shop/tasks')).includes(LOADING), 'the held page answered Tasks while its report was held');
+  assert.ok((await held.get('/p/shop/tasks?layout=board')).includes(LOADING), 'the held page answered Tasks while its report was held');
   await held.release();
   await Promise.all([held.started(), plain.started()]);
-  for (const address of ['/p/shop/tasks', '/p/shop/tasks?layout=list']) {
+  for (const address of ['/p/shop/tasks?layout=board', '/p/shop/tasks?layout=list']) {
     const [after, never] = await Promise.all([held.get(address), plain.get(address)]);
     assert.ok(address.includes('list') ? never.includes('task-row selected') : columns(never).includes('needs-you'), 'the plain page shows what waits on a person');
     assert.equal(main(after), main(never), `${address} equals the never-held page`);
@@ -100,13 +103,13 @@ test('criterion 3: once the held start report answers, Board and List equal thos
 
 test("criterion 4: a held start report on a newer revision moves Tasks to it and drops the fetched tip's reads", async (t) => {
   const p = await page(t, 'start-newer', { hold: true });
-  assert.ok((await p.get('/p/shop/tasks')).includes(`Read at ledger revision ${p.ledger.slice(0, 12)}.`), 'Tasks reads the fetched tip first');
+  assert.ok((await p.get('/p/shop/tasks?layout=board')).includes(`Read at ledger revision ${p.ledger.slice(0, 12)}.`), 'Tasks reads the fetched tip first');
   task(p.dir, ['new', 'Newer-Task-Marker'], { as: 'claude:coord' });
   const newer = localTip(p.dir);
   assert.notEqual(newer, p.ledger);
   await p.release();
   await p.started();
-  const board = await p.get('/p/shop/tasks');
+  const board = await p.get('/p/shop/tasks?layout=board');
   assert.ok(board.includes(`Read at ledger revision ${newer.slice(0, 12)}.`), "Tasks names the report's revision");
   assert.ok(board.includes('Newer-Task-Marker'), 'the board holds the newer task');
   const [project] = [...p.projects].filter((x) => x.reads);

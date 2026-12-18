@@ -5,13 +5,14 @@ import { pathToFileURL } from 'node:url';
 import { applySetup, setupLines, stageSetup as runStageSetup } from './apply.mjs';
 import { observeUi, runRoute, taskScript, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, lockProject } from './build.mjs';
+import { bumpThenForce, forceTaken } from './doctor.mjs';
 import { planLines, projectPlan, releasePlan } from './diff.mjs';
 import { checkSourcePayload, ownCheckout, refuseShared, releaseFailure, restoreReleaseFiles, saveReleaseFiles, sourceAgrees } from './source-release.mjs';
 import { releaseOrder } from './changes.mjs';
 import { localRemotePath } from './edit.mjs';
 import { readyIntegrations } from './integrate.mjs';
 import { ensureIntegrationAllow } from './manifest.mjs';
-import { manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration, statePath } from './names.mjs';
+import { manifestName, OLD_WORKFLOW_LAYOUT, stateRel, WORKFLOW_LAYOUT, workflowLayout, workflowMigration, statePath } from './names.mjs';
 import { activate, install, needsStateReconciliation, readActive, releasePath } from './project.mjs';
 import { exists, git, readJson, run } from './util.mjs';
 import { validateRelease } from './validate.mjs';
@@ -205,6 +206,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
   const own = ownCheckout(project);
   const saved = saveReleaseFiles(project, own);
   let switched = false, switchedId = null, restorationAttempted = false;
+  let probed = null; // the build under the version in force, for the advice on an edited file (DH-2387)
   const restore = (err) => { restorationAttempted = true; restoreReleaseFiles(project, saved, err); };
   const unmark = activateNow ? markUpgrade(project) : () => {};
   try {
@@ -218,6 +220,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       try {
         const probe = await buildRelease(project, { outDir: probeDir, recovery: true });
         const { content, version } = JSON.parse(fs.readFileSync(path.join(probe.dir, 'release.json'), 'utf8'));
+        probed = { id: probe.id, content };
         if (probe.id === active.release && content === active.content) {
           if (releaseOrder(builderIdentity(), active) === 'newer' || (own && active.builder?.sourceContent && builderIdentity().sourceContent !== active.builder.sourceContent)) why = 'the release content is unchanged; a new release records this hb as its builder. ';
         }
@@ -313,6 +316,11 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     return out;
   } catch (err) {
     if (restorationAttempted) throw err;
+    // hb apply --force would build the taken version again and refuse too, so the refusal names the steps that work.
+    if (!switched && probed && /\n {2}modified: /.test(err.message) && forceTaken(project, probed)) {
+      const files = [...err.message.matchAll(/\n {2}modified: (\S+) was edited/g)].map((m) => m[1]).join(', ');
+      err = new Error(`${err.message}\n  ${bumpThenForce(files, stateRel(project, 'replaced'), probed.id)}`, { cause: err });
+    }
     releaseFailure(project, saved, switched, switchedId, err);
   } finally { unmark(); }
 }

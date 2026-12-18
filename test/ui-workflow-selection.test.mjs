@@ -293,8 +293,9 @@ test('inspect runs in the Workflows document', { skip: binary ? false : reason }
   }));
   writeJournal(dir, b, records.slice(-6));
   clock += MIN;
+  // Reduced motion: Inspect's smooth scroll would still be moving the page while these cases measure scrollY.
   for (const width of [1440, 390]) {
-    await withPage(browser, url + '?verdict=passed', { width, preload }, async ({ evaluate, sessionId }) => {
+    await withPage(browser, url + '?verdict=passed', { ...still, width }, async ({ evaluate, sessionId }) => {
       if (width === 1440) await browser.send('Emulation.setDeviceMetricsOverride',
         { width, height: 899, deviceScaleFactor: 1, mobile: false }, sessionId);
       await evaluate('pick(0).click(); answer(0)');

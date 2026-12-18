@@ -1,0 +1,81 @@
+// DH-2383: before a landing publishes, each new commit must be made under an address the project lists in
+// integration.commitEmails, and the lines the landing adds must hold no private e-mail address, home-folder path or
+// host name. A refusal names the commit, or the file, line and rule, never the value. A project that lists no
+// address is not checked.
+import os from 'node:os';
+import { MANIFEST_NAMES } from './names.mjs';
+import { hostMatcher, scanText } from './private-material.mjs';
+import { git } from './util.mjs';
+
+// hb's own identities (gate.mjs) are always allowed.
+export const HB_IDENTITIES = ['hb-integrate@localhost', 'hb-conflict@localhost', 'hb@localhost'];
+const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z$/;
+const COSTS = 'docs/costs.md';
+const OFF = { ok: true, emails: null, since: null };
+
+// The two settings in the manifest at `commit`: { ok, emails (lower case; null when the check is off), since (seconds
+// or null) }, or { ok: false, reason } for a malformed value. A missing or unparsable manifest is the permission read's
+// refusal, so it reads as off here.
+export function commitEmailSettings(project, commit) {
+  const shown = MANIFEST_NAMES.map((name) => git(project, 'show', `${commit}:${name}`)).find((s) => s.ok);
+  if (!shown) return OFF;
+  let integration;
+  try { integration = JSON.parse(shown.stdout)?.integration; } catch { return OFF; }
+  const emails = integration?.commitEmails, since = integration?.commitEmailsSince;
+  if (emails != null && (!Array.isArray(emails) || emails.some((e) => typeof e !== 'string' || !e.trim()))) {
+    return { ok: false, reason: 'integration.commitEmails is malformed: expected a list of addresses, ["<address>"]' };
+  }
+  if (!emails?.length) return OFF;
+  if (since != null && (typeof since !== 'string' || !UTC.test(since) || Number.isNaN(Date.parse(since)))) {
+    return { ok: false, reason: 'integration.commitEmailsSince is malformed: expected a UTC ISO 8601 time such as 2026-12-18T18:00:00Z' };
+  }
+  return { ok: true, emails: emails.map((e) => e.trim().toLowerCase()), since: since == null ? null : Date.parse(since) / 1000 };
+}
+
+// Checks base..head with the settings read at `settingsAt`: { ok, lines }. A pass gives one line naming the number of
+// commits and changed files checked; a refusal gives one line per finding and the next step.
+export function landingPrivacy(project, settingsAt, base, head, { host = os.hostname() } = {}) {
+  const settings = commitEmailSettings(project, settingsAt);
+  if (!settings.ok) return { ok: false, lines: [settings.reason] };
+  if (!settings.emails) return { ok: true, lines: [] };
+  const allowed = new Set([...settings.emails, ...HB_IDENTITIES]);
+  const range = `${base}..${head}`;
+  const log = git(project, 'log', '--format=%h%x00%ae%x00%ce%x00%ct', range);
+  const diff = git(project, '-c', 'core.quotePath=false', 'diff', '-U0', '-M', '--no-color', '--no-ext-diff', '--no-textconv', '--src-prefix=a/', '--dst-prefix=b/', base, head);
+  if (!log.ok || !diff.ok) return { ok: false, lines: [`cannot read the commits and changes of ${base.slice(0, 12)}..${head.slice(0, 12)} for the privacy check`] };
+  const commits = log.stdout.split('\n').filter(Boolean).map((l) => l.split('\0'));
+  const unlisted = [];
+  for (const [hash, author, committer, time] of commits) {
+    if (settings.since !== null && Number(time) < settings.since) continue;
+    const who = [['author', author], ['committer', committer]].filter(([, a]) => !allowed.has(a.toLowerCase())).map(([role]) => role);
+    if (who.length) unlisted.push(`commit ${hash}: its ${who.join(' and ')} address is not in integration.commitEmails`);
+  }
+  const { files, found } = addedFindings(diff.stdout, hostMatcher(host));
+  const lines = [...unlisted, ...found];
+  if (unlisted.length) lines.push('next: the coordinator decides how each named commit is made again under an address integration.commitEmails lists, on its task branch (for example a rebase with --reset-author, after which the changed head is reviewed again), or adds the address to integration.commitEmails through a task');
+  if (found.length) lines.push('next: remove each named value from its line on the task branch');
+  if (lines.length) return { ok: false, lines };
+  return { ok: true, lines: [`privacy check: ${commits.length} commit(s) and ${files} changed file(s) checked; no unlisted address or private material`] };
+}
+
+// The findings in the lines a `git diff -U0` adds, as `file:line: rule` with the line number in the new file. Binary
+// files have no added lines; docs/costs.md is skipped.
+function addedFindings(text, host) {
+  const found = [];
+  let files = 0, file = null, header = false, line = 0;
+  for (const raw of text.split('\n')) {
+    if (raw.startsWith('diff --git ')) { header = true; file = null; continue; }
+    if (header && raw.startsWith('+++ ')) {
+      // shortcut: a path git quotes (a tab, a quote or a backslash in it) is shown quoted; fine for a display name.
+      const name = raw.slice(4).replace(/^"?b\//, '').replace(/"$/, '');
+      file = raw === '+++ /dev/null' || name === COSTS ? null : name;
+      if (file) files++;
+      continue;
+    }
+    if (raw.startsWith('@@')) { header = false; line = Number(/\+(\d+)/.exec(raw)?.[1] ?? 0); continue; }
+    if (header || !file || !raw.startsWith('+')) continue;
+    for (const f of scanText(raw.slice(1), undefined, host)) found.push(`${file}:${line}: ${f.category}`);
+    line++;
+  }
+  return { files, found };
+}

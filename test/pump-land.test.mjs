@@ -212,6 +212,38 @@ test('failed check: no land, the lane is dropped, one NEEDS COORDINATOR line, an
   assert.equal(refused.needs().filter((l) => l.includes('origin holds the merge of DH-1')).length, 1, refused.lines.join('\n'));
 });
 
+// DH-2350: a check whose bisect finds the failure at the lane's base names the broken integration branch, and the held
+// tasks join a lane again once origin's integration head moves from that base.
+test('a failure already at the lane\'s base names the broken integration branch and holds the lane until it moves', async () => {
+  const base = 'b'.repeat(40), file = 'test/broken.test.mjs';
+  const failing = { ok: false, suspects: [], bisect: { file, base }, lines: [`bisected: ${file} already fails alone at the lane's base ${base.slice(0, 12)}`] };
+  const p = project({ verify: ['DH-1', 'DH-2'], checks: [failing] });
+  let head = base;
+  p.io.integrationHead = () => head;
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1 DH-2', 'lane check', 'lane drop']);
+  assert.equal(p.needs().length, 1, p.lines.join('\n'));
+  assert.ok(p.needs()[0].includes(file) && p.needs()[0].includes(base.slice(0, 12)), p.needs()[0]);
+  assert.match(p.needs()[0], /the integration branch itself fails/);
+  assert.doesNotMatch(p.needs()[0], /no single task is named/);
+  p.calls.length = 0;
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), [], p.lines.join('\n'));
+  head = 'c'.repeat(40);
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1 DH-2', 'lane check', 'lane land']);
+});
+
+// DH-2350: a check whose bisect did not run gives its reason in place of "no single task is named".
+test('a failed check with a skipped bisect gives the reason it did not run', async () => {
+  const reason = 'the check process cleanup is unconfirmed, so nothing more runs in its worktree';
+  const p = project({ verify: ['DH-1', 'DH-2'], checks: [{ ok: false, suspects: [], bisectSkipped: { file: 'app.mjs', reason }, lines: [] }] });
+  await p.cycle(true);
+  assert.equal(p.needs().length, 1, p.lines.join('\n'));
+  assert.ok(p.needs()[0].includes(reason) && p.needs()[0].includes('app.mjs'), p.needs()[0]);
+  assert.doesNotMatch(p.needs()[0], /no single task is named/);
+});
+
 test('refused before the suite: an existing lane, or a task whose PO and coordinator the actor is not, gets no prep or check and one line', async () => {
   const existing = project({ lane: { id: 'lane-old', steps: [{ task: 'DH-1' }] } });
   await existing.cycle(true);

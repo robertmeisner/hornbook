@@ -73,7 +73,7 @@ function check(mode) {
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.ok(prep.ok, prep.lines.join('\n'));
   const r = laneCheck(p.project);
-  return { p, r, lines: r.lines.join('\n'), events: fs.existsSync(events) ? fs.readFileSync(events, 'utf8').trim().split('\n') : [] };
+  return { p, prep, r, lines: r.lines.join('\n'), events: fs.existsSync(events) ? fs.readFileSync(events, 'utf8').trim().split('\n') : [] };
 }
 
 test('repeat failure stops before the slow file finishes and bisects', liveOnly, () => {
@@ -168,9 +168,15 @@ test('unconfirmed cleanup keeps custody and survives a later sweep without bisec
   const prior = process.env.HB_HEAVY_CHECKS;
   process.env.HB_HEAVY_CHECKS = '1';
   t.after(() => { process.env.HB_HEAVY_CHECKS = prior; });
-  const { r, lines, events } = check('unconfirmed');
+  const { prep, r, lines, events } = check('unconfirmed');
   assert.equal(r.ok, false, lines);
   assert.deepEqual(events, ['failure', 'retry']);
+  // DH-2350: the skipped bisect is said, with the file and the lane's base, and the verdict points to it.
+  const skipped = r.lines.filter((l) => l.startsWith('bisect not run:'));
+  assert.equal(skipped.length, 1, lines);
+  assert.ok(skipped[0].includes('app.mjs') && skipped[0].includes(prep.steps[0].base.slice(0, 12)), skipped[0]);
+  assert.equal(r.bisectSkipped?.file, 'app.mjs', lines);
+  assert.doesNotMatch(lines, /No single task is named by the failing output/);
   assert.ok(fs.existsSync(path.join(lockDirectory(), 'slot-1.lock')), lines);
   const wt = lines.match(/cleanup unconfirmed; worktree retained at (.+)/)?.[1];
   assert.ok(wt, lines);

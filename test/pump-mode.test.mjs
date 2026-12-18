@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { brief, briefText } from '../src/brief.mjs';
 import { monitorStatus } from '../src/pump-monitor.mjs';
+import { loweredClause } from '../src/pump-priority.mjs';
 import { observePump } from '../src/pump-status.mjs';
 import { git } from '../src/util.mjs';
 import { fixtures } from './backlog-helpers.mjs';
@@ -74,12 +75,14 @@ test('brief line: a working pump shows its settings, landing or not; a stopped o
   assert.deepEqual(working.settings, { builds: 14, grooms: 6, land: false });
   assert.equal(working.pump.state, 'working');
   const lines = briefLines(working);
-  assert.ok(lines.includes('pump: working (1 run in flight: r1); builds 14, grooms 6, not landing (started without --land)'), lines.join('\n'));
+  // DH-2355: the live record holds this test process's own niceness, which a lowered build adds as a clause.
+  const lowered = loweredClause(live.niceness);
+  assert.ok(lines.includes(`pump: working (1 run in flight: r1); builds 14, grooms 6, not landing (started without --land)${lowered}`), lines.join('\n'));
   // The monitor line is unchanged.
   assert.ok(lines.some((l) => l.startsWith('monitor: not running')), lines.join('\n'));
 
   const landing = await status({ ...live, land: true });
-  assert.ok(briefLines(landing).includes('pump: working (1 run in flight: r1); builds 14, grooms 6, landing'));
+  assert.ok(briefLines(landing).includes(`pump: working (1 run in flight: r1); builds 14, grooms 6, landing${lowered}`));
 
   const ended = read(dir);
   const stopped = await monitorStatus(dir, { now, limits, io: { readStatus: () => ended, probe: async () => null, readInFlight: () => ({ runs: [], unavailable: {} }) } });

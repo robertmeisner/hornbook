@@ -9,7 +9,8 @@ import { setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { statePath } from '../src/names.mjs';
 import { openUi } from '../src/ui.mjs';
-import { EventEmitter, T0, box, install, iso, optionsFor, output, page, pageUrl, stubArchon } from './ui-workflow-helpers.mjs';
+import { spawnScript } from '../src/ui-reads.mjs';
+import { EventEmitter, T0, box, install, iso, optionsFor, output, page, pageUrl, stubArchon, until } from './ui-workflow-helpers.mjs';
 
 const ID = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const FLOW = ['prepare', 'implement', 'review'];
@@ -53,8 +54,10 @@ test.before(async () => {
   const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }] });
   const out = output();
   const signals = new EventEmitter();
-  const ran = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: null, extra: { now: () => new Date(T0 + 900000) } })).catch(() => {});
+  // Each task read is its own child that ends with the read, and the start reads end before the tests do (DH-1285, DH-1324).
+  const ran = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: null, extra: { now: () => new Date(T0 + 900000), taskRead: spawnScript } })).catch(() => {});
   f = { b, url: await pageUrl(out), close: async () => { signals.emit('SIGTERM'); await ran; await stub.close(); fs.rmSync(b.root, { recursive: true, force: true }); } };
+  await until(() => out.said.some((l) => l.startsWith('hb: ui start reads done')), 'the start reads', 60000);
 });
 test.after(() => f?.close());
 

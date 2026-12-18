@@ -62,6 +62,7 @@ const validList = (s, commit) => !!s && s.format === LIST_FORMAT && s.commit ===
   && s.files.every((f) => Array.isArray(f) && typeof f[0] === 'string' && isId(f[1]) && (f[0] === OWN_TEXT ? f.length === 3 && typeof f[2] === 'string' : f.length === 2))
   && s.order.every((o) => Array.isArray(o) && o.length === 3 && typeof o[0] === 'string' && Number.isInteger(o[1]) && isId(o[2]));
 const listOf = (s) => ({ format: LIST_FORMAT, commit: s.commit, files: s.files.map((f) => (f[0] === OWN_TEXT ? f : [f[0], f[1]])), order: s.order });
+const LIST = /^files-[0-9a-f]+\.bin$/;
 const readList = (file, commit) => attempt(() => { const l = deserialize(fs.readFileSync(file)); return validList(l, commit) ? l : null; });
 
 // The blob store (DH-2307): each ledger file's text once, by blob id, shared by every task-script version, in pieces
@@ -255,11 +256,14 @@ const TAKEN_KINDS = new Set(['a', 'm', 'c', 'f', 'p', 'q']);
 const MARKED_KINDS = new Set([...TAKEN_KINDS, 'o', 'v']);
 // A version folder's mark of the code that decides `o` and `v` (task.mjs, answerMark), written when the folder is created.
 const MARK_FILE = 'answers-code';
+// Its mark of the code that decides `d` answers and the file lists (task.mjs, readMark, DH-2348), written likewise.
+const READ_FILE = 'read-code';
+const markOf = (dir, file) => attempt(() => fs.readFileSync(path.join(dir, file), 'utf8'), null);
 const answerObject = (d) => (d && typeof d === 'object' && !Array.isArray(d) ? d : null);
 // The answers stored in dir, none in a shallow repository or when the file cannot be read. Without a file of its own,
 // take the most recently used sibling's reusable answers, skipping stores that have none; its `o` and `v` answers too
-// when its mark file equals `mark`.
-const storedAnswers = (common, dir, mark) => {
+// when its mark file equals `mark`, and its `d` answers when its read-code file equals `readMark`.
+const storedAnswers = (common, dir, mark, readMark) => {
   if (!dir || fs.existsSync(path.join(common, 'shallow'))) return new Map();
   const file = path.join(dir, 'answers.json');
   if (fs.existsSync(file)) return new Map(Object.entries(answerObject(readJson(file)) ?? {}));
@@ -269,8 +273,9 @@ const storedAnswers = (common, dir, mark) => {
   for (const { name } of others) {
     const other = answerObject(readJson(path.join(root, name, 'answers.json')));
     if (other?.[MARK] !== HISTORY_FORMAT || Object.keys(other).length > MAX_ANSWERS + 1) continue;
-    const kinds = mark && attempt(() => fs.readFileSync(path.join(root, name, MARK_FILE), 'utf8'), null) === `${mark}\n` ? MARKED_KINDS : TAKEN_KINDS;
-    const entries = Object.entries(other).filter(([k, v]) => kinds.has(k.split(':')[0]) && validAnswer(k, v));
+    const kinds = mark && markOf(path.join(root, name), MARK_FILE) === `${mark}\n` ? MARKED_KINDS : TAKEN_KINDS;
+    const diffs = !!readMark && markOf(path.join(root, name), READ_FILE) === `${readMark}\n`;
+    const entries = Object.entries(other).filter(([k, v]) => (kinds.has(k.split(':')[0]) || (diffs && k.startsWith('d:'))) && validAnswer(k, v));
     if (entries.length) return new Map(entries);
   }
   return new Map();
@@ -434,23 +439,31 @@ export function parsedStore(dir, readOnly = false) {
 
 // Without a common dir the cache keeps everything in memory for this command only. readOnly (DH-1906) reads the stored files
 // as usual but keeps new entries in memory only: it creates, touches and writes no file or folder. `mark` (task.mjs,
-// answerMark) goes into a new folder's mark file.
-export function openCache(common, scriptHash, route, { readOnly = false, mark = null } = {}) {
+// answerMark) goes into a new folder's mark file and `readMark` (task.mjs, readMark) into its read-code file; a new folder
+// starts with the valid file lists of the most recently used sibling whose read-code equals it (DH-2348).
+export function openCache(common, scriptHash, route, { readOnly = false, mark = null, readMark = null } = {}) {
   const root = cacheRoot(common, route);
   const dir = root && path.join(root, scriptHash);
   if (dir && !readOnly && !fs.existsSync(dir)) {
     attempt(() => fs.mkdirSync(dir, { recursive: true }));
     writeFile(path.join(dir, 'used'), '');
     if (mark) writeFile(path.join(dir, MARK_FILE), `${mark}\n`);
+    if (readMark) writeFile(path.join(dir, READ_FILE), `${readMark}\n`);
     // Several releases take turns on one repository (main checkout and worktrees); keep the most recently used few.
     const others = attempt(() => fs.readdirSync(root, { withFileTypes: true }), []).filter((e) => e.isDirectory() && e.name !== scriptHash)
       .map((e) => ({ name: e.name, used: mtime(path.join(root, e.name, 'used')) })).sort((a, b) => b.used - a.used);
+    const lender = readMark && others.find((o) => markOf(path.join(root, o.name), READ_FILE) === `${readMark}\n`);
+    // Its texts are in the shared blob store; each copy keeps its age, so nearest() and the pruning order stay the same.
+    for (const f of lender ? attempt(() => fs.readdirSync(path.join(root, lender.name)), []).filter((f) => LIST.test(f)) : []) {
+      const from = path.join(root, lender.name, f);
+      if (!readList(from, f.slice(6, -4))) continue;
+      attempt(() => { fs.copyFileSync(from, path.join(dir, f)); const t = fs.statSync(from).mtime; fs.utimesSync(path.join(dir, f), t, t); });
+    }
     for (const o of others.slice(KEEP_VERSIONS - 1)) attempt(() => fs.rmSync(path.join(root, o.name), { recursive: true, force: true }));
   } else if (dir && !readOnly) touch(path.join(dir, 'used'));
 
   const snapshots = new Map();
   const hold = (s) => { snapshots.delete(s.commit); snapshots.set(s.commit, s); if (snapshots.size > MEMORY_SNAPSHOTS) snapshots.delete(snapshots.keys().next().value); };
-  const LIST = /^files-[0-9a-f]+\.bin$/;
   const snapFile = (commit) => path.join(dir, `files-${commit}.bin`);
   const snapFiles = () => (dir ? attempt(() => fs.readdirSync(dir), []).filter((f) => LIST.test(f)) : []);
   // The blob ids every kept file list of every version names: the texts the store keeps when it is compacted.
@@ -473,7 +486,7 @@ export function openCache(common, scriptHash, route, { readOnly = false, mark = 
   };
   let answers = null;
   const added = new Map();
-  const loadAnswers = () => (answers ??= storedAnswers(common, dir, mark));
+  const loadAnswers = () => (answers ??= storedAnswers(common, dir, mark, readMark));
 
   const shallow = () => fs.existsSync(path.join(common, 'shallow'));
   const resultFile = (key) => path.join(dir, `result-${key}.json`);

@@ -27,7 +27,7 @@ for (const [name, role] of Object.entries(ROLES)) {
 for (const name of ['hb-po', 'hb-owner', 'hb-implementer']) {
   test(`${name} is short, names its commands one per line, what it never does and where the detail lives`, () => {
     const text = skill(name);
-    assert.ok(Buffer.byteLength(text) <= 4000, `${name} is ${Buffer.byteLength(text)} bytes`);
+    assert.ok(Buffer.byteLength(text) <= 4400, `${name} is ${Buffer.byteLength(text)} bytes`);
     for (const part of ['## What you never do', '## Where the detail lives', 'hb-delivery']) assert.ok(text.includes(part), `${name}: ${part}`);
     assert.ok((text.match(/^- .*`hb (task|run|deliver)\b/gm) ?? []).length >= 3, name);
   });

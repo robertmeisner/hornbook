@@ -1,0 +1,88 @@
+// DH-2361: one `hb task new --batch` entry writes a whole card, so a small fix goes to the fast lane without a hand edit.
+import { before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { parseTask } from '../components/backlog/lib/format.mjs';
+import { fixtures, gate, ledgerTip, run, task, taskPath, tmp } from './backlog-helpers.mjs';
+
+const CO = 'claude:coord';
+let p;
+// A throwaway project with the fast lane on and the role defaults hb init's setup records.
+before(() => {
+  p = fixtures.tasks(0);
+  task(p.project, ['set', 'fastLane', '{"enabled":true}'], { as: 'human:ann' });
+  for (const [role, value] of Object.entries({ po: 'human:ann', owner: 'human:ann', coordinator: CO, implementer: 'pool:agents' })) {
+    task(p.project, ['role-default', role, value], { as: 'human:ann' });
+  }
+});
+
+const batch = (entries) => {
+  const file = path.join(tmp(), 'batch.json');
+  fs.writeFileSync(file, JSON.stringify(entries));
+  return file;
+};
+const create = (entries) => task(p.project, ['new', '--batch', batch(entries), '--json'], { as: CO }).ids;
+const card = (id) => fs.readFileSync(taskPath(p.project, id), 'utf8');
+
+const FIX = {
+  title: 'Fix the guide link',
+  description: 'The guide links a moved page. People who follow it land on an error page.',
+  scope: '- The link in the guide points at the moved page.',
+  acceptance: ['The guide link opens the moved page', 'No other link changes'],
+  environment: 'local checkout with node',
+  permissions: 'none beyond ordinary local implementation',
+  paths: ['docs/guide.md'],
+};
+
+test('a one-entry batch card goes straight to the fast lane attest, with no save in between', () => {
+  const [id] = create([FIX]);
+  const read = parseTask(card(id));
+  assert.equal(read.sections.scope, FIX.scope);
+  assert.deepEqual(read.sections.acceptance.map((c) => [c.checked, c.text]), FIX.acceptance.map((text) => [false, text]));
+  assert.deepEqual([read.meta.environment, read.meta.permissions, read.meta.paths], [FIX.environment, FIX.permissions, FIX.paths]);
+  assert.match(card(id), /<!-- AC:BEGIN -->\n- \[ \] #1 The guide link opens the moved page\n- \[ \] #2 No other link changes\n<!-- AC:END -->/);
+  task(p.project, ['fast-lane', id, '--attest', 'observable'], { as: CO });
+  assert.equal(task(p.project, ['status', id, '--json']).fastLane.selected, true);
+  // Only the PO's READY approval is left: the fast-lane gate finds no empty section or field.
+  assert.deepEqual(gate(p.project, id, 'READY').reasons, ['no PO approval for the current version']);
+});
+
+test('a batch card with excluded, dod and plan leaves no section or field empty at the READY gate', () => {
+  const [id] = create([{ ...FIX, title: 'Full card', excluded: 'No other page.', plan: '1. Edit docs/guide.md.', dod: ['Tests pass', 'Guide reviewed'] }]);
+  const reasons = gate(p.project, id, 'READY').reasons;
+  assert.deepEqual(reasons.filter((r) => /^section .* is empty$|^field (environment|permissions|paths) is empty$/.test(r)), []);
+  assert.match(card(id), /<!-- DOD:BEGIN -->\n- \[ \] #1 Tests pass\n- \[ \] #2 Guide reviewed\n<!-- DOD:END -->/);
+  assert.deepEqual(parseTask(card(id)).sections.dod.map((c) => c.text), ['Tests pass', 'Guide reviewed']);
+});
+
+test('keys left out keep the empty section with its hint', () => {
+  const [id] = create([{ title: 'Bare', description: 'Only a description.' }]);
+  const raw = card(id);
+  assert.match(raw, /## Scope\n\nWhat the change includes/);
+  assert.match(raw, /## Definition of Done\n\nChecks every change must pass/);
+  assert.deepEqual(parseTask(raw).meta.paths, []);
+});
+
+test('a bad second entry refuses the whole batch, naming the entry and the key, with nothing written', () => {
+  const before = ledgerTip(p.remote);
+  const count = task(p.project, ['list', '--json']).tasks.length;
+  const cases = [
+    [{ acceptance: 'one criterion' }, 'acceptance'],
+    [{ paths: ['docs/a.md', ' '] }, 'paths'],
+    [{ environment: 'local\nnetwork' }, 'environment'],
+    [{ dod: ['ok', 'two\nlines'] }, 'dod'],
+    [{ permissions: '' }, 'permissions'],
+    [{ scope: 7 }, 'scope'],
+    [{ labels: ['x'] }, 'labels'],
+    [{ excluded: 'No <!-- AC:BEGIN --> here.' }, 'excluded'],
+  ];
+  for (const [bad, key] of cases) {
+    const res = run(p.project, ['new', '--batch', batch([FIX, { ...FIX, ...bad }]), '--json'], { as: CO });
+    assert.notEqual(res.status, 0, key);
+    assert.match(res.stderr, /entry 2\b/, key);
+    assert.match(res.stderr, new RegExp(`\\b${key}\\b`), key);
+    assert.equal(ledgerTip(p.remote), before, key);
+  }
+  assert.equal(task(p.project, ['list', '--json']).tasks.length, count);
+});

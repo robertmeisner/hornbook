@@ -123,15 +123,47 @@ function parentGuard(model, after) {
   }
 }
 
+// A `new --batch` entry's keys are the card's own section and field keys (DH-2361). Text sections take any text, list
+// sections and paths take nonblank one-line items, environment and permissions one nonblank line.
+const BATCH_TEXT = ['description', 'scope', 'excluded', 'plan'];
+const BATCH_LISTS = ['acceptance', 'dod', 'paths'];
+const BATCH_LINES = ['environment', 'permissions'];
+const BATCH_KEYS = ['title', 'priority', ...BATCH_TEXT, ...BATCH_LISTS, ...BATCH_LINES];
+// Section marker text in a new section would make the card read back with the wrong sections; the description keeps
+// its earlier allowance.
+const SECTION_MARKER = /<!--\s*[^>]*?\s*:\s*(BEGIN|END)\s*-->/i;
+const nonblankLine = (v) => typeof v === 'string' && v.trim() !== '' && !/[\r\n]/.test(v);
+
+// What is wrong with one batch entry, naming the key, or null.
+function batchEntryProblem(entry) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return 'must be an object';
+  const unknown = Object.keys(entry).find((key) => !BATCH_KEYS.includes(key));
+  if (unknown !== undefined) return `unknown key ${JSON.stringify(unknown)}; the keys are ${BATCH_KEYS.join(', ')}`;
+  if (typeof entry.title !== 'string' || !entry.title.trim()) return 'title must be a nonblank string';
+  if (entry.priority !== undefined && !['high', 'medium', 'low'].includes(entry.priority)) return `priority must be high, medium or low, not ${JSON.stringify(entry.priority)}`;
+  for (const key of BATCH_TEXT) if (entry[key] !== undefined && typeof entry[key] !== 'string') return `${key} must be a string`;
+  for (const key of BATCH_LISTS) {
+    if (entry[key] === undefined) continue;
+    if (!Array.isArray(entry[key])) return `${key} must be an array of nonblank one-line strings`;
+    const i = entry[key].findIndex((item) => !nonblankLine(item));
+    if (i >= 0) return `${key} item ${i + 1} must be a nonblank one-line string`;
+  }
+  for (const key of BATCH_LINES) if (entry[key] !== undefined && !nonblankLine(entry[key])) return `${key} must be a nonblank one-line string`;
+  const marked = BATCH_KEYS.filter((key) => !['title', 'description'].includes(key)).find((key) => [entry[key] ?? []].flat().some((v) => SECTION_MARKER.test(v)));
+  return marked ? `${marked} holds section marker text (<!-- NAME:BEGIN --> or <!-- NAME:END -->)` : null;
+}
+
 export default {
 
   new(opts) {
     if (opts.batch !== undefined) {
       if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'batch', 'as', 'json'].includes(key) || (['stage', 'claim', 'image'].includes(key) && opts[key].length)) || opts._.length || typeof opts.batch !== 'string') throw new Error('usage: new --batch FILE --as ACTOR --json');
       const entries = JSON.parse(fs.readFileSync(path.resolve(call.cwd, opts.batch), 'utf8'));
-      if (!Array.isArray(entries) || !entries.length || entries.some((entry) => !entry || typeof entry !== 'object' || Array.isArray(entry) || Object.keys(entry).some((key) => !['title', 'description', 'priority'].includes(key)) || typeof entry.title !== 'string' || !entry.title.trim() || (entry.description !== undefined && typeof entry.description !== 'string'))) throw new Error('batch must be a nonempty array of titles and optional descriptions and priorities');
-      const badPriority = entries.findIndex((entry) => entry.priority !== undefined && !['high', 'medium', 'low'].includes(entry.priority));
-      if (badPriority >= 0) throw new Error(`batch entry ${badPriority + 1}: priority must be high, medium or low, not ${JSON.stringify(entries[badPriority].priority)}`);
+      if (!Array.isArray(entries) || !entries.length) throw new Error('batch must be a nonempty array of task entries');
+      entries.forEach((entry, i) => {
+        const problem = batchEntryProblem(entry);
+        if (problem) throw new Error(`batch entry ${i + 1}: ${problem}`);
+      });
       const actor = makeActor(opts, call.env);
       const res = write(opts, actor, (model, files) => {
         const defaults = roleDefaults(files);
@@ -145,7 +177,10 @@ export default {
         const changes = entries.map((entry, i) => {
           const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [], ordinal: ordinal + i, po: defaults.po ?? '', owner: defaults.owner ?? '', coordinator: defaults.coordinator ?? '', implementer: defaults.implementer ?? '', ...creationBranches(model), environment: '', paths: [], permissions: '' };
           if (entry.priority !== undefined) meta.priority = entry.priority;
-          return [`tasks/${taskFileName(meta.id, meta.title)}`, renderSkeleton(meta, entry.description)];
+          for (const key of BATCH_LINES) if (entry[key] !== undefined) meta[key] = entry[key].trim();
+          if (entry.paths !== undefined) meta.paths = entry.paths.map((p) => p.trim());
+          const given = Object.fromEntries([...BATCH_TEXT, 'acceptance', 'dod'].map((key) => [key, entry[key]]));
+          return [`tasks/${taskFileName(meta.id, meta.title)}`, renderSkeleton(meta, given)];
         });
         return { message: `New ${result.join(', ')}`, result, changes };
       });
@@ -175,7 +210,7 @@ export default {
         ordinal: opts.ordinal ? Number(opts.ordinal) : Math.max(0, ...ordinals) + 1, po: opts.po ?? defaults.po ?? '', owner: opts.owner ?? defaults.owner ?? '', coordinator: opts.coordinator ?? defaults.coordinator ?? '', implementer: opts.implementer ?? defaults.implementer ?? '', ...creationBranches(model, opts.sourceTask), environment: '', paths: [], permissions: '' };
       if (!opts.noFetch) assertRemoteBranch(meta.integration, opts.sourceTask);
       if (opts.priority !== undefined) meta.priority = opts.priority;
-      return { message: `New ${id}${words}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, description)]] };
+      return { message: `New ${id}${words}`, result: id, changes: [[`tasks/${taskFileName(id, title)}`, renderSkeleton(meta, { description })]] };
     });
     print(opts, { id: res.result, ledger: res.commit }, `created ${res.result}`);
     // Text only: where the file is and which roles the project's defaults filled in.

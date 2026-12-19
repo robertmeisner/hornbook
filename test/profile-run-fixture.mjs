@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
-import { continuationProfile, profileEnv, profileRecord, resolveAccounts, resolveRunProfile, variantFile } from '../src/provider-profiles.mjs';
+import { variantFile } from '../src/provider-profiles.mjs';
 import { toolPath } from '../src/tools.mjs';
-import { hashFile, readJson, treeHash, writeFile, writeJson } from '../src/util.mjs';
+import { hashFile, writeFile, writeJson } from '../src/util.mjs';
 
 const platform = `${process.platform}-${process.arch}`;
 const ARCHON = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };

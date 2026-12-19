@@ -1704,6 +1704,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         else console.log(`run ${err.recordedResult.run}: ${err.recordedResult.status}, verdict ${err.recordedResult.verdict}`);
         console.error(`already recorded: run ${err.recordedResult.run} has no readable provenance; its recorded verdict is ${err.recordedResult.verdict}; this call added nothing`);
       } else {
+        if (err.quotaRefusal && opts.json) show({ outcome: 'blocked', reason: err.message });
         if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: err.problems ?? [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
         const deferred = freshRun && err.launchDeferred;
         console.error(`hb: ${deferred ? 'launch deferred: ' : ''}${err.message}`);

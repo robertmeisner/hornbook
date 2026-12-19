@@ -3228,7 +3228,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   let aiSteps = [];
   try { aiSteps = selection ? profileSteps(project, release, selection) : workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
   const stop = !quotaSource && quotaStop(release, selection, aiSteps, env);
-  if (stop && !overrideQuota) throw new Error(stop);
+  if (stop && !overrideQuota) throw Object.assign(new Error(stop), { quotaRefusal: true });
   const quotaDomain = launchHoldDomain(aiSteps, env);
   const deepseek = selection ? selection.deepseek : aiSteps.some(onDeepseek);
   // The run's own environment, the files where Archon may name the Claude Code executable (DH-1626) and the pinned

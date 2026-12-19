@@ -22,7 +22,7 @@ import { partsOf, thisHb, versionsOf } from './changes.mjs';
 import { integrationBranch, pendingIntegrationRelease } from './session.mjs';
 import { appWorktrees, routeIntegration } from './app-worktrees.mjs';
 import { commitEmailSettings, emailAllowed } from './landing-privacy.mjs';
-import { warningLines } from './doctor-warnings.mjs';
+import { keyWarning, warningLines } from './doctor-warnings.mjs';
 
 // What is shared and what the project pins, said where the versions are shown.
 export const SPLIT = 'hb itself is one program, shared on the machine or kept per project. The active release pins the parts below, including the task script that runs every hb task command. Runs, deliveries and lanes use the verified retained host of their release. hb lane land can finish a checked lane through the verified active-release host after the usual orientation and landing checks.';
@@ -928,7 +928,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // The approved provider profiles of a profiled active release and their local route status (DH-1174); no key otherwise.
   try { const profiles = profileStatus(project, { env }); if (profiles) report.profiles = profiles; }
   catch (e) { report.profiles = { status: 'unavailable', reason: e.message.split('\n')[0].trim() }; }
-  try { const warning = loadWarning({ ...load(), running }); if (warning) report.warnings.push(warning); } catch { /* no load sample: no warning */ }
+  try { const warning = loadWarning({ ...load(), running }); if (warning) keyWarning(report, warning, 'load'); } catch { /* no load sample: no warning */ }
   // DH-2355: a live pump running lowered; a status file that cannot be read, or none, adds nothing.
   try {
     const status = (external.pumpStatus ?? (() => readPumpStatus(project)))();
@@ -973,10 +973,10 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // Linked app worktrees behind the default branch (DH-1558): read only, one warning each.
   try {
     report.appWorktrees = appWorktrees(project, { route, env });
-    report.warnings.push(...report.appWorktrees.entries.map((e) => `app worktree: ${e.line}`));
+    for (const e of report.appWorktrees.entries) keyWarning(report, `app worktree: ${e.line}`, `app worktree: ${e.path}`);
   } catch (e) {
     report.appWorktrees = { unavailable: e.message.split('\n')[0].trim() };
-    report.warnings.push(`app worktree check unavailable: ${report.appWorktrees.unavailable}`);
+    keyWarning(report, `app worktree check unavailable: ${report.appWorktrees.unavailable}`, 'app worktree check unavailable');
   }
   if (!active.release) return report;
   if (!exists(path.join(releasePath(project, active.release), 'release.json'))) {

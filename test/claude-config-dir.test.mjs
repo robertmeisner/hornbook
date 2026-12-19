@@ -472,10 +472,12 @@ describe('the launch', () => {
 describe('a run found from the run list', () => {
   test('a detached launch records the folder on the launch line of a run Archon lists without printing', async () => {
     fresh();
-    flag('run.completes', 'print.none');
+    flag('complete.on.signal', 'print.none');
+    const connected = new Promise(resolve => server.once('connection', resolve));
     const r = await withEnv({ [HB]: WORK }, () => launchDetached(p, 'hornbook-selftest', 'x', { noWorktree: true, actor: 'claude:test', timing: FAST }));
     assert.ok(r.started, JSON.stringify(r));
     assert.equal(r.started.run, UUID);
+    connected.then(sock => sock.write('finish'));
     assert.deepEqual(journalLines(p).find((l) => l.launch === r.started.launch).claudeConfig, { dir: WORK, source: HB });
     await waitForCompletion();
     await waitSupervisor(r.started.log);

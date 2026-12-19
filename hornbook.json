@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.673",
+  "version": "0.12.675",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -215,6 +215,18 @@
             "codexHome": "~/.codex"
           }
         }
+      },
+      "pi-openai": {
+        "mapping": {
+          "default": "pi/openai/gpt-6.3-astra medium"
+        },
+        "accounts": {
+          "pi": {
+            "apiKeyEnv": {
+              "openai": "HB_OPENAI_API_KEY"
+            }
+          }
+        }
       }
     },
     "allowed": [
@@ -223,7 +235,8 @@
       "claude-subscription",
       "claude-api",
       "pi",
-      "codex"
+      "codex",
+      "pi-openai"
     ],
     "failover": false
   }

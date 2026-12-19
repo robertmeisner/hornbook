@@ -257,7 +257,31 @@ export async function applyProject(project, options = {}) {
   }
 }
 
-async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, installTools = installPinnedTools, doctor = inspect, platform = hostPlatform(), onSwitch } = {}) {
+// The backlog init apply runs after activation; it throws with the init's message when the init fails.
+function initTaskBacklog(project, { script, prefix: initial, name }) {
+  const res = spawnSync(process.execPath, [script, 'init', '--initial-prefix', initial, ...(name ? ['--as', name] : []), '--json'], { cwd: project, encoding: 'utf8', ...startEnv(), windowsHide: true });
+  if (res.status !== 0) throw new Error(res.stderr.trim());
+  return JSON.parse(res.stdout);
+}
+
+// In a linked worktree, the other worktree that already holds the route's ledger branch, or null (DH-2403): git refuses
+// a second checkout of it, and the task commands read the ledger through its refs. Paths compare as real paths, so a
+// project reached through a symlink never skips its own init.
+function ledgerHeldElsewhere(project, route) {
+  const res = git(project, 'worktree', 'list', '--porcelain');
+  if (!res.ok) return null;
+  const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const trees = res.stdout.split(/\n\n+/).map((block) => ({
+    dir: /^worktree (.+)$/m.exec(block)?.[1],
+    branch: /^branch (.+)$/m.exec(block)?.[1],
+  })).filter((t) => t.dir);
+  // The first entry is the main worktree: in it the init runs as before.
+  if (!trees.length || real(trees[0].dir) === real(project)) return null;
+  const own = real(path.join(project, 'backlog'));
+  return trees.find((t) => t.branch === `refs/heads/${route.branch}` && real(t.dir) !== own)?.dir ?? null;
+}
+
+async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, installTools = installPinnedTools, doctor = inspect, initBacklog = initTaskBacklog, platform = hostPlatform(), onSwitch } = {}) {
   // An empty name would reach the ledger's first commit; an agent's write is never put on a person's name instead.
   if ((actor ?? process.env.HB_ACTOR) === '') throw new Error('apply refused, nothing written: the actor is empty (HB_ACTOR is set to nothing); give --as <host>:<name> or unset HB_ACTOR');
   // The ledger's first commit carries a name; without one it would be a person's (the OS user's), so it is asked for,
@@ -343,14 +367,17 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   const local = syncLocal(project);
   const script = statePath(project, 'bin/task.mjs');
   let backlog = null;
-  if (exists(script)) {
+  const held = exists(script) ? ledgerHeldElsewhere(project, route) : null;
+  if (held) backlog = { skipped: `backlog init skipped: the ledger branch ${route.branch} is checked out at ${held}`, checkout: held };
+  else if (exists(script)) {
     // No fallback name: an existing ledger needs none, and a ledger task init creates refuses an unnamed first commit.
-    const name = actor ?? process.env.HB_ACTOR;
-    const res = spawnSync(process.execPath, [script, 'init', '--initial-prefix', prefix(manifest.name ?? ''), ...(name ? ['--as', name] : []), '--json'], { cwd: project, encoding: 'utf8', ...startEnv(), windowsHide: true });
-    if (res.status !== 0) throw new Error(`backlog init failed: ${res.stderr.trim()}`);
-    backlog = JSON.parse(res.stdout);
+    try { backlog = await initBacklog(project, { script, prefix: prefix(manifest.name ?? ''), name: actor ?? process.env.HB_ACTOR }); }
+    catch (err) {
+      // The release is already active: the setup below is still computed and printed, and the command fails after it.
+      backlog = { error: `backlog init failed: ${err.message.replace(/\s*\n\s*/g, ' ')}; ${readActive(project).release} is active and the setup files listed above are left to save` };
+    }
   }
-  const roles = creating && exists(script) ? firstRoles(project, script, actor ?? process.env.HB_ACTOR) : null;
+  const roles = creating && backlog && !backlog.error && !backlog.skipped ? firstRoles(project, script, actor ?? process.env.HB_ACTOR) : null;
   const report = doctor(project);
   const { manual, nextSteps, nextStepsNote } = report;
   // The doctor's claude-trust detection, with the exact command: hb apply prints it when Claude Code's plugin list for
@@ -360,7 +387,7 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   if (record.pending) { delete record.pending; writeJson(state, record); }
   // After activation: record the actor's integration entry before the setup list, so the manifest is listed to save.
   const allow = ensureIntegrationAllow(project, actor ?? process.env.HB_ACTOR, { command: 'hb apply' });
-  const noop = Boolean(activation.noop && allow.status !== 'written' && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || !exists(script)));
+  const noop = Boolean(activation.noop && allow.status !== 'written' && !missingTools && registeredBefore === record.registered.length && previousLocal === fs.readFileSync(localFile, 'utf8') && (hadBacklog || Boolean(held) || !exists(script)));
   const setup = applySetup(project);
   const integration = creating ? backlog?.integration ?? null : null;
   const branch = git(project, 'symbolic-ref', '--quiet', '--short', 'HEAD');
@@ -427,8 +454,9 @@ export function printApply(result) {
   if (!result.noop) {
     console.log(`Tools: ${Object.keys(result.tools).join(', ') || 'none'}`);
     console.log(`Providers: ${result.providers.join(', ') || 'none'}`);
-    if (result.backlog) console.log(`Backlog: ${result.backlog.ledger}`);
+    if (result.backlog && !result.backlog.skipped && !result.backlog.error) console.log(`Backlog: ${result.backlog.ledger}`);
   }
+  if (result.backlog?.skipped) console.log(`Backlog: ${result.backlog.skipped}.`);
   if (result.remotes?.length > 1) console.log(`Remotes: ${result.remotes.map((r) => `${r.alias}: ${r.role}`).join('; ')}`);
   if (result.integration) console.log(`Integration branch recorded: ${result.integration}; change it with hb task set integration <branch>`);
   if (result.integrationAllow) console.log(result.integrationAllow);

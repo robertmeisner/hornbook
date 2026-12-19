@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.686.
+Applies to builder 0.12.687.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -390,6 +390,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Seeing whether carrying pays](guide/agent-pool-continue.md#seeing-whether-carrying-pays)
 - [`guide/pump-detach.md`](guide/pump-detach.md): `hb pump --detach` starts the pump so that it keeps running after the chat or terminal that started it ends; this page says how to start it, where its output goes, how to see its state and how to stop it.
   - [A pump keeps the priority of the session that starts it](guide/pump-detach.md#a-pump-keeps-the-priority-of-the-session-that-starts-it)
+  - [A pump restarted from systemd keeps the person's PATH and keys](guide/pump-detach.md#a-pump-restarted-from-systemd-keeps-the-persons-path-and-keys)
 - [`guide/live-sessions.md`](guide/live-sessions.md): `hb start --as <actor>` and `hb brief --as <actor>` tell a chat when another live agent chat on the same project already acts as the same actor, so the person can choose which chat goes on before either writes anything.
   - [What is shown](guide/live-sessions.md#what-is-shown)
   - [Where it comes from](guide/live-sessions.md#where-it-comes-from)

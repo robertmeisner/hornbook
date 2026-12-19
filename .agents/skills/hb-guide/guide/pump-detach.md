@@ -29,4 +29,13 @@ The pump records its niceness in its status file (`monitor/pump-status.json`, ke
 - `hb brief`'s [pump line](flow.md) ends with `; runs lowered at niceness 15, so its landing checks run slowly: stop it and start it again from a session at normal priority`, followed by a link to this section.
 - `hb doctor` warns `pump: process <pid> runs lowered at niceness 15, ...` while that pump holds the project's pump lock and has not ended.
 
-To start it at normal priority, stop it (`kill <pid>`) and start it again from a session that runs at niceness 0: a plain terminal, or on Linux with systemd, from your user's systemd, for example `systemd-run --user --collect --property=KillMode=process hb pump --as <you> --land --continuous --detach`. `ps -o ni= -p <pid>` shows a process's niceness. A pump reniced after its last cycle shows its recorded value until its next cycle.
+To start it at normal priority, stop it (`kill <pid>`) and start it again from a session that runs at niceness 0: a plain terminal, or on Linux with systemd, from your user's systemd, for example `systemd-run --user --collect --property=KillMode=process --setenv=PATH="$PATH" --property=EnvironmentFile=<key file> hb pump --as <you> --land --continuous --detach` (keep your tools and keys: see [the next section](#a-pump-restarted-from-systemd-keeps-the-persons-path-and-keys)). `ps -o ni= -p <pid>` shows a process's niceness. A pump reniced after its last cycle shows its recorded value until its next cycle.
+
+## A pump restarted from systemd keeps the person's PATH and keys
+
+A systemd user unit gets systemd's own environment, not the one of your terminal: a PATH without your own folders (where `git-lfs`, `pnpm` or a Node version manager live) and none of the key variables a profile reads. A pump started that way runs, but its landing checks fail on a missing tool, for example `git: 'lfs' is not a git command`, and the lane blames the integration branch. So the restart recipe above passes both:
+
+- `--setenv=PATH="$PATH"` gives the unit your PATH.
+- `--property=EnvironmentFile=<key file>` loads the key variables from the private file that holds them (one `NAME=value` per line, readable only by you).
+
+Never put a key value in `--setenv`: it would show in the process list and in the unit. The pump records the names of the commands its checks and lanes need that its own PATH lacks, in its status file (key `missingCommands`, a sorted list; `[]` when none; none on Windows): `git`, `node`, the first word of each command in the project's `checks`, and `git-lfs` when the project tracks Git LFS files. `hb doctor` then warns `pump: process <pid> cannot find git-lfs on its PATH, ...` while that pump holds the project's pump lock and has not ended, and adds nothing for an ended or dead pump, an empty list, or a status from an older release. Stop the pump and start it again with the recipe above.

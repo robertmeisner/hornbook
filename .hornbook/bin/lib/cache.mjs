@@ -239,7 +239,7 @@ function blobStore(dir, readOnly, liveIds) {
   };
 }
 
-const ANSWER = { m: (v) => v === null || isId(v), a: (v) => typeof v === 'boolean', c: (v) => Number.isInteger(v) && v >= 0, p: (v) => v === 'empty' || isId(v), q: (v) => v === 'empty' || isId(v),
+const ANSWER = { m: (v) => v === null || isId(v), a: (v) => typeof v === 'boolean', r: (v) => typeof v === 'boolean', c: (v) => Number.isInteger(v) && v >= 0, p: (v) => v === 'empty' || isId(v), q: (v) => v === 'empty' || isId(v),
   d: (v) => typeof v?.stats === 'string' && v.stats.endsWith('\0') && typeof v.digest === 'string' && /^[a-f0-9]{64}$/.test(v.digest),
   f: (v) => Array.isArray(v) && v.every((l) => Array.isArray(l) && l.length > 0 && l.every(isId)),
   // The owner and the version of a task at a ledger commit (state.mjs, pointKey).
@@ -252,7 +252,7 @@ const MARK = 'format';
 // The kinds another script version's answers lend a version that has no answers.json yet: they hold for fixed commits
 // whatever the code version; `o` and `v` (state.mjs, pointKey) depend on it and are worked out again, unless the
 // lending folder's mark file holds this version's mark (DH-2333).
-const TAKEN_KINDS = new Set(['a', 'm', 'c', 'f', 'p', 'q']);
+const TAKEN_KINDS = new Set(['a', 'm', 'c', 'f', 'p', 'q', 'r']);
 const MARKED_KINDS = new Set([...TAKEN_KINDS, 'o', 'v']);
 // A version folder's mark of the code that decides `o` and `v` (task.mjs, answerMark), written when the folder is created.
 const MARK_FILE = 'answers-code';
@@ -294,7 +294,7 @@ export function readAnswers(common, scriptHash, route, mark) {
 }
 
 // The git answers the ledger-history replay (flow-history.mjs) keeps between reads (DH-1671), shared by every worktree:
-// only ancestry, merge bases, counts, first-parent lists, patch ids and present commits, which hold for fixed commits whatever the code
+// only ancestry, merge bases, counts, first-parent lists, patch ids, clean remerges and present commits, which hold for fixed commits whatever the code
 // version. None in a shallow repository or without a common dir. The file is read once; remember saves every `saveEvery`
 // new answers, merged with the file's current ones, and save writes only when there are new answers.
 // Format 2 (DH-1781): patch ids leave out Markdown context lines, so a format-1 file's patch answers are not reused;
@@ -303,7 +303,7 @@ export function readAnswers(common, scriptHash, route, mark) {
 // here; format n from 2 on is history-answers-<n>.json, so two releases on one repository keep each other's answers.
 // `e` (DH-1923) is only "the commit is present": an absent commit may be fetched later, so it is asked again on every read.
 // It is checked here, not in ANSWER, so the live task-state answers (state.mjs) keep their own rules.
-const HISTORY_KINDS = new Set(['a', 'm', 'c', 'f', 'p', 'q', 'e']);
+const HISTORY_KINDS = new Set(['a', 'm', 'c', 'f', 'p', 'q', 'r', 'e']);
 const HISTORY_FORMAT = 2;
 const historyAnswer = (k, v) => {
   const kind = k.split(':')[0];

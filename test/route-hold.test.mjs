@@ -213,6 +213,21 @@ test('OpenAI\'s recorded out-of-credits failure holds its pi route until the cle
   assert.match(holdLine(hold, 'claude:dh-coordinator'), /clear it with hb run --clear-route-hold pi\/openai\/gpt-6\.2-sol --as claude:dh-coordinator/);
 });
 
+test("OpenAI's insufficient_quota answer is stored as a credits hold with no clear time, not a five-minute limit", () => {
+  const project = stateProject();
+  // OpenAI's error body for an empty or capped account (DH-2421): its message alone reads like a usage limit.
+  const error = 'provider reported unknown: {"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}';
+  const route = 'pi/openai/gpt-6.2-sol';
+  recordHolds(project, { run: 'openai-quota', at: iso(NOW),
+    nodes: [{ state: 'failed', error, execution: { binding: { provider: 'pi', model: { requested: 'openai/gpt-6.2-sol' } } } }] });
+  const file = statePath(project, 'route-holds.json');
+  const stored = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8'))[route] : undefined;
+  assert.equal(stored?.until, null, 'stored as a credits hold until cleared');
+  assert.equal(stored.error, 'insufficient_quota');
+  const [hold] = routeHolds(project, { now: NOW + 30 * 86400000 });
+  assert.equal(hold?.credits, true);
+});
+
 test('clearing a credits hold admits the route while the blocked run is still in the journal', () => {
   const project = stateProject();
   const at = iso(NOW - 60000);

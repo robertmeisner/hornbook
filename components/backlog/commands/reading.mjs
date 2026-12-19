@@ -11,7 +11,7 @@ import { lastGroomSplit } from '../lib/split.mjs';
 import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, ended, landed, liveBranch, makeActor, matchesResponsibility, pumpConfirmSetting, repairDue, roleDefaults, taskDecisions, continuingVersions } from '../lib/state.mjs';
-import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, wordsForm } from '../lib/next-step.mjs';
+import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
 import { branchMismatches, cache, call, callerGroups, callerOf, checksNoneDeclaration, fastLaneProposalOf, harness, hasGoalFit, idOrder, load, loadLocal, mismatchText, openTasks, out, ownerHolder, print, resumeOwners, shareLine, sizeOf, stepView, task, acceptanceWait } from '../task.mjs';
@@ -408,13 +408,17 @@ function startOf(model, actor) {
   // hb-guide first for everyone, then the required skill of every role the actor holds.
   const holds = (role) => roles[role] > 0 || roles.delegations.includes(role) || roles.defaults.includes(role);
   const builds = roles.claims.length > 0 || roles.build > 0 || (!!defaults.implementer && matchesResponsibility(actor, defaults.implementer));
+  // DH-2394: an agent no role field, default, claim, delegation or appointment names by its own id (a pool: value alone
+  // does not) has no settled role, though a pool may let it claim; it is not handed the builder's skill as its own.
+  const unsettled = actor.kind === 'agent' && !noneNamed && !roles.claims.length && !roles.delegations.length && !roles.appointmentOwners.length
+    && !Object.values(named).flat().some((field) => String(field).split(',').map((s) => s.trim()).includes(actor.id));
   // Only the skills this project's active release installed are named; a role skill it lacks is said to be missing.
-  const wanted = Object.entries(ROLE_SKILLS).filter(([role]) => (role === 'implementer' ? builds : holds(role))).map(([, skill]) => skill);
+  const wanted = Object.entries(ROLE_SKILLS).filter(([role]) => (role === 'implementer' ? builds && !unsettled : holds(role))).map(([, skill]) => skill);
   const required = ['hb-guide', ...wanted.filter(installedSkill)];
   const missingSkills = wanted.filter((skill) => !installedSkill(skill));
   const load = ['hb-delivery (the stages and gates)', ...(holds('coordinator') ? ['hb-batch (several tasks at once)'] : []),
     ...(builds ? ['hb-testing (tests)'] : []), 'hb-review (when you review a change you did not build)'];
-  return { ...base, appointmentScope, roles: { ...roles, implementer: builds }, ...((holds('coordinator') || holds('po')) && { fastLane: fastLaneLine(model) }), next: first ? { task: first.v.id, stage: first.v.stage, lines: first.step.lines } : null, also, required, missingSkills, load };
+  return { ...base, appointmentScope, ...(unsettled && { unsettled: { coordinator: named.coordinator, po: named.po, owner: named.owner } }), roles: { ...roles, implementer: builds }, ...((holds('coordinator') || holds('po')) && { fastLane: fastLaneLine(model) }), next: first ? { task: first.v.id, stage: first.v.stage, lines: first.step.lines } : null, also, required, missingSkills, load };
 }
 
 // Whether the project's active release installed a skill, on either surface: the CLI may know skills the project's
@@ -464,6 +468,18 @@ const whoText = (r) => [
   r.build && `may claim ${r.build} READY task(s)`,
 ].filter(Boolean).join('; ') || 'no open task names you and you hold no claim';
 
+// An agent with no settled role (DH-2394): the unsettled lines, then the command for each answer the person may give.
+function unsettledText(s) {
+  const [first, ...rest] = unsettledLines(s.actor, s.unsettled);
+  const agents = [...new Set(Object.values(s.unsettled).flat())].filter((id) => !/^(human|pool):|,/.test(id));
+  return [`you: ${first}`, ...rest.map((l) => `  ${l}`), 'the command for each answer:',
+    ...(agents.length ? [`  you act as a holder named above: hb start --as ${agents.join(' or hb start --as ')}`] : []),
+    `  you take over coordinator, product owner or owner (or all three): the person records it, for the roles new tasks get: hb task role-default <role>=${s.actor} --channel "<their words and where>" --as human:<name>`,
+    `    or the role's holder, for one task or all (*): hb task delegate <id|*> --role po|owner|coordinator --delegate ${s.actor} --channel "<their words and where>" --as <holder>`,
+    `  implementer: ${s.next ? 'the next lines below claim and build' : 'no READY task waits that you may claim now'}`,
+    '  reviewer: load hb-review and review only a change you did not build'];
+}
+
 function startText(s) {
   const lines = [`hb start: ${s.project.name}, release ${s.project.release}`,
     `goal: ${s.project.goal ?? 'none written yet; the coordinator writes it at the head of docs/goals.md'}`,
@@ -485,9 +501,10 @@ function startText(s) {
       ...(s.noneNamed ? [] : ['  ask the person you work for which of these you are; never pick your own name or role']),
       'next:', '  hb start --as <host>:<name>');
   } else {
-    lines.push(`you: ${s.actor}: ${whoText(s.roles)}`);
+    if (s.unsettled) lines.push(...unsettledText(s));
+    else lines.push(`you: ${s.actor}: ${whoText(s.roles)}`);
     // No role here while others hold roles: what to ask, and the commands that give this actor a role.
-    if (roleless && !s.noneNamed) {
+    if (roleless && !s.noneNamed && !s.unsettled) {
       lines.push(...ROLE_TABLE, '  ask the person you work for whether you are to coordinate, build or both', `  ${RECORDING}`, '  the person, for the roles new tasks get:',
         `    hb task role-default <role>=${s.actor} --channel "<their words and where>" --as human:<name>`,
         '  or the person who holds a role, for one task or all (*):',
@@ -506,7 +523,8 @@ function startText(s) {
   }
   const roleSkills = Object.values(ROLE_SKILLS).filter(installedSkill);
   lines.push('never:', ...s.never.map((l) => `  - ${l}`),
-    roleless ? `load: hb-guide first${roleSkills.length ? `; once the person names your role, that role's skill: ${roleSkills.join(', ')}` : ''} (hb-review to review a change you did not build)`
+    s.unsettled ? "load: hb-guide first; once the person names your role, load that role's skill (hb-review to review a change you did not build)"
+      : roleless ? `load: hb-guide first${roleSkills.length ? `; once the person names your role, that role's skill: ${roleSkills.join(', ')}` : ''} (hb-review to review a change you did not build)`
       : `load (required for your role): ${s.required.join(', ')}; also ${s.load.join('; ')}`,
     ...(s.missingSkills.length ? [`this project's release ${s.project.release} does not have ${s.missingSkills.join(', ')} yet: the coordinator${s.named.coordinator.length ? ` (${s.named.coordinator.join(', ')})` : ''} gets ${s.missingSkills.length > 1 ? 'them' : 'it'} with hb upgrade --bump patch; then run hb start --as ${s.actor} again`] : []),
     'more: hb brief (runs, releases, every task); hb task status <id> (what a task still needs); hb help <command>');

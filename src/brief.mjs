@@ -15,7 +15,7 @@ import { laneWaiting } from './lane.mjs';
 import { uiStateText } from './dashboard-status.mjs';
 import { spendLine } from './limits.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { DEFAULT, NAMES, RECORDING } from '../components/backlog/lib/next-step.mjs';
+import { DEFAULT, NAMES, RECORDING, unsettledLines } from '../components/backlog/lib/next-step.mjs';
 import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
 import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
@@ -460,7 +460,7 @@ const startRead = (as) => ['start', '--json', '--no-fetch', ...(as ? ['--as', as
 function youOf(read, as) {
   const s = read(startRead(as));
   // required is null under a release whose script is older than this hb and names no role skills.
-  return { actor: s.actor, roles: s.roles, named: s.named, noneNamed: s.noneNamed, next: s.next, required: s.required ?? null, missingSkills: s.missingSkills ?? [], changes: s.changes ?? null };
+  return { actor: s.actor, roles: s.roles, named: s.named, noneNamed: s.noneNamed, next: s.next, required: s.required ?? null, missingSkills: s.missingSkills ?? [], unsettled: s.unsettled ?? null, changes: s.changes ?? null };
 }
 
 // Said when the project's release is older than this hb and its start screen does not say which role skills it has.
@@ -481,6 +481,8 @@ function youRows(you) {
       ...(you.noneNamed ? [NONE] : []), '  load hb-guide first, then the skill of your role once you know it',
       '  a bounded step (a workflow step, a subagent, a reviewer) needs no brief: it does its one assignment', ...changes];
   }
+  // An agent no role names (DH-2394): the unsettled lines in place of a role; an older script has no such field.
+  if (you.unsettled) return [...changes, ...unsettledLines(you.actor, you.unsettled).map((l) => `  ${l}`), `  load hb-guide first; hb start --as ${you.actor} prints the command for each answer`];
   const r = you.roles;
   // A role held on an open task, by a delegation that counts, or as the default of new tasks (config.yml role_defaults).
   // Older scripts have no delegations, defaults or implementer field; a READY task it may claim (build) is the same fact.

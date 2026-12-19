@@ -35,6 +35,19 @@ export const APART = 'Whatever the roles, these stay apart: a task text is grill
 export const NAMES = 'Names: a person is human:<name>; an agent is <host>:<name>, its host its own program (claude, codex) and its name given by the person or the project (a pool builder\'s name by whoever starts it); never pick your own name or role.';
 export const RECORDING = 'A person changes any role with one command, as themselves and in their own words: hb task role-default po=<value> coordinator=<value> implementer=<value> --channel "<their words and where>" --as human:<name>; the owner changes hands only by the owner\'s own command or words, and a person who takes the product owner role back gets every task created after it, while approvals already given stay as they were. An agent never runs a command under a person\'s name, never invents a person\'s words and never names an owner the person did not state: it records the roles of the first setup for itself, once the owner a person names, and an agent as owner whenever a person says so, each with that person\'s words, under its own name. A recorded delegate acts for the person under its own name, with its delegation, never under the person\'s.';
 export const OWNER_QUESTION = 'Under what name do you accept the work?';
+// The question an agent the project names in no role asks the person (DH-2394, issue 303).
+export const ROLE_QUESTION = 'Which role should I take here: coordinator, product owner, owner, implementer, reviewer, or all of the first three?';
+// The lines hb start and hb brief give that agent; the first names no role. holders: the coordinator, po and owner names.
+export const unsettledLines = (as, holders) => {
+  const list = (names) => names.join(', ') || 'none';
+  const [one] = holders.coordinator;
+  const single = !/,|^pool:/.test(one ?? ',') && ['coordinator', 'po', 'owner'].every((role) => holders[role].length === 1 && holders[role][0] === one);
+  return [`${as}: your role here is not settled: no task, claim, delegation or role default names you`,
+    `today the coordinator is ${list(holders.coordinator)}, the product owner ${list(holders.po)} and the owner ${list(holders.owner)}`,
+    ...(single ? [`${one} holds all three of these roles and still cannot review or recheck what it built`] : []),
+    `ask the person you work for: "${ROLE_QUESTION}"`,
+    "skip the question when the person or the project's instruction file (AGENTS.md, CLAUDE.md) already named your role"];
+};
 // The coordinator's one question while no owner is named, and the command that records the answer under its own name.
 export const ownerLines = (as) => [`the owner is still to be named: ask the person "${OWNER_QUESTION}" and record the answer, with their words, under your own name:`,
   `hb task role-default owner=human:<name> --channel "<their words and where>" --as ${as}`];

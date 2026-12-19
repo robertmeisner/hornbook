@@ -18,7 +18,7 @@ import { readJson, writeJsonAtomic } from './util.mjs';
 export const HOLD_MS = 5 * 60 * 1000;
 // The wordings this project's run records show for an empty provider balance. They stay held until cleared, because a
 // balance does not refill on a timer. A broader match would also catch Codex's "purchase more credits" usage-limit text.
-export const CREDITS_WORDINGS = ['Credit balance is too low', 'Insufficient Balance', 'prepayment credits are depleted'];
+export const CREDITS_WORDINGS = ['Credit balance is too low', 'Insufficient Balance', 'prepayment credits are depleted', 'You have no credits remaining'];
 // A 429 is matched by its status wording, never by a bare number: a token count or a date that happens to contain 429
 // holds nothing. A provider may quote the status in a JSON message, where the keyword's quotes are escaped (`\"code\": 429`).
 const TOO_MANY = /\b(?:http|status|code|error)["'\\]{0,2}\s*[:=]?\s*429\b|\b429\s+(?:too many requests|resource exhausted|rate[ -]?limit(?:ed)?)\b/i;

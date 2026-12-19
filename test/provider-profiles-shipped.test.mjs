@@ -67,17 +67,32 @@ test('shipped profiles: hornbook.json allows codex-builds, claude-personal, clau
   assert.equal(shipped.modelSet, 'codex-sol', 'the conventional model set is unchanged');
 });
 
-test('shipped profiles: codex runs the codex-sol set on the Codex login folder', () => {
+test('shipped profiles: codex uses the subscription for GPT-6.3-Astra at medium for reviews, grills, judging and adjudication and low elsewhere', () => {
   const profile = shipped.providerProfiles.profiles.codex;
-  assert.equal(profile.modelSet, 'codex-sol');
   assert.equal(profile.modelClass, 'frontier');
   const codexHome = '~/.codex';
   assert.deepEqual(profile.accounts, { codex: { codexHome } });
   const codex = compiled().profiles.find((p) => p.id === 'codex');
   assert.deepEqual(codex.accounts, { codex: { codexHome } });
-  const codexPicks = picks(codex);
-  assert.ok(codexPicks.length > 0);
-  for (const pick of codexPicks) assert.equal(`${pick.provider}/${pick.model}`, 'codex/gpt-6.2-sol');
+  assert.equal(codex.modelClass, 'frontier');
+  assert.deepEqual(codex.providers, ['codex']);
+  assert.deepEqual(codex.efforts, {
+    'hornbook-task': { implement: 'low', 'implement-continue': 'low', fix: 'low', review: 'medium' },
+    'hornbook-recheck': { review: 'medium' },
+    'hornbook-groom': { draft: 'low', 'grill-structure': 'medium', 'grill-risk': 'medium', synthesize: 'low' },
+    'hornbook-judge': { judge: 'medium' },
+    'hornbook-adjudicate': { propose: 'medium' },
+    'hornbook-conflict': { resolve: 'low', repair: 'low' },
+    'hornbook-maintain': { report: 'low' },
+    'hornbook-retro': { report: 'low' },
+    'hornbook-integrate': {},
+    'hornbook-selftest': {},
+  });
+  for (const [workflow, nodes] of Object.entries(codex.efforts)) {
+    for (const [node, effort] of Object.entries(nodes)) {
+      assert.deepEqual(codex.models[workflow][node], { provider: 'codex', model: 'gpt-6.3-astra', effort }, `${workflow}.${node}`);
+    }
+  }
 });
 
 test('shipped profiles: codex-builds refines tasks, builds, reviews code and resolves conflicts on GPT-6.3-Astra and runs every other step on Claude', () => {

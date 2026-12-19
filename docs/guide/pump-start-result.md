@@ -14,9 +14,12 @@ For a launch that exits 0:
 
 A launch that exits non-zero is a refusal or a deferral, read as before: an `error` with the reason hb gave, and `deferred`, `olderHb`, `claimChanged` or `launchBlocked` where they apply.
 
+**A definite no-start:** when hb refused a fresh launch before any run began (for example `stop-unanswered`, a task whose last run stopped on a coordinator item nobody has answered), it prints one more stderr line after its `hb: ` line, `not started: <code>`, and the result carries `notStarted: "<code>"` beside `error`. `notStarted` is a refusal code, like `deferred` a proof that nothing started. Other non-zero launches, including one that fails after its supervisor started, print no such line and have no `notStarted`.
+
 ## What a program matches
 
 - Match `status === "no-work"` and the presence of `run`; never the `noWork` sentence, which is written for people and may change.
+- Treat `notStarted` or `deferred` as a definite no-start: a program may start the task again at once and never has to wait for a run to appear first. `notStarted` is only a refusal, so starting again is useful once its cause (the `error` sentence) is fixed.
 - Treat `unreadable: true` as a possible start: check the project's runs before starting the same task again.
 
 ## What the pump does with each

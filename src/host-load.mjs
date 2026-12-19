@@ -108,13 +108,18 @@ async function fromNode(signal) {
 
 // One reading. `dir` is the project folder, whose disk's free space counts. In WSL the Linux disk grows inside the
 // Windows system drive, so the smaller free space counts; a PowerShell that cannot start leaves only the free space.
-// `wsl` and `windows` (WSL's PowerShell reading, wslPowerShell's) let tests stand in for WSL.
-export async function readHostLoad({ dir = process.cwd(), signal, wsl = process.platform === 'linux' && /microsoft/i.test(os.release()), windows } = {}) {
+// `wsl`, `windows` (WSL's PowerShell reading, wslPowerShell's) and `linux` (fromLinux's) let tests stand in for WSL.
+// DH-2441: when Windows gives no CPU, GPU or disk number, WSL's own Linux readings stand in and the reading is marked `inWsl`.
+export async function readHostLoad({ dir = process.cwd(), signal, wsl = process.platform === 'linux' && /microsoft/i.test(os.release()), windows, linux = fromLinux } = {}) {
   const local = freeOf(dir);
   let numbers;
   if (wsl) {
     numbers = { ...await (windows ?? (wslReading ??= wslPowerShell()))(signal) };
     numbers.freeBytes = Math.min(local ?? Infinity, numbers.freeBytes ?? Infinity);
+    if (!['cpu', 'gpu', 'disk'].some((k) => numbers[k] !== undefined)) {
+      const own = defined(await linux(signal).catch(() => ({})));
+      if (Object.keys(own).length) numbers = { ...numbers, ...own, inWsl: true };
+    }
   } else if (process.platform === 'win32') {
     numbers = await fromPowerShell('powershell.exe', signal).catch(() => ({}));
     numbers.freeBytes = local ?? numbers.freeBytes;
@@ -164,12 +169,16 @@ export function hostLoadHtml(reading, now = Date.now()) {
     ['freeBytes', freeText, 'Free', 'space left on the first project’s drive in all views. In WSL this is limited by free space on the Windows system drive.'],
   ];
   const values = [], notes = [];
+  const unavailable = !['cpu', 'gpu', 'disk'].some((k) => Number.isFinite(reading[k]));
   for (const [key, show, label, meaning] of parts) {
     const present = Number.isFinite(reading[key]);
     if (present) values.push(show(reading[key]));
     notes.push(`<div>${label}: ${present ? '' : 'missing · '}${meaning}</div>`);
   }
   if (!values.length) return '';
+  if (unavailable) values.unshift('load unavailable');
+  if (reading.inWsl) notes.unshift('<div>Read inside WSL: Windows did not answer, so these are Linux’s own readings of the WSL machine, not of all of Windows.</div>');
+  if (unavailable) notes.unshift('<div>Load unavailable: no processor, graphics or disk use could be read. Under WSL this usually means Windows interop has stopped answering. Close this terminal, run <code>wsl --shutdown</code> in Windows PowerShell, open WSL again and restart <code>hb ui</code>.</div>');
   const at = reading.at;
   const known = Number.isFinite(at) && Number.isFinite(new Date(at).getTime());
   const oldAt = at + 180000;

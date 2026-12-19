@@ -2,12 +2,20 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 import { isolatedEnv } from './run-suite.mjs';
-import { TEST_TMP } from './temp-root.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { doctorPiCatalog } from '../src/doctor.mjs';
 import { preflightReport, prepareRun } from '../src/archon.mjs';
+
+// Simulate direct node --test startup before installing the fixture override.
+process.env.PI_CODING_AGENT_DIR = 'synthetic-only';
+const { TEST_TMP } = await import('./temp-root.mjs');
+const inherited = process.env.PI_CODING_AGENT_DIR;
+
+test('direct test setup drops an inherited Pi agent directory', () => {
+  assert.equal(inherited, undefined);
+});
 
 test('the suite drops an inherited Pi agent directory', () => {
   const env = isolatedEnv({ PI_CODING_AGENT_DIR: 'outside' }, path.join(TEST_TMP, 'suite'));

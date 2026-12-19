@@ -223,7 +223,7 @@ A vendor Pi ships (openai, openrouter and others) reads its own fixed variable, 
 **The Pi route.** To run a step on an OpenAI model through the API:
 - Set `OPENAI_API_KEY` in your environment, not in a file, and not with `archon ai key set openai`: a stored openai key would also be handed to Codex, which would move Codex steps onto that key.
 - Add `pi` to `hornbook.json` `agents` and map the steps, for example `default: pi/openai/gpt-6.1-terra` with `pi/openai/gpt-6.2-sol xhigh` on the review steps of `mix`.
-- Pi keeps its own list of models, and Archon never refreshes it. A model that list lacks, such as a new one, is brought in with `pi update --models` (a global install of the Pi command-line tool) or by writing it, with its prices, into `~/.pi/agent/models.json`; without prices Pi reports a cost of $0 and only the token limits stop a run. hb does neither.
+- Check the model and its prices with `hb doctor`. Updating a global Pi command-line tool does not refresh the list embedded in Archon. To supply a model locally, add it with prices to Pi's `models.json` as described under [What guards a Pi step](#what-guards-a-pi-step).
 - Switch the first time with `hb build --bump patch` and then `hb apply`, which registers `pi` with `archon provider add pi`. `hb upgrade` cannot make that first switch, because its `archon validate workflows` runs before `pi` is registered and refuses a `pi` node. Later `hb upgrade` runs find it registered in the selected engine's home. A running Archon UI server keeps the providers it loaded at start, so that first `hb apply` also prints a line to restart it: it names the live `hb ui` console recorded in `.hornbook/ui.json` for that engine's home, or, with none recorded there, says to restart any running Archon UI server for that home, one hb did not start included (`archon serve`, a service).
 - Check the first run's `bindings` and cost against the vendor's own usage page.
 
@@ -260,6 +260,15 @@ The Claude plugins, such as the policy at session start and the read guard, are 
 <a name="what-guards-a-pi-step"></a>
 
 **What guards a Pi step.** A Pi step has less than a Claude step. It loads no Claude plugin, so it has no read guard and no policy at session start, and it has no hooks. Archon's Pi provider cannot give it `maxBudgetUsd`, so it has no per-step USD cap (the run and day limits still count the cost Pi reports, and a catalog entry without prices reports $0). Structured output is best effort: Archon asks Pi for an object through a tool and asks again up to three times, after which the step fails, so the `save-*` and `check-*` gates still fail closed. Pi has no sandbox, and Archon starts its steps with Archon's environment, so `OPENAI_API_KEY` is visible to a Pi step's shell as `DEEPSEEK_API_KEY` is to a DeepSeek step; Pi credential isolation remains outside the protected code recheck route (DH-42). The policy still reaches the step as its system prompt, and Pi still reads `AGENTS.md` or `CLAUDE.md` upward from the working directory. hb writes `pi: { enableExtensions: false }` on every Pi step, because Pi loads a repository's `.pi/` extensions by default and they run with the server's permissions. `allowed_tools` and `denied_tools` are refused on a Pi step because Pi drops a tool name it does not know with only a warning, so a denied tool could be lifted without notice.
+
+`hb doctor` checks each distinct Pi model in the active release, including approved profile variants. A fresh preflight or launch warns only about the chosen workflow's effective Pi steps. These checks never block a run, change accounting or write to Pi's files.
+
+Check `~/.pi/agent/models.json` (or `$PI_CODING_AGENT_DIR/models.json` when set). For `openai/gpt-6.3-astra`, look in `providers.openai.models` for the exact `id` `gpt-6.3-astra`. Everything after the first slash belongs to the ID.
+
+- **Prices confirmed:** `cost.input` and `cost.output` are both positive numbers in USD per million tokens. This confirms local entries, not the vendor's rates.
+- **Spend counts as $0 toward run and day limits:** a matching entry lacks a positive input or output price. Set both rates; token limits still apply and the vendor may still charge you.
+- **Cannot confirm:** the file or entry is absent, or the file cannot be read or parsed. Check the file and model spelling. Hornbook cannot read Pi's bundled list, so this does not mean Pi lacks the model.
+
 
 ### Jev mode
 

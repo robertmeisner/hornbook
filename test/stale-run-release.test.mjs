@@ -113,3 +113,35 @@ test('a safe stale run is abandoned once and recorded interrupted once', async (
   assert.equal(lines[0].by, 'claude:pump');
   assert.equal(lines[0].workflow, 'hornbook-task');
 });
+
+// DH-2439: a run Archon already shows settled, or one that settles while the release waits for its record lock, ended on its
+// own: nothing is abandoned, checkpointed or recorded as interrupted over it.
+const setStatus = (to) => {
+  const f = path.join(STATE, 'state.json');
+  const s = JSON.parse(fs.readFileSync(f, 'utf8'));
+  s.runs.find((r) => r.id === UUID).status = to;
+  publishStandInState(fs, STATE, s);
+};
+
+test('a run Archon already shows completed is left alone, not abandoned or recorded interrupted', async () => {
+  publishStandInState(fs, STATE, { runs: [{ ...taskRun(null), status: 'completed' }] });
+  const out = await releaseStaleRun(p, UUID, 'claude:pump');
+  assert.equal(out.released, false);
+  assert.equal(out.ended, true, out.text);
+  assert.ok(!subs().includes('abandon'), subs().join(', '));
+  assert.deepEqual(interruptedLines(), []);
+});
+
+test('a run that completes while the release waits for its record lock is not recorded interrupted', async () => {
+  publishStandInState(fs, STATE, { runs: [taskRun(null)] });
+  // A lock blob naming a live process of this machine, which is waited for; on the waiting line the run completes and the lock is freed.
+  const ref = `refs/hb/record/${UUID}`;
+  const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, input: JSON.stringify({ host: os.hostname(), pid: process.ppid, token: 'x', at: 'now' }), encoding: 'utf8' }).stdout.trim();
+  sh(p, 'update-ref', ref, blob);
+  const error = console.error;
+  console.error = (m) => { if (/waiting for the record lock/.test(m)) { setStatus('completed'); sh(p, 'update-ref', '-d', ref); } };
+  let out;
+  try { out = await releaseStaleRun(p, UUID, 'claude:pump'); } finally { console.error = error; spawnSync('git', ['update-ref', '-d', ref], { cwd: p }); }
+  assert.equal(out.released, false, out.text);
+  assert.deepEqual(interruptedLines(), []);
+});

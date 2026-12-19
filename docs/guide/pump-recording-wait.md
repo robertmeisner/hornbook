@@ -12,7 +12,7 @@ On a busy machine the recording can take a minute or more. Before, a pump that l
 - prints once per run `run <id> of <task> is still being recorded by process <pid> on <host>; this pump checks it again next cycle`, which is not a `NEEDS COORDINATOR:` line;
 - looks at the run again in its next cycle, and checks it as usual in the first cycle after the lock is free.
 
-**A run that finishes while the pump is about to release it.** The pump takes the run's record lock before it releases a stale run, and reads the run again under it. A run Archon then shows as finished, because it ended by itself just after the pump's first look, is left alone: nothing is saved, abandoned or recorded as `interrupted`, and the pump prints one plain line (`run <id> of <task> ended while this pump looked at it, so it was not released; ...`), not `released run ...` and not a `NEEDS COORDINATOR:` line. The run is checked like any ended run in the next cycle. A run still shown as running with its process gone is released as before.
+**A run that finishes just before release.** The pump takes the record lock and checks the run again. If the run has finished, the pump leaves it alone and prints one line saying it will check the run next cycle. It neither abandons the run nor records it as `interrupted`. If the run is still running and its process is gone, the usual release rules apply.
 
 **The 30-minute bound.** Once this pump has seen a run's lock held for 30 minutes, counted from the first cycle that saw it held, the run gets the usual handling again: it is checked, and a failed check counts toward the three tries, or it is released or named as a stale run. So a recording that hangs is still escalated. A pump started later counts its 30 minutes afresh.
 

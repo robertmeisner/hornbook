@@ -4218,7 +4218,8 @@ export async function releaseStaleRun(project, runId, actor, { timeout = STATUS_
     return await withRecordLock(project, runId, async () => {
       const first = get();
       if (TERMINAL_RUN.includes(first?.status)) return { released: false, ended: true, text: `run ${runId} ended on its own (Archon shows it ${first.status}) while this pump looked at it, so hb released nothing.` };
-      const owner = first?.metadata?.execution_owner;
+      if (!ACTIVE.includes(first?.status)) return { released: false, text: `Archon reports run ${runId} as ${first?.status ?? 'unreadable'}, so hb released nothing.` };
+      const owner = first.metadata?.execution_owner;
       // The pump read its list at the start of the cycle; a run resumed by hand since then has a live owner again.
       if (owner?.host !== os.hostname() || !gone(owner.pid)) return { released: false, text: `run ${runId} is no longer shown with a gone owner process on this machine, so hb released nothing.` };
       const advice = abandonAdvice(bin, project, runId, env, timeout);

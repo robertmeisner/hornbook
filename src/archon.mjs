@@ -15,6 +15,7 @@ import { runRows, taskRuns } from '../components/backlog/lib/groom.mjs';
 import { fetchLedger, fetchRouteBranches, git as routeGit, routeBranches, staleRefs, tip as routeLedgerTip } from '../components/backlog/lib/ledger.mjs';
 import { dropUnrunBranch } from '../components/backlog/lib/run-refs.mjs';
 import { refusalOf, refusalRoutes } from '../components/backlog/lib/provider-refusal.mjs';
+import { creditsLine, creditsOf } from '../components/backlog/lib/provider-credits.mjs';
 import { guardWorkflowWrite, originRoute, pushWorkflowRefs, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBaseView } from './archon-gitconfig.mjs';
@@ -1195,6 +1196,9 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     const refusedTask = provenance?.criteriaSnapshot?.id ?? String(provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1];
     problems.unshift(`provider refused content at ${providerRefusal.step}${providerRefusal.iteration === null ? '' : ` (iteration ${providerRefusal.iteration})`}: "${providerRefusal.message}"; ${refusalRoutes({ task: refusedTask, actor, workflow: kind })}`);
   }
+  // A provider account with no credits leads the problems: every later failure follows from it (DH-2421).
+  const providerCredits = creditsOf(nodeErrors);
+  if (providerCredits) problems.unshift(creditsLine(providerCredits, actor));
   // A conflict run that handed off leads with why, ahead of the gate its hand-off failed (DH-1814).
   if (handoff) problems.unshift(`conflict hand-off: ${handoff.reason}`);
   if (kind === 'hornbook-task' && release && started.problems.length === 0) {
@@ -1324,6 +1328,7 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
     })),
     nodeErrors,
     ...(providerRefusal && { providerRefusal }),
+    ...(providerCredits && { providerCredits }),
   };
   // A credits-exhausted failure, or a limit whose reset is later than the five-minute window, is kept in the project
   // state folder by the check that first records the run: a launch-time read of the journal cannot see either later, and

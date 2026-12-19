@@ -56,6 +56,7 @@ nodes:
     hb_rounds:
       max: 3
       until_bash: node .archon/workflows/hornbook/.shared/gate.mjs settled "$ARTIFACTS_DIR"
+      stop_bash: node .archon/workflows/hornbook/.shared/gate.mjs credits-stop
       nodes:
         - id: draft
           # hb:about An AI writer drafts the task, or repairs it after the last round's review. It works from the task, the context pack and the previous round's findings.

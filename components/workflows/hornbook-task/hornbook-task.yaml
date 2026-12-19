@@ -202,6 +202,7 @@ nodes:
       max: 3
       until_bash: node .archon/workflows/hornbook/.shared/gate.mjs approved "$ARTIFACTS_DIR"
       guard_bash: node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
+      stop_bash: node .archon/workflows/hornbook/.shared/gate.mjs credits-stop
       continue_after: fix-check
       nodes:
         - id: review-head

@@ -2437,6 +2437,22 @@ const failedNode = (nodes, ids) => {
   return n ? `${n.nodeId} failed: ${n.error.replace(/\s+/g, ' ').trim().slice(0, 300)}` : null;
 };
 
+// The credits wordings of components/backlog/lib/provider-credits.mjs (DH-2421). A release copies this file apart from
+// that library, so it keeps its own copy; test/provider-credits-stop.test.mjs keeps the two equal.
+const CREDITS_WORDINGS = ['Credit balance is too low', 'Insufficient Balance', 'prepayment credits are depleted', 'You have no credits remaining', 'insufficient_quota'];
+// A round cycle's stop_bash: a step of this run that failed with a credits wording fails the round check and the cycle,
+// naming the step and only the recognised wording, so no later round starts on an empty account. It passes when the run's
+// node states cannot be read.
+function creditsStop() {
+  for (const n of runNodes() ?? []) {
+    const wording = n?.state === 'failed' && typeof n.error === 'string' ? CREDITS_WORDINGS.find((w) => n.error.includes(w)) : null;
+    if (!wording) continue;
+    console.log(`provider account has no credits at ${n.nodeId}: "${wording}"; add credits to the account or use another provider, then clear the route hold with hb run --clear-route-hold <route> --as <you>`);
+    process.exitCode = 1;
+    return;
+  }
+}
+
 // Every round's evidence must agree, and a fix must have moved HEAD; an unreadable or malformed file fails closed.
 function roundsOk(outDir) {
   const nums = (dir) => {
@@ -3944,6 +3960,7 @@ else if (cmd === 'fixed') fixed(...args);
 else if (cmd === 'post-fix') await postFixChecks(...args);
 else if (cmd === 'fix-route') await fixRoute(...args);
 else if (cmd === 'rounds-ok') roundsOk(...args);
+else if (cmd === 'credits-stop') creditsStop();
 else if (cmd === 'approved') approved(...args);
 else if (cmd === 'test-changes') testChanges(...args);
 else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));

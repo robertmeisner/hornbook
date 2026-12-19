@@ -108,6 +108,16 @@ function runNode(text, id, caller) {
   return spawnSync('bash', ['-c', bashOf(text, id)], { cwd, env: { ...env, ...caller }, encoding: 'utf8', windowsHide: true });
 }
 
+test('the gate keeps the same credits wordings as the shared recogniser, insufficient_quota among them', async () => {
+  const { CREDITS_WORDINGS, creditsOf } = await import('../components/backlog/lib/provider-credits.mjs');
+  const copy = fs.readFileSync(GATE, 'utf8').match(/^const CREDITS_WORDINGS = (\[.*\]);$/m)?.[1];
+  assert.ok(copy, 'gate.mjs has no CREDITS_WORDINGS line');
+  assert.deepEqual(JSON.parse(copy.replaceAll("'", '"')), CREDITS_WORDINGS);
+  assert.ok(CREDITS_WORDINGS.includes('insufficient_quota'));
+  assert.deepEqual(creditsOf({ review: 'exit code 1', implement: CREDITS }), { step: 'implement', wording: 'You have no credits remaining' });
+  assert.equal(creditsOf({ implement: "you've hit your usage limit; purchase more credits" }), null);
+});
+
 const cycles = [
   { workflow: 'hornbook-groom', cycle: 'refine-cycle', first: 'draft', failed: 'draft-r1' },
   { workflow: 'hornbook-task', cycle: 'review-cycle', first: 'review-head', failed: 'implement' },

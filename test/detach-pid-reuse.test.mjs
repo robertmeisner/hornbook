@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { fixture } from './launch-fixture.mjs';
-import { launchDetached } from '../src/detach.mjs';
+import { freshRunStart, launchDetached } from '../src/detach.mjs';
 import { deliveryLinesOf, launchLine, resolveTaskLaunch } from '../src/archon.mjs';
-import { beginTaskAttempt, handoffTaskAttempt } from '../src/task-launch.mjs';
+import { beginTaskAttempt, handoffTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
 
 // Gate both status replies on the supervisor processing the print, not on a delay.
 function engine(real, guess, print) {
@@ -62,7 +62,7 @@ function engine(real, guess, print) {
   const reply = () => send({ ...row, id: arg });
   if (!print) reply();
   const verbose = opts.includes('--verbose');
-  if (verbose && has('verbose')) { mark('next', arg); reply(); }
+  if (verbose && has('verbose')) { if (!has('next')) mark('next', arg); reply(); }
   mark(verbose ? 'verbose' : 'confirm');
   when(() => has('printed'), reply);
 }
@@ -86,6 +86,15 @@ async function exercise(t, print) {
     if (fs.existsSync(f('child'))) await wait('ended');
   }
 }
+
+test('reused pid: a run can start at launch, but not before its owner', () => {
+  const start = '2026-12-19T12:00:00.050Z';
+  const at = Date.parse(start);
+  assert.ok(freshRunStart(start, at, at));
+  assert.equal(freshRunStart(start, at, at + 1), false);
+  assert.equal(freshRunStart(start, at + 1), false);
+  assert.equal(freshRunStart('2027-02-30T12:00:00.050Z', at), false);
+});
 
 test('reused pid: skip each ineligible row and ambiguous active pair before confirming', async t => {
   const { started, real } = await exercise(t, false);
@@ -116,7 +125,8 @@ test('saved attempt', async t => {
   const resolve = rows => resolveTaskLaunch(p, task, 'codex:w1', () => rows, { named: old });
   const collision = { ...row, id: old, user_message: 'DH-2' };
   await t.test('unresolved: preserve and retry', () => {
-    for (const rows of [[collision], [row, { ...row, id: old }], [row, { ...collision, status: 'running' }]]) {
+    for (const rows of [[collision], [row, { ...row, id: old }], [row, { ...collision, user_message: null }],
+      [row, { ...collision, status: 'running' }]]) {
       const { pending } = resolve(rows);
       assert.match(pending, /preserve.*verify.*retry hb deliver/i);
       assert.ok(fs.existsSync(attempt.file));
@@ -124,6 +134,16 @@ test('saved attempt', async t => {
   });
   assert.equal(resolve([row, collision]).row?.id, real);
   assert.equal(resolve([]).pending, undefined);
+  // Exercise the other task's real exclusive admission against the same saved evidence.
+  const retry = beginTaskAttempt(p, task, workflow, task, [], attempt.log);
+  handoffTaskAttempt(retry, process.pid, true);
+  const release = takeTaskLaunchLock(p, 'DH-2', 'codex:w1', 'delivery', { remainingMs: () => 30000, read(dir, args) {
+    assert.equal(dir, p);
+    assert.deepEqual(args, ['workflow', 'runs', ...(args.includes('--all') ? ['--all'] : []), '--limit', '1000']);
+    return { runs: [row, collision], total: 2 };
+  } });
+  release();
+  assert.equal(fs.existsSync(retry.file), false);
 });
 
 test('a corrected launch is one delivery attempt', () => {

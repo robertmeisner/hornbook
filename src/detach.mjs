@@ -642,6 +642,15 @@ const readStdin = () => new Promise((resolve, reject) => {
   process.stdin.on('error', reject);
 });
 
+// Archon 0.19 lists host, pid and optional uid. OS process starts are dates on Windows and macOS,
+// but Linux boot ticks are not comparable with a run timestamp.
+export function freshRunStart(start, launchedAt, ownerStart) {
+  if (typeof start !== 'string') return false;
+  const time = Date.parse(start);
+  if (!Number.isFinite(time) || time < launchedAt || time < ownerStart) return false;
+  return new Date(time).toISOString() === start.replace(/(T\d\d:\d\d:\d\d)Z$/, '$1.000Z');
+}
+
 // The supervisor: runs the workflow, names it in the launch line, keeps its log alive, enforces the spend limits and, once
 // Archon exits, records the ended run through the verified check. Its log is also where a wait reads its heartbeats and
 // diagnostics.
@@ -797,11 +806,8 @@ export async function supervise() {
       if (owner?.host !== os.hostname() || owner.pid !== child.pid) return false;
       if (argv) return true; // Recovery keeps its existing identity rules.
       if (!row.id || typeof row.id !== 'string' || row.workflow_name !== workflow || !ACTIVE.includes(row.status)) return false;
-      const start = row.started_at;
-      if (typeof start !== 'string' || !(Date.parse(start) >= launchedAt) || new Date(start).toISOString() !== start) return false;
-      // Archon 0.19 lists host, pid and optional uid. Linux processStart returns boot ticks, not a date.
       if (process.platform !== 'linux') ownerStart ??= Date.parse(processStart(child.pid));
-      return !(ownerStart > Date.parse(start));
+      return freshRunStart(row.started_at, launchedAt, ownerStart);
     });
     if (mine.length === 1) nameRun(mine[0].id, !argv);
   };

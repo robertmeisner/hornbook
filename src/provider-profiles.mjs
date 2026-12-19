@@ -5,16 +5,17 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CLAUDE_STRIPPED, HB_VAR, claudeEnv } from './claude-config.mjs';
+import { CLAUDE_STRIPPED, HB_VAR, claudeAccountFile, claudeEnv } from './claude-config.mjs';
 import { DEEPSEEK, PROVIDER_SELECTION, deepseekRelease, parseNodes, providerProfileFacts } from './models.mjs';
 import { exists, sha256, writeFile } from './util.mjs';
 import { workflowLayout } from './names.mjs';
 
 export { PROVIDER_SELECTION };
 
+const profileHome = (env) => env.HOME || os.homedir();
 export function profileFolder(value, env) {
   if (!value.startsWith('~/')) return value;
-  const home = env.HOME || os.homedir();
+  const home = profileHome(env);
   if (!path.isAbsolute(home)) throw new Error('Cannot resolve provider profile folder without an absolute home directory');
   return path.join(home, value.slice(2));
 }
@@ -34,7 +35,7 @@ const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { retu
 const readJsonFile = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 const jwtClaims = (jwt) => { try { return JSON.parse(Buffer.from(String(jwt).split('.')[1], 'base64url').toString('utf8')); } catch { return null; } };
 const IDENTITY = {
-  claude: (dir) => readJsonFile(path.join(dir, '.claude.json'))?.oauthAccount?.accountUuid,
+  claude: (file) => readJsonFile(file)?.oauthAccount?.accountUuid,
   codex: (dir) => {
     const t = readJsonFile(path.join(dir, 'auth.json'))?.tokens;
     const claims = jwtClaims(t?.id_token);
@@ -42,8 +43,8 @@ const IDENTITY = {
   },
 };
 const IDENTITY_SOURCE = { claude: '.claude.json (oauthAccount.accountUuid)', codex: 'auth.json (tokens.account_id, or OPENAI_API_KEY for an API-key login)' };
-const folderAccountId = (provider, dir) => {
-  const identity = IDENTITY[provider](dir);
+const folderAccountId = (provider, from) => {
+  const identity = IDENTITY[provider](from);
   return typeof identity === 'string' && identity ? sha256(`${provider}-account\0${identity}`) : null;
 };
 // A Codex home logged in with `codex login --with-api-key` holds the key and no tokens: it is named by a digest of the
@@ -69,8 +70,12 @@ export function resolveAccounts(id, profile, env = process.env) {
   if (claude?.claudeConfigDir) {
     const dir = profileFolder(claude.claudeConfigDir, env);
     if (!isDir(dir)) throw unavailable(id, `its Claude account folder ${dir} does not exist`);
-    const accountId = folderAccountId('claude', dir);
-    if (!accountId) throw unavailable(id, `its Claude account folder ${dir} names no account in ${IDENTITY_SOURCE.claude}, so the account behind the folder cannot be established`);
+    // The file Claude Code reads for the run; the default folder falls back to the file inside it, which older sign-ins wrote.
+    const file = claudeAccountFile(dir, profileHome(env));
+    const inner = path.join(dir, '.claude.json');
+    const accountId = folderAccountId('claude', file) ?? (file === inner ? null : folderAccountId('claude', inner));
+    const source = file === inner ? IDENTITY_SOURCE.claude : `${file} or ${inner} (oauthAccount.accountUuid)`;
+    if (!accountId) throw unavailable(id, `its Claude account folder ${dir} names no account in ${source}, so the account behind the folder cannot be established`);
     accounts.push({ provider: 'claude', mode: 'config-dir', reference: dir, accountId });
   }
   if (claude?.apiKeyEnv?.anthropic) {

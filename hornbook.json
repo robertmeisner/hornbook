@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.683",
+  "version": "0.12.686",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -227,6 +227,17 @@
             }
           }
         }
+      },
+      "davero-api-key": {
+        "modelSet": "work-claude",
+        "modelClass": "frontier",
+        "accounts": {
+          "claude": {
+            "apiKeyEnv": {
+              "anthropic": "HB_DAVERO_ANTHROPIC_API_KEY"
+            }
+          }
+        }
       }
     },
     "allowed": [
@@ -236,7 +247,8 @@
       "claude-api",
       "pi",
       "codex",
-      "pi-openai"
+      "pi-openai",
+      "davero-api-key"
     ],
     "failover": false
   }

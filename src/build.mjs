@@ -313,6 +313,8 @@ export function checkGateRules(name, yaml) {
 // continue_after node, and each check and the final node fail at once when the guard fails. Such a loop also stops at
 // its first failed round: after round 1 each check runs only when the previous check printed `open`, so a failed or
 // settled check skips every later check instead of running and failing again.
+// An optional stop_bash runs first in each check and in the final node and fails it at once with its own output, without
+// changing how the rounds wait on each other: the shipped cycles stop on a provider account with no credits (DH-2421).
 // A resuming node may also carry `hb_fresh_twin: <route node> <resume value> <fresh value>` (DH-744). Archon's context.resume is
 // static, so from round 2 on the node is emitted twice: the resuming one runs when the route node's output is the resume value,
 // and a fresh twin <id>-fresh-rN when it is the fresh value. A node that depends on it waits on both (a skipped node's output is
@@ -346,6 +348,8 @@ export function expandRounds(text, name) {
     const key = (k) => body.find((l) => new RegExp(`^      ${k}: `).test(l))?.replace(new RegExp(`^      ${k}: `), '').trim();
     const guard = key('guard_bash');
     const cont = key('continue_after');
+    const stop = key('stop_bash');
+    const stopLine = stop ? [`      ${stop} || exit 1`] : [];
     const nodesAt = body.findIndex((l) => /^      nodes:\s*$/.test(l));
     if (!Number.isInteger(max) || max < 1 || !until || nodesAt < 0) throw new Error(`${name}: ${cycle}: hb_rounds needs max, until_bash and nodes`);
     // Inner nodes, shifted from 8 to 2 spaces.
@@ -434,10 +438,10 @@ export function expandRounds(text, name) {
         if (split) emit(`${n.id}-fresh-r${r}`, n.lines.with(n.resume, '    context: fresh'), n.twin.freshValue);
       }
       out.push(`  - id: ${cycle}-check-r${r}`, ...notes, `    depends_on: [${[...leaves.map((l) => `${l}-r${r}`), ...(r > 1 ? [`${cycle}-check-r${r - 1}`] : [])].join(', ')}]`,
-        '    trigger_rule: all_done', ...(guard && cont && r > 1 ? [`    when: "$${cycle}-check-r${r - 1}.output == 'open'"`] : []), '    bash: |', ...(guard ? [`      if ! ${guard}; then echo failed; exit 1; fi`] : []),
+        '    trigger_rule: all_done', ...(guard && cont && r > 1 ? [`    when: "$${cycle}-check-r${r - 1}.output == 'open'"`] : []), '    bash: |', ...stopLine, ...(guard ? [`      if ! ${guard}; then echo failed; exit 1; fi`] : []),
         `      if ${until}; then echo settled; else echo open; fi`, '');
     }
-    out.push(`  - id: ${cycle}`, ...notes, `    depends_on: [${cycle}-check-r${max}]`, '    trigger_rule: all_done', '    bash: |',
+    out.push(`  - id: ${cycle}`, ...notes, `    depends_on: [${cycle}-check-r${max}]`, '    trigger_rule: all_done', '    bash: |', ...stopLine,
       ...(guard ? [`      if ! ${guard}; then echo "${cycle} stopped: a round failed"; exit 1; fi`] : []),
       `      if ${until}; then echo "${cycle} settled"; else echo "${cycle} reached its limit of ${max} rounds without settling"; exit 1; fi`, '');
     i = end;

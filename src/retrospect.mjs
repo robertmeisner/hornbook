@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { taskIdOf } from './suggestions.mjs';
 import { oneLine } from '../components/backlog/lib/jev.mjs';
+import { creditsOf } from '../components/backlog/lib/provider-credits.mjs';
 import { readActive, readRelease, releaseJev } from './project.mjs';
 import { exists, readJson, writeFile, writeJson } from './util.mjs';
 import { statePath, currentWorkflow } from './names.mjs';
@@ -76,6 +77,9 @@ const PROVIDER_ERRORS = [
   ['cost-cap', /exceeded cost cap/i],
 ];
 function providerError(record) {
+  // An account with no credits comes first; only its recognised wording is kept, as the route hold keeps it (DH-2421).
+  const credits = creditsOf(record.nodeErrors);
+  if (credits) return { cls: 'credits', error: `${credits.step}: ${credits.wording}` };
   const errors = Object.values(record.nodeErrors ?? {}).filter((e) => typeof e === 'string');
   for (const [cls, pattern] of PROVIDER_ERRORS) {
     const error = errors.find((e) => pattern.test(e));

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import tty from 'node:tty';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
+import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { agentSession, testRun, workflowStep } from './agent-session.mjs';
 export { agentSession, personNameRefusal, workflowStep } from './agent-session.mjs';
 import { hbId, releaseOrder } from './changes.mjs';
@@ -49,16 +50,17 @@ export function integrationBranch(project, env = process.env) {
   return list.ok ? /^branch refs\/heads\/(.+)$/m.exec(list.stdout.split(/\n\s*\n/)[0])?.[1] ?? null : null;
 }
 
-// The project's release on that branch, from the local branch and from origin's as of the last fetch (nothing is
-// fetched): [{ name, release, builder, activatedBy, contained, fetched }]. contained: this checkout has that commit.
-export function upstreamReleases(project, branch) {
+// The project's release on that branch, from the local branch and from the route's tracking ref as of the last fetch
+// (origin's by default; nothing is fetched): [{ name, ref, commit, release, builder, activatedBy, contained, fetched }].
+// contained: this checkout has that commit.
+export function upstreamReleases(project, branch, route = originRoute) {
   if (!branch) return [];
   const localGit = (...args) => run('git', args, {
     cwd: project, allowFail: true, env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
   });
   const out = [];
   const files = STATE_DIRS.map((dir) => `${dir}/active.json`);
-  for (const [ref, name, fetched] of [[`refs/heads/${branch}`, branch, false], [`refs/remotes/origin/${branch}`, `origin/${branch}`, true]]) {
+  for (const [ref, name, fetched] of [[`refs/heads/${branch}`, branch, false], [route.ref(branch), `${route.alias}/${branch}`, true]]) {
     const unavailable = () => new Error(`cannot read activation from ${name}; make its Git objects available locally and retry; nothing was written`);
     const tree = localGit('ls-tree', '--full-tree', ref, '--', ...files);
     if (!tree.ok) {
@@ -77,9 +79,24 @@ export function upstreamReleases(project, branch) {
     let a = null;
     try { a = shown.ok ? JSON.parse(shown.stdout) : null; } catch { a = null; }
     if (!a?.release) continue;
-    out.push({ name, release: a.release, builder: a.builder ?? null, activatedBy: a.activatedBy ?? null, fetched, contained: localGit('merge-base', '--is-ancestor', ref, 'HEAD').ok });
+    const commit = localGit('rev-parse', '--short', ref).stdout.trim();
+    out.push({ name, ref, commit, release: a.release, builder: a.builder ?? null, activatedBy: a.activatedBy ?? null, fetched, contained: localGit('merge-base', '--is-ancestor', ref, 'HEAD').ok });
   }
   return out;
+}
+
+// The launch's behind check (DH-2420): the integration branch, locally and at the route's tracking ref, against this
+// checkout's active release. behind: the first of them holding another release this checkout lacks, made by this hb
+// or an older one, else null; line: the preflight's line for the ref it compared, or null when it compared none.
+export function integrationRelease(project, branch, release, me, route = originRoute) {
+  const upstream = upstreamReleases(project, branch, route);
+  const newer = upstream.find((u) => !u.contained && u.release !== release && releaseOrder(me, u) !== 'newer');
+  if (newer) {
+    const why = `this checkout is behind ${newer.name}; it holds release ${release ?? 'none'}, ${newer.name} holds ${newer.release} at ${newer.commit}, which this checkout lacks; bring it up to date and retry`;
+    return { behind: why, line: `unmet: integration release: ${why}` };
+  }
+  const shown = upstream.find((u) => u.fetched) ?? upstream[0];
+  return { behind: null, line: shown ? `integration release: this checkout holds ${release ?? 'none'} and is not behind ${shown.name} (${shown.release} at ${shown.commit})` : null };
 }
 
 export function pendingIntegrationRelease(project, branch, release, me) {
@@ -88,8 +105,7 @@ export function pendingIntegrationRelease(project, branch, release, me) {
 }
 
 function upstreamHasCurrentWorkflows(project, target) {
-  const ref = target.fetched ? `refs/remotes/${target.name}` : `refs/heads/${target.name}`;
-  const shown = showState((spec) => git(project, 'show', spec), ref, 'ledger.json');
+  const shown = showState((spec) => git(project, 'show', spec), target.ref, 'ledger.json');
   if (!shown.ok) return false;
   try {
     const ledger = JSON.parse(shown.stdout);

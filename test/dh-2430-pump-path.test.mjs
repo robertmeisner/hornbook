@@ -1,0 +1,89 @@
+// DH-2430: a pump started from systemd gets systemd's PATH and can lose the person's tools. The pump records the commands
+// its checks and lanes need that its own PATH lacks (missingCommands), and hb doctor warns about a live pump that lists any.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { doctor } from '../src/doctor.mjs';
+import { observePump } from '../src/pump-status.mjs';
+import { git } from '../src/util.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+process.env.HB_FETCH_WINDOW = '0';
+
+const ACTOR = 'claude:coordinator';
+const NOW = '2000-01-01T00:00:00.000Z';
+// Loaded apart so a build without src/pump-path.mjs fails the assertion on it, not the whole file's import.
+const { neededCommands } = await import('../src/pump-path.mjs').catch(() => ({}));
+const posix = process.platform !== 'win32';
+let n = 0;
+// A scratch git project; `lfs` puts one Git LFS tracked file in its index, `checks` writes a manifest.
+function project({ lfs = false, checks = null } = {}) {
+  const dir = path.join(TEST_TMP, `project-${n++}`);
+  assert.ok(git(TEST_TMP, 'init', '-q', dir).ok);
+  if (checks) fs.writeFileSync(path.join(dir, 'hornbook.json'), JSON.stringify({ name: 'scratch', version: '1.0.0', checks }));
+  if (lfs) {
+    fs.writeFileSync(path.join(dir, '.gitattributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n');
+    fs.writeFileSync(path.join(dir, 'a.bin'), 'x');
+    assert.ok(git(dir, 'add', '.gitattributes', 'a.bin').ok);
+  }
+  return dir;
+}
+// A folder of stub executables, one file per name.
+function bin(...names) {
+  const dir = path.join(TEST_TMP, `bin-${n++}`);
+  fs.mkdirSync(dir);
+  for (const name of names) fs.writeFileSync(path.join(dir, name), '#!/bin/sh\n', { mode: 0o755 });
+  return dir;
+}
+const io = { max: () => 14, runs: () => [], recorded: () => new Map(), refining: () => [], launches: () => ({ tasks: [], unnamed: [] }),
+  brief: () => ({ claims: [], next: [], delegations: [], settings: { pumpConfirm: { value: true, source: 'default' } }, decisions: [] }),
+  propose: () => ({ ids: [], free: 0 }), verifying: () => [], holds: () => [], start: () => ({ noWork: 'nothing' }),
+  roles: () => ({ coordinator: ACTOR, po: ACTOR, version: 'a'.repeat(64), material: 0 }), claim() { throw new Error('nothing is claimed here'); },
+  poolWaiting: () => [], fastLane: () => false };
+// The status the pump wrote when it took its lock, for a pump whose PATH is `PATH`.
+async function recorded(dir, PATH) {
+  const file = path.join(dir, '.hornbook', 'monitor', 'pump-status.json');
+  let atStart;
+  await observePump(dir, ACTOR, { env: { PATH }, say: () => {}, sleep: async () => {}, drift: () => { atStart ??= JSON.parse(fs.readFileSync(file, 'utf8')); return { release: 'hornbook-0.0.1', fingerprint: 'x' }; },
+    lock: async () => async () => {}, io, once: true });
+  return atStart;
+}
+
+test('the pump records the commands it cannot find on its PATH', { skip: !posix }, async () => {
+  const dir = project({ lfs: true });
+  assert.deepEqual((await recorded(dir, bin('git', 'node'))).missingCommands, ['git-lfs']);
+  assert.deepEqual((await recorded(dir, bin('git', 'node', 'git-lfs'))).missingCommands, []);
+  // A file that is not executable is not a command.
+  const plain = bin('git', 'node');
+  fs.writeFileSync(path.join(plain, 'git-lfs'), 'x', { mode: 0o644 });
+  assert.deepEqual((await recorded(dir, plain)).missingCommands, ['git-lfs']);
+});
+
+test('the command list follows the project', () => {
+  assert.equal(typeof neededCommands, 'function', 'src/pump-path.mjs exports neededCommands');
+  const plain = project({ checks: { test: 'npm test', lint: 'pnpm lint' } });
+  assert.deepEqual(neededCommands(plain), ['git', 'node', 'npm', 'pnpm']);
+  assert.deepEqual(neededCommands(project({ lfs: true, checks: { test: 'npm test' } })), ['git', 'git-lfs', 'node', 'npm']);
+  // No manifest, or checks declared none: git and node only.
+  assert.deepEqual(neededCommands(project()), ['git', 'node']);
+  assert.deepEqual(neededCommands(project({ checks: 'none' })), ['git', 'node']);
+});
+
+test('doctor warns about a live pump that lists missing commands', () => {
+  const dir = path.join(TEST_TMP, 'doctor');
+  fs.mkdirSync(dir);
+  const status = (over) => ({ schema: 1, pid: process.pid, phase: 'sleeping', lastCycleAt: NOW, phaseAt: NOW, builds: 14, grooms: 2, land: true, held: [], ...over });
+  const lines = (pumpStatus, pumpHolder) => doctor(dir, {
+    external: { projects: () => [], spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 5, dayTokens: 1000 }), load: () => ({ load15: 0, cores: 20 }), running: () => 0, pumpStatus: () => pumpStatus, pumpHolder },
+  }).warnings.filter((w) => w.startsWith('pump:'));
+  const found = lines(status({ missingCommands: ['git-lfs', 'pnpm'] }));
+  assert.equal(found.length, 1, String(found));
+  assert.ok(found[0].includes('git-lfs') && found[0].includes('pnpm'), found[0]);
+  assert.ok(found[0].includes('docs/guide/pump-detach.md#'), found[0]);
+  assert.deepEqual(lines(status({ missingCommands: [] })), []);
+  assert.deepEqual(lines(status({})), []);
+  assert.deepEqual(lines(status({ missingCommands: ['git-lfs'], phase: 'ended' })), []);
+  assert.deepEqual(lines(status({ missingCommands: ['git-lfs'] }), null), []);
+  assert.deepEqual(lines(status({ missingCommands: ['git-lfs'], pid: 2 ** 22 + 7 })), []);
+});

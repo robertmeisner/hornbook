@@ -85,7 +85,8 @@ Workflows repeat work in two ways.
 - an inner node such as `draft` appears once per round, as `draft-r1`, `draft-r2` and `draft-r3`;
 - each round ends with a check node, `<loop>-check-r<n>`, such as `refine-cycle-check-r1`, which prints `settled` or `open`, or `failed` when the round's own guard fails (as `hornbook-task` prints when a round failed);
 - a round starts only when the previous check printed `open`, so the rounds after a settled one show as skipped, and a `failed` check stops the loop before any later round's work;
-- a final node named after the loop, such as `refine-cycle`, prints `refine-cycle settled`, or fails with `refine-cycle reached its limit of 3 rounds without settling` when no round settled.
+- a final node named after the loop, such as `refine-cycle`, prints `refine-cycle settled`, or fails with `refine-cycle reached its limit of 3 rounds without settling` when no round settled;
+- an optional `stop_bash` runs first in each check node and in the final node and fails them with its own output, without changing how the rounds wait on each other: both shipped cycles use `gate.mjs credits-stop`, so a step that failed because the provider account has no credits stops the loop and names that instead of the round limit.
 
 Each round's first node also waits on whatever the loop itself waits on. `hb_later_after: [<node>, ...]` on that first node adds outer nodes it waits on from round 2 on only, as `draft` does with `baseline-check`. So when a node before the loop fails, every round is skipped. The check nodes still run and print `open`, and the final loop node then fails with the limit message. In that case the limit message is a result, not the cause: look for the first failed node.
 

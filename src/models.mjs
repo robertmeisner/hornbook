@@ -295,12 +295,14 @@ function compileProfile(id, def, mapping, models, table) {
   const providers = [...new Set(picks.map((pick) => pick.provider))];
   const deepseek = deepseekRelease(models);
   const workClaude = def.modelSet === 'work-claude';
-  const subscription = providers.includes('claude') && !deepseek && !workClaude;
   const accounts = def.accounts ?? {};
+  // The named account, not the set, picks the route (DH-2422): a Claude API key runs a mapping or any shipped set on it.
+  const apiKey = providers.includes('claude') && !deepseek && Boolean(accounts.claude?.apiKeyEnv?.anthropic);
+  const subscription = providers.includes('claude') && !deepseek && !workClaude && !apiKey;
   const compiled = {};
   if (deepseek) {
     if (accounts.claude !== undefined) fail('a DeepSeek profile authenticates with DEEPSEEK_API_KEY, so it takes no accounts.claude reference');
-  } else if (workClaude) {
+  } else if (workClaude || apiKey) {
     if (accounts.claude?.claudeConfigDir !== undefined) fail('the work-claude set uses the API route, so it excludes accounts.claude.claudeConfigDir');
     if (!accounts.claude?.apiKeyEnv?.anthropic) fail('the work-claude set requires accounts.claude.apiKeyEnv.anthropic');
     compiled.claude = { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: accounts.claude.apiKeyEnv.anthropic } } };

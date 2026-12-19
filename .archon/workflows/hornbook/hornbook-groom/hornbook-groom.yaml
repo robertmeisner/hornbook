@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.683 2e1539afc85c41a729161b9ea37e8ef43ac6f8b7f9275fdd258161eeccdc477e
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.686 79134dcc01245d3682f583391687b3baae055e557e9c5606b39263448aa37dcd
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-groom "$ARGUMENTS"
 
   - id: load
@@ -446,6 +446,7 @@ nodes:
     depends_on: [save-synthesis-r1]
     trigger_rule: all_done
     bash: |
+      node .archon/workflows/hornbook/.shared/gate.mjs credits-stop || exit 1
       if node .archon/workflows/hornbook/.shared/gate.mjs settled "$ARTIFACTS_DIR"; then echo settled; else echo open; fi
 
   # refine-cycle: round 2 of 3
@@ -1104,6 +1105,7 @@ nodes:
     depends_on: [save-synthesis-r2, refine-cycle-check-r1]
     trigger_rule: all_done
     bash: |
+      node .archon/workflows/hornbook/.shared/gate.mjs credits-stop || exit 1
       if node .archon/workflows/hornbook/.shared/gate.mjs settled "$ARTIFACTS_DIR"; then echo settled; else echo open; fi
 
   # refine-cycle: round 3 of 3
@@ -1762,6 +1764,7 @@ nodes:
     depends_on: [save-synthesis-r3, refine-cycle-check-r2]
     trigger_rule: all_done
     bash: |
+      node .archon/workflows/hornbook/.shared/gate.mjs credits-stop || exit 1
       if node .archon/workflows/hornbook/.shared/gate.mjs settled "$ARTIFACTS_DIR"; then echo settled; else echo open; fi
 
   - id: refine-cycle
@@ -1770,6 +1773,7 @@ nodes:
     depends_on: [refine-cycle-check-r3]
     trigger_rule: all_done
     bash: |
+      node .archon/workflows/hornbook/.shared/gate.mjs credits-stop || exit 1
       if node .archon/workflows/hornbook/.shared/gate.mjs settled "$ARTIFACTS_DIR"; then echo "refine-cycle settled"; else echo "refine-cycle reached its limit of 3 rounds without settling"; exit 1; fi
 
   # No approval node: Archon cannot record who approved, and the coordinator adjudicates first.
@@ -1782,7 +1786,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.683 2e1539afc85c41a729161b9ea37e8ef43ac6f8b7f9275fdd258161eeccdc477e
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.686 79134dcc01245d3682f583391687b3baae055e557e9c5606b39263448aa37dcd
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"
   - id: final-gate # hb:gate

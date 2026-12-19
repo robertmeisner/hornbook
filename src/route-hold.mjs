@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { CREDITS_WORDINGS, creditsWording } from '../components/backlog/lib/provider-credits.mjs';
 import { claudeConfig, claudeEnv } from './claude-config.mjs';
 import { chargeMode } from './limits.mjs';
 import { deepseekRelease, keyNeeds, parsedModels, parseNodes } from './models.mjs';
@@ -16,9 +17,8 @@ import { readJson, writeJsonAtomic } from './util.mjs';
 // A usage-limit or 429 failure holds its route for the "few minutes" the failures were seen in, unless its text names a
 // later reset time.
 export const HOLD_MS = 5 * 60 * 1000;
-// The wordings this project's run records show for an empty provider balance. They stay held until cleared, because a
-// balance does not refill on a timer. A broader match would also catch Codex's "purchase more credits" usage-limit text.
-export const CREDITS_WORDINGS = ['Credit balance is too low', 'Insufficient Balance', 'prepayment credits are depleted', 'You have no credits remaining'];
+// The wordings for an empty provider balance live in the one recogniser the run check, continuation and retrospective share.
+export { CREDITS_WORDINGS };
 // A 429 is matched by its status wording, never by a bare number: a token count or a date that happens to contain 429
 // holds nothing. A provider may quote the status in a JSON message, where the keyword's quotes are escaped (`\"code\": 429`).
 const TOO_MANY = /\b(?:http|status|code|error)["'\\]{0,2}\s*[:=]?\s*429\b|\b429\s+(?:too many requests|resource exhausted|rate[ -]?limit(?:ed)?)\b/i;
@@ -97,14 +97,14 @@ function resetTime(text) {
 // What one recorded failure says: a credits hold, or a limit with an optional reset time. null for any other error.
 export function classifyFailure(text) {
   const t = String(text ?? '');
-  if (CREDITS_WORDINGS.some((w) => t.includes(w))) return { kind: 'credits', reset: null };
+  if (creditsWording(t)) return { kind: 'credits', reset: null };
   if (!TOO_MANY.test(t) && !USAGE_LIMIT.test(t)) return null;
   return { kind: 'limited', reset: resetTime(t) };
 }
 
 // Provider errors may echo credentials or paths; keep only the recognised failure wording.
 function failureLabel(error, kind) {
-  if (kind === 'credits') return CREDITS_WORDINGS.find((wording) => error.includes(wording)) ?? '';
+  if (kind === 'credits') return creditsWording(error) ?? '';
   return TOO_MANY.test(error) ? 'HTTP 429' : '';
 }
 

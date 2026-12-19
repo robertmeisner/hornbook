@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git } from './ledger.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
+import { creditsLine, creditsOf } from './provider-credits.mjs';
 import { refusalOf, refusalRoutes } from './provider-refusal.mjs';
 
 // A hornbook-task run recorded interrupted (by its record or a journal line) whose implement step wrote neither
@@ -63,6 +64,9 @@ export function stoppedContinuation(project, { id, version, claim, decisions = [
   // A refused source is never retried by delivery itself: the coordinator picks a route (DH-1721).
   const refusal = refusalOf(record.nodeErrors);
   if (refusal) return blocked(`the source run stopped on a provider refusal at ${refusal.step}: "${refusal.message}"; ${refusalRoutes({ task: id, actor })}`, run, `hb run hornbook-task --task ${id} --as ${actor}`);
+  // A source that found no credits is blocked on the account, not on its stop evidence, which it never wrote (DH-2421).
+  const credits = creditsOf(record.nodeErrors);
+  if (credits) return blocked(`the source run stopped because the ${creditsLine(credits, actor)}`, run, `hb run hornbook-task --task ${id} --as ${actor}`);
   let stop, diagnostic;
   try {
     diagnostic = read(path.join(artifacts, 'implement-diagnostic.json'));

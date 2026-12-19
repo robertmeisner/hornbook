@@ -22,7 +22,7 @@ test('local wake signals only actionable changes and simulation is isolated', as
   appendEvent(project, { kind: 'lane', state: 'checks passed' });
   assert.equal(cli('--simulate').stdout.trim(), 'SIMULATED: ' + notice);
   assert.equal(cli(...args).stdout.trim(), 'LOCAL: ' + notice);
-  assert.equal(cli(...args, '--message', 'other').status, 1);
+  assert.equal(cli(...args, '--message', 'other').status, 2);
 });
 
 async function fixture(name) {

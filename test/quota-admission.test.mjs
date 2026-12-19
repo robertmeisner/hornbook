@@ -59,6 +59,7 @@ test('READY delivery checks the build before claim and forwards an explicit over
     task: (_, [cmd]) => {
       if (cmd === 'claim') calls.push(cmd);
       const base = { ledger: 'l', version: 'v' };
+      if (cmd === 'history') return { ...base, history: [] };
       if (cmd === 'show') return { ...base, meta: { coordinator: actor }, sections: {} };
       return { ...base, stage: calls.length ? 'IMPLEMENTING' : 'READY', claim: calls.length ? { actor: { id: actor } } : null, open: { task: [], code: [] }, children: [] };
     },

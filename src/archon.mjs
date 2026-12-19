@@ -133,9 +133,9 @@ function claudeLaunch(release, plain, archon = release?.archon) {
   return { config, line: config?.source === HB_VAR ? claudeConfigLine(config, claudeEnv(config, plain).removed) : null };
 }
 
-// The Archon environment and Claude config folder of a launch. A hornbook-integrate launch of a release that binds no model
-// to it (unbound) starts no Claude step and its host checks may need the variables, so it keeps the plain environment and
-// prints no folder line; it still records the folder in force, like any other launch of an applying release.
+// The Archon environment and Claude config folder of a launch. A launch of a model-free workflow (unbound, see modelFree)
+// starts no AI step and its host checks may need the variables, so it keeps the plain environment and prints no folder
+// line; it still records the folder in force, like any other launch of an applying release.
 export function launchEnv(release, plain, unbound, archon = release?.archon) {
   const claude = unbound ? { config: claudeConfig(archon, plain), line: null } : claudeLaunch(release, plain, archon);
   return { claude, env: unbound ? plain : runEnv(release, plain, archon) };
@@ -2624,6 +2624,13 @@ export function writeWorkflowSource(project, release, workflow, { level = null, 
   return { dir, source: createHash('sha256').update(composed).digest('hex') };
 }
 
+// A model-free workflow asks for no model key at preflight or launch (DH-2399): its installed file renders no AI step, or it
+// is a hornbook-integrate the release maps no step for. A workflow hb cannot read keeps the key check.
+export function modelFree(project, workflow, models) {
+  if (currentWorkflow(workflow) === INTEGRATE && !Object.keys(models?.[INTEGRATE] ?? {}).length) return true;
+  try { return !workflowSteps(project, workflow).length; } catch { return false; }
+}
+
 // The AI steps the run would take, as the installed release renders them.
 // With the release, a step whose pick carries a key variable names it (the pick of a round node is its logical node's).
 export function workflowSteps(project, workflow, release, root = 'installed') {
@@ -2759,9 +2766,9 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
     lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${need.present ? 'present' : 'missing'}`);
   }
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');
-  // A launch asks for every key variable of the release, whichever workflow it runs, except a hornbook-integrate that maps no step
-  // (launchEnv skips it), so the variables no step of this workflow names are reported too. A profiled run asks for its variant's.
-  if (kind !== INTEGRATE || Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length) {
+  // A launch asks for every key variable of the release, whichever workflow it runs, except a model-free one (launchEnv skips
+  // it), so the variables no step of this workflow names are reported too. A profiled run asks for its variant's.
+  if (!modelFree(project, workflow, archonForRun?.models)) {
     for (const [name, by] of keyNeeds(selection ? selection.profile.models : release.archon?.models, selection ? null : release.archon?.modelSource)) {
       if (needs.has(name)) continue;
       const need = stepNeed({ key: name }, authState, claude.env, claude.named, claude.removed);
@@ -3148,7 +3155,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
     // credential is missing refuses in launchEnv, as before, so its launch starts no Archon read for the warning first.
     let staleBin = null;
     try { staleBin = archonBinFor(release); } catch { /* preflight or the launch names the missing tool */ }
-    const unbound = kind === INTEGRATE && !Object.keys(release.archon?.models?.[INTEGRATE] ?? {}).length;
+    const unbound = modelFree(project, workflow, selection ? selection.profile.models : release.archon?.models);
     let launchReady = true;
     try { launchEnv(release, selection ? { ...plain, ...piChildVars(selection, plain) } : plain, unbound); } catch { launchReady = false; }
     if (staleBin && launchReady) for (const s of staleRuns(project, { timeout: queryTimeout, env: plain, bin: staleBin })) {
@@ -3195,7 +3202,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // A Pi vendor's child is set from its selected source first, so the key check judges the key the run will get.
   const selectedPlain = selection ? { ...plain, ...piChildVars(selection, plain) } : plain;
   const folderPlain = selection?.configDir ? { ...selectedPlain, [HB_VAR]: selection.configDir } : selectedPlain;
-  const launchResult = launchEnv(release, folderPlain, launch && !Object.keys(archonForRun?.models?.[INTEGRATE] ?? {}).length, archonForRun);
+  const launchResult = launchEnv(release, folderPlain, modelFree(project, workflow, archonForRun?.models), archonForRun);
   const claude = selection ? { ...launchResult.claude, line: null } : launchResult.claude;
   const baseEnv = launchResult.env;
   const profiled = selection ? profileEnv(selection, baseEnv) : { env: baseEnv, removed: [] };

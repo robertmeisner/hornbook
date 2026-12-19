@@ -906,6 +906,8 @@ export async function buildRelease(dir, options = {}) {
   assertStoreSeparate(dir, userHome());
   if (!options.recovery) refuseShared(dir, 'build', options.bump ? ['--bump', options.bump] : []);
   const own = !options.recovery && ownCheckout(dir);
+  // The build in hb's own source checkout writes its guide through prepareSource, so a dry run there would write (DH-2398).
+  if (options.dryRun && own) throw new Error(`hb build --dry-run does not run in hb's own source checkout ${path.resolve(dir)}, where the build writes its guide; nothing written`);
   const saved = saveReleaseFiles(dir, own);
   try {
     if (options.bump) {
@@ -925,7 +927,7 @@ export async function buildRelease(dir, options = {}) {
 // built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
 // replaceUnactivated (hb upgrade): a build or installed folder at this id with other content, of a release no recorded state
 // ever named (neverActivated), is removed and built again, and the result names it as `replaced`; without it the id is refused.
-async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps, profileCaps, replaceUnactivated = false } = {}, own = false) {
+async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps, profileCaps, replaceUnactivated = false, dryRun = false } = {}, own = false) {
   const resolved = own ? loadManifest(dir) : undefined;
   if (own) {
     const id = releaseId(resolved);
@@ -934,8 +936,8 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     prepareSource(dir, resolved.version);
   }
   const { manifest, lock, diff } = resolved
-    ? await lockManifest(dir, resolved, { write: !recovery })
-    : await lockProject(dir, { write: !recovery });
+    ? await lockManifest(dir, resolved, { write: !recovery && !dryRun })
+    : await lockProject(dir, { write: !recovery && !dryRun });
   const limits = resolveLimits(manifest.limits, manifestName(dir));
   const id = releaseId(manifest);
   const out = path.resolve(outDir ?? statePath(dir, 'build'), id);
@@ -1220,7 +1222,7 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
     if (existing.content !== content) throw new Error(`${id} already exists with different content; bump the version`);
     return { id, dir: out, diff, unchanged: true, guideDiffers, sessionFallbacks: existing.sessionFallbacks ?? {}, ...source };
   }
-  if (!recovery) writeFile(statePath(dir, '.gitignore'), HARNESS_GITIGNORE);
+  if (!recovery && !dryRun) writeFile(statePath(dir, '.gitignore'), HARNESS_GITIGNORE);
   fs.renameSync(tmp, out);
   if (own) checkSourcePayload(out, id, manifest.version);
   return { id, dir: out, diff, unchanged: false, sessionFallbacks, ...source, ...(replaced && { replaced }) };
@@ -1252,6 +1254,15 @@ function checkRuleIds(releaseDir) {
       }
     }
   }
+}
+
+// hb build --dry-run (DH-2398): the real build, every rule included, into a scratch folder under the temporary folder (TMPDIR),
+// with no lock, state folder or release written in the project; the scratch folder goes on success and on refusal.
+export async function dryRunBuild(dir) {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-dry-run-'));
+  try {
+    return await buildRelease(dir, { outDir: scratch, dryRun: true });
+  } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
 
 export async function recoverRelease(project) {

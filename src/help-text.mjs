@@ -11,7 +11,7 @@ export const HELP = {
   init: 'hb init [--local-remote] [--as <host:name>]',
   extract: 'hb extract <folder> | hb extract --into <folder> [--component <id>]... [--key <name>]... [--policy]',
   apply: 'hb apply [--force] [--as host:name]',
-  build: 'hb build [--bump patch|minor|major]',
+  build: 'hb build [--bump patch|minor|major | --dry-run]',
   upgrade: 'hb upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as <host:name>]',
   release: 'hb release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]',
   update: 'hb update [component...]',

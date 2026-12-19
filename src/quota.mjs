@@ -107,13 +107,19 @@ function codexReading(root, now) {
   return best;
 }
 
-// The last Claude Code usage-limit report: a limit was reached, with the window and its reset time.
+// A normal Claude reply: an assistant line that is no API error and not a synthetic message.
+const claudeSuccess = (o) => o?.type === 'assistant' && !o.apiError && !o.isApiErrorMessage && o.message?.model !== '<synthetic>';
+
+// The last Claude Code usage-limit report: a limit was reached, with the window and its reset time. A normal reply
+// strictly newer than that report shows the account works again, so the reading is unknown (DH-2393).
 function claudeReading(root, now) {
   let best = null;
+  let success = 0;
   for (const { file, mtime } of recentFiles(root, now, QUOTA_CLAUDE_MAX_FILES)) {
     let rows;
     try { rows = objects(file, QUOTA_CLAUDE_TAIL_BYTES); } catch { continue; }
     for (const o of rows) {
+      if (claudeSuccess(o)) { success = Math.max(success, Date.parse(o.timestamp ?? '') || mtime); continue; }
       const info = o?.apiErrorParams?.rate_limit_info ?? o?.quotaLimits;
       if (!info || (o.apiError !== 'usage_limit_reached' && info.status !== 'rejected')) continue;
       const observed = Date.parse(o.timestamp ?? '') || mtime;
@@ -125,7 +131,7 @@ function claudeReading(root, now) {
       }
     }
   }
-  return best;
+  return best && success > best.observed ? null : best;
 }
 
 function rowOf(account, reading, now) {
@@ -157,7 +163,7 @@ export function readQuota({ env = process.env, now = Date.now() } = {}) {
 export function quotaLine(row) {
   if (!row || row.unknown) return `${row?.account ?? 'unknown'} unknown`;
   const used = row.atLimit ? 'at limit' : `${row.usedPercent}% used`;
-  return `${row.account} ${used}, ${row.remainingPercent}% remaining, window ${row.window}, reset ${row.reset}`;
+  return `${row.account} ${used}, ${row.remainingPercent}% remaining, window ${row.window}, reset ${row.reset}${row.observedAt ? `, seen ${row.observedAt}` : ''}`;
 }
 
 // The warning at 80% used, and the stronger one at 95% used or at a reached limit.

@@ -16,7 +16,7 @@ import { uiStateText } from './dashboard-status.mjs';
 import { spendLine } from './limits.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { DEFAULT, NAMES, RECORDING, unsettledLines } from '../components/backlog/lib/next-step.mjs';
-import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
+import { quotaLine, quotaRecovery, quotaWarnings, readQuota } from './quota.mjs';
 import { parseQuestions } from '../components/backlog/lib/goals.mjs';
 import { profileLines, profileStatus } from './profile-status.mjs';
 import { taskReads } from './task-reads.mjs';
@@ -889,10 +889,11 @@ function spendRows(spend) {
   return [`  cost record: runs ${spend.runs ?? '-'}; time ${spend.time ?? '-'}; usd ${spend.usd ?? '-'}`, ...today];
 }
 
-function quotaRows(quota) {
+function quotaRows(quota, profiles) {
   const unavailable = unavailableRows(quota);
   if (unavailable) return unavailable;
-  return [...(quota.rows ?? []).map((row) => `  ${quotaLine(row)}`), ...(quota.warnings ?? []).map((w) => `  warn ${w}`)];
+  return [...(quota.rows ?? []).map((row) => `  ${quotaLine(row)}`), ...(quota.warnings ?? []).map((w) => `  warn ${w}`),
+    ...quotaRecovery(quota.rows, profiles).map((line) => `  ${line}`)];
 }
 
 function rulesRows(rules) {
@@ -954,7 +955,7 @@ export function briefText(result, now = new Date().toISOString()) {
   if (result.flow) section(lines, 'flow', unavailableRows(result.flow) ?? flowLines(result.flow).map((l) => `  ${l}`));
   section(lines, 'changed', changedRows(result.changed));
   section(lines, 'spend', spendRows(result.spend));
-  if (result.quota) section(lines, 'quota', quotaRows(result.quota));
+  if (result.quota) section(lines, 'quota', quotaRows(result.quota, result.profiles));
   if (result.profiles) section(lines, 'profiles', profileLines(result.profiles).map((l) => (l.startsWith(' ') ? l : `  ${l}`)));
   if (result.coverage) section(lines, 'test coverage', unavailableRows(result.coverage) ?? coverageLines(result.coverage));
   section(lines, 'rules', rulesRows(result.rules));

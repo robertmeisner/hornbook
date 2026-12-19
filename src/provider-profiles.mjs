@@ -52,6 +52,7 @@ const codexKeyAccountId = (dir) => {
   const key = readJsonFile(path.join(dir, 'auth.json'))?.OPENAI_API_KEY;
   return typeof key === 'string' && key ? sha256(`codex-api-key\0${key}`) : null;
 };
+export const codexApiLogin = (dir) => !folderAccountId('codex', dir) && Boolean(codexKeyAccountId(dir));
 
 // The roster-only diagnostic both CLI forms share: a release carries a verified roster, but its launch host cannot use it.
 export const rosterOnly = (releaseId, id) => `release ${releaseId ?? '(unknown)'} carries a provider profile roster but its launch host cannot select a profile at runtime (roster-only), so --profile ${JSON.stringify(id)} is refused. Activate a release whose host supports runtime selection, or run without --profile`;

@@ -39,7 +39,7 @@ import { launcher } from '../components/backlog/lib/jev.mjs';
 import { spendLine } from './limits.mjs';
 import { recordLines, runRecords } from './run-records.mjs';
 import { loadManifest } from './manifest.mjs';
-import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
+import { quotaLine, quotaRecovery, quotaWarnings, readQuota } from './quota.mjs';
 import { codexSignedIn, profileLines, profileStatus } from './profile-status.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
@@ -973,6 +973,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
     return report;
   }
   const release = readJson(path.join(releasePath(project, active.release), 'release.json'));
+  report.piWorkflows = [release.archon, ...(release.providerProfiles?.profiles ?? [])].some((mapping) => releaseProviders(mapping).includes('pi'));
   // A release built before DH-1011 has no plan; one whose plan leaves appended lines out says how many the session does not receive.
   const parts = readJson(path.join(releasePath(project, active.release), 'claude/hb-core', POLICY_PARTS_FILE), null);
   if (parts?.omitted > 0) report.warnings.push(`the session hook leaves out ${parts.omitted} appended policy line${parts.omitted === 1 ? '' : 's'}: shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads`);
@@ -1118,6 +1119,8 @@ export function printDoctor(r) {
     if (r.quota.unavailable) console.log(`quota unavailable: ${r.quota.unavailable}`);
     else for (const row of r.quota.rows ?? []) console.log(`quota ${quotaLine(row)}`);
   }
+  for (const line of quotaRecovery(r.quota?.rows, r.profiles)) console.log(line);
+  if (r.piWorkflows !== undefined) console.log(`Pi workflows: ${r.piWorkflows ? "use Archon's bundled Pi adapter" : "not mapped to Archon's bundled Pi adapter"}; the optional CLI is not required`);
   for (const line of profileLines(r.profiles)) console.log(line);
   if (r.records) for (const line of recordLines(r.records)) console.log(line);
   for (const [service, last] of Object.entries(r.probes ?? {})) {

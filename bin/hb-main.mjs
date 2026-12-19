@@ -31,12 +31,12 @@ import { watch, watchAll } from '../src/waiting.mjs';
 import { readEvents, waitEvents } from '../src/project-events.mjs';
 import { monitorStatus, monitorStatusText, probePump, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
-import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, releaseOrder, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
-import { agentSession, coordinatorOf, integrationBranch, lastMark, liveSessionLines, liveSessions, markOriented, readSession, releaseGate, upstreamReleases } from '../src/session.mjs';
+import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
+import { agentSession, coordinatorOf, integrationBranch, integrationRelease, lastMark, liveSessionLines, liveSessions, markOriented, readSession, releaseGate } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { deferredLaunch } from '../src/task-launch.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
-import { conflictAnchor, protectedControl, protectedLaunchOf } from '../src/archon.mjs';
+import { conflictAnchor, protectedControl, protectedLaunchOf, runRoute } from '../src/archon.mjs';
 import { recordLaunchFailure } from '../src/launch-failure.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneRecheck, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
@@ -1196,6 +1196,14 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const report = preflightReport(project, args[0], {
           task: target.task, actor, subject: opts.subject, head: opts.head, branch: opts.branch, message: target.message, noWorktree: opts['no-worktree'], claimed: opts.claimed, env: process.env, auth: agentAuth, requireStepBoundary, overrideQuota: opts['override-quota'], profile: opts.profile,
         });
+        // The launch's behind check, read only, so text and JSON say what a launch would compare (DH-2420).
+        try {
+          const { behind, line } = integrationRelease(project, integrationBranch(project), readActive(project).release, invocationGate?.identity ?? thisHb(), runRoute(project));
+          // Before the first unmet line, whose message may run over several lines.
+          const at = report.lines.findIndex((l) => l.startsWith('unmet: '));
+          if (line) report.lines.splice(at < 0 ? report.lines.length : at, 0, line);
+          if (behind) report.ok = false;
+        } catch (err) { report.lines.push(`unmet: integration release: ${err.message}`); report.ok = false; }
         if (opts.json) console.log(JSON.stringify(report));
         else for (const line of report.lines) console.log(line);
         if (!report.ok) process.exitCode = 1;
@@ -1212,9 +1220,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
           const me = invocationGate?.identity ?? thisHb();
           const gate = releaseGate({ project, active, cmd, args, opts, me, as: actor, origin: () => hbOrigin(project) });
           if (gate.refuse) throw new Error(gate.lines.join('\n'));
-          const newer = upstreamReleases(project, integrationBranch(project)).find(upstream =>
-            !upstream.contained && upstream.release !== active.release && releaseOrder(me, upstream) !== 'newer');
-          if (newer) throw new Error(`this checkout is behind ${newer.name}; bring it up to date and retry`);
+          // On a private workflow route the integration branch is the route's, not origin's (DH-2420).
+          const { behind } = integrationRelease(project, integrationBranch(project), active.release, me, runRoute(project));
+          if (behind) throw new Error(behind);
         };
         const d = await launchDetached(project, args[0], target.message, { revalidate, branch: opts.branch, noWorktree: opts['no-worktree'], task: target.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary, overrideQuota: opts['override-quota'], profile: opts.profile });
         if (d.error) {

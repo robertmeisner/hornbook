@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { isolatedEnv } from './run-suite.mjs';
@@ -7,6 +6,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
+import { doctorPiCatalog } from '../src/doctor.mjs';
 import { preflightReport, prepareRun } from '../src/archon.mjs';
 
 test('the suite drops an inherited Pi agent directory', () => {
@@ -44,9 +44,22 @@ function reports() {
   return [pre.lines, launch.warnings].map(lines => lines.filter(l => l.includes('Pi catalog')).join('\n'));
 }
 
+test('priced: doctor confirms each distinct pick across conventional steps and profile variants', () => {
+  const cost = { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 };
+  catalog(cost, { id: 'org/model', cost });
+  const profile = { id: 'optional', models: { demo: { review: demo.review, repeat: demo.plan } } };
+  const { confirmed, warnings } = doctorPiCatalog({
+    archon: { models: { demo: { plan: demo.plan, repeat: demo.repeat } } },
+    providerProfiles: { runtime: 'profile-selection', profiles: [profile] },
+  }, process.env);
+  assert.deepEqual(warnings, []);
+  assert.equal(confirmed.length, 2);
+  for (const p of Object.values(demo)) assert.ok(confirmed.some(l => l.includes(p.model) && l.includes('prices confirmed')));
+});
+
 test('unpriced: missing and zero rates warn without blocking', () => {
   catalog({ input: 8, output: 0 }, { id: 'org/model' });
-  for (const text of reports()) {
+  for (const text of [...reports(), doctorPiCatalog(release, process.env).warnings.join('\n')]) {
     for (const p of Object.values(demo)) assert.ok(text.split('\n').some(l => l.includes(p.model) && l.includes('$0 toward run and day limits')), text);
   }
 });
@@ -61,7 +74,7 @@ test('unknown: match the vendor and full id, not an unrelated workflow', () => {
 
 test('bad file: one safe warning and unconfirmed picks', () => {
   writeFile(file, '{private-marker');
-  for (const text of reports()) {
+  for (const text of [...reports(), doctorPiCatalog(release, process.env).warnings.join('\n')]) {
     assert.equal(text.match(/invalid/g)?.length, 1, text);
     for (const p of Object.values(demo)) assert.ok(text.includes(p.model));
     assert.doesNotMatch(text, /private-marker|private-agent|SyntaxError|\$0/);

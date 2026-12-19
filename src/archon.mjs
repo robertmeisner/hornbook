@@ -1,3 +1,4 @@
+import { piCatalog } from './pi-catalog.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import { appendJournal } from './run-journal-append.mjs';
 import { runStep } from './run-step.mjs';
@@ -2765,6 +2766,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
     needs.set(need.id, need);
     lines.push(`step ${step.node}: ${step.provider}/${step.model}; ${need.label} ${need.present ? 'present' : 'missing'}`);
   }
+  for (const warning of piCatalog(steps, env).warnings) lines.push(`warning: ${warning}`);
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');
   // A launch asks for every key variable of the release, whichever workflow it runs, except a model-free one (launchEnv skips
   // it), so the variables no step of this workflow names are reported too. A profiled run asks for its variant's.
@@ -3303,7 +3305,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip, runEnv, !!launchId) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target, runEnv, !!launchId) : null;
   const prep = { engine: release.tools?.archon?.version, message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runEnv, gitConfig,
     route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
-    warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...(disk ? [disk.line] : []), ...estimateLines],
+    warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...piCatalog(aiSteps, env).warnings.map(w => `hb: warning: ${w}`), ...(disk ? [disk.line] : []), ...estimateLines],
     ...(runProfile && { profile: runProfile }), claudeConfig: claude.config, sessions: release?.sessions?.[workflow] ?? {} };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before

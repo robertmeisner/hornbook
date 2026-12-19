@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -70,4 +71,29 @@ test('READY delivery checks the build before claim and forwards an explicit over
   assert.match(result.reason, /claude at limit.*--override-quota/s);
   const overridden = await run(true);
   assert.deepEqual(calls, ['claim', ['hornbook-task', true]], overridden.reason);
+});
+
+test('JSON preflight carries the stop and override advice without mixing plain text into stdout', (t) => {
+  const { p, root } = stopped(t);
+  const clock = `data:text/javascript,Date.now=()=>${Date.now()}`;
+  const result = spawnSync(process.execPath, ['--import', clock, path.join(import.meta.dirname, '../bin/hb.mjs'),
+    'run', 'demo', '--preflight', '--override-quota', '--no-worktree', '--json', '--project', p], {
+    encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '', PATH: root, HB_HOME: root, ARCHON_HOME: path.join(root, 'archon') },
+  });
+  assert.ok(result.stdout.startsWith('{'), `${result.status}: ${result.stdout} ${result.stderr}`);
+  advice(JSON.parse(result.stdout).lines.join('\n'));
+});
+
+test('a conventional Codex step stops at 95% but not on an API-key login', (t) => {
+  const { p } = stopped(t);
+  const home = process.env.CODEX_HOME;
+  writeFile(path.join(home, 'sessions/usage.jsonl'), JSON.stringify({ timestamp: new Date().toISOString(), payload: {
+    type: 'token_count', rate_limits: { primary: { used_percent: 95, window_minutes: 300, resets_at: '2026-12-01T00:00:00Z' } },
+  } }));
+  writeFile(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', archon: { provider: 'codex' } }));
+  writeFile(path.join(p, '.archon/workflows/hornbook/demo/demo.yaml'), variant({ provider: 'codex', model: 'demo' }));
+  const preview = () => preflightReport(p, 'demo', { noWorktree: true, auth: () => ({ codex: true }) });
+  assert.match(preview().lines.join('\n'), /unmet: quota codex 95% used/);
+  writeFile(path.join(home, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'synthetic' }));
+  assert.equal(preview().ok, true);
 });

@@ -19,7 +19,15 @@ const bin = path.join(TEST_TMP, '.dev-harness/tools/archon', engine, exe);
 const shim = path.join(TEST_TMP, 'engine.cjs');
 const project = path.join(TEST_TMP, 'demo');
 placeStandIn(bin, { source: nodeProgram() });
-writeFile(shim, standInSource({ STATE: TEST_TMP, UUID: id }));
+writeFile(shim, standInSource({ STATE: TEST_TMP, UUID: id }) + `
+// Advance the follower clock only after it has seen a pending inspection.
+if (process.argv[1]?.endsWith('archon-follow.mjs') && require('fs').existsSync(require('path').join(stateDir, 'held'))) {
+  let elapsed = 0;
+  performance.now = () => elapsed;
+  require('node:timers/promises').setTimeout = async () => { elapsed += 301000; };
+  require('node:module').syncBuiltinESMExports();
+}
+`);
 writeFile(path.join(TEST_TMP, 'cli.020'), '');
 writeJson(path.join(project, '.harness/active.json'), { release: 'demo' });
 writeJson(path.join(project, '.harness/releases/demo/release.json'), { id: 'demo', tools: { archon: {
@@ -70,6 +78,20 @@ for (const flag of ['pending', 'stall']) {
     assert.deepEqual(commands().slice(1), [flag === 'pending' ? ['trigger', 'inspect', 'receipt-1'] : wait, wait]);
   });
 }
+
+test('an accepted start held past five minutes remains supervised until completion', async t => {
+  for (const flag of ['pending', 'held']) {
+    const file = path.join(TEST_TMP, flag);
+    writeFile(file, '');
+    t.after(() => fs.rmSync(file, { force: true }));
+  }
+  writeFile(log, '');
+  const { code, output } = await launch('run', 'demo', 'hello world');
+  assert.equal(code, 0, output);
+  assert.equal(output.match(RUN_ID)?.[1], id);
+  const inspect = ['trigger', 'inspect', 'receipt-1'];
+  assert.deepEqual(commands().slice(1), [inspect, inspect, ['workflow', 'wait', id, '--json']]);
+});
 
 test('stop cancels then abandons a still active run', () => {
   writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, status: 'running' }] });

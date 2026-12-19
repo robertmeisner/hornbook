@@ -84,6 +84,10 @@ if (process.argv.includes('--supervise')) {
       reply({ ok: true, project: { id: 'p1', path: process.cwd() }, registered: true });
     }
     fs.appendFileSync(f('operator.jsonl'), JSON.stringify([group, sub, ...args]) + '\\n');
+    if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1' && has('held')) {
+      fs.unlinkSync(f('held'));
+      reply({ receiptId: id, bindings: [{ disposition: null }] });
+    }
     if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1')
       reply({ receiptId: id, bindings: [{ disposition: { status: 'admitted', runId: uuid } }] });
     if (group !== 'workflow') refuse('input_invalid');

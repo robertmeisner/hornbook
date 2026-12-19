@@ -9,7 +9,7 @@ It only reports: no threshold, gate, refusal or warning reads it, and builds, gr
 Two kinds of run count as not run, so the summary undercounts:
 
 - a module a test copies to a temporary folder and runs from there (its path is outside `src/` and `components/`);
-- a process a test starts with a scrubbed environment, which drops the variable Node uses to collect its coverage.
+- a process started with a scrubbed environment that drops `NODE_V8_COVERAGE`, the variable Node uses to collect its coverage. Node passes it to every child it starts itself, even into a scrubbed environment, but another program in between (a shell, Git, Archon) may drop it.
 
 A module that nothing loads during the run does not appear in the summary at all.
 
@@ -17,7 +17,9 @@ A module that nothing loads during the run does not appear in the summary at all
 
 The test runner (`test/run-suite.mjs`) honours the variable only on a whole-suite run; a named, quick or selected run ignores it, and so does any other project's test command. The coverage run keeps its scratch on the disk test root (`~/.dev-harness/test-tmp`), not the in-memory one, because Node's raw coverage files are large. It is slower than a plain run; that landing check's suite time shows the cost.
 
-**Where the summary is.** `.hornbook/integration/coverage/latest.json` (in the state folder, which Git ignores). The runner writes it only when the run passed, so a failed run keeps the previous day's summary and leaves `latest.json.pending` beside it. It holds `at`, `totals` (`lines`, `coveredLines`, `branches`, `coveredBranches`) and `files`, one entry per module with the same counts and its path relative to the checked worktree, least covered lines first.
+A test process that narrows its umask (one test uses `0o777`) writes its raw coverage file with no read permission, and Node then drops the whole report; the runner makes each raw file readable as it appears. Coverage itself also fails a few tests in that run (one checks the environment variables it is given, another caps a test's disk writes); they pass when the lane reruns them alone without coverage, so the check passes.
+
+**Where the summary is.** `.hornbook/integration/coverage/latest.json` (in the state folder, which Git ignores). The runner writes it when the run passed. When the suite failed but the lane's reruns of the failed files alone pass the check, the lane publishes the pending summary. A check that fails keeps the previous day's summary and leaves `latest.json.pending` beside it. It holds `at`, `totals` (`lines`, `coveredLines`, `branches`, `coveredBranches`) and `files`, one entry per module with the same counts and its path relative to the checked worktree, least covered lines first.
 
 **Reading the brief section.** It comes after the profiles, for example:
 

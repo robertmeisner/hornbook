@@ -1,0 +1,38 @@
+name: hornbook-integrate
+# hb:about Merges a reviewed task's work into the shared branch, with checks and no AI model, so finished work lands safely. It builds a gated merge candidate of the reviewed branch into its pinned integration target. The coordinator or PO starts it with hb run hornbook-integrate or hb pump --land; hb run then checks the merge on the host, updates the target branch and records the verify receipt.
+description: Merges a reviewed task branch into the pinned integration target in an isolated worktree, without any model. The run only prepares and gates the candidate; hb run checks it again on the host, updates the target and records the verify receipt.
+provider: codex
+nodes:
+  - id: provenance # hb:gate
+    # hb:about Checks that the harness is the release this run was built from, so the run can be traced. It writes provenance.json, with the pinned target as baseline.
+    # hb:lane Prepare
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.668 6b0bb39379630fcbec3ec1655ec71dec844d10215fe7f6ec1cc2a62365e3a9e9
+      node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-integrate "$ARGUMENTS"
+
+  - id: merge
+    # hb:about Merges the reviewed work into the shared branch after checking it starts from the right place. Reads the target and reviewed head from the message, refuses a wrong or dirty start, then merges.
+    # hb:lane Merge
+    depends_on: [provenance]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs integrate-merge "$ARGUMENTS"
+
+  - id: candidate # hb:gate
+    # hb:about Confirms that the merge holds exactly the shared branch and the reviewed work, nothing more. HEAD has the target and reviewed head as parents, a tree equal to their merge and a clean worktree.
+    # hb:lane Gates
+    depends_on: [merge]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs integrate-candidate "$ARGUMENTS"
+
+  - id: final-gate # hb:gate
+    # hb:about A last safety check before the host takes over. Checks the harness files again, that backlog/ is untouched and that the worktree is clean.
+    # hb:lane Gates
+    depends_on: [candidate]
+    bash: |
+      set -euo pipefail
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.668 6b0bb39379630fcbec3ec1655ec71dec844d10215fe7f6ec1cc2a62365e3a9e9
+      node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
+      test -z "$(git status --porcelain)"

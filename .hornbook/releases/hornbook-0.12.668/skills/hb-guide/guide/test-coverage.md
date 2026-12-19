@@ -1,0 +1,39 @@
+# Hornbook guide: Test coverage in hb brief
+
+Once a UTC day one landing check also measures how much of each hb module the tests ran, and `hb brief` shows the totals and the least covered modules in a `test coverage` section, so a person sees where tests are missing without running anything.
+
+It only reports: no threshold, gate, refusal or warning reads it, and builds, grooms and the other landing checks run as before.
+
+**What is measured.** The lines and branches of each module under `src/` and `components/` that the tests ran in one whole-suite run, with Node 24's own coverage (`--experimental-test-coverage`). Test files, `bin/`, `scripts/` and everything else are left out. A module counts when the tests import it or when an hb process they start inherits the run's environment.
+
+Two kinds of run count as not run, so the summary undercounts:
+
+- a module a test copies to a temporary folder and runs from there (its path is outside `src/` and `components/`);
+- a process started with a scrubbed environment that drops `NODE_V8_COVERAGE`, the variable Node uses to collect its coverage. Node passes it to every child it starts itself, even into a scrubbed environment, but another program in between (a shell, Git, Archon) may drop it.
+
+A module that nothing loads during the run does not appear in the summary at all.
+
+**When it runs.** On the first landing check of each UTC day, `hb lane check` passes `HB_TEST_COVERAGE` to the first afterFix or full command it actually runs, and to no other command. In this repository that is the changed tier (`npm run test:changed`), which a lane check always runs as the whole suite. The day is taken by a marker, `integration/coverage/started-<UTC date>` in the project's state folder, made with an exclusive create, so two landing checks never both ask. Quick commands, a reused pass, a full check the changed tier stood in for, the rerun of a failed file alone and the bisect never get it. When that command ends without writing the summary or its pending file, because it never collected (it ran named files, or the project's test command ignores the variable), the lane removes the day's marker, so a later landing check the same day asks again. A coverage run makes its pending file when it starts and leaves it when it does not pass, so a coverage run that fails, or is interrupted, fails that landing check as any failure does and keeps the day spent: the retry runs without coverage.
+
+The test runner (`test/run-suite.mjs`) honours the variable only on a whole-suite run; a named, quick or selected run ignores it, and so does any other project's test command. The coverage run keeps its scratch on the disk test root (`~/.dev-harness/test-tmp`), not the in-memory one, because Node's raw coverage files are large. It is slower than a plain run; that landing check's suite time shows the cost.
+
+A test process that narrows its umask (one test uses `0o777`) writes its raw coverage file with no read permission, and Node then drops the whole report; the runner makes each raw file readable as it appears. Coverage itself also fails a few tests in that run (one checks the environment variables it is given, another caps a test's disk writes); they pass when the lane reruns them alone without coverage, so the check passes.
+
+**Where the summary is.** `.hornbook/integration/coverage/latest.json` (in the state folder, which Git ignores). The runner writes it when the run passed. When the suite failed but the lane's reruns of the failed files alone pass the check, the lane publishes the pending summary. A check that fails keeps the previous day's summary and leaves `latest.json.pending` beside it. It holds `at`, `totals` (`lines`, `coveredLines`, `branches`, `coveredBranches`) and `files`, one entry per module with the same counts and its path relative to the checked worktree, least covered lines first.
+
+**Reading the brief section.** It comes after the profiles, for example:
+
+```
+test coverage
+  2026-12-17: lines 71.2%, branches 64.0% of 178 modules
+  least covered: src/a.mjs lines 3.1%, branches 0.0%
+  least covered: src/b.mjs lines 12.5%, branches 8.3%
+  summary: .hornbook/integration/coverage/latest.json
+```
+
+- The first line is the date of the run, the share of lines and of branches the tests ran over all measured modules, and how many modules were measured.
+- Then the five least covered modules by line share, each with its line and branch share.
+- The last line is the summary's path.
+- Under `--json` the part is `coverage`: `{ at, totals, modules, least, path }`, or `{ unavailable }` when the summary cannot be read.
+
+A project with no summary shows no section, and its JSON has no `coverage` key. A low share is a lead for a follow-up task, not a defect in itself.

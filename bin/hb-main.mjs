@@ -55,7 +55,7 @@ import { flowPerTask, formatFlowPerTask } from '../src/metrics-flow.mjs';
 import { formatMetrics, iso, metricsReport, metricWindows, NS_PER_MS, readMetricActivations, readMetricSources, timestamp } from '../src/metrics.mjs';
 import { formatProfile, formatSince, profileSince, profileTask } from '../src/profile.mjs';
 import { formatShape, shapeReport } from '../src/shape.mjs';
-import { buildRelease, builderIdentity, builderRoot, recoverRelease, versionLine } from '../src/build.mjs';
+import { buildRelease, builderIdentity, builderRoot, dryRunBuild, recoverRelease, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
 import { refuseShared } from '../src/source-release.mjs';
 import { installRefTools, platformLine } from '../src/tools.mjs';
@@ -652,8 +652,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     },
     async build() {
       refuseShared(project, 'build', retryArgs());
-      const b = await buildRelease(project, { bump: opts.bump });
+      const b = opts['dry-run'] ? await dryRunBuild(project) : await buildRelease(project, { bump: opts.bump });
       if (b.modelSetIgnored) console.error(`modelSet ${b.modelSetIgnored} ignored: ${MODELS_FILE} takes precedence`);
+      if (opts['dry-run']) return show({ dryRun: true, release: b.id });
       if (b.guideDiffers) console.error(`hb: ${b.id} is already built and keeps its guide; its guide documents differ. Bump the version (hb build --bump patch) to ship them.`);
       show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, sessionFallbacks: b.sessionFallbacks, lockDiff: b.diff });
     },

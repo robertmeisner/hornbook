@@ -34,7 +34,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     print the route that moves only the selected local components, whole keys and policy.append lines into the
     domain folder the project already extends by git:<folder>@<range>; read only
   apply                                 install and configure the complete harness
-  build [--bump patch|minor|major]      build a candidate release; activates nothing
+  build [--bump patch|minor|major | --dry-run]  build a candidate release; activates nothing
+    --dry-run checks the whole build in a scratch folder, such as a project's own workflows before landing; writes nothing in the project
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as host:name]
     update pins, build, validate, replay recent runs, activate; one step; a replay difference stops it unless its fingerprint is accepted with a reason
   release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]
@@ -383,7 +384,7 @@ try {
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
     into: { type: 'string' }, component: { type: 'string', multiple: true }, key: { type: 'string', multiple: true }, policy: { type: 'boolean' },
     max: { type: 'string' }, every: { type: 'string' }, consumer: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, tap: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, arm: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
-    count: { type: 'string' }, 'same-model': { type: 'boolean' },
+    count: { type: 'string' }, 'same-model': { type: 'boolean' }, 'dry-run': { type: 'boolean' },
   };
   const argv = process.argv.slice(2);
   // Other commands, including run, still take a run ID after --resume.
@@ -406,6 +407,8 @@ try {
   if (opts.tap !== undefined && (positionals[0] !== 'ui' || positionals[1] !== 'inspect')) throw new Error("unknown option '--tap'");
   if (opts.source !== undefined && positionals[0] !== 'bench-replay') throw new Error("unknown option '--source'");
   if (opts.domain && positionals[0] !== 'validate') throw new Error("unknown option '--domain'");
+  if (opts['dry-run'] && positionals[0] !== 'build') throw new Error("unknown option '--dry-run'");
+  if (opts['dry-run'] && opts.bump !== undefined) throw new Error('--dry-run takes no --bump: a dry run never changes the version');
   const judgeOption = ['count', 'same-model'].find((key) => Object.hasOwn(opts, key));
   if (judgeOption && positionals[0] !== 'judge') throw new Error(`unknown option '--${judgeOption}'`);
   const extractOption = ['into', 'component', 'key', 'policy'].find(key => Object.hasOwn(opts, key));

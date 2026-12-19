@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { makeProject } from './backlog-helpers.mjs';
@@ -139,4 +140,53 @@ process.exit(${mode === 'failed' ? 1 : 0});
     assert.equal(fs.existsSync(latest), mode === 'passed', mode);
     assert.deepEqual(coverageEnv(p.project), mode === 'named' ? { HB_TEST_COVERAGE: latest } : {}, mode);
   }
+});
+
+// The owner's rejection of 2026-12-19, cause 1: the first landing check of the day collected, but Node reported "Could not
+// report code coverage. Error: EACCES" because test/dh-249-delegation.test.mjs starts a process with umask 0o777, whose raw
+// coverage file was written with mode 000, so the reporter got no test:coverage event. The preload every test process loads
+// keeps that file readable by its owner.
+test('a test process that narrows its umask still leaves a coverage file the run can read', { skip: process.platform === 'win32' }, () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'v8-cov-'));
+  const preload = pathToFileURL(path.join(import.meta.dirname, 'process-leaks.mjs')).href;
+  const r = spawnSync(process.execPath, ['-e', 'process.umask(0o777)'], {
+    env: { PATH: process.env.PATH, NODE_V8_COVERAGE: dir, NODE_OPTIONS: `--import=${preload}` }, encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const written = fs.readdirSync(dir);
+  assert.equal(written.length, 1, written.join());
+  assert.ok(JSON.parse(fs.readFileSync(path.join(dir, written[0]), 'utf8')).result);
+});
+
+// Cause 2: that run's suite exited 1 for two files that then passed alone, so the lane check passed but the runner kept its
+// summary pending. A check the lane's reruns turn into a pass publishes the pending summary of its coverage run.
+test('a coverage run whose failed files pass alone publishes its summary when the lane check passes', () => {
+  process.env.HB_HEAVY_CHECKS = '0';
+  const p = fixture();
+  const rel = path.join(p.project, '.harness/releases/test');
+  fs.writeFileSync(path.join(rel, 'afterfix.mjs'), `import fs from 'node:fs';
+import { coverageRun, coverageSettle, coverageStart } from ${JSON.stringify(runner)};
+const coverage = coverageRun({ env: process.env, files: [], home: ${JSON.stringify(p.root)} });
+coverageStart(coverage);
+fs.writeFileSync(coverage.pending, JSON.stringify({ at: 'x', totals: {}, files: [] }));
+coverageSettle(coverage, process.env.HB_TEST_COVERAGE, false);
+fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: 'test/busy.test.mjs', status: 'failed' }]));
+process.exit(1);
+`);
+  fs.writeFileSync(path.join(rel, 'alone.cjs'), `require('fs').writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: process.argv[2], status: 'passed' }]));\n`);
+  const shared = path.join(rel, 'archon/hornbook/.shared');
+  const full = JSON.parse(fs.readFileSync(path.join(shared, 'checks.json'), 'utf8'));
+  const node = `"${process.execPath.replaceAll('\\', '/')}" "${path.join(rel, 'afterfix.mjs').replaceAll('\\', '/')}"`;
+  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, afterFix: { test: node }, singleTest: [process.execPath, path.join(rel, 'alone.cjs'), '{test}'] }));
+  const proc = path.join(p.root, 'empty-proc');
+  fs.mkdirSync(proc, { recursive: true });
+  process.env.HB_TEST_PROC_ROOT = proc;
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.equal(prep.ok, true, prep.lines.join('\n'));
+  const checked = laneCheck(p.project);
+  assert.equal(checked.ok, true, checked.lines.join('\n'));
+  const latest = path.resolve(statePath(p.project, 'integration', 'coverage', 'latest.json'));
+  assert.deepEqual(JSON.parse(fs.readFileSync(latest, 'utf8')), { at: 'x', totals: {}, files: [] });
+  assert.equal(fs.existsSync(`${latest}.pending`), false);
+  assert.deepEqual(coverageEnv(p.project), {});
 });

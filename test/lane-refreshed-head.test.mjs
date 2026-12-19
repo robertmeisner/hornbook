@@ -1,5 +1,6 @@
 // hb lane end to end (src/lane.mjs) for a task whose branch merged the integration branch after its review (DH-1861): the
-// lane merges the branch head, which keeps the reviewed patch, not the reviewed head that conflicts again. Fixture evidence only.
+// lane merges the branch head, which keeps the reviewed patch, not the reviewed head that conflicts again. The merge
+// resolved a conflict, so it waits at REVIEW until a code recheck of it is recorded (DH-2405). Fixture evidence only.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -45,16 +46,20 @@ function refreshed() {
   return { p, reviewed, branchHead };
 }
 
-test('a task whose branch merged main after its review, keeping the reviewed patch, is merged from its branch head and lands', () => {
+test('a task whose branch resolved a conflict with main after its review is rechecked, then merged from its branch head and lands', () => {
   const { p, reviewed, branchHead } = refreshed();
-  const d = task(p.project, ['show', 'DH-2', '--json']).derived;
-  assert.deepEqual([d.stage, d.reviewedHead, d.inputs.taskBranch, d.inputs.refreshMerges], ['VERIFY', reviewed, branchHead, [branchHead]]);
+  const derived = () => task(p.project, ['show', 'DH-2', '--json']).derived;
+  const before = derived();
+  assert.deepEqual([before.stage, before.reviewedHead, before.inputs.taskBranch, before.inputs.refreshMerges], ['REVIEW', reviewed, branchHead, undefined]);
+  task(p.project, ['record', 'DH-2', 'recheck', '--file', writeJsonFile(tmp(), 'recheck.json', { subject: 'code', head: branchHead, findings: [] })], { as: 'claude:reviewer' });
+  const d = derived();
+  assert.deepEqual([d.stage, d.reviewedHead, d.inputs.taskBranch, d.inputs.refreshMerges], ['VERIFY', branchHead, branchHead, undefined]);
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   assert.deepEqual(prep.steps.map((s) => [s.task, s.how, s.samePatch]), [['DH-1', 'clean merge', true], ['DH-2', 'clean merge', true]]);
   const two = prep.steps[1];
-  // The step keeps the reviewed head and names the branch head it merged, the merge's second parent.
-  assert.deepEqual([two.reviewedHead, two.branchHead], [reviewed, branchHead]);
+  // The rechecked branch head is the reviewed head the lane merges, the merge's second parent.
+  assert.deepEqual([two.reviewedHead, two.branchHead], [branchHead, branchHead]);
   assert.equal(git(p.project, 'rev-list', '--parents', '-n', '1', two.merge), `${two.merge} ${two.base} ${branchHead}`);
   const checked = laneCheck(p.project);
   assert.equal(checked.ok, true, checked.lines.join('\n'));
@@ -62,6 +67,6 @@ test('a task whose branch merged main after its review, keeping the reviewed pat
   assert.equal(landed.ok, true, landed.lines.join('\n'));
   assert.equal(originMain(p), prep.head);
   const [verify] = receipts(p, 'DH-2', 'verify');
-  assert.deepEqual([verify.reviewedHead, verify.range], [reviewed, { base: two.base, head: two.merge }]);
+  assert.deepEqual([verify.reviewedHead, verify.range], [branchHead, { base: two.base, head: two.merge }]);
   assert.equal(receipts(p, 'DH-1', 'verify').length, 1);
 });

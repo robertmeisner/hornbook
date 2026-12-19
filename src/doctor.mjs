@@ -22,6 +22,7 @@ import { partsOf, thisHb, versionsOf } from './changes.mjs';
 import { integrationBranch, pendingIntegrationRelease } from './session.mjs';
 import { appWorktrees, routeIntegration } from './app-worktrees.mjs';
 import { commitEmailSettings, emailAllowed } from './landing-privacy.mjs';
+import { warningLines } from './doctor-warnings.mjs';
 
 // What is shared and what the project pins, said where the versions are shown.
 export const SPLIT = 'hb itself is one program, shared on the machine or kept per project. The active release pins the parts below, including the task script that runs every hb task command. Runs, deliveries and lanes use the verified retained host of their release. hb lane land can finish a checked lane through the verified active-release host after the usual orientation and landing checks.';
@@ -1185,7 +1186,7 @@ export function printDoctor(r) {
       }
     }
   }
-  for (const w of r.warnings) console.log(`warn  ${w}`);
+  for (const line of warningLines(r)) console.log(line);
   if (r.pointerMissing) console.log(`info  ${pointerAdvice(r.pointerMissing)}`);
   for (const d of r.drift) console.log(`drift ${d}`);
   if (!r.drift.length) console.log('drift none');

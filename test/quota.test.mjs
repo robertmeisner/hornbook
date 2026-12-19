@@ -186,8 +186,8 @@ test('hb brief carries the readings under quota and prints the section after spe
   const lines = text.split('\n');
   const at = (title) => lines.indexOf(title);
   assert.ok(at('spend') >= 0 && at('quota') > at('spend') && at('rules') > at('quota'), 'quota comes after spend and before rules');
-  assert.ok(lines.includes('  codex 85% used, 15% remaining, window 10080m, reset 2026-12-01T00:00:00.000Z'), text);
-  assert.ok(lines.includes('  claude at limit, 0% remaining, window seven_day, reset 2026-12-01T00:00:00.000Z'), text);
+  assert.ok(lines.includes('  codex 85% used, 15% remaining, window 10080m, reset 2026-12-01T00:00:00.000Z, seen 2026-11-28T09:02:00.000Z'), text);
+  assert.ok(lines.includes('  claude at limit, 0% remaining, window seven_day, reset 2026-12-01T00:00:00.000Z, seen 2026-11-28T10:00:00.000Z'), text);
   assert.ok(lines.some((l) => l.startsWith('  warn quota codex') && l.includes(RESET)), text);
   assert.ok(lines.some((l) => l.startsWith('  warn quota claude') && l.includes('starts no new run')), text);
   // An account with no reading is shown as unknown.

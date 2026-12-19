@@ -4,7 +4,8 @@
 // in argv.jsonl) and a task script that answers one status call, as in test/stale-run-checkpoint.test.mjs.
 import { after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -134,14 +135,42 @@ test('a run Archon already shows completed is left alone, not abandoned or recor
 
 test('a run that completes while the release waits for its record lock is not recorded interrupted', async () => {
   publishStandInState(fs, STATE, { runs: [taskRun(null)] });
-  // A lock blob naming a live process of this machine, which is waited for; on the waiting line the run completes and the lock is freed.
-  const ref = `refs/hb/record/${UUID}`;
-  const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, input: JSON.stringify({ host: os.hostname(), pid: process.ppid, token: 'x', at: 'now' }), encoding: 'utf8', windowsHide: true }).stdout.trim();
-  sh(p, 'update-ref', ref, blob);
+  const holder = spawn(process.execPath, ['--input-type=module', '-e', `
+    import { withRecordLock } from './src/archon.mjs';
+    await withRecordLock(process.argv[1], process.argv[2], async () => {
+      process.stdout.write('locked');
+      for await (const chunk of process.stdin) {}
+    });
+  `, p, UUID], { cwd: ROOT, env: { ...process.env, NODE_OPTIONS: '' }, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
+  const closed = once(holder, 'close');
   const error = console.error;
-  console.error = (m) => { if (/waiting for the record lock/.test(m)) { setStatus('completed'); sh(p, 'update-ref', '-d', ref); } };
   let out;
-  try { out = await releaseStaleRun(p, UUID, 'claude:pump'); } finally { console.error = error; spawnSync('git', ['update-ref', '-d', ref], { cwd: p, windowsHide: true }); }
+  try {
+    await once(holder.stdout, 'readable');
+    assert.equal(holder.stdout.read()?.toString(), 'locked');
+    console.error = (message) => {
+      if (!message.includes('waiting for the record lock')) return error(message);
+      setStatus('completed');
+      holder.stdin.end();
+    };
+    out = await releaseStaleRun(p, UUID, 'claude:pump');
+  } finally {
+    console.error = error;
+    holder.stdin.end();
+    assert.deepEqual(await closed, [0, null]);
+  }
+  assert.equal(status(), 'completed');
+  assert.deepEqual(interruptedLines(), []);
   assert.equal(out.released, false, out.text);
+  assert.equal(out.ended, true, out.text);
+  assert.ok(!subs().includes('abandon'), subs().join(', '));
+});
+
+test('a paused run with a gone owner is neither abandoned nor reported as finished', async () => {
+  publishStandInState(fs, STATE, { runs: [{ ...taskRun(null), status: 'paused' }] });
+  const out = await releaseStaleRun(p, UUID, 'claude:pump');
+  assert.equal(out.released, false, out.text);
+  assert.ok(!out.ended);
+  assert.ok(!subs().includes('abandon'), subs().join(', '));
   assert.deepEqual(interruptedLines(), []);
 });

@@ -8,9 +8,12 @@ import { deliver } from '../src/deliver.mjs';
 import { writeFile } from '../src/util.mjs';
 import { project, standIn, variant } from './profile-run-fixture.mjs';
 
-function stopped(t) {
+function stopped(t, workflow) {
+  const saved = process.env;
+  process.env = { ...saved };
+  t.after(() => { process.env = saved; });
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-28T12:00:00Z') });
-  const { p, subFolder, root } = project();
+  const { p, subFolder, root } = project({ workflow });
   fs.cpSync(path.join(import.meta.dirname, 'fixtures/quota/claude-home'), subFolder, { recursive: true });
   process.env.CODEX_HOME = path.join(root, 'codex');
   process.env.HB_CLAUDE_CONFIG_DIR = root;
@@ -19,7 +22,7 @@ function stopped(t) {
 }
 
 function advice(text) {
-  for (const part of ['claude at limit', '2026-12-01', 'work', 'docs/guide/models.md#subscription-reset', '--override-quota']) assert.ok(text.includes(part), text);
+  for (const part of ['claude at limit', '2026-12-01', 'profiles: work', 'docs/guide/models.md#subscription-reset', '--override-quota']) assert.ok(text.includes(part), text);
 }
 
 test('preview and fresh launch use the implicit subscription folder, not an API key or unrelated folder', (t) => {
@@ -46,12 +49,13 @@ test('preview and fresh launch use the implicit subscription folder, not an API 
   assert.equal(starts.length, 2);
 });
 
-test('READY delivery checks the build before claim and forwards an explicit override', async (t) => {
-  const { p, subFolder } = stopped(t);
-  process.env.HB_CLAUDE_CONFIG_DIR = subFolder;
+for (const mode of ['conventional', 'implicit profile']) test(`READY delivery checks the ${mode} build before claim and forwards an explicit override`, async (t) => {
+  const { p, subFolder } = stopped(t, 'hornbook-task');
   fs.mkdirSync(path.join(p, '.git'));
-  writeFile(path.join(p, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), variant({ provider: 'claude', model: 'opus' }).replace('name: demo', 'name: hornbook-task'));
-  writeFile(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', archon: { provider: 'claude' } }));
+  if (mode === 'conventional') {
+    process.env.HB_CLAUDE_CONFIG_DIR = subFolder;
+    writeFile(path.join(p, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', archon: { provider: 'claude' } }));
+  }
   const actor = 'codex:worker';
   const calls = [];
   const run = (overrideQuota) => deliver(p, 'DH-1', actor, {
@@ -69,6 +73,7 @@ test('READY delivery checks the build before claim and forwards an explicit over
   const result = await run(false);
   assert.deepEqual(calls, []);
   assert.match(result.reason, /claude at limit.*--override-quota/s);
+  if (mode === 'implicit profile') advice(result.reason);
   const overridden = await run(true);
   assert.deepEqual(calls, ['claim', ['hornbook-task', true]], overridden.reason);
 });

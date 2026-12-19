@@ -12,18 +12,18 @@ const SUB_MODEL = { provider: 'claude', model: 'opus', effort: 'high' };
 const WORK_MODEL = { provider: 'claude', model: 'sonnet', effort: 'high' };
 
 // A rendered variant whose parsed node bindings are exactly the profile's recorded models.
-const variant = (model) => `name: demo\nnodes:\n  - id: plan\n    provider: ${model.provider}\n    model: ${model.model}\n    prompt: plan\n  - id: final-gate\n    command: echo ok\n`;
+const variant = (model, workflow = 'demo') => `name: ${workflow}\nnodes:\n  - id: plan\n    provider: ${model.provider}\n    model: ${model.model}\n    prompt: plan\n  - id: final-gate\n    command: echo ok\n`;
 
-function profile(id, folder, model, accounts) {
+function profile(id, workflow, model, accounts) {
   return {
-    id, modelClass: id, accounts, providers: [model.provider], efforts: { demo: { plan: model.effort } },
-    models: { demo: { plan: model } }, gates: { demo: ['final-gate'] }, sessions: { demo: {} }, stepCaps: {},
+    id, modelClass: id, accounts, providers: [model.provider], efforts: { [workflow]: { plan: model.effort } },
+    models: { [workflow]: { plan: model } }, gates: { [workflow]: ['final-gate'] }, sessions: { [workflow]: {} }, stepCaps: {},
   };
 }
 
 // A project with one active release. `runtime` undefined makes it roster-only: the roster is readable but the host
 // cannot select a profile at run time.
-function project({ runtime = 'profile-selection', capable = true } = {}) {
+function project({ runtime = 'profile-selection', capable = true, workflow = 'demo' } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'profile-run-'));
   const p = path.join(root, 'p');
   const rel = path.join(p, '.harness/releases/test');
@@ -31,20 +31,20 @@ function project({ runtime = 'profile-selection', capable = true } = {}) {
   fs.mkdirSync(subFolder, { recursive: true });
   writeFile(path.join(subFolder, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'synthetic-token-1' } }));
   writeFile(path.join(subFolder, '.claude.json'), JSON.stringify({ numStartups: 1, oauthAccount: { accountUuid: 'uuid-sub-account' } }));
-  const sub = profile('sub', subFolder, SUB_MODEL, { claude: { claudeConfigDir: subFolder } });
-  const work = profile('work', null, WORK_MODEL, { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: 'WORK_CLAUDE_KEY' } } } });
+  const sub = profile('sub', workflow, SUB_MODEL, { claude: { claudeConfigDir: subFolder } });
+  const work = profile('work', workflow, WORK_MODEL, { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: 'WORK_CLAUDE_KEY' } } } });
   for (const [def, model] of [[sub, SUB_MODEL], [work, WORK_MODEL]]) {
-    writeFile(variantFile(rel, def.id, 'demo'), variant(model));
-    def.variants = { demo: hashFile(variantFile(rel, def.id, 'demo')) };
+    writeFile(variantFile(rel, def.id, workflow), variant(model, workflow));
+    def.variants = { [workflow]: hashFile(variantFile(rel, def.id, workflow)) };
   }
   const roster = { ...(capable ? { runtime } : {}), failover: false, profiles: [sub, work] };
   writeJson(path.join(rel, 'provider-profiles.json'), roster);
-  const archon = { provider: 'claude', effort: 'high', models: { demo: { plan: SUB_MODEL } } };
-  writeJson(path.join(rel, 'release.json'), { id: 'test', gates: { demo: ['final-gate'] }, sessions: { demo: {} }, tools: { archon: ARCHON }, archon, providerProfiles: roster });
+  const archon = { provider: 'claude', effort: 'high', models: { [workflow]: { plan: SUB_MODEL } } };
+  writeJson(path.join(rel, 'release.json'), { id: 'test', gates: { [workflow]: ['final-gate'] }, sessions: { [workflow]: {} }, tools: { archon: ARCHON }, archon, providerProfiles: roster });
   writeJson(path.join(p, '.harness/active.json'), { release: 'test' });
   writeJson(path.join(p, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   // The conventional installed tree a launch and preflight read for the workflow's shape, plus a model-free workflow.
-  for (const [name, text] of [['demo', variant(SUB_MODEL)], ['noai', 'name: noai\nnodes:\n  - id: go\n    command: echo hi\n']]) {
+  for (const [name, text] of [[workflow, variant(SUB_MODEL, workflow)], ['noai', 'name: noai\nnodes:\n  - id: go\n    command: echo hi\n']]) {
     writeFile(path.join(p, `.archon/workflows/hornbook/${name}/${name}.yaml`), text);
   }
   return { root, p, rel, subFolder, roster, sub, work };

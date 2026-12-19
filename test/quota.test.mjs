@@ -37,12 +37,12 @@ const claudeEnv = () => ({ ...emptyEnv(), HB_CLAUDE_CONFIG_DIR: copy('claude-hom
 const fullEnv = () => ({ CODEX_HOME: copy('codex-home'), HB_CLAUDE_CONFIG_DIR: copy('claude-home') });
 const row = (fields) => ({ account: 'codex', usedPercent: 85, remainingPercent: 15, window: '10080m', reset: RESET, observedAt: '2026-11-28T09:02:00.000Z', ...fields });
 
-const profiles = { status: 'ok', default: 'usual', allowed: ['usual', 'other'], profiles: [] };
+const profiles = { status: 'ok', default: 'usual', allowed: ['usual', 'alternate-plan'], profiles: [] };
 function checkRecovery(text) {
   const advice = text.split('\n').filter((line) => line.includes('docs/guide/models.md#subscription-reset'));
   assert.equal(advice.length, 1, 'only the stop gets advice');
   assert.ok(advice[0].includes(`wait until ${RESET}`));
-  assert.match(advice[0], /other/);
+  assert.match(advice[0], /alternate-plan/);
   assert.doesNotMatch(advice[0], /usual/);
 }
 

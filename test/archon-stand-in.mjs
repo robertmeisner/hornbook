@@ -83,6 +83,9 @@ if (process.argv.includes('--supervise')) {
       fs.writeFileSync(f('registered'), '');
       reply({ ok: true, project: { id: 'p1', path: process.cwd() }, registered: true });
     }
+    fs.appendFileSync(f('operator.jsonl'), JSON.stringify([group, sub, ...args]) + '\\n');
+    if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1')
+      reply({ receiptId: id, bindings: [{ disposition: { status: 'admitted', runId: uuid } }] });
     if (group !== 'workflow') refuse('input_invalid');
     if (sub === 'run' || sub === 'try') {
       if (!has('registered') || flag('--project') !== 'p1') refuse('unknown_project');
@@ -90,7 +93,12 @@ if (process.argv.includes('--supervise')) {
           !args.includes('--no-queue') || args.includes('--no-wait') || args.includes('--detach')) refuse('input_invalid');
       if (sub === 'try' && flag('--source') !== 'local') refuse('input_invalid');
       if (has('refuse')) refuse('not_permitted');
+      if (has('pending')) reply({ ok: true, status: 'pending', workflowName: 'demo', receiptId: 'receipt-1', runId: null });
       reply({ ok: true, status: 'admitted', workflowName: 'demo', runId: uuid });
+    }
+    if (sub === 'wait' && id === uuid && has('stall')) {
+      fs.unlinkSync(f('stall'));
+      reply({ ok: true, action: 'wait', runId: uuid, result: 'attention', attention: { kind: 'stalled_tool_calls', runId: uuid, status: 'running', calls: [] } });
     }
     if (sub === 'wait' && id === uuid) reply({ ok: true, action: 'wait', runId: uuid, result: 'attention', attention: { kind: 'terminal', runId: uuid, status: has('failed') ? 'failed' : 'completed' } });
     if (['cancel', 'abandon', 'resume'].includes(sub)) {

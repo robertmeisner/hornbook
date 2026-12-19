@@ -54,9 +54,30 @@ test('resume names the full run', async () => {
   const { code, output } = await launch('resume', id);
   assert.equal(code, 0, output);
 });
+const log = path.join(TEST_TMP, 'operator.jsonl');
+const commands = () => fs.readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+
+for (const flag of ['pending', 'stall']) {
+  test('follows a ' + flag + ' response through completion', async t => {
+    const file = path.join(TEST_TMP, flag);
+    writeFile(file, '');
+    t.after(() => fs.rmSync(file, { force: true }));
+    writeFile(log, '');
+    const { code, output } = await launch('run', 'demo', 'hello world');
+    assert.equal(code, 0, output);
+    assert.equal(output.match(RUN_ID)?.[1], id);
+    const wait = ['workflow', 'wait', id, '--json'];
+    assert.deepEqual(commands().slice(1), [flag === 'pending' ? ['trigger', 'inspect', 'receipt-1'] : wait, wait]);
+  });
+}
+
 test('stop cancels then abandons a still active run', () => {
   writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, status: 'running' }] });
+  writeFile(log, '');
   assert.equal(cancelRun(bin, project, id, process.env, 5000).status, 'cancelled');
+  assert.deepEqual(commands().filter(([, verb]) => verb !== 'get'), [
+    ['workflow', 'cancel', '--run', id, '--json'], ['workflow', 'abandon', '--run', id, '--json'],
+  ]);
 });
 test('a failed terminal answer exits 1 even though wait succeeded', t => {
   const flag = path.join(TEST_TMP, 'failed');

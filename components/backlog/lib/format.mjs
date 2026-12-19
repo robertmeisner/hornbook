@@ -263,6 +263,27 @@ export function proposalProblems(raw) {
   let task;
   try { task = parseTask(raw); } catch (e) { return [`not a task file: ${e.message}`]; }
   const { body } = task;
+  const { problems, spans } = sectionSpans(body);
+  // Cut the complete sections out, each leaving a line break; overlapping spans are cut as one.
+  let outside = '', from = 0;
+  for (const [a, b] of spans) {
+    outside += `${body.slice(from, Math.max(from, a))}\n`;
+    from = Math.max(from, b);
+  }
+  outside += body.slice(from);
+  const headings = new Set(Object.values(SECTIONS).map((s) => `## ${s.title}`));
+  for (const line of outside.split('\n').map((l) => l.trim())) {
+    if (line && !headings.has(line) && !LONE.test(line)) problems.push(`text outside any section: ${cut(line)}`);
+  }
+  for (const k of NORMATIVE_SECTIONS) {
+    const v = task.sections[k];
+    if (SECTIONS[k].list ? !v.length : !v) problems.push(`section ${SECTIONS[k].title} is empty`);
+  }
+  return problems;
+}
+
+// The marker problems of a task body and the [start, end) spans of its complete sections, sorted by start.
+function sectionSpans(body) {
   const problems = [];
   const at = new Map(Object.values(SECTIONS).flatMap(markersOf).map((c) => [c, []]));
   for (const m of body.matchAll(MARKER)) {
@@ -284,22 +305,34 @@ export function proposalProblems(raw) {
       if (line.trim() && !CHECKLIST.test(line)) problems.push(`section ${s.title}: not a checklist item: ${cut(line)}`);
     }
   }
-  // Cut the complete sections out, each leaving a line break; overlapping spans are cut as one.
-  let outside = '', from = 0;
-  for (const [a, b] of spans.sort((x, y) => x[0] - y[0])) {
-    outside += `${body.slice(from, Math.max(from, a))}\n`;
-    from = Math.max(from, b);
+  return { problems, spans: spans.sort((x, y) => x[0] - y[0]) };
+}
+
+// A proposal without the lines outside every complete section that are exactly one of hb's section hints, as `new`
+// writes them above empty sections (DH-2427), and the titles of the sections whose hints went, in section order. A blank
+// line after a dropped hint goes with it. Nothing dropped returns the text unchanged.
+export function dropHintLines(raw) {
+  let task;
+  try { task = parseTask(raw); } catch { return { text: raw, dropped: [] }; }
+  const { body } = task;
+  const text = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const { spans } = sectionSpans(body);
+  const owner = new Map(Object.values(SECTIONS).filter((s) => s.hint).map((s) => [s.hint, s.title]));
+  const lines = body.split('\n');
+  const found = new Set();
+  const kept = [];
+  let at = 0, skipBlank = false;
+  for (const line of lines) {
+    const start = at;
+    at += line.length + 1;
+    const title = owner.get(line.trim());
+    if (title && !spans.some(([a, b]) => start >= a && start < b)) { found.add(title); skipBlank = true; continue; }
+    if (skipBlank && !line.trim()) { skipBlank = false; continue; }
+    skipBlank = false;
+    kept.push(line);
   }
-  outside += body.slice(from);
-  const headings = new Set(Object.values(SECTIONS).map((s) => `## ${s.title}`));
-  for (const line of outside.split('\n').map((l) => l.trim())) {
-    if (line && !headings.has(line) && !LONE.test(line)) problems.push(`text outside any section: ${cut(line)}`);
-  }
-  for (const k of NORMATIVE_SECTIONS) {
-    const v = task.sections[k];
-    if (SECTIONS[k].list ? !v.length : !v) problems.push(`section ${SECTIONS[k].title} is empty`);
-  }
-  return problems;
+  if (!found.size) return { text: raw, dropped: [] };
+  return { text: text.slice(0, text.length - body.length) + kept.join('\n'), dropped: Object.values(SECTIONS).map((s) => s.title).filter((t) => found.has(t)) };
 }
 
 // The marker lines each section lacks under its own heading (any case), read as whole lines up to the next region start.

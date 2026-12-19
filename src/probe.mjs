@@ -7,6 +7,7 @@ import os from 'node:os';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { operatorCli, registeredProject, refusal, workflowArgs } from './archon-cli.mjs';
 import { activeRelease, archonBin, runWorkflow, workflowSteps } from './archon.mjs';
 import { callJev, MAX_REQUEST_CHARS, requestSize } from '../components/backlog/lib/jev.mjs';
 import { parseNodes } from './models.mjs';
@@ -580,7 +581,7 @@ function prepareArchon(ctx, id, name) {
 
 async function archonIgnoredKeys(ctx) {
   const dir = prepareArchon(ctx, 'archon-ignored-keys', 'ignored-keys');
-  const res = ctx.archon.run('archon-ignored-keys', ['workflow', 'run', 'probe-ignored-keys', '--dry-run', '--json', '--exec-code'], { cwd: dir });
+  const res = ctx.archon.run('archon-ignored-keys', workflowArgs(ctx.archon.version(), ['workflow', 'run', 'probe-ignored-keys', '--dry-run', '--json', '--exec-code']), { cwd: dir });
   const text = res.output;
   // A probe workflow Archon cannot load says nothing about the finding: it is the probe's error, not a change.
   if (/failed to load/i.test(text)) {
@@ -632,7 +633,15 @@ function listedRuns(ctx, id, dir) {
 
 async function archonCancel(ctx) {
   const dir = prepareArchon(ctx, 'archon-cancel', 'cancel');
-  const handle = ctx.archon.spawn('archon-cancel', ['workflow', 'run', 'probe-cancel', '--no-worktree'], { cwd: dir });
+  const version = ctx.archon.version();
+  const project = operatorCli(version) && registeredProject(args => {
+    const result = ctx.archon.run('archon-cancel', args, { cwd: dir });
+    if (result.status !== 0) throw new Error(refusal(result) ?? firstLines(result.output));
+    return JSON.parse(result.stdout);
+  }, dir);
+  const start = ['workflow', 'run', 'probe-cancel', '--no-worktree'];
+  if (project) start.push('');
+  const handle = ctx.archon.spawn('archon-cancel', workflowArgs(version, start, project), { cwd: dir });
   try {
     let id = null;
     const deadline = Date.now() + 20_000;
@@ -642,7 +651,7 @@ async function archonCancel(ctx) {
       else await sleep(250);
     }
     if (!id) throw new Error('the foreground run was never listed by workflow runs');
-    const res = ctx.archon.run('archon-cancel', ['workflow', 'cancel', id], { cwd: dir });
+    const res = ctx.archon.run('archon-cancel', workflowArgs(version, ['workflow', 'cancel', id]), { cwd: dir });
     const refused = /cannot be stopped from here/i.test(res.output) && res.status !== 0;
     const alive = handle.alive();
     return {

@@ -63,6 +63,7 @@ Current excerpt from `components/workflows/hornbook-groom/hornbook-groom.yaml`:
     hb_rounds:
       max: 3
       until_bash: node .archon/workflows/hornbook/.shared/gate.mjs settled "$ARTIFACTS_DIR"
+      stop_bash: node .archon/workflows/hornbook/.shared/gate.mjs credits-stop
       nodes:
         - id: draft
           hb_resume: previous

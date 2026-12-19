@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { makeProject } from './backlog-helpers.mjs';
 import { diskRoot } from './test-root.mjs';
-import { coverageRun } from './run-suite.mjs';
+import * as suite from './run-suite.mjs';
 import testCoverage from './test-coverage-reporter.mjs';
 import { coverageEnv } from '../src/test-coverage.mjs';
 import { brief, briefText } from '../src/brief.mjs';
@@ -35,14 +35,14 @@ test('only the first call of a UTC day asks for coverage, and the next day asks 
 test('the runner collects coverage only for a whole-suite run that asks for it, on the disk root', () => {
   const home = path.join(TEST_TMP, 'home');
   const env = { HB_TEST_COVERAGE: path.join(TEST_TMP, 'cov', 'latest.json') };
-  const run = coverageRun({ env, files: [], home });
+  const run = suite.coverageRun({ env, files: [], home });
   const reporter = pathToFileURL(path.join(import.meta.dirname, 'test-coverage-reporter.mjs')).href;
   assert.deepEqual(run.args, ['--experimental-test-coverage', '--test-coverage-include=src/**', '--test-coverage-include=components/**',
     `--test-reporter=${reporter}`, `--test-reporter-destination=${env.HB_TEST_COVERAGE}.pending`]);
   assert.equal(run.pending, `${env.HB_TEST_COVERAGE}.pending`);
   assert.equal(run.root, diskRoot(home));
-  assert.equal(coverageRun({ env, files: ['test/a.test.mjs'], home }), null);
-  assert.equal(coverageRun({ env: {}, files: [], home }), null);
+  assert.equal(suite.coverageRun({ env, files: ['test/a.test.mjs'], home }), null);
+  assert.equal(suite.coverageRun({ env: {}, files: [], home }), null);
 });
 
 // A test:coverage event as Node 24 sends it (recorded from a real run; the per-line arrays are trimmed, the reporter reads only counts).
@@ -143,19 +143,27 @@ process.exit(${mode === 'failed' ? 1 : 0});
 });
 
 // The owner's rejection of 2026-12-19, cause 1: the first landing check of the day collected, but Node reported "Could not
-// report code coverage. Error: EACCES" because test/dh-249-delegation.test.mjs starts a process with umask 0o777, whose raw
-// coverage file was written with mode 000, so the reporter got no test:coverage event. The preload every test process loads
-// keeps that file readable by its owner.
-test('a test process that narrows its umask still leaves a coverage file the run can read', { skip: process.platform === 'win32' }, () => {
-  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'v8-cov-'));
-  const preload = pathToFileURL(path.join(import.meta.dirname, 'process-leaks.mjs')).href;
-  const r = spawnSync(process.execPath, ['-e', 'process.umask(0o777)'], {
-    env: { PATH: process.env.PATH, NODE_V8_COVERAGE: dir, NODE_OPTIONS: `--import=${preload}` }, encoding: 'utf8', windowsHide: true,
-  });
-  assert.equal(r.status, 0, r.stderr);
-  const written = fs.readdirSync(dir);
-  assert.equal(written.length, 1, written.join());
-  assert.ok(JSON.parse(fs.readFileSync(path.join(dir, written[0]), 'utf8')).result);
+// report code coverage. Error: EACCES" and the reporter got no test:coverage event. test/dh-249-delegation.test.mjs starts a
+// process with a scrubbed environment and umask 0o777; Node copies NODE_V8_COVERAGE into every child anyway, so that process
+// wrote a raw coverage file of mode 000 into the run's node-coverage-* folder. The runner keeps such files readable.
+test('a raw coverage file a process with a narrowed umask writes is made readable for the report', { skip: process.platform === 'win32' }, async () => {
+  const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'iso-tmp-'));
+  let fixed;
+  const made = new Promise((resolve) => { fixed = resolve; });
+  const stop = suite.keepCoverageReadable?.(tmp, fixed) ?? (() => {});
+  try {
+    // As Node's test runner does after the watch starts: its coverage folder under TMPDIR, then a child writing into it.
+    const dir = fs.mkdtempSync(path.join(tmp, 'node-coverage-'));
+    const r = spawnSync(process.execPath, ['-e', 'process.umask(0o777)'], { env: { PATH: process.env.PATH, NODE_V8_COVERAGE: dir }, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+    const written = fs.readdirSync(dir);
+    assert.equal(written.length, 1, written.join());
+    let timer;
+    const file = await Promise.race([made, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no readable fix of ${written[0]} within 30 s`)), 30000); })]);
+    clearTimeout(timer);
+    assert.equal(file, path.join(dir, written[0]));
+    assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).result);
+  } finally { stop(); }
 });
 
 // Cause 2: that run's suite exited 1 for two files that then passed alone, so the lane check passed but the runner kept its

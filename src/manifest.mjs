@@ -156,7 +156,7 @@ const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 function checkApiKeyEnv(value, provider, at, fail) {
   if (!object(value) || !Object.keys(value).length) fail(`${at} must be a nonempty map of ${provider === 'pi' ? 'vendors' : 'anthropic'} to source variable names`);
   for (const [key, source] of Object.entries(value)) {
-    if (provider === 'claude' && key !== 'anthropic') fail(`${at}.${key} is not a reference; the work-claude route reads anthropic`);
+    if (provider === 'claude' && key !== 'anthropic') fail(`${at}.${key} is not a reference; the Claude API route reads anthropic`);
     if (provider === 'pi' && !VENDOR.test(key)) fail(`${at}.${key}: vendor name must match ${VENDOR}`);
     // Only the shape here; the merged manifest checks the vendor against the shipped and project tables.
     if (!(typeof source === 'string' && SOURCE_VAR.test(source))) fail(`${at}.${key} must name an environment variable, not a credential value`);

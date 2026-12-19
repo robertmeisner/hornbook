@@ -1216,7 +1216,7 @@ export function asker(repo, store = memoryStore()) {
     // Whether merge commit a resolved no conflict: its remerge diff is empty (Git 2.36 or newer). Null, and not kept, when
     // git cannot tell (DH-2405).
     remergeClean: (a) => ask('r', a, a, () => {
-      const res = git(repo, ['show', '--remerge-diff', '--no-show-signature', '--no-ext-diff', '--no-color', '--format=', a], { allowFail: true });
+      const res = git(repo, ['show', '--remerge-diff', '--no-show-signature', '--no-ext-diff', '--no-textconv', '--no-color', '--format=', a], { allowFail: true, raw: true });
       return { value: res.ok ? res.out === '' : null, keep: res.ok };
     }),
     // The id with git's context in every file, as before DH-1781; samePatch accepts a match of either id.

@@ -702,6 +702,25 @@ const allowAnotherRun = () => {
   fs.writeFileSync(path.join(STATE, 'run.id'), otherId);
 };
 
+test('explicit supervisor cancellation abandons a clean paused groom and confirms the readback', async (t) => {
+  t.after(cleanup);
+  const project = deliveryProject();
+  const wt = path.join(root, 'paused-groom');
+  git(project, 'worktree', 'add', '--detach', wt, 'HEAD');
+  flag('cancel.keep');
+  const launch = await positionalGroom(project, 'DH-1').done;
+  assert.equal(launch.code, 0, launch.stderr);
+  await peer('run');
+  const state = JSON.parse(fs.readFileSync(path.join(STATE, 'state.json'), 'utf8'));
+  Object.assign(state.runs.find(row => row.id === UUID), { status: 'paused', working_path: wt });
+  publishStandInState(fs, STATE, state);
+  const result = await cancelDetached(project, UUID, { actor: 'claude:coord' });
+  assert.equal(result.status, 'cancelled');
+  assert.deepEqual(calls('abandon').map(a => a[1]), [UUID]);
+  const log = calls();
+  assert.deepEqual(log[log.findIndex(a => a[0] === 'abandon') + 1].slice(0, 2), ['get', UUID]);
+});
+
 test('the task launch window stays locked before naming and until inventory visibility', async (t) => {
   t.after(cleanup);
   const project = deliveryProject(2);

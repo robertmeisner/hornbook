@@ -36,7 +36,7 @@ import { agentSession, coordinatorOf, integrationBranch, integrationRelease, las
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { deferredLaunch } from '../src/task-launch.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
-import { conflictAnchor, protectedControl, protectedLaunchOf, runRoute } from '../src/archon.mjs';
+import { conflictAnchor, notStartedLine, protectedControl, protectedLaunchOf, runRoute } from '../src/archon.mjs';
 import { recordLaunchFailure } from '../src/launch-failure.mjs';
 import { recoverLaunch } from '../src/integrate.mjs';
 import { laneCheck, laneDrop, laneLand, lanePrep, laneRecheck, laneRefresh, laneSplit, laneStatus } from '../src/lane.mjs';
@@ -1719,6 +1719,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: err.problems ?? [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
         const deferred = freshRun && err.launchDeferred;
         console.error(`hb: ${deferred ? 'launch deferred: ' : ''}${err.message}`);
+        if (freshRun && notStartedLine(err)) console.error(notStartedLine(err));
         process.exitCode = err.exitCode ?? 1;
       }
     } finally {

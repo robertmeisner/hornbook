@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.680.
+Applies to builder 0.12.681.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -110,17 +110,6 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Which workflow for which job](guide/runs.md#which-workflow-for-which-job)
   - [Running hb inside a workflow node](guide/runs.md#running-hb-inside-a-workflow-node)
   - [Seeing what is going on](guide/runs.md#seeing-what-is-going-on)
-  - [Measuring what each rule and skill is worth](guide/runs.md#measuring-what-each-rule-and-skill-is-worth)
-  - [Comparing local run counts](guide/runs.md#comparing-local-run-counts)
-  - [Model cohorts and cross-cohort views](guide/runs.md#model-cohorts-and-cross-cohort-views)
-  - [Comparing token and USD usage](guide/runs.md#comparing-token-and-usd-usage)
-  - [Measuring task flow from ledger history](guide/runs.md#measuring-task-flow-from-ledger-history)
-  - [Run interruptions and time lost](guide/runs.md#run-interruptions-and-time-lost)
-  - [Delivery quality from recorded builds and reviews](guide/runs.md#delivery-quality-from-recorded-builds-and-reviews)
-  - [Comparing before and after a recorded change](guide/runs.md#comparing-before-and-after-a-recorded-change)
-  - [Time spent on checks and workflow steps](guide/runs.md#time-spent-on-checks-and-workflow-steps)
-  - [Tool and harness component use](guide/runs.md#tool-and-harness-component-use)
-  - [Profiling a task](guide/runs.md#profiling-a-task)
   - [Runs on a private workflow remote](guide/runs.md#runs-on-a-private-workflow-remote)
   - [Host snapshots and recovery](guide/runs.md#host-snapshots-and-recovery)
   - [Checking a run's requirements before starting it](guide/runs.md#checking-a-runs-requirements-before-starting-it)
@@ -419,6 +408,18 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [What hb ui shows](guide/operational-workflows.md#what-hb-ui-shows)
   - [With the pump and hb lane](guide/operational-workflows.md#with-the-pump-and-hb-lane)
   - [The full workflow format](guide/operational-workflows.md#the-full-workflow-format)
+- [`guide/measuring.md`](guide/measuring.md): This page covers measuring delivery: what each rule and skill is worth, run counts, model cohorts, token and USD usage, task flow, run interruptions, delivery quality, before-and-after comparisons, check and step time, component use and profiling a task.
+  - [Measuring what each rule and skill is worth](guide/measuring.md#measuring-what-each-rule-and-skill-is-worth)
+  - [Comparing local run counts](guide/measuring.md#comparing-local-run-counts)
+  - [Model cohorts and cross-cohort views](guide/measuring.md#model-cohorts-and-cross-cohort-views)
+  - [Comparing token and USD usage](guide/measuring.md#comparing-token-and-usd-usage)
+  - [Measuring task flow from ledger history](guide/measuring.md#measuring-task-flow-from-ledger-history)
+  - [Run interruptions and time lost](guide/measuring.md#run-interruptions-and-time-lost)
+  - [Delivery quality from recorded builds and reviews](guide/measuring.md#delivery-quality-from-recorded-builds-and-reviews)
+  - [Comparing before and after a recorded change](guide/measuring.md#comparing-before-and-after-a-recorded-change)
+  - [Time spent on checks and workflow steps](guide/measuring.md#time-spent-on-checks-and-workflow-steps)
+  - [Tool and harness component use](guide/measuring.md#tool-and-harness-component-use)
+  - [Profiling a task](guide/measuring.md#profiling-a-task)
 
 ## Subscription quota
 

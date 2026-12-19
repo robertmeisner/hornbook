@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.688 918b513adb7fe5646f45a7cab7f8c9dd73b9fa6c0bcae18dbea5dc14a5c84488
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.689 1693cf93d6389a187f90b5a6109ceb4129615fd941e136d4d8e8d9c805ec8551
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
@@ -25,9 +25,9 @@ nodes:
   - id: review
     # hb:about A fresh reviewer who cannot edit anything checks whether each problem is fixed and looks for new ones. It reads the whole target and each open finding.
     # hb:lane Reviewer
-    provider: claude
-    model: "opus"
-    effort: high
+    provider: codex
+    model: "gpt-6.3-astra"
+    effort: medium
     depends_on: [load]
     context: fresh
     mutates_checkout: false
@@ -59,7 +59,6 @@ nodes:
         wholeChangeRead: { type: boolean }
       required: [selected, newFindings, wholeChangeRead]
       additionalProperties: false
-    maxBudgetUsd: 9999
     prompt: |
       # Project shape
 
@@ -141,7 +140,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.688 918b513adb7fe5646f45a7cab7f8c9dd73b9fa6c0bcae18dbea5dc14a5c84488
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.689 1693cf93d6389a187f90b5a6109ceb4129615fd941e136d4d8e8d9c805ec8551
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

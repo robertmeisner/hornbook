@@ -44,6 +44,7 @@ test('gone: a passed run whose worktree folder was deleted is reported as gone a
   const lines = retireRun(project, id(1), wt);
   assert.ok(lines.includes(`gone worktree ${wt}: ${worktreeIn(plan.gone).reason}`), lines.join('\n'));
   assert.ok(!lines.some((l) => l.startsWith('kept worktree') || /git status failed/.test(l)), lines.join('\n'));
+  assert.ok(lines.includes(`kept branch hb/hornbook-task-1: checked out by worktree ${wt}, whose folder is gone`), lines.join('\n'));
   // The registration stays: pruning it is not hb clean's job here.
   assert.match(git(project, 'worktree', 'list', '--porcelain'), /hb\/hornbook-task-1/);
 });

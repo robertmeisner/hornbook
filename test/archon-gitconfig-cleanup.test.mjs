@@ -52,7 +52,7 @@ describe('the doctor warning for stale entries in a personal file', () => {
     const before = fs.readFileSync(c.gitconfig);
     const [line] = gitConfigWarnings(rowsOf(c), 'linux');
     assert.match(line, /run: /);
-    execFileSync('sh', ['-c', commandOf(line)], { cwd: c.dir, env: c.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    execFileSync('sh', ['-c', commandOf(line)], { cwd: c.dir, env: c.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     assert.deepEqual(valuesOf(c.gitconfig, { includes: false }).map((e) => e.value), [...c.live, c.other]);
     assert.equal(git(c.env, 'config', '--file', c.gitconfig, 'user.name'), 'Someone');
     const backups = fs.readdirSync(c.home).filter((f) => f !== '.gitconfig');
@@ -71,7 +71,7 @@ describe('the doctor warning for stale entries in a personal file', () => {
     fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, 'cp'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
     const env = { ...c.env, PATH: `${bin}${path.delimiter}${c.env.PATH}` };
-    assert.throws(() => execFileSync('sh', ['-c', commandOf(line)], { cwd: c.dir, env, stdio: ['ignore', 'pipe', 'pipe'] }));
+    assert.throws(() => execFileSync('sh', ['-c', commandOf(line)], { cwd: c.dir, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }));
     assert.equal(hash(c.gitconfig), before);
     assert.deepEqual(fs.readdirSync(c.home), ['.gitconfig']);
   });

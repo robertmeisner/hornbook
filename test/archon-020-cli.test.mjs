@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { once } from 'node:events';
+import { TEST_TMP } from './temp-root.mjs';
+import { standInSource } from './archon-stand-in.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
+import { nodeProgram } from './runtime-fakes.cjs';
+import { writeFile, writeJson } from '../src/util.mjs';
+import { archonProjects, cancelRun } from '../src/archon.mjs';
+import { spawnTaskArchon } from '../src/task-launch.mjs';
+
+const id = '01234567-0000-4000-8000-000000000001';
+const engine = '0.20.0';
+const platform = process.platform + '-' + process.arch;
+const exe = path.basename(process.execPath);
+const bin = path.join(TEST_TMP, '.dev-harness/tools/archon', engine, exe);
+const shim = path.join(TEST_TMP, 'engine.cjs');
+const project = path.join(TEST_TMP, 'demo');
+placeStandIn(bin, { source: nodeProgram() });
+writeFile(shim, standInSource({ STATE: TEST_TMP, UUID: id }));
+writeFile(path.join(TEST_TMP, 'cli.020'), '');
+writeJson(path.join(project, '.harness/active.json'), { release: 'demo' });
+writeJson(path.join(project, '.harness/releases/demo/release.json'), { id: 'demo', tools: { archon: {
+  version: engine, bin: { [platform]: exe }, assets: { [platform]: { name: 'unused', sha256: 'x' } },
+} } });
+Object.assign(process.env, { HB_HOME: TEST_TMP, ARCHON_HOME: path.join(TEST_TMP, 'home'),
+  NODE_OPTIONS: ((process.env.NODE_OPTIONS ?? '') + ' --require=' + JSON.stringify(shim)).trim() });
+
+async function launch(...args) {
+  const child = spawnTaskArchon(null, bin, ['workflow', ...args], { cwd: project, env: process.env, engine, project });
+  let output = '';
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk; });
+  const [code] = await once(child, 'close');
+  return { code, output };
+}
+
+test('start registers the checkout and passes a flag-only message', async () => {
+  for (const options of [[], ['--workflow-source', 'local']]) {
+    const { code, output } = await launch('run', 'demo', ...options, 'hello world');
+    assert.equal(code, 0, output);
+    assert.ok(output.includes(id));
+  }
+});
+test('project list exposes the checkout and base branch to existing callers', () => {
+  writeFile(path.join(TEST_TMP, 'registered'), '');
+  const [row] = archonProjects(project);
+  assert.equal(row.default_cwd, project);
+  assert.equal(row.default_branch, 'main');
+});
+test('resume names the full run', async () => {
+  writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, status: 'failed' }] });
+  const { code, output } = await launch('resume', id);
+  assert.equal(code, 0, output);
+});
+test('stop cancels then abandons a still active run', () => {
+  writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, status: 'running' }] });
+  assert.equal(cancelRun(bin, project, id, process.env, 5000).status, 'cancelled');
+});
+test('refusal identifies the operator code', () => {
+  writeFile(path.join(TEST_TMP, 'refuse'), '');
+  assert.match(cancelRun(bin, project, id, process.env, 5000).text, /not_permitted/);
+});

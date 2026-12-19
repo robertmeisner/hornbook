@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { printDoctor } from '../src/doctor.mjs';
-import { noteWarnings } from '../src/doctor-warnings.mjs';
+import { keyWarning, noteWarnings } from '../src/doctor-warnings.mjs';
 import { HARNESS_GITIGNORE } from '../src/util.mjs';
 
 // DH-2419: hb doctor marks the warnings that were not there at its last plain run. Every case runs in-process
@@ -49,7 +49,7 @@ test('marks only the new warning', () => {
   assert.ok(summary[0].includes(T) && summary[0].includes('1 new') && summary[0].includes('0 gone'), summary[0]);
   // The summary line comes before the warn lines, and the gone count follows the record.
   assert.ok(lines.indexOf(summary[0]) < lines.indexOf('warn  A'));
-  assert.deepEqual(JSON.parse(fs.readFileSync(recordFile(dir), 'utf8')), { at: NOW.toISOString(), warnings: ['A', 'B'] });
+  assert.deepEqual(JSON.parse(fs.readFileSync(recordFile(dir), 'utf8')), { at: NOW.toISOString(), warnings: ['A', 'B'], keys: ['A', 'B'] });
   const next = report(['B']);
   noteWarnings(dir, next, { env: PLAIN, now: clock });
   assert.deepEqual(next.warningsSince, { at: NOW.toISOString(), new: [], gone: 1, reason: null });
@@ -66,12 +66,12 @@ test('first run and unreadable record', () => {
     const summary = lines.filter((l) => l.startsWith('warnings since the last check'));
     assert.equal(summary.length, 1, lines.join('\n'));
     assert.match(summary[0], says);
-    assert.deepEqual(JSON.parse(fs.readFileSync(recordFile(dir), 'utf8')), { at: NOW.toISOString(), warnings: ['A', 'B'] });
+    assert.deepEqual(JSON.parse(fs.readFileSync(recordFile(dir), 'utf8')), { at: NOW.toISOString(), warnings: ['A', 'B'], keys: ['A', 'B'] });
   }
   // A run with no warnings still records the empty list, so the next run counts the gone ones.
   const dir = project(JSON.stringify({ at: T, warnings: ['A'] }));
   noteWarnings(dir, report([]), { env: PLAIN, now: clock });
-  assert.deepEqual(JSON.parse(fs.readFileSync(recordFile(dir), 'utf8')), { at: NOW.toISOString(), warnings: [] });
+  assert.deepEqual(JSON.parse(fs.readFileSync(recordFile(dir), 'utf8')), { at: NOW.toISOString(), warnings: [], keys: [] });
 });
 
 test('json and workflow runs do not write', () => {
@@ -98,4 +98,24 @@ test('json and workflow runs do not write', () => {
 
 test('record is gitignored', () => {
   assert.ok(HARNESS_GITIGNORE.split('\n').includes('doctor-warnings.json'), HARNESS_GITIGNORE);
+});
+
+// DH-2426: a warning keyed by its subject is new only when its subject is; its numbers or detail may change.
+test('a warning whose subject stays is not new when its numbers or detail change', () => {
+  const load = (avg) => `load: the 15-minute load average is ${avg} on 8 cores while 1 run is running or paused`;
+  const app = (p, detail) => `app worktree: ${p} (main): behind origin/main by 2 commit(s), ${detail}`;
+  const unknown = 'changes unknown (status time limit reached)', dirty = 'with uncommitted changes; bring it up to date';
+  // Built the way doctor adds these two warnings, each with its kind and subject as key.
+  const keyed = (warnings, keys) => { const r = report([]); warnings.forEach((w, i) => keyWarning(r, w, keys[i])); return r; };
+  const before = keyed([load(9.1), app('/w/a', unknown)], ['load', 'app worktree: /w/a']);
+  const dir = project(JSON.stringify({ at: T, warnings: before.warnings, keys: ['load', 'app worktree: /w/a'] }));
+  const r = keyed([load(12.4), app('/w/a', dirty), app('/w/b', unknown)], ['load', 'app worktree: /w/a', 'app worktree: /w/b']);
+  noteWarnings(dir, r, { env: PLAIN, now: clock });
+  assert.deepEqual(r.warningsSince, { at: T, new: [app('/w/b', unknown)], gone: 0, reason: null });
+  assert.deepEqual(JSON.parse(fs.readFileSync(recordFile(dir), 'utf8')).keys, ['load', 'app worktree: /w/a', 'app worktree: /w/b']);
+  // An older record without keys is read by text, as before.
+  const old = project(JSON.stringify({ at: T, warnings: before.warnings }));
+  const again = keyed([load(9.1), app('/w/a', dirty)], ['load', 'app worktree: /w/a']);
+  noteWarnings(old, again, { env: PLAIN, now: clock });
+  assert.deepEqual(again.warningsSince, { at: T, new: [app('/w/a', dirty)], gone: 1, reason: null });
 });

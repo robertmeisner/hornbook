@@ -1,5 +1,6 @@
 // DH-2419: hb doctor's warnings as they were at its last plain run, so a person can tell a fresh warning from a known one.
-// Warnings are compared by exact text: a warning whose number changed shows as new.
+// DH-2426: a warning is compared by its key, its kind and subject (`report.warningKeys`, text to key, set where the text is
+// built; a warning without one is keyed by its text), so a warning whose numbers or detail changed is not new.
 import fs from 'node:fs';
 import { statePath } from './names.mjs';
 import { writeJsonAtomic } from './util.mjs';
@@ -13,25 +14,31 @@ export function readWarningsRecord(project) {
   catch (e) { return { reason: e.code === 'ENOENT' ? 'none' : 'unreadable' }; }
   try {
     const j = JSON.parse(text);
-    if (typeof j?.at === 'string' && Array.isArray(j.warnings) && j.warnings.every((w) => typeof w === 'string')) return j;
+    if (typeof j?.at === 'string' && Array.isArray(j.warnings) && j.warnings.every((w) => typeof w === 'string')
+      && (j.keys === undefined || (Array.isArray(j.keys) && j.keys.length === j.warnings.length && j.keys.every((k) => typeof k === 'string')))) return j;
   } catch { /* unreadable below */ }
   return { reason: 'unreadable' };
 }
 
-export function compareWarnings(current, record) {
+export const warningKeys = (r) => r.warnings.map((w) => r.warningKeys?.[w] ?? w);
+
+// An older record without keys is read by text.
+export function compareWarnings(current, record, keys = current) {
   if (record.reason) return { at: null, new: [], gone: 0, reason: record.reason };
-  const before = new Set(record.warnings), now = new Set(current);
-  return { at: record.at, new: current.filter((w) => !before.has(w)), gone: [...before].filter((w) => !now.has(w)).length, reason: null };
+  const mine = record.keys ? keys : current;
+  const before = new Set(record.keys ?? record.warnings), now = new Set(mine);
+  return { at: record.at, new: current.filter((w, i) => !before.has(mine[i])), gone: [...before].filter((k) => !now.has(k)).length, reason: null };
 }
 
 // Attaches r.warningsSince and, for a plain run outside a workflow step, records r.warnings. --json never writes, because
 // hb ui runs it in the background and would use up the marks before a person sees them. Returns why the record was not
 // saved, or null; a failed write changes neither the report nor the exit code.
 export function noteWarnings(project, r, { json = false, env = process.env, now = () => new Date() } = {}) {
-  r.warningsSince = compareWarnings(r.warnings, readWarningsRecord(project));
+  const keys = warningKeys(r);
+  r.warningsSince = compareWarnings(r.warnings, readWarningsRecord(project), keys);
   // A project without a state folder has no hb set up: doctor creates nothing there.
   if (json || env.HB_READONLY || !fs.existsSync(statePath(project))) return null;
-  try { writeJsonAtomic(statePath(project, WARNINGS_FILE), { at: now().toISOString(), warnings: r.warnings }); return null; }
+  try { writeJsonAtomic(statePath(project, WARNINGS_FILE), { at: now().toISOString(), warnings: r.warnings, keys }); return null; }
   catch (e) { return e.message; }
 }
 
@@ -45,4 +52,10 @@ export function warningsSummary(s) {
 export function warningLines(r) {
   const fresh = new Set(r.warningsSince?.new);
   return [...(r.warningsSince ? [warningsSummary(r.warningsSince)] : []), ...r.warnings.map((w) => `warn  ${fresh.has(w) ? '(new) ' : ''}${w}`)];
+}
+
+// Adds a warning with its key (DH-2426): its kind and subject, which stay while its numbers or detail change.
+export function keyWarning(r, text, key) {
+  r.warnings.push(text);
+  (r.warningKeys ??= {})[text] = key;
 }

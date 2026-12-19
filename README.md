@@ -57,7 +57,7 @@ Every week we scan our open source dependencies for known vulnerabilities. We wo
 - Ready-made workflows that groom, build, review and land a task, with checks between the steps ([which workflow](docs/guide/runs.md#which-workflow-for-which-job)).
 - `hb ui`, a read-only page with a view for tasks, runs, documents, decisions, metrics and setup ([hb ui](docs/guide/runs.md#seeing-what-is-going-on)).
 - A choice of model for each step, and spend limits per run, per step and per day ([models](docs/guide/models.md)).
-- `hb metrics` and `hb profile`: time, tokens, cost and delivery quality per task, step and model ([measuring](docs/guide/runs.md#measuring-task-flow-from-ledger-history)).
+- `hb metrics` and `hb profile`: time, tokens, cost and delivery quality per task, step and model ([measuring](docs/guide/measuring.md#measuring-task-flow-from-ledger-history)).
 - `hb brief` and `hb watch` show what waits on a person, and `hb doctor` checks the setup ([runs](docs/guide/runs.md)).
 - `hb run hornbook-retro` writes a delivery retrospective with proposals for the coordinator to decide ([retrospective](docs/guide/retro.md)).
 - One command, `hb`, to set it up, run the work and keep the harness up to date; every feature is on the [features page](docs/guide/features.md).
@@ -113,6 +113,6 @@ If Hornbook makes your project delivery faster, give the repo a star: it helps o
 - [What the harness is and where work goes](docs/guide/overview.md).
 - [Features](docs/guide/features.md) — every feature in detail, with the task stages and the architecture.
 - [Capabilities](docs/capabilities.md) — what works, what is blocked, and the support matrix.
-- [Token and USD usage](docs/guide/runs.md#comparing-token-and-usd-usage) — the `hb metrics` cost example, with its units, attribution, record gaps and stopped-run lower bounds.
+- [Token and USD usage](docs/guide/measuring.md#comparing-token-and-usd-usage) — the `hb metrics` cost example, with its units, attribution, record gaps and stopped-run lower bounds.
 - [Moving a project's own harness into a domain harness](docs/guide/customising.md#moving-a-projects-own-harness-into-a-domain-harness) — `hb extract` and the route that lets other projects reuse what this one added.
 - [AGENTS.md](AGENTS.md) — this repository's rules for anyone working here.

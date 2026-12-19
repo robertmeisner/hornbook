@@ -52,14 +52,15 @@ test('the README shows the three pictures, and every image under docs/assets has
 });
 
 // The link targets of the What you get bullets at the claim baseline f7aa0ccf76a0 (`git show <baseline>:README.md`).
+// DH-2415 moved the measuring sections from docs/guide/runs.md to docs/guide/measuring.md; those targets moved, they did not go away.
 const BASELINE_TARGETS = [
   'docs/guide/runs.md#seeing-what-is-going-on', 'docs/guide/ui-overview.md', 'docs/guide/ui-tasks.md', 'docs/guide/ui-tasks.md#links',
   'docs/guide/ui-workflows.md', 'docs/guide/ui-documents.md', 'docs/guide/ui-improvements.md', 'docs/guide/ui-metrics.md',
   'docs/guide/ui-setup.md', 'docs/guide/ui-decisions.md', 'docs/guide/ui-manual.md', 'docs/guide/models.md#context-compaction-in-steps',
-  'docs/guide/models.md', 'docs/guide/runs.md#model-cohorts-and-cross-cohort-views', 'docs/guide/runs.md#measuring-task-flow-from-ledger-history',
-  'docs/guide/runs.md#comparing-local-run-counts', 'docs/guide/runs.md#time-spent-on-checks-and-workflow-steps',
-  'docs/guide/runs.md#tool-and-harness-component-use', 'docs/guide/runs.md#delivery-quality-from-recorded-builds-and-reviews',
-  'docs/guide/runs.md#comparing-before-and-after-a-recorded-change', 'docs/guide/runs.md#profiling-a-task', 'docs/guide.md#subscription-quota',
+  'docs/guide/models.md', 'docs/guide/measuring.md#model-cohorts-and-cross-cohort-views', 'docs/guide/measuring.md#measuring-task-flow-from-ledger-history',
+  'docs/guide/measuring.md#comparing-local-run-counts', 'docs/guide/measuring.md#time-spent-on-checks-and-workflow-steps',
+  'docs/guide/measuring.md#tool-and-harness-component-use', 'docs/guide/measuring.md#delivery-quality-from-recorded-builds-and-reviews',
+  'docs/guide/measuring.md#comparing-before-and-after-a-recorded-change', 'docs/guide/measuring.md#profiling-a-task', 'docs/guide.md#subscription-quota',
   'docs/guide/checks.md', 'docs/guide/retro.md', 'docs/guide/roles.md#the-optimisation-log', 'docs/guide/runs.md',
 ];
 

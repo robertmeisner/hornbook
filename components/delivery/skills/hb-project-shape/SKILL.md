@@ -1,6 +1,6 @@
 ---
 name: hb-project-shape
-description: How to shape a project's files and checks so several agents can work on it at once without colliding.
+description: How to shape a project's files and checks so several agents can work on it at once without colliding. Use when you plan, groom, build or review work that adds, splits or reorganises files or checks.
 ---
 
 # Project shape

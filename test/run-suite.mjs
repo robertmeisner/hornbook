@@ -288,6 +288,8 @@ const TEXT_READERS = [
   ['docs/workflows.md', 'check-setup dh-787-required-fields dh-996-backlog-thinning groom-rounds integrate-runs model-sets models step-cap suggestions'],
   ['docs/capabilities.md', 'dh-509-workflow-skill-component dh-776-node-policy dh-965-personal-instructions platform-support spend-limits step-cap'],
   ['docs/agent-guide.md', 'dh-29-guide next-step'],
+  // DH-2402: skill-condition reads every shipped SKILL.md description through a folder walk, importing none.
+  [/^(?:components\/.+\/SKILL\.md|docs\/agent-guide\.md)$/, 'skill-condition'],
   ['docs/cold-start.md', 'next-step'],
   ['docs/costs.md', 'run-preflight-readiness'],
   ['docs/findings.md', 'probe'],

@@ -20,7 +20,7 @@ const fakeDoctor = () => ({ manual: ['manual step'] });
 const platform = `${process.platform}-${process.arch}`;
 const source = { type: 'github-release', repo: 'test/rtk', constraint: '1.0.0' };
 const rtk = { version: '1.0.0', bin: { [platform]: 'rtk' } };
-const skill = '---\nname: sample\ndescription: test\n---\ncontent\n';
+const skill = '---\nname: sample\ndescription: Use when testing.\n---\ncontent\n';
 const fakeTools = async (p, { onProvider }) => {
   assert.match(readJson(statePath(p, 'local.json')).skipped.join(), /RTK tool not installed|^$/);
   const bin = toolPath('rtk', rtk);

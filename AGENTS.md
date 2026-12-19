@@ -141,6 +141,10 @@ Every task is written for the people who read the backlog: a plain title that sa
 
 Product owners, implementers and reviewers each know the rules under which hb works best: each unit of work in its own file (the hb-project-shape skill) and focused tests that run alone (the hb-testing skill). The hb-po, hb-implementer and hb-review skills name both, and the groom's draft and grill steps and the recheck step carry both in their prompts, as a should finding and never a reason to run a test suite. `human:robert` set this rule in the Claude Code desktop coordinator session on 2026-12-18: "POs and impelemnters and reviewers should be aware of the rules that if applied best work with hb (like code decomposition, test structure etc)". Tracked by DH-2365.
 
+## Owner rule: every skill says when to use it
+
+Every skill's description, the line an agent reads in the skill list to pick a skill, says when to use it, the way the coordinator skill's says "load this skill whenever you act as coordinator": a use or load verb and a condition in one sentence. The test `test/skill-condition.test.mjs` keeps every skill hb ships in line, and the release build warns, without refusing, for a skill of a skills component whose description does not say when. `human:robert` set this rule in the Claude Code desktop coordinator session on 2026-12-19: "every skill should say When to use a skill", "like when you assume coordinator role use this .." and "condition". Tracked by DH-2402.
+
 ## Current owner reservation on publication
 
 The owner reserves authorization for public pushes, publication and upstream submissions. The older standalone Publishing grant above does not authorize those actions without the owner's current instruction. Its one standing exception is closing this repository's fixed issues, as Publishing describes; all other public pushes, publication and upstream submissions stay reserved. Preserve existing private and local work and apply any narrower current scope or pause.

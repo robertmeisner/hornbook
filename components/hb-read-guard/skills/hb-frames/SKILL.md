@@ -1,6 +1,6 @@
 ---
 name: hb-frames
-description: Turn a video or animated GIF into a few still JPEG frames that Read can show.
+description: Turn a video or animated GIF into a few still JPEG frames that Read can show. Use when you need to see a video or animated GIF, such as when the read guard refuses a Read of one.
 ---
 
 # Look at a video

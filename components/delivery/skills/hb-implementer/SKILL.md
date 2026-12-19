@@ -21,6 +21,7 @@ The implementer claims a READY task and builds it on its own branch. A task name
 
 Write and change tests by the `hb-testing` skill.
 Put a unit's new text, code or data in its own file, as the `hb-project-shape` skill says.
+A task that changes a project's own workflows component runs `hb build --dry-run` before it reports done: it applies every rule of the release build, which otherwise refuses a mistake only after landing, and writes nothing in the project.
 
 ## When to stop and hand it to the coordinator
 

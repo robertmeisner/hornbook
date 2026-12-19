@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import zlib from 'node:zlib';
-import { doctor } from '../src/doctor.mjs';
+import { doctor, printDoctor } from '../src/doctor.mjs';
 import { validate } from '../src/manifest.mjs';
 import { lockPath } from '../src/names.mjs';
 import { readLocal } from '../src/project.mjs';
@@ -125,13 +125,14 @@ test('AC 4: validate accepts a bin of one wrapper folder plus a file name and re
 });
 
 // The Archon, Claude and Codex queries are replaced, so no test starts another program.
-function doctorRow(enabled) {
+function doctorRow(enabled, provider = 'claude') {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'pi-doctor-'));
   const id = 'dev-harness-1.0.0';
   const dir = path.join(project, `.harness/releases/${id}`);
   writeFile(path.join(dir, 'policy.md'), 'Synthetic policy.\n');
   const tool = (name, version, bin) => ({ version, repo: `x/${name}`, tag: `v${version}`, assets: { [plat]: { name: `${name}.tar.gz`, sha256: 'a'.repeat(64) } }, bin: { [plat]: bin } });
   const release = {
+    archon: { models: { demo: { plan: { provider, model: 'demo' } } } },
     id, content: treeHash(dir, walk(dir)), agents: ['codex'], skills: {},
     components: { archon: { kind: 'tool', version: '0.17.2' }, pi: { kind: 'tool', version: '1.8.0', enabled } },
     tools: { archon: tool('archon', '0.17.2', 'archon'), pi: tool('pi', '1.8.0', 'pi/pi') },
@@ -146,6 +147,13 @@ function doctorRow(enabled) {
     },
     external: { spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 0, dayTokens: 0 }), projects: () => [] },
   });
+  const lines = [];
+  const log = console.log;
+  console.log = (...args) => lines.push(args.join(' '));
+  try { printDoctor(report); } finally { console.log = log; }
+  const line = lines.find((s) => s.startsWith('Pi workflows:'));
+  assert.ok(line?.includes(provider === 'pi' ? 'use Archon' : 'not mapped'), line);
+  assert.match(line, /bundled Pi adapter.*optional CLI/);
   return report.components.find((c) => c.id === 'pi');
 }
 
@@ -155,4 +163,5 @@ test('AC 5: the doctor pi row names the pinned CLI apart from Archon\'s bundled 
   assert.match(on.active, /pinned Pi CLI 1\.8\.0/);
   assert.match(on.active, /Archon's bundled Pi adapter is separate/);
   assert.equal(doctorRow(false).active, 'disabled');
+  assert.equal(doctorRow(false, 'pi').active, 'disabled');
 });

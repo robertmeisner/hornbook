@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { registeredProject, refusal, workflowArgs } from './archon-cli.mjs';
 
+delete process.env.BUN_BE_BUN;
 const [bin, version, ...args] = process.argv.slice(2);
 function call(argv) {
   const result = spawnSync(bin, argv, { encoding: 'utf8', windowsHide: true, timeout: 120000 });
@@ -25,4 +26,5 @@ if (wait.status !== 0) {
   process.exit(wait.status ?? 1);
 }
 const result = JSON.parse(wait.stdout);
+if (!result.ok || result.runId !== id) throw new Error('Archon did not confirm the requested wait');
 process.exitCode = ['failed', 'cancelled'].includes(result.attention?.status) || result.result === 'owner_lost' ? 1 : 0;

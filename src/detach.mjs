@@ -382,7 +382,13 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
         return { error: heldMessage(held.run, held.status, opts.task, opts.actor, cleared.refused), supervisorPid: supervisorPidIn(log) };
       }
       const refused = launchRefusal(prep.engine, log);
-      if (refused) return { error: refused, supervisorPid: supervisorPidIn(log) };
+      if (refused) {
+        if (prep.launch) {
+          try { settleLaunch(project, prep.launch, null, 0, true); }
+          catch (error) { if (error.code !== 'no-run') return fail(refused + '. ' + error.message); }
+        }
+        return { error: refused, supervisorPid: supervisorPidIn(log) };
+      }
       return fail('Archon exited before naming a run');
     }
     if (state === 'failed' || performance.now() >= deadline) {
@@ -749,7 +755,7 @@ export async function supervise() {
     : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env: { ...env, ...view?.env, ...memory?.env } };
   if (view) lockBaseView(project, view);
   const launchedAt = Date.now();
-  const child = spawnTaskArchon(attempt, command.bin, command.args, { cwd: project, project, env: command.env, engine: spec.engine, detached: DETACHED });
+  const child = spawnTaskArchon(attempt, command.bin, command.args, { cwd: project, env: command.env, engine: spec.engine, detached: DETACHED });
   const end = () => {
     if (!boundary) return endTree(child);
     // unshare relays its death to namespace PID 1, whose death ends every member.
@@ -865,6 +871,11 @@ export async function supervise() {
     clearInterval(beatTimer);
     clearInterval(spendTimer);
     for (const c of reads) endTree(c, { graceMs: 0 });
+    // A refused resume leaves the previous attempt untouched, including its verdict.
+    if (!boundary && operatorCli(spec.engine) && code === 2 && !ending) {
+      server.close();
+      process.exit(2);
+    }
     // The run is cancelled once the Archon process tree has ended, so Archon never sees a live process of this run's.
     await ending;
     let status = null;

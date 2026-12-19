@@ -1,4 +1,4 @@
-import { operatorCli, refusal, toolVersion, workflowArgs } from './archon-cli.mjs';
+import { operatorCli, refusal, runSelector, toolVersion, workflowArgs } from './archon-cli.mjs';
 import { piCatalog } from './pi-catalog.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import { appendJournal } from './run-journal-append.mjs';
@@ -678,7 +678,7 @@ function stopMessage({ signal, id, status, reason }, bin, log) {
   if (!id) return `hb: ${reason ?? `${signal} received before Archon named the run`}; nothing cancelled; see ${log}`;
   const after = reason ?? signal;
   if (status === null) return `hb: run ${id} was asked to cancel after ${after}, but Archon did not report its status; check it with: "${bin}" workflow get ${id}`;
-  if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${after}; release it with: "${bin}" workflow abandon ${id}`;
+  if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${after}; release it with: "${bin}" workflow abandon ${runSelector(toolVersion(bin), id).join(' ')}`;
   if (status !== 'cancelled') return `hb: cancellation requested after ${after}; Archon reports run ${id} ${status}; nothing recorded`;
   return `hb: run ${id} cancelled after ${after}; Archon reports it ${status}; nothing recorded`;
 }
@@ -1680,14 +1680,16 @@ export function operatorStopResult(project, hold, actor, detail) {
   const where = hold.noWorktree ? 'the caller checkout' : workingPath;
   const inspect = `Inspect the step's effects for run ${id} in ${where ?? 'its recorded checkout'}`;
   let archon = '<pinned Archon>';
+  let selector = id;
   try {
     const bin = archonBinFor(readJson(path.join(releasePath(project, hold.release), 'release.json')));
+    selector = runSelector(toolVersion(bin), id).join(' ');
     archon = process.platform === 'win32' ? `"${bin}"` : shellArg(bin);
   } catch { /* The hold is still readable if its Archon binary is unavailable. */ }
-  const abandon = `${archon} workflow abandon ${id}`;
+  const abandon = `${archon} workflow abandon ${selector}`;
   const resume = currentWorkflow(workflow) === 'hornbook-task'
     ? `hb run --resume ${id} --as ${as}`
-    : `${archon} workflow resume ${id}`;
+    : `${archon} workflow resume ${selector}`;
   const nextAction = adopter
     ? `${inspect}. Run ${adopter} adopted the checkout. Inspect its custody with hb run --check ${adopter} --as ${as}.`
     : !detail
@@ -3471,7 +3473,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   try {
     code = await new Promise((resolve, reject) => {
       const child = spawnTaskArchon(attempt, bin, ['workflow', 'run', workflow, ...where, prep.message],
-        { cwd: project, project, engine: prep.engine, env: { ...env, ...prep.view?.env, GIT_CONFIG_GLOBAL: gitConfig, ...memory?.env }, detached: DETACHED });
+        { cwd: project, engine: prep.engine, env: { ...env, ...prep.view?.env, GIT_CONFIG_GLOBAL: gitConfig, ...memory?.env }, detached: DETACHED });
       const out = fs.createWriteStream(log, attempt ? { flags: 'a' } : undefined);
       const carry = { stdout: '', stderr: '' };
       const tail = (name) => (d) => {
@@ -3580,7 +3582,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   // Archon has exited: its fetch is over, so origin's tracking ref goes back whether or not the worktree was cut.
   restoreBaseView(project, prep.view, null, true);
   if (operatorCli(prep.engine) && !runId && code === 2) {
-    if (launch) cancelLaunch(project, launch);
+    if (launch) launch.started = false;
     dropBranch();
     throw new Error(refused ?? 'Archon refused the start');
   }
@@ -4048,7 +4050,8 @@ export const appendAdvice = (message, text) => (text ? `${message}. ${text}` : m
 // engine's home is abandoned there and not in the legacy store (DH-1152).
 function releaseCommand(bin, id, env) {
   const home = env?.ARCHON_HOME;
-  return home && path.resolve(home) !== path.resolve(archonBase()) ? `ARCHON_HOME="${home}" "${bin}" workflow abandon ${id}` : `"${bin}" workflow abandon ${id}`;
+  const command = `"${bin}" workflow abandon ${runSelector(toolVersion(bin), id).join(' ')}`;
+  return home && path.resolve(home) !== path.resolve(archonBase()) ? `ARCHON_HOME="${home}" ${command}` : command;
 }
 
 // The text of abandonAdvice: the lead sentences, the uncommitted files (the first 20 and a count of the rest, cut to fit),

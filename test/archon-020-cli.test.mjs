@@ -9,7 +9,7 @@ import { placeStandIn } from './stand-in-binary.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { archonProjects, cancelRun } from '../src/archon.mjs';
-import { spawnTaskArchon } from '../src/task-launch.mjs';
+import { RUN_ID, spawnTaskArchon } from '../src/task-launch.mjs';
 
 const id = '01234567-0000-4000-8000-000000000001';
 const engine = '0.20.0';
@@ -29,7 +29,7 @@ Object.assign(process.env, { HB_HOME: TEST_TMP, ARCHON_HOME: path.join(TEST_TMP,
   NODE_OPTIONS: ((process.env.NODE_OPTIONS ?? '') + ' --require=' + JSON.stringify(shim)).trim() });
 
 async function launch(...args) {
-  const child = spawnTaskArchon(null, bin, ['workflow', ...args], { cwd: project, env: process.env, engine, project });
+  const child = spawnTaskArchon(null, bin, ['workflow', ...args], { cwd: project, env: process.env, engine });
   let output = '';
   for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk; });
   const [code] = await once(child, 'close');
@@ -40,7 +40,7 @@ test('start registers the checkout and passes a flag-only message', async () => 
   for (const options of [[], ['--workflow-source', 'local']]) {
     const { code, output } = await launch('run', 'demo', ...options, 'hello world');
     assert.equal(code, 0, output);
-    assert.ok(output.includes(id));
+    assert.equal(output.match(RUN_ID)?.[1], id);
   }
 });
 test('project list exposes the checkout and base branch to existing callers', () => {
@@ -71,7 +71,8 @@ test('refusal identifies the operator code', t => {
   assert.match(cancelRun(bin, project, id, process.env, 5000).text, /not_permitted/);
 });
 
-test('start refusal exits 2 and preserves its code', async () => {
+test('start refusal exits 2 and preserves its code', async t => {
+  t.after(() => fs.unlinkSync(path.join(TEST_TMP, 'refuse')));
   writeFile(path.join(TEST_TMP, 'refuse'), '');
   const { code, output } = await launch('run', 'demo', 'hello world');
   assert.equal(code, 2);

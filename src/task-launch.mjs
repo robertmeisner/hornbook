@@ -1,6 +1,6 @@
-import { operatorCli } from './archon-cli.mjs';
+import { operatorCli, toolVersion } from './archon-cli.mjs';
 import { acquireExclusive, reserveStart } from './launch-reservations.mjs';
-import { compareVersions } from './identity.mjs';
+import { builderRoot, compareVersions, startEnv } from './identity.mjs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -399,10 +399,13 @@ export function startLowered(child) {
 
 // Windows has no exec handoff, so a crash in its spawn/identity window leaves explicit uncertainty until the exact run can
 // be established.
-export function spawnTaskArchon(attempt, bin, args, { cwd, env, detached, engine, project }) {
-  if (project && operatorCli(engine) && args[0] === 'workflow') {
-    args = [path.join(import.meta.dirname, 'archon-follow.mjs'), bin, engine, ...args];
+export function spawnTaskArchon(attempt, bin, args, { cwd, env, detached, engine }) {
+  // The installed binary identifies the engine of the checkout this launch registers.
+  const version = toolVersion(bin);
+  if (operatorCli(version) && args[0] === 'workflow' && ['run', 'resume'].includes(args[1])) {
+    args = [path.join(builderRoot, 'src/archon-follow.mjs'), bin, version, ...args];
     bin = process.execPath;
+    env = startEnv(env).env ?? env;
   }
   // From 0.19 a held checkout queues by default. Keep the immediate refusal for every ordinary start.
   if (args[0] === 'workflow' && args[1] === 'run' && compareVersions(engine, '0.19.0') >= 0) args = [...args, '--no-wait'];

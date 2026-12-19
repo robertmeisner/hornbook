@@ -244,10 +244,10 @@ test('the start screen gives a builder the claim and the build, in at most forty
   const lines = res.stdout.trimEnd().split('\n');
   assert.ok(lines.length <= 40, `${lines.length} lines`);
   assert.match(lines[0], /^hb start: /);
-  assert.ok(lines.includes('you: codex:w1: may claim 1 READY task(s)'), res.stdout);
+  assert.ok(lines.includes('you: codex:w1: your role here is not settled: no task, claim, delegation or role default names you'), res.stdout);
   const at = lines.indexOf('next, for DH-1 at READY:');
   assert.deepEqual(lines.slice(at + 1, at + 4), ['  hb task claim DH-1 --as codex:w1', '  hb run hornbook-task --task DH-1 --as codex:w1', '  hb run --wait <the run id it printed> --as codex:w1']);
-  assert.ok(lines.includes('never:') && lines.some((l) => l.startsWith('load (required for your role): hb-guide, hb-implementer;')), res.stdout);
+  assert.ok(lines.includes('never:') && lines.includes("load: hb-guide first; once the person names your role, load that role's skill (hb-review to review a change you did not build)"), res.stdout);
 });
 
 test('the start screen gives the coordinator the foreground route, and an unnamed agent the names to choose from', () => {
@@ -321,7 +321,7 @@ test('the start screen names hb-guide and the required skill of every role the a
   assert.deepEqual(required(p.project, 'human:robert'), ['hb-guide', 'hb-po']);
   assert.deepEqual(required(p.project, 'human:ann'), ['hb-guide', 'hb-owner']);
   assert.deepEqual(required(p.project, 'claude:solo'), ['hb-guide', 'hb-coordinator', 'hb-po', 'hb-owner']);
-  assert.deepEqual(required(installSkills(fixtures.ready().project), 'codex:w1'), ['hb-guide', 'hb-implementer']);
+  assert.deepEqual(required(installSkills(fixtures.ready().project), 'codex:w1'), ['hb-guide']);
   const po = run(p.project, ['start', '--as', 'human:robert']).stdout;
   assert.match(po, /\nload \(required for your role\): hb-guide, hb-po;/);
   assert.match(po, /\nyour decisions as product owner: .*close what the project will not do \(hb task close\) and bring it back \(hb task reopen\)/);

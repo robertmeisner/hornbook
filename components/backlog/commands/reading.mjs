@@ -232,11 +232,20 @@ function briefDecisions(model, ordered, waits = new Map()) {
   const runsFile = call && statePath(call.project, 'runs.jsonl'); // briefOf called in-process has no project and no runs
   let runs;
   const read = () => (runs ??= fs.readFileSync(runsFile, 'utf8'));
+  // The lane's settings and the release's checks: none declaration, read once and only when a REFINING task asks; briefOf
+  // called in-process has no project, so it offers no fast lane.
+  let limits, checksNone;
+  const lane = () => (limits ??= fastLaneSettings(model.hb));
+  const declared = () => (checksNone ??= [checksNoneDeclaration()])[0];
   return ordered.flatMap((t) => {
     const d = model.derived(t.id);
     const split = d.stage === 'REFINING' && d.condition !== 'PAUSED' && !d.claim && !model.children.get(t.id)
       && lastGroomSplit(countedReceipts(model, t.id).valid, t.id, t.version, runsFile, read);
     const decisions = taskDecisions(model, t, d).filter((x) => !(x.kind === 'po-approval' && (d.condition === 'PAUSED' || split)) && !(x.kind === 'acceptance' && waits.has(t.id)));
+    // DH-2401: the pump grooms no task at REFINING with an eligible, unanswered fast-lane offer; it waits on the coordinator.
+    if (call && d.stage === 'REFINING' && fastLaneProposalOf(model, t, d, lane(), lane().enabled && declared())?.eligible) {
+      decisions.push({ task: t.id, kind: 'fast-lane', text: `inspect the fast-lane offer, then accept it with hb task fast-lane ${t.id} --attest observable --as <coordinator> or take the full route with hb task fast-lane ${t.id} --full --as <coordinator>` });
+    }
     return split ? [...decisions, { task: t.id, kind: 'split', run: split.run, count: split.count,
       text: `split into its ${split.count} children with hb task split ${t.id} --run ${split.run} --as <coordinator>` }] : decisions;
   });

@@ -38,7 +38,7 @@ const approvalCommand = (id, you) => (you?.next?.task === id && you.next.lines?.
 
 // Every applicable move in the Scope order: landing when it is the bottleneck or when a pump that does not land has
 // left a task at VERIFY 2 hours or more (DH-1933), runs to record (oldest first), groomed tasks waiting for hb task
-// split (DH-1909), tasks waiting only for PO approval, then READY builds; while a pump starts builds (`pump`,
+// split (DH-1909), fast-lane offers (DH-2401), tasks waiting only for PO approval, then READY builds; while a pump starts builds (`pump`,
 // briefMonitor's read), the build move says the pump starts them and offers the watch (DH-1919).
 // `age(since)` says how long a run or task waits, or null.
 export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, you, as, pump, launchBlock } = {}, { age = () => null } = {}) {
@@ -92,6 +92,13 @@ export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, y
     moves.push({ action: `split ${d.task} into its ${d.count} children`,
       reason: `groom run ${String(d.run).slice(0, 8)} of ${d.task} left ${plural(d.count, 'child draft')}; nothing moves until the children exist, ${plural(splits.length, 'task')} wait${splits.length === 1 ? 's' : ''} so`,
       command: `hb task split ${d.task} --run ${d.run} --as ${who}` });
+  }
+  // DH-2401: the pump grooms no task the fast lane is offered to until the coordinator answers.
+  const offers = decisions.filter((d) => d.kind === 'fast-lane');
+  for (const d of offers) {
+    moves.push({ action: `answer the fast-lane offer for ${d.task}`,
+      reason: `the pump skips the groom of ${d.task} until the coordinator inspects its offer, ${plural(offers.length, 'task')} wait${offers.length === 1 ? 's' : ''} so; to take the full route instead: hb task fast-lane ${d.task} --full --as ${who}`,
+      command: `hb task fast-lane ${d.task} --attest observable --as ${who}` });
   }
   const approvals = decisions.filter((d) => d.kind === 'po-approval');
   for (const [i, d] of approvals.entries()) {

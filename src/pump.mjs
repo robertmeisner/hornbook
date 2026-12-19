@@ -778,6 +778,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
   };
   for (const d of brief.decisions ?? []) {
     // A waiting split is the coordinator's write (DH-1909); it is no wait, so a passed groom is adjudicated as before.
+    // A fast-lane offer (DH-2401) is said by the groom loop below from a fresh status read, as before.
+    if (d.kind === 'fast-lane') continue;
     if (d.kind === 'split') { ask(`split:${d.task}`, d.task, 'its split', `split:${d.task}:${d.run}`, `split ${d.task} into its ${d.count} children: hb task split ${d.task} --run ${d.run} --as <coordinator>`); continue; }
     const why = d.kind === 'po-approval' ? await approved(d.task) : false;
     if (why === null) continue;

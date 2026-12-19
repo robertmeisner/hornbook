@@ -55,7 +55,7 @@ test('READY delivery checks the build before claim and forwards an explicit over
   const calls = [];
   const run = (overrideQuota) => deliver(p, 'DH-1', actor, {
     overrideQuota, admission: 'confirmed capacity', recordAdmission() {}, sayAdmission() {}, refreshRefs: () => ({ ok: true }),
-    runs: () => ({ runs: [] }), readJournals: () => [], deliveryRuns: () => [],
+    runs: () => ({ runs: [], total: 0 }), readJournals: () => [], deliveryRuns: () => [],
     task: (_, [cmd]) => {
       if (cmd === 'claim') calls.push(cmd);
       const base = { ledger: 'l', version: 'v' };

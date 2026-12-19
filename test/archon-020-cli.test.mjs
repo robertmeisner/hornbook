@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -57,7 +58,22 @@ test('stop cancels then abandons a still active run', () => {
   writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, status: 'running' }] });
   assert.equal(cancelRun(bin, project, id, process.env, 5000).status, 'cancelled');
 });
-test('refusal identifies the operator code', () => {
+test('a failed terminal answer exits 1 even though wait succeeded', t => {
+  const flag = path.join(TEST_TMP, 'failed');
+  writeFile(flag, '');
+  t.after(() => fs.unlinkSync(flag));
+  return launch('run', 'demo', 'hello world').then(({ code }) => assert.equal(code, 1));
+});
+test('refusal identifies the operator code', t => {
+  t.after(() => fs.unlinkSync(path.join(TEST_TMP, 'refuse')));
+  writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, status: 'running' }] });
   writeFile(path.join(TEST_TMP, 'refuse'), '');
   assert.match(cancelRun(bin, project, id, process.env, 5000).text, /not_permitted/);
+});
+
+test('start refusal exits 2 and preserves its code', async () => {
+  writeFile(path.join(TEST_TMP, 'refuse'), '');
+  const { code, output } = await launch('run', 'demo', 'hello world');
+  assert.equal(code, 2);
+  assert.match(output, /Archon refused: not_permitted/);
 });

@@ -81,7 +81,7 @@ if (process.argv.includes('--supervise')) {
       [{ id: 'p1', name: 'demo', kind: 'git', key: 'demo', path: process.cwd(), baseBranch: 'main' }] : [] });
     if (group === 'project' && sub === 'add' && flag('--path') === process.cwd()) {
       fs.writeFileSync(f('registered'), '');
-      reply({ ok: true });
+      reply({ ok: true, project: { id: 'p1', path: process.cwd() }, registered: true });
     }
     if (group !== 'workflow') refuse('input_invalid');
     if (sub === 'run' || sub === 'try') {
@@ -92,7 +92,7 @@ if (process.argv.includes('--supervise')) {
       if (has('refuse')) refuse('not_permitted');
       reply({ ok: true, status: 'admitted', workflowName: 'demo', runId: uuid });
     }
-    if (sub === 'wait' && id === uuid) process.exit(0);
+    if (sub === 'wait' && id === uuid) reply({ ok: true, action: 'wait', runId: uuid, result: 'attention', attention: { kind: 'terminal', runId: uuid, status: has('failed') ? 'failed' : 'completed' } });
     if (['cancel', 'abandon', 'resume'].includes(sub)) {
       if (id !== '--run' || args[1] !== uuid) refuse('unknown_run');
       if (has('refuse')) refuse('not_permitted');

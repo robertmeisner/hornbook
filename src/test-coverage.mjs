@@ -22,6 +22,21 @@ export function coverageEnv(project, { now = Date.now() } = {}) {
   return { HB_TEST_COVERAGE: summaryFile(project) };
 }
 
+// After the command coverageEnv asked ends with the check passed: a summary the command left pending (its suite exited
+// non-zero, and the lane's reruns of the failed files alone turned the check into a pass) is published. Only a non-empty
+// pending file written since the day's marker counts, so an older run's leftover is never shown as today's.
+export function coveragePublish(project, coverage) {
+  const file = coverage?.HB_TEST_COVERAGE;
+  if (!file) return false;
+  try {
+    const dir = folder(project), marker = fs.readdirSync(dir).find((name) => name.startsWith('started-'));
+    const pending = fs.statSync(`${file}.pending`, { throwIfNoEntry: false });
+    if (!marker || !pending?.size || pending.mtimeMs < fs.statSync(path.join(dir, marker)).mtimeMs) return false;
+    fs.renameSync(`${file}.pending`, file);
+    return true;
+  } catch { return false; }
+}
+
 // After the command coverageEnv asked ends: when it wrote neither the summary nor its pending file since the day's marker
 // was made (it ran named files, was interrupted, or ignores the variable), the marker is removed, so a later landing check
 // the same day asks again. A command that wrote either keeps the day spent. Returns whether the day was given back.

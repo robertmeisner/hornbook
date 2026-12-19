@@ -5,11 +5,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { makeProject } from './backlog-helpers.mjs';
 import { diskRoot } from './test-root.mjs';
-import { coverageRun } from './run-suite.mjs';
+import * as suite from './run-suite.mjs';
 import testCoverage from './test-coverage-reporter.mjs';
 import { coverageEnv } from '../src/test-coverage.mjs';
 import { brief, briefText } from '../src/brief.mjs';
@@ -34,14 +35,14 @@ test('only the first call of a UTC day asks for coverage, and the next day asks 
 test('the runner collects coverage only for a whole-suite run that asks for it, on the disk root', () => {
   const home = path.join(TEST_TMP, 'home');
   const env = { HB_TEST_COVERAGE: path.join(TEST_TMP, 'cov', 'latest.json') };
-  const run = coverageRun({ env, files: [], home });
+  const run = suite.coverageRun({ env, files: [], home });
   const reporter = pathToFileURL(path.join(import.meta.dirname, 'test-coverage-reporter.mjs')).href;
   assert.deepEqual(run.args, ['--experimental-test-coverage', '--test-coverage-include=src/**', '--test-coverage-include=components/**',
     `--test-reporter=${reporter}`, `--test-reporter-destination=${env.HB_TEST_COVERAGE}.pending`]);
   assert.equal(run.pending, `${env.HB_TEST_COVERAGE}.pending`);
   assert.equal(run.root, diskRoot(home));
-  assert.equal(coverageRun({ env, files: ['test/a.test.mjs'], home }), null);
-  assert.equal(coverageRun({ env: {}, files: [], home }), null);
+  assert.equal(suite.coverageRun({ env, files: ['test/a.test.mjs'], home }), null);
+  assert.equal(suite.coverageRun({ env: {}, files: [], home }), null);
 });
 
 // A test:coverage event as Node 24 sends it (recorded from a real run; the per-line arrays are trimmed, the reporter reads only counts).
@@ -139,4 +140,61 @@ process.exit(${mode === 'failed' ? 1 : 0});
     assert.equal(fs.existsSync(latest), mode === 'passed', mode);
     assert.deepEqual(coverageEnv(p.project), mode === 'named' ? { HB_TEST_COVERAGE: latest } : {}, mode);
   }
+});
+
+// The owner's rejection of 2026-12-19, cause 1: the first landing check of the day collected, but Node reported "Could not
+// report code coverage. Error: EACCES" and the reporter got no test:coverage event. test/dh-249-delegation.test.mjs starts a
+// process with a scrubbed environment and umask 0o777; Node copies NODE_V8_COVERAGE into every child anyway, so that process
+// wrote a raw coverage file of mode 000 into the run's node-coverage-* folder. The runner keeps such files readable.
+test('a raw coverage file a process with a narrowed umask writes is made readable for the report', { skip: process.platform === 'win32' }, async () => {
+  const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'iso-tmp-'));
+  let fixed;
+  const made = new Promise((resolve) => { fixed = resolve; });
+  const stop = suite.keepCoverageReadable?.(tmp, fixed) ?? (() => {});
+  try {
+    // As Node's test runner does after the watch starts: its coverage folder under TMPDIR, then a child writing into it.
+    const dir = fs.mkdtempSync(path.join(tmp, 'node-coverage-'));
+    const r = spawnSync(process.execPath, ['-e', 'process.umask(0o777)'], { env: { PATH: process.env.PATH, NODE_V8_COVERAGE: dir }, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, r.stderr);
+    const written = fs.readdirSync(dir);
+    assert.equal(written.length, 1, written.join());
+    let timer;
+    const file = await Promise.race([made, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no readable fix of ${written[0]} within 30 s`)), 30000); })]);
+    clearTimeout(timer);
+    assert.equal(file, path.join(dir, written[0]));
+    assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).result);
+  } finally { stop(); }
+});
+
+// Cause 2: that run's suite exited 1 for two files that then passed alone, so the lane check passed but the runner kept its
+// summary pending. A check the lane's reruns turn into a pass publishes the pending summary of its coverage run.
+test('a coverage run whose failed files pass alone publishes its summary when the lane check passes', () => {
+  process.env.HB_HEAVY_CHECKS = '0';
+  const p = fixture();
+  const rel = path.join(p.project, '.harness/releases/test');
+  fs.writeFileSync(path.join(rel, 'afterfix.mjs'), `import fs from 'node:fs';
+import { coverageRun, coverageSettle, coverageStart } from ${JSON.stringify(runner)};
+const coverage = coverageRun({ env: process.env, files: [], home: ${JSON.stringify(p.root)} });
+coverageStart(coverage);
+fs.writeFileSync(coverage.pending, JSON.stringify({ at: 'x', totals: {}, files: [] }));
+coverageSettle(coverage, process.env.HB_TEST_COVERAGE, false);
+fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: 'test/busy.test.mjs', status: 'failed' }]));
+process.exit(1);
+`);
+  fs.writeFileSync(path.join(rel, 'alone.cjs'), `require('fs').writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: process.argv[2], status: 'passed' }]));\n`);
+  const shared = path.join(rel, 'archon/hornbook/.shared');
+  const full = JSON.parse(fs.readFileSync(path.join(shared, 'checks.json'), 'utf8'));
+  const node = `"${process.execPath.replaceAll('\\', '/')}" "${path.join(rel, 'afterfix.mjs').replaceAll('\\', '/')}"`;
+  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ full, afterFix: { test: node }, singleTest: [process.execPath, path.join(rel, 'alone.cjs'), '{test}'] }));
+  const proc = path.join(p.root, 'empty-proc');
+  fs.mkdirSync(proc, { recursive: true });
+  process.env.HB_TEST_PROC_ROOT = proc;
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.equal(prep.ok, true, prep.lines.join('\n'));
+  const checked = laneCheck(p.project);
+  assert.equal(checked.ok, true, checked.lines.join('\n'));
+  const latest = path.resolve(statePath(p.project, 'integration', 'coverage', 'latest.json'));
+  assert.deepEqual(JSON.parse(fs.readFileSync(latest, 'utf8')), { at: 'x', totals: {}, files: [] });
+  assert.equal(fs.existsSync(`${latest}.pending`), false);
+  assert.deepEqual(coverageEnv(p.project), {});
 });

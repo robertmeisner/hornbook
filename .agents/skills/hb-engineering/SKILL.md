@@ -1,6 +1,6 @@
 ---
 name: hb-engineering
-description: Practical design and debugging guidance for scoped engineering work.
+description: Practical design and debugging guidance for scoped engineering work. Use whenever you design, change, debug or review code or tests.
 ---
 
 # Engineering guidance

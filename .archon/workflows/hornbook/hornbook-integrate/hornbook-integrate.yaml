@@ -8,7 +8,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.672 4b5b0abc4de0c3d66567b38acb8ff6297bcc6acaff51dd2cbc6e2da84683377f
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.673 9fb7dbceb34d3d0710058e3340621a0b9d36403223ea5fdce33f4b60bb8fd203
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-integrate "$ARGUMENTS"
 
   - id: merge
@@ -33,6 +33,6 @@ nodes:
     depends_on: [candidate]
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.672 4b5b0abc4de0c3d66567b38acb8ff6297bcc6acaff51dd2cbc6e2da84683377f
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.673 9fb7dbceb34d3d0710058e3340621a0b9d36403223ea5fdce33f4b60bb8fd203
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

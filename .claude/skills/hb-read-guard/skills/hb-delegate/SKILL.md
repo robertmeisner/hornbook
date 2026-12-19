@@ -1,6 +1,6 @@
 ---
 name: hb-delegate
-description: Send named project files to DeepSeek for an interactive bulk read or code write.
+description: Send named project files to DeepSeek for an interactive bulk read or code write. Use when, in an interactive session of a project with delegation configured, you want DeepSeek to read many named files or write code from them.
 ---
 
 # Delegate named files

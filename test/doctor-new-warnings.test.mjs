@@ -99,3 +99,22 @@ test('json and workflow runs do not write', () => {
 test('record is gitignored', () => {
   assert.ok(HARNESS_GITIGNORE.split('\n').includes('doctor-warnings.json'), HARNESS_GITIGNORE);
 });
+
+// DH-2426: a warning keyed by its subject is new only when its subject is; its numbers or detail may change.
+test('a warning whose subject stays is not new when its numbers or detail change', () => {
+  const load = (avg) => `load: the 15-minute load average is ${avg} on 8 cores while 1 run is running or paused`;
+  const app = (p, detail) => `app worktree: ${p} (main): behind origin/main by 2 commit(s), ${detail}`;
+  const unknown = 'changes unknown (status time limit reached)', dirty = 'with uncommitted changes; bring it up to date';
+  const keyed = (warnings, keys) => ({ ...report(warnings), warningKeys: Object.fromEntries(warnings.map((w, i) => [w, keys[i]])) });
+  const before = keyed([load(9.1), app('/w/a', unknown)], ['load', 'app worktree: /w/a']);
+  const dir = project(JSON.stringify({ at: T, warnings: before.warnings, keys: ['load', 'app worktree: /w/a'] }));
+  const r = keyed([load(12.4), app('/w/a', dirty), app('/w/b', unknown)], ['load', 'app worktree: /w/a', 'app worktree: /w/b']);
+  noteWarnings(dir, r, { env: PLAIN, now: clock });
+  assert.deepEqual(r.warningsSince, { at: T, new: [app('/w/b', unknown)], gone: 0, reason: null });
+  assert.deepEqual(JSON.parse(fs.readFileSync(recordFile(dir), 'utf8')).keys, ['load', 'app worktree: /w/a', 'app worktree: /w/b']);
+  // An older record without keys is read by text, as before.
+  const old = project(JSON.stringify({ at: T, warnings: before.warnings }));
+  const again = keyed([load(9.1), app('/w/a', dirty)], ['load', 'app worktree: /w/a']);
+  noteWarnings(old, again, { env: PLAIN, now: clock });
+  assert.deepEqual(again.warningsSince, { at: T, new: [app('/w/a', dirty)], gone: 1, reason: null });
+});

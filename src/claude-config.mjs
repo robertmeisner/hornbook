@@ -52,6 +52,11 @@ export function claudeConfig(archon, env) {
   return folderInForce(env);
 }
 
+const isDefaultFolder = (dir, home) => path.resolve(dir) === path.join(home, '.claude');
+// The file Claude Code reads the account (and trust) from for folder dir under home: <home>/.claude.json for the default
+// folder <home>/.claude, which a run leaves without CLAUDE_CONFIG_DIR, else <folder>/.claude.json (DH-2423).
+export const claudeAccountFile = (dir, home) => path.join(isDefaultFolder(dir, home) ? home : dir, '.claude.json');
+
 // The Archon environment for an applying release whose folder hb chose: that folder and none of CLAUDE_STRIPPED.
 // Any other folder source leaves the environment as it is, the same object. hb's choice of the default folder sets no
 // CLAUDE_CONFIG_DIR (an ambient one is removed too): with it set, Claude reads <folder>/.claude.json, not the
@@ -59,7 +64,7 @@ export function claudeConfig(archon, env) {
 export function claudeEnv(config, env) {
   if (config?.source !== HB_VAR) return { env, removed: [] };
   const out = { ...env, CLAUDE_CONFIG_DIR: config.dir };
-  if (path.resolve(config.dir) === path.join(os.homedir(), '.claude')) delete out.CLAUDE_CONFIG_DIR;
+  if (isDefaultFolder(config.dir, os.homedir())) delete out.CLAUDE_CONFIG_DIR;
   const removed = CLAUDE_STRIPPED.filter((k) => k in out);
   for (const k of CLAUDE_STRIPPED) delete out[k];
   return { env: out, removed };

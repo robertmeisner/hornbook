@@ -4602,15 +4602,21 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
   return settled.pieces ? finishRecord(project, settled.pieces, filingExec, recovery, timing) : settled.result;
 }
 
-// The launch line hb run --detach wrote for a run (or for a launch), from the state folder's runs.jsonl: the last one that matches.
+// A later naming of the same detached launch supersedes the guess, even for lookups by run ID.
+function effectiveLaunches(lines) {
+  const last = new Map();
+  for (const row of lines) if (row?.launch && row.run) last.set(row.launch, row);
+  return lines.filter(row => !row?.launch || !row.run || last.get(row.launch) === row);
+}
+
 export function launchLine(project, match) {
   const file = RUNS(project);
-  const lines = exists(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
-  let found = null;
-  for (const l of lines) {
-    try { const r = JSON.parse(l); if (r?.launch && match(r)) found = r; } catch { /* a blank or partial line */ }
+  if (!exists(file)) return null;
+  const launches = [];
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    try { const row = JSON.parse(line); if (row?.launch) launches.push(row); } catch { /* a blank or partial line */ }
   }
-  return found;
+  return effectiveLaunches(launches).findLast(match) ?? null;
 }
 
 export const protectedLaunchOf = (project, run) => launchLine(project, (row) => row.run === run && row.stepBoundary);
@@ -4713,7 +4719,7 @@ export function deliveryLinesOf(lines, task) {
   const found = [];
   const seen = new Set();
   const intents = new Map();
-  for (const r of lines) {
+  for (const r of effectiveLaunches(lines)) {
     if (!r || currentWorkflow(r.workflow) !== 'hornbook-task' || r.deliveryLaunch?.task !== task) continue;
     const branch = r.deliveryLaunch.branch;
     if (!r.run) intents.set(branch, r);

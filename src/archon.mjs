@@ -56,6 +56,7 @@ import { KEY_VAR, claudeKey } from './step-boundary-claude.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
 import { claudeAccount, codexAccount, holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
+import { quotaStop } from './quota-admission.mjs';
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
 import { chainOf, custodyHold, custodyOf, resumableFailure, selectSuccessor, settlementHold } from './quota-failover.mjs';
 import { refuseWhileConsoleLive } from './answer-console.mjs';
@@ -2712,7 +2713,7 @@ export function preflightReport(project, workflow, options = {}) {
   return withProgress(() => preflightReportBody(project, workflow, { ...options, ...target }));
 }
 
-function preflightReportBody(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}), requireStepBoundary, profile, admission } = {}) {
+function preflightReportBody(project, workflow, { task, actor, subject, head, branch, claimed, message = '', noWorktree = false, env = process.env, auth = () => ({}), requireStepBoundary, profile, admission, overrideQuota } = {}) {
   if (requireStepBoundary) {
     const lines = [`preflight ${workflow}${task ? ` for ${task}` : ''}`];
     // A protected recheck keeps its dedicated account: an explicit profile is refused rather than silently ignored.
@@ -2798,7 +2799,9 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   // The providers a launch needs in the engine home it uses (issue #232); the launch refuses on the same message.
   const providers = providerGap(project, release, env);
   if (providers) lines.push(`unmet: ${providers.message}`);
-  let launchOk = true;
+  const stop = !refusal && quotaStop(release, selection, steps, claude.env);
+  if (stop) lines.push(`${overrideQuota ? 'warning' : 'unmet'}: ${stop}`);
+  let launchOk = !stop || overrideQuota === true;
   try {
     refuseObsoleteWorkflow(project, workflow);
   validateRunTargetOptions(workflow, { task, subject, head });
@@ -3092,7 +3095,19 @@ export function checkProfileSelection(project, workflows, requested, env = proce
   }
 }
 
-function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId, guardedTaskLaunch, quotaSource, profile } = {}) {
+// Delivery checks the same subscription before taking ownership of a READY task.
+export function buildQuotaStop(project, profile, env = process.env) {
+  const workflow = 'hornbook-task';
+  let installed;
+  try { installed = workflowSteps(project, workflow); } catch { return null; }
+  if (!installed.length) return null;
+  const release = activeRelease(project);
+  const selection = resolveRunProfile(release, releasePath(project, release.id), { workflow, requested: profile, steps: installed, env });
+  if (selection) return quotaStop(release, selection, profileSteps(project, release, selection), profileEnv(selection, env).env);
+  return quotaStop(release, null, installed, claudeEnv(claudeConfig(release.archon, env), env).env);
+}
+
+function prepareRunBody(project, workflow, message, { branch, noWorktree, task, actor, subject, head, claimed, queryTimeout = 180000, namingMs, requireStepBoundary, launchId, guardedTaskLaunch, quotaSource, profile, overrideQuota } = {}) {
   const kind = currentWorkflow(workflow);
   const route = runRoute(project);
   // A protected recheck keeps its own dedicated account, so an explicit profile is refused before anything starts.
@@ -3212,6 +3227,8 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // A workflow hb cannot read names no agent CLI, so nothing is asked for it.
   let aiSteps = [];
   try { aiSteps = selection ? profileSteps(project, release, selection) : workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+  const stop = !quotaSource && quotaStop(release, selection, aiSteps, env);
+  if (stop && !overrideQuota) throw new Error(stop);
   const quotaDomain = launchHoldDomain(aiSteps, env);
   const deepseek = selection ? selection.deepseek : aiSteps.some(onDeepseek);
   // The run's own environment, the files where Archon may name the Claude Code executable (DH-1626) and the pinned
@@ -3303,7 +3320,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip, runEnv, !!launchId) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target, runEnv, !!launchId) : null;
   const prep = { engine: release.tools?.archon?.version, message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runEnv, gitConfig,
     route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
-    warnings: [...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...(disk ? [disk.line] : []), ...estimateLines],
+    warnings: [...(stop ? [stop] : []), ...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...(disk ? [disk.line] : []), ...estimateLines],
     ...(runProfile && { profile: runProfile }), claudeConfig: claude.config, sessions: release?.sessions?.[workflow] ?? {} };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before

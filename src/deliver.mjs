@@ -6,7 +6,7 @@ import { BRANCH as LEDGER_BRANCH, fetchRouteBranches, routeBranches, staleRefs, 
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { repairDue } from '../components/backlog/lib/state.mjs';
 import { nothingToContinue, stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
-import { ACTIVE, archonJson, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, archonJson, buildQuotaStop, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { launchDetached, recoverRun } from './detach.mjs';
 import { handoffRun } from './quota-handoff.mjs';
@@ -141,7 +141,7 @@ export function refreshWorkflowRefs(p) {
 // implement and review, integrate and verify, then either resume a known attempt of this delivery or start the next one. It never
 // repeats an unrecorded attempt, guesses an identity, approves READY or decides acceptance.
 export async function deliver(project, id, actor, {
-  profile, checkProfile = (requested) => checkProfileSelection(project, PROFILED_WORKFLOWS, requested),
+  profile, overrideQuota, checkProfile = (requested) => checkProfileSelection(project, PROFILED_WORKFLOWS, requested),
   task = taskScript, runs = runsReader, launch = supervisedLaunch, readJournals = journals,
   resume = waitRun, recover = recoverLaunch, readReceipt = receiptAt, deliveryRuns = deliveryLines, journal = journalLines, active = readActive,
   continuation = stoppedContinuation, continueRun = recoverRun, handoff = handoffRun, quotaHeld = quotaCustodyRefusal,
@@ -217,6 +217,7 @@ export async function deliver(project, id, actor, {
     // An explicit --profile is checked against the active release before every claim and fresh AI launch of this call; the
     // launcher repeats the check, and existing runs keep the profile they started with (DH-1171).
     const profiled = profile === undefined ? {} : { profile };
+    if (overrideQuota) profiled.overrideQuota = true;
     const profileRefusal = (state) => {
       if (profile === undefined) return null;
       try { checkProfile(profile); } catch (e) { return stop(`${e.message}; nothing claimed or launched`, state); }
@@ -719,6 +720,11 @@ export async function deliver(project, id, actor, {
     if (state.status.stage === 'READY' && !state.status.claim && actor !== 'pool:agents' && (taskRole(state.show, 'coordinator', actor) || taskRole(state.show, 'po', actor))) {
       const refused = profileRefusal(state);
       if (refused) return refused;
+      try {
+        const warning = buildQuotaStop(project, profile);
+        if (warning && !overrideQuota) return stop(warning, state);
+        if (warning) console.error(warning);
+      } catch (e) { return stop(e.message, state); }
       await settleBindings();
       try { readRunJournal(project, id); } catch (error) { return stop(error.message, state); }
       try { task(project, ['claim', id, '--as', actor]); } catch (e) { return stop(`cannot claim ${id} for ${actor}: ${e.message}`, state); }

@@ -40,7 +40,7 @@ import { spendLine } from './limits.mjs';
 import { recordLines, runRecords } from './run-records.mjs';
 import { loadManifest } from './manifest.mjs';
 import { quotaLine, quotaWarnings, readQuota } from './quota.mjs';
-import { profileLines, profileStatus } from './profile-status.mjs';
+import { codexSignedIn, profileLines, profileStatus } from './profile-status.mjs';
 import { probeReminder, probeStatus } from './probe.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { supportsSelection } from './provider-profiles.mjs';
@@ -162,7 +162,7 @@ export function agentAuth(env = process.env, claudeEnv = env) {
     try { loggedIn = JSON.parse(claude.stdout).loggedIn; } catch {}
   }
   const codex = run('codex', ['login', 'status'], { allowFail: true, env });
-  return { claude: loggedIn, codex: codex.ok && /logged in/i.test(codex.stdout + codex.stderr) };
+  return { claude: loggedIn, codex: codexSignedIn(codex) === true };
 }
 
 function claudePlugins(project, env = process.env) {

@@ -41,10 +41,16 @@ const IDENTITY = {
     return t?.account_id ?? claims?.['https://api.openai.com/auth']?.chatgpt_account_id ?? claims?.sub;
   },
 };
-const IDENTITY_SOURCE = { claude: '.claude.json (oauthAccount.accountUuid)', codex: 'auth.json (tokens.account_id)' };
+const IDENTITY_SOURCE = { claude: '.claude.json (oauthAccount.accountUuid)', codex: 'auth.json (tokens.account_id, or OPENAI_API_KEY for an API-key login)' };
 const folderAccountId = (provider, dir) => {
   const identity = IDENTITY[provider](dir);
   return typeof identity === 'string' && identity ? sha256(`${provider}-account\0${identity}`) : null;
+};
+// A Codex home logged in with `codex login --with-api-key` holds the key and no tokens: it is named by a digest of the
+// key, never the key, and only when no sign-in identity exists, so a sign-in that also stores a key keeps its name.
+const codexKeyAccountId = (dir) => {
+  const key = readJsonFile(path.join(dir, 'auth.json'))?.OPENAI_API_KEY;
+  return typeof key === 'string' && key ? sha256(`codex-api-key\0${key}`) : null;
 };
 
 // The roster-only diagnostic both CLI forms share: a release carries a verified roster, but its launch host cannot use it.
@@ -76,8 +82,10 @@ export function resolveAccounts(id, profile, env = process.env) {
     const home = profileFolder(profile.accounts.codex.codexHome, env);
     if (!isDir(home)) throw unavailable(id, `its Codex home ${home} does not exist`);
     const accountId = folderAccountId('codex', home);
-    if (!accountId) throw unavailable(id, `its Codex home ${home} names no account in ${IDENTITY_SOURCE.codex}, so the account behind it cannot be established`);
-    accounts.push({ provider: 'codex', mode: 'config-dir', reference: home, accountId });
+    const keyId = accountId ? null : codexKeyAccountId(home);
+    if (!accountId && !keyId) throw unavailable(id, `its Codex home ${home} names no account in ${IDENTITY_SOURCE.codex}, so the account behind it cannot be established`);
+    accounts.push(accountId ? { provider: 'codex', mode: 'config-dir', reference: home, accountId }
+      : { provider: 'codex', mode: 'config-dir', reference: home, accountId: keyId, login: 'api-key' });
   }
   const vendors = Object.entries(profile.accounts?.pi?.apiKeyEnv ?? {});
   if (vendors.length) {

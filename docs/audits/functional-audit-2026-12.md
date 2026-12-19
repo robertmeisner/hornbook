@@ -67,3 +67,22 @@ grep -n '^role card:' "$D/out"
 ```
 
 [Runs](../guide/runs.md) says “one read-only screen of at most forty lines”. The summary alone is 22 lines, within that limit. [Updating](../guide/updating.md) also promises the role card; its presence is expected. The discrepancy is in treating the screen as the entire stdout stream, not missing guidance or an unexpected release-change notice. A reader stopping at line 40 would miss part of the card.
+
+## Workflow preflights
+
+The ten directories under `components/workflows` matched the installed workflow names under `.archon/workflows/hornbook` (excluding `.shared`). For **each** row the reference is [Runs: `--preflight`](../guide/runs.md): report requirements without launching, exit 1 for unmet requirements and 0 otherwise. The command is `hb run NAME --preflight --as codex:audit` followed by the arguments shown. “Login” below means the actual diagnostic `unmet: Codex login is missing; run codex login`. The eight AI workflows were expected to report that gap. The other two were expected to say they needed no AI sign-in.
+
+| NAME | Arguments | Expected check | Observed and verdict (exit) |
+|---|---|---|---|
+| `hornbook-adjudicate` | `--task PROJ-1 --subject task` | Flag missing sign-in | Pass (1): login; no finding disposition tested. |
+| `hornbook-conflict` | `--task PROJ-1` | Flag sign-in and missing claim | Pass (1): login and `PROJ-1 has no active claim`. |
+| `hornbook-groom` | `--task PROJ-1` | Flag sign-in with PO set | Pass (1): login; no PO refusal. |
+| `hornbook-integrate` | `--task PROJ-1` | No AI; reject premature integration | Pass (1): no AI step, `integrate refused [wrong-stage]: PROJ-1 is at REFINING, not VERIFY`. |
+| `hornbook-judge` | `--task PROJ-1` | Flag missing sign-in | Pass (1): login; no evidence that the task qualifies for judgment. |
+| `hornbook-maintain` | None | Flag sign-in without requiring a task | Pass (1): login; no task requested, no estimate available. |
+| `hornbook-recheck` | `--task PROJ-1 --subject task` | Check task target and flag sign-in | Pass (1): login; no target error. |
+| `hornbook-retro` | None | Flag sign-in without requiring a task | Pass (1): login; no task requested. |
+| `hornbook-selftest` | None | No AI; clear local checks | Pass (0): `steps: none`, own worktree, disk reported, `launch checks: Archon run-state checks unknown without an Archon process`. |
+| `hornbook-task` | `--task PROJ-1` | Flag sign-in and require claimant | Pass (1): login and `PROJ-1 must be claimed by codex:audit before a run (claim: none)`. |
+
+After the sequence, `git status --short` was empty and `test ! -e .hornbook/runs.jsonl` succeeded. Preflight is not proof of a successful launch, including for selftest.

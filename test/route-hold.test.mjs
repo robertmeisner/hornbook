@@ -9,7 +9,7 @@ import { prepareRun, runWorkflow, verifyRun } from '../src/archon.mjs';
 import { CLAUDE_CHARGE_VARS } from '../src/limits.mjs';
 import { statePath } from '../src/names.mjs';
 import { projectIo } from '../src/pump.mjs';
-import { CREDITS_WORDINGS, HOLD_MS, clearHold, holdsForWorkflow, recordedQuotaDomain, recordHolds, routeHolds } from '../src/route-hold.mjs';
+import { CREDITS_WORDINGS, HOLD_MS, clearHold, holdLine, holdsForWorkflow, recordedQuotaDomain, recordHolds, routeHolds } from '../src/route-hold.mjs';
 import { RUN as HELP_RUN, node as retroNode, stage, useArchon } from './run-retrospective-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -197,6 +197,20 @@ test('each credits wording is stored in the project state folder and a later rea
     const held = holdsForWorkflow(project, 'demo', { steps: [{ provider: 'claude', model: 'claude-sonnet-5-5' }], now: NOW + 30 * 86400000 });
     assert.deepEqual(held.map((h) => h.route), [ROUTE], wording);
   }
+});
+
+test('OpenAI\'s recorded out-of-credits failure holds its pi route until the clear command', () => {
+  const project = stateProject();
+  // Archon's node_failed text from the pi-openai grooms of 2026-12-19 (DH-2417).
+  const error = 'provider reported unknown: You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.';
+  const route = 'pi/openai/gpt-6.2-sol';
+  assert.equal(recordHolds(project, { run: 'openai-credits', at: iso(NOW),
+    nodes: [{ state: 'failed', error, execution: { binding: { provider: 'pi', model: { requested: 'openai/gpt-6.2-sol' } } } }] }), true);
+  const [hold] = routeHolds(project, { now: NOW + 30 * 86400000 });
+  assert.equal(hold?.route, route);
+  assert.equal(hold.credits, true);
+  assert.equal(hold.until, null);
+  assert.match(holdLine(hold, 'claude:dh-coordinator'), /clear it with hb run --clear-route-hold pi\/openai\/gpt-6\.2-sol --as claude:dh-coordinator/);
 });
 
 test('clearing a credits hold admits the route while the blocked run is still in the journal', () => {

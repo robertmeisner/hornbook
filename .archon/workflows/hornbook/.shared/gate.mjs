@@ -2437,6 +2437,22 @@ const failedNode = (nodes, ids) => {
   return n ? `${n.nodeId} failed: ${n.error.replace(/\s+/g, ' ').trim().slice(0, 300)}` : null;
 };
 
+// The credits wordings of components/backlog/lib/provider-credits.mjs (DH-2421). A release copies this file apart from
+// that library, so it keeps its own copy; test/provider-credits-stop.test.mjs keeps the two equal.
+const CREDITS_WORDINGS = ['Credit balance is too low', 'Insufficient Balance', 'prepayment credits are depleted', 'You have no credits remaining', 'insufficient_quota'];
+// A round cycle's stop_bash: a step of this run that failed with a credits wording fails the round check and the cycle,
+// naming the step and only the recognised wording, so no later round starts on an empty account. It passes when the run's
+// node states cannot be read.
+function creditsStop() {
+  for (const n of runNodes() ?? []) {
+    const wording = n?.state === 'failed' && typeof n.error === 'string' ? CREDITS_WORDINGS.find((w) => n.error.includes(w)) : null;
+    if (!wording) continue;
+    console.log(`provider account has no credits at ${n.nodeId}: "${wording}"; add credits to the account or use another provider, then clear the route hold with hb run --clear-route-hold <route> --as <you>`);
+    process.exitCode = 1;
+    return;
+  }
+}
+
 // Every round's evidence must agree, and a fix must have moved HEAD; an unreadable or malformed file fails closed.
 function roundsOk(outDir) {
   const nums = (dir) => {
@@ -2738,7 +2754,7 @@ const DEFAULT_PERMISSIONS = "ordinary local implementation and the project's che
 // Each round starts when a proposal passes the format check; reviews of that round attach to it.
 async function proposal(outDir, raw) {
   const n = roundCall('check-proposal', raw);
-  const { parseTask, taskVersion, proposalProblems, setField } = await format();
+  const { parseTask, taskVersion, proposalProblems, setField, dropHintLines } = await format();
   const task = readJson(path.join(outDir, 'task.json'));
   budgetOf(outDir);
   const file = path.join(outDir, 'proposal.md');
@@ -2753,6 +2769,13 @@ async function proposal(outDir, raw) {
   if (empty.length) {
     for (const k of empty) text = setField(text, k, fill[k]);
     try { parsed = parseTask(text); } catch (e) { die(`proposal.md is not a task file after its empty fields were filled: ${e.message}`); }
+    fs.writeFileSync(file, text);
+  }
+  // hb's own hint lines a drafter copied outside every section are dropped, not refused (DH-2427); other stray text is.
+  const { text: cleaned, dropped } = dropHintLines(text);
+  if (dropped.length) {
+    text = cleaned;
+    try { parsed = parseTask(text); } catch (e) { die(`proposal.md is not a task file after hb's hint lines were dropped: ${e.message}`); }
     fs.writeFileSync(file, text);
   }
   if (parsed.meta.id !== task.id) die(`proposal.md has id ${parsed.meta.id}, expected ${task.id}`);
@@ -2798,6 +2821,7 @@ async function proposal(outDir, raw) {
   console.log(`round ${n}: proposal version ${taskVersion(parsed)} sha256 ${hash32(path.join(dir, 'proposal.md'))}`);
   if (drafts.length) console.log(`round ${n}: split ${drafts.length} sha256 ${splitHash(path.join(dir, 'split'), drafts)}`);
   if (empty.length) console.log(`round ${n}: filled empty ${empty.join(', ')} with the project's values`);
+  if (dropped.length) console.log(`round ${n}: dropped hb's hint lines under ${dropped.join(', ')}`);
   if (!measured) return console.log(`round ${n}: sizes not measured: ${oneLine(unmeasured)}`);
   for (const { label, size } of measured) console.log(`round ${n}: ${label} size ${size.chars} of ${size.budget} characters, class ${size.class}`);
 }
@@ -3944,6 +3968,7 @@ else if (cmd === 'fixed') fixed(...args);
 else if (cmd === 'post-fix') await postFixChecks(...args);
 else if (cmd === 'fix-route') await fixRoute(...args);
 else if (cmd === 'rounds-ok') roundsOk(...args);
+else if (cmd === 'credits-stop') creditsStop();
 else if (cmd === 'approved') approved(...args);
 else if (cmd === 'test-changes') testChanges(...args);
 else if (cmd === 'load-task') await loadTask(args[0], args.slice(1).join(' '));

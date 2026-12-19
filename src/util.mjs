@@ -12,7 +12,7 @@ import { gitStarted } from './committed-state.mjs';
 export const userHome = (env = process.env) => env.HB_HOME ?? os.homedir();
 export const storeDir = (env = process.env) => storePath(userHome(env));
 
-export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nui-page.json\nui-doctor.json\nquota.json\nproviders.json\npending.json\nlocal.json\nruns.jsonl\nrun-parks.jsonl\nreplay-accepted.jsonl\nroute-holds.json\nlast-run*.log\nfriction.jsonl\nsteps.jsonl\nretrospective/\nupstream/\nintegration/\nchecks/\ntask-context/\nreplaced/\nprobe-history.jsonl\nengine-listings.json*\nrun-attribution.json*\ndelivered-counts.json*\ncosts.lock\nrecords-archive/\njudge/\n';
+export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nui-page.json\nui-doctor.json\nquota.json\nproviders.json\npending.json\nlocal.json\nruns.jsonl\nrun-parks.jsonl\nreplay-accepted.jsonl\nroute-holds.json\nlast-run*.log\nfriction.jsonl\nsteps.jsonl\nretrospective/\nupstream/\nintegration/\nchecks/\ntask-context/\nreplaced/\nprobe-history.jsonl\ndoctor-warnings.json\nengine-listings.json*\nrun-attribution.json*\ndelivered-counts.json*\ncosts.lock\nrecords-archive/\njudge/\n';
 
 export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 

@@ -44,7 +44,7 @@ test('marks only the new warning', () => {
   assert.ok(lines.includes('warn  (new) B'), lines.join('\n'));
   assert.ok(lines.includes('warn  A'), lines.join('\n'));
   assert.ok(!lines.includes('warn  (new) A'), lines.join('\n'));
-  const summary = lines.filter((l) => l.startsWith('warnings '));
+  const summary = lines.filter((l) => l.startsWith('warnings since the last check'));
   assert.equal(summary.length, 1, lines.join('\n'));
   assert.ok(summary[0].includes(T) && summary[0].includes('1 new') && summary[0].includes('0 gone'), summary[0]);
   // The summary line comes before the warn lines, and the gone count follows the record.
@@ -63,7 +63,7 @@ test('first run and unreadable record', () => {
     assert.equal(r.warningsSince.reason, reason);
     const lines = printed(r);
     assert.ok(!lines.some((l) => l.includes('(new)')), lines.join('\n'));
-    const summary = lines.filter((l) => l.startsWith('warnings '));
+    const summary = lines.filter((l) => l.startsWith('warnings since the last check'));
     assert.equal(summary.length, 1, lines.join('\n'));
     assert.match(summary[0], says);
     assert.deepEqual(JSON.parse(fs.readFileSync(recordFile(dir), 'utf8')), { at: NOW.toISOString(), warnings: ['A', 'B'] });

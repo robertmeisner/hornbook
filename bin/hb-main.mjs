@@ -64,6 +64,7 @@ import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } f
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { archiveRecords, formatRecords, publicRuns, recordsPlan } from '../src/records-archive.mjs';
 import { agentAuth, checkForceTaken, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
+import { noteWarnings } from '../src/doctor-warnings.mjs';
 import { initNextSteps } from '../src/init-next-steps.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { extractRoute } from '../src/extract.mjs';
@@ -735,8 +736,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const r = doctor(project, { records: true, external: { pumpHolder: await probePump(project) } });
       if (recovery) r.warnings.push(recovery);
       await checkForceTaken(project, r);
+      const unsaved = noteWarnings(project, r, { json: opts.json });
       if (opts.json) show(r);
       else printDoctor(r);
+      if (unsaved) console.log(`warnings record not saved: ${unsaved}`);
       if (r.drift.length) process.exitCode = 1;
     },
     // Read only: the trust steps a person takes in each named project folder, and the Claude config folder they apply to.

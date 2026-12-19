@@ -15,6 +15,7 @@ import { profileAdmission } from './launch-admission.mjs';
 import { GROOMS, hbDrift, hbState, projectIo, pump, pumpLock, pumpSleep, startState } from './pump.mjs';
 import { routeKey } from './route-hold.mjs';
 import { currentNiceness } from './pump-priority.mjs';
+import { pumpMissing } from './pump-path.mjs';
 
 const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
 const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
@@ -150,6 +151,8 @@ export function observePump(project, actor, options = {}) {
       flowWarnedAt: typeof prior?.flowWarnedAt === 'string' ? prior.flowWarnedAt : null,
       // DH-2355: the niceness it runs at, refreshed at each cycle write (null on Windows).
       niceness: currentNiceness(),
+      // DH-2430: the commands its checks need that its own PATH lacks, read once here (no key on Windows).
+      missingCommands: pumpMissing(project, options.env?.PATH ?? process.env.PATH),
       held: [], holdsRead: null, landingSince: null, endedReason: null, ...(profiled && { profile: options.profile }), ...(continuous && { continuous: true }),
       // DH-2144: a pump that starts work by the agent pool's role places; DH-2148: and the caps it runs by, for the brief.
       ...(options.economy && { economy: true, pool: { total: options.economy.total, roles: options.economy.roles } }),

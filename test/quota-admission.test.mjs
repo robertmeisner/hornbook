@@ -83,7 +83,7 @@ test('JSON preflight carries the stop and override advice without mixing plain t
   const clock = `data:text/javascript,Date.now=()=>${Date.now()}`;
   const result = spawnSync(process.execPath, ['--import', clock, path.join(import.meta.dirname, '../bin/hb.mjs'),
     'run', 'demo', '--preflight', '--override-quota', '--no-worktree', '--json', '--project', p], {
-    encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '', PATH: root, HB_HOME: root, ARCHON_HOME: path.join(root, 'archon') },
+    windowsHide: true, encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '', PATH: root, HB_HOME: root, ARCHON_HOME: path.join(root, 'archon') },
   });
   assert.ok(result.stdout.startsWith('{'), `${result.status}: ${result.stdout} ${result.stderr}`);
   advice(JSON.parse(result.stdout).lines.join('\n'));

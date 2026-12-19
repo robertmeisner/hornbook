@@ -1,3 +1,4 @@
+import { piCatalog } from './pi-catalog.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -729,6 +730,13 @@ function claudeVersionStep(project, engine, env) {
     `update Claude Code at ${target} to ${minimum} or newer`, 'hb doctor shows no Claude version warning');
 }
 
+export function doctorPiCatalog(release, env) {
+  const roster = release.providerProfiles;
+  const mappings = [release.archon, ...(supportsSelection(roster) ? roster.profiles : [])];
+  const steps = mappings.flatMap(m => Object.values(m?.models ?? {}).flatMap(Object.values));
+  return piCatalog(steps, env);
+}
+
 function releaseNextSteps(project, id, release, probe, env) {
   const archon = release.archon ?? {};
   const providers = releaseProviders(archon);
@@ -996,6 +1004,9 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   }
   // Where the workflow models come from, what else could be chosen, and the file that overrides it.
   const source = release.archon?.modelSource ?? 'default profile';
+  const catalog = doctorPiCatalog(release, env);
+  report.piPrices = catalog.confirmed;
+  report.warnings.push(...catalog.warnings);
   report.models = { source, sets: modelSets(), file: MODELS_FILE };
   // DH-1137: information only; a project whose index holds no Git LFS file gets no lfs line.
   const lfsFiles = git(project, 'ls-files', '-z', '--', ':(attr:filter=lfs)').stdout.split('\0').filter(Boolean).length;
@@ -1137,6 +1148,7 @@ export function printDoctor(r) {
   console.log(r.backlog.state === 'ok' ? `backlog ledger ${r.backlog.ledger} stages ${JSON.stringify(r.backlog.stages)} parents ${r.backlog.parents} claims ${r.backlog.claims.length}` : `backlog ${r.backlog.state}${r.backlog.reason ? `: ${r.backlog.reason}` : ''}`);
   if (r.backlog.state === 'ok') for (const m of r.backlog.mismatches) console.log(`branch mismatch ${m.task} ${m.field}: ${m.actual}; configured ${m.configured}`);
   if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);
+  for (const line of r.piPrices ?? []) console.log(line);
   if (r.models) console.log(`models: ${r.models.source}; sets ${r.models.sets.join(', ')}; override file ${r.models.file}`);
   if (r.lfs) console.log(`lfs: ${r.lfs.files} file${r.lfs.files === 1 ? '' : 's'} tracked in Git LFS; ${r.lfs.runs === 'pointers'
     ? `runs of ${r.active} get pointer files ("lfs": { "runs": "pointers" }); checkSetup fills the files a check needs`

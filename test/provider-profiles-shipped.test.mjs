@@ -248,6 +248,12 @@ test('shipped profiles: with the keys set all seven resolve, and their values re
     if (id === 'pi-openai') withEnv({ OPENAI_API_KEY: 'launcher-wide-synthetic-openai' });
     const prep = prepareRun(p, 'demo', '', { noWorktree: true, profile: requested });
     assert.equal(prep.profile.id, id);
+    const vendor = { pi: 'anthropic', 'pi-openai': 'openai' }[id];
+    for (const lines of [report.lines, prep.warnings]) {
+      const catalog = lines.filter(l => l.includes('warning: Pi catalog'));
+      assert.equal(catalog.length, vendor ? 1 : 0, id);
+      if (vendor) assert.ok(catalog[0].includes(`Pi catalog ${vendor}/`), catalog[0]);
+    }
     if (['claude-api', 'pi'].includes(id)) assert.equal(prep.env.ANTHROPIC_API_KEY, SENTINEL, `${id} authenticates with the selected key`);
     if (id === 'pi-openai') assert.equal(prep.env.OPENAI_API_KEY, OPENAI_SENTINEL, 'pi-openai authenticates with the selected key, not the ambient one');
     outputs.push(JSON.stringify(prep.profile), ...prep.warnings);

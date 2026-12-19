@@ -19,6 +19,8 @@ export const TEST_TMP = fs.mkdtempSync(path.join(root, `${path.basename(entry, p
 // Archon keeps its project registry in its home. A probe or test that starts Archon would otherwise register its folders
 // in the person's own Archon home, where the Archon Web UI shows them; this sends it into TEST_TMP, which is removed.
 process.env.ARCHON_HOME = path.join(TEST_TMP, 'archon-home');
+// Direct node --test runs retain keys omitted by Object.assign.
+delete process.env.PI_CODING_AGENT_DIR;
 Object.assign(process.env, isolatedEnv(process.env, TEST_TMP));
 
 // The exit handler runs after every test-file after hook, so a later cleanup cannot recreate the folder.

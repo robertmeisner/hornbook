@@ -85,3 +85,49 @@ test('status requires a matching acknowledgment even with a warning', async () =
     assert.equal(await wake(), ack === match ? 'confirmed' : 'queued');
   }
 });
+
+test('burst starts at the tail and leaves arrivals at the deadline for the next wait', async () => {
+  const { host, wake, trace } = await fixture('deadline');
+  const request = { consumer: 'chat:fresh', everySeconds: 100 };
+  appendEvent(project, needs);
+  const advance = host.sleep;
+  host.sleep = async ms => {
+    assert.equal(ms, 60000);
+    appendEvent(project, { kind: 'lane', state: 'check interrupted' });
+    await advance(ms);
+  };
+  assert.equal(await wake(request), 'none');
+  assert.equal(await wake(request), 'queued');
+  assert.equal(trace.length, 1);
+});
+
+test('target rechecks the selected chat and refuses missing or unavailable host tools', async () => {
+  const { host, wake, trace } = await fixture('switch');
+  appendEvent(project, needs);
+  const queue = host.queue;
+  host.queue = undefined;
+  assert.equal(await wake(), 'unavailable');
+  host.queue = queue;
+  host.current = () => { throw Error('private'); };
+  assert.equal(await wake(), 'unavailable');
+  let selected = thread;
+  host.current = () => ({ project, thread: selected, write: true });
+  const result = wake();
+  selected = 'another';
+  assert.equal(await result, 'unavailable');
+  assert.deepEqual(trace, []);
+});
+
+test('status rejects a late receipt and never retries a timed out attempt', async () => {
+  const { host, wake } = await fixture('late');
+  appendEvent(project, { kind: 'run', state: 'cancelled' });
+  let attempts = 0;
+  host.queue = async () => {
+    attempts++;
+    await host.sleep(60000);
+    return { receipt: 'one', ack: { receipt: 'one', project, thread } };
+  };
+  assert.equal(await wake(), 'timed out');
+  assert.equal(await wake(), 'none');
+  assert.equal(attempts, 1);
+});

@@ -15,7 +15,7 @@ async function wait(request, clock, signal) {
   const { project, consumer, maxMinutes = 30, everySeconds = 10 } = request;
   const { now = Date.now, sleep: pause = sleep } = clock;
   const duration = maxMinutes * 60000;
-  if (!(duration > 0 && duration <= 2147483647 && everySeconds > 0 && Number.isFinite(everySeconds)))
+  if (!(Number.isFinite(maxMinutes) && duration > 0 && duration <= 2147483647 && everySeconds > 0 && Number.isFinite(everySeconds)))
     throw new Error('wake needs positive intervals and a maximum within the Node timer limit');
   const deadline = now() + duration;
   const remaining = () => deadline - now();
@@ -41,11 +41,13 @@ export async function wakeWithHost(request, host) {
   if (optIn !== true || !named(project) || !path.isAbsolute(project) || !named(thread) ||
       typeof host?.current !== 'function' || typeof host.queue !== 'function') return 'unavailable';
   function allowed() {
-    const current = host.current();
-    return current?.write === true && current.project === project && current.thread === thread;
+    try {
+      const current = host.current();
+      return current?.write === true && current.project === project && current.thread === thread;
+    } catch { return false; }
   }
   if (!allowed()) return 'unavailable';
-  return wait(request, host, async remaining => {
+  return wait({ ...request, project }, host, async remaining => {
     if (!allowed()) return 'unavailable';
     const ms = remaining();
     if (ms <= 0) return 'timed out';
@@ -57,7 +59,7 @@ export async function wakeWithHost(request, host) {
       });
       const result = await Promise.race([host.queue({ project, thread, text: NOTICE }, controller.signal), timeout]);
       if (controller.signal.aborted || remaining() <= 0) return 'timed out';
-      if (!named(result?.receipt)) return 'failed';
+      if (result?.ok === false || !named(result?.receipt)) return 'failed';
       const { ack, receipt } = result;
       return ack?.receipt === receipt && ack.project === project && ack.thread === thread ? 'confirmed' : 'queued';
     } catch {

@@ -57,7 +57,7 @@ Every AI step of a run started by `hb run` gets `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
 
 A run's page in `hb ui` shows each step's provider, model and effort as bound and as reported, naming a value not recorded and labelling a difference ([run detail](ui-workflows.md#the-run-detail-in-hb-ui)).
 
-`hb metrics` groups results by model cohort and compares only models of the same class (see [model cohorts](runs.md#model-cohorts-and-cross-cohort-views)). A model's class is `frontier`, `mid` or `light`; any model the table does not name is `unknown`. The shipped table:
+`hb metrics` groups results by model cohort and compares only models of the same class (see [model cohorts](runs.md#model-cohorts-and-cross-cohort-views)). A model's class is `frontier`, `mid` or `light`; any model the table does not name is `unknown`. A model ID with a vendor prefix that neither the project's table nor the shipped one names as given, such as `openai/gpt-6.3-astra` from a Pi step, takes the class of the ID after the first slash, so Pi runs sit in the same class as Codex runs of that model. The shipped table:
 
 - `frontier`: `claude-opus-5-5`, `opus`, `gpt-6.3-astra`, `gpt-6.2-sol`, `openai/gpt-6.2-sol`, `gpt-6.1-sol` and `google/gemini-4-neon`.
 - `mid`: `claude-sonnet-5-5` and `sonnet`.

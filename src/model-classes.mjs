@@ -32,7 +32,12 @@ export function readProjectModelClasses(project) {
   return raw;
 }
 
+// An ID neither table names as given, with a vendor prefix (a Pi step's `openai/gpt-6.3-astra`), takes its bare ID's class (DH-2408).
 export function modelClassOf(model, projectClasses = {}) {
-  for (const table of [projectClasses, SHIPPED_CLASSES]) if (typeof model === 'string' && Object.hasOwn(table, model)) return table[model];
+  if (typeof model !== 'string') return 'unknown';
+  const slash = model.indexOf('/');
+  for (const id of slash < 0 ? [model] : [model, model.slice(slash + 1)]) {
+    for (const table of [projectClasses, SHIPPED_CLASSES]) if (Object.hasOwn(table, id)) return table[id];
+  }
   return 'unknown';
 }

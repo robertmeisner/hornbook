@@ -649,6 +649,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (opts.json) { show(result); printNextSteps(result.nextSteps, result.nextStepsNote, toStderr); } else printApply(result);
       if (!result.noop) afterActivation(write);
       for (const line of applyNext(result)) write(line);
+      // DH-2403: the release is active and its setup printed above; a failed backlog init still fails the command.
+      if (result.backlog?.error) { toStderr(`hb: ${result.backlog.error}`); process.exitCode = 1; }
     },
     async build() {
       refuseShared(project, 'build', retryArgs());

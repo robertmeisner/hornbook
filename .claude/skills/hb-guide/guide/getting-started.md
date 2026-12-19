@@ -313,6 +313,8 @@ The `step boundary` row reports whether the installed release, Linux host and de
 
 On a profiled release `hb doctor` also prints a `Provider profiles (release <id>): <ids>` line, the first id being the default, then one line per account route with `ready`, `unavailable` or `unknown` and its recorded quota reset or `reset unknown`; when the release or its roster fails verification it prints `Provider profiles: unavailable (<reason>)` and runs no probe. The checks are bounded local reads that never sign in or start a run. A release without profiles prints neither. Readiness and [workflow coverage](#workflow-coverage) answer different questions. A route can be unavailable while its profile remains the default.
 
+A `warnings since the last check` line comes before the `warn` lines, and each warning that was not there at the last plain `hb doctor` is marked `(new)`; [new warnings in hb doctor](doctor-new-warnings.md) explains them.
+
 `hb doctor` also prints a `run records` line and one `archon.db` line per engine home, with the disk the project's run records use; [run records](run-records.md) explains them.
 
 Run `hb doctor` after the push. The header lines in the test copy:

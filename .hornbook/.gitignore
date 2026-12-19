@@ -21,6 +21,7 @@ checks/
 task-context/
 replaced/
 probe-history.jsonl
+doctor-warnings.json
 engine-listings.json*
 run-attribution.json*
 delivered-counts.json*

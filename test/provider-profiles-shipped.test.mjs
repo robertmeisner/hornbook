@@ -1,6 +1,6 @@
 // DH-1564: this repository's own hornbook.json names its provider profiles (the owner's own Claude subscription, the
 // task refinement, builds and code reviews on Codex by default, Claude work subscription, Claude API key, Pi on the
-// Anthropic API, and Codex since DH-1926). The policy is read and compiled as shipped; the run checks use a fixture project whose
+// Anthropic API, Codex since DH-1926, and Pi on the owner's OpenAI API key since DH-2406). The policy is read and compiled as shipped; the run checks use a fixture project whose
 // roster is compiled from that policy, with the committed login folders swapped for a disposable one and only synthetic
 // credentials, so no real account, key or network is touched.
 import assert from 'node:assert/strict';
@@ -20,7 +20,9 @@ import { placeStandIn } from './stand-in-binary.mjs';
 const REPO = path.resolve(import.meta.dirname, '..');
 const KEY = 'CORI_CLAUDE_API_KEY';
 const SENTINEL = 'sentinel-dh1564-not-a-real-key';
-const IDS = ['codex-builds', 'claude-personal', 'claude-subscription', 'claude-api', 'pi', 'codex'];
+const OPENAI_KEY = 'HB_OPENAI_API_KEY';
+const OPENAI_SENTINEL = 'sentinel-dh2406-not-a-real-key';
+const IDS = ['codex-builds', 'claude-personal', 'claude-subscription', 'claude-api', 'pi', 'codex', 'pi-openai'];
 const platform = `${process.platform}-${process.arch}`;
 const ARCHON = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
 
@@ -45,12 +47,12 @@ function withEnv(values) {
 }
 afterEach(() => { while (setters.length) setters.pop()(); });
 
-test('shipped profiles: hornbook.json allows codex-builds, claude-personal, claude-subscription, claude-api, pi and codex in that order, without failover', () => {
+test('shipped profiles: hornbook.json allows codex-builds, claude-personal, claude-subscription, claude-api, pi, codex and pi-openai in that order, without failover', () => {
   const policy = shipped.providerProfiles;
   assert.ok(policy, 'hornbook.json carries a providerProfiles policy');
   assert.deepEqual(policy.allowed, IDS);
   assert.equal(policy.failover, false);
-  assert.deepEqual(Object.keys(policy.profiles).sort(), [...IDS].sort(), 'no profile beyond the six named');
+  assert.deepEqual(Object.keys(policy.profiles).sort(), [...IDS].sort(), 'no profile beyond the seven named');
   assert.deepEqual(policy.profiles['codex-builds'].accounts, { claude: { claudeConfigDir: '~/.claude' }, codex: { codexHome: '~/.codex' } });
   for (const id of ['claude-personal', 'claude-subscription']) {
     assert.equal(policy.profiles[id].modelSet, 'claude-only', id);
@@ -136,6 +138,16 @@ test('shipped profiles: each compiles with the repository workflows on its own r
   }
 });
 
+test('shipped profiles: pi-openai runs every step on GPT-6.3-Astra at medium through Pi with only the OpenAI key from HB_OPENAI_API_KEY', () => {
+  const profile = compiled().profiles.find((p) => p.id === 'pi-openai');
+  const all = picks(profile);
+  assert.ok(all.length > 0);
+  for (const pick of all) assert.equal(`${pick.provider}/${pick.model} ${pick.effort}`, 'pi/openai/gpt-6.3-astra medium');
+  assert.deepEqual(profile.providers, ['pi']);
+  assert.deepEqual(profile.accounts, { pi: { apiKeyEnv: { openai: { child: 'OPENAI_API_KEY', source: OPENAI_KEY } } } });
+  assert.equal(shipped.providers.pi.keys.openai, undefined, 'the shipped openai vendor keeps its own child variable');
+});
+
 // A variant whose parsed node binding is exactly the profile's recorded model, as test/provider-profiles-run.test.mjs.
 const variant = (model) => `name: demo\nnodes:\n  - id: plan\n    provider: ${model.provider}\n    model: ${model.model}\n    prompt: plan\n  - id: final-gate\n    command: echo ok\n`;
 
@@ -189,20 +201,20 @@ function standIn(root) {
 const auth = () => ({ claude: true, codex: true });
 const unmet = (report) => report.lines.filter((l) => l.startsWith('unmet:')).join('\n');
 
-test('shipped profiles: an unset key refuses claude-api and pi before Archon, and codex-builds and both Claude subscriptions still resolve', () => {
+test('shipped profiles: an unset key refuses claude-api, pi and pi-openai before Archon, and codex-builds and both Claude subscriptions still resolve', () => {
   const { p, root, subFolder, codexHome } = project();
   const stand = standIn(root);
-  withEnv({ [KEY]: undefined });
+  withEnv({ [KEY]: undefined, [OPENAI_KEY]: undefined });
   const env = { ...process.env };
   const outputs = [];
-  for (const [requested, id, route] of [['claude-api', 'claude-api', 'ANTHROPIC_API_KEY'], ['pi', 'pi', 'the Pi vendor anthropic']]) {
+  for (const [requested, id, route, key] of [['claude-api', 'claude-api', 'ANTHROPIC_API_KEY', KEY], ['pi', 'pi', 'the Pi vendor anthropic', KEY], ['pi-openai', 'pi-openai', 'the Pi vendor openai', OPENAI_KEY]]) {
     const report = preflightReport(p, 'demo', { noWorktree: true, env, auth, profile: requested });
     assert.equal(report.ok, false, report.lines.join('\n'));
-    assert.equal(unmet(report), `unmet: provider profile "${id}" is unavailable: the variable ${KEY} it reads for ${route} is not set. Nothing was started`);
+    assert.equal(unmet(report), `unmet: provider profile "${id}" is unavailable: the variable ${key} it reads for ${route} is not set. Nothing was started`);
     assert.equal(report.lines.some((l) => l.startsWith('profile:')), false, 'no other profile is reported in its place');
     assert.throws(() => prepareRun(p, 'demo', '', { noWorktree: true, profile: requested }), (e) => {
       outputs.push(e.message);
-      return e.message.includes(`provider profile "${id}" is unavailable`) && e.message.includes(KEY);
+      return e.message.includes(`provider profile "${id}" is unavailable`) && e.message.includes(key);
     });
     outputs.push(...report.lines);
   }
@@ -217,10 +229,10 @@ test('shipped profiles: an unset key refuses claude-api and pi before Archon, an
   }
 });
 
-test('shipped profiles: with the key set all six resolve, and its value reaches no bundle, output or receipt', () => {
+test('shipped profiles: with the keys set all seven resolve, and their values reach no bundle, output or receipt', () => {
   const { p, root } = project();
   const stand = standIn(root);
-  withEnv({ [KEY]: SENTINEL });
+  withEnv({ [KEY]: SENTINEL, [OPENAI_KEY]: OPENAI_SENTINEL });
   const env = { ...process.env };
   const outputs = [];
   const scratch = [];
@@ -233,13 +245,15 @@ test('shipped profiles: with the key set all six resolve, and its value reaches 
     // shortcut: the launch checks a Pi vendor's child variable before the profile maps its source onto it (a src/
     // defect DH-1564 reports, not fixes), so the pi launch gets another launcher-wide value the selected key must replace.
     if (id === 'pi') withEnv({ ANTHROPIC_API_KEY: 'launcher-wide-synthetic' });
+    if (id === 'pi-openai') withEnv({ OPENAI_API_KEY: 'launcher-wide-synthetic-openai' });
     const prep = prepareRun(p, 'demo', '', { noWorktree: true, profile: requested });
     assert.equal(prep.profile.id, id);
     if (['claude-api', 'pi'].includes(id)) assert.equal(prep.env.ANTHROPIC_API_KEY, SENTINEL, `${id} authenticates with the selected key`);
+    if (id === 'pi-openai') assert.equal(prep.env.OPENAI_API_KEY, OPENAI_SENTINEL, 'pi-openai authenticates with the selected key, not the ambient one');
     outputs.push(JSON.stringify(prep.profile), ...prep.warnings);
     scratch.push(prep.where[prep.where.indexOf('--workflow-source') + 1]);
   }
-  for (const text of outputs) assert.equal(text.includes(SENTINEL), false, text);
+  for (const text of outputs) for (const s of [SENTINEL, OPENAI_SENTINEL]) assert.equal(text.includes(s), false, text);
   // Every file the fixture wrote (release bundle, state, run evidence, Archon and hb homes, launch sources), except
   // the linked node binary.
   const files = [];
@@ -252,6 +266,6 @@ test('shipped profiles: with the key set all six resolve, and its value reaches 
   };
   for (const dir of [root, ...scratch]) walk(dir);
   assert.ok(files.some((f) => f.endsWith('provider-profiles.json')));
-  for (const f of files) assert.equal(fs.readFileSync(f, 'latin1').includes(SENTINEL), false, f);
+  for (const f of files) for (const s of [SENTINEL, OPENAI_SENTINEL]) assert.equal(fs.readFileSync(f, 'latin1').includes(s), false, f);
   for (const dir of scratch) fs.rmSync(dir, { recursive: true, force: true });
 });

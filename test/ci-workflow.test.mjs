@@ -14,9 +14,16 @@ test('runs only by hand or on v* tags, never on branch pushes or pull requests',
   assert.doesNotMatch(on, /branches|pull_request/);
 });
 
-test('runs on three runners with Node 22, npm test and the smoke script; only off Linux may continue on error', () => {
+test('runs on Linux and Windows every time and on macOS only when a run started by hand sets the boolean input macos (default false) (DH-2440)', () => {
+  const on = block('on');
+  assert.match(on, /^ {2}workflow_dispatch:\n {4}inputs:\n {6}macos:\n(?: {8}.*\n)*? {8}type: boolean\n(?: {8}.*\n)*? {8}default: false\n/m);
+  const os = block('jobs').match(/^ {8}os: \$\{\{ fromJSON\(inputs\.macos && '(\[.*?\])' \|\| '(\[.*?\])'\) \}\}$/m) ?? assert.fail('the matrix os list is not chosen by inputs.macos');
+  assert.deepEqual(JSON.parse(os[1]), ['ubuntu-latest', 'windows-latest', 'macos-latest']);
+  assert.deepEqual(JSON.parse(os[2]), ['ubuntu-latest', 'windows-latest']);
+});
+
+test('runs on the runners with Node 22, npm test and the smoke script; only off Linux may continue on error', () => {
   const jobs = block('jobs');
-  assert.match(jobs, /os: \[ubuntu-latest, windows-latest, macos-latest\]/);
   assert.match(jobs, /runs-on: \$\{\{ matrix\.os \}\}/);
   assert.match(jobs, /node-version: 22$/m);
   assert.match(jobs, /run: npm test$/m);

@@ -1,10 +1,16 @@
 # Runs only by hand or on a version tag because hosted minutes can cost money.
+# macOS is about 380 of a full run's 430 billed minutes (DH-2440), so its leg runs only when a person starts the run by hand with the `macos` input true; Linux and Windows run every time.
 # Linux gates; Windows and macOS are reported but do not gate (known Windows failures and load-sensitive tests are not fixed here).
 # The prepare step (scripts/ci-prepare.mjs, every leg, no condition) installs what a fresh runner lacks: the pinned tools through hb tools and the Archon providers the suite validates with.
 # The smoke step runs after a failed `npm test` (not after a cancel, so a cancelled paid run stops) so the non-gating legs still report it; a failed `npm test` still fails the Linux job.
 name: ci
 on:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Also run the macOS leg (about 380 billed minutes)
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 jobs:
@@ -15,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.macos && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     defaults:
       run:
         shell: bash

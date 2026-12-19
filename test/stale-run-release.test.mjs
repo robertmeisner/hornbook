@@ -136,12 +136,12 @@ test('a run that completes while the release waits for its record lock is not re
   publishStandInState(fs, STATE, { runs: [taskRun(null)] });
   // A lock blob naming a live process of this machine, which is waited for; on the waiting line the run completes and the lock is freed.
   const ref = `refs/hb/record/${UUID}`;
-  const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, input: JSON.stringify({ host: os.hostname(), pid: process.ppid, token: 'x', at: 'now' }), encoding: 'utf8' }).stdout.trim();
+  const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: p, input: JSON.stringify({ host: os.hostname(), pid: process.ppid, token: 'x', at: 'now' }), encoding: 'utf8', windowsHide: true }).stdout.trim();
   sh(p, 'update-ref', ref, blob);
   const error = console.error;
   console.error = (m) => { if (/waiting for the record lock/.test(m)) { setStatus('completed'); sh(p, 'update-ref', '-d', ref); } };
   let out;
-  try { out = await releaseStaleRun(p, UUID, 'claude:pump'); } finally { console.error = error; spawnSync('git', ['update-ref', '-d', ref], { cwd: p }); }
+  try { out = await releaseStaleRun(p, UUID, 'claude:pump'); } finally { console.error = error; spawnSync('git', ['update-ref', '-d', ref], { cwd: p, windowsHide: true }); }
   assert.equal(out.released, false, out.text);
   assert.deepEqual(interruptedLines(), []);
 });

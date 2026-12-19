@@ -174,7 +174,7 @@ export function launchOutcomes(project) {
 //   runs() -> projectRuns(...)            recorded() -> Map(run id -> 'passed' | 'blocked' | 'retired' | 'interrupted')
 //   interruptedAt?() -> Map(run id -> the ms time of its journal's interrupted line); optional, and without it every
 //   interrupted run is checked as before (DH-1866)
-//   releaseStale?(runId) -> { released, text } of releaseStaleRun for a stale groom or first build (DH-1972); optional, and
+//   releaseStale?(runId) -> { released, ended?, text } of releaseStaleRun for a stale groom or first build (DH-1972); optional, and
 //   without it every stale run keeps the request line
 //   recording?(runId) -> { host, pid } of a live holder of the run's record lock (recordLockHolder), or null when it is
 //   free; optional, and without it no run is waited for (DH-2232)
@@ -434,7 +434,8 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
         const kind = r.workflow === 'hornbook-groom' ? 'groom' : 'build';
         let out;
         try { out = await io.releaseStale(r.id); } catch (e) { out = { released: false, text: e.message }; }
-        if (out?.released) say(`released run ${r.id}${of(r)}: Archon showed this ${kind} running after its process was gone; its work is saved, and this pump starts the ${kind} again`);
+        if (out?.ended) tell(`ended:${r.id}`, `run ${r.id}${of(r)} ended while this pump looked at it, so it was not released; this pump checks it again next cycle`);
+        else if (out?.released) say(`released run ${r.id}${of(r)}: Archon showed this ${kind} running after its process was gone; its work is saved, and this pump starts the ${kind} again`);
         else need(`stale:${r.id}`, `run ${r.id}${of(r)} is shown as running but its process is gone, and this pump did not release it because not all of its work is saved: ${String(out?.text || 'no reason given').slice(0, 4000)}; save its commits and get the release command with: ${waitCommand(r.id, actor)}`);
       } else need(`stale:${r.id}`, goneAnswer(r.id, r.task ? `${r.workflow}, ${r.task}` : r.workflow, actor));
     }

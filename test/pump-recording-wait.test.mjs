@@ -97,11 +97,11 @@ test('a lock held for 30 minutes since the pump first saw it gets today\'s handl
 // DH-2439: a run that ended while the release looked at it is neutral, and checked as an ended run next cycle.
 test('a stale groom that ended while being released is told neutrally and checked next cycle', async () => {
   const run = (s) => (s.cycle === 0 ? staleGroom('groom-ended') : { ...ended('groom-ended'), workflow: 'hornbook-groom' });
-  const { calls, lines, needs, checks } = await cycles({ run, count: 2, lock: () => null, release: () => ({ released: false, ended: true, text: 'run groom-ended ended while the pump looked at it' }) });
+  const { calls, lines, said, needs, checks } = await cycles({ run, count: 2, lock: () => null, release: () => ({ released: false, ended: true, text: 'run groom-ended ended while the pump looked at it' }) });
   assert.deepEqual(calls.filter((c) => c.startsWith('release ')), ['release groom-ended']);
   assert.deepEqual(needs, [], lines.join('\n'));
   assert.deepEqual(lines.filter((l) => l.startsWith('released run')), []);
-  assert.equal(lines.length, 1, lines.join('\n'));
+  assert.equal(said.filter(([cycle]) => cycle === 0).length, 1, lines.join('\n'));
   assert.deepEqual(checks, ['check groom-ended in cycle 1']);
 });
 

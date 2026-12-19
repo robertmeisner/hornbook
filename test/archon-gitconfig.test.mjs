@@ -393,7 +393,7 @@ describe('stale entries', () => {
     const rows = staleSafeDirectories(files);
     assert.equal(rows.length, 1);
     assert.equal(rows[0].count, 1);
-    assert.deepEqual(gitConfigWarnings(rows), [`1 stale Archon worktree entry in ${rows[0].origin}; hb never edits this file, remove those lines yourself`]);
+    assert.deepEqual(gitConfigWarnings(rows, 'linux'), [`1 stale Archon worktree entry in ${rows[0].origin} (_local/dev-harness: 1); hb never edits this file; to back it up and remove just those, run: cp -p '${rows[0].origin}' '${rows[0].origin}'.hb-backup-"$(date +%Y%m%d%H%M%S)" && { git config --file '${rows[0].origin}' --fixed-value --unset-all safe.directory '${gone}'; }`]);
     assert.doesNotThrow(() => precheck(files));
   });
 
@@ -408,11 +408,15 @@ describe('stale entries', () => {
     assert.ok(plain.every((r) => !r.origin.includes('/git/archon-')));
   });
 
-  test('doctor prints one warning per file with a count, and none when every count is zero', () => {
-    assert.deepEqual(gitConfigWarnings([{ origin: 'C:/a/.gitconfig', count: 0 }]), []);
-    assert.deepEqual(gitConfigWarnings([{ origin: 'C:/a/.gitconfig', count: 1 }, { origin: 'C:/a/inc', count: 2 }, { origin: 'C:/a/x', count: 0 }]), [
-      '1 stale Archon worktree entry in C:/a/.gitconfig; hb never edits this file, remove those lines yourself',
-      '2 stale Archon worktree entries in C:/a/inc; hb never edits this file, remove those lines yourself',
+  test('doctor prints one warning per file with a count, its projects and a removal command, and none when every count is zero', () => {
+    const a = 'C:/w/workspaces/o/a/worktrees/hb/x';
+    const b = 'C:\\w\\workspaces\\o\\b\\worktrees\\hb\\y';
+    assert.deepEqual(gitConfigWarnings([{ origin: 'C:/a/.gitconfig', count: 0, stale: [] }], 'win32'), []);
+    const rm = (f, v) => `git config --file '${f}' --fixed-value --unset-all safe.directory '${v}'`;
+    const copy = (f) => `Copy-Item -LiteralPath '${f}' -Destination ('${f}' + '.hb-backup-' + (Get-Date -Format yyyyMMddHHmmss)); if ($?) `;
+    assert.deepEqual(gitConfigWarnings([{ origin: 'C:/a/.gitconfig', count: 1, stale: [a] }, { origin: 'C:/a/inc', count: 2, stale: [b, a] }, { origin: 'C:/a/x', count: 0, stale: [] }], 'win32'), [
+      `1 stale Archon worktree entry in C:/a/.gitconfig (o/a: 1); hb never edits this file; to back it up and remove just those, run: ${copy('C:/a/.gitconfig')}{ ${rm('C:/a/.gitconfig', a)} }`,
+      `2 stale Archon worktree entries in C:/a/inc (o/a: 1, o/b: 1); hb never edits this file; to back it up and remove just those, run: ${copy('C:/a/inc')}{ ${rm('C:/a/inc', b)}; ${rm('C:/a/inc', a)} }`,
     ]);
   });
 });

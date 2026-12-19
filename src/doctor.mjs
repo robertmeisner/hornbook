@@ -25,6 +25,7 @@ import { commitEmailSettings, emailAllowed } from './landing-privacy.mjs';
 // What is shared and what the project pins, said where the versions are shown.
 export const SPLIT = 'hb itself is one program, shared on the machine or kept per project. The active release pins the parts below, including the task script that runs every hb task command. Runs, deliveries and lanes use the verified retained host of their release. hb lane land can finish a checked lane through the verified active-release host after the usual orientation and landing checks.';
 import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gitconfig.mjs';
+import { cleanupCommand, staleProjects } from './archon-gitconfig-cleanup.mjs';
 import { POLICY_PARTS_FILE, buildRelease, builderIdentity, builderRoot } from './build.mjs';
 import { compareVersions } from './identity.mjs';
 import { pumpPriorityWarning } from './pump-priority.mjs';
@@ -518,9 +519,10 @@ export function relocationWarnings(projects, { checkouts, origin, exists: presen
   return { covered, lines: [line] };
 }
 
-// One warning per file that lists Archon worktree entries whose folder is gone. hb reports them and never edits the file.
-export function gitConfigWarnings(counts) {
-  return counts.filter((c) => c.count > 0).map(({ origin, count }) => `${count} stale Archon worktree entr${count === 1 ? 'y' : 'ies'} in ${origin}; hb never edits this file, remove those lines yourself`);
+// One warning per file that lists Archon worktree entries whose folder is gone, with their projects and the command for the
+// platform's shell that backs the file up and removes just those (src/archon-gitconfig-cleanup.mjs). hb never runs it.
+export function gitConfigWarnings(counts, platform = process.platform) {
+  return counts.filter((c) => c.count > 0).map(({ origin, count, stale }) => `${count} stale Archon worktree entr${count === 1 ? 'y' : 'ies'} in ${origin} (${staleProjects(stale)}); hb never edits this file; to back it up and remove just those, run: ${cleanupCommand(origin, stale, platform)}`);
 }
 
 // Only the releases below were observed repairing a copied backlog fixture worktree; this is evidence, not a minimum.

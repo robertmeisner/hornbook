@@ -1,5 +1,5 @@
 // npm test for this repository: node --test on the test files, with the cap for the test runs going at once (DH-155). The test
-// process gets an isolated home, XDG and hb folders and an empty global Git config (DH-156), so no test reads the person's, and
+// process gets an isolated home, XDG and hb folders and a global Git config with only maintenance and gc off (DH-156, DH-2395), so no test reads the person's, and
 // the launching shell's hb, Claude and provider settings do not reach it (DH-1183), so a build's checks depend on the code.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -562,9 +562,10 @@ const TEST_OPT_INS = new Set(['HB_DH1131_REAL_ARCHON_TEST']);
 const LAUNCHER_NAMES = new Set(['CLAUDE_CONFIG_DIR', 'CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'DEEPSEEK_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY']);
 const launcherVariable = (k) => ((k.startsWith('HB_') && !k.startsWith('HB_TEST_')) && !TEST_OPT_INS.has(k)) || k.startsWith('ANTHROPIC_') || LAUNCHER_NAMES.has(k);
 
-// The environment of a test process: its own home, XDG and hb folders and an empty global Git config, all under dir, without
+// The environment of a test process: its own home, XDG and hb folders and a global Git config with only maintenance off, all under dir, without
 // the launching shell's hb, Claude and provider settings. HB_TEST_REAL_HOME is the account's profile: os.homedir() follows an
 // overridden HOME, the account's home does not.
+export const GIT_NO_MAINTENANCE = '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n';
 export function isolatedEnv(env, dir) {
   const home = path.join(dir, 'iso-home');
   const xdg = path.join(dir, 'iso-xdg');
@@ -573,7 +574,9 @@ export function isolatedEnv(env, dir) {
   // os.tmpdir() follows TMPDIR (TMP and TEMP on Windows), so lane worktrees and other temporary folders go with dir (DH-1254).
   const tmp = path.join(dir, 'iso-tmp');
   for (const d of [home, xdg, hbHome, tmp]) fs.mkdirSync(d, { recursive: true });
-  fs.writeFileSync(gitConfig, '');
+  // Git's automatic maintenance and gc run in the background and leave .git/objects/maintenance.lock, which a test comparing
+  // a repository's files before and after then finds (DH-2395).
+  fs.writeFileSync(gitConfig, GIT_NO_MAINTENANCE);
   // A template with only these empty folders keeps the sample hooks out of every test repository; a fully empty template
   // makes Git create neither folder, and tests append to .git/info/exclude and write hooks.
   const gitTemplate = path.join(dir, 'git-template');

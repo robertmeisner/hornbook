@@ -11,6 +11,7 @@ export function workflowArgs(version, args, project) {
   if (!operatorCli(version) || group !== 'workflow') return args;
   if (['resume', 'cancel', 'abandon', 'pause', 'end-turn'].includes(action))
     return [group, action, ...runSelector(version, value), '--json'];
+  if (action === 'answer') return [group, action, '--ref', value + ':' + rest[1], '--text', rest[3], '--json'];
   if (action !== 'run') return args;
   if (rest[0] === '--dry-run') return [group, 'dry-run', value, ...rest.slice(1)];
   // hb puts the message last, except on adoption. Never parse a message as a flag.

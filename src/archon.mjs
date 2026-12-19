@@ -5172,7 +5172,7 @@ export async function answerRun(project, runId, actor, options) {
   return withRunHome(project, runId, () => answerRunInHome(project, runId, actor, options));
 }
 async function answerRunInHome(project, runId, actor, {
-  read = archonJson, exec = startAnswerProcess, bin, now = () => new Date().toISOString(),
+  read = archonJson, exec = startAnswerProcess, operator = run, bin, now = () => new Date().toISOString(),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), answerMs = 5 * 60 * 1000, pollMs = 500,
 } = {}) {
   { const held = quotaCustodyRefusal(project, runId); if (held) throw new Error(`${held}; nothing recorded`); }
@@ -5266,14 +5266,28 @@ async function answerRunInHome(project, runId, actor, {
   const occurrence = wait.pauseId;
   if (typeof occurrence !== 'string' || !occurrence) throw new Error(`run ${runId} has no wait occurrence in Archon's record; nothing recorded`);
   const summary = `Coordinator answered ${items.length} item${items.length === 1 ? '' : 's'} of run ${runId}: ${appended.join('; ')}`.slice(0, 4000);
-  const child = exec(bin ?? archonBin(project), ['workflow', 'answer', runId, '--occurrence', occurrence, '--text', summary],
-    { cwd: project, env, detached: true, stdio: 'ignore', windowsHide: true });
-  await new Promise((resolve, reject) => {
-    let settled = false;
-    child.once('error', (e) => { if (!settled) { settled = true; reject(new Error(`cannot start Archon's workflow answer: ${e.message}`)); } });
-    child.once('spawn', () => { if (!settled) { settled = true; resolve(); } });
-  });
-  child.unref();
+  const binary = bin ?? archonBin(project);
+  const version = current.tools?.archon?.version ?? toolVersion(binary);
+  const args = workflowArgs(version, ['workflow', 'answer', runId, '--occurrence', occurrence, '--text', summary]);
+  if (operatorCli(version)) {
+    // An answer only records the decision on 0.20. Resume after Archon acknowledges it.
+    for (const command of [args, workflowArgs(version, ['workflow', 'resume', runId])]) {
+      const result = operator(binary, command, { cwd: project, env, allowFail: true, timeout: STATUS_READ_MS });
+      if (!result.ok) throw new Error(refusal(result) ?? `Archon workflow ${command[1]} exited ${result.status}`);
+      const reply = JSON.parse(result.stdout);
+      if (!reply.ok || (command[1] === 'resume' && !reply.runs?.some(row => row.runId === runId)))
+        throw new Error(`Archon did not confirm workflow ${command[1]} for run ${runId}`);
+    }
+  } else {
+    const child = exec(binary, args,
+      { cwd: project, env, detached: true, stdio: 'ignore', windowsHide: true });
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      child.once('error', (e) => { if (!settled) { settled = true; reject(new Error(`cannot start Archon's workflow answer: ${e.message}`)); } });
+      child.once('spawn', () => { if (!settled) { settled = true; resolve(); } });
+    });
+    child.unref();
+  }
   // The answer is taken when the run leaves the pause; a wait that stays open means Archon did not accept the answer.
   let after = detail;
   let delay = pollMs;

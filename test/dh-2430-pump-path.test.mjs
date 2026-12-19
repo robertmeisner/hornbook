@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { doctor } from '../src/doctor.mjs';
-import { neededCommands } from '../src/pump-path.mjs';
 import { observePump } from '../src/pump-status.mjs';
 import { git } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
@@ -14,6 +13,8 @@ process.env.HB_FETCH_WINDOW = '0';
 
 const ACTOR = 'claude:coordinator';
 const NOW = '2000-01-01T00:00:00.000Z';
+// Loaded apart so a build without src/pump-path.mjs fails the assertion on it, not the whole file's import.
+const { neededCommands } = await import('../src/pump-path.mjs').catch(() => ({}));
 const posix = process.platform !== 'win32';
 let n = 0;
 // A scratch git project; `lfs` puts one Git LFS tracked file in its index, `checks` writes a manifest.
@@ -60,6 +61,7 @@ test('the pump records the commands it cannot find on its PATH', { skip: !posix 
 });
 
 test('the command list follows the project', () => {
+  assert.equal(typeof neededCommands, 'function', 'src/pump-path.mjs exports neededCommands');
   const plain = project({ checks: { test: 'npm test', lint: 'pnpm lint' } });
   assert.deepEqual(neededCommands(plain), ['git', 'node', 'npm', 'pnpm']);
   assert.deepEqual(neededCommands(project({ lfs: true, checks: { test: 'npm test' } })), ['git', 'git-lfs', 'node', 'npm']);

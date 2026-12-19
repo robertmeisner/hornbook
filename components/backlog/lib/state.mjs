@@ -1213,6 +1213,12 @@ export function asker(repo, store = memoryStore()) {
       else causes.delete(`${a}..${b}`);
       return res;
     }),
+    // Whether merge commit a resolved no conflict: its remerge diff is empty (Git 2.36 or newer). Null, and not kept, when
+    // git cannot tell (DH-2405).
+    remergeClean: (a) => ask('r', a, a, () => {
+      const res = git(repo, ['show', '--remerge-diff', '--no-show-signature', '--no-ext-diff', '--no-color', '--format=', a], { allowFail: true });
+      return { value: res.ok ? res.out === '' : null, keep: res.ok };
+    }),
     // The id with git's context in every file, as before DH-1781; samePatch accepts a match of either id.
     contextPatchId: (a, b) => ask('q', a, b, () => computePatchId(repo, a, b, gitEnv(), true)),
     // git's error text for the last patch of a..b it could not compute, kept in memory only.
@@ -1235,8 +1241,9 @@ function samePatch(ask, [a, b], [c, d]) {
 // The refresh merges that keep a review covering a moved task branch head (DH-1103): the commits after the reviewed head
 // on the head's first-parent line, newest first, when each is a two-parent merge of a commit the integration branch
 // (as last fetched) holds and the task's patch on the newest merge's second parent is the reviewed one, as lane prep
-// compares a merge. Null otherwise, also when git cannot answer.
-export function refreshCover(ask, { reviewed, head, integrationTip, batchBaseline }) {
+// compares a merge. For work not yet integrated, each merge must also have resolved no conflict, so a resolution is
+// reviewed before it lands (DH-2405). Null otherwise, also when git cannot answer.
+export function refreshCover(ask, { reviewed, head, integrationTip, batchBaseline, integrated = false }) {
   if (!reviewed || !head || reviewed === head || !integrationTip || !ask.isAncestor(reviewed, head)) return null;
   const line = ask.firstParents(reviewed, head);
   if (!line?.length) return null;
@@ -1246,6 +1253,7 @@ export function refreshCover(ask, { reviewed, head, integrationTip, batchBaselin
     next = first;
   }
   if (next !== reviewed) return null;
+  if (!integrated && !line.every(([commit]) => ask.remergeClean(commit) === true)) return null;
   const merged = line[0][2];
   return samePatch(ask, [ask.mergeBase(merged, reviewed) ?? batchBaseline, reviewed], [merged, head]) ? line.map(([commit]) => commit) : null;
 }
@@ -1545,6 +1553,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const integrationBranch = liveBranch(model.hb, task.meta.integration) || model.hb?.integration || 'main';
   const integrationTip = historical ? null : integrationSha(model, ask, integrationBranch);
   inputs.taskBranch = taskHead;
+  // Integrated work: a verify or direct receipt that is not ignored, or a migrated VERIFY stage (REVIEW and refreshCover).
+  const integrated = legacyAt('VERIFY') || list.some((r) => (r.type === 'verify' || r.type === 'direct')
+    && !ignored.some((x) => x.receipt === r.file));
   if (ok) {
     const reasons = [];
     if (!batchBaseline) reasons.push('no batch baseline');
@@ -1556,8 +1567,6 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       // invalidated still means the work was integrated, and a head the integration branch holds through a merge is
       // the task's own landed work, not an adopted commit. Once integrated, or when the tip cannot be read, today's
       // count stays, so a landed task still reaches ACCEPTANCE.
-      const integrated = legacyAt('VERIFY') || list.some((r) => (r.type === 'verify' || r.type === 'direct')
-        && !ignored.some((x) => x.receipt === r.file));
       const adopted = !integrated && integrationTip && ask().isAncestor(taskHead, integrationTip)
         && (taskHead === integrationTip || (ask().firstParents(batchBaseline, integrationTip) ?? []).some(([commit]) => commit === taskHead));
       const count = ask().revCount(batchBaseline, taskHead, adopted ? integrationTip : null);
@@ -1602,7 +1611,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // Clean merges of the integration branch after the reviewed head keep its review (DH-1103); readers outside this
   // derivation test inputs.refreshMerges?.[0] === inputs.taskBranch.
   const refreshMerges = !ledgerOnly && !historical && repo && taskHead && reviewedHead && reviewedHead !== taskHead
-    ? refreshCover(ask(), { reviewed: reviewedHead, head: taskHead, integrationTip, batchBaseline }) : null;
+    ? refreshCover(ask(), { reviewed: reviewedHead, head: taskHead, integrationTip, batchBaseline, integrated }) : null;
   if (refreshMerges) inputs.refreshMerges = refreshMerges;
   const headReviewed = reviewedHead === taskHead || !!refreshMerges;
   // Without Git, the last verify's recorded ancestry attestation stands in for membership of the integration branch.

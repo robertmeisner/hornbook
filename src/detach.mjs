@@ -881,7 +881,7 @@ export async function supervise() {
       });
       if (!authErased && cleanup) cleanup += '; staged sign-in cleanup failed';
     } else if ((limited || clients.length) && runId) {
-      ({ status, text } = cancelRun(bin, project, runId, plain, timing.readMs));
+      ({ status, text } = cancelRun(bin, project, runId, plain, timing.readMs, { explicit: clients.length > 0 }));
       if (status !== null) cleanup = cleanupResult(bin, project, runId, plain, timing.readMs);
     }
     if (limited) out(`${appendAdvice(`hb: spend stop requested for run ${runId}; Archon reports it ${status ?? 'without a status'}; ${cleanup ?? unconfirmedCleanup()}`, text)}\n`);

@@ -980,7 +980,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const drift = verify(project).filter(inStateScripts);
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
       if (opts.batch) {
-        const batch = await onStderr(() => deliverBatch(project, args, opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, profile: opts.profile }));
+        const batch = await onStderr(() => deliverBatch(project, args, opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, overrideQuota: opts['override-quota'], profile: opts.profile }));
         show(batch);
         for (const l of batch.left ?? []) console.error(`hb: left out ${l.task}: ${l.reason}${l.nextAction ? `; next: ${l.nextAction}` : ''}`);
         if (batch.outcome === 'blocked') {
@@ -989,7 +989,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         }
         return;
       }
-      const result = await onStderr(() => deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest, profile: opts.profile }));
+      const result = await onStderr(() => deliver(project, args[0], opts.as ?? process.env.HB_ACTOR, { admission: opts.admission, digest: opts.digest, overrideQuota: opts['override-quota'], profile: opts.profile }));
       show(result);
       if (result.outcome === 'blocked') {
         process.exitCode = 1;
@@ -1085,6 +1085,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     async run(readOnlyResult) {
       const actor = opts.as ?? process.env.HB_ACTOR;
       const given = (k) => opts[k] !== undefined;
+      if (opts['override-quota'] && (!args.length || given('handoff') || given('release-custody'))) throw new Error('--override-quota applies only to a fresh run or its --preflight');
       // --profile selects the provider profile of a fresh run or its preflight; a continuation keeps the account it was
       // admitted on, and no other mode selects one (DH-1170).
       if (opts.profile !== undefined && ['cancel', 'retire', 'park', 'answer', 'wait', 'check', 'recover-launch', 'clear-route-hold', 'resume', 'adopt', 'digest', 'reconcile', 'close', 'reverify'].some(given)) {
@@ -1190,9 +1191,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (!args.length) throw Object.assign(new Error('usage: hb run <workflow> --preflight [--task ID --as host:name]'), { exitCode: 2 });
         await recoverRelease(project);
         const report = preflightReport(project, args[0], {
-          task: target.task, actor, subject: opts.subject, head: opts.head, branch: opts.branch, message: target.message, noWorktree: opts['no-worktree'], claimed: opts.claimed, env: process.env, auth: agentAuth, requireStepBoundary, profile: opts.profile,
+          task: target.task, actor, subject: opts.subject, head: opts.head, branch: opts.branch, message: target.message, noWorktree: opts['no-worktree'], claimed: opts.claimed, env: process.env, auth: agentAuth, requireStepBoundary, overrideQuota: opts['override-quota'], profile: opts.profile,
         });
-        for (const line of report.lines) console.log(line);
+        if (opts.json) console.log(JSON.stringify(report));
+        else for (const line of report.lines) console.log(line);
         if (!report.ok) process.exitCode = 1;
         return;
       }
@@ -1211,7 +1213,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
             !upstream.contained && upstream.release !== active.release && releaseOrder(me, upstream) !== 'newer');
           if (newer) throw new Error(`this checkout is behind ${newer.name}; bring it up to date and retry`);
         };
-        const d = await launchDetached(project, args[0], target.message, { revalidate, branch: opts.branch, noWorktree: opts['no-worktree'], task: target.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary, profile: opts.profile });
+        const d = await launchDetached(project, args[0], target.message, { revalidate, branch: opts.branch, noWorktree: opts['no-worktree'], task: target.task, actor, subject: opts.subject, head: opts.head, claimed: opts.claimed, requireStepBoundary, overrideQuota: opts['override-quota'], profile: opts.profile });
         if (d.error) {
           console.error(`hb: ${d.deferred ? 'launch deferred: ' : ''}${d.error}`);
           // Not "hb: ": the pump reads the last "hb: " line as the deferral reason. Manual-inspection stops (; preserve ) get no hint (DH-1346).
@@ -1702,6 +1704,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         else console.log(`run ${err.recordedResult.run}: ${err.recordedResult.status}, verdict ${err.recordedResult.verdict}`);
         console.error(`already recorded: run ${err.recordedResult.run} has no readable provenance; its recorded verdict is ${err.recordedResult.verdict}; this call added nothing`);
       } else {
+        if (err.quotaRefusal && opts.json) show({ outcome: 'blocked', reason: err.message });
         if (cmd === 'run' && opts.check && opts.json) show({ run: opts.check, status: null, verdict: 'blocked', problems: err.problems ?? [err.message], recorded: null, actionable: { blockers: [{ message: err.message, references: [] }], next_action: `Inspect run ${opts.check} and its available evidence.`, references: [] } });
         const deferred = freshRun && err.launchDeferred;
         console.error(`hb: ${deferred ? 'launch deferred: ' : ''}${err.message}`);

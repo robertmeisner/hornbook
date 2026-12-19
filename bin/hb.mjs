@@ -148,6 +148,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     or resume or start delivery; confirms a weighing. Admission defaults to auto below parallel.max; the owner can
     require typed declarations with hb task set admission declared. --profile picks the allowed provider profile of the
     fresh runs this call starts (default: the first); existing runs keep theirs
+    --override-quota keeps the warning but skips only the local subscription stop, including before claim and in batches
   deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>]  build each task to VERIFY one
     after another, then land the built ones through one lane (hb lane prep, check, land) with one suite run
   promote <task>... --to <branch>       print the pull request that carries accepted tasks from their integration branch
@@ -199,6 +200,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     groom a claimed task; only its coordinator or PO may, and the result is noted on the task
   run <workflow> --preflight [--task ID --as host:name]
     report requirements, estimate and worktree; starts nothing
+    fresh run and preflight: --override-quota warns but skips only the local subscription stop for this invocation
     reports a misplaced positional task ID as unmet and shows the --task ID correction
   run --cancel <run-id>                cancel a supervised run and confirm its outcome
   run --retire <run-id> --as host:name --reason "<why>"
@@ -373,7 +375,7 @@ try {
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'accept-replay': { type: 'string' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, park: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' }, ref: { type: 'string' },
     port: { type: 'string' }, task: { type: 'string' }, as: { type: 'string' }, admission: { type: 'string' }, check: { type: 'string' }, subject: { type: 'string' }, head: { type: 'string' }, digest: { type: 'string' }, git: { type: 'string' }, local: { type: 'string' }, path: { type: 'string' }, 'local-remote': { type: 'boolean' }, reconcile: { type: 'boolean' }, reverify: { type: 'boolean' }, close: { type: 'boolean' }, yes: { type: 'boolean' }, 'legacy-console': { type: 'boolean' },
-    preflight: { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
+    preflight: { type: 'boolean' }, 'override-quota': { type: 'boolean' }, 'require-step-boundary': { type: 'boolean' }, profile: { type: 'string' }, pointer: { type: 'boolean' }, flow: { type: 'boolean' }, 'per-task': { type: 'boolean' }, 'message-file': { type: 'string' }, help: { type: 'boolean', short: 'h' }, 'ignore-unreadable-runs': { type: 'boolean' }, 'clear-route-hold': { type: 'string' },
     batch: { type: 'boolean' }, builds: { type: 'string' }, grooms: { type: 'string' }, total: { type: 'string' }, cycles: { type: 'string' }, once: { type: 'boolean' }, land: { type: 'boolean' }, lane: { type: 'string' }, continuous: { type: 'boolean' }, economy: { type: 'boolean' },
     // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
     startup: { type: 'string' }, 'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
@@ -445,6 +447,7 @@ function validateOptions() {
   if (opts.digest !== undefined && cmd !== 'deliver' && cmd !== 'run') throw new Error('--digest applies only to hb deliver and hb run --check');
   if (opts['require-step-boundary'] && cmd !== 'run') throw new Error('--require-step-boundary applies only to hb run');
   // A dry-run flag never reaches deliver, lane or pump, which would launch, merge and record (DH-1608).
+  if (opts['override-quota'] && !['run', 'deliver'].includes(cmd)) throw new Error('--override-quota applies only to fresh runs and deliveries');
   if (opts.preflight && cmd !== 'run') throw new Error('--preflight applies only to hb run <workflow>');
 }
 

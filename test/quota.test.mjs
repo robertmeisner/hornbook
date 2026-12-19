@@ -37,6 +37,15 @@ const claudeEnv = () => ({ ...emptyEnv(), HB_CLAUDE_CONFIG_DIR: copy('claude-hom
 const fullEnv = () => ({ CODEX_HOME: copy('codex-home'), HB_CLAUDE_CONFIG_DIR: copy('claude-home') });
 const row = (fields) => ({ account: 'codex', usedPercent: 85, remainingPercent: 15, window: '10080m', reset: RESET, observedAt: '2026-11-28T09:02:00.000Z', ...fields });
 
+const profiles = { status: 'ok', default: 'usual', allowed: ['usual', 'alternate-plan'], profiles: [] };
+function checkRecovery(text) {
+  const advice = text.split('\n').filter((line) => line.includes('docs/guide/models.md#subscription-reset'));
+  assert.equal(advice.length, 1, 'only the stop gets advice');
+  assert.ok(advice[0].includes(`wait until ${RESET}`));
+  assert.match(advice[0], /alternate-plan/);
+  assert.doesNotMatch(advice[0], /usual/);
+}
+
 // --- reading ---
 
 test('a Codex session reads its last token-count event: used, remaining, window and reset; Claude has no record', () => {
@@ -182,7 +191,9 @@ test('hb brief carries the readings under quota and prints the section after spe
   ]);
   // The same rows survive the JSON the CLI prints.
   assert.deepEqual(JSON.parse(JSON.stringify(result)).quota.rows, result.quota.rows);
+  result.profiles = profiles;
   const text = briefText(result);
+  checkRecovery(text);
   const lines = text.split('\n');
   const at = (title) => lines.indexOf(title);
   assert.ok(at('spend') >= 0 && at('quota') > at('spend') && at('rules') > at('quota'), 'quota comes after spend and before rules');
@@ -223,7 +234,9 @@ test('hb doctor prints the same rows after spend and its warnings, and the JSON 
   const lines = [];
   const say = console.log;
   console.log = (...a) => lines.push(a.join(' '));
+  report.profiles = profiles;
   try { printDoctor(report); } finally { console.log = say; }
+  checkRecovery(lines.join('\n'));
   const spendAt = lines.findIndex((l) => l.startsWith('spend today '));
   assert.ok(spendAt >= 0, lines.join('\n'));
   assert.ok(lines[spendAt + 1].startsWith('quota codex 85% used, 15% remaining, window 10080m, reset 2026-12-01T00:00:00.000Z'), lines.join('\n'));

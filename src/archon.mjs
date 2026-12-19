@@ -4210,23 +4210,30 @@ export function cancelRun(bin, project, id, env, timeout, { explicit = false } =
 // hb pump's release of a stale run (DH-1972): in the run's own engine home, abandonAdvice saves its work first, and only
 // when that answers safe is the run abandoned; once Archon reads it back settled, the run journal gets its interrupted
 // line, so the pump sees the build or groom as stopped from outside. A run no longer stale is left alone. Never throws.
-// Answers { released, text }: text is the advice text, which names the undelivered commits or unsaved files.
+// The whole release runs under the run's record lock and reads the run first under it (DH-2439): a run that ended on its own
+// while the pump looked at it, or while it waited for its supervisor's lock, is neither saved, abandoned nor recorded over.
+// Answers { released, text }, with ended: true for such a run; text is the advice text, which names the undelivered commits or unsaved files.
 export async function releaseStaleRun(project, runId, actor, { timeout = STATUS_READ_MS } = {}) {
   try {
     const found = runHomeFor(project, runId, { timeout });
     const bin = found?.bin ?? archonBin(project);
     const env = found ? { ...archonEnv(found.version), ARCHON_HOME: found.home } : archonEnv();
     const get = () => archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], timeout, env);
-    const owner = get()?.metadata?.execution_owner;
-    // The pump read its list at the start of the cycle; a run resumed by hand since then has a live owner again.
-    if (owner?.host !== os.hostname() || !gone(owner.pid)) return { released: false, text: `run ${runId} is no longer shown with a gone owner process on this machine, so hb released nothing.` };
-    const advice = abandonAdvice(bin, project, runId, env, timeout);
-    if (!advice.safe) return { released: false, text: advice.text };
-    archonTry(bin, project, ['workflow', 'abandon', runId], timeout, env);
-    const detail = get();
-    if (!TERMINAL_RUN.includes(detail?.status)) return { released: false, text: `hb asked Archon to abandon run ${runId}, but Archon reports it ${detail?.status ?? 'unreadably'}, not settled, so nothing was recorded. ${advice.text}` };
-    await withRecordLock(project, runId, () => recordInterrupted(project, runId, detail, actor, { cause: 'its owner process on this machine is gone' }));
-    return { released: true, text: advice.text };
+    return await withRecordLock(project, runId, async () => {
+      const first = get();
+      if (TERMINAL_RUN.includes(first?.status)) return { released: false, ended: true, text: `run ${runId} ended on its own (Archon shows it ${first.status}) while this pump looked at it, so hb released nothing.` };
+      if (!ACTIVE.includes(first?.status)) return { released: false, text: `Archon reports run ${runId} as ${first?.status ?? 'unreadable'}, so hb released nothing.` };
+      const owner = first.metadata?.execution_owner;
+      // The pump read its list at the start of the cycle; a run resumed by hand since then has a live owner again.
+      if (owner?.host !== os.hostname() || !gone(owner.pid)) return { released: false, text: `run ${runId} is no longer shown with a gone owner process on this machine, so hb released nothing.` };
+      const advice = abandonAdvice(bin, project, runId, env, timeout);
+      if (!advice.safe) return { released: false, text: advice.text };
+      archonTry(bin, project, ['workflow', 'abandon', runId], timeout, env);
+      const detail = get();
+      if (!TERMINAL_RUN.includes(detail?.status)) return { released: false, text: `hb asked Archon to abandon run ${runId}, but Archon reports it ${detail?.status ?? 'unreadably'}, not settled, so nothing was recorded. ${advice.text}` };
+      recordInterrupted(project, runId, detail, actor, { cause: 'its owner process on this machine is gone' });
+      return { released: true, text: advice.text };
+    });
   } catch (e) {
     return { released: false, text: `hb could not release run ${runId}: ${String(e.message).slice(0, 300)}.` };
   }

@@ -81,8 +81,9 @@ test('repeat failure stops before the slow file finishes and bisects', liveOnly,
   assert.equal(r.ok, false, lines);
   assert.match(lines, /bisected: app.mjs .*DH-2/);
   assert.ok(Number(fs.readFileSync(path.join(p.root, 'events.clock'))) <= 15, events.join(' '));
-  // The retry, then the bisect at the base, DH-1's and DH-2's merges, and the base twice more before DH-2 is named (DH-2376).
-  assert.deepEqual(events, ['failure', 'retry', 'stopped', 'retry', 'retry', 'retry', 'retry', 'retry']);
+  // The retry, then the bisect at the base, DH-1's and DH-2's merges, and the base twice more before DH-2 is named (DH-2376);
+  // DH-2's change is not linked to app.mjs, so two more runs at its merge reproduce the failure (DH-2416, an intended change).
+  assert.deepEqual(events, ['failure', 'retry', 'stopped', 'retry', 'retry', 'retry', 'retry', 'retry', 'retry', 'retry']);
 });
 
 test('recovery retries once, early where supported', () => {

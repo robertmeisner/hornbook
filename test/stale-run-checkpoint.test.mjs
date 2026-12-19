@@ -402,6 +402,50 @@ describe('abandonAdvice for a hornbook-task run', () => {
 describe('cancelRun', () => {
   const abandon = () => cancelRun(bin, p, UUID, process.env, 30000);
 
+  const explicit = () => cancelRun(bin, p, UUID, process.env, 30000, { explicit: true });
+
+  test('explicit cancel delivers a paused build checkpoint before abandon removes the worktree', () => {
+    flag('cancel.keep');
+    const { wt, branch } = worktree({ 'src/a.txt': 'paused edit\n' });
+    prove(branch);
+    runs(taskRun(wt, { status: 'paused' }));
+    assert.deepEqual(explicit(), { status: 'cancelled', text: delivered(commitLine(branch)) });
+    assert.equal(sh(repo, 'show', 'hb/task/DH-7:src/a.txt'), 'paused edit');
+    assert.ok(!fs.existsSync(wt));
+  });
+
+  for (const workflow_name of ['hornbook-task', 'hornbook-groom']) {
+    test(`explicit cancel keeps a dirty paused ${workflow_name} and names the file`, () => {
+      flag('cancel.keep');
+      const { wt, branch } = worktree({ 'notes.txt': 'outside\n' });
+      if (workflow_name === 'hornbook-task') prove(branch);
+      runs(taskRun(wt, { status: 'paused', workflow_name }));
+      const result = explicit();
+      assert.equal(result.status, 'paused');
+      assert.ok(result.text.includes(listed(wt, ['notes.txt'])), result.text);
+      assert.ok(!subs().includes('abandon'));
+      assert.deepEqual(dirty(wt), ['notes.txt']);
+    });
+  }
+
+  test('explicit cancel keeps a paused groom when git status fails', () => {
+    flag('cancel.keep');
+    const { wt } = worktree();
+    runs(taskRun(wt, { status: 'paused', workflow_name: 'hornbook-groom' }));
+    fs.writeFileSync(path.resolve(wt, sh(wt, 'rev-parse', '--git-path', 'index')), 'not an index');
+    assert.match(explicit().text, /could not read the git status/);
+    assert.ok(!subs().includes('abandon'));
+  });
+
+  test('only explicit cancel tries abandon on pause and keeps advice if still paused', () => {
+    flag('cancel.keep', 'abandon.keep');
+    runs(taskRun(worktree().wt, { status: 'paused', workflow_name: 'hornbook-groom' }));
+    assert.deepEqual(abandon(), { status: 'paused', text: '' });
+    assert.deepEqual(subs(), ['get', 'cancel', 'get']);
+    assert.deepEqual(explicit(), { status: 'paused', text: EFFECT });
+    assert.deepEqual(subs().slice(3), ['get', 'cancel', 'get', 'get --verbose', 'abandon', 'get']);
+  });
+
   test('checkpoints before it abandons, and the branch keeps the work after the worktree is gone', () => {
     flag('cancel.keep');
     const { wt, branch } = worktree({ 'src/a.txt': 'changed\n', 'src/new.txt': 'new\n' });

@@ -73,6 +73,10 @@ function heldReason(holds, checkout, branch) {
 const inside = (a, b) => { const x = key(a), y = key(b); return x === y || x.startsWith(y.endsWith(path.sep) ? y : y + path.sep); };
 const mb = (bytes) => (bytes / 2 ** 20).toFixed(1);
 const tail = (r) => ((r.stderr ?? r.err) || (r.stdout ?? r.out)).trim().split('\n').pop();
+// DH-2404: a registered worktree whose folder is gone is reported as gone, never kept; hb clean removes nothing for it.
+const GONE = 'its folder is gone; git still lists the worktree';
+// Why git status failed in checkout dir: its folder is gone, or git's last line, its start error or its exit code.
+const statusFailed = (dir, st) => (exists(dir) ? `git status failed: ${tail(st) || st.error?.message || `exit code ${st.status}`}` : GONE);
 
 function must(cwd, args, what) {
   const r = git(cwd, ...args);
@@ -241,7 +245,7 @@ export function removeWorktree(project, dir, platform = process.platform) {
 // A checkout with modified or untracked files is kept: hb clean removes nothing by force.
 export function dirty(dir, platform = process.platform) {
   const st = worktreeGit(dir, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all'], { platform });
-  return !st.ok ? `git status failed: ${tail(st)}` : st.stdout.trim() ? 'has uncommitted changes' : null;
+  return !st.ok ? statusFailed(dir, st) : st.stdout.trim() ? 'has uncommitted changes' : null;
 }
 
 // The uncommitted and untracked files of checkout dir, read with long paths allowed on Windows; [] when git status fails.
@@ -498,12 +502,15 @@ function timer(progress) {
   };
 }
 
-/** Plan: { remove, keep }, arrays of { kind, name, reason, sha, ... }; throws when the plan cannot be made. With
- * archive, a finished task's worktree kept only for its own commits, changes or an unfinished journal is listed for
- * removal after an archive (DH-1540); now is the clock for that. */
+// gone is listed only when some worktree is gone, so the JSON of hb clean keeps its shape otherwise.
+const goneKey = (gone) => (gone.length ? { gone } : {});
+/** Plan: { remove, keep, gone }, arrays of { kind, name, reason, sha, ... } (gone: worktrees whose folder is gone,
+ * listed and never removed); throws when the plan cannot be made. With archive, a finished task's worktree kept only
+ * for its own commits, changes or an unfinished journal is listed for removal after an archive (DH-1540); now is the
+ * clock for that. */
 export function cleanPlan(project, opts) {
-  const { remove, keep, engines } = completePlan(project, opts);
-  return { remove, keep, engines };
+  const { remove, keep, gone, engines } = completePlan(project, opts);
+  return { remove, keep, ...goneKey(gone), engines };
 }
 
 // The plan plus what the removal needs to re-verify: origin's path when it is a directory (null for a URL, which is
@@ -593,7 +600,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   };
   const statusBar = (dir) => {
     const st = worktreeGit(dir, ['--no-optional-locks', 'status', '--porcelain']);
-    return st.ok ? null : `git status failed: ${tail(st)}`;
+    return st.ok ? null : statusFailed(dir, st);
   };
   const tips = targets.map(([, tip]) => tip);
   // ids: the tasks whose stage lets --archive take it, for the recheck after a ledger move.
@@ -618,6 +625,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
 
   const remove = [];
   const keep = [];
+  const gone = [];
   const removedBranches = new Set();
   const decidedBranches = new Set();
   for (const wt of others.filter((w) => !w.bare)) {
@@ -637,7 +645,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
           : archiveBranchBar(wt.branch) ?? stageBar(wt.branch ? branchTasks(wt.branch) : []) ?? statusBar(wt.path);
       if (!archive || bar) {
         if (bar) item.reason += `; ${bar}`;
-        keep.push(item);
+        (bar === GONE ? gone : keep).push(item);
       } else toArchive(item, `has no run record, and its branch names no open task`, wt.branch ? branchTasks(wt.branch) : []);
       continue;
     }
@@ -681,9 +689,10 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     } else if (!reason) { mode = 'complete'; reason = branchKeep(); }
     if (!reason) {
       const st = worktreeGit(wt.path, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
-      reason = !st.ok ? `git status failed: ${tail(st)}` : st.stdout.trim() ? 'has uncommitted changes' : null;
+      reason = !st.ok ? statusFailed(wt.path, st) : st.stdout.trim() ? 'has uncommitted changes' : null;
     }
     const item = { kind: 'worktree', name: wt.path, reason, path: wt.path, branch: wt.branch, sha: wt.sha, bytes: null };
+    if (reason === GONE) { gone.push(item); continue; }
     if (reason && archive) {
       // Only the three reasons a saved archive answers: the worktree's own commits, its changes, an unfinished journal,
       // and only for runs that ended, were checked and have no live owner, of a task that is DONE or CLOSED.
@@ -745,7 +754,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   const holder = new Map(others.filter((w) => w.branch).map((w) => [w.branch, w.path]));
   for (const [name, sha] of [...local].sort()) {
     if (!CANDIDATE.test(name) || removedBranches.has(name) || decidedBranches.has(name)) continue;
-    const why = heldReason(holds, holder.get(name), name) ?? mainRule(name) ?? (holder.has(name) ? `checked out by worktree ${holder.get(name)}` : branchRule(name, sha));
+    const why = heldReason(holds, holder.get(name), name) ?? mainRule(name) ?? (holder.has(name) ? `checked out by worktree ${holder.get(name)}${exists(holder.get(name)) ? '' : ', whose folder is gone'}` : branchRule(name, sha));
     (why ? keep : remove).push({ kind: 'branch', name, reason: why ?? `merged into ${mergedInto(sha)}`, sha });
   }
   const originPath = url.stdout.trim();
@@ -771,7 +780,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     engines = engineReport(project, { listings, verdicts: checked, foreign: (row) => foreignRun(row, own) });
     phase('engines');
   }
-  return { remove: order(remove), keep: order(keep), engines, remote: {
+  return { remove: order(remove), keep: order(keep), gone: order(gone), engines, remote: {
     path: isPath ? path.resolve(project, originPath) : null, ledger: ledger ?? null,
     view: { origin, files: tasks?.files ?? new Map(), receipts: tasks?.receipts ?? [] },
   } };
@@ -779,13 +788,13 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
 
 const line = (verb, i) => `${verb} ${i.kind} ${i.name}: ${i.reason}`;
 
-export function formatClean({ remove, keep, removed = [], failed = [], engines }) {
+export function formatClean({ remove, keep, gone = [], removed = [], failed = [], engines }) {
   const count = (k) => remove.filter((i) => i.kind === k).length;
   const sum = (k) => remove.filter((i) => i.kind === k).reduce((n, i) => n + (i.bytes ?? 0), 0);
   const bytes = sum('worktree');
   return [
-    ...order([...remove.map((i) => ({ ...i, verb: 'remove' })), ...keep.map((i) => ({ ...i, verb: 'keep' }))]).map((i) => line(i.verb, i)),
-    `total: remove ${count('worktree')} worktrees (${mb(bytes)} MB), ${count('branch')} branches, ${count('origin-branch')} origin branches${count('baseline-checkout') ? `, ${count('baseline-checkout')} baseline checkouts (${mb(sum('baseline-checkout'))} MB)` : ''}${count('temp-worktree') ? `, ${count('temp-worktree')} temp worktrees (${mb(sum('temp-worktree'))} MB)` : ''}${count('release') ? `, ${count('release')} releases (${mb(sum('release'))} MB)` : ''}${count('build') ? `, ${count('build')} builds (${mb(sum('build'))} MB)` : ''}${count(COPY_KIND) ? `, ${count(COPY_KIND)} workflow copies (${mb(sum(COPY_KIND))} MB)` : ''}; keep ${keep.length} items`,
+    ...order([...remove.map((i) => ({ ...i, verb: 'remove' })), ...keep.map((i) => ({ ...i, verb: 'keep' })), ...gone.map((i) => ({ ...i, verb: 'gone' }))]).map((i) => line(i.verb, i)),
+    `total: remove ${count('worktree')} worktrees (${mb(bytes)} MB), ${count('branch')} branches, ${count('origin-branch')} origin branches${count('baseline-checkout') ? `, ${count('baseline-checkout')} baseline checkouts (${mb(sum('baseline-checkout'))} MB)` : ''}${count('temp-worktree') ? `, ${count('temp-worktree')} temp worktrees (${mb(sum('temp-worktree'))} MB)` : ''}${count('release') ? `, ${count('release')} releases (${mb(sum('release'))} MB)` : ''}${count('build') ? `, ${count('build')} builds (${mb(sum('build'))} MB)` : ''}${count(COPY_KIND) ? `, ${count(COPY_KIND)} workflow copies (${mb(sum(COPY_KIND))} MB)` : ''}; keep ${keep.length} items${gone.length ? `; ${gone.length} gone` : ''}`,
     ...(engines ? engineLines(engines) : []), ...removed.map(removedLine), ...failed.map((i) => line('failed', i)),
   ].join('\n');
 }
@@ -1003,7 +1012,7 @@ export function retireRun(project, runId, workingPath, opts = {}) {
   const branches = new Set(mine.map((w) => w.branch).filter(Boolean));
   const only = (i) => (i.kind === 'branch' ? branches.has(i.name) : (i.kind === 'worktree' || i.kind === 'baseline-checkout') && mine.some((w) => key(w.path) === key(i.path)));
   const r = cleanRemove(project, { ...opts, only });
-  return [...r.removed.map((i) => `retired ${i.kind} ${i.name}`), ...r.keep.map((i) => `kept ${i.kind} ${i.name}: ${i.reason}`), ...r.failed.map((i) => `not retired ${i.kind} ${i.name}: ${i.reason}`)];
+  return [...r.removed.map((i) => `retired ${i.kind} ${i.name}`), ...r.keep.map((i) => `kept ${i.kind} ${i.name}: ${i.reason}`), ...(r.gone ?? []).map((i) => line('gone', i)), ...r.failed.map((i) => `not retired ${i.kind} ${i.name}: ${i.reason}`)];
 }
 
 // DH-1540: saves what only this worktree holds into <state>/archive/<date>/, then removes it by force; the branch stays.
@@ -1051,7 +1060,8 @@ function archiveWorktree(project, item, tips, now) {
   return r.ok ? { ...r, files } : r;
 }
 
-/** Recomputes the plan, prints it, then removes each removable item; returns { remove, keep, removed, failed }. */
+/** Recomputes the plan, prints it, then removes each removable item; returns { remove, keep, gone, removed, failed },
+ * gone only when some worktree is gone. */
 // progress also receives `clean: remove <i>/<n> <kind> <name>` as each item starts, with the item as its second argument,
 // and a timed remove line at the end.
 // beforeLock(attempt) runs before each lock attempt, from 1.
@@ -1062,8 +1072,8 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
   const phase = timer(progress);
   const { remote } = plan;
   // only: the items one caller may touch (retireRun's one run); every other item is neither listed nor removed.
-  const [remove, keep] = [plan.remove, plan.keep].map((items) => (only ? items.filter(only) : items));
-  print(formatClean({ remove, keep, engines: plan.engines }));
+  const [remove, keep, gone] = [plan.remove, plan.keep, plan.gone].map((items) => (only ? items.filter(only) : items));
+  print(formatClean({ remove, keep, gone, engines: plan.engines }));
   beforeRemove({ remove, keep });
   const removed = [];
   const failed = [];
@@ -1079,7 +1089,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
   const stop = (why) => {
     for (const item of pending) fail(item, why);
     phase('remove', ` (0 removed, ${failed.length} failed)`);
-    return { remove, keep, removed, failed };
+    return { remove, keep, ...goneKey(gone), removed, failed };
   };
   let release = null;
   // A ledger that moved since the listing is read again for what the move can change, outside the lock so ledger
@@ -1157,5 +1167,5 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
     release?.();
   }
   phase('remove', ` (${removed.length} removed, ${failed.length} failed)`);
-  return { remove, keep, removed, failed, engines: plan.engines };
+  return { remove, keep, ...goneKey(gone), removed, failed, engines: plan.engines };
 }

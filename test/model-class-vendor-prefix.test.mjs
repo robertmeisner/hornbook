@@ -7,6 +7,7 @@ test('a vendor-prefixed ID takes the class of its bare ID, project table first',
   assert.equal(modelClassOf('gpt-6.3-astra'), 'frontier');
   assert.equal(modelClassOf('openai/gpt-6.3-astra'), modelClassOf('gpt-6.3-astra'));
   assert.equal(modelClassOf('anthropic/claude-sonnet-5-5'), 'mid');
+  assert.equal(modelClassOf('proxy/acme/house-model', { 'acme/house-model': 'mid', 'house-model': 'light' }), 'mid', 'only the first prefix is removed');
   assert.equal(modelClassOf('openai/gpt-6.3-astra', { 'gpt-6.3-astra': 'mid' }), 'mid', 'a project class for the bare ID applies');
   assert.equal(modelClassOf('acme/house-model', { 'house-model': 'light' }), 'light');
 });

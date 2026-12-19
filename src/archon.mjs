@@ -55,7 +55,7 @@ import { integrationBranch } from './session.mjs';
 import { KEY_VAR, claudeKey } from './step-boundary-claude.mjs';
 import { boundaryAdmission, boundaryExec, boundaryLine, boundaryStatus, boundaryDotenv, safeBoundaryFile, stageBoundary } from './step-boundary.mjs';
 import { checkProposal as checkRecheckProposal, freshnessProblems } from '../components/backlog/lib/recheck.mjs';
-import { claudeAccount, holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
+import { claudeAccount, codexAccount, holdRefusal, holdsForWorkflow, launchHoldDomain, recordedQuotaDomain, recordHolds, trustedWorkflowSource } from './route-hold.mjs';
 import { quotaObservation, quotaStopsOf } from './quota-stop.mjs';
 import { chainOf, custodyHold, custodyOf, resumableFailure, selectSuccessor, settlementHold } from './quota-failover.mjs';
 import { refuseWhileConsoleLive } from './answer-console.mjs';
@@ -3224,9 +3224,9 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   if (!Array.isArray(listing?.runs)) throw new Error(`daily spend unavailable: an Archon home could not be read (${selected?.home ?? plain.ARCHON_HOME}); nothing launched`);
   // A route is held by a quota wait this project's run list shows, a fresh failure it recorded, or an uncleared credits
   // hold. A launch waits when one of the workflow's own step routes is held; other workflows start as before. A profiled
-  // launch on one Claude login is not held by a hold proved to be another login's (DH-2141).
+  // launch on one Claude login, or one Codex account, is not held by a hold proved to be another's (DH-2141, DH-2397).
   const held = holdsForWorkflow(project, workflow, {
-    steps: aiSteps, domain: quotaDomain, account: claudeAccount(selection?.accounts),
+    steps: aiSteps, domain: quotaDomain, account: claudeAccount(selection?.accounts), codexAccount: codexAccount(selection?.accounts),
     runs: listing.runs, readDetail: (id) => archonJson(project, ['workflow', 'get', id, '--verbose'], queryTimeout, release),
   });
   if (held.length) throw new Error(holdRefusal(held[0], actor));

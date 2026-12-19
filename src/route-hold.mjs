@@ -49,14 +49,26 @@ export function claudeAccount(accounts) {
   return claude.length === 1 && claude[0].mode === 'config-dir' ? knownAccount(claude[0].accountId) : null;
 }
 
-// A hold is skipped only for a launch proved to be on another billing domain or on another Claude login.
-export function holdApplies(hold, launchDomain, launchAccount = null) {
-  const held = knownDomain(hold.domain), launching = knownDomain(launchDomain);
-  const heldOn = knownAccount(hold.account), launchedOn = knownAccount(launchAccount);
-  return (!held || !launching || held === launching) && (!heldOn || !launchedOn || heldOn === launchedOn);
+// The account digest of a launch's one Codex account, sign-in or API key, as its profile resolution records it; null
+// for no Codex account or two of them (DH-2397).
+export function codexAccount(accounts) {
+  const codex = Array.isArray(accounts) ? accounts.filter((a) => a?.provider === 'codex') : [];
+  return codex.length === 1 ? knownAccount(codex[0].accountId) : null;
 }
 
 const onClaude = (route) => typeof route === 'string' && route.startsWith('claude/');
+const onCodex = (route) => typeof route === 'string' && route.startsWith('codex/');
+// The account a run's launch evidence names for one route: its Claude login on a Claude route, its Codex account on a
+// Codex route, none on any other.
+const accountOn = (route, launch) => (onClaude(route) ? launch?.account : onCodex(route) ? launch?.codex : null) ?? null;
+
+// A hold is skipped only for a launch proved to be on another billing domain, or on another account of the hold's
+// provider: another Claude login for a Claude-route hold, another Codex account for a Codex-route hold.
+export function holdApplies(hold, launchDomain, launchAccount = null, launchCodex = null) {
+  const held = knownDomain(hold.domain), launching = knownDomain(launchDomain);
+  const heldOn = knownAccount(hold.account), launchedOn = knownAccount(onCodex(hold.route) ? launchCodex : launchAccount);
+  return (!held || !launching || held === launching) && (!heldOn || !launchedOn || heldOn === launchedOn);
+}
 
 export function launchHoldDomain(steps, env) {
   const providers = steps.map((step) => step.provider);
@@ -119,10 +131,10 @@ function launchEvidence(rows) {
     const domain = recorded ? knownDomain(row.quotaDomain) : undefined;
     const quotaDomain = prior && row.recovery ? (prior.billing === billing ? prior.quotaDomain : null)
       : prior && prior.quotaDomain !== domain ? null : domain;
-    // Every line of the run must name the same one Claude login, a recovery line included.
-    const account = claudeAccount(row.profile?.accounts);
+    // Every line of the run must name the same one Claude login and the same one Codex account, a recovery line included.
+    const account = claudeAccount(row.profile?.accounts), codex = codexAccount(row.profile?.accounts);
     out.set(row.run, { billing: prior && prior.billing !== billing ? null : billing, quotaDomain,
-      account: prior && prior.account !== account ? null : account, launch: prior?.launch ?? row });
+      account: prior && prior.account !== account ? null : account, codex: prior && prior.codex !== codex ? null : codex, launch: prior?.launch ?? row });
   }
   return out;
 }
@@ -139,8 +151,8 @@ function readStored(project) {
 
 // The holds kept in the project state folder that have not expired. A credits hold has no `until` and stays until
 // `clearHold` removes it.
-// An entry's account counts only when the run it names was launched on that account: an older release may have kept
-// another account's field when it widened the entry.
+// An entry's account counts only when the run it names was launched on that account (its Claude login on a Claude
+// route, its Codex account on a Codex route): an older release may have kept another account's field when it widened the entry.
 export function storedHolds(project, now = Date.now(), evidence = undefined) {
   const out = new Map();
   let launches = evidence;
@@ -154,7 +166,7 @@ export function storedHolds(project, now = Date.now(), evidence = undefined) {
     let account = knownAccount(hold.account);
     if (account) {
       try { launches ??= launchEvidence(journalRows(project)); } catch { launches = new Map(); }
-      if (launches.get(hold.run)?.account !== account) account = null;
+      if (accountOn(route, launches.get(hold.run)) !== account) account = null;
     }
     out.set(route, { route, credits, until: hold.until ?? null, domain: knownDomain(hold.domain), ...(account && { account }),
       at: hold.at ?? null, error: failureLabel(typeof hold.error === 'string' ? hold.error : '', credits ? 'credits' : 'limited'), run: hold.run ?? null, source: 'stored' });
@@ -164,13 +176,13 @@ export function storedHolds(project, now = Date.now(), evidence = undefined) {
 
 // Keeps a credits hold, or a limit whose reset is later than the five-minute window, from the failed nodes of a run the
 // check just recorded. A five-minute limit needs no stored entry: the journal row carries it while it lasts. Only the
-// route, run id, times, proven domain, the account digest of the run's Claude login and recognised failure wording are
-// kept; a limit from another account on the same route widens the entry to every account.
+// route, run id, times, proven domain, the account digest of the run's Claude login (Codex account on a Codex route) and
+// recognised failure wording are kept; a limit from another account on the same route widens the entry to every account.
 export function recordHolds(project, { run, at, nodes = [], billing, quotaDomain } = {}) {
   const stored = readStored(project);
   const atMs = Date.parse(at);
   const domain = quotaDomain === undefined ? domainOf(billing, nodes.some(unboundAI) ? [] : boundProviders(nodes)) : knownDomain(quotaDomain);
-  const runAccount = launchEvidenceOf(project, run)?.account ?? null;
+  const launch = launchEvidenceOf(project, run);
   let changed = false;
   for (const node of nodes) {
     if (node?.state !== 'failed' || typeof node?.error !== 'string') continue;
@@ -186,7 +198,7 @@ export function recordHolds(project, { run, at, nodes = [], billing, quotaDomain
     const previous = stored[route], expiry = Date.parse(previous?.until);
     const prior = previous?.until != null && (!Number.isFinite(expiry) || expiry <= atMs) ? null : previous;
     const combined = prior && knownDomain(prior.domain) !== domain ? null : domain;
-    const account = onClaude(route) ? runAccount : null;
+    const account = accountOn(route, launch);
     const scoped = prior && knownAccount(prior.account) !== account ? null : account;
     if (prior && (prior.until == null || (until && Date.parse(prior.until) >= Date.parse(until)))) {
       if (knownDomain(prior.domain) !== combined || knownAccount(prior.account) !== scoped) {
@@ -230,18 +242,19 @@ function journalHolds(project, now, rows, evidence) {
     const source = evidence.get(row.run);
     const launchDomain = source?.quotaDomain === undefined ? domainOf(source?.billing, ['claude']) : source.quotaDomain;
     const domain = proved && record?.run === row.run && record.quotaDomain === proved && launchDomain === proved ? proved : null;
-    const account = record?.run === row.run ? source?.account ?? null : null;
+    const proven = record?.run === row.run;
     for (const [node, error] of Object.entries(record?.nodeErrors ?? {})) {
       if (typeof error !== 'string') continue;
       const binding = record.bindings?.[node] ?? record.steps?.[node];
       const route = routeKey(binding?.provider, binding?.requestedModel ?? binding?.model);
       if (!route) continue;
+      const account = proven ? accountOn(route, source) : null;
       const failure = classifyFailure(error);
       if (!failure || failure.kind === 'credits') continue;
       const reset = failure.reset ? Date.parse(failure.reset) : NaN;
       const untilMs = Math.max(recorded + HOLD_MS, Number.isFinite(reset) ? reset : 0);
       if (untilMs <= now) continue;
-      out.push({ route, credits: false, until: new Date(untilMs).toISOString(), domain, ...(onClaude(route) && account && { account }),
+      out.push({ route, credits: false, until: new Date(untilMs).toISOString(), domain, ...(account && { account }),
         at: row.at ?? null, error: failureLabel(error, failure.kind), run: row.run, source: 'journal' });
     }
   }
@@ -341,7 +354,7 @@ function quotaHolds(project, runs, readDetail, now, evidence) {
     const route = routeKey(node?.execution?.binding?.provider, node?.execution?.binding?.model?.requested);
     if (!route) continue;
     const domain = provedQuotaDomain(project, row.id, detail, evidence.get(row.id));
-    const account = detail?.id === row.id && onClaude(route) ? evidence.get(row.id)?.account ?? null : null;
+    const account = detail?.id === row.id ? accountOn(route, evidence.get(row.id)) : null;
     const nodeId = plainId(row.metadata.wait.nodeId);
     out.push({ route, credits: false, until: new Date(until).toISOString(), domain, ...(account && { account }), at: row.metadata.wait.waitingSince ?? null,
       error: nodeId ? `quota wait on ${nodeId}` : 'quota wait', run: row.id, source: 'quota' });
@@ -351,11 +364,11 @@ function quotaHolds(project, runs, readDetail, now, evidence) {
 
 // Every route held now, from the stored holds, fresh recorded failures and paused quota waits. The later clear time wins
 // for one route; an uncleared credits hold wins over both.
-export function routeHolds(project, { now = Date.now(), runs = [], readDetail, domain = null, account = null } = {}) {
+export function routeHolds(project, { now = Date.now(), runs = [], readDetail, domain = null, account = null, codexAccount: codex = null } = {}) {
   const rows = journalRows(project), evidence = launchEvidence(rows);
   const byRoute = new Map();
   const add = (hold) => {
-    if (!holdApplies(hold, domain, account)) return;
+    if (!holdApplies(hold, domain, account, codex)) return;
     const prior = byRoute.get(hold.route);
     if (!prior) return byRoute.set(hold.route, hold);
     if (prior.credits && !prior.until) return;
@@ -386,7 +399,8 @@ function unprofiledDomain(project, steps, env) {
 }
 
 // The held routes one workflow uses: only a route a step of it runs on holds its launch. `account` is the launch's own
-// Claude login digest (claudeAccount), or null when unknown, which every account's hold holds.
+// Claude login digest (claudeAccount) and `codexAccount` its Codex account digest (codexAccount), each null when
+// unknown, which every account's hold holds.
 export function holdsForWorkflow(project, workflow, { steps = [], domain, env = process.env, ...options } = {}) {
   const routes = new Set(steps.map((step) => routeKey(step.provider, step.model)).filter(Boolean));
   if (!routes.size) return [];

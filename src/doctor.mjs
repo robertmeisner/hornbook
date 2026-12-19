@@ -30,6 +30,7 @@ import { harnessEntries, personalFiles, staleSafeDirectories } from './archon-gi
 import { cleanupCommand, staleProjects } from './archon-gitconfig-cleanup.mjs';
 import { POLICY_PARTS_FILE, buildRelease, builderIdentity, builderRoot } from './build.mjs';
 import { compareVersions } from './identity.mjs';
+import { pumpPathWarning } from './pump-path.mjs';
 import { pumpPriorityWarning } from './pump-priority.mjs';
 import { readPumpStatus } from './pump-status.mjs';
 import { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, originLine } from './cli-origin.mjs';
@@ -929,11 +930,11 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   try { const profiles = profileStatus(project, { env }); if (profiles) report.profiles = profiles; }
   catch (e) { report.profiles = { status: 'unavailable', reason: e.message.split('\n')[0].trim() }; }
   try { const warning = loadWarning({ ...load(), running }); if (warning) report.warnings.push(warning); } catch { /* no load sample: no warning */ }
-  // DH-2355: a live pump running lowered; a status file that cannot be read, or none, adds nothing.
+  // DH-2355: a live pump running lowered, and (DH-2430) one that cannot find a command its checks need; a status file that cannot be read, or none, adds nothing.
   try {
     const status = (external.pumpStatus ?? (() => readPumpStatus(project)))();
-    const warning = status instanceof Error ? null : pumpPriorityWarning(status, { alive: pumpAlive(status?.pid, external.pumpHolder) });
-    if (warning) report.warnings.push(warning);
+    const alive = { alive: pumpAlive(status?.pid, external.pumpHolder) };
+    for (const warning of status instanceof Error ? [] : [pumpPriorityWarning(status, alive), pumpPathWarning(status, alive)]) if (warning) report.warnings.push(warning);
   } catch { /* no pump status: no warning */ }
   if (report.backlog.state === 'ok') report.warnings.push(...report.backlog.verify.problems.map((p) => `backlog: ${p}`));
   // The recorded callers of each actor, from the verify summary; a mismatch is a warning only and never moves the exit status.

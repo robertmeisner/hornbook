@@ -2738,7 +2738,7 @@ const DEFAULT_PERMISSIONS = "ordinary local implementation and the project's che
 // Each round starts when a proposal passes the format check; reviews of that round attach to it.
 async function proposal(outDir, raw) {
   const n = roundCall('check-proposal', raw);
-  const { parseTask, taskVersion, proposalProblems, setField } = await format();
+  const { parseTask, taskVersion, proposalProblems, setField, dropHintLines } = await format();
   const task = readJson(path.join(outDir, 'task.json'));
   budgetOf(outDir);
   const file = path.join(outDir, 'proposal.md');
@@ -2753,6 +2753,13 @@ async function proposal(outDir, raw) {
   if (empty.length) {
     for (const k of empty) text = setField(text, k, fill[k]);
     try { parsed = parseTask(text); } catch (e) { die(`proposal.md is not a task file after its empty fields were filled: ${e.message}`); }
+    fs.writeFileSync(file, text);
+  }
+  // hb's own hint lines a drafter copied outside every section are dropped, not refused (DH-2427); other stray text is.
+  const { text: cleaned, dropped } = dropHintLines(text);
+  if (dropped.length) {
+    text = cleaned;
+    try { parsed = parseTask(text); } catch (e) { die(`proposal.md is not a task file after hb's hint lines were dropped: ${e.message}`); }
     fs.writeFileSync(file, text);
   }
   if (parsed.meta.id !== task.id) die(`proposal.md has id ${parsed.meta.id}, expected ${task.id}`);
@@ -2798,6 +2805,7 @@ async function proposal(outDir, raw) {
   console.log(`round ${n}: proposal version ${taskVersion(parsed)} sha256 ${hash32(path.join(dir, 'proposal.md'))}`);
   if (drafts.length) console.log(`round ${n}: split ${drafts.length} sha256 ${splitHash(path.join(dir, 'split'), drafts)}`);
   if (empty.length) console.log(`round ${n}: filled empty ${empty.join(', ')} with the project's values`);
+  if (dropped.length) console.log(`round ${n}: dropped hb's hint lines under ${dropped.join(', ')}`);
   if (!measured) return console.log(`round ${n}: sizes not measured: ${oneLine(unmeasured)}`);
   for (const { label, size } of measured) console.log(`round ${n}: ${label} size ${size.chars} of ${size.budget} characters, class ${size.class}`);
 }

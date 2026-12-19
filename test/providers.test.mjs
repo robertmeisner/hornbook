@@ -396,6 +396,10 @@ test('AC 4: the preflight reports each key variable, a keyless vendor, and a var
   assert.ok(set.lines.includes('step plan: pi/openai/gpt-6.1-terra; OPENAI_API_KEY present'));
   assert.ok(set.lines.includes('key ACME_API_KEY: present (needed by other.x)'));
   assert.deepEqual(unmet(set), []);
+  const catalog = set.lines.filter(l => l.startsWith('warning: Pi catalog'));
+  assert.equal(catalog.length, 2);
+  assert.ok(catalog.some(l => l.includes('openai/gpt-6.1-terra: cannot confirm')));
+  assert.ok(catalog.some(l => l.includes('lmstudio/qwen3: cannot confirm')));
   assert.equal(set.lines.join('\n').includes(SENTINEL), false, 'no value is printed');
   // Asked about the other workflow, the first variable is the extra one and the second is the step's own.
   const asked = preflightReport(w, 'other', { env: { ACME_API_KEY: 'k' }, auth: noAuth });

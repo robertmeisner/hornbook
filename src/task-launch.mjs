@@ -444,18 +444,27 @@ export function inspectTaskLaunch(project, task, actor, inventory, { named, sett
       !Array.isArray(saved.before) || !/^[0-9a-f]{64}$/.test(saved.messageHash ?? '') ||
       typeof saved.log !== 'string' || !path.isAbsolute(saved.log))
     throw deferredLaunch(`invalid task launch attempt for ${task} at ${file}`);
-  const run = named ?? printedRun(saved.log);
-  const hint = run ? ` as run ${run}; inspect it with ${checkRunLine(run, actor)}`
-    : saved.owner?.pid ? ` (process ${saved.owner.pid} on ${saved.owner.host})` : '';
-  const pending = `launch attempt for ${task} may still register${hint}; inspect ${file}`;
+  const advice = run => {
+    const hint = run ? ` as run ${run}; inspect it with ${checkRunLine(run, actor)}`
+      : saved.owner?.pid ? ` (process ${saved.owner.pid} on ${saved.owner.host})` : '';
+    return `launch attempt for ${task} may still register${hint}; inspect ${file}; preserve the attempt, verify the run against ${saved.log} and the complete inventory, then retry hb deliver after reconciliation`;
+  };
   const registration = saved.handoff ? 'unknown' : registrationState(saved.owner);
   let rows;
-  try { rows = inventory(); } catch (error) { throw deferredLaunch(`${pending}; ${error.message}`); }
-  const candidates = rows.filter((row) => row.id === run || (!saved.before.includes(row.id) && ownedByAttempt(saved, row)));
+  try { rows = inventory(); } catch (error) { throw deferredLaunch(`${advice(printedRun(saved.log) ?? named)}; ${error.message}`); }
+  // The child may have printed while the inventory was being read. A list hint never overrides its log.
+  const printed = printedRun(saved.log);
+  const run = printed ?? named;
+  const pending = advice(run);
   const sameMessage = (row) => sameAttemptMessage(saved, row);
-  const matching = candidates.filter(sameMessage);
-  const matched = matching.length === 1 && candidates.length === 1;
-  const noStart = registration === 'gone' && candidates.length === 0 && !rows.some((row) => sameMessage(row) || row.possibleConflict && !staleRun(row));
+  const candidates = rows.filter(row => row.id === run || (!saved.before.includes(row.id) && ownedByAttempt(saved, row)));
+  const matching = rows.filter(sameMessage);
+  const target = matching[0];
+  // Only a verified print can disambiguate a reused PID. Missing message evidence is not a mismatch.
+  const matched = matching.length === 1 && (run ? target.id === run : ownedByAttempt(saved, target)) &&
+    candidates.every(row => row === target || (printed && ended(row) &&
+      (row.workflow_name !== saved.workflow || typeof row.user_message === 'string')));
+  const noStart = registration === 'gone' && candidates.length === 0 && !matching.length && !rows.some(row => row.possibleConflict && !staleRun(row));
   if ((matched || noStart) && JSON.stringify(readAttempt(file)) === JSON.stringify(saved)) {
     const row = matching[0] ?? null;
     settle?.(saved, row);

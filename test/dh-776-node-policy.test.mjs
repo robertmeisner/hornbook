@@ -34,7 +34,7 @@ const standIn = ({ chars, lines }) => {
 };
 const skillsDir = path.join(tmp, 'skills');
 for (const name of ['hb-engineering', 'hb-testing', 'hb-project-shape']) writeFile(path.join(skillsDir, name, 'SKILL.md'), read(path.join(ROOT, 'components/delivery/skills', name, 'SKILL.md')));
-writeFile(path.join(skillsDir, 'ponytail/SKILL.md'), `---\nname: ponytail\ndescription: stand-in of the real size\n---\n\n${standIn(PONYTAIL)}\n`);
+writeFile(path.join(skillsDir, 'ponytail/SKILL.md'), `---\nname: ponytail\ndescription: Stand-in of the real size. Use when a step writes code.\n---\n\n${standIn(PONYTAIL)}\n`);
 
 const components = (name) => path.join(ROOT, 'components', name);
 const local = (dir, kind, extra) => ({ kind, source: { type: 'local', path: dir }, ...extra });

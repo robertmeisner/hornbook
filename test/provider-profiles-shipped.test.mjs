@@ -1,6 +1,7 @@
 // DH-1564: this repository's own hornbook.json names its provider profiles (the owner's own Claude subscription, the
 // task refinement, builds and code reviews on Codex by default, Claude work subscription, Claude API key, Pi on the
-// Anthropic API, Codex since DH-1926, and Pi on the owner's OpenAI API key since DH-2406). The policy is read and compiled as shipped; the run checks use a fixture project whose
+// Anthropic API, Codex since DH-1926, Pi on the owner's OpenAI API key since DH-2406, and work-claude on the owner's Davero Anthropic API key
+// since DH-2424). The policy is read and compiled as shipped; the run checks use a fixture project whose
 // roster is compiled from that policy, with the committed login folders swapped for a disposable one and only synthetic
 // credentials, so no real account, key or network is touched.
 import assert from 'node:assert/strict';
@@ -22,7 +23,9 @@ const KEY = 'CORI_CLAUDE_API_KEY';
 const SENTINEL = 'sentinel-dh1564-not-a-real-key';
 const OPENAI_KEY = 'HB_OPENAI_API_KEY';
 const OPENAI_SENTINEL = 'sentinel-dh2406-not-a-real-key';
-const IDS = ['codex-builds', 'claude-personal', 'claude-subscription', 'claude-api', 'pi', 'codex', 'pi-openai'];
+const DAVERO_KEY = 'HB_DAVERO_ANTHROPIC_API_KEY';
+const DAVERO_SENTINEL = 'sentinel-dh2424-not-a-real-key';
+const IDS = ['codex-builds', 'claude-personal', 'claude-subscription', 'claude-api', 'pi', 'codex', 'pi-openai', 'davero-api-key'];
 const platform = `${process.platform}-${process.arch}`;
 const ARCHON = { version: 'test', bin: { [platform]: path.basename(process.execPath) }, assets: { [platform]: { name: 'unused', sha256: 'x' } } };
 
@@ -47,12 +50,12 @@ function withEnv(values) {
 }
 afterEach(() => { while (setters.length) setters.pop()(); });
 
-test('shipped profiles: hornbook.json allows codex-builds, claude-personal, claude-subscription, claude-api, pi, codex and pi-openai in that order, without failover', () => {
+test('shipped profiles: hornbook.json allows codex-builds, claude-personal, claude-subscription, claude-api, pi, codex, pi-openai and davero-api-key in that order, without failover', () => {
   const policy = shipped.providerProfiles;
   assert.ok(policy, 'hornbook.json carries a providerProfiles policy');
   assert.deepEqual(policy.allowed, IDS);
   assert.equal(policy.failover, false);
-  assert.deepEqual(Object.keys(policy.profiles).sort(), [...IDS].sort(), 'no profile beyond the seven named');
+  assert.deepEqual(Object.keys(policy.profiles).sort(), [...IDS].sort(), 'no profile beyond the eight named');
   assert.deepEqual(policy.profiles['codex-builds'].accounts, { claude: { claudeConfigDir: '~/.claude' }, codex: { codexHome: '~/.codex' } });
   for (const id of ['claude-personal', 'claude-subscription']) {
     assert.equal(policy.profiles[id].modelSet, 'claude-only', id);
@@ -108,9 +111,11 @@ test('shipped profiles: codex-builds refines tasks, builds, reviews code and res
 test('shipped profiles: each compiles with the repository workflows on its own route', () => {
   const roster = compiled();
   assert.deepEqual(roster.profiles.map((p) => p.id), IDS);
-  const [personal, sub, api, pi] = ['claude-personal', 'claude-subscription', 'claude-api', 'pi'].map((id) => roster.profiles.find((p) => p.id === id));
+  const [personal, sub, api, pi, davero] = ['claude-personal', 'claude-subscription', 'claude-api', 'pi', 'davero-api-key'].map((id) => roster.profiles.find((p) => p.id === id));
   assert.deepEqual(api.accounts, { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: KEY } } } });
   assert.equal(api.modelClass, 'frontier');
+  assert.deepEqual(davero.accounts, { claude: { apiKeyEnv: { anthropic: { child: 'ANTHROPIC_API_KEY', source: DAVERO_KEY } } } });
+  assert.deepEqual([davero.models, davero.modelClass], [api.models, api.modelClass], 'davero-api-key runs the same models as claude-api');
   assert.deepEqual(Object.keys(sub.accounts), ['claude']);
   assert.equal(sub.accounts.claude.claudeConfigDir, '~/.claude-work');
   assert.equal('apiKeyEnv' in sub.accounts.claude, false);
@@ -201,13 +206,13 @@ function standIn(root) {
 const auth = () => ({ claude: true, codex: true });
 const unmet = (report) => report.lines.filter((l) => l.startsWith('unmet:')).join('\n');
 
-test('shipped profiles: an unset key refuses claude-api, pi and pi-openai before Archon, and codex-builds and both Claude subscriptions still resolve', () => {
+test('shipped profiles: an unset key refuses claude-api, pi, pi-openai and davero-api-key before Archon, and codex-builds and both Claude subscriptions still resolve', () => {
   const { p, root, subFolder, codexHome } = project();
   const stand = standIn(root);
-  withEnv({ [KEY]: undefined, [OPENAI_KEY]: undefined });
+  withEnv({ [KEY]: undefined, [OPENAI_KEY]: undefined, [DAVERO_KEY]: undefined });
   const env = { ...process.env };
   const outputs = [];
-  for (const [requested, id, route, key] of [['claude-api', 'claude-api', 'ANTHROPIC_API_KEY', KEY], ['pi', 'pi', 'the Pi vendor anthropic', KEY], ['pi-openai', 'pi-openai', 'the Pi vendor openai', OPENAI_KEY]]) {
+  for (const [requested, id, route, key] of [['claude-api', 'claude-api', 'ANTHROPIC_API_KEY', KEY], ['pi', 'pi', 'the Pi vendor anthropic', KEY], ['pi-openai', 'pi-openai', 'the Pi vendor openai', OPENAI_KEY], ['davero-api-key', 'davero-api-key', 'ANTHROPIC_API_KEY', DAVERO_KEY]]) {
     const report = preflightReport(p, 'demo', { noWorktree: true, env, auth, profile: requested });
     assert.equal(report.ok, false, report.lines.join('\n'));
     assert.equal(unmet(report), `unmet: provider profile "${id}" is unavailable: the variable ${key} it reads for ${route} is not set. Nothing was started`);
@@ -229,10 +234,10 @@ test('shipped profiles: an unset key refuses claude-api, pi and pi-openai before
   }
 });
 
-test('shipped profiles: with the keys set all seven resolve, and their values reach no bundle, output or receipt', () => {
+test('shipped profiles: with the keys set all eight resolve, and their values reach no bundle, output or receipt', () => {
   const { p, root } = project();
   const stand = standIn(root);
-  withEnv({ [KEY]: SENTINEL, [OPENAI_KEY]: OPENAI_SENTINEL });
+  withEnv({ [KEY]: SENTINEL, [OPENAI_KEY]: OPENAI_SENTINEL, [DAVERO_KEY]: DAVERO_SENTINEL });
   const env = { ...process.env };
   const outputs = [];
   const scratch = [];
@@ -255,11 +260,12 @@ test('shipped profiles: with the keys set all seven resolve, and their values re
       if (vendor) assert.ok(catalog[0].includes(`Pi catalog ${vendor}/`), catalog[0]);
     }
     if (['claude-api', 'pi'].includes(id)) assert.equal(prep.env.ANTHROPIC_API_KEY, SENTINEL, `${id} authenticates with the selected key`);
+    if (id === 'davero-api-key') assert.equal(prep.env.ANTHROPIC_API_KEY, DAVERO_SENTINEL, 'davero-api-key authenticates with its own key, not claude-api\'s');
     if (id === 'pi-openai') assert.equal(prep.env.OPENAI_API_KEY, OPENAI_SENTINEL, 'pi-openai authenticates with the selected key, not the ambient one');
     outputs.push(JSON.stringify(prep.profile), ...prep.warnings);
     scratch.push(prep.where[prep.where.indexOf('--workflow-source') + 1]);
   }
-  for (const text of outputs) for (const s of [SENTINEL, OPENAI_SENTINEL]) assert.equal(text.includes(s), false, text);
+  for (const text of outputs) for (const s of [SENTINEL, OPENAI_SENTINEL, DAVERO_SENTINEL]) assert.equal(text.includes(s), false, text);
   // Every file the fixture wrote (release bundle, state, run evidence, Archon and hb homes, launch sources), except
   // the linked node binary.
   const files = [];
@@ -272,6 +278,6 @@ test('shipped profiles: with the keys set all seven resolve, and their values re
   };
   for (const dir of [root, ...scratch]) walk(dir);
   assert.ok(files.some((f) => f.endsWith('provider-profiles.json')));
-  for (const f of files) for (const s of [SENTINEL, OPENAI_SENTINEL]) assert.equal(fs.readFileSync(f, 'latin1').includes(s), false, f);
+  for (const f of files) for (const s of [SENTINEL, OPENAI_SENTINEL, DAVERO_SENTINEL]) assert.equal(fs.readFileSync(f, 'latin1').includes(s), false, f);
   for (const dir of scratch) fs.rmSync(dir, { recursive: true, force: true });
 });

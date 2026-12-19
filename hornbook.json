@@ -227,6 +227,17 @@
             }
           }
         }
+      },
+      "davero-api-key": {
+        "modelSet": "work-claude",
+        "modelClass": "frontier",
+        "accounts": {
+          "claude": {
+            "apiKeyEnv": {
+              "anthropic": "HB_DAVERO_ANTHROPIC_API_KEY"
+            }
+          }
+        }
       }
     },
     "allowed": [
@@ -236,7 +247,8 @@
       "claude-api",
       "pi",
       "codex",
-      "pi-openai"
+      "pi-openai",
+      "davero-api-key"
     ],
     "failover": false
   }

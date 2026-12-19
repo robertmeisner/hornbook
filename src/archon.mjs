@@ -4093,9 +4093,8 @@ function deliverBeforeAbandon(project, id, detail, task, status, timeout, claimU
 // that the task branch lacks are delivered, what a hornbook-task builder left uncommitted inside the task's claimed paths
 // becomes a checkpoint on the run's own branch, and what stays unsaved is listed. Never throws. safe is true only when
 // nothing is undelivered and the worktree is gone or a fresh git status of it, after the checkpoint, succeeds and shows
-// it clean; a run, claim or status that cannot be read is unsafe. Another workflow's worktree is neither delivered,
-// checkpointed nor held back: its steps change no repository file.
-export function abandonAdvice(bin, project, id, env, timeout) {
+// it clean; a run, claim or status that cannot be read is unsafe. Another workflow's worktree is never checkpointed; an explicit cancel checks it for unsaved files on pause.
+export function abandonAdvice(bin, project, id, env, timeout, { paused = false } = {}) {
   const lead = [];
   let wt = '';
   let delivery = '';
@@ -4103,9 +4102,10 @@ export function abandonAdvice(bin, project, id, env, timeout) {
     const detail = archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], timeout, env);
     if (!detail || typeof detail !== 'object') return { safe: false, text: adviceText([`hb could not read run ${id} from Archon, so it cannot tell whether its worktree holds uncommitted files.`], [], wt), delivery };
     wt = typeof detail.working_path === 'string' ? detail.working_path : '';
-    if (currentWorkflow(detail.workflow_name) !== 'hornbook-task') return { safe: true, text: adviceText([], [], wt), delivery };
-    const task = String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1];
-    const hasWt = !!wt && exists(wt);
+    const build = currentWorkflow(detail.workflow_name) === 'hornbook-task';
+    if (!build && !paused) return { safe: true, text: adviceText([], [], wt), delivery };
+    const task = build && String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1];
+    const hasWt = !!wt && (build ? exists(wt) : fs.statSync(wt, { throwIfNoEntry: false }));
     let safe = true;
     let status = null;
     let paths = null;
@@ -4137,7 +4137,7 @@ export function abandonAdvice(bin, project, id, env, timeout) {
       return { safe: false, text: adviceText(lead, [], wt), delivery };
     }
     const files = dirty.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
-    if (files.length && !task) lead.push('The run\'s message names no task, so hb could not tell which files its claim covers and saved nothing.');
+    if (files.length && build && !task) lead.push('The run\'s message names no task, so hb could not tell which files its claim covers and saved nothing.');
     return { safe: safe && !files.length, text: adviceText(lead, files, wt), delivery };
   } catch (e) {
     return { safe: false, text: adviceText([`hb could not check run ${id}: ${String(e.message).slice(0, 300)}.`], [], wt), delivery };
@@ -4149,7 +4149,7 @@ export function abandonAdvice(bin, project, id, env, timeout) {
 // still keeps the finished work; a delivery that fails never blocks or fails the cancel. Archon 0.13.2 refuses both for a
 // foreground run whose own process still lives. Returns { status, text }: the status Archon then reports, or null, the
 // advice text while the run is still active and only the delivery note once it is cancelled.
-export function cancelRun(bin, project, id, env, timeout) {
+export function cancelRun(bin, project, id, env, timeout, { explicit = false } = {}) {
   let note = '';
   try {
     const before = archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env);
@@ -4166,8 +4166,9 @@ export function cancelRun(bin, project, id, env, timeout) {
   const read = () => archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
   let status = read();
   let text = '';
-  if (ACTIVE.includes(status)) {
-    const advice = abandonAdvice(bin, project, id, env, timeout);
+  const unresolved = (state) => ACTIVE.includes(state) || (explicit && state === 'paused');
+  if (unresolved(status)) {
+    const advice = abandonAdvice(bin, project, id, env, timeout, { paused: status === 'paused' });
     text = advice.text;
     if (advice.delivery) note = advice.delivery;
     if (advice.safe) {
@@ -4175,7 +4176,7 @@ export function cancelRun(bin, project, id, env, timeout) {
       status = read();
     }
   }
-  return { status, text: ACTIVE.includes(status) ? text : note };
+  return { status, text: unresolved(status) ? text : note };
 }
 
 // hb pump's release of a stale run (DH-1972): in the run's own engine home, abandonAdvice saves its work first, and only

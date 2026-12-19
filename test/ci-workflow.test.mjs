@@ -14,11 +14,11 @@ test('runs only by hand or on v* tags, never on branch pushes or pull requests',
   assert.doesNotMatch(on, /branches|pull_request/);
 });
 
-test('runs on three runners with Node 22, npm test and the smoke script; only off Linux may continue on error', () => {
+test('runs on three runners with Node 24, npm test and the smoke script; only off Linux may continue on error', () => {
   const jobs = block('jobs');
   assert.match(jobs, /os: \[ubuntu-latest, windows-latest, macos-latest\]/);
   assert.match(jobs, /runs-on: \$\{\{ matrix\.os \}\}/);
-  assert.match(jobs, /node-version: 22$/m);
+  assert.match(jobs, /node-version: 24$/m);
   assert.match(jobs, /run: npm test$/m);
   assert.match(jobs, /run: node scripts\/ci-smoke\.mjs$/m);
   assert.deepEqual([...jobs.matchAll(/continue-on-error: (.*)$/gm)].map((m) => m[1]), ["${{ matrix.os != 'ubuntu-latest' }}"]);
@@ -35,12 +35,15 @@ test('the smoke step runs after a failed suite but not after a cancel, and Linux
 });
 
 // DH-1041: a moving tag would let an upstream change run on the paid runners, so each action names a commit object with
-// the version in a comment (the build record shows the commit each v4 tag points at, peeled with refs/tags/v4^{}).
-test('both action steps name a 40-hex commit with the version in a comment', () => {
+// the version in a comment (peel each tag with `git ls-remote <repo> 'refs/tags/vN^{}'`). DH-2428: v5 or later runs on Node 24.
+test('both action steps name a 40-hex commit with a version of v5 or later in a comment', () => {
   const uses = fs.readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
     .split(/\r?\n/).filter((line) => line.trimStart().startsWith('- uses:'));
   assert.deepEqual(uses.map((line) => line.trim().split('@')[0]), ['- uses: actions/checkout', '- uses: actions/setup-node']);
-  for (const line of uses) assert.match(line.trim(), /^- uses: actions\/[a-z-]+@[0-9a-f]{40} # v4\.\d+\.\d+$/);
+  for (const line of uses) {
+    const m = line.trim().match(/^- uses: actions\/[a-z-]+@[0-9a-f]{40} # v(\d+)\.\d+\.\d+$/);
+    assert.ok(m && Number(m[1]) >= 5, `not a 40-hex pin with a v5 or later comment: ${line}`);
+  }
 });
 
 test('the smoke script runs init, apply, doctor and run hornbook-selftest in order and names the failing step', () => {
@@ -60,6 +63,18 @@ test('every leg runs the preparation script unconditionally, after setup-node an
   assert.doesNotMatch(steps[prepare], /^\s*if:/m);
   assert.ok(at(/^uses: actions\/setup-node@/) < prepare, 'the preparation runs after setup-node');
   assert.ok(prepare < at(/^ {8}run: npm test$/m), 'the preparation runs before npm test');
+});
+
+// DH-2428: Ubuntu 24.04 runners restrict unprivileged user namespaces, which the drawn-page browser's sandbox needs.
+test('the Linux leg alone allows unprivileged user namespaces, before the preparation and npm test', () => {
+  const steps = block('jobs').split(/^ {6}- /m).slice(1);
+  const at = (pattern) => steps.findIndex((s) => pattern.test(s));
+  const sysctl = at(/sysctl -w kernel\.apparmor_restrict_unprivileged_userns=0$/m);
+  assert.ok(sysctl >= 0, 'no step sets kernel.apparmor_restrict_unprivileged_userns=0');
+  assert.match(steps[sysctl], /^ {8}if: runner\.os == 'Linux'$/m);
+  assert.equal(steps.filter((s) => /sysctl/.test(s)).length, 1);
+  assert.ok(sysctl < at(/^ {8}run: node scripts\/ci-prepare\.mjs$/m), 'the setting comes before the preparation');
+  assert.ok(sysctl < at(/^ {8}run: npm test$/m), 'the setting comes before npm test');
 });
 
 test('the fresh-clone reproduction runs the same preparation unless --no-prepare is given, then npm test', () => {

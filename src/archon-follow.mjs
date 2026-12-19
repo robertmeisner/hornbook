@@ -20,11 +20,11 @@ const argv = workflowArgs(version, args, project);
 const answer = call(resume ? argv : [...argv, '--json']);
 // A pending start owns a receipt, not yet a run. Inspect only that receipt, never retry the start.
 async function preparedRun(receiptId) {
-  const end = performance.now() + 300000;
+  // The host can hold an accepted start indefinitely. Bound each read, not the hold.
+  console.log('hb archon pending');
+  let interval = 1000;
   for (;;) {
-    const remaining = Math.floor(end - performance.now());
-    if (remaining <= 0) throw new Error(`Timed out waiting for Archon start receipt ${receiptId}`);
-    const receipt = call(['trigger', 'inspect', receiptId], Math.min(remaining, 120000));
+    const receipt = call(['trigger', 'inspect', receiptId]);
     if (receipt.receiptId !== receiptId || receipt.bindings?.length !== 1)
       throw new Error('Archon did not confirm the requested start receipt');
     const { disposition, refusal: rejected } = receipt.bindings[0];
@@ -33,7 +33,8 @@ async function preparedRun(receiptId) {
       process.exit(2);
     }
     if (disposition?.status === 'admitted') return disposition.runId;
-    await delay(1000);
+    await delay(interval);
+    interval = Math.min(interval * 2, 15000);
   }
 }
 

@@ -89,6 +89,7 @@ test('an accepted start held past five minutes remains supervised until completi
   const { code, output } = await launch('run', 'demo', 'hello world');
   assert.equal(code, 0, output);
   assert.equal(output.match(RUN_ID)?.[1], id);
+  assert.match(output, /^hb archon pending$/m);
   const inspect = ['trigger', 'inspect', 'receipt-1'];
   assert.deepEqual(commands().slice(1), [inspect, inspect, ['workflow', 'wait', id, '--json']]);
 });

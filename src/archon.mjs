@@ -3485,6 +3485,8 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         // This process's own run id, so concurrent runs of one workflow are never confused. The carry finds an id split across chunks.
         const text = carry[name] + d.toString();
         carry[name] = text.slice(-120);
+        // An accepted receipt can outlive the naming bound while its host holds it.
+        if (operatorCli(prep.engine) && name === 'stdout' && /^hb archon pending$/m.test(text)) clearTimeout(namingBound);
         if (operatorCli(prep.engine)) refused = text.match(/Archon refused: [\w-]+/)?.[0] ?? refused;
         const id = runId ? null : text.match(RUN_ID)?.[1];
         if (id) { nameRun(id); confirmVisibility(); }

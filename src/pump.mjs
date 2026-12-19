@@ -1870,7 +1870,8 @@ export function pumpStartResult(r) {
     if (blocked) return { error: blocked.slice(4), launchBlocked: 'workflow-plugins' };
     const error = reason(r);
     if (r.status === 1 && error.startsWith('launch deferred: ')) return { error: error.slice('launch deferred: '.length), deferred: true };
-    return { error, claimChanged: /^[A-Za-z][A-Za-z0-9]*-\d+ claim changed before its deferred pump start; nothing launched$/.test(error) };
+    const notStarted = lines.map((l) => /^not started: (\S+)$/.exec(l)?.[1]).filter(Boolean).pop();
+    return { error, claimChanged: /^[A-Za-z][A-Za-z0-9]*-\d+ claim changed before its deferred pump start; nothing launched$/.test(error), ...(notStarted && { notStarted }) };
   }
   // Under --json a started run prints its JSON and a launch with nothing to do one object with status no-work
   // (docs/guide/pump-start-result.md); anything else may hide a started run, so it is an error, never no work (DH-2246).

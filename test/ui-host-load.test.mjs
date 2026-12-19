@@ -40,7 +40,7 @@ test('the keyboard fold explains the whole computer reading and names missing nu
   const noGpu = page({ cpu: 7, disk: 0, freeBytes: 5.5 * GB, at: AT });
   assert.equal(readout(topbar(noGpu)), 'CPU 7% · Disk 0% · 5.5 GB free');
   assert.match(fold(topbar(noGpu)), /GPU: missing/);
-  assert.equal(readout(topbar(page({ freeBytes: 2 * GB, at: AT }))), '2.0 GB free');
+  assert.equal(readout(topbar(page({ freeBytes: 2 * GB, at: AT }))), 'load unavailable · 2.0 GB free');
 
   for (const none of [null, undefined, { at: AT }]) assert.doesNotMatch(page(none), /class="host-load"/, 'nothing read shows no readout');
 });
@@ -163,13 +163,35 @@ test('under WSL, when no socket answers, the reading holds only the project disk
   const { readHostLoad, wslPowerShell } = await hostLoadModule();
   const { sockets, call } = standIn(() => false);
   const windows = wslPowerShell({ call, env: { WSL_INTEROP: DEAD }, exists: () => true });
-  const { at, ...reading } = await readHostLoad({ dir: TEST_TMP, wsl: true, windows });
+  const { at, ...reading } = await readHostLoad({ dir: TEST_TMP, wsl: true, windows, linux: async () => ({}) });
   assert.deepEqual(Object.keys(reading), ['freeBytes']);
   assert.ok(reading.freeBytes > 1024, "the project disk's own free space");
   assert.deepEqual(sockets, [DEAD, OWN]);
   const missing = standIn(() => false);
   await wslPowerShell({ call: missing.call, env: { WSL_INTEROP: DEAD }, exists: () => false })();
   assert.deepEqual(missing.sockets, [DEAD], "without WSL's own socket there is no second try");
+});
+
+test('DH-2441 criterion 1: under WSL with no Windows answer, Linux readings fill in and the reading is marked', async () => {
+  const { readHostLoad } = await hostLoadModule();
+  const linux = async () => ({ cpu: 93, disk: 44, gpu: undefined });
+  const { at, ...reading } = await readHostLoad({ dir: TEST_TMP, wsl: true, windows: async () => ({}), linux });
+  assert.deepEqual(Object.keys(reading).sort(), ['cpu', 'disk', 'freeBytes', 'inWsl']);
+  assert.equal(reading.cpu, 93);
+  assert.equal(reading.inWsl, true);
+  const answered = await readHostLoad({ dir: TEST_TMP, wsl: true, windows: async () => ({ cpu: 5 }), linux });
+  assert.equal(answered.cpu, 5, 'a Windows number is kept');
+  assert.equal(answered.inWsl, undefined, 'and then nothing is marked');
+  const html = page({ ...reading, at: AT });
+  assert.match(fold(topbar(html)), /Read inside WSL/);
+  assert.match(readout(topbar(html)), /^CPU 93% · Disk 44% · .* free$/);
+});
+
+test('DH-2441 criterion 2: a reading with only free space says load unavailable, with the cause and the remedy', () => {
+  const html = topbar(page({ freeBytes: 618 * GB, at: AT }));
+  assert.equal(readout(html), 'load unavailable · 618 GB free');
+  assert.match(fold(html), /interop has stopped answering.*wsl --shutdown/);
+  assert.doesNotMatch(fold(topbar(page({ cpu: 1, freeBytes: GB, at: AT }))), /unavailable|wsl --shutdown/);
 });
 
 const shopFixture = () => snapshot('ui-host-load-shop', () => setup(1));

@@ -2048,6 +2048,10 @@ function deliver(project, trustedId, provenanceId, status, head, runBranch, runI
 // A refusal the retrospective records under refusal:<code>; the message is unchanged.
 const refused = (msg, refusal) => Object.assign(new Error(msg), { refusal });
 
+// The stderr line a fresh launch prints after its `hb: ` line when it was refused before any run started (every refused()
+// sits in the launch preflight), so a program reading the pump's start result knows nothing started (DH-2431).
+export const notStartedLine = (err) => (typeof err?.refusal === 'string' && err.refusal ? `not started: ${err.refusal}` : undefined);
+
 // The active release's hornbook-conflict reads only STATE_DIRS from a stale worktree before its merge (the provenance
 // node); a branch whose names.mjs lacks that export (before DH-804) would fail there, so it keeps the stale refusal.
 const STATE_DIRS_EXPORT = /^export const STATE_DIRS\b/m;

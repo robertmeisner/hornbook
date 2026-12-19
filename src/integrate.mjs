@@ -237,6 +237,7 @@ export const lfsEnv = (project, release) => {
 export const runGitEnv = (project, release, base = process.env, platform = process.platform) => {
   const lfs = lfsEnv(project, release);
   const env = { ...withLongPaths(base, platform), ...lfs };
+  delete env.CLAUDE_PROJECT_DIR;
   if (!lfs.GIT_LFS_SKIP_SMUDGE || inherited(base, 'checkout.workers') !== undefined) return env;
   if (run('git', ['config', '--get', 'checkout.workers'], { cwd: project, env: base, allowFail: true }).ok) return env;
   return withConfigEntry(env, 'checkout.workers', '0');

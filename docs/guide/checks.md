@@ -4,6 +4,8 @@ This page covers check tiers, check setup, Git LFS content in run worktrees, pro
 
 ## Check tiers
 
+Build, lane and integration checks and new or resumed workflow runs start without the caller’s `CLAUDE_PROJECT_DIR`. This keeps a chat’s checkout from overriding the working directory. Session IDs and the caller’s environment stay unchanged.
+
 Optionally configure `checkTiers` in `hornbook.json`:
 
 ```json

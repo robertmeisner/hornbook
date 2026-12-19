@@ -344,6 +344,7 @@ function runCheck(name, command, env, seconds, options = {}) {
   const held = options.slot?.slot != null;
   const workers = held ? heavyWorkers({ cores: os.availableParallelism(), limit: heavyCheckSettings(process.env, process.cwd()).limit }) : null;
   env = { ...env };
+  delete env.CLAUDE_PROJECT_DIR;
   delete env[CUSTODY_ENV];
   delete env[ADMITTED_ENV];
   delete env[WORKERS_ENV];

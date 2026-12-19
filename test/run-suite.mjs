@@ -738,6 +738,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (stallDir) env.HB_TEST_STALL_DIR = stallDir;
   delete env.HB_TEST_RESULTS;
   delete env.HB_TEST_COVERAGE;
+  delete env.CLAUDE_PROJECT_DIR;
   env.HB_TEST_PROCESS_REGISTRY = registry;
   // After the isolation filter, which drops HB_* names: the test process runs under the slot, so a test command it starts takes none.
   if (admission && (admitted || slot?.slot != null)) {

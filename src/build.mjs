@@ -18,6 +18,7 @@ import { copyFolder } from './copy-folder.mjs';
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
 import { builderIdentity, builderRoot } from './identity.mjs';
 import { aboutProblems } from './workflow-about.mjs';
+import { skillConditionWarning, skillDescription, statesWhenToUse } from './skill-condition.mjs';
 import { checkSourcePayload, ownCheckout, prepareSource, prepareSourceManifest, refuseShared, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
 export { builderIdentity, builderRoot };
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
@@ -989,6 +990,9 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
       copyComponent(content, path.join(tmp, 'skills'));
       for (const s of new Set(content.files.map((f) => f.split('/')[0]))) {
         skills[s] = { surfaces: agents, component: cid, reuse: c.reuse === 'user-if-identical' };
+        // DH-2402: warn, never refuse, when a skill's description does not say when to use it; only a folder with a SKILL.md is a skill.
+        if (!recovery && content.files.includes(`${s}/SKILL.md`) &&
+          !statesWhenToUse(skillDescription(fs.readFileSync(path.join(tmp, 'skills', s, 'SKILL.md'), 'utf8')))) console.error(skillConditionWarning(s, cid));
       }
     } else if (c.kind === 'workflows') {
       const oldWorkflow = content.files.find((f) => f.endsWith('.yaml') && currentWorkflow(path.basename(f, '.yaml')) !== path.basename(f, '.yaml'));

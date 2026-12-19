@@ -25,6 +25,7 @@ function engine(real, guess, print) {
     const write = fs.writeSync;
     fs.writeSync = function (fd, data, ...args) {
       if (fd === 1 && String(data).includes('.jsonl')) queueMicrotask(() => mark('printed'));
+      if (fd === 1 && String(data).startsWith('spend ') && !has('next')) mark('stale');
       return write(fd, data, ...args);
     };
   }
@@ -100,11 +101,11 @@ test('printed id wins during confirmation and spend switches after a stale respo
   });
   await t.test('spend switches', () => {
     assert.equal(fs.readFileSync(f('next'), 'utf8'), real);
-    assert.doesNotMatch(fs.readFileSync(started.log, 'utf8').split('archon exited')[0], /spend .*\nspend /);
+    assert.equal(fs.existsSync(f('stale')), false);
   });
 });
 
-test('saved attempt: unresolved conflicts stay blocked until only an unrelated finished collision remains', t => {
+test('saved attempt', async t => {
   const { p, f } = fixture(t, 0);
   const task = 'DH-1', workflow = 'hornbook-task', real = randomUUID(), old = randomUUID();
   const attempt = beginTaskAttempt(p, task, workflow, task, [], f('log'));
@@ -114,11 +115,13 @@ test('saved attempt: unresolved conflicts stay blocked until only an unrelated f
     metadata: { execution_owner: { pid: process.pid, host: os.hostname() } } };
   const resolve = rows => resolveTaskLaunch(p, task, 'codex:w1', () => rows, { named: old });
   const collision = { ...row, id: old, user_message: 'DH-2' };
-  for (const rows of [[collision], [row, { ...row, id: old }], [row, { ...collision, status: 'running' }]]) {
-    const { pending } = resolve(rows);
-    assert.match(pending, /preserve.*verify.*retry hb deliver/i);
-    assert.ok(fs.existsSync(attempt.file));
-  }
+  await t.test('unresolved: preserve and retry', () => {
+    for (const rows of [[collision], [row, { ...row, id: old }], [row, { ...collision, status: 'running' }]]) {
+      const { pending } = resolve(rows);
+      assert.match(pending, /preserve.*verify.*retry hb deliver/i);
+      assert.ok(fs.existsSync(attempt.file));
+    }
+  });
   assert.equal(resolve([row, collision]).row?.id, real);
   assert.equal(resolve([]).pending, undefined);
 });

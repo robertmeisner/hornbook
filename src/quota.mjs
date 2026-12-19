@@ -166,6 +166,16 @@ export function quotaLine(row) {
   return `${row.account} ${used}, ${row.remainingPercent}% remaining, window ${row.window}, reset ${row.reset}${row.observedAt ? `, seen ${row.observedAt}` : ''}`;
 }
 
+export function recoveryLine(row, { allowed = [], default: selected } = {}) {
+  const others = allowed.filter((id) => id !== selected);
+  const choice = others.length ? `other allowed profiles: ${others.join(', ')} (check readiness; they may share this limit)` : 'no known alternative profiles';
+  return `${row.account}: wait until ${row.reset}; ${choice}; docs/guide/models.md#subscription-reset`;
+}
+
+export function quotaRecovery(rows = [], profiles) {
+  return rows.filter((r) => r.atLimit || r.usedPercent >= QUOTA_STOP).map((r) => recoveryLine(r, profiles));
+}
+
 // The warning at 80% used, and the stronger one at 95% used or at a reached limit.
 export function quotaWarnings(rows = []) {
   return rows.flatMap((row) => {

@@ -31,7 +31,7 @@ import { composedLines, PROSE, wordMergeFile } from './wordmerge.mjs';
 import { toolWaitLine, toolWaits } from './tools.mjs';
 import { lockName, sharedWorkflowFile, statePath } from './names.mjs';
 import { upgradeBuilding } from './upgrade-mark.mjs';
-import { coverageEnv, coverageGiveBack } from './test-coverage.mjs';
+import { coverageEnv, coverageGiveBack, coveragePublish } from './test-coverage.mjs';
 
 const ACTOR = /^[a-z]+:\S+$/;
 
@@ -722,6 +722,7 @@ export function laneCheck(project) {
             },
           });
           waitKept = true;
+          if (r.exitCode === 0) coveragePublish(project, coverage);
           coverageGiveBack(project, coverage);
           lines.push(checkLine(name, r, tier), ...notes);
           if (r.exitCode !== 0) {

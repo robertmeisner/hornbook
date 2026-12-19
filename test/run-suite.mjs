@@ -194,9 +194,35 @@ export function coverageRun({ env, files, home }) {
 
 // The start of a coverage run: an empty pending file, which the reporter overwrites. A run that does not pass leaves it,
 // the lane's sign that this run collected, so that day's coverage stays spent (coverageGiveBack in src/test-coverage.mjs).
+// When the lane's reruns of the failed files alone pass the check, the lane publishes it (coveragePublish).
 export function coverageStart(coverage) {
   fs.mkdirSync(path.dirname(coverage.pending), { recursive: true });
   fs.writeFileSync(coverage.pending, '');
+}
+
+// While a coverage run goes on: Node copies NODE_V8_COVERAGE into every child, even one started with a scrubbed environment,
+// and a child that narrowed its umask (test/dh-249-delegation.test.mjs uses 0o777) writes a raw coverage file nobody can read;
+// Node then drops the whole report (2026-12-19). Each file in the test process's node-coverage-* folder under tmp is made
+// readable as it appears. onFix gets each path made readable. Returns the stop function.
+export function keepCoverageReadable(tmp, onFix = () => {}) {
+  const watchers = [], seen = new Set();
+  const fix = (file) => {
+    try { fs.accessSync(file, fs.constants.R_OK); } catch {
+      try { fs.chmodSync(file, 0o600); onFix(file); } catch { /* gone, or not ours: Node names it in its warning */ }
+    }
+  };
+  const watch = (dir, onName) => {
+    try { watchers.push(fs.watch(dir, (_, name) => name && onName(String(name))).on('error', () => {})); } catch { /* the folder went */ }
+  };
+  watch(tmp, (name) => {
+    if (!name.startsWith('node-coverage-') || seen.has(name)) return;
+    seen.add(name);
+    const dir = path.join(tmp, name);
+    watch(dir, (file) => fix(path.join(dir, file)));
+    // Files written before the folder's own watch began.
+    try { for (const file of fs.readdirSync(dir)) fix(path.join(dir, file)); } catch { /* the folder went */ }
+  });
+  return () => { for (const w of watchers) w.close(); };
 }
 
 // The end: a passed run publishes its summary at destination, or drops an empty one (no coverage event).
@@ -730,6 +756,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else {
     // Node opens a reporter's destination without making its folder; a copy of this runner without the reporter file makes none.
     if (durations && reporters.includes('--test-reporter-destination=' + durations)) fs.mkdirSync(path.dirname(durations), { recursive: true });
+    const unwatch = coverage ? keepCoverageReadable(env.TMPDIR) : () => {};
     const child = spawn(process.execPath, suiteArgs({ cores, active, limit, workers, files: files.length ? files : [PATTERN], reporters }), { stdio: 'inherit', env, windowsHide: true });
     if (held && child.pid !== undefined) {
       try {
@@ -745,6 +772,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       child.once('error', (error) => resolve({ error }));
       child.once('exit', (status) => resolve({ status }));
     });
+    unwatch();
   }
   if (held) removeSuite(held);
   const leaks = await collectLeaks(registry);

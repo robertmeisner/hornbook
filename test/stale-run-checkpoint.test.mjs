@@ -93,7 +93,8 @@ const PRELUDE = `(() => {
   if (sub === 'abandon' && !has('abandon.keep')) {
     const run = JSON.parse(fs.readFileSync(path.join(${JSON.stringify(STATE)}, 'state.json'), 'utf8')).runs.find((r) => r.id === id);
     if (has('capture.task')) {
-      const edit = require('child_process').execFileSync('git', ['show', 'hb/task/DH-7:src/a.txt'], { cwd: ${JSON.stringify(origin)}, windowsHide: true });
+      const { execFileSync } = require('child_process');
+      const edit = execFileSync('git', ['show', 'hb/task/DH-7:src/a.txt'], { cwd: ${JSON.stringify(origin)}, windowsHide: true });
       fs.writeFileSync(path.join(${JSON.stringify(STATE)}, 'capture.task'), edit);
     }
     if (run?.working_path) require('child_process').spawnSync('git', ['worktree', 'remove', '--force', run.working_path], { cwd: ${JSON.stringify(repo)}, windowsHide: true });

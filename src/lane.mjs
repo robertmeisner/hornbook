@@ -44,6 +44,8 @@ const short = (sha) => String(sha ?? 'none').slice(0, 12);
 const SETUP_DOC = 'docs/guide/checks.md "Check setup"';
 // DH-2376: the bisect's extra runs of a failing file at the lane's base before it names a merge.
 const BASE_RERUNS = 2;
+// DH-2416: the extra runs at a named merge none of whose files is linked to the failure, before it is called possibly flaky.
+const MERGE_RERUNS = 2;
 const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 const head = (lane) => lane.steps.at(-1)?.merge ?? lane.base;
 // The contained tasks (DH-2199); a lane from before them has none.
@@ -622,7 +624,7 @@ export function laneCheck(project) {
       sweepLaneCheckTemps();
       const dir = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-'))), wt = path.join(dir, 'wt');
       const records = [];
-      let failure = null, quickFailed = false, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, bisectSkipped = null, slot = null, waitKept = false, ownFailed = null;
+      let failure = null, quickFailed = false, changedFailed = false, added = false, setup = null, cleanupConfirmed = true, bisect = null, bisectSkipped = null, reproduced = 0, slot = null, waitKept = false, ownFailed = null;
       try {
         outIn(env, project, 'worktree', 'add', '-q', '--detach', wt, candidate);
         added = true;
@@ -660,7 +662,9 @@ export function laneCheck(project) {
         // made is said as bisectSkipped (DH-2350) and leaves the name match below to decide. It runs in the check's
         // settle, under the slot the suite held (DH-1666).
         // DH-2376: before a merge is named, the file runs at the base up to BASE_RERUNS more times, and a failure there
-        // names no task; a named task none of whose merged files is linked to the failure is marked possiblyFlaky.
+        // names no task. DH-2416: a named task none of whose merged files is linked to the failure runs at its merge up to
+        // MERGE_RERUNS more times; a rerun that passes marks it possiblyFlaky, and one failing every time is named as a linked
+        // task is, with the count in `reproduced` for its bisected: line only.
         const bisectOf = (file, admitted) => {
           // The run's output, with whether it failed; null where the file is missing at the commit.
           const at = (commit) => {
@@ -684,7 +688,11 @@ export function laneCheck(project) {
               if (again.failed) { bisect = { file, base }; return; }
               kept.push(again.text);
             }
-            bisect = { file, task: s.task, merge: s.merge, ...(!linked(project, s, file, hit.text, kept) && { possiblyFlaky: true }) };
+            const reruns = linked(project, s, file, hit.text, kept) ? 0 : MERGE_RERUNS;
+            let passed = false;
+            for (let i = 0; i < reruns && !passed; i++) passed = !at(s.merge).failed;
+            if (!passed) reproduced = reruns;
+            bisect = { file, task: s.task, merge: s.merge, ...(passed && { possiblyFlaky: true }) };
           } catch (e) { bisectSkipped = { file, reason: e.message }; }
         };
         let coverageAsked = false;
@@ -821,13 +829,13 @@ export function laneCheck(project) {
         : failure === null ? [] : steps.filter((s) => out(project, 'diff', '--name-only', s.base, s.merge).split('\n').some((f) => f && failure.includes(f))).map((s) => s.task);
       const skippedRun = bisectSkipped && `run ${bisectSkipped.file} alone at the lane's base ${short(steps[0]?.base ?? lane.base)} to tell a broken ${lane.integration} from a lane task`;
       if (bisectSkipped) lines.push(`bisect not run: ${bisectSkipped.file}: ${bisectSkipped.reason}; ${skippedRun}`);
-      if (bisect) lines.push(bisect.task ? `bisected: ${bisect.file} passes alone at the lane's base and fails first at the merge of ${bisect.task} (${short(bisect.merge)})`
+      if (bisect) lines.push(bisect.task ? `bisected: ${bisect.file} passes alone at the lane's base and fails first at the merge of ${bisect.task} (${short(bisect.merge)})${reproduced ? `; reproduced: it failed again in each of ${reproduced} more runs at that merge` : ''}`
         : `bisected: ${bisect.file} already fails alone at the lane's base ${short(bisect.base)}; the failure predates the lane, so no task of the lane is named${noSetup ? `; ${noSetup}` : ''}`);
       // Each suspect's claimant and the route that repairs it, printed and never started (DH-1291). A lane's task is at
       // VERIFY, which hb run hornbook-task refuses, so the route sends it back first (DH-1444).
       for (const id of suspects) {
         if (bisect?.possiblyFlaky && id === bisect.task) {
-          lines.push(`possibly flaky: ${id}: ${bisect.file} fails first at its merge, but its change touches neither ${bisect.file} nor a file it imports, and the failing run names none of its files that the passing runs at the base do not; no reject is suggested: try the lane again after ${lane.integration} moves`);
+          lines.push(`possibly flaky: ${id}: ${bisect.file} fails first at its merge, but its change touches neither ${bisect.file} nor a file it imports, and the failing run names none of its files that the passing runs at the base do not, and it passed in a rerun at its merge; no reject is suggested: try the lane again after ${lane.integration} moves`);
           continue;
         }
         let claimant = null;
@@ -855,8 +863,8 @@ export function laneCheck(project) {
 
 // DH-2376: whether the step's own merged files are linked to the failure of `file`: they hold the file, a file it imports
 // by a relative JavaScript or TypeScript specifier at the merge, or a file the failing run (`text`) names that no passing
-// run at the base (`kept`) names. shortcut: direct relative imports only; an indirect cause is marked possibly flaky and
-// retried, never rejected.
+// run at the base (`kept`) names. shortcut: direct relative imports only; an unlinked cause is told by reruns at the merge
+// (DH-2416): reproduced every time it is named for repair, else marked possibly flaky and retried, never rejected.
 function linked(project, s, file, text, kept) {
   const changed = out(project, 'diff', '--name-only', s.base, s.merge).split('\n').filter(Boolean);
   const source = git(project, 'show', `${s.merge}:${file}`);

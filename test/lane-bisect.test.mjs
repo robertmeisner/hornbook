@@ -2,7 +2,8 @@
 // each task's merge in order, and names the first merge where it fails as the suspect. Fixture evidence only: the suite
 // fails on FILE and prints paths DH-1 and DH-3 changed; singleTest fails FILE where DH-2's file exists (or always, with
 // BISECT_ALWAYS), prints DH-2's file when it fails, and logs each run. DH-2376: before a merge is named, the file runs at
-// the base twice more, and a named task with no link to the failure is marked possibly flaky.
+// the base twice more. DH-2416: a named task with no link to the failure runs at its merge up to twice more; it is marked
+// possibly flaky only when a rerun there passes.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,8 +21,9 @@ const FILE = 'app.mjs';
 // after the prep merges, the repository's required smudge filter fails unless GIT_LFS_SKIP_SMUDGE=1, as git-lfs with no
 // LFS store does (DH-1517). `flakyBase`: the file fails at the base (where DH-1's file is absent) from its second run
 // there on. `runner`: every run prints a runner line naming DH-2's file, and a failure prints nothing more. `imports`: the
-// failing file imports DH-2's file by a relative path.
-function lane({ single = true, lfs = false, flakyBase = false, runner = false, imports = false } = {}) {
+// failing file imports DH-2's file by a relative path. `flakyMerge`: at DH-2's merge (DH-2's file present, DH-3's absent)
+// the file fails only on its first run there, counted with a marker file of its own.
+function lane({ single = true, lfs = false, flakyBase = false, runner = false, imports = false, flakyMerge = false } = {}) {
   const p = fixture({ third: true, ...(imports && { base: { [FILE]: "import './src/dh-2/DH-2.txt';\n" } }) });
   const rel = path.join(p.project, '.harness/releases/test'), shared = path.join(rel, 'archon/hornbook/.shared');
   fs.writeFileSync(path.join(rel, 'suite.cjs'), `const fs = require('fs');
@@ -33,7 +35,10 @@ process.exit(1);
   fs.writeFileSync(path.join(rel, 'alone.cjs'), `const fs = require('fs');
 const id = process.argv[2], atBase = !fs.existsSync('src/dh-1/DH-1.txt');
 const baseRuns = fs.existsSync(process.env.BISECT_LOG) ? fs.readFileSync(process.env.BISECT_LOG, 'utf8').split('\\n').filter((l) => l === 'base').length : 0;
-const fail = !!process.env.BISECT_ALWAYS || fs.existsSync('src/dh-2/DH-2.txt') || (${flakyBase} && atBase && baseRuns >= 1);
+const atMerge = ${flakyMerge} && fs.existsSync('src/dh-2/DH-2.txt') && !fs.existsSync('src/dh-3/DH-3.txt');
+const marker = process.env.BISECT_LOG + '.merge', againAtMerge = atMerge && fs.existsSync(marker);
+if (atMerge) fs.writeFileSync(marker, '');
+const fail = !!process.env.BISECT_ALWAYS || (fs.existsSync('src/dh-2/DH-2.txt') && !againAtMerge) || (${flakyBase} && atBase && baseRuns >= 1);
 fs.appendFileSync(process.env.BISECT_LOG, (atBase ? 'base' : id) + '\\n');
 if (${runner}) console.log('> node test/run.mjs src/dh-2/DH-2.txt ' + id);
 else if (fail) console.log('not ok 1 - src/dh-2/DH-2.txt');
@@ -148,9 +153,10 @@ test('a file that fails at the base only now and then names no task', () => {
   assert.deepEqual(runs(), [FILE, 'base', FILE, FILE, 'base']);
 });
 
-// DH-2376: a runner line every run prints is no link; with no other link the named task is possibly flaky.
+// DH-2376: a runner line every run prints is no link. DH-2416: with no other link, a rerun at the merge that passes
+// marks the named task possibly flaky.
 test('a blamed task with no link to the failure gets no reject instructions', () => {
-  const { p } = lane({ runner: true });
+  const { p } = lane({ runner: true, flakyMerge: true });
   const checked = laneCheck(p.project);
   assert.equal(checked.ok, false, checked.lines.join('\n'));
   assert.equal(checked.bisect?.task, 'DH-2', checked.lines.join('\n'));
@@ -160,6 +166,26 @@ test('a blamed task with no link to the failure gets no reject instructions', ()
   const flaky = checked.lines.filter((l) => l.startsWith('possibly flaky:'));
   assert.equal(flaky.length, 1, checked.lines.join('\n'));
   assert.ok(flaky[0].includes('DH-2') && flaky[0].includes(FILE), flaky[0]);
+  // After the base reruns, one more run at DH-2's merge passes, so no second one is made.
+  assert.deepEqual(runs(), [FILE, 'base', FILE, FILE, 'base', 'base', FILE]);
+});
+
+// DH-2416: a failure with no link that every rerun at the merge reproduces is the task's own, so it is named for repair.
+test('a failure that every rerun at the merge reproduces names the task for repair', () => {
+  const { p, prep } = lane({ runner: true });
+  const checked = laneCheck(p.project);
+  assert.equal(checked.ok, false, checked.lines.join('\n'));
+  assert.equal(checked.bisect?.task, 'DH-2', checked.lines.join('\n'));
+  assert.equal(checked.bisect.possiblyFlaky, undefined, checked.lines.join('\n'));
+  assert.deepEqual(checked.suspects, ['DH-2'], checked.lines.join('\n'));
+  assert.equal(checked.lines.filter((l) => l.startsWith('possibly flaky:')).length, 0, checked.lines.join('\n'));
+  assert.equal(checked.lines.filter((l) => l.startsWith('repair: DH-2:') && l.includes('hb task reject DH-2')).length, 1, checked.lines.join('\n'));
+  const merge = prep.steps.find((s) => s.task === 'DH-2').merge.slice(0, 12);
+  const lines = bisected(checked);
+  assert.equal(lines.length, 1, checked.lines.join('\n'));
+  assert.ok(lines[0].includes('DH-2') && lines[0].includes(merge) && lines[0].includes('reproduced'), lines[0]);
+  // After the base reruns, two more runs at DH-2's merge, both failing.
+  assert.deepEqual(runs(), [FILE, 'base', FILE, FILE, 'base', 'base', FILE, FILE]);
 });
 
 test('a relative import links the blamed task', () => {

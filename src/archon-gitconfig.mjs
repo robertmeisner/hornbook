@@ -109,12 +109,13 @@ export function staleEntry(value, stat = fs.statSync) {
   return WORKTREE.test(value.replaceAll('\\', '/').toLowerCase()) && folderGone(value, stat);
 }
 
-// Archon worktree entries whose folder is gone, per file they are written in. hb counts them and never edits a file.
+// Archon worktree entries whose folder is gone, per file they are written in: their count and values, a repeat included.
+// hb reports them and never edits a file.
 export function staleSafeDirectories(files, stat = fs.statSync) {
-  return [...valuesByOrigin(files)].map(([origin, values]) => ({
-    origin,
-    count: values.filter((v) => staleEntry(v, stat)).length,
-  }));
+  return [...valuesByOrigin(files)].map(([origin, values]) => {
+    const stale = values.filter((v) => staleEntry(v, stat));
+    return { origin, count: stale.length, stale };
+  });
 }
 
 // The harness's own entry count and how many of its entries are stale. Reads only, and the one-minute rule above is for

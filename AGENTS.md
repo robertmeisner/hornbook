@@ -163,7 +163,7 @@ Product owners, implementers and reviewers each know the rules under which hb wo
 
 ## Owner rule: every skill says when to use it
 
-Every skill's description, the line an agent reads in the skill list to pick a skill, says when to use it, the way the coordinator skill's says "load this skill whenever you act as coordinator": a use or load verb and a condition in one sentence. The test `test/skill-condition.test.mjs` keeps every skill hb ships in line, and the release build warns, without refusing, for a skill of a skills component whose description does not say when. `human:robert` set this rule in the Claude Code desktop coordinator session on 2026-12-19: "every skill should say When to use a skill", "like when you assume coordinator role use this .." and "condition". Tracked by DH-2402.
+Every skill delivered to Claude Code or Codex says when to use it in its description. This includes the guide, standalone skills, nested plugin skills and selected Codex copies. Put a condition after “use” or “load” in the same sentence, for example “Load this skill whenever you act as coordinator.” For manual skills, require explicit invocation. `test/skill-condition.test.mjs` checks the default inventory. The build warns once per component and skill when the condition is missing and continues without rewriting custom skills. `human:robert` set this rule in the Claude Code desktop coordinator session on 2026-12-19: "every skill should say When to use a skill", "like when you assume coordinator role use this .." and "condition". Tracked by DH-2402 and DH-2472.
 
 ## Owner rule: keep every change in line with the goals
 

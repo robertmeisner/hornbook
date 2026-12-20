@@ -37,7 +37,7 @@ $file = Get-Item .\hornbook-*-windows-x64.tar.gz
 Get-Content .\SHA256SUMS
 tar -xzf $file.Name
 $launcher = Resolve-Path .\package\hb.exe
-Set-Location C:\path\to\your\project
+Set-Location -LiteralPath (Read-Host "Project folder")
 & $launcher --version
 & $launcher --help
 ```

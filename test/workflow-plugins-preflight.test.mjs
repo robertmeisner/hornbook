@@ -484,4 +484,5 @@ test('a profile selecting the default Claude folder gets the same trust command 
   });
   assert.equal('CLAUDE_CONFIG_DIR' in probe, false);
   assert.match(message, /start claude there and accept its trust dialog/);
+  assert.match(message, /with CLAUDE_CONFIG_DIR unset/);
 });

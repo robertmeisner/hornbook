@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { profileEnv } from './provider-profiles.mjs';
-import { HB_VAR, claudeConfig, claudeEnv, namedFolder, shellFolder } from './claude-config.mjs';
+import { HB_VAR, claudeConfig, claudeEnv, shellFolder } from './claude-config.mjs';
 import { pathKey } from './node-env.mjs';
 import { git, run } from './util.mjs';
 
@@ -42,7 +42,7 @@ export function workflowPluginsProblem(project, release, plugins, { selection, b
   const key = pathKey(chosen);
   const lookup = chosen[key]?.split(path.delimiter).map((dir) =>
     path.isAbsolute(dir) ? dir : path.resolve(project) + path.sep + dir).join(path.delimiter);
-  const named = namedFolder(config);
+  const named = chosen.CLAUDE_CONFIG_DIR;
   const common = git(project, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   const checkout = common.ok ? path.dirname(common.stdout.trim()) : project;
   const problems = [];
@@ -86,7 +86,8 @@ export function workflowPluginsProblem(project, release, plugins, { selection, b
   }
   const folders = plugins.map((plugin) => plugin.dir).filter(Boolean);
   const message = WORKFLOW_PLUGINS_NOT_READY + ' ' + problems.join('; ') + '. Claude config folder: ' + (config?.dir ?? 'default') + '. '
-    + 'Accept Claude Code workspace trust once in the main checkout ' + JSON.stringify(checkout) + ' under this folder: start '
+    + 'Accept Claude Code workspace trust once in the main checkout ' + JSON.stringify(checkout) + ' under this folder: '
+    + (selection?.configDir && !named ? 'with CLAUDE_CONFIG_DIR unset, ' : '') + 'start '
     + (named ? 'CLAUDE_CONFIG_DIR=' + shellFolder(named) + ' ' : '') + 'claude there and accept its trust dialog. '
     + 'Commit and push ' + folders.map((dir) => '.claude/skills/' + dir + '/').join(', ') + ' to the run base branch ' + JSON.stringify(base || '(none; choose a branch)') + '. '
     + 'Or opt out with archon.workflowPlugins: []. Nothing launched.';

@@ -151,7 +151,7 @@ for (const mode of ['source drift', 'integration drift', 'lost reply']) test('co
   setGitSpawn({
     sleep() {},
     spawn(command, argv, options) {
-      const real = () => spawnSync(command, argv, options);
+      const real = () => spawnSync(command, argv, { ...options, windowsHide: true });
       if (!ledgerPush(command, argv)) return real();
       pushes++;
       if (mode === 'lost reply') assert.equal(real().status, 0);

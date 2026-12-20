@@ -15,7 +15,7 @@ import { report } from '../src/report.mjs';
 import { processStart } from '../src/retrospect.mjs';
 import { statePath } from '../src/names.mjs';
 
-import { hb } from './integrate-helpers.mjs';
+import { hb, fixture as integrateFixture } from './integrate-helpers.mjs';
 import { acquireHeavyCheckSync, ADMITTED_ENV, CUSTODY_ENV, lockDirectory } from '../components/backlog/lib/heavy-checks.mjs';
 
 // Only the isolated CLI fixture takes a slot.
@@ -24,7 +24,7 @@ const skip = process.platform === 'win32';
 const LANE = pathToFileURL(fileURLToPath(new URL('../src/lane.mjs', import.meta.url))).href;
 // The check: it writes `started` with its pid and process group, then exits 0 once `release` exists.
 const BARRIER = `const fs = require('fs'), path = require('path');
-const dir = process.argv[2] || process.env.LANE_BARRIER, release = path.join(dir, 'release');
+const dir = path.join(process.env.LANE_BARRIER, process.argv[1] === 'setup' ? 'setup' : ''), release = path.join(dir, 'release');
 let pgid = null;
 try { const s = fs.readFileSync('/proc/self/stat', 'utf8'); pgid = Number(s.slice(s.lastIndexOf(')') + 2).split(' ')[2]); } catch {}
 fs.writeFileSync(path.join(dir, 'started.tmp'), JSON.stringify({ pid: process.pid, pgid }));
@@ -50,14 +50,17 @@ after(async () => {
 
 // A prepared two-task lane whose one check is the barrier, and laneCheck started on it in a child process.
 function startCheck(cli = false) {
-  const p = fixture();
-  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  const p = cli ? integrateFixture({
+    checkSetup: [process.execPath, '-e', "require(process.env.BARRIER_SCRIPT)", 'setup'],
+    hostCheck: 'node -e "require(process.env.BARRIER_SCRIPT)"',
+  }) : fixture();
+  const prep = lanePrep(p.project, cli ? ['DH-1'] : ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   const dir = path.join(p.root, 'barrier');
   fs.mkdirSync(dir);
   fs.writeFileSync(path.join(p.root, 'barrier.cjs'), BARRIER);
   const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
-  fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ test: `"${process.execPath}" "${path.join(p.root, 'barrier.cjs')}"` }));
+  if (!cli) fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ test: `"${process.execPath}" "${path.join(p.root, 'barrier.cjs')}"` }));
   const code = `import { laneCheck } from ${JSON.stringify(LANE)};
 const r = laneCheck(process.env.LANE_PROJECT);
 console.log(r.lines.join('\\n'));
@@ -67,7 +70,7 @@ process.exit(r.ok ? 0 : 1);`;
   let slot;
   if (cli) {
     fs.mkdirSync(setup);
-    fs.writeFileSync(path.join(shared, 'check-setup.json'), JSON.stringify([process.execPath, path.join(p.root, 'barrier.cjs'), setup]));
+    env.BARRIER_SCRIPT = path.join(p.root, 'barrier.cjs');
     Object.assign(env, { HB_HOME: p.root, HB_HEAVY_CHECKS: '1', HB_TEST_PROC_ROOT: path.join(p.root, 'empty-proc') });
     fs.mkdirSync(env.HB_TEST_PROC_ROOT);
     delete env[ADMITTED_ENV];

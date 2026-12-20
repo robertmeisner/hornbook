@@ -71,10 +71,11 @@ function fixture(mode, name) {
   const file = path.join(dir, 'pid');
   const command = `"${process.execPath}" "${check}" ${mode} "${file}"`;
   fs.writeFileSync(path.join(repo, SHARED, 'checks.json'), JSON.stringify({ test: command }));
-  return { repo, out, file, env: process.env, results: path.join(out, 'checks.json') };
+  return { repo, out, file, env: gateEnv(dir), results: path.join(out, 'checks.json') };
 }
+const gateEnv = dir => ({ ...process.env, HB_HOME: path.join(dir, 'home'), HB_HEAVY_CHECKS: '1' });
 const startGate = (f, { detached = !WINDOWS, env, cmd = process.execPath, args = [GATE, 'checks', f.out] } = {}) =>
-  spawn(cmd, args, { cwd: f.repo, env, stdio: ['pipe', 'ignore', 'ignore'], detached, windowsHide: true });
+  spawn(cmd, args, { cwd: f.repo, env: { ...f.env, ...env }, stdio: ['pipe', 'ignore', 'ignore'], detached, windowsHide: true });
 
 describe('a stop of the gate ends its check', () => {
   test('a stop of the gate group, as hb sends it, leaves neither the running check nor the grandchild it started', async (t) => {
@@ -214,7 +215,7 @@ process.on('SIGTERM', () => {});
 fs.writeFileSync(${JSON.stringify(pidfile)}, JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) }));
 setTimeout(() => {}, 120000);
 `);
-    const gate = spawn(process.execPath, [GATE, 'jev-adjudicate', g.dir], { cwd: g.root, env: { ...process.env, HB_JEV_LAUNCHER: launcher }, stdio: 'ignore', detached: !WINDOWS, windowsHide: true });
+    const gate = spawn(process.execPath, [GATE, 'jev-adjudicate', g.dir], { cwd: g.root, env: { ...gateEnv(dir), HB_JEV_LAUNCHER: launcher }, stdio: 'ignore', detached: !WINDOWS, windowsHide: true });
     t.after(() => endTree(gate));
     const done = exited(gate);
     const launched = await recordOf(pidfile);
@@ -255,7 +256,7 @@ describe('check supervisor grace', { skip: !['linux', 'darwin'].includes(process
     const f = fixture('none', 'empty');
     fs.writeFileSync(path.join(f.repo, SHARED, 'checks.json'), JSON.stringify({ test: [process.execPath, '-e', 'process.exit(0)'] }));
     const began = performance.now();
-    const gate = startGate(f, { env: { ...process.env, HB_TEST_CHECK_GRACE_MS: '30000' } });
+    const gate = startGate(f, { env: { HB_TEST_CHECK_GRACE_MS: '30000' } });
     assert.equal((await exited(gate)).code, 0);
     assert.ok(performance.now() - began < 15000);
     assert.equal(JSON.parse(fs.readFileSync(f.results, 'utf8'))[0].exitCode, 0);
@@ -263,7 +264,7 @@ describe('check supervisor grace', { skip: !['linux', 'darwin'].includes(process
 
   test('a surviving grandchild gets the full grace before group cleanup', async (t) => {
     const f = fixture('orphan', 'grace');
-    const gate = startGate(f, { env: { ...process.env, HB_TEST_CHECK_GRACE_MS: '1500' } });
+    const gate = startGate(f, { env: { HB_TEST_CHECK_GRACE_MS: '1500' } });
     t.after(() => endTree(gate));
     const done = exited(gate).then(({ code }) => ({ code, end: process.hrtime.bigint() }));
     const child = await recordOf(f.file + '.grandchild');

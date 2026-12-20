@@ -1,6 +1,7 @@
 // Heavy checks share a bounded number of slots per machine and user (DH-636). The checks gate and the host integration
 // both read this file, so two copies are shipped byte-identical: components/workflows/.shared (gate.mjs) and
 // components/backlog/lib (src/integrate.mjs and its check supervisor). Node built-ins only.
+import { readPs } from './process-tree.mjs';
 import fs from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import os from 'node:os';
@@ -81,10 +82,18 @@ export function heavyCheckSettings(env = process.env, project) {
   return { limit: DEFAULT_HEAVY_CHECKS, source: 'default', notes };
 }
 
-// Linux reports a process's start time in clock ticks, which tells a live process apart from a different one that
-// later reused its PID. Other platforms have no such identity, so a slot held there is never reclaimed by another run.
-export function processStart(pid) {
-  if (process.platform !== 'linux' || !Number.isInteger(pid) || pid <= 0) return null;
+// Linux gives ticks since boot. macOS lstart resolves seconds, so same-second PID reuse keeps the slot.
+const macPs = process.platform === 'darwin' ? readPs : null;
+export function processStart(pid, ps = macPs) {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
+  if (ps) {
+    const line = ps(['-p', String(pid), '-o', 'state=', '-o', 'lstart=']);
+    const match = line?.trim().match(/^([A-Z]\S*)\s+([A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \d{4})$/);
+    if (!match || /^[ZX]/.test(match[1])) return null;
+    const start = Date.parse(match[2] + ' UTC');
+    return Number.isFinite(start) ? start : null;
+  }
+  if (process.platform !== 'linux') return null;
   try {
     const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
     const fields = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/);
@@ -769,24 +778,36 @@ function isTestRunner(args) {
 // What else ran when a build check was admitted (DH-2304): the other held slots, as { kind, project }, and the test runs on
 // the machine, once per process tree, split by whether they run under a held slot. A process that vanished or whose command
 // line cannot be read is skipped; one whose environment cannot be read counts as outside a slot. null only when the
-// process folder cannot be listed or the system is not Linux. It names no path, command line or environment value.
-export function machineSnapshot({ env = process.env, project = process.cwd(), pid = process.pid } = {}) {
-  if (process.platform !== 'linux') return null;
-  const root = env.HB_TEST_PROC_ROOT || '/proc';
-  let names;
-  try { names = fs.readdirSync(root).filter((name) => /^\d+$/.test(name)); } catch { return null; }
+// process list cannot be read. It names no path, command line or environment value.
+export function machineSnapshot({ env = process.env, project = process.cwd(), pid = process.pid, ps = macPs,
+  environment = (id) => ps(['eww', '-p', String(id), '-o', 'command=']) } = {}) {
   const parents = new Map(), runners = new Map();
-  for (const name of names) {
-    let args;
-    try { args = fs.readFileSync(path.join(root, name, 'cmdline')).toString().split('\0').filter(Boolean); } catch { continue; }
-    try {
-      const stat = fs.readFileSync(path.join(root, name, 'stat'), 'utf8');
-      parents.set(Number(name), Number(stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/)[1]));
-    } catch { /* no parent known: it starts its own tree */ }
-    if (!isTestRunner(args)) continue;
-    let inSlot = false;
-    try { inSlot = fs.readFileSync(path.join(root, name, 'environ')).toString().split('\0').includes(`${ADMITTED_ENV}=1`); } catch {}
-    runners.set(Number(name), inSlot);
+  if (ps && !env.HB_TEST_PROC_ROOT) {
+    const rows = ps(['-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o', 'command=']);
+    if (!rows) return null;
+    for (const row of rows.trim().split('\n')) {
+      const [id, parent, ...args] = row.trim().split(/\s+/);
+      if (!/^\d+$/.test(id)) continue;
+      parents.set(Number(id), Number(parent));
+      if (isTestRunner(args)) runners.set(Number(id), environment(Number(id))?.split(/\s+/).includes(`${ADMITTED_ENV}=1`) ?? false);
+    }
+  } else {
+    if (process.platform !== 'linux' && !env.HB_TEST_PROC_ROOT) return null;
+    const root = env.HB_TEST_PROC_ROOT || '/proc';
+    let names;
+    try { names = fs.readdirSync(root).filter((name) => /^\d+$/.test(name)); } catch { return null; }
+    for (const name of names) {
+      let args;
+      try { args = fs.readFileSync(path.join(root, name, 'cmdline')).toString().split('\0').filter(Boolean); } catch { continue; }
+      try {
+        const stat = fs.readFileSync(path.join(root, name, 'stat'), 'utf8');
+        parents.set(Number(name), Number(stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/)[1]));
+      } catch { /* no parent known: it starts its own tree */ }
+      if (!isTestRunner(args)) continue;
+      let inSlot = false;
+      try { inSlot = fs.readFileSync(path.join(root, name, 'environ')).toString().split('\0').includes(`${ADMITTED_ENV}=1`); } catch {}
+      runners.set(Number(name), inSlot);
+    }
   }
   // This process's own ancestors are not other runs; a runner under another runner belongs to that runner's tree.
   const mine = new Set();

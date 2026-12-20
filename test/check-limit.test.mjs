@@ -218,7 +218,7 @@ test('the two copies are byte-identical, a reused PID is told apart, and the loa
   const hostCopy = fs.readFileSync(path.join(root, 'components/backlog/lib/heavy-checks.mjs'), 'utf8');
   assert.equal(gateCopy, hostCopy);
   const start = processStart(process.pid);
-  if (process.platform === 'linux') {
+  if (process.platform === 'linux' || process.platform === 'darwin') {
     assert.ok(Number.isFinite(start));
     assert.equal(identityGone({ pid: process.pid, start }), false);
     assert.equal(identityGone({ pid: process.pid, start: start + 1 }), true);
@@ -327,7 +327,7 @@ test('a live holder keeps its slot, a reused PID is reclaimed, and an incomplete
       assert.match(done.stderr, /heavy checks: slot 1 admitted after/);
     } finally { stop(waiter.child); }
     let res;
-    if (process.platform === 'linux') {
+    if (process.platform === 'linux' || process.platform === 'darwin') {
       // The same PID with another start time is a different process: the original holder is gone.
       fs.writeFileSync(lockFile, JSON.stringify({ ...held, start: start + 1 }));
       res = runGate(p.repo, p.out, heavyEnv(home, 'run-gate', { HB_TEST_HEAVY_CHECK_WAIT_MS: '5000' }));

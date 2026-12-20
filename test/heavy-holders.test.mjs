@@ -107,3 +107,15 @@ test('a busy process list counts each test run once per tree, by whether it runs
   fs.writeFileSync(file, '');
   assert.equal(machineSnapshot({ env: { ...s.env, HB_TEST_PROC_ROOT: file } }), null);
 });
+
+test('macOS ps counts runner trees and reports only admission counts', () => {
+  const { home } = setup('ps');
+  const ps = (args) => {
+    assert.deepEqual(args, ['-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o', 'command=']);
+    return ' 100 1 node --test\n 101 100 pytest\n 200 1 go test\n 300 1 node --test\n';
+  };
+  const environment = (pid) => pid === 100 ? 'node --test HB_HEAVY_ADMITTED=1 OTHER=2' : null;
+  const options = { env: { HB_HOME: home }, pid: 300, ps, environment };
+  assert.deepEqual(machineSnapshot(options), { holders: [], suites: { inSlots: 1, outside: 1 } });
+  assert.equal(machineSnapshot({ ...options, ps: () => null }), null);
+});

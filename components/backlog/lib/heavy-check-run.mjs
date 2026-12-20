@@ -3,7 +3,8 @@
 // the slot records therefore also names the whole tree. If registration fails, a version-2 check runs unmarked without
 // the slot; a version-1 check is refused if its slot cannot be removed. The host reads
 // the load sample and any note from the handoff file.
-import { spawn, spawnSync } from 'node:child_process';
+import { psGroupMembers } from './process-tree.mjs';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import { ADMITTED_ENV, CUSTODY_ENV, heavyCheckSettings, heavyWorkers, loadAverage, processIdentity, withSlotGuard, WORKERS_ENV } from './heavy-checks.mjs';
@@ -121,14 +122,7 @@ function groupMembers() {
     }
     return members;
   }
-  const res = spawnSync('ps', ['-A', '-o', 'pid=', '-o', 'pgid='], { encoding: 'utf8', windowsHide: true });
-  if (res.status !== 0 || typeof res.stdout !== 'string') return null;
-  const members = [];
-  for (const line of res.stdout.split('\n')) {
-    const [pid, pgid] = line.trim().split(/\s+/).map(Number);
-    if (Number.isInteger(pid) && pid !== process.pid && pgid === process.pid) members.push(pid);
-  }
-  return members;
+  return psGroupMembers();
 }
 
 // Ends what is left of the check's group and exits once it is gone. The check's own status is kept where possible: the

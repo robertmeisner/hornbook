@@ -6,8 +6,8 @@ The Codex route and the confinement are in [Protected code rechecks](runs.md#pro
 
 ## What you need
 
-- Everything [Protected code rechecks](runs.md#protected-code-rechecks) asks of the host: Linux x64, system Python 3, Landlock ABI 6 or later, seccomp, user, mount, PID and IPC namespaces, a clean trusted checkout with the active release committed, and the installed Archon 0.19.0 executable.
-- The installed Archon 0.19.0 Claude provider (`coleam00/Archon/plugins/provider-claude`, protocol 6). Hornbook compares its executable and receipt with the pinned hashes before it stages anything and again while staging.
+- Everything [Protected code rechecks](runs.md#protected-code-rechecks) asks of the host: Linux x64, system Python 3, Landlock ABI 6 or later, seccomp, user, mount, PID and IPC namespaces, a clean trusted checkout with the active release committed, and the installed Archon 0.20.2 executable.
+- The installed Archon 0.20.2 Claude provider (`coleam00/Archon/plugins/provider-claude`, protocol 8). Hornbook compares its executable and receipt with the pinned hashes before it stages anything and again while staging.
 - An installed release whose `hornbook-recheck.review` step is bound to Claude and has no environment key.
 - A **dedicated** Anthropic API key, used for protected reviews only.
 - A trusted Claude executable with an absolute path that only its owner can modify.
@@ -43,7 +43,7 @@ If Anthropic answers the helper with 401 or 403, the helper gives the client a f
 
 ## Limits
 
-- Linux x64 only, Archon 0.19.0 only, one review step bound to Claude or to Codex. Pi and other hosts are refused.
+- Linux x64 only, Archon 0.20.2 only, one review step bound to Claude or to Codex. Pi and other hosts are refused.
 - The offline tests use synthetic keys and a stand-in client. One pin-gated test (`HB_STEP_BOUNDARY_TEST_PIN_DIR`) runs the real pinned Archon and Claude provider plugin in the staged boundary against the stand-in client and a loopback API: the provider takes its client from `CLAUDE_BIN_PATH`, passes its environment through, and the client reaches the helper with the run token. The review's environment sets `IS_SANDBOX=1` for this route only, because the provider refuses a root user otherwise and the boundary's user namespace maps root inside the sandbox.
 - A release that cannot be verified, a dotenv file committed in the trusted checkout, or a failed boundary check refuses before any step starts.
 

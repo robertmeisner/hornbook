@@ -10,9 +10,13 @@ const requireThat = (ok, reason) => { if (!ok) throw new Error(reason); };
 function accepted(model, id, branch) {
   const decision = decisionOf(model, id);
   const verify = decision && countedReceipts(model, id).valid.find(r => r.file === decision.verify);
-  requireThat(verify?.type === 'verify' && verify.integration === branch && verify.checks?.length,
+  requireThat(verify?.type === 'verify' && verify.integration === branch
+    && Array.isArray(verify.checks) && verify.checks.length && verify.checks.every(c => c?.name
+      && (c.exitCode === 0 || (c.exitCode === undefined && c.result === 'pass'))),
     'invalid or incomplete counted verification and acceptance');
   const { base, head } = verify.range;
+  requireThat([base, head, verify.integrated, verify.reviewedHead].every(sha => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)),
+    'incomplete verification range');
   const delta = git(model.root, ['diff', '--raw', '--no-abbrev', '--no-renames', '-z', base, head, '--'], { bytes: true }).out;
   requireThat(delta.length, 'unprovable empty accepted change');
   return { decision, verify, delta };
@@ -30,10 +34,18 @@ export function compare(base, source, shared, files, report, coordinator) {
       incoming.get(id).push(file);
     } else if (!file.startsWith('tasks/') && !file.startsWith('versions/')) omitted.push(`${file}: shared copy kept`);
   }
+  for (const [id, task] of source.tasks) {
+    const old = base.tasks.get(id);
+    if (!incoming.has(id) && old?.raw !== task.raw && task.meta.status === 'DONE' && old?.meta.status !== 'DONE')
+      blocked.push(`${id}: completed card without acceptance evidence`);
+    if (task.sections.notes && task.sections.notes !== old?.sections.notes) omitted.push(`${id}: isolated notes`);
+    if (!incoming.has(id) && old?.version !== task.version) omitted.push(`${id}: isolated task text`);
+  }
   for (const [id, paths] of incoming) {
     const t = shared.tasks.get(id), s = source.tasks.get(id);
     try {
       requireThat(s, 'missing source task');
+      for (const file of paths) requireThat(!files.has(file) || files.get(file) === source.files.get(file), 'conflicting receipt contents');
       const receipts = source.receipts.get(id) ?? [];
       const added = receipts.filter(r => paths.includes(r.file));
       requireThat(added.length === paths.length, 'invalid receipt or task identity');
@@ -56,6 +68,9 @@ export function compare(base, source, shared, files, report, coordinator) {
       }
       requireThat(shared.derived(id).stage === 'READY', 'shared task is no longer READY');
       requireThat(shared.ask.isAncestor(result.verify.integrated, report.integration), 'missing integrated code on shared branch');
+      const taskHead = shared.refs.get(shared.route.ref(`hb/task/${id}`));
+      requireThat([taskHead, report.integration].some(head => head && shared.ask.isAncestor(result.verify.reviewedHead, head)),
+        'reviewed code is missing from shared history');
       requireThat(!(shared.receipts.get(id) ?? []).some(r => !base.files.has(r.file) && !source.files.has(r.file)),
         'conflicting shared receipts');
       const valid = new Set(countedReceipts(source, id).valid.map(r => r.file));
@@ -63,9 +78,7 @@ export function compare(base, source, shared, files, report, coordinator) {
       for (const r of added) {
         requireThat(delivery.has(r.type) && valid.has(r.file), `unsupported or invalid ${r.type} evidence`);
         requireThat(r.file === `receipts/${id}/${stamp(r.at)}-${r.type}-${r.hash.slice(0, 8)}.json`, 'invalid receipt name or content');
-        const text = source.files.get(r.file);
-        requireThat(!files.has(r.file) || files.get(r.file) === text, 'conflicting receipt contents');
-        if (!files.has(r.file)) pending.set(r.file, text);
+        if (!files.has(r.file)) pending.set(r.file, source.files.get(r.file));
       }
       if (!files.has(version)) pending.set(version, snapshot);
       for (const [file, text] of pending) changes.set(file, text);

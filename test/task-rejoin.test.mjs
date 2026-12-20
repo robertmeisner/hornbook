@@ -14,12 +14,18 @@ const args = ['rejoin', '--trusted-source', 'isolated', '--trusted-destination',
 const preview = p => task(p.project, args, { as, cli: true });
 const apply = digest => [...args, '--confirm', digest];
 const offered = p => task(p.project, ['next', '--parallel', '1', '--json'], { as: 'codex:w1' }).tasks;
-const pair = (variant = 'same') => snapshot('rejoin-' + variant, () => {
+const common = () => snapshot('rejoin-base', () => {
   const p = fixtures.tasks(3);
-  const { project, root, remote } = p;
+  const { project } = p;
   for (const id of ['DH-1', 'DH-2', 'DH-3']) makeReady(project, id);
   task(project, ['claim', 'DH-2'], { as: 'codex:w1' });
   advance(project, 'DH-2', 'VERIFY');
+  return p;
+});
+
+const pair = (variant = 'same') => snapshot('rejoin-' + variant, () => {
+  const p = common();
+  const { project, root, remote } = p;
   const source = path.join(root, 'isolated.git');
   git(root, 'clone', '-q', '--bare', remote, source);
   const other = clone(root, source, 'other');
@@ -28,18 +34,20 @@ const pair = (variant = 'same') => snapshot('rejoin-' + variant, () => {
   git(project, 'commit', '-q', '--allow-empty', '-m', 'shared baseline advanced');
   git(project, 'push', '-q', 'origin', 'main');
   for (const dir of [other, project]) {
-    if (dir === other && variant === 'different') {
+    if (dir === other && ['different', 'empty', 'incomplete'].includes(variant)) {
       const base = git(dir, 'rev-parse', 'main');
       const reviewedHead = git(dir, 'rev-parse', 'origin/hb/task/DH-2');
-      fs.writeFileSync(path.join(dir, 'changed'), 'different integration');
-      git(dir, 'add', 'changed');
-      git(dir, 'commit', '-qm', 'independently checked outcome');
+      if (variant !== 'empty') {
+        fs.writeFileSync(path.join(dir, 'changed'), 'different integration');
+        git(dir, 'add', 'changed');
+      }
+      git(dir, 'commit', '-q', '--allow-empty', '-m', 'independently checked outcome');
       git(dir, 'push', '-q', 'origin', 'main');
       const head = git(dir, 'rev-parse', 'HEAD');
       task(dir, ['record', 'DH-2', 'recheck', '--file', writeJsonFile(root, 'check.json',
         { subject: 'code', head, findings: [] })], { as: 'claude:reviewer' });
       task(dir, ['record', 'DH-2', 'verify', '--file', writeJsonFile(root, 'verify.json',
-        { integration: 'main', integrated: head, range: { base, head }, reviewedHead, checks: [{ name: 'test', exitCode: 0 }] })], { as });
+        { integration: 'main', integrated: head, range: { base, head }, reviewedHead, checks: variant === 'incomplete' ? [] : [{ name: 'test', exitCode: 0 }] })], { as });
     }
     advance(dir, 'DH-2', 'DONE');
     task(dir, ['optimise', 'add', '--option', dir === other ? 'isolated' : 'shared', '--effect', 'e', '--evidence', 'r', '--status', 'works'], { as });
@@ -98,6 +106,17 @@ test('refuse conflicting rechecked outcomes despite a common review, with a tran
   assert.match(task(p.project, apply('invalid'), { as, fail: true }), /conflicting accepted changes/);
   assert.equal(ledgerTip(p.remote), before);
 });
+
+for (const [variant, reason] of [['empty', /unprovable empty/], ['incomplete', /incomplete counted verification/]]) {
+  test('refuse ' + variant + ' acceptance beside a valid completion', () => {
+    const p = pair(variant), before = ledgerTip(p.remote);
+    const result = run(p.project, args, { as });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, reason);
+    assert.deepEqual(JSON.parse(result.stdout).transfer, ['DH-1']);
+    assert.equal(ledgerTip(p.remote), before);
+  });
+}
 
 test('refuse missing integrated code, invalid evidence and unrelated ledgers', () => {
   const missing = pair('missing'), tip = ledgerTip(missing.remote);

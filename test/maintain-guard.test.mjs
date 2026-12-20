@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { before, test } from 'node:test';
+import { after, before, test } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { startTimeOf } from './started-pid.mjs';
 import { guard, PATH_PROOFS, slug } from '../components/workflows/.shared/maintain-guard.mjs';
@@ -45,9 +46,22 @@ function processTree(root, pid, cwd) {
   return folder;
 }
 
+const tempKeys = ['TMPDIR', 'TEMP', 'TMP'];
+const savedTemp = tempKeys.map((key) => [key, process.env[key]]);
+after(() => {
+  for (const [key, previous] of savedTemp) {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+  }
+});
+
 let fx;
 before(async () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(TEST_TMP, 'guard-')));
+  // Claude Code session temp folders sit under the system temp folder, which this file points into the fixture.
+  const tmp = path.join(root, 'tmp');
+  fs.mkdirSync(tmp);
+  for (const key of tempKeys) process.env[key] = tmp;
   const procFolder = processTree(root, process.pid, root);
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
@@ -66,9 +80,7 @@ before(async () => {
   git(wt, 'add', '-A');
   git(wt, 'commit', '-qm', 'side');
   const archon = path.join(root, 'archon-ws');
-  // Claude Code session temp folders sit under the system temp folder, which this file points into the fixture.
-  process.env.TMPDIR = path.join(root, 'tmp');
-  const claude = path.join(root, 'tmp', `claude-${process.getuid?.() ?? 0}`);
+  const claude = path.join(tmp, `claude-${process.getuid?.() ?? 0}`);
   const p = {
     old: write(path.join(project, 'build/old/f.txt')),
     recent: write(path.join(project, 'build/recent/f.txt')),
@@ -152,8 +164,11 @@ test('git-safe: an untracked file and a worktree commit on no remote-tracking br
   const nested = [path.join(fx.archon, 'worktrees'), path.join(fx.project, 'build/nest')];
   const result = run([pathDraft(fx.dir(fx.p.untracked)), pathDraft(fx.wt, 'worktrees'), ...nested.map((t) => pathDraft(t, 'worktrees'))]);
   // A folder that holds a checkout is judged by that checkout too, inside a checkout's ignored folder or outside any.
-  assert.match(dropOf(result, nested[0])?.detail ?? JSON.stringify(result.kept), /worktrees\/x.*precious\.txt/);
-  assert.match(dropOf(result, nested[1])?.detail ?? JSON.stringify(result.kept), /nest\/y.*no remote-tracking branch/);
+  assert.equal(dropOf(result, nested[0])?.detail,
+    `checkout ${path.join(nested[0], 'x')} inside: 1 untracked or changed file(s), first: ?? precious.txt`);
+  const detail = dropOf(result, nested[1])?.detail;
+  assert.ok(detail?.startsWith(`checkout ${path.join(nested[1], 'y')} inside: `), detail);
+  assert.match(detail, /no remote-tracking branch/);
   for (const t of nested) assert.equal(dropOf(result, t).reason, 'git-safe');
   const untracked = dropOf(result, fx.dir(fx.p.untracked));
   assert.equal(untracked?.reason, 'git-safe', JSON.stringify(result.dropped));
@@ -164,6 +179,9 @@ test('git-safe: an untracked file and a worktree commit on no remote-tracking br
 });
 
 test('attribution and keep: a folder outside every root is dropped, one that passes all five is kept with each proof', () => {
+  const tmp = path.join(fx.root, 'tmp');
+  assert.equal(os.tmpdir(), tmp);
+  for (const key of tempKeys) assert.equal(process.env[key], tmp, key);
   const kept = [fx.dir(fx.p.old), fx.dir(fx.p.session), fx.dir(fx.p.archonRun)];
   const result = run([pathDraft(fx.dir(fx.p.outside)), pathDraft(fx.dir(fx.p.otherSession), 'agentTemp'),
     pathDraft(fx.project), ...kept.map((t) => pathDraft(t)), pathDraft(fx.p.gitTemp, 'gitTemp')]);

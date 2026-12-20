@@ -104,7 +104,9 @@ node ../hornbook/bin/hb.mjs start --as codex:builder
 node ../hornbook/bin/hb.mjs doctor
 ```
 
-Before `apply`, review the checks and the model choices (`modelSet`) in `hornbook.json`, and check who can access your Git remote: the backlog ledger and task branches are pushed there. Keep workflow state private. Do not push it to GitHub. Use `--local-remote` only when the project has no remote yet. [Getting started](docs/guide/getting-started.md) covers existing projects, a clone of hb for one project, installation choices and accounts.
+Before `apply`, review the checks and the model choices (`modelSet`) in `hornbook.json`, and check who can access your Git remote: the backlog ledger and task branches are pushed there. Use `--local-remote` only when the project has no remote yet. [Getting started](docs/guide/getting-started.md) covers existing projects, a clone of hb for one project, installation choices and accounts.
+
+For [Hornbook itself](docs/guide/maintainers.md#making-a-public-copy-of-mains-history), keep all work on private local filesystem storage from migration start. Never push workflow state to GitHub. Only the coordinator with explicit owner approval may publish reviewed sanitized `main` and release tags to the existing repository.
 
 Then choose a workflow with [which workflow for which job](docs/guide/runs.md#which-workflow-for-which-job), and see what each one does in the [workflow reference](docs/workflows.md).
 

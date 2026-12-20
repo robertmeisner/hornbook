@@ -151,7 +151,9 @@ For example, in Codex, retain the whole `exec_command` result, including its out
 
 ## Private promotion in the Hornbook repository
 
-Keep development activations and routine checks on isolated filesystem staging. Only the coordinator transfers checked daily work to GitHub `codex/hornbook-delivery`. Record its full SHA and GitHub `main` SHA. With separate approval for hosted minutes, run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref codex/hornbook-delivery -f full=true` once on the finished batch.
+Keep development activations and routine checks on isolated filesystem staging.
+
+**The following promotion procedure applies only before migration starts.** Only the coordinator transfers checked daily work to private GitHub `codex/hornbook-delivery`. Record its full SHA and GitHub `main` SHA. With separate approval for hosted minutes, run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref codex/hornbook-delivery -f full=true` once on the finished batch.
 
 Use authenticated `gh` and `node scripts/verify-release.mjs --run <run-id> --delivery <delivery-sha> --main <main-sha>` with the Actions run ID and recorded tips. Require successful suite and smoke steps on Linux, Windows and macOS in one current attempt. Stop on failure or moved refs. Repair locally and repeat full testing on any changed candidate.
 
@@ -191,6 +193,14 @@ The scan (DH-1955) reads the named files and every file under each named folder 
 Each match prints as `<path>:<line>: <category>`, followed by one count line; the matched text is never printed, in output or in errors. Binary files are skipped and counted. The scan exits 1 when anything matched, 0 when nothing did and 2 on an error such as a missing path or an unreadable list. The source checkout is scanned with `--exclude .hornbook --exclude .claude --exclude .agents --exclude .archon` for the generated folders; `hornbook.json` (this machine's account folders, which the profile check needs as absolute paths) and `test/fixtures/probe/jev-acceptance.json` (hash-pinned to a recorded answer) are kept and excluded as well. Scanning the exported candidate's `tree/` with the private list, without those excludes, is the coordinator's step before any publication decision.
 
 ### Making a public copy of main's history
+
+For the existing `robertmeisner/hornbook` repository, this replaces DH-2380. From migration start, stop private promotion and advisory dispatches. Keep all work on private local filesystem storage, including delivery, task, agent and work-in-progress refs, the `hb/backlog` ledger, logs and receipts. Never push workflow state to GitHub.
+
+Before changing visibility, verify a private backup and have an independent reviewer check the exact sanitized copy, including history, tags and binary metadata. Clear all residual sensitive references on GitHub, including old branches, tags, pull requests and their refs. If anything cannot be cleared or verified, keep the repository private. Only the coordinator with explicit owner authorization may publish the reviewed sanitized `main` and release tags. Obtain separate owner approval to change visibility.
+
+Every release still requires an owner-authorized full hosted run on the exact sanitized candidate with successful suite and smoke steps on Linux, Windows and macOS in one current attempt. Stop without this evidence. A changed candidate needs a fresh authorized full run. Advisory results never qualify.
+
+Prepare the copy locally:
 
 ```sh
 node scripts/export-public-history.mjs --map ../private-map.tsv [--public <text>]... . ../hornbook-public.git

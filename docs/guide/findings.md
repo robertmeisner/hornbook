@@ -8,6 +8,8 @@ Continue through the existing authorized workflow-node retry route. A deferred `
 
 `post-fix/<round>/attempt.json` binds the attempt to its run/node, fix/review evidence, checks and process identities. A prior owner and its supervised check group must be provably ended before retry. A live or unknown owner, changed tree or contract, malformed evidence or a conflicting saved review/fix refuses before running checks or replacing evidence; it is not a reason to kill a process or delete artifacts. A directory or missing `checks.json` alone is not proof of interruption.
 
+On Windows, a deferred setup can fail cleanly even when the owner’s start time is unavailable. After a nonzero exit and closed output streams, Hornbook uses a bounded Windows process query to check for the setup process and its children. It binds the failure record and log to the attempt and releases the round lock. Correct only the setup command and retry the same node. Hornbook validates the evidence again under the lock before archiving it. Leave the attempt for investigation if the query fails, cleanup is uncertain, the lock conflicts, or the proof is missing or changed. Older records with an unknown start time alone cannot authorize a retry.
+
 A proven interrupted attempt is retained under `post-fix/<round>.interrupted-<unique-id>/`, including its original partial and setup log bytes. The existing checks runner writes fresh complete evidence under `post-fix/<round>/`. Approval and final checks cannot reuse an incomplete attempt; complete ordinary check failures still follow the normal fix route. Existing setup-failure retry and exact-contract passing reuse remain in force.
 
 ### Weighing findings

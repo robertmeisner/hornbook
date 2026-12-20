@@ -491,7 +491,7 @@ test('DH-1456: a name the release has no workflow for is refused before any supe
   const runLogs = () => fs.readdirSync(path.join(w.project, '.harness')).filter((name) => name.startsWith('last-run-'));
   await t.test('hb run status abc123 is refused with a hint', () => {
     fs.rmSync(w.marker, { force: true });
-    const result = w.invoke(['status', 'abc123']);
+    const result = w.invoke(['status', 'abc123'], { HB_PROC_ROOT: w.root, HB_PROC_START: '1' });
     const output = result.stdout + result.stderr;
     assert.equal(fs.existsSync(w.marker), false, `Archon was invoked: ${output}`);
     assert.deepEqual(runLogs(), [], `a supervisor was started: ${output}`);

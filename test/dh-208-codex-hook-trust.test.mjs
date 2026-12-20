@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import test from 'node:test';
@@ -123,7 +124,9 @@ test('approval is bound to the hook path, command, and Codex home', () => {
   if (process.platform !== 'win32') {
     const oldPath = process.env.PATH;
     process.env.PATH = '';
-    try { assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)'); }
+    // Apple's system Python can predate tomllib. Without a parser trust must stay unknown.
+    const noParser = process.platform === 'darwin' && spawnSync('/usr/bin/python3', ['-c', 'import tomllib']).status !== 0;
+    try { assert.equal(codexHookStatus(project, entries, env), noParser ? 'project hook (trust state unknown)' : 'project hook (trusted)'); }
     finally { if (oldPath === undefined) delete process.env.PATH; else process.env.PATH = oldPath; }
   }
   assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)');

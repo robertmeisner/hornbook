@@ -67,7 +67,9 @@ test('AC 5, AC 6: hb tools announces each missing tool on stderr before download
   writeFile(shim, SHIM);
   const result = spawnSync(process.execPath, [CLI, 'tools', '--project', w.project], {
     cwd: TEST_TMP, encoding: 'utf8', windowsHide: true,
-    env: { ...process.env, HB_HOME: w.home, HB_FETCH_LOG: log, ...preloadEnv(shim, process.env) },
+    env: { ...process.env, HB_HOME: w.home, HB_FETCH_LOG: log,
+      // Model a non-agent caller even on hosts without /proc.
+      HB_PROC_ROOT: w.root, HB_PROC_START: '1', ...preloadEnv(shim, process.env) },
   });
   assert.equal(result.status, 0, result.stderr);
 

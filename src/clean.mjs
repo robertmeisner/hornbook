@@ -146,13 +146,17 @@ function foreignRun(r, own) {
 // is still a failed run in Archon and retires like a blocked one. A failed run recorded interrupted (stopped from outside,
 // DH-1191) retires like a blocked one too, but an interrupted line never checks a completed run (DH-1201). So does a
 // failed run that hb run --retire settled with a complete retired line (DH-1542); a retired line never checks a completed run.
-function verdicts(project) {
+function verdicts(project, latest) {
   const file = statePath(project, 'runs.jsonl');
   const out = new Map();
   if (!exists(file)) return out;
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     let r;
-    try { r = JSON.parse(line); } catch { continue; }
+    try { r = JSON.parse(line); } catch {
+      if (line.trim()) latest?.clear();
+      continue;
+    }
+    if (latest && r?.run) latest.set(r.run, r);
     if (r?.run && ['passed', 'blocked', 'interrupted'].includes(r.verdict)) out.set(r.run, r.verdict === 'passed' && r.outcome === 'refusal-repaired' ? 'repaired' : r.verdict);
     else if (settledRunLine(r)?.verdict === 'retired') out.set(r.run, 'retired');
   }
@@ -162,17 +166,7 @@ const failedRecorded = (verdict) => ['blocked', 'repaired', 'interrupted', 'reti
 
 // Broad cleanup accepts several retirement verdicts. Estimates need positive, current
 // evidence for every owner, including a unique identity across all engine homes.
-function outcomes(project, runs) {
-  const latest = new Map();
-  const file = statePath(project, 'runs.jsonl');
-  if (exists(file)) for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    if (!line.trim()) continue;
-    let row;
-    try { row = JSON.parse(line); } catch { latest.clear(); continue; }
-    if (!row?.run) continue;
-    if (row.retired || row.stopped || row.cancelledBy || row.outcome || !row.verdict) latest.delete(row.run);
-    else latest.set(row.run, row);
-  }
+function outcomes(latest, runs) {
   const seen = new Set();
   for (const r of runs) {
     if (seen.has(r.id)) latest.delete(r.id);
@@ -183,9 +177,13 @@ function outcomes(project, runs) {
     for (const r of used) {
       const row = latest.get(r.id);
       if (!row || typeof r.id !== 'string' || !r.id.trim() || r._fallback || ownerProblem(r) || isOperatorStop(r)) return null;
-      if (r.completed_at && Date.parse(row.at) !== Date.parse(r.completed_at)) return null;
+      if (row.retired || row.stopped || row.cancelledBy || row.outcome || row.operatorStop) return null;
+      if (row.status && row.status !== r.status) return null;
+      if (row.archonStatus && row.archonStatus !== r.status) return null;
+      if (r.completed_at != null && Date.parse(row.at) !== Date.parse(r.completed_at)) return null;
+      if (row.at != null && !Number.isFinite(Date.parse(row.at))) return null;
       if (row.workflow && r.workflow_name && row.workflow !== r.workflow_name) return null;
-      if (row.workingPath && key(row.workingPath) !== key(r.working_path)) return null;
+      if (row.workingPath != null && (typeof row.workingPath !== 'string' || key(row.workingPath) !== key(r.working_path))) return null;
       if (r.status === 'failed' && row.verdict === 'blocked') group = 'failed';
       else if (r.status !== 'completed' || row.verdict !== 'passed') return null;
     }
@@ -200,7 +198,9 @@ function completionChanged(project, item, expected) {
     const used = runs.filter(r => r.working_path && key(r.working_path) === key(item.path));
     const hold = heldReason(holdsOf(project, runs), item.path, item.branch);
     if (hold) return hold;
-    if (owners(used) !== expected || outcomes(project, runs)(used) !== 'successful' || used.some(r => journal(project, r.id))) {
+    const latest = new Map();
+    verdicts(project, latest);
+    if (owners(used) !== expected || outcomes(latest, runs)(used) !== 'successful' || used.some(r => journal(project, r.id))) {
       return 'sharing runs or completion evidence changed since the listing';
     }
     return null;
@@ -581,7 +581,8 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   const { local, origin, defaultBranch } = refs(project);
   const [main, ...others] = worktrees(project);
   const holds = holdsOf(project, runs);
-  const checked = verdicts(project);
+  const latest = !archive && releases ? new Map() : null;
+  const checked = verdicts(project, latest);
   const ledger = origin.get('hb/backlog');
   const tasks = backlog(project, ledger, taskCache);
   phase('backlog');
@@ -669,8 +670,8 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     }
     return route;
   };
-  const estimates = archive ? undefined : { successful: { count: 0, bytes: 0 }, failed: { count: 0, bytes: 0 } };
-  const classify = estimates && outcomes(project, runs);
+  const estimates = !latest ? undefined : { successful: { count: 0, bytes: 0 }, failed: { count: 0, bytes: 0 } };
+  const classify = estimates && outcomes(latest, runs);
   const successful = new Map();
   const byPath = new Map();
   for (const r of runs) if (r.working_path) byPath.set(key(r.working_path), [...(byPath.get(key(r.working_path)) ?? []), r]);
@@ -1202,9 +1203,9 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
   try {
     for (const [n, item] of pending.entries()) {
       progress(`clean: remove ${n + 1}/${pending.length} ${item.kind} ${item.name}`, item);
-      let why = RELEASE_KINDS.includes(item.kind) ? releaseChanged(project, item, needs ??= releaseNeeds())
+      let why = completedWorktreesOnly ? completionChanged(project, item, plan.successful.get(item)) ?? changed(project, item)
+        : RELEASE_KINDS.includes(item.kind) ? releaseChanged(project, item, needs ??= releaseNeeds())
         : item.kind === COPY_KIND ? copyChanged(project, item, copyState ??= readCopyState()) : changed(project, item);
-      if (!why && completedWorktreesOnly) why = completionChanged(project, item, plan.successful.get(item));
       let files = null;
       if (!why && ['branch', 'origin-branch'].includes(item.kind) && keptWorktrees.has(item.name)) why = `its worktree ${keptWorktrees.get(item.name)} was not removed`;
       if (!why) {

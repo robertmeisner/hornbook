@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git } from './backlog-helpers.mjs';
-import { hb, inProcess, outcomeFixture, writeRuns } from './clean-fixture.mjs';
+import { hb, inProcess, outcomeFixture, runId, writeRuns } from './clean-fixture.mjs';
 import { cleanRemove, formatClean } from '../src/clean.mjs';
 
 const narrow = '--completed-worktrees-only';
@@ -43,6 +43,10 @@ test('recheck sharing, verdicts and dirty work after planning', () => {
   for (const change of [
     () => writeRuns(f, [...f.rows, ['ok', 10, 'completed', 'passed']]),
     () => writeRuns(f, f.rows.map(row => row[1] === 2 ? ['ok', 2, 'completed', 'blocked'] : row)),
+    () => writeRuns(f, [...f.rows, ['ok', 10, 'running']]),
+    () => writeRuns(f, [...f.rows, ['missing', 1, 'running']]),
+    () => fs.appendFileSync(path.join(f.project, '.harness/runs.jsonl'), JSON.stringify({ run: runId(2), verdict: 'paused' })),
+    () => fs.writeFileSync(path.join(f.root, 'runs.json'), JSON.stringify({ runs: [], total: 1 })),
     () => fs.writeFileSync(path.join(f.wt('ok'), 'new'), 'keep'),
   ]) {
     writeRuns(f, f.rows);

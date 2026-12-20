@@ -1,18 +1,24 @@
 import { decisionOf } from './acceptance.mjs';
 import { stamp } from './format.mjs';
 import { git } from './ledger.mjs';
-import { countedReceipts, snapshotFile } from './state.mjs';
+import { countedReceipts, decider, snapshotFile } from './state.mjs';
 
 const delivery = new Set(['claim', 'heartbeat', 'run', 'review', 'recheck', 'adjudication', 'verify', 'owner-decision', 'release', 'fast-lane-diff']);
 const requireThat = (ok, reason) => { if (!ok) throw new Error(reason); };
+
+function passingChecks(checks) {
+  return Array.isArray(checks) && checks.length && checks.every(c =>
+    typeof c?.name === 'string' && c.name.trim() && !c.timedOut
+    && (c.result === undefined || c.result === 'pass')
+    && (c.exitCode === 0 || (c.exitCode === undefined && c.result === 'pass')));
+}
 
 // Compare exact before/after blob IDs, modes and paths, including binary and whitespace changes.
 function accepted(model, id, branch) {
   const decision = decisionOf(model, id);
   const verify = decision && countedReceipts(model, id).valid.find(r => r.file === decision.verify);
   requireThat(verify?.type === 'verify' && verify.integration === branch
-    && Array.isArray(verify.checks) && verify.checks.length && verify.checks.every(c => c?.name
-      && (c.exitCode === 0 || (c.exitCode === undefined && c.result === 'pass'))),
+    && passingChecks(verify.checks),
     'invalid or incomplete counted verification and acceptance');
   const { base, head } = verify.range;
   requireThat([base, head, verify.integrated, verify.reviewedHead].every(sha => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha)),
@@ -22,7 +28,7 @@ function accepted(model, id, branch) {
   return { decision, verify, delta };
 }
 
-export function compare(base, source, shared, files, report, coordinator) {
+export function compare(base, source, shared, files, report, authorized) {
   const changes = new Map(), expected = new Map();
   const { branch, blocked, omitted, retained, transfer } = report;
   const incoming = new Map();
@@ -49,18 +55,20 @@ export function compare(base, source, shared, files, report, coordinator) {
       const receipts = source.receipts.get(id) ?? [];
       const added = receipts.filter(r => paths.includes(r.file));
       requireThat(added.length === paths.length, 'invalid receipt or task identity');
+      const prior = t && decisionOf(shared, id);
+      const rejection = countedReceipts(source, id).rejection;
+      requireThat(!(prior && rejection && paths.includes(rejection.receipt)), 'isolated rejection conflicts with shared acceptance');
       if (!added.some(r => r.type === 'owner-decision' && r.outcome === 'accept') && s.meta.status !== 'DONE') {
         omitted.push(`${id}: ${source.derived(id).claim ? 'live claim' : 'unfinished work'}`);
         continue;
       }
       requireThat(t && base.tasks.has(id), 'no common task');
-      requireThat(coordinator(t), 'shared coordinator required');
+      requireThat(authorized(t, 'coordinator', report.actor), 'shared coordinator required');
       requireThat(t.version === s.version && t.version === base.tasks.get(id).version, 'conflicting task versions');
       requireThat(!shared.children.has(id) && !source.children.has(id), 'parent acceptance is outside rejoin');
       const [version, snapshot] = snapshotFile(s);
       requireThat(source.files.get(version) === snapshot && (!files.has(version) || files.get(version) === snapshot), 'missing or conflicting version snapshot');
       const result = accepted(source, id, branch);
-      const prior = decisionOf(shared, id);
       if (prior) {
         requireThat(accepted(shared, id, branch).delta.equals(result.delta), 'conflicting accepted changes');
         retained.push(id);
@@ -76,6 +84,11 @@ export function compare(base, source, shared, files, report, coordinator) {
       const valid = new Set(countedReceipts(source, id).valid.map(r => r.file));
       const pending = new Map();
       for (const r of added) {
+        if (r.type === 'verify') requireThat(passingChecks(r.checks), 'invalid verification checks');
+        if (r.type === 'owner-decision') {
+          // A receipt can pin the isolated default owner. Only shared grants authorize a return.
+          requireThat(authorized(t, 'owner', decider(r).id), 'decision requires shared owner authority');
+        }
         requireThat(delivery.has(r.type) && valid.has(r.file), `unsupported or invalid ${r.type} evidence`);
         requireThat(r.file === `receipts/${id}/${stamp(r.at)}-${r.type}-${r.hash.slice(0, 8)}.json`, 'invalid receipt name or content');
         if (!files.has(r.file)) pending.set(r.file, source.files.get(r.file));

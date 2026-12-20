@@ -1,11 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { sha256 } from '../lib/format.mjs';
-import { BRANCH, git, staleRefs } from '../lib/ledger.mjs';
+import { BRANCH, configEnv, git, gitEnv, setGitEnv, staleRefs } from '../lib/ledger.mjs';
 import { compare } from '../lib/rejoin.mjs';
 import { makeActor } from '../lib/state.mjs';
 import { verifyHistory } from './setup.mjs';
-import { call, coordinatorFor, LEDGER_COMMIT, listedHeads, load, print, routeRef, write } from '../task.mjs';
+import { call, checksNoneDeclaration, checksNoneRefusal, coordinatorFor, roleFor, LEDGER_COMMIT, listedHeads, load, print, routeRef, write } from '../task.mjs';
 
 function local(alias, push = false) {
   if (!/^[\w][\w.-]*$/.test(alias ?? '')) throw new Error('name both trusted private remotes');
@@ -21,8 +22,11 @@ function pins(opts, fetch = false) {
   if (from === to || (call.route.key && trustedSource === 'origin') || trustedDestination !== call.route.alias || local(trustedDestination, true) !== to)
     throw new Error('use distinct private copies and the configured shared workflow destination');
   const read = dir => {
+    // Git rewrites a URL once. Bind a fresh token so the real path cannot be rewritten again.
+    const token = `hb-local-${randomUUID()}:`;
+    const options = { allowFail: true, config: [[`url.${dir}.insteadOf`, token]] };
     const refs = [BRANCH, branch, 'hb/task/*'].map(b => `refs/heads/${b}`);
-    const result = git(call.project, ['ls-remote', '--heads', dir, ...refs], { allowFail: true });
+    const result = git(call.project, ['ls-remote', '--heads', token, ...refs], options);
     const heads = listedHeads(result.out);
     const ledger = heads.get(refs[0]), integration = heads.get(refs[1]);
     if (!result.ok || !ledger || !integration) throw new Error('cannot pin both ledgers and integration branches');
@@ -30,7 +34,7 @@ function pins(opts, fetch = false) {
     if (fetch) {
       const specs = dir === from ? refs.slice(0, 2).concat(tasks.map(([ref]) => ref))
         : [refs[0], `+${refs[1]}:${routeRef(branch)}`];
-      const got = git(call.project, ['fetch', '-q', '--no-tags', '--no-write-fetch-head', '--refmap=', dir, ...specs], { allowFail: true });
+      const got = git(call.project, ['fetch', '-q', '--no-tags', '--no-write-fetch-head', '--refmap=', token, ...specs], options);
       if (!got.ok) throw new Error('cannot fetch pinned local history');
       staleRefs(call.project);
     }
@@ -48,6 +52,11 @@ export default {
       throw new Error('use rejoin --trusted-source REMOTE --trusted-destination REMOTE --integration BRANCH --as ACTOR [--confirm DIGEST]');
     if (call.manifestError) throw call.manifestError;
     const actor = makeActor(opts, call.env);
+    const env = gitEnv();
+    if (env.GIT_ALLOW_PROTOCOL !== undefined && !env.GIT_ALLOW_PROTOCOL.split(':').includes('file'))
+      throw new Error('local Git transport is disabled');
+    setGitEnv(configEnv({ ...env, GIT_ALLOW_PROTOCOL: 'file', GIT_NO_LAZY_FETCH: '1' },
+      [['fetch.recurseSubmodules', 'false'], ['push.recurseSubmodules', 'no']]));
     const pinned = pins(opts, true);
     const unchanged = () => {
       if (JSON.stringify(pins(opts)) !== JSON.stringify(pinned)) throw new Error('remote heads changed, preview again');
@@ -74,9 +83,11 @@ export default {
           throw new Error(`invalid ledger evidence on ${side}, run hb task verify there before rejoining`);
         }
       }
-      const authorized = t => coordinatorFor(shared, t, actor.id);
-      if (![...shared.tasks.values()].some(authorized)) throw new Error('shared coordinator required');
-      const plan = compare(base, source, shared, files, report, authorized);
+      if (![...shared.tasks.values()].some(t => coordinatorFor(shared, t, actor.id))) throw new Error('shared coordinator required');
+      const plan = compare(base, source, shared, files, report, (t, role, id) => roleFor(shared, t, role, id));
+      const none = checksNoneDeclaration();
+      if (none && [...plan.changes.values()].some(text => JSON.parse(text).type === 'verify'))
+        throw new Error(checksNoneRefusal(none));
       if (report.blocked.length) {
         print(opts, report);
         throw new Error(report.blocked.join('; '));

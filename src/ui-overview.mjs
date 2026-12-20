@@ -8,7 +8,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { errorView, listArgs } from './ui-backlog.mjs';
-import { MONTHS, badge, chip, dash, escapeHtml as esc, howLink, label, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
+import { readPreview } from './clean-preview.mjs';
+import { ago, MONTHS, badge, chip, dash, escapeHtml as esc, howLink, label, problems, repeatsBacklog, sign, table, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { overviewHeadline, overviewTrend } from './ui-metrics.mjs';
 import { hasOpenLanding, runLabel } from './ui-own-runs.mjs';
@@ -325,6 +326,17 @@ function quality(readable, open, how, metrics, ctx, signal, self) {
   return `<section class="panel ov-quality" id="quality">${title}${rates}<h3>Trend, last six weeks</h3>${readable.map((p) => trendBlock(p, metrics, ctx, signal)).join('')}</section>`;
 }
 
+async function cleanupPanel(project, now) {
+  const data = await readPreview(project.dir, now);
+  const history = data ? `Saved ${ago(new Date(data.capturedAt).toISOString(), now)}. ` +
+    ['successful', 'failed'].map(name => {
+      const group = data.estimates[name];
+      return `${name}: ${group.count} worktrees (${group.bytes} bytes)`;
+    }).join(' · ') : 'Estimate unavailable.';
+  return `<section class="panel ov-clean"><h2>Worktree space</h2><p>${history}</p>
+    <p>Refresh the estimate in a terminal with <code>hb clean --completed-worktrees-only --save-preview</code>.</p></section>`;
+}
+
 async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const readable = projects.filter((p) => !p.error);
   const unread = projects.filter((p) => p.error).map((p) => `${p.name} cannot be read (${p.error})`);
@@ -376,6 +388,7 @@ ${all ? summary + stagesPanel(readable.flatMap((p, i) => (once(p) ? [[p, lists[i
 ${quiet ? '' : `<section class="panel ov-running" id="running-now">${rowsNow.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${age ? `<p class="ov-none">${age}</p>` : ''}${problems(notes)}${rowsNow.length ? runList('ov-table', RUNNING_COLUMNS, rowsNow, { box: 'ov-scroll', key: 'fold:running', limit: Infinity }) : ''}`
     : oneLine('Running now', how('running-now'), age ? `Nothing running. ${age}` : 'Nothing running.')}</section>`}
 <section class="panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}${failed.length ? `<span class="badge ov-failed-badge">${failed.length} failed · ${open} open</span>` : ''}</h2>${how('done-last-24-hours')}${done.length ? runList('ov-table', COLUMNS, done, { box: 'ov-scroll', key: 'fold:done' }) : '<p class="empty">Nothing done in the last 24 hours.</p>'}${failed.length ? `<div id="failed-attempts" tabindex="-1"><h3>Failed attempts</h3></div>${runList('ov-table ov-failed-table', FAILED_COLUMNS, failed, { box: 'ov-scroll', key: 'fold:failed' })}` : ''}</section>
+${all ? '' : await cleanupPanel(projects[0], ctx.now)}
 ${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}</div><script id="ov-tips">${TRACK_SCRIPT}</script>`;
 }
 
@@ -387,6 +400,7 @@ const OVERVIEW_STYLE = `
 .ov-wait{background:var(--chroma-soft),var(--glass-2);border-radius:var(--radius-sm);opacity:.8}
 table.ov-quality-table td.ov-num>:is(a,span){font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;line-height:inherit}
 table.ov-table td.ov-num,table.ov-summary th:not(:first-child),table.ov-quality-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+.ov-clean code{white-space:normal;overflow-wrap:anywhere}
 table.ov-table .ov-project{color:inherit;font-weight:var(--weight-strong);text-decoration:none}
 table.ov-table .ov-project:hover{color:var(--accent)}
 table.ov-table td.ov-num a{color:var(--accent);font-family:var(--font-title);font-size:var(--text-lg);font-weight:700;text-decoration:none}

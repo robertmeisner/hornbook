@@ -61,6 +61,7 @@ import { refuseShared } from '../src/source-release.mjs';
 import { installRefTools, platformLine } from '../src/tools.mjs';
 import { addComponent, hasUnmanagedOriginPushTarget, initProject, localBareOriginFolders, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
+import { savePreview } from '../src/clean-preview.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { archiveRecords, formatRecords, publicRuns, recordsPlan } from '../src/records-archive.mjs';
 import { agentAuth, checkForceTaken, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
@@ -873,6 +874,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const options = { archive: opts.archive, completedWorktreesOnly: opts['completed-worktrees-only'], progress };
       const r = opts.yes ? cleanRemove(project, { ...options, print: opts.json ? undefined : (s) => console.log(s) })
         : { ...cleanPlan(project, options), removed: [], failed: [] };
+      if (opts['save-preview']) savePreview(project, r.estimates);
       if (opts.json) show(r);
       else if (!opts.yes) console.log(formatClean(r));
       if (r.failed.length) process.exitCode = 1;

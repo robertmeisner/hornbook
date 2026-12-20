@@ -9,7 +9,7 @@ import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 test('project Overview refresh reads only a valid local saved estimate', async t => {
   const f = outcomeFixture();
   const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir: f.project };
-  const ctx = { now: Date.now(), ownRuns: noRuns };
+  const ctx = { now: 0, ownRuns: noRuns };
   const render = () => OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx, projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics });
   assert.match(await render(), /estimate unavailable/i);
   const r = hb(f, ['--completed-worktrees-only', '--save-preview', '--json']);
@@ -21,6 +21,7 @@ test('project Overview refresh reads only a valid local saved estimate', async t
   assert.equal(hb(f, ['--json']).status, 0);
   assert.equal(fs.readFileSync(file, 'utf8'), raw);
   ctx.now = data.capturedAt + 120000;
+  const open = t.mock.method(fs.promises, 'open');
   const write = t.mock.method(fs.promises, 'writeFile');
   const scan = t.mock.method(fs.promises, 'readdir');
   const html = await render();
@@ -32,6 +33,11 @@ test('project Overview refresh reads only a valid local saved estimate', async t
     const page = await render();
     assert.match(page, /estimate unavailable/i);
     assert.doesNotMatch(page, /<script>unsafe/);
+  }
+  assert.ok(open.mock.callCount() > 0);
+  for (const { arguments: [target, flags] } of open.mock.calls) {
+    assert.equal(target, file);
+    assert.equal(flags & (fs.constants.O_WRONLY | fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_TRUNC), 0);
   }
   assert.equal(write.mock.callCount(), 0);
   assert.equal(scan.mock.callCount(), 0);

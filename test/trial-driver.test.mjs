@@ -8,12 +8,15 @@ import { TEST_TMP } from './temp-root.mjs';
 import { OFFLINE_COMPONENTS } from './offline-components.mjs';
 import { parseOptions, trialInvocation, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot, runOfflineTrial, runSandboxedOfflineTrial } from '../src/trial.mjs';
 
-function withIsolatedEnvironment(fn) {
+function withIsolatedEnvironment(fn, { git = false } = {}) {
+  const toolPath = process.env.PATH;
   const saved = { ...process.env };
   try {
     for (const key of Object.keys(process.env)) delete process.env[key];
+    if (git && toolPath !== undefined) process.env.PATH = toolPath;
     return fn();
   } finally {
+    for (const key of Object.keys(process.env)) delete process.env[key];
     Object.assign(process.env, saved);
   }
 }
@@ -660,7 +663,7 @@ test('a tracked parent edit remains proven when its free-form diff is omitted', 
   const retained = JSON.parse(fs.readFileSync(path.join(output, row.snapshots.parent_after)));
   assert.notEqual(retained.changes.files[0].before.hash, retained.changes.files[0].after.hash);
   assert.ok(!JSON.stringify(retained).includes('private after'));
-}));
+}, { git: true }));
 
 test('an Archon-only row cannot substitute for the selected provider and its accounting', () => withIsolatedEnvironment(() => {
   const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };

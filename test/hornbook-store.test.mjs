@@ -283,24 +283,34 @@ test('the standalone session hook refuses a relative store link through an alias
   assert.equal(fs.readFileSync(mark, 'utf8'), 'keep');
 });
 
-test('record deletion refuses dot-dot after a nested store link', () => {
+test('record deletion refuses nested store links through an alias (dot-dot on POSIX)', () => {
   const root = path.join(TEST_TMP, 'nested-dotdot'), home = path.join(root, 'home'), outside = path.join(root, 'outside');
   const project = path.join(outside, 'nested-project'), state = path.join(project, '.hornbook');
   const tools = path.join(home, '.hornbook', 'tools');
-  fs.mkdirSync(state, { recursive: true }); fs.mkdirSync(path.join(outside, 'target'), { recursive: true });
-  fs.mkdirSync(path.join(home, '.hornbook'), { recursive: true });
-  fs.mkdirSync(path.join(home, 'nested-project', '.hornbook'), { recursive: true });
+  const decoy = path.join(home, 'nested-project', '.hornbook', 'tool');
+  const alias = path.join(home, 'alias');
+  fs.mkdirSync(state, { recursive: true });
+  fs.mkdirSync(path.dirname(tools), { recursive: true });
+  fs.mkdirSync(path.dirname(decoy), { recursive: true });
   fs.writeFileSync(path.join(state, 'tool'), 'keep');
-  fs.writeFileSync(path.join(home, 'nested-project', '.hornbook', 'tool'), 'decoy');
-  linkDir(path.join(outside, 'target'), path.join(home, 'alias'));
-  fs.symlinkSync('../alias/../nested-project/.hornbook', tools, 'dir');
+  fs.writeFileSync(decoy, 'decoy');
+  if (process.platform === 'win32') {
+    // Windows collapses alias/.. before following the junction.
+    linkDir(outside, alias);
+    linkDir(path.join(alias, 'nested-project', '.hornbook'), tools);
+  } else {
+    fs.mkdirSync(path.join(outside, 'target'));
+    linkDir(path.join(outside, 'target'), alias);
+    fs.symlinkSync('../alias/../nested-project/.hornbook', tools, 'dir');
+  }
   assert.equal(fs.realpathSync.native(path.join(tools, 'tool')), fs.realpathSync.native(path.join(state, 'tool')));
-  assert.throws(() => assertStoreSeparate(project, home, { inspectStore: true }), /overlap/);
+  assert.throws(() => assertStoreSeparate(project, home, { inspectStore: true }), { code: 'HB_STORE_OVERLAP', message: /overlap/ });
   const cli = path.resolve(import.meta.dirname, '../bin/hb.mjs');
   const result = spawnSync(process.execPath, [cli, 'uninstall', '--remove-records', '--project', project], { env: { ...process.env, HB_HOME: home }, encoding: 'utf8', windowsHide: true });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /overlap/);
+  assert.match(result.stderr, /and project state .* overlap;/);
   assert.equal(fs.readFileSync(path.join(state, 'tool'), 'utf8'), 'keep');
+  assert.equal(fs.readFileSync(decoy, 'utf8'), 'decoy');
 });
 
 test('record deletion refuses store links into project state', () => {

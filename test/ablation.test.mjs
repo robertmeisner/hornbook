@@ -27,7 +27,7 @@ function snapshot(dir) {
   const out = {};
   const visit = (rel) => {
     for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
-      const child = path.join(rel, e.name);
+      const child = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) visit(child);
       else out[child] = fs.readFileSync(path.join(dir, child)).toString('base64');
     }
@@ -81,6 +81,7 @@ test('plan: one variant per item with only that item absent; the project is unch
   assert.deepEqual(snapshot(project), before);
 
   const instructionFiles = Object.keys(before).filter((f) => f === 'AGENTS.md' || /^\.(claude|agents)\/skills\/hb-/.test(f));
+  assert.equal(instructionFiles.length, 5);
   for (const v of plan.variants) {
     const meta = JSON.parse(fs.readFileSync(path.join(out, v.folder, 'variant.json'), 'utf8'));
     assert.equal(meta.item, v.id);
@@ -92,6 +93,7 @@ test('plan: one variant per item with only that item absent; the project is unch
       expected[f] = before[f];
     }
     if (!skill) {
+      assert.deepEqual(meta.removed, []);
       const section = { 'agents:workflows-are-mandatory': SECTIONS.one, 'agents:test-files': SECTIONS.two, 'agents:costs': SECTIONS.three }[v.id];
       expected['AGENTS.md'] = Buffer.from(AGENTS.replace(section, '')).toString('base64');
     } else {

@@ -1,3 +1,4 @@
+import { historicalRevision, retainedHost } from './historical-revision.mjs';
 import { OLD_WORKFLOW_LAYOUT } from '../src/names.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -37,7 +38,7 @@ test('current CLI records a historical failed task with committed and uncommitte
   }
   const historical = path.join(root, 'historical-source');
   fs.mkdirSync(historical);
-  const revision = git(process.cwd(), 'rev-parse', 'cd9b31de06c87ee1fa6d298940bd2ea3bf4fe6d1');
+  const revision = historicalRevision(process.cwd(), retainedHost);
   const archive = spawnSync('git', ['archive', revision, 'bin', 'src', 'components/backlog/lib', 'package.json'], { cwd: process.cwd(), maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   assert.equal(archive.status, 0, String(archive.stderr));
   const unpack = spawnSync('tar', ['-xf', '-', '-C', historical], { input: archive.stdout, windowsHide: true });

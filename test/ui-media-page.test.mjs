@@ -23,13 +23,17 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
   a.save();
   fs.unlinkSync(path.join(f.dir, a.items[1].location));
   const b = kept(f, 2, { [name]: wav, 'movie.mp4': Buffer.from('000000146674797069736f6d000000006d703432', 'hex') });
+  const hidden = kept(f, 3, { 'draft.png': png });
+  hidden.items[0].preview = false;
+  hidden.save();
   const mixed = await page(f.url, run(1));
   assert.ok(panel(mixed).includes('still.png'), 'good image beside missing selection');
   assert.match(panel(mixed), /missing.png[\s\S]*Unavailable/i);
   assert.doesNotMatch(panel(mixed), /secret|private/);
   assert.ok(mixed.indexOf('id="featured-results"') < mixed.indexOf('id="artifacts"'));
   assert.ok(mixed.includes(run(1) + '/artifact/notes/plan.md'));
-  await page(f.url, run(1) + '/artifact/notes/plan.md');
+  assert.match(await page(f.url, run(1) + '/artifact/notes/plan.md'), /<h2>Plan Heading<\/h2>/);
+  assert.deepEqual(Buffer.from(await (await fetch(a.url(a.items[0]))).arrayBuffer()), png);
   fs.renameSync(path.join(f.ws, 'artifacts/runs'), path.join(f.root, 'cleaned'));
   for (const [n, own, other] of [[1, 'still.png', name], [2, name, 'still.png']]) {
     const html = panel(await page(f.url, run(n)));
@@ -38,7 +42,8 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
   assert.equal(panel(await page(f.url, run(3))), '');
   const gallery = panel(await page(f.url, task));
   for (const text of ['Featured results', 'still.png', name, run(1), run(2), '<video', '<audio', a.url(a.items[0]).pathname, b.url(b.items[0]).pathname]) assert.ok(gallery.includes(text), text);
-  assert.doesNotMatch(gallery, /autoplay|secret|private/i);
+  assert.match(gallery, /Featured results[^()]*\(4\)/);
+  assert.doesNotMatch(gallery, /autoplay|secret|private|draft.png/i);
   assert.equal((await fetch(a.url(a.items[0]))).status, 200);
 
   const { binary, reason } = findBrowser();

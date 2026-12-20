@@ -89,6 +89,7 @@ test('only journal-bound preserved media serves verified bytes, including seeks'
     fs.unlinkSync(target);
     fs.renameSync(moved, target);
   }
-  await refused(new URL(url(first).href.replace(ID(2), ID(99))));
+  const unrecorded = kept(f, 99, { [first.path]: png });
+  await refused(unrecorded.url(unrecorded.items[0]));
   assert.equal((await fetch(url(first))).status, 200);
 });

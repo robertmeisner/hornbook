@@ -12,7 +12,7 @@ const native = (process.platform === 'win32' ? 'windows' : process.platform) + '
 function fails(target, reason, options = {}) {
   const out = fs.mkdtempSync(path.join(TEST_TMP, 'empty output '));
   const result = spawnSync(process.execPath, [...(options.args ?? []), builder, target, out], {
-    cwd: TEST_TMP, encoding: 'utf8', env: { ...process.env, ...options.env },
+    windowsHide: true, cwd: TEST_TMP, encoding: 'utf8', env: { ...process.env, ...options.env },
   });
   assert.equal(result.status, 1, result.stderr);
   assert.match(result.stderr, reason);
@@ -39,8 +39,8 @@ test('refuses incomplete npm payloads and reports compiler failures without chec
   fs.writeFileSync(stub, `
     const cp = require('node:child_process');
     const run = cp.execFileSync;
-    cp.execFileSync = (tool, args, options) => {
-      if (tool !== 'go') return run(tool, args, options);
+    cp.execFileSync = function execFileSync(tool, args, options) {
+      if (tool !== 'go') return run.call(this, tool, args, options);
       if (args[0] !== 'build' || !args.includes('-trimpath') || !args.includes('-buildvcs=false')
           || options.env.CGO_ENABLED !== '0' || options.env.GOPROXY !== 'off') throw Error('bad go invocation');
       throw Error('fixture compiler failed');

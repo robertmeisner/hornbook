@@ -198,8 +198,9 @@ const activeReleaseOf = (project) => { try { return readActive(project).release 
 // DH-2217: the monitor and monitor.json live in the primary checkout, so every release comparison reads its active release.
 const primaryRelease = (project) => { try { return activeReleaseOf(primaryOf(project)); } catch { return null; } };
 // The release's check limit, or an hour when it cannot be read.
-function limitsOf(project) {
-  try { return { checkSeconds: checkExecution(project, activeReleaseOf(project))?.limitSeconds ?? 3600 }; } catch { return { checkSeconds: 3600 }; }
+export function pumpLimits(project) {
+  // Only the limit is needed. Skip the Node version subprocess on Bun.
+  try { return { checkSeconds: checkExecution(project, activeReleaseOf(project), { bun: false })?.limitSeconds ?? 3600 }; } catch { return { checkSeconds: 3600 }; }
 }
 // The runs and the lane as the monitor needs them: each run's own Archon status from every known home's run list, read
 // without saving a listing and without any run's detail, and the lane's stage. { runs, lane, unavailable } as
@@ -300,7 +301,7 @@ function verifiedHolds(known, last) {
 // A caller that injects only now gets now as the process clock too, so it sees no pause.
 export async function monitorLoop(project, {
   activeRelease = () => primaryRelease(project), restart = null, hbCode = installedHb,
-  io = defaultIo, every = MINUTE, ticks = Infinity, signal, limits = limitsOf(project), now = Date.now,
+  io = defaultIo, every = MINUTE, ticks = Infinity, signal, limits = pumpLimits(project), now = Date.now,
   processNow = now === Date.now ? () => performance.now() : now,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = console.log,
   append = (event) => appendEvent(project, event, { now: () => new Date(now()).toISOString() }),
@@ -583,7 +584,7 @@ export async function stopMonitor(project, { waitMs = 15000, answerMs = 60000 } 
 
 // hb monitor status: whether a monitor answers, and the pump's state classified here, with the last completed cycle and
 // the last delivery output.
-export async function monitorStatus(project, { io = defaultIo, now = Date.now(), limits = limitsOf(project) } = {}) {
+export async function monitorStatus(project, { io = defaultIo, now = Date.now(), limits = pumpLimits(project) } = {}) {
   const answer = await askMonitor(project);
   let monitor = { state: 'not running' };
   // DH-2258: the pauses a running monitor recorded, read also while it is busy in the read that follows a wake.

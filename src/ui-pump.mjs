@@ -2,7 +2,7 @@
 // without the Archon run read (the line names only running, stopped or unknown, so it needs no runs in flight).
 import { readJson } from './util.mjs';
 import { statePath } from './names.mjs';
-import { classifyPump, monitorStatus, probePump, readStatusFile } from './pump-monitor.mjs';
+import { classifyPump, monitorStatus, probePump, pumpLimits, readStatusFile } from './pump-monitor.mjs';
 import { economyStartWords } from './pump-economy.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
@@ -31,7 +31,7 @@ export async function landingPump(dir, now) {
   try {
     const status = readJson(statePath(dir, 'monitor', 'pump-status.json'), null);
     const holder = await probePump(dir);
-    const { state } = classifyPump(status, holder, null, {}, now);
+    const { state } = classifyPump(status, holder, null, pumpLimits(dir), now);
     if (state === 'stopped') return 'stopped';
     if (!['working', 'idle', 'quota-held'].includes(state) || !Number.isSafeInteger(holder?.pid) || holder.pid <= 0
       || holder.pid !== status?.pid || !['starting', 'cycle', 'sleeping'].includes(status.phase)

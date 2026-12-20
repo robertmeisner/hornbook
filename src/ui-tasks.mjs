@@ -292,7 +292,7 @@ function taskPane(project, id, read, ctx, href, { live, close = false } = {}) {
 ${live ? `<div data-live="pane-run"><span data-key="pane-run" style="display:contents">${liveLine(project, live.get(show.id), now)}</span></div>` : ''}${factsRow(project, show, href)}
 <p class="pane-actions"><a class="stable-link" href="${esc(stable)}" title="${esc(stable)}">Copy link</a><a class="connections-link" href="${esc(href({ task: show.id, layout: 'links' }))}">Links</a>${close ? `<a class="pane-close" href="${esc(href({ task: null }))}">Close</a>` : ''}</p></header>
 <div class="detail">
-${featured(project, journal, show.id)}
+${loading || ctx?.loading ? '' : featured(project, journal, show.id)}
 <section><h2>Description</h2>${how('description')}${description}</section>
 ${optional.filter(([, , html]) => html).map(([heading, , html, anchor]) => `<section><h2>${heading}</h2>${anchor ? how(anchor) : ''}${html}</section>`).join('\n')}
 ${emptyLine}

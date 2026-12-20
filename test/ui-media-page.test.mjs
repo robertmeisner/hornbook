@@ -4,6 +4,8 @@ import path from 'node:path';
 import test from 'node:test';
 import '../src/ui.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
+import { TASKS_VIEW } from '../src/ui-tasks.mjs';
+import { LIMITS } from '../src/ui-workflows.mjs';
 import { LIVE_MS } from '../src/ui-live.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { detailFixture, ID } from './ui-run-detail-helpers.mjs';
@@ -15,10 +17,11 @@ const run = n => '/p/shop/workflows/run/' + ID(n);
 const panel = html => html.match(/<section [^>]*id="featured-results"[\s\S]*?<\/section>/)?.[0] ?? '';
 
 test('featured results survive cleanup, stay outside live swaps and coexist with text artifacts', async t => {
-  const f = await detailFixture();
+  const f = await detailFixture({ limits: { ...LIMITS, paneWaitMs: 60000 } });
   t.after(f.close);
   const name = 'long'.repeat(40) + '.wav';
-  const a = kept(f, 1, { 'still.png': png, 'missing.png': png, 'references/secret.png': png, 'private.png': png });
+  const a = kept(f, 1, { 'still.png': png, 'missing.png': png, 'references/secret.png': png, 'private.png': png,
+    'ReFeReNcEs/secret-case.png': png, 'REFERENCES\\secret-separator.png': png });
   a.items[3].preview = false;
   a.save();
   fs.unlinkSync(path.join(f.dir, a.items[1].location));
@@ -40,6 +43,23 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
     assert.ok(html.includes(own) && !html.includes(other));
   }
   assert.equal(panel(await page(f.url, run(3))), '');
+  const project = { dir: f.dir, key: 'shop', name: 'Shop', ledger: 'fixture' };
+  const answers = { list: { tasks: [] }, show: { id: 'DH-1', meta: {}, sections: {} }, findings: { advice: [] }, history: { history: [] } };
+  for (const pending of ['history', 'findings', 'startup', null]) {
+    const held = Promise.withResolvers();
+    const html = await TASKS_VIEW.route({
+      project, parts: ['p', 'shop', 'task', 'DH-1'], query: new URLSearchParams('layout=list'),
+      ctx: { loading: pending === 'startup', limits: { paneWaitMs: 0 } },
+      read: async (_, [command, id]) => {
+        if (command !== 'list') assert.equal(id, 'DH-1');
+        if (command === pending) await held.promise;
+        return answers[command];
+      },
+    });
+    held.resolve();
+    assert.equal(html.includes('<meta http-equiv="refresh"'), Boolean(pending));
+    assert.equal(panel(html).includes('<audio'), !pending, pending ?? 'ready');
+  }
   const gallery = panel(await page(f.url, task));
   for (const text of ['Featured results', 'still.png', name, run(1), run(2), '<video', '<audio', a.url(a.items[0]).pathname, b.url(b.items[0]).pathname]) assert.ok(gallery.includes(text), text);
   assert.match(gallery, /Featured results[^()]*\(4\)/);

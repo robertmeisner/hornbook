@@ -54,6 +54,7 @@ test('protected admission checks both protocol 8 providers against the staged Ar
     fs.symlinkSync(path.join(source, 'plugins', name), path.join(plugins, name));
     const receipt = JSON.parse(fs.readFileSync(preparedProviderReceipt('0.20.2', provider)));
     const dir = path.join(plugins, 'installed', receipt.id);
+    fs.mkdirSync(dir, { recursive: true });
     writeJsonFile(dir, 'receipt.json', receipt);
     const admit = () => boundaryAdmission({ release: { tools: { archon: builtTool } }, releaseDir: root,
       steps: [{ node: 'review', provider }], env, enforce: () => true });

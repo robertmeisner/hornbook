@@ -5,6 +5,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
+import { thawWorkflowSources } from './archon-fixtures.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git, writeJsonFile } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeWorkflows } from './release-fixture.mjs';
@@ -14,7 +15,7 @@ import { doctor, printDoctor } from '../src/doctor.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { importHost } from '../src/host.mjs';
 import { lockFingerprint } from '../src/resolve.mjs';
-import { boundaryAdmission, boundaryCommand, boundaryLine, boundaryRunEnv, finishBoundary, probeBoundary, stageBoundary } from '../src/step-boundary.mjs';
+import { boundaryAdmission, boundaryCommand, boundaryLine, boundaryRunEnv, boundaryStartArgs, finishBoundary, probeBoundary, stageBoundary } from '../src/step-boundary.mjs';
 import { CLAUDE_BIN_VAR, KEY_VAR, keyHelperCount, startKeyHelper } from '../src/step-boundary-claude.mjs';
 import { hashFile, sha256, walk } from '../src/util.mjs';
 
@@ -526,7 +527,8 @@ test('the real pinned Archon and Claude plugin reach the confined client through
   const api = await upstream();
   const helper = await startKeyHelper({ dir: boundary.dir, key: KEY, upstream: api.url });
   t.after(() => { helper.close(); api.close(); });
-  const args = ['/tools/archon', 'workflow', 'run', 'hornbook-recheck', '--folder', '--workflow-source', '/input', 'DH-1 code deadbeef --hb-protected-recheck'];
+  t.after(() => thawWorkflowSources(boundary.root));
+  const args = boundaryStartArgs('DH-1 code deadbeef --hb-protected-recheck');
   const run = await inside(boundary, helper, args, '', {}, 60000);
   const log = fs.existsSync(path.join(boundary.root, 'tmp/client.log')) ? fs.readFileSync(path.join(boundary.root, 'tmp/client.log'), 'utf8') : '';
   assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}\n${log}`);

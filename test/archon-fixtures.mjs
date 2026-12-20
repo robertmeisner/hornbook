@@ -50,3 +50,12 @@ export function writeProviderReceipt(home, id, tag) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'receipt.json'), JSON.stringify({ descriptor: { id }, tag }));
 }
+
+// Archon 0.20 freezes source snapshots. Allow the test root's exit hook to remove them.
+export function thawWorkflowSources(root) {
+  for (const entry of fs.readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory() && entry.parentPath.includes('/workflow-source/store')) {
+      fs.chmodSync(path.join(entry.parentPath, entry.name), 0o700);
+    }
+  }
+}

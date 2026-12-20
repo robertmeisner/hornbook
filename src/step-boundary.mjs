@@ -25,7 +25,7 @@ const cleanEnv = {
 };
 const sharedEnv = {
   ...cleanEnv, PATH: '/tools:/usr/bin:/bin', HOME: '/home',
-  ARCHON_HOME: '/archon', TMPDIR: '/tmp',
+  ARCHON_HOME: '/archon', USER: 'hb-review', TMPDIR: '/tmp',
   HB_STEP_BOUNDARY_SELECTION: '/input/selection.json', HB_READONLY: '1',
   GIT_OPTIONAL_LOCKS: '0', GIT_OBJECT_DIRECTORY: '/tmp/objects', GIT_ALTERNATE_OBJECT_DIRECTORIES: '/work/.git/objects',
 };
@@ -385,6 +385,14 @@ export function stageBoundary(project, launch, approved, selection, baseline, pi
   if (sha256(signIn) !== approved.auth.digest) throw new Error('the dedicated sign-in changed during staging');
   fs.writeFileSync(auth, signIn, { mode: 0o600 });
   return { dir, root, baseline, state, selection };
+}
+
+// Register only the private folder and follow the run inside the same PID namespace.
+export function boundaryStartArgs(message) {
+  return ['/bin/sh', '-ec', `
+    /tools/archon project add --folder --path /work --name work --json >/dev/null
+    exec /tools/archon workflow try --workflow hornbook-recheck --project work --source /input --message "$1" --no-queue
+  `, 'hb', message];
 }
 
 export function boundaryStatus(boundary, run, ...args) {

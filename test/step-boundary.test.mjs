@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { preparedProviderHome, preparedProviderReceipt } from './archon-fixtures.mjs';
+import { thawWorkflowSources, preparedProviderHome, preparedProviderReceipt } from './archon-fixtures.mjs';
 import { sharedWorkflowFile } from '../src/names.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { commitOnTaskBranch, fixtures, git, task, writeJsonFile } from './backlog-helpers.mjs';
@@ -175,7 +175,7 @@ else:
 `;
 
 // Only the model server is synthetic. The workflow, gates, Archon and its provider are the shipped versions.
-const appServer = (metered) => String.raw`#!/usr/bin/env node
+const appServer = (metered, archonHome) => String.raw`#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
 const rl = require('node:readline');
@@ -200,7 +200,7 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
     const turn = {id: 'offline-turn', status:'inProgress', items:[], error:null};
     answer({turn});
     const git = (...args) => execFileSync('git', args, {cwd, encoding: 'utf8', windowsHide:true});
-    const root = process.env.ARCHON_HOME;
+    const root = cwd === '/work' ? '/archon' : ${JSON.stringify(archonHome)};
     const runDir = fs.readdirSync(path.join(root, 'workspaces'), {recursive:true, withFileTypes:true})
       .filter((entry) => entry.isFile() && entry.name === 'selection.json').map((entry) => entry.parentPath)
       .find((p) => !fs.existsSync(path.join(p, 'inventory.json')));
@@ -282,7 +282,7 @@ function installRuntime(root, metered) {
   for (const dir of [ordinary, profile, path.dirname(codex)]) fs.mkdirSync(dir, { recursive: true });
   writeJsonFile(ordinary, 'auth.json', { label: 'ordinary', OPENAI_API_KEY: 'synthetic-ordinary' });
   writeJsonFile(profile, 'auth.json', { label: 'dedicated', OPENAI_API_KEY: 'synthetic-dedicated' });
-  fs.writeFileSync(codex, appServer(metered), { mode: 0o700 });
+  fs.writeFileSync(codex, appServer(metered, archonHome), { mode: 0o700 });
   const env = { ...process.env, HB_HOME: hbHome, HOME: home, ARCHON_HOME: archonHome, CODEX_HOME: ordinary,
     ARBITRARY_SENTINEL: 'synthetic', HB_STEP_BOUNDARY_CODEX_HOME: profile, HB_STEP_BOUNDARY_CODEX_BIN: codex,
     PATH: `${path.dirname(codex)}:${process.env.PATH}` };
@@ -329,8 +329,9 @@ function installRelease(project, env) {
   importHost(ROOT, builder, env);
 }
 
-function prepareFixture({ metered = true } = {}) {
+function prepareFixture(t, { metered = true } = {}) {
   const { root, project } = fixtures.claimed();
+  t.after(() => thawWorkflowSources(root));
   const { env, binary, ordinary } = installRuntime(root, metered);
   const version = spawnSync(binary, ['--version'], { env, encoding: 'utf8', windowsHide: true });
   assert.match(version.stdout, new RegExp(tool.version.replaceAll('.', '\\.')));
@@ -407,7 +408,7 @@ function prepareFixture({ metered = true } = {}) {
 test('pinned offline provider compares ordinary and protected inventories and confirms the exact protected head', { skip: !PIN_DIR }, (t) => {
   assert.equal(`${process.platform}-${process.arch}`, 'linux-x64');
   assert.equal(probeBoundary(), true);
-  const { root, env, hb, marker, head, start, inspect, confirm, reads, artifactsFor, project } = prepareFixture({ metered: false });
+  const { root, env, hb, marker, head, start, inspect, confirm, reads, artifactsFor, project } = prepareFixture(t, { metered: false });
   const unavailable = [hb(['doctor', '--json'], { HB_STEP_BOUNDARY_CODEX_HOME: '' }),
     hb(['run', ...TARGET, FLAG, '--preflight'], { HB_STEP_BOUNDARY_CODEX_HOME: '' }),
     hb(['run', ...TARGET, FLAG], { HB_STEP_BOUNDARY_CODEX_HOME: '' })];
@@ -547,14 +548,16 @@ function waitForFile(file) {
       watcher.close();
       resolve();
     };
-    const watcher = fs.watch(path.dirname(file), found);
+    let parent = path.dirname(file);
+    while (!fs.existsSync(parent)) parent = path.dirname(parent);
+    const watcher = fs.watch(parent, { recursive: true }, found);
     const timer = setTimeout(() => { watcher.close(); reject(new Error(`fixture did not produce ${path.basename(file)}`)); }, 10000);
     found();
   });
 }
 
-test('authoritative selection changes refuse both confirmations and suppress a protected proposal before inspection', { skip: !PIN_DIR }, async () => {
-  const { root, project, head, hb, start, inspect, confirm } = prepareFixture();
+test('authoritative selection changes refuse both confirmations and suppress a protected proposal before inspection', { skip: !PIN_DIR }, async (t) => {
+  const { root, project, head, hb, start, inspect, confirm } = prepareFixture(t);
   const ordinary = start(false);
   const ordinaryDigest = inspect(ordinary);
   const inspected = start();
@@ -590,8 +593,8 @@ test('authoritative selection changes refuse both confirmations and suppress a p
   assert.equal(git(project, 'ls-remote', 'origin', 'refs/heads/hb/backlog'), ledger);
 });
 
-test('hb cancels a held protected review and ends its own PID namespace', { skip: !PIN_DIR }, async () => {
-  const { project, hb, start } = prepareFixture();
+test('hb cancels a held protected review and ends its own PID namespace', { skip: !PIN_DIR }, async (t) => {
+  const { project, hb, start } = prepareFixture(t);
   git(project, 'switch', '-q', 'work-DH-1');
   fs.appendFileSync(path.join(project, 'selected.txt'), 'hold review\n');
   git(project, 'commit', '-qam', 'hold fixture review');

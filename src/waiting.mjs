@@ -82,7 +82,9 @@ function integrationRows(project, listing, index, tracked, now, recording = id =
     if (currentWorkflow(r.workflow_name) === INTEGRATE && (index.has(r.id) || tracked.get(r.id)?.integration)) candidates.set(r.id, r);
   }
   for (const [id, old] of tracked) {
-    if (old.integration && old.state !== 'done' && !candidates.has(id)) candidates.set(id, { id, workflow_name: old.workflow, status: old.engine });
+    if (old.integration && old.state !== 'done' && !candidates.has(id)) {
+      candidates.set(id, { id, workflow_name: old.workflow, status: old.engine });
+    }
   }
   for (const [id, r] of candidates) {
     const old = tracked.get(id);
@@ -95,7 +97,7 @@ function integrationRows(project, listing, index, tracked, now, recording = id =
     const base = { id, workflow: row.workflow, task: task ?? j?.task, integration: true, engine: r.status };
     const brief = 'hb brief --as <you>';
     const check = `hb run --check ${id} --as <you>`;
-    const follow = row.stale || old?.confirmed || ['completed', 'failed', 'cancelled'].includes(r.status);
+    const follow = row.stale || hostStates.has(old?.state) || old?.needsCoordinator || ['completed', 'failed', 'cancelled'].includes(r.status);
     let holder;
     if (follow && j && !['done', 'refused'].includes(j.phase)) {
       try { holder = recording(id); } catch { holder = {}; }
@@ -111,7 +113,7 @@ function integrationRows(project, listing, index, tracked, now, recording = id =
       rows.push({ ...base, state: 'done', next: brief });
     } else if (j?.phase === 'refused') {
       rows.push({ ...base, state: `refused [${j.refusal?.code ?? 'unknown'}]`, next: check, needsCoordinator: true });
-    } else if (holder?.host === os.hostname() && Number.isInteger(holder.pid) && holder.pid > 0) {
+    } else if (holder?.host === os.hostname() && Number.isInteger(holder.pid) && holder.pid > 0 && holder.pid <= 0x7fffffff) {
       rows.push({ ...base, state: j.phase === 'prepared' ? 'verifying' : 'recording', confirmed: true, next: 'hb watch --all --as <you>' });
     } else if (row.stale && !holder && !old?.confirmed) {
       rows.push({ ...base, state: 'stale', why: row.why, next: row.next });
@@ -119,6 +121,8 @@ function integrationRows(project, listing, index, tracked, now, recording = id =
       rows.push({ ...base, state: 'interrupted', confirmed: true, needsCoordinator: true, next: row.stale ? row.next : check });
     } else if (follow) {
       rows.push({ ...base, state: pendingHost, confirmed: !!old?.confirmed, next: brief });
+    } else if (j && r.status === 'running') {
+      rows.push({ ...base, state: 'running', next: 'hb watch --all --as <you>' });
     }
   }
   return rows;
@@ -284,7 +288,10 @@ export async function watchAll(project, {
   for (let waited = 0; waited < limit && Date.now() - started < limit;) {
     await sleep(Math.min(step, limit - waited));
     waited += step;
-    if (!take()) { say('hb watch --all: nothing in flight'); return result(pending()); }
+    if (!take()) {
+      const final = pending();
+      if (!going()) { say('hb watch --all: nothing in flight'); return result(final); }
+    }
   }
   const final = pending();
   say(runsDown ? `hb watch --all: run list unavailable after ${maxMinutes} minutes`

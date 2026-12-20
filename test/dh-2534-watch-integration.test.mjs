@@ -42,7 +42,7 @@ async function observe(t, events) {
     read(p, options) {
       const row = events[tick](fixtureData);
       const before = snapshot();
-      const result = readInFlight(p, { ...options, client: { runs: () => [row] } });
+      const result = readInFlight(p, { ...options, client: { runs: () => row ? [row] : [] } });
       assert.deepEqual(snapshot(), before);
       rows.push(result.runs[0]);
       return result;
@@ -63,6 +63,13 @@ test('handoff and direct attach stay active without claiming a verifier', async 
   assert.match(rows[0].state, /pending.*unconfirmed/);
   assert.match(lines.join('\n'), /hb brief/);
   assert.doesNotMatch(lines.join('\n'), /--wait|stale|verifying/);
+  const mismatch = await observe(t, [f => {
+    f.hold();
+    f.journal('prepared', id, { run: 'other' });
+    return terminal;
+  }]);
+  assert.equal(mismatch.result, 'RESULT: active ' + id);
+  assert.match(mismatch.rows[0].state, /unconfirmed/);
 });
 
 test('recording survives process exit and delayed verification until done', async t => {
@@ -74,6 +81,9 @@ test('recording survives process exit and delayed verification until done', asyn
   assert.deepEqual(rows.slice(2).map(r => r.state), ['recording', 'verifying', 'verifying', 'done']);
   assert.doesNotMatch(lines.join('\n'), /--wait|stale/);
   assert.equal(result, 'RESULT: settled');
+  const dropped = await observe(t, [verify, f => { f.release(); f.journal('done'); }]);
+  assert.equal(dropped.rows.at(-1).state, 'done');
+  assert.equal(dropped.result, 'RESULT: settled');
 });
 
 test('refusal survives release and identifies the recovery command', async t => {

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 import { fixtureEnv } from './fixture-program.mjs';
 
 const bin = fs.mkdtempSync(path.join(TEST_TMP, 'programs with spaces '));
@@ -26,13 +27,17 @@ test('competing Path and PATH cannot supply a missing program or intercept unrel
   const name = 'hb-fixture-selected';
   const script = path.join(bin, name + '.mjs');
   fs.writeFileSync(script, "console.log('selected')");
-  fs.writeFileSync(path.join(decoy, name), '#!/bin/sh\necho decoy > "' + marker + '"\n', { mode: 0o755 });
+  placeStandIn(path.join(decoy, name + (process.platform === 'win32' ? '.exe' : '')));
+  const args = ['-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'called')`];
   const env = fixtureEnv(bin, { [name]: script }, { ...process.env, Path: decoy, PATH: decoy });
-  const result = launch(name, [], env);
+  const result = launch(name, args, env);
   assert.equal(result.stdout?.trim(), 'selected', result.error?.message ?? result.stderr);
   assert.deepEqual(Object.keys(env).filter(key => key.toLowerCase() === 'path'), ['PATH']);
+  const lookup = () => launch(process.platform === 'win32' ? 'where' : 'which', [name], env);
+  assert.equal(lookup().stdout.trim(), script);
   fs.unlinkSync(script);
-  assert.equal(launch(name, [], env).error?.code, 'ENOENT');
+  assert.equal(lookup().status, 1);
+  assert.equal(launch(name, args, env).error?.code, 'ENOENT');
   assert.equal(fs.existsSync(marker), false);
   assert.equal(launch(process.execPath, ['-p', '6 * 7'], env).stdout.trim(), '42');
 });

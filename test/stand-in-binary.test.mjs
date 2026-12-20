@@ -100,7 +100,6 @@ test('DH-1911: a launcher stand-in runs the NODE_OPTIONS shim as the stand-in, a
 });
 
 test('NODE_OPTIONS preserves shim paths with spaces on Windows and POSIX', () => {
-  for (const shim of [String.raw`C:\local tools\engine-shim.cjs`, '/local tools/shim.cjs']) {
-    assert.equal(requireShim(shim), `--require=${JSON.stringify(shim)}`);
-  }
+  assert.equal(requireShim(String.raw`C:\local tools\engine-shim.cjs`), String.raw`--require="C:\\local tools\\engine-shim.cjs"`);
+  assert.equal(requireShim('/local tools/shim.cjs'), '--require="/local tools/shim.cjs"');
 });

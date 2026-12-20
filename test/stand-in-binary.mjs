@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { STAND_INS, standInKey } from './test-root.mjs';
 
-export const requireShim = (shim) => `--require="${shim}"`;
+export const requireShim = (shim) => `--require=${JSON.stringify(shim)}`;
 
 const LAUNCH = path.join(import.meta.dirname, 'stand-in-launch.cjs');
 

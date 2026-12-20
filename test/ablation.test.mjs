@@ -27,7 +27,7 @@ function snapshot(dir) {
   const out = {};
   const visit = (rel) => {
     for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
-      const child = path.join(rel, e.name);
+      const child = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) visit(child);
       else out[child] = fs.readFileSync(path.join(dir, child)).toString('base64');
     }

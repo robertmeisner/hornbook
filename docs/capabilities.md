@@ -10,7 +10,7 @@ hb supports `win32-x64`, `linux-x64` and `darwin-arm64`: the platforms every pin
 |---|---|---|
 | `win32-x64` | Tested and supported | The Windows rows below: `docs/evidence.md` run ids and `npm test` |
 | `linux-x64` | Tested and supported | This repository's own workflow runs and `npm test` run on Linux x64; the guide's [Checked on](guide/getting-started.md#checked-on) section (2026-11-11, Node v24.22.2, Linux x64 under WSL2) ran every guide command live |
-| `darwin-arm64` | Supported, unverified | macOS (`darwin-arm64`) is supported but unverified: reported by hosted CI, not gating, known failures listed. The assets are pinned; hosted run 50525652397 ran the suite on macOS with 54 failed and 2 cancelled of 8174 tests, listed in the [macOS failure list](investigations/dh-2432-macos-failures.md) |
+| `darwin-arm64` | Supported, unverified | macOS (`darwin-arm64`) is supported but unverified: advisory in Mac-only checks and required in full CI. The assets are pinned; hosted run 50525652397 ran the suite on macOS with 54 failed and 2 cancelled of 8174 tests, listed in the [macOS failure list](investigations/dh-2432-macos-failures.md) |
 | `darwin-x64` | Unsupported | The pinned tools have no download for it (an Intel Mac) |
 | `linux-arm64` | Unsupported | The pinned tools have no download for it (an ARM Linux machine) |
 | `win32-arm64` | Unsupported | The pinned tools have no download for it |

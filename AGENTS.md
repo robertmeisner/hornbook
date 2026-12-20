@@ -36,9 +36,11 @@ This project runs hb from its own checkout (`node bin/hb.mjs`) for the coordinat
 
 ## Keep routine checks local (DH-2440)
 
-Run routine checks locally, including releases. Pushes and tags never start hosted CI. Only the coordinator may request hosted minutes, and only for a large batch that needs a real Mac. Count three distinct private integration lanes successfully pushed to the remote as one batch. Exclude local-only work and backlog pushes. If a batch is still running, let it cover overlapping requests.
+Run routine checks locally, including routine release checks. Pushes and tags never start hosted CI. Only the coordinator may request hosted minutes. Reserve Mac-only checks for a large batch that needs a real Mac. Count three distinct private integration lanes successfully pushed to the remote as one batch. Exclude local-only work and backlog pushes. If a batch is still running, let it cover overlapping requests.
 
 Follow [the hosted run instructions](docs/testing.md#the-hosted-run) to request one advisory Mac and inspect the suite and smoke results. File or advance a task for each failure. This follows the owner's Hornbook Codex chat direction of 2026-12-19 and the coordinator's batch decision of 2026-12-20.
+
+When the owner requests a final check of a finished batch, the coordinator may run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref main -f full=true` for a batch on main (historically about 430 billed minutes per full run). For a candidate awaiting promotion, use `--ref codex/hornbook-delivery` instead. Address known Mac failures locally on the subscription before dispatch. Under DH-2428, verify the exact candidate commit and successful suite and smoke steps on Linux, Windows and macOS before reporting green or promoting that commit unchanged to main. Resolve failures and recheck any changed candidate. Missing, stale, skipped, cancelled or advisory results cannot authorize promotion.
 
 For fresh Jev requests, ask for `jev-1.16.0` and accept only that reported version, even if the launcher uses `jev-latest` internally. Report mismatches and never retry a refusal with an alias (DH-2455).
 

@@ -3,6 +3,7 @@
 // from this checkout's lock (DH-1153), the engine the suite validates with even while the active release still pins an
 // older one: the pinned executable is downloaded and verified, and the matching-tag provider plugins are registered
 // beside it (tools/archon/<version>/plugins), which is the credential-free fixture the tests copy from the source store.
+// The 0.20.2 candidate uses the same provider setup for workflow validation before the pin moves.
 // It also stages the retained 0.14.0 executable the historical-recovery and rollback cases need, verified against
 // test/fixtures/archon/engines.json. A missing or mismatched byte fails here, never inside a test. Exits non-zero
 // naming the step that failed.
@@ -29,23 +30,28 @@ const asTool = (entry) => ({
 // The providers the suite's real-engine validations load: the Claude-only releases and the mixed Claude/Codex release.
 const PROVIDERS = ['claude', 'codex'];
 
-async function main() {
-  const locked = readJson(path.join(root, 'hornbook.lock.json')).components.archon;
-  const historical = readJson(path.join(root, 'test/fixtures/archon/engines.json')).historical;
-  // The candidate first: it is the engine this checkout pins, whatever release is active.
-  const candidate = await installTool('archon', asTool(locked));
-  const fixtureHome = path.join(storeDir(), 'tools/archon', locked.version);
+async function stage(engine) {
+  const bin = await installTool('archon', asTool(engine));
+  const fixtureHome = path.join(storeDir(), 'tools/archon', engine.version);
   for (const provider of PROVIDERS) {
-    const r = spawnSync(candidate, ['provider', 'add', provider], {
+    const r = spawnSync(bin, ['provider', 'add', provider], {
       cwd: root, encoding: 'utf8', stdio: ['inherit', 'pipe', 'inherit'],
       env: { ...process.env, ARCHON_HOME: fixtureHome, DO_NOT_TRACK: '1' },
     });
     process.stdout.write(r.stdout ?? '');
     if (r.error || r.status !== 0) fail(`archon provider add ${provider}`, r);
   }
+  console.log(`ci-prepare: ok ${engine.version} ${bin} providers ${PROVIDERS.join(',')}`);
+}
+
+async function main() {
+  const locked = readJson(path.join(root, 'hornbook.lock.json')).components.archon;
+  const { historical, candidate } = readJson(path.join(root, 'test/fixtures/archon/engines.json'));
+  await stage(locked);
+  if (candidate.version !== locked.version) await stage(candidate);
   // The retained engine for the historical cases; its fixture digest proves the downloaded bytes.
   const retained = await installTool('archon', asTool(historical));
-  console.log(`ci-prepare: ok ${locked.version} ${candidate} providers ${PROVIDERS.join(',')}; retained ${historical.version} ${retained}`);
+  console.log(`ci-prepare: retained ${historical.version} ${retained}`);
 }
 
 main().catch((error) => fail('prepare', { error }));

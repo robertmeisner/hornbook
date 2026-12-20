@@ -87,7 +87,7 @@ pipe.on('data', data => {
     assert.equal(fs.existsSync(destination), false);
     if (mode !== 'missing') {
       const { pid, profile, home, tmp, xdg } = JSON.parse(fs.readFileSync(record));
-      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+      await expectBrowserGone(pid);
       for (const dir of [profile, home, tmp, xdg]) {
         assert.ok(dir.startsWith(path.join(TEST_TMP, 'hb-browser-')));
         assert.equal(fs.existsSync(dir), false);
@@ -95,3 +95,41 @@ pipe.on('data', data => {
     }
   });
 }
+
+async function expectBrowserGone(pid, kill = process.kill) {
+  // The worker can exit before the OS reaps its browser.
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try { kill(pid, 0); } catch (error) {
+      if (error.code === 'ESRCH') return;
+      throw error;
+    }
+    if (Date.now() >= deadline) assert.fail(`browser ${pid} still visible after 5000 ms`);
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
+
+test('browser disappearance requires ESRCH even when reaping is delayed', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  let calls = 0;
+  const probe = (pid, signal) => {
+    assert.equal(pid, 123);
+    assert.equal(signal, 0);
+    if (++calls === 1) return true;
+    throw Object.assign(new Error('gone'), { code: 'ESRCH' });
+  };
+  const delayed = expectBrowserGone(123, probe);
+  t.mock.timers.tick(10);
+  await delayed;
+  assert.equal(calls, 2);
+
+  await expectBrowserGone(123, probe);
+  assert.equal(calls, 3);
+  await assert.rejects(expectBrowserGone(123, () => {
+    throw Object.assign(new Error('denied'), { code: 'EPERM' });
+  }), { code: 'EPERM' });
+
+  const live = expectBrowserGone(process.pid);
+  t.mock.timers.tick(5000);
+  await assert.rejects(live, new RegExp(`browser ${process.pid} still visible`));
+});

@@ -27,7 +27,7 @@ fs.writeFileSync(shim, `if (process.execPath === ${JSON.stringify(bin)}) {
       break;
     case 'complete':
       if (sub !== '${branch}') process.exit(2);
-      const git = (...args) => require('node:child_process').execFileSync('git', args);
+      const git = (...args) => require('node:child_process').execFileSync('git', args, { windowsHide: true });
       git('worktree', 'remove', run.working_path);
       git('branch', '-d', sub);
       break;

@@ -12,8 +12,19 @@ import { kept, png } from './ui-media-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { writeJournal } from './ui-workflow-helpers.mjs';
 
+function expectedManifests(dir, paths = path) {
+  const root = paths === path.win32 ? dir.toLowerCase() : dir;
+  return [1, 2, 3, 4, 6, 7].map(n => paths.join(root, 'hb-deliverables', 'DH-1', ID(n), 'manifest.json'));
+}
+
+test('manifest expectations preserve case below the Windows checkout', () => {
+  const expected = expectedManifests('C:/MyShop', path.win32);
+  assert.deepEqual(expected, [1, 2, 3, 4, 6, 7].map(n =>
+    `c:\\myshop\\hb-deliverables\\DH-1\\${ID(n)}\\manifest.json`));
+});
+
 test('only visible, launch-authorized selections get shortcuts, using manifests alone', async t => {
-  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'results-'));
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'Results-Link-'));
   const now = Date.parse('2026-12-10T12:00Z');
   const at = i => new Date(now - i * 1000).toISOString();
   writeJournal(dir, { root: dir }, Array.from({ length: 100 }, (_, i) => ({
@@ -39,7 +50,7 @@ test('only visible, launch-authorized selections get shortcuts, using manifests 
     [1, 7].map(n => '/p/my%20shop/workflows/run/' + ID(n) + '#featured-results'));
   assert.doesNotMatch(html, /\/media\//);
   const reads = fn => fn.mock.calls.map(c => String(c.arguments[0])).filter(p => p.includes('hb-deliverables'));
-  assert.deepEqual(reads(open), [1, 2, 3, 4, 6, 7].map(n => files[n - 1].manifest));
+  assert.deepEqual(reads(open), expectedManifests(dir));
   assert.deepEqual(reads(asyncOpen), []);
   assert.ok(reads(stat).every(p => !p.includes(ID(8)) && !p.includes(path.sep + 'files')));
   assert.equal(network.mock.callCount(), 0);

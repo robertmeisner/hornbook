@@ -73,9 +73,9 @@ function project({ manifest = ownManifest(), file = 'hornbook.json' } = {}) {
 const extract = (dir, folder, extra = {}) => spawnSync(process.execPath, [HB, 'extract', folder], { cwd: dir, encoding: 'utf8', env: { ...env, ...extra }, windowsHide: true });
 const sh = (dir, script) => {
   // Git for Windows sh collapses doubled backslashes in argv. Model only that boundary on POSIX.
-  const args = ['-e', '-c', script];
+  const args = ['-e'];
   const argv = process.platform === 'win32' ? args : args.map((arg) => arg.replaceAll('\\\\', '\\'));
-  const r = spawnSync('sh', argv, { cwd: dir, encoding: 'utf8', env, windowsHide: true });
+  const r = spawnSync('sh', argv, { input: script + '\n', cwd: dir, encoding: 'utf8', env, windowsHide: true });
   assert.equal(r.status, 0, `${script}\n${r.stderr}`);
   return r.stdout;
 };

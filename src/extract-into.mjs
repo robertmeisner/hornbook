@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { bump, git, localComponents, present, quote, realOf, rewriteManifest, slash, uncleanFiles } from './extract.mjs';
+import { bump, git, localComponents, present, quote, realOf, slash, uncleanFiles } from './extract.mjs';
 import { parseGitRef } from './manifest.mjs';
 import { baseManifestPath, lockName, manifestName, stateName } from './names.mjs';
 
@@ -113,6 +113,9 @@ export function extractIntoRoute(projectDir, folder, selection = {}, cwd = proce
   const t = quote(slash(target));
   const word = (v) => (/^[\w./-]+$/.test(v) ? v : quote(v));
   const to = (p) => quote(`${slash(target)}/${p}`);
+  const rewrite = (ext, drop = false) => `node -e ${quote(`const fs=require("fs"),f=${JSON.stringify(manifest)},m=JSON.parse(fs.readFileSync(f,"utf8"));${drop
+    ? `for(const id of ${JSON.stringify(ids)})delete m.components[id];for(const k of ${JSON.stringify(keys)})delete m[k];${policy ? 'delete m.policy.append;if(!Object.keys(m.policy).length)delete m.policy;' : ''}`
+    : ''}m.extends=${JSON.stringify(ext)};fs.writeFileSync(f,JSON.stringify(m,null,2)+"\\n")`)}`;
   const files2 = `${quote(manifest)} ${quote(lock)}`;
   const undoProject = `git checkout HEAD -- ${files2}`;
   const undoDomain = [`git -C ${t} checkout HEAD -- ${quote(domainName)}`, ...(files.length ? [`rm -- ${files.map(to).join(' ')}`] : [])].join('; ');
@@ -123,7 +126,7 @@ export function extractIntoRoute(projectDir, folder, selection = {}, cwd = proce
     `# hb extract --into: move ${picks} into the domain harness ${target}, at version ${version}. Run each step from the project root: cd -- ${quote(slash(project))}`,
     '# 1. Pause admissions and settle every run and launch before you start: a run that ends between the builds of steps 3 and 5 changes the release.',
     `# 2. Extend the domain folder by its absolute path while it still holds the commit ${lock} pins, so both proof builds load the same bases. Undo: ${undoProject}`,
-    rewriteManifest(manifest, target),
+    rewrite(target),
     `# 3. Build the by-path baseline release ${first}. Undo: ${undoProject}; the build stays under ${stateName(project)}/build, so bump past ${first} at the next build.`,
     'hb build --bump patch',
     `# 4. Copy the selected files into the domain, write its ${domainName} with the selected entries and version ${version}, and drop them from ${manifest}. Undo: ${undoProject}; ${undoDomain}`,
@@ -132,7 +135,7 @@ export function extractIntoRoute(projectDir, folder, selection = {}, cwd = proce
     `cat > ${to(domainName)} <<'HB_EXTRACT_EOF'`,
     ...JSON.stringify(next, null, 2).split('\n'),
     'HB_EXTRACT_EOF',
-    rewriteManifest(manifest, target, { ids, keys, policy }),
+    rewrite(target, true),
     `# 5. Build again: it must print release ${first} with "unchanged": true. If hb refuses or it changed, undo and stop: ${undoProject}; ${undoDomain}`,
     'hb build',
     `# 6. Check and install that build, then check the project. Undo: hb rollback, then the undo of step 5.`,
@@ -150,7 +153,7 @@ export function extractIntoRoute(projectDir, folder, selection = {}, cwd = proce
     `git -C ${t} tag v${version}`,
     ...(ref.remote ? [`git -C ${t} push --atomic ${word(ref.remote)} ${word(ref.branch)} v${version}`] : []),
     `# 9. Extend the domain by its git reference again, build release ${second} (it takes the newest matching tag, v${version}, and every other pin stays) and compare it with release ${first}.`,
-    rewriteManifest(manifest, own.extends),
+    rewrite(own.extends),
     'hb build --bump patch',
     `hb diff ${build(first)} ${build(second)}`,
     `# Go on only if hb diff shows no component, policy, check or archon change; otherwise undo: ${undoProject}.`,

@@ -22,7 +22,8 @@ const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const fileUrl = (p) => `file://${p.split(path.sep).join('/').replace(/^(?!\/)/, '/')}`;
 
 const sh = (dir, script) => {
-  const r = spawnSync('sh', ['-e', '-c', script], { cwd: dir, encoding: 'utf8', env, windowsHide: true });
+  // Git Bash can collapse JSON backslashes in sh -c arguments. Feed the printed step verbatim.
+  const r = spawnSync('sh', ['-e'], { input: script + '\n', cwd: dir, encoding: 'utf8', env, windowsHide: true });
   assert.equal(r.status, 0, `${script}\n${r.stderr}`);
   return r.stdout;
 };

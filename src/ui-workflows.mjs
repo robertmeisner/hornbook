@@ -795,7 +795,7 @@ function reconcileRun(row, { run, events, summary }) {
 async function workflowsView(project, ctx, query) {
   let list;
   // DH-2275: the open landing heads the active runs; closed landings are recorded runs.
-  const { record: open, problem } = openLanding(project), landings = closedLandings(project);
+  const { record: open, problem } = openLanding(project, ctx?.now), landings = closedLandings(project);
   const visible = (run, journal) => matches(list.f, { task: runTask(run, journal), workflow: run.workflow_name, verdict: run.status });
   const data = await readRuns(project, ctx, j => (list = listPage(j, query, limits(ctx).recent, landings, open)).shown,
     (run, journal) => list.f.page === 1 && visible(run, journal));

@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import net from 'node:net';
-import { once } from 'node:events';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { statePath } from '../src/names.mjs';
-import { pumpLockAddress } from '../src/pump-status.mjs';
+import { pumpLock } from '../src/pump.mjs';
 import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
 
 const now = Date.parse('2026-12-10T12:00:00Z');
@@ -66,13 +64,12 @@ test('only a matching live pump with fresh settings can offer conditional landin
   };
   const manual = /coordinator .*hb lane land --as &lt;coordinator&gt;/i;
   assert.match(await show({ phase: 'ended' }), /Pump stopped.*coordinator .*hb lane land/i);
-  const lock = net.createServer(socket => socket.end(String(process.pid)));
-  lock.listen(pumpLockAddress(dir));
-  await once(lock, 'listening');
-  t.after(() => new Promise(resolve => lock.close(resolve)));
+  t.after(await pumpLock(dir));
+  fs.unlinkSync(statePath(dir, 'monitor/pump-status.json'));
+  assert.match(await page({ result }), manual);
   assert.match(await show({}), /pump may land .*own cycle/i);
   assert.match(await show({ land: false }), /without --land.*coordinator .*hb lane land/i);
-  for (const change of [{ pid: process.pid + 1 }, { startedAt: ago(86400) }, { land: undefined }, { startedAt: 'bad' }]) {
+  for (const change of [{ pid: process.pid + 1 }, { startedAt: ago(86400) }, { land: undefined }, { builds: undefined }, { startedAt: 'bad' }]) {
     const text = await show(change);
     assert.match(text, manual);
     assert.doesNotMatch(text, /pump may land/i);

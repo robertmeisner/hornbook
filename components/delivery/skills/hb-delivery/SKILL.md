@@ -1,6 +1,6 @@
 ---
 name: hb-delivery
-description: Deliver and manage work in a project that uses the Hornbook backlog. Covers finding, creating, editing and splitting tasks; refining them to READY; implementing, independent review, verifying the integrated result and owner acceptance; keeping the backlog healthy; and viewing it on a scratch board. Recorded with hb task. Use whenever you start, create, edit, split, groom, claim, implement, review or close a backlog task here, or show the backlog to a person.
+description: Deliver and manage work in a project that uses the Hornbook backlog. Covers finding, creating, editing and splitting tasks; refining them to READY; implementing, independent review, verifying the integrated result and owner acceptance; keeping the backlog healthy; and viewing it on a scratch board. Recorded with hb task. Use whenever you start, create, edit, split, groom, claim, implement, review or close a backlog task here, or show the backlog to a person. Also use when explicitly asked to check the dependencies a team ships.
 ---
 
 # Delivery router
@@ -32,6 +32,7 @@ Read every matching reference **before** its governed action; load only applicab
 | Command/rule friction or repeated problem | [Friction and improvements](coordinator-playbook.md#friction-and-improvements) |
 | Daily coordinator review or after acceptance batch | [Optimisation log](coordinator-playbook.md#optimisation-log) |
 | Weekly update check, release, after harness update or extending the harness | [Update guidance](coordinator-playbook.md#after-a-harness-update), [Extending the harness](coordinator-playbook.md#extending-the-harness), release route in `hb-guide` and current project release rules |
+| Only on explicit request, such as “Check the tools and libraries we ship, including indirect dependencies” | [Dependency review and private reporting](dependency-review.md) |
 | Requested backlog browser, refresh, export/search or stop | [Viewing the backlog on a scratch board](board.md) |
 | Expressly authorized manual receipt recovery | [Receipt examples](receipt-examples.md); never a replacement for workflows or approval |
 | Audit preservation of former entry | [Coverage map](coverage-map.md) |

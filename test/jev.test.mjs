@@ -39,7 +39,7 @@ function answerFile(fields) {
 
 test('the first answer must identify the requested model without leaking invalid input', () => {
   const { request } = adjudicationRequest({ task: { ref: 'a:t', text: 't' }, findings: [taskFinding()] });
-  const file = answerFile(request);
+  const file = answerFile({ ...request, model: 'jev-1.16.0' });
   for (const [model, label] of [['jev-1.14.0', 'jev-1.14.0'], ['jev-latest', 'jev-latest'], [undefined, 'missing'], ['unexpected\ntext', 'invalid']]) {
     const reply = answerFile({ model, decisions: { d0: { value: 'accepted', status: 'selected' } } });
     const result = callJev('decide', file, { HB_JEV_LAUNCHER: STUB, HB_JEV_STUB_ANSWER: reply });

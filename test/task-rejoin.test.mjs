@@ -161,6 +161,26 @@ test('refuse new verification on a destination declaring checks none', () => {
   assert.equal(ledgerTip(p.remote), before);
 });
 
+test('respect Git file transport denials during preview and confirmation', () => {
+  const p = pair(), before = ledgerTip(p.remote), source = ledgerTip(p.source);
+  const plan = preview(p);
+  for (const [key, value, env] of [
+    ['protocol.allow', 'never', {}],
+    ['protocol.file.allow', 'user', { GIT_PROTOCOL_FROM_USER: '0' }],
+    ['protocol.file.allow', 'never', {}],
+  ]) {
+    git(p.project, 'config', key, value);
+    for (const command of [args, apply(plan.digest)]) {
+      const result = run(p.project, command, { as, env });
+      assert.equal(result.status, 1, key);
+      assert.match(result.stderr, /local Git transport is disabled/);
+      assert.equal(ledgerTip(p.remote), before);
+      assert.equal(ledgerTip(p.source), source);
+    }
+    git(p.project, 'config', '--unset', key);
+  }
+});
+
 test('bind local reads even when Git rewrites the resolved symlink path', () => {
   const p = pair(), alias = path.join(p.root, 'link.git');
   fs.symlinkSync(p.source, alias, 'junction');

@@ -8,6 +8,20 @@ import { makeActor } from '../lib/state.mjs';
 import { verifyHistory } from './setup.mjs';
 import { call, checksNoneDeclaration, checksNoneRefusal, coordinatorFor, roleFor, LEDGER_COMMIT, listedHeads, load, print, routeRef, write } from '../task.mjs';
 
+// GIT_ALLOW_PROTOCOL overrides Git's config, so check the existing file policy first.
+function fileAllowed(env) {
+  if (env.GIT_ALLOW_PROTOCOL !== undefined && !env.GIT_ALLOW_PROTOCOL.split(':').includes('file')) return false;
+  for (const key of ['protocol.file.allow', 'protocol.allow']) {
+    const policy = git(call.project, ['config', '--get', key], { allowFail: true, raw: true });
+    if (policy.status === 1) continue;
+    if (!policy.ok) return false;
+    const value = policy.out.replace(/\r?\n$/, '').toLowerCase();
+    if (value !== 'user') return value === 'always';
+    break;
+  }
+  return /^(1|true|yes|on)$/i.test(env.GIT_PROTOCOL_FROM_USER ?? '1');
+}
+
 function local(alias, push = false) {
   if (!/^[\w][\w.-]*$/.test(alias ?? '')) throw new Error('name both trusted private remotes');
   const result = git(call.project, ['remote', 'get-url', '--all', ...(push ? ['--push'] : []), alias], { allowFail: true });
@@ -53,8 +67,7 @@ export default {
     if (call.manifestError) throw call.manifestError;
     const actor = makeActor(opts, call.env);
     const env = gitEnv();
-    if (env.GIT_ALLOW_PROTOCOL !== undefined && !env.GIT_ALLOW_PROTOCOL.split(':').includes('file'))
-      throw new Error('local Git transport is disabled');
+    if (!fileAllowed(env)) throw new Error('local Git transport is disabled');
     setGitEnv(configEnv({ ...env, GIT_ALLOW_PROTOCOL: 'file', GIT_NO_LAZY_FETCH: '1' },
       [['fetch.recurseSubmodules', 'false'], ['push.recurseSubmodules', 'no']]));
     const pinned = pins(opts, true);

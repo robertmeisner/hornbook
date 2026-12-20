@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 import { ledgerPush } from './lock-race.mjs';
-import { advance, clone, fixtures, git, ledgerTip, makeReady, run, snapshot, task } from './backlog-helpers.mjs';
+import { advance, clone, fixtures, git, importCommits, ledgerTip, makeReady, run, snapshot, task, writeJsonFile } from './backlog-helpers.mjs';
 
 Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0',
   GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
@@ -13,7 +14,7 @@ const args = ['rejoin', '--trusted-source', 'isolated', '--trusted-destination',
 const preview = p => task(p.project, args, { as, cli: true });
 const apply = digest => [...args, '--confirm', digest];
 const offered = p => task(p.project, ['next', '--parallel', '1', '--json'], { as: 'codex:w1' }).tasks;
-const pair = () => snapshot('rejoin', () => {
+const pair = (variant = 'same') => snapshot('rejoin-' + variant, () => {
   const p = fixtures.tasks(3);
   const { project, root, remote } = p;
   for (const id of ['DH-1', 'DH-2', 'DH-3']) makeReady(project, id);
@@ -23,8 +24,23 @@ const pair = () => snapshot('rejoin', () => {
   git(root, 'clone', '-q', '--bare', remote, source);
   const other = clone(root, source, 'other');
   git(project, 'remote', 'add', 'isolated', source);
-  git(other, 'config', 'user.name', 'isolated');
+  git(project, 'checkout', '-q', 'main');
+  git(project, 'commit', '-q', '--allow-empty', '-m', 'shared baseline advanced');
+  git(project, 'push', '-q', 'origin', 'main');
   for (const dir of [other, project]) {
+    if (dir === other && variant === 'different') {
+      const base = git(dir, 'rev-parse', 'main');
+      const reviewedHead = git(dir, 'rev-parse', 'origin/hb/task/DH-2');
+      fs.writeFileSync(path.join(dir, 'changed'), 'different integration');
+      git(dir, 'add', 'changed');
+      git(dir, 'commit', '-qm', 'independently checked outcome');
+      git(dir, 'push', '-q', 'origin', 'main');
+      const head = git(dir, 'rev-parse', 'HEAD');
+      task(dir, ['record', 'DH-2', 'recheck', '--file', writeJsonFile(root, 'check.json',
+        { subject: 'code', head, findings: [] })], { as: 'claude:reviewer' });
+      task(dir, ['record', 'DH-2', 'verify', '--file', writeJsonFile(root, 'verify.json',
+        { integration: 'main', integrated: head, range: { base, head }, reviewedHead, checks: [{ name: 'test', exitCode: 0 }] })], { as });
+    }
     advance(dir, 'DH-2', 'DONE');
     task(dir, ['optimise', 'add', '--option', dir === other ? 'isolated' : 'shared', '--effect', 'e', '--evidence', 'r', '--status', 'works'], { as });
   }
@@ -33,7 +49,7 @@ const pair = () => snapshot('rejoin', () => {
   advance(other, 'DH-1', 'DONE');
   task(other, ['claim', 'DH-3'], { as: 'codex:w1' });
   git(project, 'fetch', '-q', 'isolated');
-  git(project, 'merge', '-qm', 'integrate isolated work', 'isolated/main');
+  if (variant !== 'missing') git(project, 'merge', '-qm', 'integrate isolated work', 'isolated/main');
   git(project, 'push', '-q', 'origin', 'main', 'refs/remotes/isolated/hb/task/DH-1:refs/heads/hb/task/DH-1');
   return { ...p, source, other };
 });
@@ -46,6 +62,8 @@ test('preview, preservation and completion on diverged private ledgers', () => {
   console.log(JSON.stringify(plan));
   assert.equal(plan.source, source);
   assert.equal(plan.destination, before);
+  assert.notEqual(git(p.remote, 'rev-parse', 'main^1'), git(p.source, 'rev-parse', 'main^'));
+  assert.equal(ledgerTip(p.source), source);
   assert.equal(plan.integration, git(p.remote, 'rev-parse', 'main'));
   assert.deepEqual(plan.transfer, ['DH-1']);
   assert.deepEqual(plan.retained, ['DH-2']);
@@ -69,4 +87,69 @@ test('preview, preservation and completion on diverged private ledgers', () => {
   task(p.project, apply(again.digest), { as });
   assert.equal(ledgerTip(p.remote), after);
   assert.equal(ledgerTip(p.source), source);
+});
+
+test('refuse conflicting rechecked outcomes despite a common review, with a transferable neighbour', () => {
+  const p = pair('different'), before = ledgerTip(p.remote);
+  const result = run(p.project, args, { as, cli: true });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /DH-2: conflicting accepted changes/);
+  assert.deepEqual(JSON.parse(result.stdout).transfer, ['DH-1']);
+  assert.match(task(p.project, apply('invalid'), { as, fail: true }), /conflicting accepted changes/);
+  assert.equal(ledgerTip(p.remote), before);
+});
+
+test('refuse missing integrated code, invalid evidence and unrelated ledgers', () => {
+  const missing = pair('missing'), tip = ledgerTip(missing.remote);
+  assert.match(task(missing.project, args, { as, fail: true }), /missing integrated code/);
+  assert.equal(ledgerTip(missing.remote), tip);
+  const p = pair(), before = ledgerTip(p.remote);
+  importCommits(p.source, 'refs/heads/hb/backlog', [{ files: { 'receipts/DH-3/bad.json': '{}' } }]);
+  assert.match(task(p.project, args, { as, fail: true }), /invalid ledger evidence/);
+  const unrelated = path.join(p.root, 'unrelated.git');
+  git(p.root, 'init', '-q', '--bare', unrelated);
+  importCommits(unrelated, 'refs/heads/hb/backlog', [{}]);
+  importCommits(unrelated, 'refs/heads/main', [{}]);
+  git(p.project, 'remote', 'set-url', 'isolated', unrelated);
+  assert.match(task(p.project, args, { as, fail: true }), /unrelated ledger/);
+  assert.equal(ledgerTip(p.remote), before);
+});
+
+test('refuse an unauthorized actor, invalid confirmation and a stale plan', () => {
+  const p = pair(), before = ledgerTip(p.remote);
+  const plan = preview(p);
+  assert.match(task(p.project, apply(plan.digest), { as: 'codex:stranger', fail: true }), /coordinator required/);
+  assert.match(task(p.project, apply('wrong'), { as, fail: true }), /invalid confirmation/);
+  task(p.other, ['lesson', 'source moved', '--task', 'DH-3'], { as });
+  assert.match(task(p.project, apply(plan.digest), { as, fail: true }), /changed plan/);
+  assert.equal(ledgerTip(p.remote), before);
+});
+
+for (const mode of ['source drift', 'integration drift', 'lost reply']) test('connection retry with ' + mode, () => {
+  const p = pair(), before = ledgerTip(p.remote);
+  const plan = preview(p);
+  let pushes = 0;
+  setGitSpawn({
+    sleep() {},
+    spawn(command, argv, options) {
+      const real = () => spawnSync(command, argv, options);
+      if (!ledgerPush(command, argv)) return real();
+      pushes++;
+      if (mode === 'lost reply') assert.equal(real().status, 0);
+      if (mode === 'integration drift') importCommits(p.remote, 'refs/heads/main', [{}]);
+      else importCommits(p.source, 'refs/heads/hb/backlog', [{}]);
+      return { status: 1, signal: null, stdout: '', stderr: 'Connection reset by peer' };
+    },
+  });
+  let result;
+  try { result = run(p.project, apply(plan.digest), { as }); } finally { setGitSpawn(); }
+  assert.equal(pushes, 1, result.stderr);
+  if (mode === 'lost reply') {
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(git(p.remote, 'rev-parse', 'hb/backlog^'), before);
+  } else {
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /heads changed/);
+    assert.equal(ledgerTip(p.remote), before);
+  }
 });

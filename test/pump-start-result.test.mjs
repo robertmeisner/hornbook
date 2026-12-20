@@ -74,6 +74,7 @@ test('a late run ID prompts inspection without refresh or a second start', async
   const reply = pumpStartResult(await lateClose(t));
   const lines = await buildCycle(reply);
   assert.equal(reply.run, undefined);
+  assert.equal(reply.possibleRun, 'run-1');
   assert.match(reply.error, /timed out.*run-1/);
   assert.ok(lines.some(line => line.startsWith(NEEDS) && /inspect.*run-1/i.test(line)), lines.join('\n'));
   assert.doesNotMatch(lines.join('\n'), /start the build with|started: run/);

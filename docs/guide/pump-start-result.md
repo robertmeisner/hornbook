@@ -6,7 +6,7 @@ A host monitor or wrapper that calls the pump's start (its project io's `start`,
 
 ## The three results
 
-For a launch that exits 0:
+For a launch that exits 0 and closes its output pipes before the deadline:
 
 1. **A run started:** `{ run: "<run-id>" }`. hb printed one JSON object whose `run` is a string.
 2. **Nothing started, because there is no work:** `{ noWork: "<hb's sentence>", status: "no-work" }`. hb printed the no-work object of [reading what a launch printed](run-no-work.md); `noWork` carries its `message`, so older readers of `noWork` keep working.
@@ -15,6 +15,12 @@ For a launch that exits 0:
 A launch that exits non-zero is a refusal or a deferral, read as before: an `error` with the reason hb gave, and `deferred`, `olderHb`, `claimChanged` or `launchBlocked` where they apply.
 
 **A definite no-start:** when hb refused a fresh launch before any run began (for example `stop-unanswered`, a task whose last run stopped on a coordinator item nobody has answered), it prints one more stderr line after its `hb: ` line, `not started: <code>`, and the result carries `notStarted: "<code>"` beside `error`. `notStarted` is a refusal code, like `deferred` a proof that nothing started. Other non-zero launches, including one that fails after its supervisor started, print no such line and have no `notStarted`.
+
+## When the start times out
+
+The ten-minute deadline runs until the child closes, including time spent waiting for open output pipes. Once the timer fires, even a zero exit during cleanup counts as a failure. The pump still collects both output streams.
+
+If the JSON reply names a run, the pump returns an error with `possibleRun` and `unreadable: true`. The printed ID is a recovery clue. It does not confirm success, so the result has no `run` field. The pump skips refresh and a second start in that cycle. [Inspect the run](runs.md) with `hb run --check <run-id> --as <actor>` before starting again.
 
 ## What a program matches
 

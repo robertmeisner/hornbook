@@ -622,8 +622,9 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     }
     if (s?.claimChanged && receipt) return CLAIM_CHANGED;
     const why = String(s?.error ?? 'no reason given');
+    if (s?.possibleRun) detail.possibleRun = s.possibleRun;
     if (!s?.noWork) detail.startError = why;
-    if (!quiet && !s?.noWork && !conflicts.has(task)) need(`start:${workflow}:${task}`, `the ${what} of ${task} did not start: ${why.slice(0, 300)}`);
+    if (!quiet && !s?.noWork && !conflicts.has(task)) need(`start:${workflow}:${task}`, `the ${what} of ${task} ${s?.possibleRun ? 'was not confirmed' : 'did not start'}: ${why.slice(0, 300)}`);
     return false;
   };
   // A build usually fails to start because its branch still names an older release. hb task refresh merges origin's
@@ -714,6 +715,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     if (attempt.fromReady && result === false) {
       // A start that fails may fail for every task, so this pump claims no further task.
       memo.tried.add('build-start-failed');
+      if (detail.possibleRun) return result;
       need(`claimed:${task}`, `${task} stays claimed by ${actor} without a build, and this pump claims no further task; start the build with hb run hornbook-task --task ${task}${onProfile} --as ${actor}, then start the pump again`);
     }
     if (retrying && !attempt.fromReady && result === false && startError) {
@@ -1856,6 +1858,13 @@ function reason(r) {
 }
 
 export function pumpStartResult(r) {
+  let out;
+  if (r.ok || r.timedOut) {
+    try { out = JSON.parse(r.stdout); } catch { /* no confirmed reply */ }
+  }
+  if (r.timedOut && typeof out?.run === 'string' && out.run) {
+    return { error: `hb run timed out; inspect run ${out.run} before starting again`, possibleRun: out.run, unreadable: true };
+  }
   if (!r.ok) {
     // The gate's final advice line can omit the direction of the mismatch.
     const lines = r.stderr.trim().split(/\r?\n/);
@@ -1871,8 +1880,6 @@ export function pumpStartResult(r) {
   }
   // Under --json a started run prints its JSON and a launch with nothing to do one object with status no-work
   // (docs/guide/pump-start-result.md); anything else may hide a started run, so it is an error, never no work (DH-2246).
-  let out;
-  try { out = JSON.parse(r.stdout); } catch { /* read below as unreadable */ }
   if (typeof out?.run === 'string') return { run: out.run };
   if (out?.status === 'no-work') return { noWork: String(out.message ?? ''), status: 'no-work' };
   return { error: `hb run printed output the pump cannot read: ${String(r.stdout).trim().split(/\r?\n/)[0].slice(0, 200)}`, unreadable: true };

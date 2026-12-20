@@ -13,7 +13,8 @@ import { TEST_TMP } from './temp-root.mjs';
 import { writeJournal } from './ui-workflow-helpers.mjs';
 
 function expectedManifests(dir, paths = path) {
-  return [1, 2, 3, 4, 6, 7].map(n => paths.join(dir, 'hb-deliverables', 'DH-1', ID(n), 'manifest.json'));
+  const root = paths === path.win32 ? dir.toLowerCase() : dir;
+  return [1, 2, 3, 4, 6, 7].map(n => paths.join(root, 'hb-deliverables', 'DH-1', ID(n), 'manifest.json'));
 }
 
 test('manifest expectations preserve case below the Windows checkout', () => {

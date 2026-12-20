@@ -131,3 +131,40 @@ test('one lane scan and constant extra reads as terminal history grows', t => {
   }
   assert.equal(locks, 1);
 });
+
+test('final refusals require a fresh launch at VERIFY', async t => {
+  const { result, rows, lines } = await observe(t, [f => {
+    f.journal('refused', id, { refusal: { code: 'target-moved', kind: 'final' } });
+    return terminal;
+  }]);
+  assert.equal(result, 'RESULT: needs-coordinator ' + id);
+  assert.match(rows[0].next, /VERIFY.*hb run hornbook-integrate --task DH-1/);
+  assert.doesNotMatch(lines.join('\n'), /--check/);
+});
+
+for (const outcome of ['replacement', 'closed', 'missing']) {
+  test('final waiting read reconciles a previous refusal with ' + outcome, async t => {
+    const { project, journal, dir } = fixture(t);
+    journal('refused', id, { refusal: { code: 'check-failed', kind: 'retry' } });
+    const lines = [];
+    let tick = 0;
+    await watchAll(project, {
+      maxMinutes: 1, everySeconds: 60, now: () => new Date(tick * 60000).toISOString(),
+      sleep: async () => { tick++; }, say: line => lines.push(line),
+      read(p, options) {
+        const other = { id: 'other', workflow_name: 'hornbook-task', status: tick ? 'completed' : 'running' };
+        return readInFlight(p, { ...options, client: { runs: () => [terminal, other] } });
+      },
+      waiting(p, options) {
+        if (!tick) return {};
+        if (outcome === 'replacement') journal('done', 'new-run');
+        if (outcome === 'closed') journal('refused', id, { refusal: { code: 'closed', kind: 'final' } });
+        if (outcome === 'missing') fs.unlinkSync(path.join(dir, id + '.json'));
+        return { integrations: readInFlight(p, { ...options, client: { runs: () => [] } }).runs };
+      },
+    });
+    assert.match(lines[0], /refused.*check-failed/);
+    assert.deepEqual(lines.filter(line => line.startsWith('RESULT:')),
+      [outcome === 'missing' ? 'RESULT: active ' + id : 'RESULT: settled']);
+  });
+}

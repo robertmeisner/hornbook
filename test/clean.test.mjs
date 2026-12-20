@@ -13,7 +13,6 @@ import { cleanPlan, cleanRemove, formatClean, worktrees } from '../src/clean.mjs
 import { hashFile, walk } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
 // Creates or moves local branches in one git process: [[name, commit or revision], ...].
 const setBranches = (dir, list) => execFileSync('git', ['update-ref', '--stdin'], { cwd: dir, input: list.map(([b, c]) => `update refs/heads/${b} ${c}
 `).join(''), windowsHide: true });
@@ -205,7 +204,7 @@ function derivedFixture() {
 const plan = (f) => inProcess(f, () => ({ ...cleanPlan(f.project), removed: [], failed: [] }));
 
 const pairs = (items) => items.map((i) => `${i.kind} ${i.name}`).sort();
-const byPath = (items, f, w) => items.find((i) => i.kind === 'worktree' && key(i.path) === key(f.wt(w)));
+const byPath = (items, f, w) => items.find((i) => i.kind === 'worktree' && i.path === f.wt(w));
 const branchNames = (dir) => new Set(git(dir, 'for-each-ref', '--format=%(refname:strip=2)', 'refs/heads').split('\n'));
 const calls = (f) => (fs.existsSync(path.join(f.root, 'calls.jsonl')) ? fs.readFileSync(path.join(f.root, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
 
@@ -275,7 +274,7 @@ describe('hb clean lists what is safe to remove', () => {
     assert.deepEqual(pairs(branches), [0, 2, 3, 4, 5, 6, 7].map((n) => `branch hb/hornbook-task-200${n}`));
     for (const b of branches) {
       const held = b.reason.match(/^checked out by worktree (.+)$/)?.[1];
-      assert.ok(held && key(held) === key(f.wt(`W${b.name.slice(-1)}`)), `${b.name}: ${b.reason}`);
+      assert.ok(held && held === f.wt(`W${b.name.slice(-1)}`), `${b.name}: ${b.reason}`);
     }
     // The abandoned run's branch is planned with its worktree: it goes because it is merged, and neither it nor the
     // completed run's branch is left for the general loop.
@@ -452,7 +451,7 @@ describe('hb clean retires failed runs and finished integrations', () => {
     fs.writeFileSync(path.join(f.root, 'abandon-refuses'), '');
     const r = hb(f, ['--yes', '--json']);
     assert.equal(r.status, 1, r.stderr);
-    const w8 = r.out.failed.find((i) => i.kind === 'worktree' && key(i.path) === key(f.wt('W8')));
+    const w8 = r.out.failed.find((i) => i.kind === 'worktree' && i.path === f.wt('W8'));
     assert.equal(w8.reason, 'abandon refused by the fake');
     const b8 = r.out.failed.find((i) => i.kind === 'branch' && i.name === 'hb/hornbook-task-2008');
     assert.match(b8.reason, /^checked out by worktree .* since the listing$/);
@@ -475,7 +474,7 @@ describe('hb clean retires failed runs and finished integrations', () => {
     for (const r of moved.runs) if (r.id === runId(18)) r.status = 'completed';
     const r = inProcess(f, () => cleanRemove(f.project, { beforeRemove: () => fs.writeFileSync(path.join(f.root, 'runs.json'), JSON.stringify(moved)) }));
     assert.deepEqual(pairs(r.removed), [`worktree ${f.wt('W1')}`, `worktree ${f.wt('W9')}`].sort());
-    const w8 = r.failed.find((i) => i.kind === 'worktree' && key(i.path) === key(f.wt('W8')));
+    const w8 = r.failed.find((i) => i.kind === 'worktree' && i.path === f.wt('W8'));
     assert.match(w8.reason, new RegExp(`^run ${runId(18)} is completed since the listing$`));
     assert.ok(fs.existsSync(f.wt('W8')) && branchNames(f.project).has('hb/hornbook-task-2008'));
     assert.deepEqual(calls(f), [['complete', 'hb/hornbook-task-2001']]);
@@ -484,7 +483,7 @@ describe('hb clean retires failed runs and finished integrations', () => {
     const owned = JSON.parse(fs.readFileSync(path.join(g.root, 'runs.json'), 'utf8'));
     for (const o of owned.runs) if (o.id === runId(18)) o.metadata = { execution_owner: { host: os.hostname(), pid: process.pid } };
     const s = inProcess(g, () => cleanRemove(g.project, { beforeRemove: () => fs.writeFileSync(path.join(g.root, 'runs.json'), JSON.stringify(owned)) }));
-    const w = s.failed.find((i) => i.kind === 'worktree' && key(i.path) === key(g.wt('W8')));
+    const w = s.failed.find((i) => i.kind === 'worktree' && i.path === g.wt('W8'));
     assert.match(w.reason, new RegExp(`^run ${runId(18)} still has an active owner process \\(pid ${process.pid}\\)$`));
     assert.ok(fs.existsSync(g.wt('W8')) && branchNames(g.project).has('hb/hornbook-task-2008'));
   });

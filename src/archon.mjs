@@ -3606,7 +3606,7 @@ function continuedEnv(project, release, env, route, integration, bin, pool) {
     { ...pool, rtk: pinnedRtk(release), configFiles: claudeConfigFiles(project, env.ARCHON_HOME || archonBase(env)) });
 }
 
-// The agent pool's facts of a run (DH-2142): whether its task is on the fast lane (false when the task cannot be read),
+// The agent pool's facts of a run (DH-2142): whether its task is on the fast lane (null when the task cannot be read),
 // and the folder holding the project's run artifacts in an Archon home. shortcut: a project with no workspace folder in
 // that home yet (its first run there) gets none, so that run writes no agent-pool.jsonl lines; upgrade if it matters.
 function taskFastLane(project, task) {

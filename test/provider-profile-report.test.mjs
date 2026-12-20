@@ -110,6 +110,7 @@ function project({ profiled = true, skip = [] } = {}) {
 const missing = Object.fromEntries(Object.keys(programs).map(name => [name, path.join(MISSING, name)]));
 const env = (extra = {}, tools = programs) => fixtureEnv(BIN, tools, {
   HOME, USERPROFILE: HOME, HB_HOME: HOME, HB_JEV_LAUNCHER: '',
+  CODEX_HOME: path.join(HOME, '.codex'), CLAUDE_CONFIG_DIR: path.join(HOME, '.claude'),
   ANTHROPIC_API_KEY: SECRET, DEEPSEEK_API_KEY: '', WORK_CLAUDE_KEY: SECRET, WORK_OPENAI_KEY: SECRET, UNSET_CLAUDE_KEY: '', ...extra,
 });
 // Without the hanging profile no probe costs its timeout, so a generous one keeps a busy machine from turning ready into unknown (DH-1491).

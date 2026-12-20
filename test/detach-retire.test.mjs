@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { archon, exe, git, ROOT, RUN, stage } from './run-retrospective-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
+const sourceRun = '0a1b2c3d-0000-4000-8000-000000000002';
 const workflow = 'hornbook-selftest';
 const branch = 'hb/hornbook-selftest-1';
 const source = (name) => JSON.stringify(pathToFileURL(path.join(ROOT, 'src', name + '.mjs')).href);
@@ -22,7 +23,11 @@ fs.writeFileSync(shim, `if (process.execPath === ${JSON.stringify(bin)}) {
     case 'workflow':
       if (sub === 'run' && id === run.workflow_name) process.exit(0);
       if (sub === 'get' && id === run.id) fs.writeSync(1, JSON.stringify(run));
-      else if (sub === 'runs') fs.writeSync(1, JSON.stringify({ runs: [run], total: 1, scopeFallback: false }));
+      else if (sub === 'runs') {
+        const runs = [run];
+        if (process.env.SCENARIO === 'adopt') runs.push({ ...run, id: '${sourceRun}', status: 'failed' });
+        fs.writeSync(1, JSON.stringify({ runs, total: runs.length, scopeFallback: false }));
+      }
       else process.exit(2);
       break;
     case 'complete':
@@ -74,6 +79,12 @@ function finish(scenario) {
   const record = path.join(artifacts, 'run-record.json');
   if (scenario === 'stored') fs.writeFileSync(record, JSON.stringify({ run: RUN, workingPath: wt + '-gone', verdict: 'passed', status }));
   fs.writeFileSync(detail, JSON.stringify({ ...run, id: RUN, user_message: 'selftest' }));
+  const journal = path.join(p, '.harness/runs.jsonl');
+  const blocked = JSON.stringify({ run: sourceRun, workflow, verdict: 'blocked' });
+  if (scenario === 'adopt') {
+    const launch = { launch: 'adoption', run: RUN, workflow, recovery: 'adopt', attempt: 1, sourceRun };
+    fs.writeFileSync(journal, blocked + '\n' + JSON.stringify(launch) + '\n');
+  }
   const log = path.join(p, 'supervisor.log');
   const fd = fs.openSync(log, 'w');
   const result = spawnSync(process.execPath, ['--experimental-test-module-mocks', '--input-type=module', '-e', driver], {
@@ -89,6 +100,7 @@ function finish(scenario) {
   assert.doesNotMatch(output, /recording run .* was refused/);
   const verdict = fs.existsSync(record) && JSON.parse(fs.readFileSync(record)).verdict;
   assert.equal(verdict, ({ unrecorded: false, failed: 'blocked', cancelled: 'blocked', blocked: 'blocked' })[scenario] ?? 'passed', scenario + output);
+  if (scenario === 'adopt') assert.equal(fs.readFileSync(journal, 'utf8').split('\n')[0], blocked);
   return { wt, output, attempts: output.match(/retirement attempt/g)?.length ?? 0 };
 }
 
@@ -118,4 +130,11 @@ test('cleanup failure leaves the recorded pass and exit code intact', () => {
   const { output, wt } = finish('error');
   assert.match(output, /fixture cleanup failure/);
   assert.ok(fs.existsSync(wt));
+});
+
+test('adopted checkout is retained for its failed source after a pass', () => {
+  const { wt, attempts, output } = finish('adopt');
+  assert.equal(attempts, 0, output);
+  assert.ok(fs.existsSync(path.join(wt, '.git')));
+  assert.match(output, /retirement skipped: .*adopt/);
 });

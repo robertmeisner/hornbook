@@ -8,6 +8,7 @@
 // test/fixtures/archon/engines.json. A missing or mismatched byte fails here, never inside a test. Exits non-zero
 // naming the step that failed.
 import { spawnSync } from 'node:child_process';
+import { prepareBrowser } from './ci-browser.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installTool } from '../src/tools.mjs';
@@ -45,6 +46,7 @@ async function stage(engine) {
 }
 
 async function main() {
+  await prepareBrowser(process.env);
   const locked = readJson(path.join(root, 'hornbook.lock.json')).components.archon;
   const { historical, candidate } = readJson(path.join(root, 'test/fixtures/archon/engines.json'));
   await stage(locked);

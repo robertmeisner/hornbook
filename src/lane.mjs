@@ -18,7 +18,7 @@ import { lockFingerprint } from './resolve.mjs';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { admittedEnv, atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';
-import { reportProof, tierDigest } from './lane-report-proof.mjs';
+import { freshChecks, reportProof, tierDigest } from './lane-report-proof.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -578,7 +578,7 @@ const reportLine = ({ lane, commit, release }, records) =>
 function lanePass(project, lane, candidate, release, execution) {
   const { result } = lane;
   if (result.reportBase) return !!reportProof(project, lane, candidate, release, closedLanes, true);
-  return !result.records?.some(c => c?.timing?.tier === 'report')
+  return Array.isArray(result.records) && !result.records.some(c => c?.timing?.tier === 'report')
     && keptPass(project, lane.id, result.records, { checks: result.checks, candidate, release, execution });
 }
 
@@ -634,7 +634,9 @@ export function laneCheck(project, request = null) {
         const reusedSensitive = loadSensitiveOf(lane.result.records);
         return { ok: true, head: candidate, checks: lane.result.records, reused: true, lines: [...lines, ...(reusedSensitive.length ? [loadSensitiveLine(reusedSensitive)] : []), `the checks already passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`] };
       }
-      const report = tiers?.reportOnly && tip === lane.base && !lane.result?.reportBase
+      // Rerun a failed reader. A damaged pass instead requires the ordinary suite.
+      const failedReport = Array.isArray(lane.result?.records) && lane.result.records.some(c => c?.exitCode !== 0);
+      const report = tiers?.reportOnly && tip === lane.base && (!lane.result?.reportBase || failedReport)
         ? reportProof(project, lane, candidate, release, closedLanes) : null;
       // The attempt is recorded before the setup and the checks run, so hb lane status shows it as checking (DH-1546).
       const timing = { setupAt: now() };
@@ -849,7 +851,7 @@ export function laneCheck(project, request = null) {
       if (tiers?.reportOnly) lane.result.tierDigest = tierDigest(tiers);
       if (report) {
         lane.result.reportBase = report.reportBase;
-        lane.result.checks = Object.fromEntries(report.fresh);
+        lane.result.checks = freshChecks(report.fresh);
         lines.push(reportLine(report.reportBase, records));
       }
       save(project, lane);

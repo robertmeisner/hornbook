@@ -9,6 +9,7 @@ import { resultsList } from './rerun-alone.mjs';
 import { git, readJson, sha256 } from './util.mjs';
 
 export function reportAdditions(project, base, candidate, directory) {
+  if (![base, candidate].every(ref => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(ref))) return false;
   const diff = git(project, 'diff-tree', '-r', '--raw', '-z', '--no-renames', '--no-relative', '--ignore-submodules=none', base, candidate, '--');
   if (!diff.ok || diff.error || !diff.stdout.endsWith('\0')) return false;
   const fields = diff.stdout.slice(0, -1).split('\0');
@@ -21,15 +22,16 @@ export function reportAdditions(project, base, candidate, directory) {
   return git(project, 'merge-base', '--is-ancestor', base, candidate).ok;
 }
 
+export const freshChecks = fresh => Object.fromEntries(fresh.map(([name, command, tier]) => [tier + ':' + name, command]));
 export const tierDigest = tiers => sha256(JSON.stringify(tiers));
 
 function retained(project, lane, contract, fresh) {
-  const { tiers, release, execution, command, candidate } = contract;
+  const { tiers, release, command, candidate } = contract;
   const r = lane.result;
   if (!r || r.head !== candidate || r.release !== release || r.tierDigest !== tierDigest(tiers)
     || !equal(r.checkSetup, command) || !/^lane-[a-z0-9]+-[a-f0-9]{8}$/.test(lane.id)) return false;
   const expected = fresh ?? Object.entries(tiers.full);
-  if (!equal(r.checks, Object.fromEntries(expected)) || r.records.length !== expected.length) return false;
+  if (!equal(r.checks, fresh ? freshChecks(fresh) : tiers.full) || r.records.length !== expected.length) return false;
   return expected.every(([name, cmd, stage], i) => {
     const c = r.records[i], { tier, source, release: ran, wholeSuite, results } = c.timing;
     if (source !== 'lane' || ran !== release || c.name !== name || c.timedOut || c.wholeSuiteOwed
@@ -69,8 +71,7 @@ export function reportProof(project, lane, candidate, release, closed, repeat = 
     const reportBase = { lane: base.id, commit: lane.base, release };
     const fresh = [...Object.entries(tiers.quick).map(([k, v]) => [k, v, 'quick']),
       ...Object.entries(checks).map(([k, v]) => [k, v, 'report'])];
-    if (new Set(fresh.map(([name]) => name)).size !== fresh.length) return null;
     if (repeat && (!equal(lane.result.reportBase, reportBase) || !retained(project, lane, { ...contract, candidate }, fresh))) return null;
-    return { reportBase, fresh, tiers };
+    return { reportBase, fresh };
   } catch { return null; }
 }

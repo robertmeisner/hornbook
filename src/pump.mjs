@@ -311,10 +311,12 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     read.set(id, roles);
     return [roles?.coordinator, roles?.po, ...(roles?.coordinators ?? []), ...(roles?.leads ?? [])].includes(actor);
   };
+  const roleNotice = (id, what, roles) => {
+    need(`roles:${id}:${roles?.coordinator ?? ''}:${roles?.po ?? ''}`, `${id} has coordinator ${roles?.coordinator || 'none'} and PO ${roles?.po || 'none'}; ${actor} is neither, so this pump leaves ${what} to them`);
+  };
   const mine = (id, what) => {
     if (holdsRole(id)) return true;
-    const roles = read.get(id);
-    need(`roles:${id}:${roles?.coordinator ?? ''}:${roles?.po ?? ''}`, `${id} has coordinator ${roles?.coordinator || 'none'} and PO ${roles?.po || 'none'}; ${actor} is neither, so this pump leaves ${what} to them`);
+    roleNotice(id, what, read.get(id));
     return false;
   };
   let runs;
@@ -1208,6 +1210,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
             memo.pathHolds.add(key);
           }
         }
+        for (const other of proposed.outside ?? []) roleNotice(other.id, 'its build', other);
         readyIds = proposed.ids;
         for (const id of readyIds) {
           if (starts.full()) await starts.drain();
@@ -1953,6 +1956,7 @@ export function decisionOf(detail, id, interpretations = []) {
 // <held> (<other>)[; ...]`, joined by `; also `); absent when there is none (DH-1966).
 export function proposalOf(reply) {
   const skipped = reply.skipped ?? [];
+  const outside = skipped.filter(s => s.reason === 'outside pump authority');
   const waits = skipped.filter((s) => s.reason?.startsWith(`${s.id}: dependency `))
     .map((s) => ({ id: s.id, list: s.reason.slice(s.id.length + 2).split('; ') }));
   const holds = skipped.filter((s) => s.reason?.startsWith(`${s.id} paths overlap `)).flatMap((s) =>
@@ -1967,7 +1971,7 @@ export function proposalOf(reply) {
     const m = text.match(/^([\s\S]*) \(until (\S+) is DONE\)$/);
     return { id: s.id, reason: m ? m[1] : text, until: m ? m[2] : null };
   });
-  return { ids: reply.tasks.map((t) => t.id), free: reply.free, waits, ...(holds.length && { holds }), ...(held.length && { held }) };
+  return { ids: reply.tasks.map((t) => t.id), free: reply.free, waits, ...(outside.length && { outside }), ...(holds.length && { holds }), ...(held.length && { held }) };
 }
 
 // The pump's READY write; --unless-held goes last, so an older task script that lacks it records nothing (DH-2160).

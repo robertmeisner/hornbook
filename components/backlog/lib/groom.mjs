@@ -563,7 +563,9 @@ export function proposeSet(model, actor, n, { max, exclusive, running, places })
       // Every proposal uses a place against an uncapped role's pool-wide limit.
       const used = places?.uncapped.includes(role) ? tasks.length : selected[role];
       if (tasks.length >= limit || (places && used >= places[role])) skipped.push({ id: t.id, reason: 'no free slot' });
-      else {
+      else if (places && !['coordinator', 'po'].some(key => d.roles[key].actors.includes(actor?.id))) {
+        skipped.push({ id: t.id, reason: 'outside pump authority', coordinator: d.roles.coordinator.holder, po: d.roles.po.holder });
+      } else {
         tasks.push({ id: t.id, title: t.meta.title, paths: t.meta.paths ?? [], shared, unblocks, priority, chars });
         selected[role]++;
       }

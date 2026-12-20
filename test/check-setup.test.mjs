@@ -437,6 +437,50 @@ test('deferred setup retry requires a controlled failure when the owner start is
   assert.equal(r.run(['approved', r.out], 'approved').status, 0);
 });
 
+// Model a Windows setup that has exited with both pipes closed. The worker's helper has already exited too.
+for (const orphan of [true, false]) test('Windows deferred setup with ' + (orphan ? 'an orphan worker' : 'an empty corrected argument'), { skip: process.platform !== 'linux' }, (t) => {
+  const preload = `import cp from 'node:child_process';
+    import { syncBuiltinESMExports } from 'node:module';
+    import fs from 'node:fs';
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    process.env.SystemRoot = 'C:\\\\Windows';
+    const original = cp.spawnSync;
+    cp.spawnSync = (cmd, args, opts) => {
+      if (!cmd.endsWith('powershell.exe')) return original(cmd, args, opts);
+      const script = args.at(-1);
+      if (!cmd.endsWith('System32/WindowsPowerShell/v1.0/powershell.exe') ||
+        !opts.timeout || !opts.maxBuffer || !script.includes('Win32_Process')) throw new Error('unexpected probe');
+      const rows = [[process.pid, 1, 100], [900001, process.pid, 120]];
+      if (${orphan}) rows.push([900002, 900003, 110]);
+      fs.writeFileSync('art/probed', 'yes');
+      return { status: 0, stderr: '', stdout: script.includes('WHERE ParentProcessId=') ? 'ended' : JSON.stringify(rows) };
+    };
+    syncBuiltinESMExports();`;
+  const r = retryFixture(t, ['--import', 'data:text/javascript,' + encodeURIComponent(preload)]);
+  json(path.join(r.shared, 'checks.json'), { first: ['node', 'check.cjs', 'first'], second: ['node', 'check.cjs', 'second'] });
+  r.prepare('deferred');
+  fs.writeFileSync(r.resume, '');
+  const config = path.join(r.shared, 'check-setup.json');
+  json(config, ['node', '-e', "process.argv[2]='setup';require('./check.cjs');process.exit(3)"]);
+  const failed = r.body('deferred');
+  assert.match(failed.stderr, /FAIL setup/);
+  assert.equal(fs.readFileSync(path.join(r.out, 'probed'), 'utf8'), 'yes');
+  const snapshot = () => fs.readdirSync(r.post).map(name => [name, fs.readFileSync(path.join(r.post, name))]);
+  const before = snapshot();
+  json(config, orphan ? ['node', 'check.cjs', 'setup'] : ['node', '-e', '']);
+  const retry = r.body('deferred');
+  if (orphan) {
+    assert.equal(retry.status, 1, retry.stdout);
+    assert.deepEqual(snapshot(), before);
+    assert.equal(fs.readFileSync(r.order, 'utf8'), 'setup\n');
+  } else {
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.equal(retry.stdout, 'skip\n');
+    assert.equal(fs.readFileSync(r.order, 'utf8'), 'setup\nfirst\nsecond\n');
+    assert.equal(r.run(['approved', r.out], 'approved').status, 0);
+  }
+});
+
 test('interrupted post-fix refuses unsafe replay without rewriting evidence or running checks', { skip: process.platform !== 'linux', timeout: 120000 }, async (t) => {
   const r = retryFixture(t);
   await interruptRetryFixture(t, r, 'deferred');

@@ -15,7 +15,7 @@ import { statePath } from '../src/names.mjs';
 import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
-import { placeStandIn } from './stand-in-binary.mjs';
+import { placeStandIn, requireShim } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HB = path.join(ROOT, 'bin/hb.mjs');
@@ -313,7 +313,7 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
 }
 `;
 fs.writeFileSync(path.join(root, 'shim.cjs'), SHIM);
-const runEnv = { HB_HOME: home, NODE_OPTIONS: `--require="${path.join(root, 'shim.cjs').replaceAll('\\\\', '/')}"` };
+const runEnv = { HB_HOME: home, NODE_OPTIONS: requireShim(path.join(root, 'shim.cjs')) };
 const previous = Object.fromEntries(Object.keys(runEnv).map((k) => [k, process.env[k]]));
 Object.assign(process.env, runEnv);
 after(() => { for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });

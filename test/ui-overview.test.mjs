@@ -762,6 +762,7 @@ test('the first screen links only open attempts in this scope and identifies par
   });
   for (const all of [false, true]) {
     const body = await page(all, [shop, cafe]);
+    assert.doesNotMatch(body, /available rows only/);
     const n = all ? 2 : 1;
     assert.equal(body.match(/<strong>Open<\/strong>/g)?.length, n);
     assert.ok(body.split('class="stage-strip"')[0].includes('href="#failed-attempts"'));
@@ -772,6 +773,12 @@ test('the first screen links only open attempts in this scope and identifies par
     assert.match(partial, /missing runs/);
     if (all) assert.match(partial, /cafe cannot be read/);
   }
+  const broken = { ...cafe, dir: box('broken-journal').root };
+  fs.mkdirSync(statePath(broken.dir, 'runs.jsonl'), { recursive: true });
+  assert.match(await page(true, [shop, broken]), /1 open failed attempt[^<]*available rows only/);
+  fs.appendFileSync(statePath(shop.dir, 'runs.jsonl'), '{invalid}\n');
+  assert.match(await page(false, [shop]), /1 open failed attempt[^<]*available rows only/);
+  assert.match(await page(true, [shop, cafe]), /2 open failed attempts[^<]*available rows only/);
   writeJournal(shop.dir, journal, [fail(2)]);
   for (const all of [false, true]) assert.doesNotMatch(await page(all, [shop]), /href="#failed-attempts"/);
 });

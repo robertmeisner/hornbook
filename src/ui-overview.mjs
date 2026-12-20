@@ -363,7 +363,8 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const age = ages.join(' · ');
   // DH-1887: with nothing waiting and nothing running, one line in Needs you's place says both, holding both anchors.
   const quiet = !needs.length && !rowsNow.length && !notes.length && !age;
-  const partial = unread.length || notes.length || age || lists.some(l => l.error);
+  const partial = unread.length || notes.length || age || lists.some(l => l.error)
+    || runs.some(({ journal }) => journal.error || journal.unreadable);
   const shortcut = open ? `<a class="ov-attempts" data-key="open-attempts" href="#failed-attempts">${open} open failed attempt${open === 1 ? '' : 's'} in the last 24 hours${partial ? ' (available rows only)' : ''}</a>` : '';
   const needsHtml = quiet ? `<div class="ov-line" id="running-now"><h2>${open ? 'No decisions waiting and nothing is running.' : 'Nothing needs you and nothing is running.'}</h2>${how('needs-you')}</div>`
     : needs.length ? `<h2>Needs you</h2>${how('needs-you')}<ul class="ov-cards">${needs.join('')}</ul>` : oneLine('Needs you', how('needs-you'), 'Nothing needs you.');

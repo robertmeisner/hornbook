@@ -74,8 +74,9 @@ export function archiveSmoke(spawn = spawnSync, platform = process.platform, arc
     }
     const cli = path.join(pkg, 'bin/hb.mjs');
     const launcher = path.join(pkg, platform === 'win32' ? 'hb.exe' : 'hb');
-    if (!fs.lstatSync(launcher).isFile() || !nativeHeader(fs.readFileSync(launcher), target)) return stage;
-    fs.accessSync(launcher, fs.constants.X_OK);
+    const binary = fs.lstatSync(launcher);
+    if (!binary.isFile() || (platform !== 'win32' && !(binary.mode & 0o111) && process.platform !== 'win32')) return stage;
+    if (!nativeHeader(fs.readFileSync(launcher), target)) return stage;
     for (const arg of ['--version', '--help', 'unknown command & $literal!']) {
       stage = arg === '--version' ? 'version' : arg === '--help' ? 'help' : 'rejection';
       const node = run(process.execPath, [cli, arg], project);
@@ -94,7 +95,7 @@ export function archiveSmoke(spawn = spawnSync, platform = process.platform, arc
   }
 }
 
-if (process.argv[1] === import.meta.filename) {
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === import.meta.filename) {
   const failure = archiveSmoke();
   if (failure) {
     console.error('archive smoke failed at ' + failure);

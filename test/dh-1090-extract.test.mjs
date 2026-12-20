@@ -116,7 +116,7 @@ test('route: hb extract prints the nine steps and writes nothing', () => {
 test('printed rewrites preserve Windows separators and shell punctuation through the final pin', () => {
   const dir = project();
   const drive = String.raw`D:\Acme's $team & (QA)\Shared`;
-  const folder = path.resolve(TEST_TMP, drive);
+  const folder = process.platform === 'win32' ? path.join(TEST_TMP, drive.slice(3)) : path.join(TEST_TMP, drive);
   const r = extract(dir, folder);
   assert.equal(r.status, 0, r.stderr);
   const route = steps(r.stdout);
@@ -129,12 +129,9 @@ test('printed rewrites preserve Windows separators and shell punctuation through
   assert.deepEqual(values, [folder, `git:${folder}@0.1`]);
 });
 
-// Steps 2 to 5 and step 7's git rm, run once and shared by the digest and git tag cases.
-let extracted;
-function runExtracted() {
-  if (extracted) return extracted;
+function runExtracted(name) {
   const dir = project();
-  const folder = path.join(TEST_TMP, 'Acme Domain');
+  const folder = path.join(TEST_TMP, name);
   const r = extract(dir, folder);
   assert.equal(r.status, 0, r.stderr);
   const route = steps(r.stdout);
@@ -143,12 +140,11 @@ function runExtracted() {
   sh(dir, route[4].join('\n'));
   const second = releaseOf(sh(dir, route[5].join('\n')));
   sh(dir, commands(route[7]).find((l) => l.startsWith('git rm ')));
-  extracted = { dir, folder, route, first, second };
-  return extracted;
+  return { dir, folder, route, first, second };
 }
 
 test('digest: after the switch to the folder the baseline release is unchanged', () => {
-  const { dir, folder, route, first, second } = runExtracted();
+  const { dir, folder, route, first, second } = runExtracted('Acme Domain');
   assert.equal(first.unchanged, false);
   assert.equal(second.release, first.release);
   assert.equal(second.unchanged, true);
@@ -172,7 +168,7 @@ test('digest: after the switch to the folder the baseline release is unchanged',
 });
 
 test('git tag: extending the folder by its tag pins v0.1.0 and hb diff shows no change', () => {
-  const { dir, folder, route, first } = runExtracted();
+  const { dir, folder, route, first } = runExtracted('Tag Domain');
   publish(base, '1.2.5', 'Base line two.');
   sh(dir, route[8].join('\n'));
   const step9 = commands(route[9]);

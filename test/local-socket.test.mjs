@@ -25,7 +25,7 @@ test('Darwin measures the monitor separately when the pump still fits', unix, (t
   assert.equal(Buffer.byteLength(monitorAddress(TEST_TMP)), 103);
   tmp += 'x';
   assert.equal(Buffer.byteLength(pumpLockAddress(TEST_TMP)), 101);
-  const bytes = Buffer.byteLength(monitorAddress(TEST_TMP));
+  const bytes = Buffer.byteLength(monitorAddress(TEST_TMP, { root: fixture(t, tmp).root }));
   assert.ok(bytes <= 103, `monitor address is ${bytes} bytes, maximum 103`);
 });
 

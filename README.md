@@ -7,19 +7,19 @@
 [![tests](https://img.shields.io/badge/tests-npm%20test-brightgreen)](docs/testing.md)
 <!-- TODO: a release badge once this repository is public. -->
 
-Hornbook lets a team hand work to AI coding agents and land only the changes that a reviewer, the team's own checks and a person have approved.
+Hornbook lets a team hand work to AI coding agents and require independent review and project checks before changes land. The example below shows a human owner accepting the result.
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/assets/readme-how-it-works-narrow.svg">
-  <img src="docs/assets/readme-how-it-works.svg" alt="How it works, four steps from left to right: an idea becomes a small task with acceptance criteria, an AI agent builds it, an independent reviewer and your own checks test it, and a person accepts the result">
+  <img src="docs/assets/readme-how-it-works.svg" alt="Example with a human owner: an idea becomes a small task with acceptance criteria, an AI agent builds it, an independent reviewer and your own checks test it, and a person accepts the result">
 </picture>
 
 ## Why a team uses it
 
 - **Work you can trust.** A reviewer that did not build the change checks it, and your project's own checks decide whether it lands. source: `components/workflows/hornbook-task/hornbook-task.yaml`, 2026-12-04
-- **A person decides.** You choose who may approve a task before work begins. You accept each result unless you name someone else to do so. source: `components/backlog/lib/state.mjs`, 2026-12-04
+- **You choose who decides.** By default the setup agent is the product owner (PO) and approves tasks as READY. A human owner accepts or rejects the integrated result. Either decision can be delegated. source: `components/backlog/lib/state.mjs`, 2026-12-04
 - **Everything stays in your own Git.** Every task, approval, review and acceptance is recorded on the `hb/backlog` branch of your repository. source: `components/backlog/lib/ledger.mjs`, 2026-12-04
-- **Used on itself.** Hornbook is built with Hornbook: 1,003 of its own tasks have been accepted and closed as DONE. source: `hb task list --all`, 2026-12-04
+- **Used on itself.** By 2026-12-04, Hornbook had 1,003 of its own tasks accepted and closed as DONE. source: `hb task list --all`, 2026-12-04
 
 > [!NOTE]
 > **For AI agents:** read [AGENTS.md](AGENTS.md), the [operating reference](docs/readme-reference.md), the [guide](docs/guide.md) and the [hb-guide skill source](docs/agent-guide.md) before you act. Those documents carry the exact commands and rules; this page is written for people.
@@ -29,17 +29,21 @@ Hornbook lets a team hand work to AI coding agents and land only the changes tha
 </p>
 <p align="center"><em>The full route a task takes, from grooming to the owner's acceptance. “Integrate” means preparing the candidate; it lands only after verification.</em></p>
 
-A person's approval comes before the build and after the checks; the [task stages](docs/guide/features.md#how-work-moves) show the whole route.
+To keep both decisions with people, set the [PO and owner roles](docs/guide/tasks.md) to people before creating tasks and delegate neither decision. See the [task stages](docs/guide/features.md#how-work-moves) for the full route.
+
+In a full clone, run `git log main --reverse --grep=DH-2419 --format=%s` to follow how `hb doctor` flags new warnings, from the failing test through implementation and documentation to integration.
 
 ## Keeping open source safe
 
-Every week we scan our open source dependencies for known vulnerabilities. We work privately with maintainers on fixes. When a project is abandoned, we remove the dependency and replace the parts we still need with code we maintain and test ourselves. See our [security policy](SECURITY.md).
+[Our policy](AGENTS.md#weekly-dependency-review-for-hornbook-dh-2130) requires the coordinator to check dependencies, including optional components, for known vulnerabilities every week. We work privately with maintainers on fixes. When a project is abandoned, we remove the dependency and replace the parts we still need with code we maintain and test ourselves. See our [security policy](SECURITY.md).
 
 ## Before and after
 
+This example shows a team that reserves both decisions for people.
+
 <picture>
   <source media="(max-width: 700px)" srcset="docs/assets/readme-before-after-narrow.svg">
-  <img src="docs/assets/readme-before-after.svg" alt="A comparison table: with a coding agent alone you describe a change in a chat, read the diff yourself and keep only the chat; through Hornbook the change is an approved task, is reviewed and checked, accepted by a person and recorded in Git">
+  <img src="docs/assets/readme-before-after.svg" alt="Example with a human PO and owner: with a coding agent alone you describe a change in a chat, read the diff yourself and keep only the chat; through Hornbook a person approves the task before the build, an independent reviewer and project checks assess the change, a person accepts it and Git records the decisions">
 </picture>
 
 ## See the work in hb ui
@@ -77,7 +81,7 @@ Replace `<hornbook-location>` with the address or folder you clone Hornbook from
 - It installs hb, sets up the project, shows you the test commands it found and tells you if your Git remote could expose the task records.
 - It asks you only for what only you can do, such as signing in or accepting the tool's trust prompt, and spends money only when you say so.
 - It offers to open the Hornbook UI, so you can watch the work.
-- It writes the project's goal, files and refines a first task and builds it; you accept the result.
+- It records the goal and refines a first task. Unless you change roles or delegate, the agent approves READY before the build and you decide whether to accept the integrated result.
 
 To run hb yourself instead, you need:
 
@@ -101,6 +105,8 @@ node ../hornbook/bin/hb.mjs doctor
 ```
 
 Before `apply`, review the checks and the model choices (`modelSet`) in `hornbook.json`, and check who can access your Git remote: the backlog ledger and task branches are pushed there. Use `--local-remote` only when the project has no remote yet. [Getting started](docs/guide/getting-started.md) covers existing projects, a clone of hb for one project, installation choices and accounts.
+
+For [Hornbook itself](docs/guide/maintainers.md#making-a-public-copy-of-mains-history), keep all work on private local filesystem storage from migration start. Never push workflow state to GitHub. Only the coordinator with explicit owner approval may publish reviewed sanitized `main` and release tags to the existing repository.
 
 Then choose a workflow with [which workflow for which job](docs/guide/runs.md#which-workflow-for-which-job), and see what each one does in the [workflow reference](docs/workflows.md).
 

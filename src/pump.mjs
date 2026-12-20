@@ -1998,6 +1998,7 @@ function backlogReader(project) {
 
 export function projectIo(project, actor, economy) {
   const readBacklog = backlogReader(project);
+  const launchEnv = (workflow, receipt) => pumpStartEnv(workflow, receipt, process.env, economy);
   const show = (id) => ['show', id, '--no-fetch', '--json'];
   // Use effective holders after handover, falling back to file fields for older scripts.
   const rolesOf = (t) => {
@@ -2085,7 +2086,7 @@ export function projectIo(project, actor, economy) {
       } catch { return null; }
     },
     async answer(id) {
-      const r = await hb(runAsync, ['run', '--answer', id, '--as', actor, '--json'], 10 * 60000);
+      const r = await hb(runAsync, ['run', '--answer', id, '--as', actor, '--json'], 10 * 60000, launchEnv());
       try { return JSON.parse(r.stdout); } catch { throw new Error(reason(r)); }
     },
     // A failed build's continuation by the rule hb task next-step and hb deliver use (DH-2284); null when unreadable.
@@ -2098,18 +2099,18 @@ export function projectIo(project, actor, economy) {
     custody(id) { return quotaCustodyRefusal(project, id); },
     // hb run --resume prints its started run as JSON and refuses with an hb: line.
     async resume(id) {
-      const r = await hb(runAsync, resumeArgs(id, actor), 10 * 60000);
+      const r = await hb(runAsync, resumeArgs(id, actor), 10 * 60000, launchEnv());
       try { if (r.ok) return JSON.parse(r.stdout); } catch { /* the refusal below */ }
       throw new Error(reason(r));
     },
     // An explicit profile goes to every fresh run's own hb run; a run that exists keeps the one it started with.
     async start(workflow, task, receipt, profile, subject, onSpawn) {
-      const r = await hb(runAsync, pumpLaunchArgs(workflow, task, actor, profile, subject), 10 * 60000, pumpStartEnv(workflow, receipt, process.env, economy), onSpawn);
+      const r = await hb(runAsync, pumpLaunchArgs(workflow, task, actor, profile, subject), 10 * 60000, launchEnv(workflow, receipt), onSpawn);
       return pumpStartResult(r);
     },
     // The preflight of a start a workflow plugin refusal stopped (DH-2197): the same arguments, profile and claim receipt.
     async probe(workflow, task, receipt, profile, subject) {
-      const r = await hb(runAsync, [...startArgs(workflow, task, actor, profile, subject), '--preflight'], 10 * 60000, pumpStartEnv(workflow, receipt, process.env, economy));
+      const r = await hb(runAsync, [...startArgs(workflow, task, actor, profile, subject), '--preflight'], 10 * 60000, launchEnv(workflow, receipt));
       return pumpProbeResult(r);
     },
     propose(n) {

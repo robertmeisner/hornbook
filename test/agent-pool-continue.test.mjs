@@ -5,13 +5,15 @@
 // request it receives, answers the session request and reports a context size, so no provider is called. Idle time is set
 // through the idle record's end time, never by waiting.
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { ChildProcess, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { agentPoolProblem } from '../src/agent-pool.mjs';
 import { codexSession } from '../src/agent-pool-continue.mjs';
+import { PassThrough } from 'node:stream';
+import { projectIo } from '../src/pump.mjs';
 import { agentPoolEnv } from '../src/node-env.mjs';
 import { validate } from '../src/manifest.mjs';
 
@@ -329,3 +331,38 @@ test('economy cannot borrow a build when the fast-lane lookup fails', posixOnly,
     { workflow: 'hornbook-task', fastLane: () => null, artifacts: ARTIFACTS });
   assert.equal((await once(unknown, 'implement', startReq('/b'))).line.start, 'fresh');
 });
+
+for (const action of ['answer', 'resume']) {
+  test(`economy pump keeps reviews fresh after --${action}`, posixOnly, async (t) => {
+    const dir = project({ total: 2, continue: { codex: LIMITS } });
+    const env = poolEnv(dir);
+    await once(env, 'review', startReq('/other'));
+    const actor = 'codex:coordinator';
+    const io = projectIo(dir, actor, { total: 2 });
+    const run = 'continued-' + action;
+    let marker;
+    t.mock.method(ChildProcess.prototype, 'spawn', function ({ args, envPairs }) {
+      assert.deepEqual(args.slice(2), ['run', '--' + action, run, '--as', actor,
+        ...(action === 'answer' ? ['--json'] : []), '--project', dir]);
+      marker = envPairs.find((pair) => pair.startsWith('HB_AGENT_POOL_ECONOMY='))?.split('=')[1];
+      this.stdout = new PassThrough();
+      this.stderr = new PassThrough();
+      queueMicrotask(() => {
+        this.stdout.end('{}');
+        this.stderr.end();
+        this.emit('exit', 0, null);
+        this.emit('close', 0, null);
+      });
+      return 0;
+    }, { times: 1 });
+    await io[action](run);
+    const continued = { ...env, HB_AGENT_POOL_ECONOMY: marker };
+    const review = await once(continued, 'review-r1', startReq('/current'), { run });
+    assert.equal(review.line.start, 'fresh');
+    assert.deepEqual(review.requests, startReq('/current'));
+    const requests = [{ id: 1, method: 'thread/resume', params: { threadId: review.session, cwd: '/current' } }];
+    const own = await once(continued, 'review-r2', requests, { run });
+    assert.equal(own.line.start, 'resumed');
+    assert.deepEqual(own.requests, requests);
+  });
+}

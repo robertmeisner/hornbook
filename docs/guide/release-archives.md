@@ -66,3 +66,24 @@ last. Discard failed output. On Linux run `sha256sum -c SHA256SUMS` inside
 each output directory and require OK for every requested archive before
 extracting. Test each on its native system before release. Building does
 not publish anything.
+
+### Replay the native smoke check
+
+On Linux x64, Windows x64 or Apple silicon, use the Node, Git, tar, npm
+and local Go prerequisites above. Make sure the system temporary directory
+is outside the checkout and permits execution. From the checkout root run
+
+```sh
+node scripts/ci-archive-smoke.mjs
+```
+
+This is the final step of the manual smoke run. It builds once for the
+current system with offline npm and local Go, checks the checksum before
+extraction, then checks the package and launcher architecture. From a
+separate sample project it compares exit status and both output streams
+with Node running the packaged CLI for version, help and a rejected
+argument. It removes its temporary files on success or failure.
+
+Expect `archive smoke: ok` and exit code zero. On failure, use the named
+stage to investigate locally and repeat the same command on that system.
+No provider or network connection is needed.

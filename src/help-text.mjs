@@ -111,12 +111,7 @@ export const EXAMPLE = {
   ui: 'hb ui --project /path/to/shop --project /path/to/lab --port 3090; hb ui inspect /p/shop/tasks --tap ".step"',
   brief: 'hb brief --as claude:coordinator',
   watch: 'hb watch --as claude:coordinator --max 30 (run it in the background; the host wakes you when it exits); hb watch --all --as claude:coordinator --max 120 waits on every run in flight',
-  events: `hb events wake --simulate (offline, no bookmark or delivery)
-  Start hb monitor start --as host:name first. hb events wake --consumer host:name waits in the foreground
-  for decisions, paused or terminal runs and lane check outcomes. It uses host:name-wake and signals locally
-  once per burst. Ctrl+C stops it. Read hb events read --consumer host:name through MORE after any exit.
-  The CLI cannot message or resume a chat. Only an embedding host with explicit permission for this call,
-  project and selected current thread can queue the fixed notice. Queue success alone is unconfirmed.`,
+  events: 'hb events wake --simulate',
   monitor: 'hb monitor start --as claude:coordinator, then hb monitor status',
   version: 'hb --version',
   changes: 'hb changes --since hornbook-0.12.110',
@@ -131,3 +126,12 @@ export const EXAMPLE = {
   help: 'hb help deliver',
   task: 'hb task status APP-3 (hb help task claim shows one backlog command)',
 };
+
+export const WAKE_HELP = `  events wake --consumer host:name [--max <minutes>] [--every <seconds>]
+    Start the monitor with hb monitor start --as host:name. Wake waits in the foreground for decisions,
+    paused or terminal runs and lane check outcomes. It uses host:name-wake and signals locally once per burst.
+    Ctrl+C stops it. After any exit, repeat hb events read --consumer host:name until MORE disappears.
+    The CLI cannot message or resume a chat. Only an embedding host with explicit permission for this call,
+    project and selected current thread can queue the fixed notice. Queue success alone is unconfirmed.
+  events wake --simulate
+    Print the notice offline without moving a bookmark or sending a message.`;

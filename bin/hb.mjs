@@ -6,7 +6,7 @@ import { builderIdentity, startEnv, versionLine } from '../src/identity.mjs';
 import { hbOrigin, originLine } from '../src/cli-origin.mjs';
 import { STATE_DIRS, stateName, statePath } from '../src/names.mjs';
 import { exists } from '../src/util.mjs';
-import { HELP, EXAMPLE } from '../src/help-text.mjs';
+import { HELP, EXAMPLE, WAKE_HELP } from '../src/help-text.mjs';
 import { guardActor, guardProject, withLocalGit } from './hb-gates.mjs';
 
 // The verified host snapshot binds this capability to its CLI and push implementation. 2: hb run routes its launch,
@@ -515,6 +515,7 @@ function printHelp() {
       for (let j = i + 1; j < lines.length && /^ {4}\S/.test(lines[j]); j++) more.push(lines[j]);
       return [l, ...more];
     });
+    if (helpFor === 'events') own.push(WAKE_HELP);
     console.log([`usage: ${HELP[helpFor]}`, ...own, `example: ${EXAMPLE[helpFor].replaceAll('{state}', stateName(project))}`].join('\n'));
     process.exitCode = 0;
   }

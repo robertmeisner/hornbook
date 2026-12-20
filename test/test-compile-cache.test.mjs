@@ -10,6 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 const preload = `
   import fs from 'node:fs';
   import path from 'node:path';
+  if (process.env.MODE !== 'v8') delete process.env.NODE_V8_COVERAGE;
   process.env.NODE_COMPILE_CACHE = path.resolve('outside');
   if (process.env.MODE === 'broken') {
     const mkdir = fs.mkdirSync;
@@ -55,8 +56,9 @@ function run(mode, fail = false) {
   const coverage = mode === 'coverage';
   const env = {
     ...process.env, MODE: mode, NODE_TEST_CONTEXT: undefined, NODE_COMPILE_CACHE: undefined,
+    HB_TEST_COMPILE_CACHE: mode === 'default' ? undefined : '1',
     NODE_DISABLE_COMPILE_CACHE: mode === 'disabled' ? '1' : undefined,
-    NODE_V8_COVERAGE: mode === 'v8' ? file('raw') : undefined,
+    NODE_V8_COVERAGE: mode === 'v8' ? file('raw') : '',
     HB_TEST_COVERAGE: coverage ? file('coverage') : undefined, HB_TEST_RESULTS: file('results'),
     HB_HEAVY_WORKERS: '1', HB_HEAVY_CHECKS: '0', HB_TEST_TMP: cwd,
   };
@@ -89,6 +91,7 @@ test('children reuse compiled code until the source changes, in private runs', {
 });
 
 test('coverage and opt-outs discard an inherited cache', () => {
+  run('default');
   run('coverage');
   run('v8');
   run('disabled', true);

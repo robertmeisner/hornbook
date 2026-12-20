@@ -719,7 +719,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   fs.mkdirSync(registry);
   const env = isolatedEnv(process.env, runDir);
   delete env.NODE_COMPILE_CACHE;
-  if (Module.enableCompileCache && !coverage && !env.NODE_V8_COVERAGE && env.NODE_DISABLE_COMPILE_CACHE !== '1') {
+  if (env.HB_TEST_COMPILE_CACHE === '1' && Module.enableCompileCache && !coverage && !env.NODE_V8_COVERAGE && env.NODE_DISABLE_COMPILE_CACHE !== '1') {
     const cache = path.join(runDir, 'compile-cache');
     try {
       fs.mkdirSync(cache);

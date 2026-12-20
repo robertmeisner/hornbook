@@ -81,12 +81,15 @@ test('each runner runs the preparation script unconditionally, after setup-node 
   assert.ok(prepare >= 0, 'no step runs node scripts/ci-prepare.mjs');
   assert.doesNotMatch(steps[prepare], /^\s*if:/m);
   assert.ok(at(/^uses: actions\/setup-node@/) < prepare, 'the preparation runs after setup-node');
-  assert.ok(prepare < at(/^ {8}run: npm test$/m), 'the preparation runs before npm test');
+  const probe = at(/^ {8}run: node scripts\/ci-fixture-check\.mjs$/m);
+  assert.equal(probe, prepare + 1, 'the fixture probe must follow preparation');
+  assert.doesNotMatch(steps[probe], /^\s*if:/m);
+  assert.equal(at(/^ {8}run: npm test$/m), probe + 1);
 });
 
 test('only Linux prepares the browser sandbox between Node setup and preparation', () => {
   const steps = jobs.split(/^ {6}- /m).slice(1);
-  assert.equal(steps.length, 6);
+  assert.equal(steps.length, 7);
   assert.match(steps[0], /^uses: actions\/checkout@.*\n        with:\n          fetch-depth: 0\n$/);
   assert.match(steps[1], /^uses: actions\/setup-node@.*\n        with:\n          node-version: 24\n$/);
   assert.match(steps[2], /^name: .*\n        if: runner\.os == 'Linux'\n        run: sudo sysctl -w kernel\.apparmor_restrict_unprivileged_userns=0\n$/);

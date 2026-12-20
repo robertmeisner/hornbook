@@ -65,8 +65,8 @@ export function walk(dir, skip = new Set(['.git', 'node_modules'])) {
   return out.sort();
 }
 
-export function treeHash(dir, files = walk(dir)) {
-  return sha256(files.map((f) => `${f}\0${hashFile(path.join(dir, f))}\n`).join(''));
+export function treeHash(dir, files = walk(dir), digest = hashFile) {
+  return sha256(files.map((f) => `${f}\0${digest(path.join(dir, f))}\n`).join(''));
 }
 
 export function copyTree(from, to, files = walk(from)) {

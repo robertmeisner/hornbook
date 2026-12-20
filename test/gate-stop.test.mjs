@@ -36,6 +36,7 @@ if (mode === 'resist') process.on('SIGTERM', () => {});
 if (mode === 'tree') spawn(process.execPath, ['-e', hold, file + '.grandchild'], { stdio: 'ignore', windowsHide: true });
 if (mode === 'orphan') {
   spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); " + hold, file + '.grandchild'], { stdio: 'inherit', windowsHide: true }).unref();
+  setTimeout(() => { throw new Error('timed out waiting for the grandchild record'); }, 60000);
   const ready = setInterval(() => { if (fs.existsSync(file + '.grandchild')) { clearInterval(ready); fs.writeFileSync(file + '.end', String(process.hrtime.bigint())); process.exit(0); } }, 10);
 }
 if (mode !== 'orphan') setTimeout(() => {}, 120000);
@@ -78,7 +79,7 @@ function fixture(mode, name) {
   fs.writeFileSync(path.join(repo, SHARED, 'checks.json'), JSON.stringify({ test: command }));
   return { repo, out, file, env: gateEnv(dir), results: path.join(out, 'checks.json') };
 }
-const gateEnv = dir => ({ ...process.env, HB_HOME: path.join(dir, 'home'), HB_HEAVY_CHECKS: '1' });
+const gateEnv = dir => ({ ...process.env, NODE_OPTIONS: '', HB_HOME: path.join(dir, 'home'), HB_HEAVY_CHECKS: '1' });
 function startGate(t, f, { detached = !WINDOWS, env, args = [GATE, 'checks', f.out] } = {}) {
   const gate = spawn(process.execPath, args, {
     cwd: f.repo, env: { ...f.env, ...env }, stdio: ['pipe', 'ignore', 'pipe'], detached, windowsHide: true,
@@ -154,7 +155,7 @@ describe('a stop of the gate ends its check', () => {
     const grandchild = grandchildRecord.pid;
     const ids = [check, grandchild].map(pid => [pid, processStart(pid)]);
     assert.ok(Number.isFinite(ids[1][1]), 'the grandchild has a live identity');
-    if (mode === 'orphan') await until(() => !alive(check), 'check leader to exit');
+    if (mode === 'orphan') await until(() => !alive(check), 'check leader to exit', gate);
     else assert.ok(Number.isFinite(ids[0][1]), 'the check has a live identity');
     gate.kill('SIGKILL');
     await exited(gate);

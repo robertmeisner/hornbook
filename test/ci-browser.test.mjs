@@ -35,3 +35,42 @@ if (process.platform === 'linux') {
     await assert.rejects(prepareBrowser({ ...env, GITHUB_ENV: TEST_TMP }, binary), /browser export failed/);
   });
 }
+
+if (process.platform === 'linux') {
+  for (const [mode, error] of [
+    ['missing', 'selection failed (missing or unusable executable)'],
+    ['crash', 'Browser.getVersion failed (launch or pipe failure)'],
+    ['hang', 'Browser.getVersion failed (deadline exceeded)'],
+    ['late-crash', 'shutdown failed (abnormal browser exit)'],
+  ]) test(`hosted preparation rejects ${mode} without exposing output or leaving a browser`, async () => {
+    const executable = path.join(TEST_TMP, mode);
+    const record = executable + '.json';
+    if (mode !== 'missing') fs.writeFileSync(executable, `#!${process.execPath}
+const fs = require('node:fs');
+const profile = process.argv.find(arg => arg.startsWith('--user-data-dir=')).split('=')[1];
+fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({ pid: process.pid, profile, home: process.env.HOME,
+  tmp: process.env.TMPDIR, xdg: process.env.XDG_CONFIG_HOME }));
+console.error('private browser diagnostic');
+if ('${mode}' === 'crash') process.exit(2);
+const pipe = new (require('node:net').Socket)({ fd: 3 });
+pipe.on('data', data => {
+  const { id, method } = JSON.parse(data.toString().slice(0, -1));
+  if (method === 'Browser.getVersion' && '${mode}' === 'hang') return;
+  if (method !== 'Browser.getVersion' && method !== 'Browser.close') process.exit(3);
+  fs.writeSync(4, JSON.stringify({ id, result: {} }) + '\\0');
+  if (method === 'Browser.close') process.exit(4);
+});
+`, { mode: 0o755 });
+    const destination = executable + '.env';
+    await assert.rejects(prepareBrowser({ ...env, GITHUB_ENV: destination }, executable, mode === 'hang' ? 3000 : 10000), { message: 'browser ' + error });
+    assert.equal(fs.existsSync(destination), false);
+    if (mode !== 'missing') {
+      const { pid, profile, home, tmp, xdg } = JSON.parse(fs.readFileSync(record));
+      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+      for (const dir of [profile, home, tmp, xdg]) {
+        assert.ok(dir.startsWith(path.join(TEST_TMP, 'hb-browser-')));
+        assert.equal(fs.existsSync(dir), false);
+      }
+    }
+  });
+}

@@ -160,6 +160,43 @@ describe('the default folder and the bench trust entry', () => {
   };
   const readFile = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
+  test('temporary homes protect the outer account and restore both variables even on failure', HOME_UNDER_BUN, () => {
+    const outer = folder('outer profile');
+    const file = path.join(outer, '.claude.json');
+    const sentinel = '{"keep":true}';
+    fs.writeFileSync(file, sentinel);
+    const saved = [process.env.HOME, process.env.USERPROFILE];
+    const setHomes = (home, profile) => {
+      if (home === undefined) delete process.env.HOME; else process.env.HOME = home;
+      if (profile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = profile;
+    };
+    try {
+      for (const pair of [[outer, outer], [undefined, outer], [outer, undefined]]) {
+        setHomes(...pair);
+        for (const fail of [false, true]) {
+          const run = () => underHome((tmpHome) => {
+            assert.equal(process.env.HOME, tmpHome);
+            assert.equal(process.env.USERPROFILE, tmpHome);
+            assert.equal(os.homedir(), tmpHome);
+            const restore = trustFolder(folderInForce({}), {}, folder('trust-isolated'));
+            assert.equal(fs.readFileSync(file, 'utf8'), sentinel);
+            assert.ok(fs.existsSync(path.join(tmpHome, '.claude.json')));
+            if (fail) throw new Error('injected failure');
+            restore();
+          });
+          if (fail) assert.throws(run, { message: 'injected failure' }); else run();
+          assert.deepEqual([process.env.HOME, process.env.USERPROFILE], pair);
+          assert.equal(fs.readFileSync(file, 'utf8'), sentinel);
+        }
+      }
+    } finally { setHomes(...saved); }
+  });
+
+  test('a mismatched resolved home stops the case before any trust write', HOME_UNDER_BUN, (t) => {
+    t.mock.method(os, 'homedir', () => folder('wrong profile'));
+    assert.throws(() => underHome(() => assert.fail('case ran')), /unexpected home/);
+  });
+
   test('HB_CLAUDE_CONFIG_DIR at the default folder removes CLAUDE_CONFIG_DIR and the credentials; another folder is still set', HOME_UNDER_BUN, () => underHome((tmpHome) => {
     const dir = path.join(tmpHome, '.claude');
     for (const env of [{ ...ENV, [HB]: dir }, { ...ENV, [HB]: `${dir}${path.sep}` }]) {

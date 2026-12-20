@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { describe, mock } from 'node:test';
+import { fixtureEnv } from './fixture-program.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { doctor, doctorProbe, printDoctor } from '../src/doctor.mjs';
@@ -24,25 +25,29 @@ fs.mkdirSync(BIN, { recursive: true });
 
 // The stand-ins log their arguments, whether an Anthropic key reached them, then answer from a marker file in their folder:
 // `login` signs it in, `hang` never answers, `garbage` prints nothing readable.
-const stand = (name, body) => {
+const programs = {};
+const stand = (name, dirVar, body) => {
   const script = path.join(BIN, `${name}.mjs`);
-  fs.writeFileSync(script, `import fs from 'node:fs';\nimport path from 'node:path';\nconst e = process.env;\n${body}`);
-  fs.writeFileSync(path.join(BIN, name), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
-};
-const trace = (name, dirVar) => `const dir = e.${dirVar} ?? '';
+  programs[name] = script;
+  fs.writeFileSync(script, `import fs from 'node:fs';
+import path from 'node:path';
+const dir = process.env[${JSON.stringify(dirVar)}] ?? '';
 const mark = (f) => fs.existsSync(path.join(dir, f));
-fs.appendFileSync(${JSON.stringify(LOG)}, ['${name}', ...process.argv.slice(2), 'key=' + (e.ANTHROPIC_API_KEY ? 'yes' : 'no')].join(' ') + '\\n');
-`;
-stand('claude', `${trace('claude', 'CLAUDE_CONFIG_DIR')}if (mark('hang')) setTimeout(() => {}, 20000);
+const call = ['${name}', process.argv.slice(2), dir, 'OPENAI_API_KEY' in process.env];
+if ('${name}' === 'claude') call.push('ANTHROPIC_API_KEY' in process.env);
+fs.appendFileSync(${JSON.stringify(LOG)}, JSON.stringify(call) + '\\n');
+${body}`);
+};
+stand('claude', 'CLAUDE_CONFIG_DIR', `if (mark('hang')) setTimeout(() => {}, 20000);
 else if (mark('garbage')) console.log('oops');
 else console.log(JSON.stringify({ loggedIn: mark('login') }));
 `);
-stand('codex', `${trace('codex', 'CODEX_HOME')}if (mark('hang')) setTimeout(() => {}, 20000);
+stand('codex', 'CODEX_HOME', `if (mark('hang')) setTimeout(() => {}, 20000);
 else if (mark('login')) console.log('Logged in using ChatGPT');
 else { console.error('Not logged in'); process.exitCode = 1; }
 `);
-stand('pi', `fs.appendFileSync(${JSON.stringify(LOG)}, ['pi', ...process.argv.slice(2)].join(' ') + '\\n');\nconsole.log('pi 1.0.0');\n`);
-const calls = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean) : []);
+stand('pi', '', `console.log('pi 1.0.0');`);
+const calls = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : []);
 const reset = () => fs.rmSync(LOG, { force: true });
 
 const folder = (name, ...marks) => {
@@ -102,9 +107,11 @@ function project({ profiled = true, skip = [] } = {}) {
   return dir;
 }
 
-const env = (extra = {}) => ({ ...process.env, PATH: `${BIN}${path.delimiter}${process.env.PATH}`, HOME, USERPROFILE: HOME, HB_HOME: HOME, HB_JEV_LAUNCHER: '',
-  ANTHROPIC_API_KEY: SECRET, DEEPSEEK_API_KEY: '', WORK_CLAUDE_KEY: SECRET, WORK_OPENAI_KEY: SECRET, UNSET_CLAUDE_KEY: '', ...extra });
-delete process.env.CLAUDE_CONFIG_DIR;
+const missing = Object.fromEntries(Object.keys(programs).map(name => [name, path.join(MISSING, name)]));
+const env = (extra = {}, tools = programs) => fixtureEnv(BIN, tools, {
+  HOME, USERPROFILE: HOME, HB_HOME: HOME, HB_JEV_LAUNCHER: '',
+  ANTHROPIC_API_KEY: SECRET, DEEPSEEK_API_KEY: '', WORK_CLAUDE_KEY: SECRET, WORK_OPENAI_KEY: SECRET, UNSET_CLAUDE_KEY: '', ...extra,
+});
 // Without the hanging profile no probe costs its timeout, so a generous one keeps a busy machine from turning ready into unknown (DH-1491).
 // Only the hang test and the missing-binary test give a short timeout.
 const FAST_STATUS = (dir, extra) => profileStatus(dir, { env: env(extra), timeoutMs: 10000 });
@@ -151,7 +158,9 @@ describe('profile readiness', () => {
 
   test('a missing probe binary is unknown, not unavailable', () => {
     const dir = project();
-    const status = profileStatus(dir, { env: { ...env(), PATH: '/nonexistent-bin-dir' }, timeoutMs: 600 });
+    reset();
+    const status = profileStatus(dir, { env: env({}, missing), timeoutMs: 600 });
+    assert.deepEqual(calls(), []);
     assert.deepEqual([stateOf(status, 'sub'), stateOf(status, 'cx'), stateOf(status, 'local')], [['unknown'], ['unknown'], ['unknown']]);
     // A confirmed answer that needs no probe stays confirmed.
     assert.deepEqual([stateOf(status, 'gone'), stateOf(status, 'unkeyed')], [['unavailable'], ['unavailable']]);
@@ -164,7 +173,7 @@ describe('profile readiness', () => {
     assert.deepEqual(result.profiles, expected);
     const text = briefText(result);
     assert.ok(text.includes(`profiles\n  Provider profiles (release r1): ${FAST_LIST}\n`), text);
-    assert.match(text, new RegExp(`^ {2}sub: claude config-dir ${SUB}: ready \\(signed in\\); reset unknown$`, 'm'));
+    assert.ok(text.split('\n').includes(`  sub: claude config-dir ${SUB}: ready (signed in); reset unknown`), text);
     assert.match(text, /^ {2}ds: deepseek api-key DEEPSEEK_API_KEY: unavailable \(DEEPSEEK_API_KEY is not set\); reset unknown$/m);
     const report = doctorOf(dir);
     assert.deepEqual(report.profiles, expected);
@@ -228,10 +237,10 @@ describe('profile quota resets', () => {
     assert.equal(routeOf(status, 'sub')[0].reset, A);
     assert.equal(routeOf(status, 'cx')[0].reset, B);
     for (const id of ['out', 'work', 'pi']) assert.equal(routeOf(status, id)[0].reset, null, id);
-    const text = briefText(briefOf(dir));
-    assert.match(text, new RegExp(`^ {2}sub: claude config-dir ${SUB}: ready \\(signed in\\); reset ${A}$`, 'm'));
-    assert.match(text, new RegExp(`^ {2}cx: codex config-dir ${CODEX}: ready \\(signed in\\); reset ${B}$`, 'm'));
-    assert.match(text, new RegExp(`^ {2}out: claude config-dir ${OUT}: unavailable \\(signed out\\); reset unknown$`, 'm'));
+    const lines = briefText(briefOf(dir)).split('\n');
+    assert.ok(lines.includes(`  sub: claude config-dir ${SUB}: ready (signed in); reset ${A}`), lines.join('\n'));
+    assert.ok(lines.includes(`  cx: codex config-dir ${CODEX}: ready (signed in); reset ${B}`), lines.join('\n'));
+    assert.ok(lines.includes(`  out: claude config-dir ${OUT}: unavailable (signed out); reset unknown`), lines.join('\n'));
     assert.deepEqual(briefOf(dir).profiles, status);
     const report = doctorOf(dir);
     assert.deepEqual(report.profiles, status);
@@ -248,7 +257,13 @@ describe('profile quota resets', () => {
 });
 
 describe('profile probe boundary', () => {
-  test('only bounded local diagnostics run, no credential value is shown, and an ambient key never reaches a folder probe', () => {
+  test('only bounded local diagnostics run, no credential value is shown, and an ambient key never reaches a folder probe', (t) => {
+    const previous = process.env.OPENAI_API_KEY;
+    t.after(() => {
+      if (previous === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = previous;
+    });
+    process.env.OPENAI_API_KEY = SECRET;
     const dir = project(FAST);
     journal(dir, stop('run-1', 'pause:1', '2026-12-01T09:00:00.000Z', [step('claude', 'config-dir', SUB, '2026-12-02T10:00:00.000Z')]));
     reset();
@@ -256,13 +271,13 @@ describe('profile probe boundary', () => {
     const report = doctorOf(dir);
     const shown = JSON.stringify([result, report.profiles, briefText(result), printed(report)]);
     assert.ok(!shown.includes(SECRET), 'no synthetic credential value in any output');
-    const seen = calls();
-    assert.ok(seen.length > 0);
-    // Zero sign-ins, AI launches or vendor quota calls: only a status or version read, and Claude never sees an API key.
-    for (const call of seen) assert.match(call, /^(claude auth status key=no|codex login status key=(?:yes|no)|pi --version)$/, call);
-    assert.ok(seen.every((c) => !/\b(login|logout|run|exec|usage|-p)\b/.test(c.replace('codex login status', ''))));
-    // Each route is asked once per command, so the folders are not probed repeatedly.
-    assert.equal(seen.filter((c) => c.startsWith('claude')).length, 3 * 2);
+    // Exact argv and folder per command also rule out sign-ins, AI launches and duplicate probes.
+    const expected = [
+      ...[SUB, OUT, ODD].map(dir => ['claude', ['auth', 'status'], dir, false, false]),
+      ['codex', ['login', 'status'], CODEX, false],
+      ['pi', ['--version'], '', false],
+    ];
+    assert.deepEqual(calls(), [...expected, ...expected]);
   });
 
   test('a probe that hangs is ended at the timeout and its route is unknown', () => {

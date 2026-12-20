@@ -4,6 +4,7 @@
 // with a stand-in Archon; the rest is fake io. No provider or network.
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { lateClose } from './late-close.mjs';
 import * as pump from '../src/pump.mjs';
 import { fixtures } from './backlog-helpers.mjs';
 import { COORD, launcher } from './run-launcher.mjs';
@@ -38,7 +39,7 @@ test('an exit-0 reply the pump cannot read is an error, never no work, and a sta
   assert.deepEqual(exit0('{"run":"run-1"}'), { run: 'run-1' });
 });
 
-test('after an unreadable reply the pump asks the coordinator and does not refresh or start that build again', async () => {
+async function buildCycle(reply) {
   const calls = [], lines = [], claimed = new Set();
   const io = {
     journal: () => {},
@@ -46,7 +47,7 @@ test('after an unreadable reply the pump asks the coordinator and does not refre
     recorded: () => new Map(),
     start(workflow, task) {
       calls.push(`start ${workflow} ${task}`);
-      return { error: 'hb run printed output the pump cannot read: Started something, perhaps', unreadable: true };
+      return reply;
     },
     propose: (n) => ({ ids: ['DH-1'].filter((id) => !claimed.has(id)).slice(0, n), free: n }),
     claim(id) { calls.push(`claim ${id}`); claimed.add(id); return `receipt-${id}`; },
@@ -66,6 +67,20 @@ test('after an unreadable reply the pump asks the coordinator and does not refre
   const memo = { said: new Set(), tried: new Set(), refused: new Map() };
   await pumpCycle({ actor: COORD, builds: 1, grooms: 0, io, memo, now: NOW, say: (line) => lines.push(line) });
   assert.deepEqual(calls, ['claim DH-1', 'start hornbook-task DH-1'], lines.join('\n'));
+  return lines;
+}
+
+test('a late run ID prompts inspection without refresh or a second start', async (t) => {
+  const reply = pumpStartResult(await lateClose(t));
+  const lines = await buildCycle(reply);
+  assert.equal(reply.run, undefined);
+  assert.match(reply.error, /timed out.*run-1/);
+  assert.ok(lines.some(line => line.startsWith(NEEDS) && /inspect.*run-1/i.test(line)), lines.join('\n'));
+  assert.doesNotMatch(lines.join('\n'), /start the build with|started: run/);
+});
+
+test('after an unreadable reply the pump asks the coordinator and does not refresh or start that build again', async () => {
+  const lines = await buildCycle({ error: 'hb run printed output the pump cannot read: Started something, perhaps', unreadable: true });
   const asked = lines.filter((l) => l.startsWith(`${NEEDS}the build of DH-1 did not start: hb run printed output the pump cannot read`));
   assert.equal(asked.length, 1, lines.join('\n'));
 });

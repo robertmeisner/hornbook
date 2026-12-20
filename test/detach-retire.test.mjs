@@ -63,6 +63,8 @@ function finish(scenario) {
   const run = JSON.parse(fs.readFileSync(detail));
   const wt = run.working_path;
   const neighbor = wt + '-neighbor';
+  git(p, 'clone', '-q', '--bare', '.', wt + '-origin');
+  git(p, 'remote', 'add', 'origin', wt + '-origin');
   fs.renameSync(wt, wt + '-files');
   git(p, 'worktree', 'add', '-q', '-b', branch, wt, 'main');
   git(p, 'worktree', 'add', '-q', '-b', 'hb/hornbook-selftest-2', neighbor, 'main');

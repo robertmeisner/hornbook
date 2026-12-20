@@ -1113,7 +1113,7 @@ test('DH-2462: Read centres a visible card without choosing it and Fit restores 
   fire(read, 'click');
   const [x, y] = placeOf(node('DH-1'));
   const r = svg.getBoundingClientRect();
-  nearAll(at(box(), r.left + (RECT.left + RECT.width - r.left) / 2, r.top + r.height / 2, r), [x + NODE_W / 2, y + NODE_H / 2], 'nearest visible card');
+  nearAll(at(box(), RECT.left + RECT.width / 2, RECT.top + RECT.height / 2, r), [x + NODE_W / 2, y + NODE_H / 2], 'nearest visible card');
   assert.ok(rendered(svg, box()) >= 1);
   assert.equal(svg.classList.contains('has-selection'), false);
   fire(button('fit'), 'click');

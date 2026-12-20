@@ -346,13 +346,10 @@ function pan(box, dx, dy, scale) {
   const card = (n) => [...place(n), ${W}, n.getAttribute('data-ended') ? ${EH} : ${H}];
   const read = () => {
     const v = seen(), r = svg.getBoundingClientRect();
-    // A short SVG clips even inside the scroll box.
-    const left = Math.max(v.left, r.left), top = Math.max(v.top, r.top);
-    const width = Math.min(v.left + v.width, r.left + r.width) - left;
-    const height = Math.min(v.top + v.height, r.top + r.height) - top;
     let target = chosen && card(chosen);
     if (!target) {
       const b = box(), s = scale(b);
+      const { left, top, width, height } = v;
       const cx = b[0] + b[2] / 2 + (left + width / 2 - r.left - r.width / 2) * s;
       const cy = b[1] + b[3] / 2 + (top + height / 2 - r.top - r.height / 2) * s;
       let nearest = Infinity;
@@ -364,7 +361,7 @@ function pan(box, dx, dy, scale) {
         if (distance < nearest) { nearest = distance; target = c; }
       }
     }
-    if (target) set(fitTo(target, { left, top, width, height }, r, base, target, 12 / 13));
+    if (target) set(fitTo(target, v, r, base, target, 12 / 13));
   };
   // The view framing the chosen task's lit path, with a margin; a path too big for the box at the floor centres the
   // chosen task and the note says the diagram continues, unless \`all\` (Fit) frames the whole path below the floor,

@@ -1,0 +1,91 @@
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const repo = 'robertmeisner/hornbook';
+const branch = 'codex/hornbook-delivery';
+const sha = /^[a-f0-9]{40}$/;
+const positive = n => Number.isSafeInteger(n) && n > 0;
+
+function inputs(args) {
+  const string = { type: 'string' };
+  try {
+    const { values } = parseArgs({ args, options: { run: string, delivery: string, main: string } });
+    if (args.length === 6 && /^[1-9]\d*$/.test(values.run) && positive(Number(values.run))
+        && sha.test(values.delivery) && sha.test(values.main)) return values;
+  } catch { /* Never echo unrecognized arguments. */ }
+  throw Error('usage: node scripts/verify-release.mjs --run <positive-id> --delivery <full-sha> --main <full-sha>');
+}
+
+function successful(item, label) {
+  if (item?.status !== 'completed' || item.conclusion !== 'success') throw Error(`${label} did not complete successfully`);
+}
+
+export function verify(args, execute = execFileSync) {
+  const { run, delivery, main } = inputs(args);
+  function read(endpoint, ...flags) {
+    try {
+      return JSON.parse(execute('gh', ['api', '--hostname', 'github.com', '--method', 'GET', `repos/${repo}/${endpoint}`, ...flags],
+        { encoding: 'utf8', stdio: 'pipe', windowsHide: true, timeout: 60000 }));
+    } catch {
+      throw Error(`cannot read ${endpoint} with authenticated gh on github.com`);
+    }
+  }
+  function tips() {
+    for (const [name, expected] of [['main', main], [branch, delivery]]) {
+      if (read(`branches/${name}`)?.commit?.sha !== expected) throw Error(`${name} tip differs from expected SHA`);
+    }
+  }
+  const endpoint = `actions/runs/${run}`;
+  function currentAttempt() {
+    const r = read(endpoint);
+    if (r?.id !== Number(run)) throw Error('wrong run ID');
+    if (r.repository?.full_name !== repo) throw Error('wrong repository');
+    if (r.path !== '.github/workflows/ci.yml') throw Error('wrong workflow');
+    if (r.event !== 'workflow_dispatch') throw Error('expected workflow_dispatch');
+    if (r.head_branch !== branch) throw Error('wrong delivery branch');
+    if (r.head_sha !== delivery) throw Error('wrong run SHA');
+    if (!positive(r.run_attempt)) throw Error('invalid run attempt');
+    successful(r, 'run');
+    return r.run_attempt;
+  }
+
+  tips();
+  const comparison = read(`compare/${main}...${delivery}?per_page=1`);
+  if (comparison?.status !== 'ahead' || comparison.merge_base_commit?.sha !== main) {
+    throw Error('main must be an ancestor of a newer delivery commit');
+  }
+  const attempt = currentAttempt();
+  const pages = read(`${endpoint}/attempts/${attempt}/jobs`, '--paginate', '--slurp');
+  // Only full=true in ci.yml schedules all three platforms.
+  const platforms = new Set(['test (ubuntu-latest)', 'test (windows-latest)', 'test (macos-latest)']);
+  if (!Array.isArray(pages) || pages.some(p => !Array.isArray(p?.jobs) || !p.jobs.length)) throw Error('invalid jobs page');
+  const jobs = pages.flatMap(p => p.jobs);
+  if (jobs.length !== platforms.size || pages.some(p => p.total_count !== jobs.length)) throw Error('incomplete or inconsistent job coverage');
+  const ids = new Set();
+  for (const job of jobs) {
+    if (!positive(job?.id) || ids.has(job.id)) throw Error('invalid or duplicate job ID');
+    ids.add(job.id);
+    if (!platforms.delete(job.name)) throw Error('unexpected or duplicate platform');
+    if (job.run_id !== Number(run) || job.run_attempt !== attempt) throw Error('wrong job run or attempt');
+    if (job.head_sha !== delivery) throw Error('wrong job SHA');
+    successful(job, job.name);
+    for (const name of ['npm test', 'smoke']) {
+      const steps = Array.isArray(job.steps) ? job.steps.filter(s => s?.name === name) : [];
+      if (steps.length !== 1) throw Error(`${job.name} missing or duplicate ${name}`);
+      successful(steps[0], `${job.name} ${name}`);
+    }
+  }
+  if (currentAttempt() !== attempt) throw Error('run attempt changed');
+  tips();
+  return `eligible delivery=${delivery} main=${main} run=${run} attempt=${attempt}`;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    console.log(verify(process.argv.slice(2)));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

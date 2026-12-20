@@ -24,11 +24,17 @@ const recordOf = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8
 function waitForRecord(ready, helper, timeout = 60000) {
   return new Promise((resolve, reject) => {
     const end = performance.now() + timeout;
-    const poll = () => {
-      let record = null;
-      try { record = JSON.parse(fs.readFileSync(ready, 'utf8')); } catch { /* not created yet, or created and not yet written */ }
-      record?.pid ? resolve() : performance.now() > end ? reject(Error('child not ready')) : setTimeout(poll, 10);
+    let timer;
+    const poll = (failure) => {
+      clearTimeout(timer);
+      const record = recordOf(ready);
+      if (record?.pid && (!helper || record.startTime)) return resolve();
+      if (failure) return reject(Error(failure));
+      if (performance.now() > end) return reject(Error('child not ready'));
+      timer = setTimeout(poll, 10);
     };
+    helper?.once('error', (error) => poll('child failed to start: ' + error.code));
+    helper?.once('exit', (code, signal) => poll('child exited before ready: ' + (signal || 'code ' + code)));
     poll();
   });
 }
@@ -38,6 +44,13 @@ test('non-Node fixture reports exit before a complete record', async () => {
   fs.writeFileSync(ready, '{');
   const child = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore', windowsHide: true });
   await assert.rejects(waitForRecord(ready, child, 10000), /child exited before ready.*code 0/);
+});
+
+test('non-Node fixture reports a missing executable without exposing its path', async () => {
+  const child = spawn(path.join(TEST_TMP, 'missing-helper'), [], { stdio: 'ignore', windowsHide: true });
+  await assert.rejects(waitForRecord(path.join(TEST_TMP, 'missing'), child, 10000), {
+    message: 'child failed to start: ENOENT',
+  });
 });
 
 function fixture(mode) {
@@ -82,7 +95,8 @@ function fixture(mode) {
     const win = process.platform === 'win32';
     const script = path.join(process.cwd(), win ? 'owned.ps1' : 'owned.sh');
     const args = win ? ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ready] : [script, ready];
-    helper = spawn(win ? 'powershell.exe' : 'sh', args, { detached: true, stdio: 'ignore', windowsHide: true });
+    // Detached PowerShell can exit successfully without running the script on Windows.
+    helper = spawn(win ? 'powershell.exe' : 'sh', args, { detached: !win, stdio: 'ignore', windowsHide: true });
     helper.unref();
   } else if (${['shell', 'shellbusy'].includes(mode)}) {
     const launcher = path.join(process.cwd(), 'launcher.cjs');
@@ -100,6 +114,7 @@ function fixture(mode) {
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+const recordOf = ${recordOf};
 ${waitForRecord}
 test('fixture', async () => { ${body} });
 `);
@@ -139,6 +154,7 @@ for (const mode of ['clean', 'direct', 'shell', 'busy', 'shellbusy', 'nonnode'])
     assert.equal(run.status, mode === 'clean' ? 0 : 1, run.stdout + run.stderr);
     if (mode !== 'clean') assert.match(run.stdout + run.stderr, /leaked (?:Node |child )process from .*owned\.test\.mjs/);
     if (mode !== 'clean') assert.ok(written, 'the fixture child left no record of itself, so its end cannot be checked');
+    if (mode === 'nonnode') assert.ok(written.pid && written.startTime, 'missing helper identity');
     if (mode !== 'clean') assert.equal(endedAtReturn, true, 'guard must end the child before returning, before fixture cleanup');
   });
 }

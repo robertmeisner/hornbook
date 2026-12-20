@@ -234,3 +234,13 @@ test('an interrupted child coverage write preserves other modules and a real tes
   assert.ok(summary, log);
   assert.deepEqual(JSON.parse(summary).files.map(f => f.path), ['src/valid.mjs']);
 });
+
+test('a completed collection without a coverage event still spends the day', () => {
+  const home = fs.mkdtempSync(path.join(TEST_TMP, 'coverage-empty-'));
+  const env = { HB_TEST_COVERAGE: path.join(home, 'latest.json') };
+  const run = suite.coverageRun({ env, files: [], home });
+  suite.coverageStart(run);
+  suite.coverageSettle(run, env.HB_TEST_COVERAGE, true);
+  assert.equal(fs.existsSync(env.HB_TEST_COVERAGE), false);
+  assert.equal(fs.existsSync(run.pending), true, 'the lane needs the pending marker');
+});

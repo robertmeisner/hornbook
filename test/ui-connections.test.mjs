@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
+import { closeServer } from './ui-server-cleanup.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
 import fs from 'node:fs';
@@ -1133,7 +1134,7 @@ test('DH-2462: keyboard Read keeps the selected path and shows the card clear of
   const page = shell([], project, 'tasks', render(tasks, { selected: 'DH-21' }).body, { views: [TASKS_VIEW] });
   const server = http.createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(page); });
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  t.after(() => closeServer(server));
   const browser = await openBrowser(binary);
   t.after(() => browser.close());
   for (const width of [1440, 390]) for (const value of ['light', 'dark']) {

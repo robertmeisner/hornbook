@@ -33,6 +33,7 @@ export function taskWritesWorkflowRefs(args) {
   try { opts = parseTaskArgs(args); } catch { return false; }
   const [cmd, sub] = opts._;
   if (opts.help || opts.dryRun) return false;
+  if (cmd === 'rejoin') return opts.confirm !== undefined;
   if (cmd === 'init') return !opts.adopt || opts.prefix !== undefined;
   if (cmd === 'refresh') return !opts.noPush;
   if (cmd === 'next') return opts.parallel === undefined;

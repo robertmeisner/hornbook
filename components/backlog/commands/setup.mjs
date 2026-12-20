@@ -193,6 +193,62 @@ function rewrites() {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
 }
 
+export function verifyHistory(model, { current = false, foreign = false } = {}) {
+  const commit = model.commit;
+  const problems = [...model.errors];
+  const warnings = [...(model.newer ?? [])];
+  if (git(call.project, ['rev-list', '--merges', '--count', commit]).out !== '0') problems.push('ledger has merge commits');
+  const changed = git(call.project, ['log', '--format=', '--name-status', '--diff-filter=MDR', commit, '--', 'receipts', 'versions']).out;
+  if (changed) problems.push(`receipts or versions were modified or deleted:\n${changed}`);
+  const known = knownScripts(model.hb?.integration || 'main');
+  if (!known.scripts.size) warnings.push('no release history with script hashes is available; script hashes were not checked');
+  const dates = new Map();
+  const format = '--format=%H%x00%T%x00%cI%x00%an%x00%ae%x00%cn%x00%ce%x00%P%x00%s%x00%B';
+  const fields = git(call.project, ['log', '-z', format, commit]).out.split('\0');
+  // Parents can follow their children in the log.
+  const commits = [];
+  for (let i = 0; i < fields.length - 1; i += 10) commits.push(fields.slice(i, i + 10));
+  const trees = new Map(commits.map(([sha, tree]) => [sha, tree]));
+  for (const [sha, tree, date, author, email, committer, committerEmail, parents, subject, body] of commits) {
+    dates.set(sha, date);
+    const script = body.match(/^Hb-Script: (\S+)/m)?.[1];
+    const release = body.match(/^Hb-Release: (\S+)/m)?.[1];
+    const fence = !script && /^Integration fence [0-9a-f]{16}$/.test(body.split('\n')[0])
+      && /^Integration fence [0-9a-f]{16}$/.test(subject)
+      && author === 'Hornbook' && email === 'hornbook@localhost'
+      && committer === 'Hornbook' && committerEmail === 'hornbook@localhost'
+      && /^[0-9a-f]+$/.test(parents) && tree === trees.get(parents);
+    if (!script && !fence) problems.push(`${sha.slice(0, 12)}: not written by the task script`);
+    else if (script && known.scripts.size && !known.scripts.has(script)) {
+      if (newerRelease(release, known.newest)) warnings.push(`${sha.slice(0, 12)}: written by ${release}, newer than this checkout's ${known.newest}`);
+      else problems.push(`${sha.slice(0, 12)}: script ${script.slice(0, 12)} is not in any recorded release`);
+    }
+  }
+  // `at` is informational; the ledger order decides. Report receipts far from their commit's time.
+  for (const list of model.receipts.values()) for (const r of list) {
+    const date = r.commit && dates.get(r.commit);
+    if (date && Math.abs(Date.parse(r.at) - Date.parse(date)) > 10 * 60000) warnings.push(`${r.file}: at ${r.at} is more than 10 minutes from its commit time ${date}`);
+  }
+  if (foreign) return { problems, warnings, notes: [] };
+  // A rewrite a redaction receipt on this head records, of a tip at or behind its replaced head, is a note (DH-2192).
+  const notes = [];
+  const redaction = (old) => redactionOf(call.project, commit, old);
+  for (const line of rewrites()) {
+    const r = redaction(line.match(/ (\S+) replaced by /)?.[1]);
+    if (r) notes.push(`ledger history was rewritten by the redaction ${r.file}: ${line}`);
+    else problems.push(`ledger history was rewritten: ${line}`);
+  }
+  if (current) {
+    const seen = checkLastSeen(call.project, commit, call.route);
+    const r = !seen.ok && redaction(seen.seen);
+    if (r) {
+      notes.push(`last seen ${seen.seen.slice(0, 12)} was replaced by the redaction ${r.file}`);
+      fs.writeFileSync(ledgerPath(call.project, 'ledger-tip', call.route), `${commit}\n`);
+    } else if (!seen.ok) problems.push(`ledger was force-pushed: last seen ${seen.seen.slice(0, 12)} is not an ancestor of ${commit.slice(0, 12)}`);
+  }
+  return { problems, warnings, notes };
+}
+
 export default {
   docs(opts) {
     if (opts._.join(' ') !== 'refresh') throw new Error('usage: docs refresh [--commit <ref>] --as <actor>');
@@ -550,56 +606,7 @@ export default {
   verify(opts) {
     const model = load(opts);
     const commit = model.commit;
-    const problems = [...model.errors];
-    const warnings = [...(model.newer ?? [])];
-    if (git(call.project, ['rev-list', '--merges', '--count', commit]).out !== '0') problems.push('ledger has merge commits');
-    const changed = git(call.project, ['log', '--format=', '--name-status', '--diff-filter=MDR', commit, '--', 'receipts', 'versions']).out;
-    if (changed) problems.push(`receipts or versions were modified or deleted:\n${changed}`);
-    const known = knownScripts(model.hb?.integration || 'main');
-    if (!known.scripts.size) warnings.push('no release history with script hashes is available; script hashes were not checked');
-    const dates = new Map();
-    const format = '--format=%H%x00%T%x00%cI%x00%an%x00%ae%x00%cn%x00%ce%x00%P%x00%s%x00%B';
-    const fields = git(call.project, ['log', '-z', format, commit]).out.split('\0');
-    // Parents can follow their children in the log.
-    const commits = [];
-    for (let i = 0; i < fields.length - 1; i += 10) commits.push(fields.slice(i, i + 10));
-    const trees = new Map(commits.map(([sha, tree]) => [sha, tree]));
-    for (const [sha, tree, date, author, email, committer, committerEmail, parents, subject, body] of commits) {
-      dates.set(sha, date);
-      const script = body.match(/^Hb-Script: (\S+)/m)?.[1];
-      const release = body.match(/^Hb-Release: (\S+)/m)?.[1];
-      const fence = !script && /^Integration fence [0-9a-f]{16}$/.test(body.split('\n')[0])
-        && /^Integration fence [0-9a-f]{16}$/.test(subject)
-        && author === 'Hornbook' && email === 'hornbook@localhost'
-        && committer === 'Hornbook' && committerEmail === 'hornbook@localhost'
-        && /^[0-9a-f]+$/.test(parents) && tree === trees.get(parents);
-      if (!script && !fence) problems.push(`${sha.slice(0, 12)}: not written by the task script`);
-      else if (script && known.scripts.size && !known.scripts.has(script)) {
-        if (newerRelease(release, known.newest)) warnings.push(`${sha.slice(0, 12)}: written by ${release}, newer than this checkout's ${known.newest}`);
-        else problems.push(`${sha.slice(0, 12)}: script ${script.slice(0, 12)} is not in any recorded release`);
-      }
-    }
-    // `at` is informational; the ledger order decides. Report receipts far from their commit's time.
-    for (const list of model.receipts.values()) for (const r of list) {
-      const date = r.commit && dates.get(r.commit);
-      if (date && Math.abs(Date.parse(r.at) - Date.parse(date)) > 10 * 60000) warnings.push(`${r.file}: at ${r.at} is more than 10 minutes from its commit time ${date}`);
-    }
-    // A rewrite a redaction receipt on this head records, of a tip at or behind its replaced head, is a note (DH-2192).
-    const notes = [];
-    const redaction = (old) => redactionOf(call.project, commit, old);
-    for (const line of rewrites()) {
-      const r = redaction(line.match(/ (\S+) replaced by /)?.[1]);
-      if (r) notes.push(`ledger history was rewritten by the redaction ${r.file}: ${line}`);
-      else problems.push(`ledger history was rewritten: ${line}`);
-    }
-    if (!opts.ref) {
-      const seen = checkLastSeen(call.project, commit, call.route);
-      const r = !seen.ok && redaction(seen.seen);
-      if (r) {
-        notes.push(`last seen ${seen.seen.slice(0, 12)} was replaced by the redaction ${r.file}`);
-        fs.writeFileSync(ledgerPath(call.project, 'ledger-tip', call.route), `${commit}\n`);
-      } else if (!seen.ok) problems.push(`ledger was force-pushed: last seen ${seen.seen.slice(0, 12)} is not an ancestor of ${commit.slice(0, 12)}`);
-    }
+    const { problems, warnings, notes } = verifyHistory(model, { current: !opts.ref });
     for (const id of [...model.tasks.keys()].sort()) {
       const t = model.tasks.get(id), d = model.derived(id);
       if (t.meta.status !== d.stage) warnings.push(`${id}: status says ${t.meta.status}, receipts derive ${d.stage}`);

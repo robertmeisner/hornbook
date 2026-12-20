@@ -13,7 +13,7 @@ import { writeJson } from '../src/util.mjs';
 const CLI = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
 const POLICY = fileURLToPath(new URL('../components/policy', import.meta.url));
 const PLAT = `${process.platform}-${process.arch}`;
-// A restricted PATH holding only git: doctor's warning checks need it, and no provider CLI or RTK can resolve.
+// Keep provider tools off PATH. Darwin launch ownership also needs the system ps.
 const GIT_BIN = path.join(TEST_TMP, 'git-bin');
 fs.mkdirSync(GIT_BIN, { recursive: true });
 const gitOnPath = (process.env.PATH ?? '').split(path.delimiter)
@@ -22,6 +22,10 @@ const gitOnPath = (process.env.PATH ?? '').split(path.delimiter)
 assert.ok(gitOnPath, 'git is on PATH for this test');
 try { fs.symlinkSync(gitOnPath, path.join(GIT_BIN, path.basename(gitOnPath))); }
 catch { fs.copyFileSync(gitOnPath, path.join(GIT_BIN, path.basename(gitOnPath))); }
+if (process.platform === 'darwin') {
+  fs.symlinkSync('/bin/ps', path.join(GIT_BIN, 'ps'));
+  assert.deepEqual(fs.readdirSync(GIT_BIN).sort(), ['git', 'ps']);
+}
 const ENV = {
   ...process.env,
   PATH: GIT_BIN,

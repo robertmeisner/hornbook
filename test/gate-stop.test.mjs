@@ -128,13 +128,14 @@ describe('a stop of the gate ends its check', () => {
     t.after(() => endRecordedPid(grandchildRecord.pid, grandchildRecord.startTime, { graceMs: 0 }));
     const check = checkRecord.pid;
     const grandchild = grandchildRecord.pid;
-    const identity = (pid) => { try { const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]; } catch { return null; } };
-    const ids = [check, grandchild].map(pid => [pid, identity(pid)]);
-    if (mode === 'orphan') await until(() => !identity(check), 'check leader to exit');
+    const ids = [check, grandchild].map(pid => [pid, processStart(pid)]);
+    assert.ok(Number.isFinite(ids[1][1]), 'the grandchild has a live identity');
+    if (mode === 'orphan') await until(() => !alive(check), 'check leader to exit');
+    else assert.ok(Number.isFinite(ids[0][1]), 'the check has a live identity');
     process.kill(gate.pid, 'SIGKILL');
     await done;
     // The check's own supervisor ends the group once it sees the gate gone: wait for that, not for a fixed time.
-    const survivors = () => ids.filter(([pid, start]) => start && identity(pid) === start);
+    const survivors = () => ids.filter(([pid, start]) => start !== null && processStart(pid) === start);
     await until(() => survivors().length === 0, 'the owned check processes to end after the gate was killed').catch(() => {});
     assert.deepEqual(survivors(), [], `owned check identities survived gate SIGKILL: ${JSON.stringify(survivors())}`);
     assert.ok(alive(unrelated.pid), 'an unrelated process was not signalled');
@@ -239,7 +240,7 @@ test('with no stop, the gate waits for its check and writes the result', async (
   assert.equal(r.exitCode, 0);
 });
 
-describe('Linux check supervisor grace', { skip: process.platform !== 'linux' }, () => {
+describe('check supervisor grace', { skip: !['linux', 'darwin'].includes(process.platform) && 'requires the process-group supervisor' }, () => {
   test('an empty group finishes within 15 seconds even with a 30 second grace', async () => {
     const f = fixture('none', 'empty');
     fs.writeFileSync(path.join(f.repo, SHARED, 'checks.json'), JSON.stringify({ test: [process.execPath, '-e', 'process.exit(0)'] }));

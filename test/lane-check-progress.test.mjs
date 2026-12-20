@@ -193,7 +193,7 @@ test('report lists a live lane check under Running', { skip }, () => withSleeper
   assert.deepEqual(data.needsYou.filter((i) => /^Lane/.test(i.outcome)), []);
 }));
 
-test('CLI separates setup, slot wait and execution on one attempt', { skip }, async () => {
+test('CLI separates setup, slot wait and execution on one attempt', { skip }, async (t) => {
   const run = startCheck(true);
   const snapshot = () => {
     const call = (...args) => {
@@ -223,6 +223,7 @@ test('CLI separates setup, slot wait and execution on one attempt', { skip }, as
     if (sample !== passed) assert.deepEqual(sample.state.checking, setup.state.checking);
     assert.equal(sample.state.progress?.phase, phase);
     assert.ok(sample.text.includes('check phase: ' + phase));
+    t.diagnostic(sample.text.split('\n').find(line => line.startsWith('check phase:')) + ' / JSON ' + JSON.stringify(sample.state.progress));
   }
   assert.ok(queued.state.progress.queueMs > 0);
   assert.equal(queued.state.progress.executionMs, null);

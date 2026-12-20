@@ -1,7 +1,7 @@
 import { operatorCli, toolVersion } from './archon-cli.mjs';
 import { acquireExclusive, reserveStart } from './launch-reservations.mjs';
 import { builderRoot, compareVersions, startEnv } from './identity.mjs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -45,10 +45,33 @@ const ownView = () => {
     return ids?.length === 1 && ids[0] === String(process.pid);
   } catch { return false; }
 };
-export const lockProcess = (pid) => {
-  const info = { platform: process.platform, state: liveness(pid) };
-  if (process.platform !== 'linux') return info;
+const macIdentity = value => typeof value === 'string' && /^darwin:[1-9]\d*$/.test(value);
+export const lockProcess = (pid, { platform = process.platform, ps = spawnSync, details = false } = {}) => {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return { platform, state: 'unknown' };
+  const info = { platform, state: liveness(pid) };
+  if (platform !== 'linux') {
+    if (info.state !== 'live') return info;
+    if (platform === 'win32') return { ...info, identity: processStart(pid) };
+    const result = ps('ps', ['-p', String(pid), '-o', 'state=', '-o', 'lstart='],
+      { encoding: 'utf8', timeout: 30_000, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } });
+    const row = result.status === 0 && result.stdout.trim().match(/^([A-Z])\S*\s+([A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \d{4})$/);
+    if (!row) return { platform, state: liveness(pid) === 'dead' ? 'dead' : 'unknown' };
+    if (row[1] === 'Z') return { platform, state: 'dead' };
+    const startedAt = Date.parse(row[2] + ' UTC');
+    if (!Number.isFinite(startedAt)) return { platform, state: 'unknown' };
+    return { ...info, startedAt, identity: platform === 'darwin' ? `darwin:${startedAt}` : row[2] };
+  }
   const identity = processStart(pid);
+  if (details && info.state === 'live') {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const fields = stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/);
+      info.status = fields[0];
+      const boot = Number(fs.readFileSync('/proc/stat', 'utf8').match(/^btime (\d+)$/m)?.[1]);
+      const ticks = Number(fields[19]);
+      if (boot > 0 && Number.isSafeInteger(ticks)) info.startedAt = boot * 1000 + ticks * 10;
+    } catch { /* missing details cannot prove a launch ended */ }
+  }
   // Another process's own namespace links need ptrace access (another user, not dumpable), so they are never required:
   // once the record and this reader share boot and namespaces, this reader's /proc view of that PID is proof enough.
   if (pid !== process.pid) return { ...info, identity };
@@ -97,13 +120,16 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
       : `the delivery lock ${lock} records no host name (the older format), so this process cannot check its holder`) };
     if (!Number.isInteger(held.pid) || held.pid <= 0) return { blocked: manual(`the delivery lock ${lock} records no readable process id`) };
     const legacy = !['identityVersion', 'identity', 'pidNamespace', 'timeNamespace'].some((key) => Object.hasOwn(held, key));
-    if (!legacy && (current.platform !== 'linux' || held.identityVersion !== LOCK_IDENTITY_VERSION || !linuxIdentity(held.identity) || !pidNamespace(held.pidNamespace) || !timeNamespace(held.timeNamespace))) return { blocked: manual(`the delivery lock ${lock} has missing or invalid Linux identity, PID namespace or time namespace proof`) };
-    if (!legacy && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} was written in another boot, PID namespace or time namespace (a reboot, WSL shutdown, container restart, another container or a process started with its own time namespace), which this process cannot check`) };
+    const mac = current.platform === 'darwin' && held.identityVersion === LOCK_IDENTITY_VERSION && macIdentity(held.identity)
+      && !Object.hasOwn(held, 'pidNamespace') && !Object.hasOwn(held, 'timeNamespace');
+    if (!legacy && !mac && (current.platform !== 'linux' || held.identityVersion !== LOCK_IDENTITY_VERSION || !linuxIdentity(held.identity) || !pidNamespace(held.pidNamespace) || !timeNamespace(held.timeNamespace))) return { blocked: manual(`the delivery lock ${lock} has missing or invalid Linux identity, PID namespace or time namespace proof`) };
+    if (!legacy && !mac && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} was written in another boot, PID namespace or time namespace (a reboot, WSL shutdown, container restart, another container or a process started with its own time namespace), which this process cannot check`) };
     let live;
     try { live = readProcess(held.pid); } catch { live = null; }
     if (!live || !['live', 'dead'].includes(live.state)) return { blocked: manual(`cannot determine whether delivery process ${held.pid} on ${held.host} still exists`) };
     if (live.state === 'live') {
-      if (!legacy && (live.platform !== 'linux' || !linuxIdentity(live.identity) || bootOf(live.identity) !== bootOf(current.identity))) return { blocked: manual(`cannot verify the Linux identity of delivery process ${held.pid}`) };
+      if (mac && (live.platform !== 'darwin' || !macIdentity(live.identity))) return { blocked: manual(`cannot verify the macOS identity of delivery process ${held.pid}`) };
+      if (!legacy && !mac && (live.platform !== 'linux' || !linuxIdentity(live.identity) || bootOf(live.identity) !== bootOf(current.identity))) return { blocked: manual(`cannot verify the Linux identity of delivery process ${held.pid}`) };
       const status = `hb task status ${/^[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*$/.test(held.task ?? '') ? held.task : id} --json`;
       const run = knownAttemptRun(path.dirname(lock), held.task);
       const prefix = `delivery lock held by process ${held.pid} on ${held.host} for task ${held.task ?? 'unknown'}; `;
@@ -151,9 +177,11 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
 export function lockRecord(lock, task, actor, readProcess = lockProcess, kind = null, project = null, log = null) {
   let current;
   try { current = readProcess(process.pid); } catch { current = null; }
-  if (!current || typeof current.platform !== 'string' || current.state !== 'live' || current.platform === 'linux' && (!linuxIdentity(current.identity) || !pidNamespace(current.pidNamespace) || !timeNamespace(current.timeNamespace)))
+  if (!current || typeof current.platform !== 'string' || current.state !== 'live' || current.platform === 'darwin' && !macIdentity(current.identity)
+    || current.platform === 'linux' && (!linuxIdentity(current.identity) || !pidNamespace(current.pidNamespace) || !timeNamespace(current.timeNamespace)))
     return { blocked: inspectLock(lock, task, actor, 'this delivery cannot establish its own process identity and namespaces') };
   const body = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task, token: randomUUID(), ...(kind ? { kind } : {}), ...(project && { project, log }),
+    ...(current.platform === 'darwin' ? { identityVersion: LOCK_IDENTITY_VERSION, identity: current.identity } : {}),
     ...(current.platform === 'linux' ? { identityVersion: LOCK_IDENTITY_VERSION, identity: current.identity, pidNamespace: current.pidNamespace, timeNamespace: current.timeNamespace } : {}) });
   const release = (file) => {
     try {
@@ -336,26 +364,24 @@ export function knownAttemptRun(dir, task) {
 
 const ownerOf = (pid, archon = false) => {
   const self = lockProcess(process.pid);
-  return { host: os.hostname(), pid, archon, platform: process.platform, identity: pid === process.pid ? self.identity ?? processStart(pid) : processStart(pid),
+  return { host: os.hostname(), pid, archon, platform: process.platform, identity: (pid === process.pid ? self : lockProcess(pid)).identity,
     pidNamespace: self.pidNamespace, timeNamespace: self.timeNamespace };
 };
 
 function registrationState(owner) {
   if (!validPid(owner?.pid) || owner.host !== os.hostname() || owner.platform !== process.platform) return 'unknown';
-  const self = lockProcess(process.pid);
-  if (process.platform === 'linux' && (!linuxIdentity(owner.identity) || !linuxIdentity(self.identity) || !pidNamespace(self.pidNamespace) || !timeNamespace(self.timeNamespace) || !sameNamespace(owner, self))) return 'unknown';
-  const state = liveness(owner.pid);
-  if (state === 'dead') return 'gone';
-  if (state !== 'live' || !owner.identity) return 'unknown';
-  const identity = processStart(owner.pid);
-  if (!identity) return 'unknown';
-  if (identity !== owner.identity) return 'gone';
+  if (process.platform === 'linux') {
+    const self = lockProcess(process.pid);
+    if (!linuxIdentity(owner.identity) || !linuxIdentity(self.identity) || !pidNamespace(self.pidNamespace) || !timeNamespace(self.timeNamespace) || !sameNamespace(owner, self)) return 'unknown';
+  }
+  const holder = lockProcess(owner.pid, { details: true });
+  if (holder.state === 'dead') return 'gone';
+  if (holder.state !== 'live' || !owner.identity || !holder.identity) return 'unknown';
+  if (process.platform === 'darwin' && !macIdentity(owner.identity)) return 'unknown';
+  if (holder.identity !== owner.identity) return 'gone';
   if (process.platform !== 'linux') return 'live';
-  try {
-    const status = fs.readFileSync(`/proc/${owner.pid}/stat`, 'utf8').match(/\) (\w) [^)]*$/)?.[1];
-    if (!status) return 'unknown';
-    return status === 'Z' || status === 'X' ? 'gone' : 'live';
-  } catch { return 'unknown'; }
+  if (!holder.status) return 'unknown';
+  return ['Z', 'X'].includes(holder.status) ? 'gone' : 'live';
 }
 
 export function beginTaskAttempt(project, task, workflow, message, rows, log, deliveryLaunch) {

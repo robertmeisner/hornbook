@@ -178,6 +178,9 @@ test('macOS waits for a live launch and takes its lock after exit without procfs
   assert.equal(live.busy, 'launch');
   assert.match(live.blocked.reason, /delivery lock held by process/);
   assert.equal(fs.readFileSync(file, 'utf8'), held.body);
+  state = '?';
+  assert.match(take().blocked.reason, /cannot determine/);
+  assert.equal(fs.readFileSync(file, 'utf8'), held.body);
   state = 'Z';
   assert.ok(take().tookOver);
   assert.equal(fs.readFileSync(file, 'utf8'), body);

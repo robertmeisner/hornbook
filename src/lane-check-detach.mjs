@@ -1,0 +1,42 @@
+import { fork } from 'node:child_process';
+import { laneCheck, laneState } from './lane.mjs';
+
+export async function startLaneCheck(project) {
+  const { lane, head } = laneState(project);
+  if (!lane) throw new Error('no lane to check. Run hb lane prep first');
+  let child, timer;
+  try {
+    child = fork(import.meta.filename, [project, lane, head], {
+      detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    });
+    child.unref();
+    return await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('lane check startup timed out, outcome unknown')), 30000);
+      child.once('error', reject);
+      child.once('exit', (code, signal) => reject(new Error(`lane check exited before acknowledgement (${signal ?? code})`)));
+      child.once('message', result => result.error ? reject(new Error(result.error)) : resolve(result));
+    });
+  } catch (e) {
+    throw new Error(`${e.message}. Check hb lane status before retrying`);
+  } finally {
+    clearTimeout(timer);
+    if (child?.connected) child.disconnect();
+  }
+}
+
+if (process.argv[1] === import.meta.filename && process.send) {
+  const [, , project, lane, head] = process.argv;
+  // A launcher that times out can disconnect while admission is still running.
+  const reply = result => {
+    try { process.send(result, () => {}); } catch { /* launcher already gone */ }
+  };
+  try {
+    const started = () => reply({ ok: true, started: true, lane, head, pid: process.pid,
+      lines: [`lane check started on ${head} (pid ${process.pid}). Follow it with hb lane status`] });
+    const result = laneCheck(project, { lane, head, started });
+    if (result.reused) reply(result);
+  } catch (e) {
+    reply({ error: e.message });
+    process.exitCode = 1;
+  }
+}

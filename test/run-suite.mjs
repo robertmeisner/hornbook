@@ -3,6 +3,7 @@
 // the launching shell's hb, Claude and provider settings do not reach it (DH-1183), so a build's checks depend on the code.
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import Module from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -717,6 +718,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const registry = path.join(runDir, 'processes');
   fs.mkdirSync(registry);
   const env = isolatedEnv(process.env, runDir);
+  delete env.NODE_COMPILE_CACHE;
+  if (Module.enableCompileCache && !coverage && !env.NODE_V8_COVERAGE && env.NODE_DISABLE_COMPILE_CACHE !== '1') {
+    const cache = path.join(runDir, 'compile-cache');
+    try {
+      fs.mkdirSync(cache);
+      env.NODE_COMPILE_CACHE = cache;
+    } catch { /* Compilation without a cache still works. */ }
+  }
   // The results and durations files are the reporters' destinations; the tests, and the nested runs they start, must not write them too.
   const durations = durationsFile({ env, args, root, now: new Date(), pid: process.pid });
   const results = env.HB_TEST_RESULTS && path.resolve(env.HB_TEST_RESULTS);

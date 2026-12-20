@@ -24,7 +24,7 @@ fs.writeFileSync(script, `
        '--as', 'claude:po', ...(action || args[1] === 'hornbook-task' ? ['--json'] : []), '--project', process.cwd()];
   assert.deepEqual(args, expected);
 
-  if (args[1] === 'hornbook-task' && args[3] === 'DH-2') process.exit(0);
+  if (args[1] === 'hornbook-task' && args[3] === 'DH-99') process.exit(0);
   if (id === 'DH-9') { console.error('approval refused'); process.exit(1); }
   console.log(JSON.stringify(ready ? { id } : { run: action ? id : args[3] }));
   process.exit(0);
@@ -53,7 +53,7 @@ test('hb commands let timers run and keep their results and refusals', async () 
 test('a start cut off at its ten-minute limit returns the existing failure', async (t) => {
   const schedule = setTimeout;
   t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => ms === 600000 ? queueMicrotask(fn) : schedule(fn, ms, ...args));
-  assert.deepEqual(await io.start('hornbook-task', 'DH-2'), { error: 'exited null', claimChanged: false });
+  assert.deepEqual(await io.start('hornbook-task', 'DH-99'), { error: 'exited null', claimChanged: false });
 });
 
 test('a checked lane lands during the next cycle’s starts, once', async () => {

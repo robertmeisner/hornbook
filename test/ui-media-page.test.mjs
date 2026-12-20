@@ -122,6 +122,15 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
           await preview({ evaluate, sessionId });
           assert.equal(await evaluate(`(() => {
             const panel = document.querySelector('#featured-results');
+            const heading = panel.querySelector('h2');
+            const links = [...panel.querySelectorAll('a[href*="/workflows/run/"]')];
+            const origins = new Set(links.map(a => a.textContent));
+            if (origins.size !== 2 || !links.every(a => a.pathname.endsWith('/' + a.title) &&
+              a.textContent.length < a.title.length && a.getBoundingClientRect().right <= innerWidth)) return false;
+            if (getComputedStyle(heading).color === getComputedStyle(panel).color ||
+              ![...panel.querySelectorAll('article')].every(card =>
+                getComputedStyle(card.querySelector('.media-type')).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+                card.scrollWidth <= card.clientWidth)) return false;
             window.player = panel.querySelector('audio');
             const link = panel.querySelector('a[href*="/media/"]');
             link.focus();

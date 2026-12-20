@@ -17,6 +17,22 @@ const authoring = path.join(repoRoot, 'components/authoring');
 const source = path.join(authoring, 'hb-archon');
 const ARCHON_ENTRY = { surfaces: ['claude', 'codex'], component: 'authoring', reuse: false };
 
+function outsideCheckout(paths, root, dir) {
+  const relative = paths.relative(root, dir);
+  return paths.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + paths.sep);
+}
+
+test('Archon scratch may cross Windows drives and shares but must stay outside the checkout', () => {
+  for (const root of ['C:/repo', '//server/share/repo']) {
+    for (const dir of ['D:/temp', '//other/share/temp', '//server/other/temp', root + '/../temp', root + '/..']) {
+      assert.equal(outsideCheckout(path.win32, root, dir), true, dir);
+    }
+    for (const dir of [root, root + '/temp', root + '/..hidden/temp']) {
+      assert.equal(outsideCheckout(path.win32, root, dir), false, dir);
+    }
+  }
+});
+
 // The default profile, with every component that needs the network removed, so the build runs offline: once as
 // it ships (authoring off) and once with authoring enabled.
 let off;
@@ -24,7 +40,7 @@ let on;
 test.before(async () => {
   const build = async (extra) => {
     const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-archon-'));
-    assert.ok(path.relative(repoRoot, dir).startsWith('..'), `${dir} is outside the repository`);
+    assert.ok(outsideCheckout(path, repoRoot, dir), `${dir} is outside the repository`);
     // The skills the removed ponytail component would ship, as local stand-ins, for the rules the workflow inlines.
     const standIns = skillsComponent(path.join(dir, 'skill-stand-ins'), ['ponytail']);
     writeJson(path.join(dir, 'harness.json'), {

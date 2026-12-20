@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { applyProject } from '../src/apply.mjs';
@@ -52,9 +53,9 @@ test('AC 2: init on an unsupported platform throws before writing a manifest or 
   assert.equal(exists(path.join(dir, 'harness.json')), false);
   assert.equal(git(dir, 'remote'), '');
   // The CLI: a preload makes this process look like an Intel Mac, so the real command refuses.
-  const preload = path.join(TEST_TMP, 'intel-mac.mjs');
+  const preload = path.join(TEST_TMP, 'intel mac #1.mjs');
   writeFile(preload, "Object.defineProperty(process, 'platform', { value: 'darwin' });\nObject.defineProperty(process, 'arch', { value: 'x64' });\n");
-  const r = spawnSync(process.execPath, ['--import', preload, CLI, 'init', '--project', dir, '--local-remote'], { encoding: 'utf8', windowsHide: true });
+  const r = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, CLI, 'init', '--project', dir, '--local-remote'], { encoding: 'utf8', windowsHide: true });
   assert.notEqual(r.status, 0);
   assert.ok(refused(OTHER)({ message: r.stderr }));
   assert.equal(git(dir, 'remote'), '');

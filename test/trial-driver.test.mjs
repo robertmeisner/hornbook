@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
@@ -489,7 +490,7 @@ test('real sandbox setup retains a complete linked offline handoff after cleanup
   const inputs = fs.mkdtempSync(path.join(TEST_TMP, 'real-driver-'));
   const source = path.join(inputs, 'source');
   const project = path.join(inputs, 'project');
-  const root = path.dirname(new URL('../package.json', import.meta.url).pathname);
+  const root = path.dirname(fileURLToPath(new URL('../package.json', import.meta.url)));
   fs.mkdirSync(source);
   for (const name of ['src', 'bin', 'profiles', 'components', 'fixtures', 'docs', 'package.json', 'README.md', 'LICENSE']) fs.cpSync(path.join(root, name), path.join(source, name), { recursive: true });
   const sourceGit = (...args) => execFileSync('git', args, { cwd: source, windowsHide: true, stdio: 'pipe' });

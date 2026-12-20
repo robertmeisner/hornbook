@@ -68,7 +68,9 @@ Under the graph, Steps lists each model step with its provider, model and effort
 
 ### The rule
 
-Everything here is read from the run's own recorded sources: the artifacts folder the run journal names, the run's Archon log and the Claude sessions its run record names. The bound value is what the release asked for and the reported value what the step said it used; `differs` marks a mismatch. A source that cannot be read is named, never counted as zero.
+Featured results opens selected images and plays audio or video from the main checkout's preserved files. These results remain available after temporary artifacts are cleaned up.
+
+Steps, Log and Artifacts use the run's own recorded sources including the artifacts folder the run journal names, the run's Archon log and the Claude sessions its run record names. The bound value is what the release asked for and the reported value what the step said it used; `differs` marks a mismatch. A source that cannot be read is named, never counted as zero.
 
 ### How to use it
 

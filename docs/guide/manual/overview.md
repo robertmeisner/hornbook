@@ -2,7 +2,7 @@
 
 The Overview is the page's landing view: what waits on a person, a summary of each project, what runs now, what was done in the last 24 hours and, when you ask, quality and cost. It opens at `/p/<project>/overview` for one project, and at `/overview` for all the projects the page was started with. Needs you is the first panel, so the first decision is on the first screen even on a phone. On All projects one table below it summarises the projects, a row each with aligned columns: Waiting on you, Running, Paused and Done, last 24 h, each value a link to the view behind it (Tasks, Workflows, or the Done list on the page); Running shows active runs (running, pending or queued) and a separate count of open landings, Paused the paused ones, and a value that cannot be read, such as the runs when Archon's run list is unavailable, shows missing, never 0. Under the table, a Tasks per stage panel draws each project's stage strip under its name, which links that project's own Overview: its tasks at each open stage, IDEA to ACCEPTANCE, each linking that stage's column on its Tasks board, without the pile-up mark, and missing with the reason when its task list cannot be read. On a project's own page the stage strip counts its tasks at each open stage, IDEA to ACCEPTANCE, in place of the table, marks the in-flight stage where work piles up (a stage piles up only when it holds at least 3 waiting tasks, not paused and not parents, that would take more than a day at the pace tasks left that stage in the last 3 days), and links each stage to its column on the Tasks board, which opens on that column on a phone too. These numbers are drawn in the link colour, and the top bar's need you and activity counts link the Needs you and Running now panels. On a project's own page a line under the heading says whether its pump runs, in economy mode with the agent pool's places or with its builds and grooms, and whether it lands, or that it is stopped or cannot be read, with the reason; All projects has no such line. Back to the [manual](index.md); words in hb's own sense link to the [glossary](glossary.md). Its page reads, at a glance: decisions, tasks per stage (on all projects a summary and a stage strip per project), active runs and work done in the last 24 hours.
 
-On a single project, **Worktree space** shows the last saved estimates for successful and failed runs and how old they are. [Save a fresh preview or clean up successful runs](../clean-success.md) in the terminal.
+On a single project, **Worktree space** shows the last saved estimates for successful and failed runs and how old they are. [Save a fresh preview or clean up successful runs](#worktree-space) in the terminal.
 
 On a project or All projects, select **Open failed attempts** near the top to jump to **Failed attempts** under Done. The link counts only **Open** rows from the last 24 hours in this view and disappears when none remain. An earlier failure can remain open even with zero decisions waiting and no active runs. When data is incomplete, the count covers available rows only.
 
@@ -65,6 +65,15 @@ A failed attempt is a run of any workflow that ended failed, blocked or interrup
 ### How to use it
 
 Open a task to read what was delivered and the decisions in its history. The Metrics view shows how these deliveries add up over weeks.
+
+## Worktree space
+
+Refreshing Overview reads the last saved estimate. To compare eligible worktrees without changing the saved figures, run `hb clean --completed-worktrees-only` in the project terminal. Each worktree counts once, even when several runs share it.
+
+- To update the panel, run `hb clean --completed-worktrees-only --save-preview` and refresh Overview.
+- To remove successful worktrees and their run branches, review the preview first, then run `hb clean --completed-worktrees-only --yes`. Hornbook rechecks eligibility and keeps failed work available for diagnosis.
+
+Keep `--completed-worktrees-only` on the confirmation command. Plain `hb clean --yes` can also retire failed work. For the counting rules and exclusions, see **Clean up successful runs** in the Hornbook guide (`docs/guide/clean-success.md`).
 
 ## Quality and cost
 

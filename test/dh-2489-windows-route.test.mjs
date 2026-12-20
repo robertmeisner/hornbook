@@ -10,7 +10,7 @@ const root = fs.realpathSync(TEST_TMP);
 const main = path.join(root, 'Project');
 const linked = path.join(root, 'linked');
 function git(cwd, args) {
-  const { status, stdout: out, stderr: err } = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const { status, stdout: out, stderr: err } = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
   assert.equal(status, 0, err);
   return { ok: true, status, out, err };
 }

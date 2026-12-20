@@ -1,4 +1,4 @@
-# Run Hornbook from a release archive
+# Hornbook guide: run Hornbook from a release archive
 
 Install **Node.js 22 or newer** and **Git** first. Check them with
 `node --version` and `git --version`. Put Node on a trusted absolute

@@ -21,7 +21,7 @@ function fixture(t) {
   const dir = path.join(project, '.hornbook', 'integration');
   fs.mkdirSync(dir, { recursive: true });
   const sha = execFileSync('git', ['hash-object', '-w', '--stdin'], {
-    cwd: project, encoding: 'utf8', input: JSON.stringify({ host: os.hostname(), pid: process.pid }),
+    cwd: project, windowsHide: true, encoding: 'utf8', input: JSON.stringify({ host: os.hostname(), pid: process.pid }),
   }).trim();
   const hold = () => git(project, 'update-ref', ref, sha);
   const release = () => git(project, 'update-ref', '-d', ref);

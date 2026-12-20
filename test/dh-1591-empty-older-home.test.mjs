@@ -138,12 +138,14 @@ test("the selected home's fallback keeps refusing and is never asked --all", () 
   } finally { f.restore(); }
 });
 
-test("an older home's fallback listing saved by an earlier release is read live, proven and then served from the saved file", () => {
+test("an older home's fallback listing saved by an earlier release is read live, proven and then served from the saved file", async () => {
   const f = fixture({});
   try {
     const marks = [[f.runs, fs.statSync(f.runs).mtimeMs]];
     writeJson(path.join(f.project, '.harness/engine-listings.json'), { [f.base]: { marks, limit: 1000, listing: FALLBACK } });
-    const all = startRunsListing(f.project).take();
+    const listing = startRunsListing(f.project);
+    const all = listing.take();
+    await listing.wait();
     assert.deepEqual(all.runs.map((r) => r.id).sort(), ['b-1', 'b-2']);
     assert.equal(all.scopeFallback, undefined);
     const calls = f.argv(OLD).length;

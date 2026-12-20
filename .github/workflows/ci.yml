@@ -35,6 +35,8 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: prepare
         run: node scripts/ci-prepare.mjs
+      - name: check linked backlog snapshot
+        run: node scripts/ci-fixture-check.mjs
       - name: npm test
         run: npm test
       - name: smoke

@@ -156,6 +156,7 @@ test('fresh adoption and upgrade install the router and reachable references on 
     const legacySkill = path.join(legacyDelivery, 'skills/hb-delivery');
     writeFileSync(path.join(legacySkill, 'SKILL.md'), '---\nname: hb-delivery\ndescription: Previous delivery layout\n---\n# Previous delivery entry\n');
     rmSync(path.join(legacySkill, 'coverage-map.md'));
+    rmSync(path.join(legacySkill, 'dependency-review.md'), { force: true });
     writeFileSync(path.join(legacySkill, 'obsolete-layout.md'), 'Previous layout only\n');
     const manifest = (delivery, version) => ({
       name: 'router-fixture', version, agents: ['claude', 'codex'],
@@ -175,6 +176,7 @@ test('fresh adoption and upgrade install the router and reachable references on 
     install(project, legacy.dir);
     for (const surface of ['.agents/skills/hb-delivery', '.claude/skills/hb-delivery/skills/hb-delivery']) {
       assert.match(readFileSync(path.join(project, surface, 'SKILL.md'), 'utf8'), /Previous delivery entry/);
+      assert.ok(!existsSync(path.join(project, surface, 'dependency-review.md')));
     }
     writeJson(path.join(project, 'harness.json'), manifest(path.join(repo, 'components/delivery'), '0.9.0'));
     // This packaging fixture has no executable Archon tool. Validate its actual reference graph
@@ -191,7 +193,8 @@ test('fresh adoption and upgrade install the router and reachable references on 
       for (const surface of ['.agents/skills/hb-delivery', '.claude/skills/hb-delivery/skills/hb-delivery']) {
         const root = path.join(installed, surface);
         checkDeliveryLinks(root);
-        for (const name of ['SKILL.md', 'backlog.md', 'board.md', 'coordinator-playbook.md', 'receipt-examples.md', 'coverage-map.md']) {
+        assert.match(readFileSync(path.join(root, 'SKILL.md'), 'utf8'), /\[[^\]]+\]\(dependency-review\.md\)/, surface + ' missing dependency review route');
+        for (const name of ['SKILL.md', 'backlog.md', 'board.md', 'coordinator-playbook.md', 'receipt-examples.md', 'coverage-map.md', 'dependency-review.md']) {
           assert.equal(readFileSync(path.join(root, name), 'utf8'), read('components/delivery/skills/hb-delivery/' + name), surface + '/' + name);
         }
         assert.ok(!existsSync(path.join(root, 'obsolete-layout.md')), 'obsolete owned guidance removed');

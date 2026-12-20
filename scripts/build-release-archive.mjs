@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import expected from '../package.json' with { type: 'json' };
 
 const targets = new Map([
   ['linux-x64', 'amd64'],
@@ -13,15 +14,16 @@ function pack(stage) {
   // npm.cmd needs a shell on Windows. Keep all paths out of its command line.
   const json = execFileSync('npm', ['pack', '--offline', '--ignore-scripts', '--json'], {
     shell: process.platform === 'win32',
-    env: { ...process.env, npm_config_pack_destination: stage },
+    env: { ...process.env, npm_config_pack_destination: stage, npm_config_update_notifier: 'false' },
     encoding: 'utf8',
   });
   const [{ filename, files, version }] = JSON.parse(json);
   const pkg = path.join(stage, 'package');
   execFileSync('tar', ['-xzf', filename], { cwd: stage });
   const manifest = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json')));
-  if (manifest.name !== 'hornbook' || version !== manifest.version) throw Error('unexpected npm package');
-  for (const required of ['bin/hb.mjs', ...manifest.files]) {
+  if (manifest.name !== expected.name || version !== expected.version ||
+      JSON.stringify(manifest.files) !== JSON.stringify(expected.files)) throw Error('unexpected npm package');
+  for (const required of ['bin/hb.mjs', 'src/identity.mjs', 'README.md', ...expected.files]) {
     if (!files.some(f => f.path === required || f.path.startsWith(required + '/'))) {
       throw Error('incomplete npm payload, missing ' + required);
     }
@@ -62,7 +64,7 @@ function build(target, directory) {
   const stage = fs.mkdtempSync(path.join(out, '.stage-'));
   try {
     const version = pack(stage);
-    const archives = [];
+    const sums = new Map();
     for (const name of requested) {
       const binary = compile(stage, name);
       const archive = 'hornbook-' + version + '-' + name + '.tar.gz';
@@ -70,13 +72,12 @@ function build(target, directory) {
       fs.unlinkSync(binary);
       const file = path.join(stage, archive);
       const digest = createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-      archives.push({ archive, digest });
+      sums.set(archive, digest);
     }
-    const sums = archives.map(({ archive, digest }) => digest + '  ' + archive);
-    for (const { archive } of archives) {
+    for (const archive of sums.keys()) {
       fs.renameSync(path.join(stage, archive), path.join(out, archive));
     }
-    fs.writeFileSync(path.join(stage, 'SHA256SUMS'), sums.join('\n') + '\n');
+    fs.writeFileSync(path.join(stage, 'SHA256SUMS'), Array.from(sums, ([file, hash]) => hash + '  ' + file).join('\n') + '\n');
     fs.renameSync(path.join(stage, 'SHA256SUMS'), path.join(out, 'SHA256SUMS'));
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });

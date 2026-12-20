@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import manifest from '../package.json' with { type: 'json' };
 import { TEST_TMP } from './temp-root.mjs';
 
 const builder = path.resolve(import.meta.dirname, '../scripts/build-release-archive.mjs');
@@ -24,11 +25,14 @@ test('names the missing pack tool', () => fails(native, /npm.*ENOENT|npm.*not re
 
 test('refuses incomplete npm payloads and reports compiler failures without checksums', () => {
   fs.writeFileSync(path.join(TEST_TMP, 'package.json'), JSON.stringify({
-    name: 'hornbook', version: '1.2.3', files: ['bin'],
+    ...manifest,
     scripts: { prepack: 'exit 9' },
   }));
-  fs.mkdirSync(path.join(TEST_TMP, 'bin'));
-  fs.writeFileSync(path.join(TEST_TMP, 'bin/other.mjs'), 'export {}');
+  for (const entry of [...manifest.files, 'README.md', 'src/identity.mjs']) {
+    const file = path.join(TEST_TMP, entry, fs.statSync(path.resolve(import.meta.dirname, '..', entry)).isDirectory() ? 'other.mjs' : '');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'export {}');
+  }
   fails(native, /incomplete.*bin\/hb.mjs/i);
   fs.writeFileSync(path.join(TEST_TMP, 'bin/hb.mjs'), 'export {}');
   const stub = path.join(TEST_TMP, 'compiler.cjs');

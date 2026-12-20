@@ -131,11 +131,13 @@ test('a saved listing with a running run, and a home that becomes the selected o
   } finally { switched.restore(); }
 });
 
-test('startRunsListing starts no child for a home answered from its saved listing', () => {
+test('startRunsListing starts no child for a home answered from its saved listing', async () => {
   const f = fixture();
   try {
     for (let i = 0; i < 2; i += 1) {
-      const all = startRunsListing(f.project).take();
+      const listing = startRunsListing(f.project);
+      const all = listing.take();
+      await listing.wait();
       assert.deepEqual(all.runs.map((r) => r.id).sort(), ['a-1', 'b-1']);
       assert.equal(all.runs.find((r) => r.id === 'a-1')._home, f.base);
     }

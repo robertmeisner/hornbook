@@ -27,6 +27,16 @@ const skip = process.platform === 'win32' ? 'POSIX signals only'
 // pid and command line are written. It ends when the release file appears.
 const PROBE = `import os, signal, sys
 out, release = sys.argv[1], sys.argv[2]
+# macOS has no sigtimedwait. Install the handler before publishing readiness.
+if not hasattr(signal, 'sigtimedwait'):
+    import threading
+    received = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: received.set())
+    open(out + '.ready', 'w').write(str(os.getpid()))
+    while not received.wait(0.2):
+        if os.path.exists(release):
+            open(out, 'w').write('no signal'); sys.exit(0)
+    open(out, 'w').write('SIGTERM'); sys.exit(143)
 signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
 open(out + '.ready', 'w').write(str(os.getpid()))
 while True:

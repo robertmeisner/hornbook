@@ -4,6 +4,7 @@
 // process with a time read from another process.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { psStat } from './ps-stat.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 
 const WINDOWS = process.platform === 'win32';
@@ -11,7 +12,7 @@ const LINUX = process.platform === 'linux';
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
 
 // The start time the live process reports for itself, as text: Windows in 100-nanosecond file-time units, Linux in clock
-// ticks from /proc/<pid>/stat, elsewhere ps lstart (one-second resolution, not tested). A process that is not running has none.
+// ticks from /proc/<pid>/stat, elsewhere ps lstart (one-second resolution). A process that is not running has none.
 export function startTimeOf(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   if (WINDOWS) {
@@ -26,9 +27,8 @@ export function startTimeOf(pid) {
       return fields[0] === 'Z' || fields[0] === 'X' ? null : fields[19] ?? null;
     } catch { return null; }
   }
-  const r = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], { encoding: 'utf8', windowsHide: true });
-  const text = r.status === 0 ? r.stdout.trim() : '';
-  return text || null;
+  const stat = psStat(pid);
+  return stat && !stat.zombie ? stat.startTime : null;
 }
 
 // Ends the process the recorded time still names, and nothing when it does not. A stand-in process object follows the

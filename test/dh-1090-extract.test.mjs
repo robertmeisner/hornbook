@@ -113,6 +113,22 @@ test('route: hb extract prints the nine steps and writes nothing', () => {
   assert.equal(fs.existsSync(folder), false);
 });
 
+test('printed rewrites preserve Windows separators and shell punctuation through the final pin', () => {
+  const dir = project();
+  const drive = String.raw`D:\Acme's $team & (QA)\Shared`;
+  const folder = path.resolve(TEST_TMP, drive);
+  const r = extract(dir, folder);
+  assert.equal(r.status, 0, r.stderr);
+  const route = steps(r.stdout);
+  const values = [4, 9].map((step) => {
+    const command = commands(route[step]).find((line) => line.startsWith('node -e '));
+    // Model one lost escape layer on the way to sh -c. On Windows exercise the native handoff.
+    sh(dir, process.platform === 'win32' ? command : command.replaceAll('\\\\', '\\'));
+    return JSON.parse(fs.readFileSync(path.join(dir, 'hornbook.json'), 'utf8')).extends;
+  });
+  assert.deepEqual(values, [folder, `git:${folder}@0.1`]);
+});
+
 // Steps 2 to 5 and step 7's git rm, run once and shared by the digest and git tag cases.
 let extracted;
 function runExtracted() {

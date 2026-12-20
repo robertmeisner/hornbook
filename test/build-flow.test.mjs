@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { once } from 'node:events';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -31,12 +32,22 @@ function mkRepo(name, runGate = spawnSync) {
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, typeof data === 'string' ? data : JSON.stringify(data));
   };
-  const gate = (args, { env = {}, input } = {}) => runGate(process.execPath, [GATE, ...args], { cwd: repo, encoding: 'utf8', windowsHide: true, input, env: { ...process.env, ...env } });
+  // These checks are tiny stand-ins. Killing a gate can strand a slot on hosts without /proc.
+  const gateEnv = (env) => ({ ...process.env, HB_HEAVY_CHECKS: '0', ...env });
+  const gate = (args, { env = {}, input } = {}) => {
+    const timeout = 60000;
+    const result = runGate(process.execPath, [GATE, ...args], {
+      cwd: repo, encoding: 'utf8', windowsHide: true, input, env: gateEnv(env), timeout, killSignal: 'SIGKILL',
+    });
+    if (result.error?.code === 'ETIMEDOUT') assert.fail(`${name}: gate ${args[0]} timed out after ${timeout} ms: ${result.stderr ?? ''}`);
+    if (result.error) throw result.error;
+    return result;
+  };
   git('init', '-q', '-b', 'main');
   fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n.harness/\n');
   git(...ID, 'commit', '-q', '--allow-empty', '-m', 'init');
   write(`${SHARED}/identity.json`, { release: 'r1' });
-  return { repo, out, git, write, gate, json: (f) => JSON.parse(fs.readFileSync(path.join(out, f), 'utf8')) };
+  return { repo, out, git, write, gate, gateEnv, json: (f) => JSON.parse(fs.readFileSync(path.join(out, f), 'utf8')) };
 }
 
 test('a silent gate stops at its deadline and names the operation', () => {
@@ -62,7 +73,8 @@ function withLedger(r) {
   fs.mkdirSync(path.join(r.repo, '.harness/bin/lib'), { recursive: true });
   fs.copyFileSync(path.join(root, 'components/backlog/lib/ref-lock.mjs'), path.join(r.repo, '.harness/bin/lib/ref-lock.mjs'));
   const answer = path.join(r.out, 'ledger-task.json');
-  r.write('.harness/bin/task.mjs', `import fs from 'node:fs';\nif (process.argv.slice(2).join(' ') !== 'show DH-1 --ref origin/hb/backlog --json') process.exit(2);\nprocess.stdout.write(fs.readFileSync(${JSON.stringify(answer)}, 'utf8'));\n`);
+  r.write('.harness/bin/task.mjs', `import fs from 'node:fs';
+import { once } from 'node:events';\nif (process.argv.slice(2).join(' ') !== 'show DH-1 --ref origin/hb/backlog --json') process.exit(2);\nprocess.stdout.write(fs.readFileSync(${JSON.stringify(answer)}, 'utf8'));\n`);
   return (notes, { version = 'abcdef012345ffff', interpretations = [] } = {}) => fs.writeFileSync(answer, JSON.stringify({ ledger: 'c0ffee', version, interpretations, sections: { notes, questions: '- [x] Which store? Answer: the file store.' } }));
 }
 const PINNED = { id: 'DH-1', version: 'abcdef012345', criteria: [{ number: 1, text: 'Works' }] };
@@ -536,14 +548,20 @@ test('resume after a coordinator stop: an evaluation killed midway is judged aga
   const { r, onLedger, env, result, answer, runs, needed, hang, verdict } = stoppedRun('killed', [item]);
   onLedger('Split decision: one task.', { interpretations: [answer(item)] });
   fs.writeFileSync(hang, '');
-  const child = spawn(process.execPath, [GATE, 'implement-complete', r.out, 'final', '5'], { cwd: r.repo, env: { ...process.env, ...env(1) }, detached: true, stdio: 'ignore', windowsHide: true });
-  const exited = new Promise((resolve) => child.on('exit', resolve));
-  for (const end = Date.now() + 60000; !fs.existsSync(`${hang}.started`);) {
-    assert.ok(Date.now() < end, 'the checks did not start within 60 seconds');
-    await new Promise((resolve) => setTimeout(resolve, 20));
+  const child = spawn(process.execPath, [GATE, 'implement-complete', r.out, 'final', '5'], { cwd: r.repo, env: r.gateEnv(env(1)), detached: true, stdio: 'ignore', windowsHide: true });
+  try {
+    for (const end = Date.now() + 60000; !fs.existsSync(`${hang}.started`);) {
+      assert.ok(Date.now() < end, 'implement-complete did not start the hanging check within 60 seconds');
+      assert.equal(child.exitCode ?? child.signalCode, null, 'implement-complete exited before the hanging check started');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null && child.pid) {
+      process.kill(-child.pid, 'SIGKILL');
+      await once(child, 'exit', { signal: AbortSignal.timeout(60000) })
+        .catch((error) => assert.fail(`waiting for implement-complete to exit: ${error.message}`));
+    }
   }
-  process.kill(-child.pid, 'SIGKILL');
-  await exited;
   assert.deepEqual([verdict().blocked, verdict().message], [undefined, 'completion gates are still running']);
   // A result node read outside a resume names the pending stop, not the interim verdict.
   const retried = result();

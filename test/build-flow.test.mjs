@@ -560,6 +560,7 @@ test('resume after a coordinator stop: an evaluation killed midway is judged aga
       process.kill(-child.pid, 'SIGKILL');
       await once(child, 'exit', { signal: AbortSignal.timeout(60000) })
         .catch((error) => assert.fail(`waiting for implement-complete to exit: ${error.message}`));
+      assert.equal(child.exitCode, 143, 'implement-complete must finish check cleanup on cancellation');
     }
   }
   assert.deepEqual([verdict().blocked, verdict().message], [undefined, 'completion gates are still running']);

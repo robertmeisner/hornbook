@@ -709,12 +709,16 @@ export function keptPass(project, run, records, { checks, candidate, release, ex
   if (JSON.stringify(checksOf(project, release)) !== JSON.stringify(checks)) return false;
   const command = setupOf(project, release);
   if (!validSetup(command)) return false;
-  return records.every((c, i) => {
-    if (!keptSetup(project, run, c?.setup, { command, candidate, execution })) return false;
-    if (c?.name !== list[i][0] || (c.command !== list[i][1] && !(['quick', 'afterFix'].includes(c.timing?.tier) && c.timing.wholeSuite === true)) || c.candidate !== candidate || c.exitCode !== 0 || JSON.stringify(c.execution) !== JSON.stringify(execution)) return false;
-    if (typeof c.output !== 'string' || !hostLog(project, run).test(c.output)) return false;
-    try { return sha256(fs.readFileSync(path.join(project, c.output))) === c.outputSha256; } catch { return false; }
-  });
+  return records.every((c, i) => c?.name === list[i][0]
+    && (c.command === list[i][1] || (['quick', 'afterFix'].includes(c.timing?.tier) && c.timing.wholeSuite === true))
+    && keptRecord(project, run, c, { command, candidate, execution }));
+}
+
+export function keptRecord(project, run, c, { command, candidate, execution }) {
+  if (!keptSetup(project, run, c.setup, { command, candidate, execution })) return false;
+  if (c.candidate !== candidate || c.exitCode !== 0 || JSON.stringify(c.execution) !== JSON.stringify(execution)) return false;
+  if (typeof c.output !== 'string' || !hostLog(project, run).test(c.output)) return false;
+  try { return sha256(fs.readFileSync(path.join(project, c.output))) === c.outputSha256; } catch { return false; }
 }
 
 // The release's checks, run by the host in a fresh detached worktree at the candidate.

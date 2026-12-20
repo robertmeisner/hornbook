@@ -18,6 +18,7 @@ import { lockFingerprint } from './resolve.mjs';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { admittedEnv, atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';
+import { reportProof, tierDigest } from './lane-report-proof.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -571,6 +572,16 @@ export const checkLine = (name, r, tier) => {
   return `${{ afterFix: 'changed tier ', quick: 'quick tier ' }[tier] ?? ''}${name}: exit ${exit} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}${load ? `;${load}` : ''}`;
 };
 
+const reportLine = ({ lane, commit, release }, records) =>
+  `full suite from landed lane ${lane} at ${commit} under ${release}. Fresh checks: ${records.map(c => c.command).join(', ')}`;
+
+function lanePass(project, lane, candidate, release, execution) {
+  const { result } = lane;
+  if (result.reportBase) return !!reportProof(project, lane, candidate, release, closedLanes, true);
+  return !result.records?.some(c => c?.timing?.tier === 'report')
+    && keptPass(project, lane.id, result.records, { checks: result.checks, candidate, release, execution });
+}
+
 // Runs the active release's checks once, in a fresh worktree at the lane head, each through the host-check runner: it
 // waits for a shared full-check slot once and runs every check under it (DH-1797), and keeps the raw output, as an
 // integration run does. A failed check that listed
@@ -618,10 +629,13 @@ export function laneCheck(project, request = null) {
         const range = fresh(project, ['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json']);
         if (!range.ok) lines.push(`${s.task} cannot land yet: ${range.problems.join('; ')}`);
       }
-      if (lane.result?.head === candidate && lane.result.release === release && keptPass(project, lane.id, lane.result.records, { checks: lane.result.checks, candidate, release, execution })) {
+      if (lane.result?.head === candidate && lane.result.release === release && lanePass(project, lane, candidate, release, execution) && (!lane.result.reportBase || tip === lane.base || k)) {
+        if (lane.result.reportBase) lines.push(reportLine(lane.result.reportBase, lane.result.records));
         const reusedSensitive = loadSensitiveOf(lane.result.records);
         return { ok: true, head: candidate, checks: lane.result.records, reused: true, lines: [...lines, ...(reusedSensitive.length ? [loadSensitiveLine(reusedSensitive)] : []), `the checks already passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`] };
       }
+      const report = tiers?.reportOnly && tip === lane.base && !lane.result?.reportBase
+        ? reportProof(project, lane, candidate, release, closedLanes) : null;
       // The attempt is recorded before the setup and the checks run, so hb lane status shows it as checking (DH-1546).
       const timing = { setupAt: now() };
       lane.checking = { head: candidate, pid: process.pid, identity: processStart(process.pid), at: timing.setupAt, timing };
@@ -706,7 +720,7 @@ export function laneCheck(project, request = null) {
         const check = (name, command, tier, extra = {}) => {
           fs.mkdirSync(hostFolder, { recursive: true });
           // DH-2328: the first afterFix or full command that runs may take the day's coverage; reruns alone and bisects never do.
-          const coverage = tier !== 'quick' && !coverageAsked ? ((coverageAsked = true), coverageEnv(project)) : {};
+          const coverage = !report && tier !== 'quick' && !coverageAsked ? ((coverageAsked = true), coverageEnv(project)) : {};
           const key = randomBytes(8).toString('hex'), results = path.join(hostFolder, `results-${key}.json`), notes = [];
           // A quick or afterFix command writes HB_CHANGED_WHOLE_SUITE when it ran the whole of its check (DH-1455, DH-2341).
           const whole = tier === 'afterFix' || tier === 'quick' ? path.join(hostFolder, `whole-suite-${key}`) : null;
@@ -730,6 +744,7 @@ export function laneCheck(project, request = null) {
                 notes.push(`  cannot read retained check log ${rec.output}`);
                 return rec;
               }
+              if (report) return rec;
               const out = rerunAlone(project, lane.id, rec, { results, singleTest, cwd: wt, execution, notes, log, keepOutput, progress, env: { ...cmdEnv, ...admitted } });
               // A failed check ends the checks, so at most one settle bisects.
               if (out.failedAlone && singleTest && !k && steps.length > 1) bisectOf(out.failedAlone, admitted);
@@ -749,7 +764,7 @@ export function laneCheck(project, request = null) {
             const reason = quickCoverage(project, results, list, r);
             if (reason) withheld = `quick tier ${name}: ${reason}`;
           }
-          if (list) lists[tier].set(name, list);
+          if (list) lists[tier]?.set(name, list);
           return list && whole && fs.existsSync(whole) ? { ...r, timing: { ...r.timing, wholeSuite: true } } : r;
         };
         // A passed quick or afterFix record is printed only: reuse and the verify receipts hold the whole-suite records alone,
@@ -788,22 +803,26 @@ export function laneCheck(project, request = null) {
             break;
           }
         }
+        for (const [name, command, tier] of report?.fresh ?? []) {
+          if (failure !== null) break;
+          records.push(check(name, command, tier));
+        }
         // DH-1819: a quick command is printed only when it passes; one equal to its full command is that check, not run twice.
-        for (const [name, command] of failure === null ? quick : []) {
+        for (const [name, command] of !report && failure === null ? quick : []) {
           if (command === checks[name]) { withheld ??= `${name} skipped because it equals full`; continue; }
           withheld ??= proofProblem();
           const r = check(name, command, 'quick');
           if (failure !== null) { records.push(r); quickFailed = true; break; }
           if (r.timing?.wholeSuite && Object.hasOwn(checks, name)) quickWhole.set(name, r);
         }
-        for (const [name, command] of failure === null ? afterFix : []) {
+        for (const [name, command] of !report && failure === null ? afterFix : []) {
           if (quickWhole.has(name)) { lines.push(`changed check ${name}: the quick tier ran the whole check; not run again`); continue; }
           withheld ??= proofProblem();
           lines.push(`changed check ${name}: quick proof ${withheld ? 'withheld: ' + withheld : 'supplied'}`);
           changed.push(check(name, command, 'afterFix', { HB_CHANGED_BASE: base, ...(!withheld && { HB_QUICK_PASS_TREE: tree }) }));
           if (failure !== null) { records.push(...changed); changedFailed = true; break; }
         }
-        for (const [name, command] of failure === null ? list : []) {
+        for (const [name, command] of !report && failure === null ? list : []) {
           const ran = quickWhole.get(name) ?? changed.find((c) => c.name === name && c.timing?.wholeSuite);
           if (ran) lines.push(`${name}: the ${ran.timing.tier === 'quick' ? 'quick' : 'changed'} tier ran the whole suite; not run again`);
           records.push(ran ?? check(name, command, 'full'));
@@ -827,8 +846,14 @@ export function laneCheck(project, request = null) {
       // onOrigin: the checked commit is on origin, so a failure there cannot be split away (laneStatus reads it without a fetch).
       delete lane.checking;
       lane.result = { head: candidate, release, checks, checkSetup, setup, records, timing, at: now(), onOrigin: k > 0 };
+      if (tiers?.reportOnly) lane.result.tierDigest = tierDigest(tiers);
+      if (report) {
+        lane.result.reportBase = report.reportBase;
+        lane.result.checks = Object.fromEntries(report.fresh);
+        lines.push(reportLine(report.reportBase, records));
+      }
       save(project, lane);
-      const ok = records.length === list.length && records.every((r) => r.exitCode === 0);
+      const ok = records.length === (report?.fresh.length ?? list.length) && records.every((r) => r.exitCode === 0);
       const sensitive = loadSensitiveOf(records);
       if (sensitive.length) lines.push(loadSensitiveLine(sensitive));
       const noSetup = ownFailed && !checkSetup ? `the lane ran ${ownFailed} with no check setup, so the failure can be a missing setup rather than the code (${SETUP_DOC})` : null;
@@ -1024,7 +1049,7 @@ export function laneLand(project, { actor }) {
       const release = readActive(project).release, result = lane.result;
       if (!result || result.head !== T) throw new Error(`the checks have not run on ${at}; run hb lane check`);
       const stale = result.release !== release ? `the active release changed to ${release} since the checks ran on ${result.release}; run hb lane check again`
-        : !keptPass(project, lane.id, result.records, { checks: result.checks, candidate: T, release, execution: checkExecution(project, release) })
+        : !lanePass(project, lane, T, release, checkExecution(project, release))
           ? `the checks did not pass on ${at}, the release's check commands changed, or a retained log no longer matches its record; run hb lane check` : null;
       if (stale) {
         // Origin holds the head now, and this lane's own push proof names it: the pass that push stood on (checked
@@ -1099,6 +1124,9 @@ export function laneLand(project, { actor }) {
         }
         const nonce = randomBytes(8).toString('hex');
         const { fence } = fresh(project, ['integration-fence', '--base', ledger, '--attempt', nonce, '--json']);
+        if (result.reportBase && (readActive(project).release !== release || !reportProof(project, lane, H, release, closedLanes, true))) {
+          throw new Error('the report evidence changed before push; run hb lane check again');
+        }
         const sent = push(project, { integration: lane.integration, target: lane.base }, H, lane.id, nonce, fence, ledger, route);
         if (sent.proof) {
           // Test hook, like HB_TEST_INTEGRATE_CRASH: the process dies between the push and the save of its record.
@@ -1123,6 +1151,7 @@ export function laneLand(project, { actor }) {
         const receipts = owed.map(({ s }) => ({
           task: s.task, type: 'verify', node: 'host', run: lane.id, actor: actorOf(actor, lane.id), role: 'coordinator',
           integration: lane.integration, integrated: T, reviewedHead: s.reviewedHead, range: { base: s.base, head: s.merge }, checks: result.records, batch: ids,
+          ...(result.reportBase && { reportBase: result.reportBase }),
         }));
         // The batch names the facts checked above; record-batch refuses it, inside the ledger's own write, if any has moved.
         const expect = Object.fromEntries(owed.map(({ s, show }) => [s.task, { version: show.version, batchBaseline: show.derived.batchBaseline, reviewedHead: show.derived.reviewedHead }]));

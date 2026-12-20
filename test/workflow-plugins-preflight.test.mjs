@@ -403,11 +403,12 @@ test('the plugin list call ends after a fixed limit and a timeout alone is repor
 test('a list unreadable for another reason keeps the trust and commit advice of before', () => {
   const f = fixture();
   f.push();
+  const checkout = git(f.project, 'rev-parse', '--show-toplevel');
   const notTrusted = () => ({ ok: false, status: 1, stdout: '', stderr: 'workspace not trusted' });
   const message = workflowPluginsProblem(f.project, f.release, f.release.plugins, { base: 'main', env: f.env, list: notTrusted }).message;
   assert.equal(message, 'Workflow plugins are not ready: claude plugin list --json is unreadable: workspace not trusted; '
     + 'read-guard (hb-read-guard@skills-dir) is missing, disabled or reports errors. Claude config folder: ' + f.config + '. '
-    + 'Accept Claude Code workspace trust once in the main checkout ' + JSON.stringify(f.project) + ' under this folder: start '
+    + 'Accept Claude Code workspace trust once in the main checkout ' + JSON.stringify(checkout) + ' under this folder: start '
     + 'CLAUDE_CONFIG_DIR=' + shellFolder(f.config) + ' claude there and accept its trust dialog. '
     + 'Commit and push .claude/skills/guard-dir/ to the run base branch "main". '
     + 'Or opt out with archon.workflowPlugins: []. Nothing launched.');

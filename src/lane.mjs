@@ -18,7 +18,7 @@ import { lockFingerprint } from './resolve.mjs';
 import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { admittedEnv, atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';
-import { freshChecks, reportProof, tierDigest } from './lane-report-proof.mjs';
+import { freshChecks, quickCoverage, reportProof, tierDigest } from './lane-report-proof.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -533,25 +533,6 @@ function tierCommands(map) {
   return map && typeof map === 'object' ? Object.entries(map).filter(([, c]) => typeof c === 'string' && c.trim()) : [];
 }
 
-// A direct quick pass proves its part with no plan and no results (a lint), with no plan and a non-empty all-passed
-// results list, or with a plan its results cover exactly (DH-2214). A reason names its file relative to the project.
-function quickCoverage(project, results, list, record) {
-  if (record.suiteExitCode || record.timedOut) return 'no direct pass';
-  const planFile = `${results}.expected`, rel = (f) => path.relative(path.resolve(project), f).replaceAll(path.sep, '/');
-  if (!fs.existsSync(planFile)) {
-    if (!fs.existsSync(results)) return null;
-    if (!list) return `unreadable quick results ${rel(results)}`;
-    if (!list.length) return `empty quick results ${rel(results)}`;
-    return list.every(x => x.status === 'passed') ? null : `failed entry in quick results ${rel(results)}`;
-  }
-  let plan;
-  try { plan = readJson(planFile); } catch { return `unreadable quick plan ${rel(planFile)}`; }
-  if (!Array.isArray(plan) || !plan.length || new Set(plan).size !== plan.length) return 'empty or ambiguous quick plan';
-  if (!list) return `${fs.existsSync(results) ? 'unreadable' : 'missing'} quick results ${rel(results)}`;
-  const passed = new Set(list.filter(x => x.status === 'passed').map(x => x.id));
-  return list.length === plan.length && plan.every(id => passed.has(id)) ? null : 'incomplete or invalid quick coverage';
-}
-
 // A test file by its base name: x.test.<ext>, x.spec.<ext>, test_x.<ext> or x_test.<ext>, with one extension (DH-1895).
 export const testFileName = (file) => /^(?:.+\.(?:test|spec)|.+_test|test_[^.]+)\.[^.]+$/.test(path.posix.basename(file));
 // The test files each step's own merged patch added or changed that exist in `wt`, in lane order, each once with its task.
@@ -661,7 +642,7 @@ export function laneCheck(project, request = null) {
         // The results files, and the stall dumps beside them, are kept with the raw outputs under host-checks/<lane>.
         const hostFolder = path.resolve(statePath(project, 'integration/host-checks', lane.id));
         const base = steps[0]?.base ?? lane.base;
-        let tree, withheld = !afterFix.length || !quick.length ? 'no quick tier' : null;
+        let tree, withheld = (!report && !afterFix.length) || !quick.length ? 'no quick tier' : null;
         if (!withheld && (Array.isArray(tiers.quick) || quick.length !== Object.keys(tiers.quick).length)) withheld = 'invalid quick contract';
         // Once uncertain, later commands cannot restore proof for this attempt.
         const proofProblem = () => {
@@ -730,6 +711,7 @@ export function laneCheck(project, request = null) {
           let log = '';
           const r = keptHostCheck(project, lane.id, {
             name, command, cwd: wt, candidate, execution, setup, env: { ...cmdEnv, ...coverage, HB_TEST_RESULTS: results }, source: 'lane', release, results, tier,
+            bindResults: !!tiers?.reportOnly && !!whole,
             // The first record alone carries the admission's wait, so metrics count one admission per lane check.
             slot, wait: !waitKept, watch: singleTest && { singleTest, execution },
             settle: (rec, admitted, progress) => {
@@ -807,7 +789,16 @@ export function laneCheck(project, request = null) {
         }
         for (const [name, command, tier] of report?.fresh ?? []) {
           if (failure !== null) break;
+          if (tier === 'quick') withheld ??= proofProblem();
           records.push(check(name, command, tier));
+          if (tier === 'quick' && failure === null) {
+            withheld ??= proofProblem();
+            if (withheld) {
+              failure = withheld;
+              lines.push(`report checks stopped, quick proof withheld: ${withheld}`);
+              break;
+            }
+          }
         }
         // DH-1819: a quick command is printed only when it passes; one equal to its full command is that check, not run twice.
         for (const [name, command] of !report && failure === null ? quick : []) {

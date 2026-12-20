@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { checksOf, checkExecution, keptRecord, setupOf, validSetup } from './integrate.mjs';
+import { coverageDigest, checksOf, checkExecution, keptRecord, setupOf, validSetup } from './integrate.mjs';
 import { validateTiers } from './manifest.mjs';
 import { sharedWorkflowFile } from './names.mjs';
 import { releasePath } from './project.mjs';
@@ -25,6 +25,25 @@ export function reportAdditions(project, base, candidate, directory) {
 export const freshChecks = fresh => Object.fromEntries(fresh.map(([name, command, tier]) => [tier + ':' + name, command]));
 export const tierDigest = tiers => sha256(JSON.stringify(tiers));
 
+// A direct quick pass proves its part with no plan and no results (a lint), with no plan and a non-empty all-passed
+// results list, or with a plan its results cover exactly (DH-2214). A reason names its file relative to the project.
+export function quickCoverage(project, results, list, record) {
+  if (record.suiteExitCode || record.timedOut) return 'no direct pass';
+  const planFile = `${results}.expected`, rel = (f) => path.relative(path.resolve(project), f).replaceAll(path.sep, '/');
+  if (!fs.existsSync(planFile)) {
+    if (!fs.existsSync(results)) return null;
+    if (!list) return `unreadable quick results ${rel(results)}`;
+    if (!list.length) return `empty quick results ${rel(results)}`;
+    return list.every(x => x.status === 'passed') ? null : `failed entry in quick results ${rel(results)}`;
+  }
+  let plan;
+  try { plan = readJson(planFile); } catch { return `unreadable quick plan ${rel(planFile)}`; }
+  if (!Array.isArray(plan) || !plan.length || new Set(plan).size !== plan.length) return 'empty or ambiguous quick plan';
+  if (!list) return `${fs.existsSync(results) ? 'unreadable' : 'missing'} quick results ${rel(results)}`;
+  const passed = new Set(list.filter(x => x.status === 'passed').map(x => x.id));
+  return list.length === plan.length && plan.every(id => passed.has(id)) ? null : 'incomplete or invalid quick coverage';
+}
+
 function retained(project, lane, contract, fresh) {
   const { tiers, release, command, candidate } = contract;
   const r = lane.result;
@@ -38,11 +57,16 @@ function retained(project, lane, contract, fresh) {
       || !equal(c.setup ?? null, r.setup) || !keptRecord(project, lane.id, c, contract)) return false;
     const log = path.join(project, c.output);
     const original = readJson(log.replace(/\.log$/, '.json'));
-    if (wholeSuite === true) {
+    if (wholeSuite === true || tier === 'quick') {
       if (!['quick', 'afterFix'].includes(tier) || !/^results-[a-f0-9]{16}\.json$/.test(results)) return false;
-      const dir = path.dirname(log);
-      if (!resultsList(path.join(dir, results)) || !fs.existsSync(path.join(dir, 'whole-suite-' + results.slice(8, -5)))) return false;
-      original.timing.wholeSuite = true;
+      const dir = path.dirname(log), file = path.join(dir, results);
+      if (!original.timing.coverageDigest || coverageDigest(file) !== original.timing.coverageDigest) return false;
+      const list = resultsList(file);
+      if (quickCoverage(project, file, list, c)) return false;
+      if (wholeSuite === true) {
+        if (!list?.length || !fs.existsSync(path.join(dir, 'whole-suite-' + results.slice(8, -5)))) return false;
+        original.timing.wholeSuite = true;
+      }
     }
     if (!equal(c, original)) return false;
     if (fresh) return tier === stage && c.command === cmd && !c.suiteExitCode;

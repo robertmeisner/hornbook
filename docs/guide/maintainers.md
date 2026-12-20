@@ -149,6 +149,14 @@ When a command yields, retain its complete result and command, session or cell h
 
 For example, in Codex, retain the whole `exec_command` result, including its output and `session_id`. If it reports a session, pass that `session_id` to `write_stdin` and retain each result until it exits. If an outer exec cell yields a cell ID, use that ID with its documented `wait` operation instead. These are host-specific facilities; other hosts can name them differently.
 
+## Private promotion in the Hornbook repository
+
+Keep development activations and routine checks on isolated filesystem staging. Only the coordinator transfers checked daily work to GitHub `codex/hornbook-delivery`. Record its full SHA and GitHub `main` SHA. With separate approval for hosted minutes, run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref codex/hornbook-delivery -f full=true` once on the finished batch.
+
+Use authenticated `gh` and `node scripts/verify-release.mjs --run <run-id> --delivery <delivery-sha> --main <main-sha>` with the Actions run ID and recorded tips. Require successful suite and smoke steps on Linux, Windows and macOS in one current attempt. Stop on failure or moved refs. Repair locally and repeat full testing on any changed candidate.
+
+With separate authority, rerun the verifier immediately before fast-forwarding private `main` to the identical verified SHA. Require unchanged tips, run and attempt. No rebuild, tag or publication follows. See the source repository’s `docs/testing.md` for the hosted procedure.
+
 ## Preparing a local review candidate
 
 Run from a Linux Hornbook source checkout with Node.js 22 or newer and Git:

@@ -102,6 +102,7 @@ hb clean
 - Each loop round shows as its own branch, and rounds that were not needed are marked skipped. Archon 0.14.0 can complete an exhausted native implement loop with its last output; the implement-result gate still requires a complete status, and verify requires both that gate and passing checks on the final commit.
 - `hb --version` prints one line with the builder version and the revision it was built from, `revision unknown` when the builder's own files have uncommitted changes or its repository cannot be read, and exits. `hb version` shows the builder version and the project's active release; its JSON has `builder.version`, `builder.revision` and `builder.fingerprint`. These two commands, `hb help` and a command's `--help` read the identity cache in hb's folder but never write it, and `HB_HOME` selects that folder for every command, these included.
 - `hb clean` lists old run branches and worktrees that can safely go and every task branch it keeps, and `hb clean --yes` removes exactly the listed removals.
+- [Clean up successful runs](clean-success.md) compares worktree sizes and keeps failed runs available for diagnosis.
 
 Agents may list candidates, but leave removal of others' worktrees and branches to the person.
 

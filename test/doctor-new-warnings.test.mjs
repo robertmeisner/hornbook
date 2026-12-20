@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -98,6 +99,48 @@ test('json and workflow runs do not write', () => {
 
 test('record is gitignored', () => {
   assert.ok(HARNESS_GITIGNORE.split('\n').includes('doctor-warnings.json'), HARNESS_GITIGNORE);
+});
+
+test('plain doctor in a linked worktree', async (t) => {
+  const main = project();
+  const dir = path.join(TEST_TMP, 'linked');
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
+  const ignore = '.hornbook/.gitignore';
+  git(main, 'init', '-q');
+  fs.writeFileSync(path.join(main, ignore), HARNESS_GITIGNORE.replace('doctor-warnings.json\n', ''));
+  git(main, 'add', ignore);
+  git(main, 'commit', '-qm', 'older installation');
+  git(main, 'worktree', 'add', '-q', '--detach', dir);
+  const plain = (r) => assert.equal(noteWarnings(dir, r, { env: PLAIN, now: clock }), null);
+
+  await t.test('older ignore rules leave status clean', () => {
+    const status = () => git(dir, 'status', '--porcelain', '--untracked-files=all');
+    const before = status();
+    plain(report(['A']));
+    assert.equal(status(), before);
+    assert.ok(!fs.existsSync(recordFile(dir)));
+  });
+
+  fs.writeFileSync(path.join(dir, ignore), HARNESS_GITIGNORE);
+  await t.test('current rules remember the first report', () => {
+    plain(report(['A']));
+    const next = report(['B']);
+    plain(next);
+    assert.deepEqual(next.warningsSince, { at: NOW.toISOString(), new: ['B'], gone: 1, reason: null });
+  });
+
+  for (const scenario of ['tracked record', 'broken Git link']) {
+    await t.test(scenario, () => {
+      const seed = JSON.stringify({ at: T, warnings: ['A'] });
+      fs.writeFileSync(recordFile(dir), seed);
+      if (scenario === 'tracked record') git(dir, 'add', '-f', '.hornbook/doctor-warnings.json');
+      else fs.writeFileSync(path.join(dir, '.git'), 'gitdir: missing\n');
+      const r = report(['B']);
+      plain(r);
+      assert.deepEqual(r.warningsSince, { at: T, new: ['B'], gone: 1, reason: null });
+      assert.equal(fs.readFileSync(recordFile(dir), 'utf8'), seed);
+    });
+  }
 });
 
 // DH-2426: a warning keyed by its subject is new only when its subject is; its numbers or detail may change.

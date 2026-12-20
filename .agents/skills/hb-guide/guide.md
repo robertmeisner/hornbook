@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.698.
+Applies to builder 0.12.699.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -278,6 +278,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
       - [Delivery lock recovery](guide/maintainers.md#delivery-lock-recovery)
     - [Agent guidance after an update](guide/maintainers.md#agent-guidance-after-an-update)
     - [Yielded commands](guide/maintainers.md#yielded-commands)
+  - [Private promotion in the Hornbook repository](guide/maintainers.md#private-promotion-in-the-hornbook-repository)
   - [Preparing a local review candidate](guide/maintainers.md#preparing-a-local-review-candidate)
     - [Scanning for private material](guide/maintainers.md#scanning-for-private-material)
     - [Making a public copy of main's history](guide/maintainers.md#making-a-public-copy-of-mains-history)
@@ -427,7 +428,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Time spent on checks and workflow steps](guide/measuring.md#time-spent-on-checks-and-workflow-steps)
   - [Tool and harness component use](guide/measuring.md#tool-and-harness-component-use)
   - [Profiling a task](guide/measuring.md#profiling-a-task)
-- [`guide/doctor-new-warnings.md`](guide/doctor-new-warnings.md): This page says how `hb doctor` tells the warnings that appeared since its last check from the ones already known.
+- [`guide/doctor-new-warnings.md`](guide/doctor-new-warnings.md): This page says how `hb doctor` tells the warnings that appeared since its last saved check from the ones already known.
   - [The summary line and the (new) mark](guide/doctor-new-warnings.md#the-summary-line-and-the-new-mark)
   - [Comparison by subject](guide/doctor-new-warnings.md#comparison-by-subject)
   - [When the record is written](guide/doctor-new-warnings.md#when-the-record-is-written)
@@ -436,6 +437,9 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Before preview](guide/rejoin.md#before-preview)
   - [Preview and decide](guide/rejoin.md#preview-and-decide)
   - [After a refusal or interrupted connection](guide/rejoin.md#after-a-refusal-or-interrupted-connection)
+- [`guide/clean-success.md`](guide/clean-success.md): After a batch, compare the space used by successful and failed runs while keeping failed work for diagnosis. Run the preview from the project checkout. It fetches origin and lists what would go.
+  - [Save a snapshot for Overview](guide/clean-success.md#save-a-snapshot-for-overview)
+  - [Confirm removal](guide/clean-success.md#confirm-removal)
 
 ## Subscription quota
 

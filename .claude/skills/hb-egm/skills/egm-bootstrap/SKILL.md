@@ -2,10 +2,11 @@
 name: egm-bootstrap
 license: Apache-2.0
 disable-model-invocation: true
-description: Bootstrap directory README.md files across a repository subtree.
+description: Bootstrap directory README.md files across a repository subtree. Use only when the user explicitly invokes /egm-bootstrap.
 metadata:
   logo: assets/icon.svg
 ---
+<!-- Modified by Hornbook to clarify when to use this skill. -->
 
 # EGM Peanuts and Hay Bootstrap (`egm-bootstrap`)
 

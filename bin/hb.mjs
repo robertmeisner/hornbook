@@ -130,6 +130,9 @@ const USAGE = `hb <command> [--project dir] [--help]
     bundle and a diff in .hornbook/archive/<date>/ before removing the worktree, and leaves its branch. It also names
     each Archon engine home and program no listed project's active release pins, with its size and run count, or why
     it is still in use; it never removes one, as deleting an engine home deletes that engine's run records
+  clean --completed-worktrees-only [--save-preview | --yes] [--json]
+    Compare successful and failed worktree estimates. Save the preview for this project's Overview with --save-preview.
+    Only --yes removes successful worktrees and their run branches. Failed work stays.
   clean --records --older-than <days> [--yes] [--json]
     list each run of a DONE or CLOSED task whose passed, blocked or interrupted verdict is that old, with its size;
     --yes packs each into .hornbook/records-archive/<run-id>.tar.gz with a line in index.jsonl, then removes its
@@ -382,6 +385,7 @@ try {
     // A continuous pump's hand-over (DH-1606), internal and so in no help or usage line.
     startup: { type: 'string' }, 'expect-release': { type: 'string' }, 'expect-hb': { type: 'string' }, 'carry-session': { type: 'string' },
     'work-fault': { type: 'string' }, urgent: { type: 'string' }, 'give-up': { type: 'string' }, 'bootstrap-merge-suffix': { type: 'string' }, 'by-pump': { type: 'boolean' }, label: { type: 'string' }, file: { type: 'string' }, handoff: { type: 'string' }, 'release-custody': { type: 'boolean' },
+    'completed-worktrees-only': { type: 'boolean' }, 'save-preview': { type: 'boolean' },
     limit: { type: 'string' }, domain: { type: 'boolean' }, release: { type: 'string' }, 'remove-records': { type: 'boolean' }, all: { type: 'boolean' }, archive: { type: 'boolean' }, records: { type: 'boolean' }, 'older-than': { type: 'string' },
     only: { type: 'string' }, paid: { type: 'boolean' }, list: { type: 'boolean' }, 'no-probe': { type: 'boolean' },
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
@@ -420,6 +424,13 @@ try {
   if (extractOption && positionals[0] !== 'extract') throw new Error(`unknown option '--${extractOption}'`);
   const handoffOption = ['expect-release', 'expect-hb', 'carry-session'].find((key) => opts[key] !== undefined);
   if (handoffOption && (positionals[0] !== 'pump' || !opts.continuous)) throw new Error(`unknown option '--${handoffOption}'`);
+  if (opts['completed-worktrees-only'] || opts['save-preview']) {
+    const allowed = ['completed-worktrees-only', 'save-preview', 'yes', 'json', 'project', 'help'];
+    if (positionals[0] !== 'clean' || positionals.length !== 1 || !opts['completed-worktrees-only'] ||
+        (opts['save-preview'] && opts.yes) || Object.keys(opts).some(k => !allowed.includes(k))) {
+      throw new Error('usage: hb clean --completed-worktrees-only [--save-preview | --yes] [--json]');
+    }
+  }
   if ((opts.records || opts['older-than'] !== undefined) && (positionals[0] !== 'clean' || !opts.records || opts.archive || !/^[1-9]\d*$/.test(opts['older-than'] ?? ''))) {
     throw new Error('usage: hb clean --records --older-than <days> [--yes] [--json], <days> a positive whole number, without --archive');
   }

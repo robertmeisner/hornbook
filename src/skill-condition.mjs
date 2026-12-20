@@ -54,3 +54,18 @@ export function skillDescription(text) {
 
 export const skillConditionWarning = (skill, component) =>
   `hb: warning: skill ${skill} (component ${component}) does not say when to use it; ${SKILL_CONDITION_RULE}, so an agent reading the skill list knows when to load it. The build goes on.`;
+
+// Only these upstream revisions have the known plain or folded headers.
+export function packagedPluginSkill({ source, commit }, file, text) {
+  if (source.type !== 'git' || source.url || source.path) return text;
+  let condition;
+  if (source.repo === 'google/elephant-goldfish-model' && commit === '95a088f4348798a1e0053d026d27d9b4b81ec613' &&
+      /^skills\/egm-(bootstrap|brainstorm|resolve|review)\/SKILL\.md$/.test(file)) {
+    condition = `Use only when the user explicitly invokes /${file.split('/')[1]}.`;
+  } else if (source.repo === 'DietrichGebert/ponytail' && commit === '4b36f09c2754e7663f93afe1ee8b79b684e59356' &&
+      file === 'skills/ponytail-review/SKILL.md') {
+    condition = 'Use when the user asks for a change review.';
+  } else return text;
+  return text.replace(/^description: .+(?:\r?\n  .+)*/m, '$& ' + condition)
+    .replace(/\r?\n---(\r?\n)/, '$&<!-- Modified by Hornbook to clarify when to use this skill. -->$1');
+}

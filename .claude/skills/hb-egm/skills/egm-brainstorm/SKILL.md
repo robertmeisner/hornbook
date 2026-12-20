@@ -7,10 +7,11 @@ description: >-
   Goldfish Model (EGM). Helps turn half-baked concepts into structured
   hypotheses via clarifying questions, review, and iterative refinement.
   Produces an RFC summary for human review or more detailed design with
-  egm-draft.
+  egm-draft. Use only when the user explicitly invokes /egm-brainstorm.
 metadata:
   logo: assets/icon.svg
 ---
+<!-- Modified by Hornbook to clarify when to use this skill. -->
 
 # EGM Brainstorm: Interactive Multi-Lens Ideation & Refinement
 

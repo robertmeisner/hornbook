@@ -1,8 +1,8 @@
 # Hornbook guide: new warnings in hb doctor
 
-This page says how `hb doctor` tells the warnings that appeared since its last check from the ones already known.
+This page says how `hb doctor` tells the warnings that appeared since its last saved check from the ones already known.
 
-`hb doctor` remembers the warnings it showed at its last plain run. At the next run it marks each warning that was not there then as new, and says when that earlier check ran and how many of its warnings have gone since. Only the `warn` lines change: the other lines of the report, the `drift` and `info` lines and the next steps it suggests stay as they were.
+`hb doctor` compares warnings with the last record saved by a plain run. It marks each warning missing from that record as new, and says when that earlier check ran and how many of its warnings have gone since. Only the `warn` lines change: the other lines of the report, the `drift` and `info` lines and the next steps it suggests stay as they were.
 
 ## The summary line and the (new) mark
 
@@ -23,17 +23,19 @@ warnings since the last check: no earlier record, so none is marked new
 warnings since the last check: the earlier record is unreadable, so none is marked new
 ```
 
-The first is the first run in a project, the second a record that is not valid JSON. The run then saves a fresh record.
+The first is the first run in a project, the second a record that is not valid JSON. A plain run saves a fresh record when it can.
 
 ## Comparison by subject
 
-A warning counts as known when a warning about the same thing appeared at the last check. The load warning is one warning whatever its load average, each app-worktree warning is known by its worktree's path whatever its detail, and the app-worktree check that could not run is one warning whatever its reason. Every other warning is known by its exact text, so one that holds a number that moves, such as a percentage or a count, still shows as new when the number changed.
+A warning counts as known when a warning about the same thing appeared at the last saved check. The load warning is one warning whatever its load average, each app-worktree warning is known by its worktree's path whatever its detail, and the app-worktree check that could not run is one warning whatever its reason. Every other warning is known by its exact text, so one that holds a number that moves, such as a percentage or a count, still shows as new when the number changed.
 
-A record written before doctor kept these keys is compared by exact text once; the run then saves the keys.
+A record written before doctor kept these keys is compared by exact text until a plain run saves the keys.
 
 ## When the record is written
 
-A plain `hb doctor` keeps every warning it showed, an empty list included, with the key it is compared by, and the time of the run in `doctor-warnings.json` in the project's state folder (normally `.hornbook/`). The file is git-ignored, like `probe-history.jsonl`, so it never shows as a change to commit. Only the last plain run is kept, on this machine only.
+A plain `hb doctor` saves the time, warnings (even an empty list) and comparison keys in `doctor-warnings.json` in the project's state folder (normally `.hornbook/`). Each save replaces the previous record.
+
+In a Git worktree, doctor saves only when Git confirms that the file is untracked and ignored. Older installations may lack the ignore rule. If Git tracks the file, does not ignore it or cannot confirm its status, doctor skips the write and still compares warnings with the last saved record. Outside a Git repository, no ignore rule is needed.
 
 The record is not written:
 
@@ -41,7 +43,7 @@ The record is not written:
 - inside a workflow step (`HB_READONLY` set), so workflow nodes stay read-only;
 - in a project with no state folder, where hb is not set up.
 
-When the record cannot be written, the report and the exit code stay as they are and one line says why:
+When an attempted write fails, the report and the exit code stay as they are and one line says why:
 
 ```
 warnings record not saved: EACCES: permission denied, open '.hornbook/doctor-warnings.json…'

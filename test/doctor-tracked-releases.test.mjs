@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { trackedReleasesWarning } from '../src/doctor-tracked-releases.mjs';
-import { hashFile, run, treeHash, writeFile, writeJson } from '../src/util.mjs';
+import { HARNESS_GITIGNORE, hashFile, run, treeHash, writeFile, writeJson } from '../src/util.mjs';
 
 function fixture(state) {
   const cwd = fs.mkdtempSync(path.join(TEST_TMP, 'tracked-'));
@@ -16,7 +16,7 @@ function fixture(state) {
   writeJson(path.join(releases, 'r1/release.json'), { id: 'r1', tools: {}, skills: {}, components: {}, agents: [] });
   writeFile(path.join(releases, 'index'), 'direct file');
   writeFile(path.join(cwd, 'other/releases/r0/file'), 'unrelated');
-  writeFile(path.join(cwd, state, '.gitignore'), 'releases/\n');
+  writeFile(path.join(cwd, state, '.gitignore'), state === '.hornbook' ? HARNESS_GITIGNORE : 'releases/\n');
   git('add', '-f', 'other', state);
   writeFile(path.join(releases, 'ignored/file'), 'local only');
   function track(file) {

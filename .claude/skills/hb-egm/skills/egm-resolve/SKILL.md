@@ -6,10 +6,11 @@ description: >-
   The Elephant resolution skill. Ingests flat deficiency reports from
   concurrent Goldfish reviewers, applies automated fixes for PROPOSE FIX
   items via UI multiple-choice gates, and presents interactive
-  negotiation/re-sync checkpoints.
+  negotiation/re-sync checkpoints. Use only when the user explicitly invokes /egm-resolve.
 metadata:
   logo: assets/icon.svg
 ---
+<!-- Modified by Hornbook to clarify when to use this skill. -->
 
 # Goldfish Review: Resolve
 

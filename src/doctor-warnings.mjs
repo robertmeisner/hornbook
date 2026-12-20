@@ -1,13 +1,14 @@
-// DH-2419: hb doctor's warnings as they were at its last plain run, so a person can tell a fresh warning from a known one.
+// DH-2419: hb doctor's warnings as they were at its last saved plain run, so a person can tell a fresh warning from a known one.
 // DH-2426: a warning is compared by its key, its kind and subject (`report.warningKeys`, text to key, set where the text is
 // built; a warning without one is keyed by its text), so a warning whose numbers or detail changed is not new.
 import fs from 'node:fs';
+import path from 'node:path';
 import { statePath } from './names.mjs';
-import { writeJsonAtomic } from './util.mjs';
+import { run, writeJsonAtomic } from './util.mjs';
 
 export const WARNINGS_FILE = 'doctor-warnings.json';
 
-// { at, warnings } from the last plain run, or { reason: 'none' | 'unreadable' }.
+// { at, warnings } from the last saved plain run, or { reason: 'none' | 'unreadable' }.
 export function readWarningsRecord(project) {
   let text;
   try { text = fs.readFileSync(statePath(project, WARNINGS_FILE), 'utf8'); }
@@ -30,6 +31,16 @@ export function compareWarnings(current, record, keys = current) {
   return { at: record.at, new: current.filter((w, i) => !before.has(mine[i])), gone: [...before].filter((k) => !now.has(k)).length, reason: null };
 }
 
+function canSaveWarnings(project, file) {
+  // check-ignore consults the worktree index by default, so tracked files never qualify.
+  const result = run('git', ['check-ignore', '-q', '--', path.relative(project, file)], {
+    cwd: project, allowFail: true, env: { ...process.env, LC_ALL: 'C' },
+  });
+  if (result.ok) return !result.stderr;
+  // Only ordinary discovery outside a repository permits a write without an ignore rule.
+  return result.status === 128 && /^fatal: not a git repository \(or any (?:of the parent directories|parent up to mount point )/.test(result.stderr);
+}
+
 // Attaches r.warningsSince and, for a plain run outside a workflow step, records r.warnings. --json never writes, because
 // hb ui runs it in the background and would use up the marks before a person sees them. Returns why the record was not
 // saved, or null; a failed write changes neither the report nor the exit code.
@@ -38,7 +49,9 @@ export function noteWarnings(project, r, { json = false, env = process.env, now 
   r.warningsSince = compareWarnings(r.warnings, readWarningsRecord(project), keys);
   // A project without a state folder has no hb set up: doctor creates nothing there.
   if (json || env.HB_READONLY || !fs.existsSync(statePath(project))) return null;
-  try { writeJsonAtomic(statePath(project, WARNINGS_FILE), { at: now().toISOString(), warnings: r.warnings, keys }); return null; }
+  const file = statePath(project, WARNINGS_FILE);
+  if (!canSaveWarnings(project, file)) return null;
+  try { writeJsonAtomic(file, { at: now().toISOString(), warnings: r.warnings, keys }); return null; }
   catch (e) { return e.message; }
 }
 

@@ -12,11 +12,11 @@ import { readJson, storeDir, writeJsonAtomic } from './util.mjs';
 
 export const BOUNDARY_WORKFLOW = 'hornbook-recheck';
 export const boundaryDotenv = (name) => /^\.env(?:\.|$)/.test(name);
-const codexPin = { id: 'coleam00/Archon/plugins/provider-codex', plugin: 'archon-provider-codex', descriptor: 'codex', hash: 'f624ad1787815d03707b89bc3bfe48c33f11705ecc0448c6a1d94ec3338f8cea' };
+const codexPin = { id: 'coleam00/Archon/plugins/provider-codex', plugin: 'archon-provider-codex', descriptor: 'codex', hash: '0419f5734f5dcd2c3275e66577db349c3c91a05f010efe64d560064cf0868124' };
 const ROUTES = { codex: { ...codexPin, name: 'Codex' }, claude: { ...claudePin, name: 'Claude' } };
-const archonCommit = 'f94d0e8e400abdd44dd9cbfdc1fe65e7faf582fc';
-const archonHash = 'bb198d6ccfe8183c22ac26148f9d1b7c5927418c9bda7c9b5bcbb01f0ec4428e';
-const pin = '0.19.0';
+const archonCommit = 'ab9e3062a45bc5dc77533fbad55538b1cc0ed251';
+const archonHash = '9e30715822c5368a8e4dd190d9521e39e66514ba8ae5d0c013bf5e9660cb6cee';
+const pin = '0.20.2';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const cleanEnv = {
@@ -25,13 +25,13 @@ const cleanEnv = {
 };
 const sharedEnv = {
   ...cleanEnv, PATH: '/tools:/usr/bin:/bin', HOME: '/home',
-  ARCHON_HOME: '/archon', TMPDIR: '/tmp',
+  ARCHON_HOME: '/archon', USER: 'hb-review', TMPDIR: '/tmp',
   HB_STEP_BOUNDARY_SELECTION: '/input/selection.json', HB_READONLY: '1',
   GIT_OPTIONAL_LOCKS: '0', GIT_OBJECT_DIRECTORY: '/tmp/objects', GIT_ALTERNATE_OBJECT_DIRECTORIES: '/work/.git/objects',
 };
 const runEnv = { ...sharedEnv, CODEX_HOME: '/home/codex', CODEX_BIN_PATH: '/tools/codex' };
 // The Claude route sets no Codex variable; `client` is the helper's loopback address and run token (claudeClientEnv).
-// IS_SANDBOX=1 is for the provider's own uid-0 check (Archon 0.19.0 claude provider): the namespace maps root and really is
+// IS_SANDBOX=1 is for the provider's own uid-0 check (Archon 0.20.2 claude provider): the namespace maps root and really is
 // the sandbox, so only this route says so, and only inside the namespace's environment.
 export const boundaryRunEnv = (route, client = {}) => route === 'claude' ? { ...sharedEnv, IS_SANDBOX: '1', ...client } : runEnv;
 
@@ -278,7 +278,7 @@ function pinnedInputs(route, { release, releaseDir, env }) {
   let pinned;
   try { pinned = readJson(receipt); } catch { /* reported below */ }
   if (pinned?.tag !== `v${pin}` || pinned.commit !== archonCommit || pinned.id !== pins.id || pinned.manifest?.executable !== pins.plugin ||
-      pinned.descriptor?.id !== pins.descriptor || pinned.descriptor.version !== pin || pinned.descriptor.protocol !== 6 ||
+      pinned.descriptor?.id !== pins.descriptor || pinned.descriptor.version !== pin || pinned.descriptor.protocol !== 8 ||
       !pinned.files?.some((f) => f.path === pins.plugin && f.sha256 === pins.hash) ||
       !fs.existsSync(pluginBin) || sha256(fs.readFileSync(pluginBin)) !== pins.hash) {
     throw new Error(`the matching installed Archon ${pin} ${pins.name} provider is required`);
@@ -385,6 +385,14 @@ export function stageBoundary(project, launch, approved, selection, baseline, pi
   if (sha256(signIn) !== approved.auth.digest) throw new Error('the dedicated sign-in changed during staging');
   fs.writeFileSync(auth, signIn, { mode: 0o600 });
   return { dir, root, baseline, state, selection };
+}
+
+// Register only the private folder and follow the run inside the same PID namespace.
+export function boundaryStartArgs(message) {
+  return ['/bin/sh', '-ec', `
+    /tools/archon project add --folder --path /work --name work --json >/dev/null
+    exec /tools/archon workflow try --workflow hornbook-recheck --project work --source /input --message "$1" --no-queue
+  `, 'hb', message];
 }
 
 export function boundaryStatus(boundary, run, ...args) {

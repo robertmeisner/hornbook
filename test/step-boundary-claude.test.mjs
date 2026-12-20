@@ -5,6 +5,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
+import { thawWorkflowSources } from './archon-fixtures.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { fixtures, git, writeJsonFile } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeWorkflows } from './release-fixture.mjs';
@@ -14,7 +15,7 @@ import { doctor, printDoctor } from '../src/doctor.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { importHost } from '../src/host.mjs';
 import { lockFingerprint } from '../src/resolve.mjs';
-import { boundaryAdmission, boundaryCommand, boundaryLine, boundaryRunEnv, finishBoundary, probeBoundary, stageBoundary } from '../src/step-boundary.mjs';
+import { boundaryAdmission, boundaryCommand, boundaryLine, boundaryRunEnv, boundaryStartArgs, finishBoundary, probeBoundary, stageBoundary } from '../src/step-boundary.mjs';
 import { CLAUDE_BIN_VAR, KEY_VAR, keyHelperCount, startKeyHelper } from '../src/step-boundary-claude.mjs';
 import { hashFile, sha256, walk } from '../src/util.mjs';
 
@@ -64,7 +65,7 @@ test('a dedicated key and a trusted executable admit the Claude route; each unsa
     ['an explicit profile', { profile: 'claude-api' }, /takes no --profile/],
     ['another platform', { platform: 'darwin-arm64' }, /Linux x64/],
     ['a boundary that cannot be enforced', { enforce: () => false }, /namespace and read-only mount checks failed/],
-    ['a tampered pin', { pinned: () => { throw new Error('the matching installed Archon 0.19.0 Claude provider is required'); } }, /Claude provider is required/],
+    ['a tampered pin', { pinned: () => { throw new Error('the matching installed Archon 0.20.2 Claude provider is required'); } }, /Claude provider is required/],
   ];
   for (const [name, over, reason] of refusals) {
     const decision = admit(over);
@@ -460,7 +461,7 @@ test('the pinned Archon and Claude provider plugin are verified, and a tampered 
   const ready = admit();
   assert.equal(ready.available, true, ready.reason);
   assert.deepEqual([ready.approved.bin, ready.approved.pluginBin, ready.approved.receipt], [binary, plugin, receipt]);
-  for (const [name, target, reason] of [['plugin', plugin, /Claude provider is required/], ['Archon', binary, /pinned Archon 0.19.0 executable is required/]]) {
+  for (const [name, target, reason] of [['plugin', plugin, /Claude provider is required/], ['Archon', binary, /pinned Archon 0.20.2 executable is required/]]) {
     tamper(target);
     const refused = admit();
     assert.equal(refused.available, false, name);
@@ -468,6 +469,7 @@ test('the pinned Archon and Claude provider plugin are verified, and a tampered 
     install();
   }
   const forged = JSON.parse(fs.readFileSync(receipt));
+  assert.equal(forged.descriptor.protocol, 8);
   forged.files.find((f) => f.path === 'archon-provider-claude').sha256 = sha256('another plugin');
   fs.writeFileSync(receipt, JSON.stringify(forged));
   assert.match(admit().reason, /Claude provider is required/);
@@ -525,7 +527,8 @@ test('the real pinned Archon and Claude plugin reach the confined client through
   const api = await upstream();
   const helper = await startKeyHelper({ dir: boundary.dir, key: KEY, upstream: api.url });
   t.after(() => { helper.close(); api.close(); });
-  const args = ['/tools/archon', 'workflow', 'run', 'hornbook-recheck', '--folder', '--workflow-source', '/input', 'DH-1 code deadbeef --hb-protected-recheck'];
+  t.after(() => thawWorkflowSources(boundary.root));
+  const args = boundaryStartArgs('DH-1 code deadbeef --hb-protected-recheck');
   const run = await inside(boundary, helper, args, '', {}, 60000);
   const log = fs.existsSync(path.join(boundary.root, 'tmp/client.log')) ? fs.readFileSync(path.join(boundary.root, 'tmp/client.log'), 'utf8') : '';
   assert.equal(run.code, 0, `${run.stdout}\n${run.stderr}\n${log}`);

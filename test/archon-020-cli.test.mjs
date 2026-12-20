@@ -65,7 +65,7 @@ test('resume names the full run', async () => {
 const log = path.join(TEST_TMP, 'operator.jsonl');
 const commands = () => fs.readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
 
-for (const flag of ['pending', 'stall']) {
+for (const flag of ['pending', 'stall', 'deadline']) {
   test('follows a ' + flag + ' response through completion', async t => {
     const file = path.join(TEST_TMP, flag);
     writeFile(file, '');
@@ -74,7 +74,7 @@ for (const flag of ['pending', 'stall']) {
     const { code, output } = await launch('run', 'demo', 'hello world');
     assert.equal(code, 0, output);
     assert.equal(output.match(RUN_ID)?.[1], id);
-    const wait = ['workflow', 'wait', id, '--json'];
+    const wait = ['workflow', 'wait', id, '--timeout', '3600', '--json'];
     assert.deepEqual(commands().slice(1), [flag === 'pending' ? ['trigger', 'inspect', 'receipt-1'] : wait, wait]);
   });
 }
@@ -91,7 +91,7 @@ test('an accepted start held past five minutes remains supervised until completi
   assert.equal(output.match(RUN_ID)?.[1], id);
   assert.match(output, /^hb archon pending$/m);
   const inspect = ['trigger', 'inspect', 'receipt-1'];
-  assert.deepEqual(commands().slice(1), [inspect, inspect, ['workflow', 'wait', id, '--json']]);
+  assert.deepEqual(commands().slice(1), [inspect, inspect, ['workflow', 'wait', id, '--timeout', '3600', '--json']]);
 });
 
 test('stop cancels then abandons a still active run', () => {

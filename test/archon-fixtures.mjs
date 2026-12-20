@@ -3,6 +3,7 @@
 // test/fixtures/archon/engines.json so `node scripts/ci-prepare.mjs` can stage the same bytes a fresh runner lacks.
 // The prepared provider receipts live beside an engine in the source store (tools/archon/<version>/plugins), which the
 // test runner hands the test process as HB_TEST_SOURCE_STORE; a test copies only the same-tag receipt it needs.
+import { TEST_TMP } from './temp-root.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
@@ -49,4 +50,26 @@ export function writeProviderReceipt(home, id, tag) {
   const dir = path.join(home, ...PROVIDER_RECEIPTS, `provider-${id}`);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'receipt.json'), JSON.stringify({ descriptor: { id }, tag }));
+}
+
+// Archon 0.20 freezes source snapshots. Allow the test root's exit hook to remove them.
+export function thawWorkflowSources(root) {
+  const relative = path.relative(TEST_TMP, root);
+  if (!relative || path.isAbsolute(relative) || relative.split(path.sep).includes('..')) {
+    throw new Error('Expected a disposable Archon fixture');
+  }
+  let dir = TEST_TMP;
+  for (const part of relative.split(path.sep)) {
+    dir = path.join(dir, part);
+    if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return;
+  }
+  function visit(parent, inStore) {
+    for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const child = path.join(parent, entry.name);
+      if (inStore) fs.chmodSync(child, 0o700);
+      visit(child, inStore || (entry.name === 'store' && path.basename(parent) === 'workflow-source'));
+    }
+  }
+  visit(dir, false);
 }

@@ -10,7 +10,7 @@ import { importHost } from '../src/host.mjs';
 import { treeHash, walk } from '../src/util.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
-import { engineAsset, engineFacts, enginePath, HISTORICAL_ENGINE, pinnedEngine } from './archon-fixtures.mjs';
+import { engineAsset, engineFacts, enginePath, HISTORICAL_ENGINE, pinnedEngine, thawWorkflowSources } from './archon-fixtures.mjs';
 
 export const platform = `${process.platform}-${process.arch}`;
 // The two record contracts the verified reader supports: the retained engine and the current pin (DH-1153).
@@ -60,7 +60,13 @@ export async function failedTaskRun({ version, files }, host, root) {
   try { fs.linkSync(installed, target); } catch { fs.copyFileSync(installed, target); fs.chmodSync(target, 0o755); }
   const base = path.join(root, 'archon-home');
   const oldEnv = { HB_HOME: process.env.HB_HOME, ARCHON_HOME: process.env.ARCHON_HOME };
-  const restore = () => { for (const [key, value] of Object.entries(oldEnv)) if (value === undefined) delete process.env[key]; else process.env[key] = value; };
+  const restore = () => {
+    for (const [key, value] of Object.entries(oldEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    thawWorkflowSources(base);
+  };
   process.env.HB_HOME = home;
   process.env.ARCHON_HOME = base;
   try {

@@ -24,7 +24,7 @@ import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { runSpend, spendStop } from './limits.mjs';
 import { accounting } from './costs.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
-import { boundaryCommand, boundaryExec, boundaryRunEnv, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
+import { boundaryCommand, boundaryExec, boundaryRunEnv, boundaryStartArgs, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
 import { KEY_VAR, startKeyHelper } from './step-boundary-claude.mjs';
 import { builderRoot, compiled, startEnv } from './identity.mjs';
 
@@ -750,7 +750,7 @@ export async function supervise() {
       process.exit(1);
     }
   }
-  const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', '--workflow-source', '/input', boundary.message], boundary.state,
+  const command = boundary ? boundaryCommand(boundary.root, boundaryStartArgs(boundary.message), boundary.state,
     helper && boundaryRunEnv('claude', helper.env))
     : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env: { ...env, ...view?.env, ...memory?.env } };
   if (view) lockBaseView(project, view);
@@ -802,7 +802,7 @@ export async function supervise() {
     if ((runId && !listGuess) || candidateId) return;
     const seen = carry + d.toString();
     carry = seen.slice(-120);
-    const id = seen.match(RUN_ID)?.[1];
+    const id = seen.match(boundary ? /^Started workflow run ([0-9a-f-]{36})$/m : RUN_ID)?.[1];
     if (id) {
       if (boundary) candidateId = id;
       nameRun(id);
@@ -883,10 +883,10 @@ export async function supervise() {
     let cleanup;
     if (boundary) {
       if ((limited || clients.length) && runId) {
-        boundaryExec(boundary.root, ['/tools/archon', 'workflow', 'cancel', runId, '--json'], timing.readMs, boundary.state);
+        boundaryExec(boundary.root, ['/tools/archon', 'workflow', 'cancel', '--run', runId, '--json'], timing.readMs, boundary.state);
         status = boundaryStatus(boundary, runId)?.status ?? null;
         if (ACTIVE.includes(status)) {
-          boundaryExec(boundary.root, ['/tools/archon', 'workflow', 'abandon', runId, '--json'], timing.readMs, boundary.state);
+          boundaryExec(boundary.root, ['/tools/archon', 'workflow', 'abandon', '--run', runId, '--json'], timing.readMs, boundary.state);
           status = boundaryStatus(boundary, runId)?.status ?? null;
         }
         cleanup = 'process cleanup confirmed: the run PID namespace ended';

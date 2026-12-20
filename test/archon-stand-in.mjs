@@ -100,6 +100,11 @@ if (process.argv.includes('--supervise')) {
       if (has('pending')) reply({ ok: true, status: 'pending', workflowName: 'demo', receiptId: 'receipt-1', runId: null });
       reply({ ok: true, status: 'admitted', workflowName: 'demo', runId: uuid });
     }
+    if (sub === 'wait' && id === uuid && has('deadline')) {
+      if (flag('--timeout') !== '3600') refuse('input_invalid');
+      fs.unlinkSync(f('deadline'));
+      reply({ ok: true, action: 'wait', runId: uuid, result: 'deadline', observedStatus: 'running' }, 3);
+    }
     if (sub === 'wait' && id === uuid && has('stall')) {
       fs.unlinkSync(f('stall'));
       reply({ ok: true, action: 'wait', runId: uuid, result: 'attention', attention: { kind: 'stalled_tool_calls', runId: uuid, status: 'running', calls: [] } });

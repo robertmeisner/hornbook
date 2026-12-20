@@ -8,6 +8,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
+import { thawWorkflowSources } from './archon-fixtures.mjs';
+import { engineHome } from '../src/archon-home.mjs';
 import { launchDetached } from '../src/detach.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
@@ -66,7 +68,7 @@ test('DH-1722: the end of one run in a shared engine home sends no SIGTERM to an
   const release = path.join(TEST_TMP, 'release');
   fs.writeFileSync(path.join(TEST_TMP, 'probe.py'), PROBE);
   // A link, not a copy: the engine is large and read-only.
-  const bin = path.join(storeDir({ HB_HOME: home }), 'tools/archon/test', path.basename(archon));
+  const bin = path.join(storeDir({ HB_HOME: home }), 'tools/archon', pin.version, path.basename(archon));
   fs.mkdirSync(path.dirname(bin), { recursive: true });
   fs.symlinkSync(archon, bin);
 
@@ -79,7 +81,7 @@ test('DH-1722: the end of one run in a shared engine home sends no SIGTERM to an
   };
   const facts = writeWorkflows(relDir, { 'hornbook-selftest': ['x'], 'hornbook-groom': ['x'] }, texts);
   installWorkflows(p, relDir);
-  const tools = { archon: { version: 'test', bin: { [plat]: path.basename(archon) }, assets: { [plat]: { name: path.basename(archon), sha256: sha256(fs.readFileSync(archon)) } } } };
+  const tools = { archon: { version: pin.version, bin: { [plat]: path.basename(archon) }, assets: { [plat]: { name: path.basename(archon), sha256: sha256(fs.readFileSync(archon)) } } } };
   const lockFingerprint = writeLock(relDir, tools);
   const content = releaseContent(relDir);
   const builder = builderIdentity();
@@ -109,7 +111,7 @@ test('DH-1722: the end of one run in a shared engine home sends no SIGTERM to an
     await until('the long run supervisor to exit', () => !alive(long.supervisorPid));
 
     const get = (run) => {
-      const r = spawnSync(bin, ['workflow', 'get', run, '--json'], { cwd: p, env: { ...process.env, ARCHON_HOME: path.join(process.env.ARCHON_HOME, 'hornbook-engines/test') }, encoding: 'utf8', windowsHide: true });
+      const r = spawnSync(bin, ['workflow', 'get', run, '--json'], { cwd: p, env: { ...process.env, ARCHON_HOME: engineHome(pin.version) }, encoding: 'utf8', windowsHide: true });
       try { return JSON.parse(r.stdout).status; } catch { throw new Error(`workflow get ${run}: status ${r.status}\n${r.stdout}\n${r.stderr}`); }
     };
     assert.equal(early, 'no signal yet', 'the long run received a SIGTERM while the short run ended');
@@ -121,6 +123,7 @@ test('DH-1722: the end of one run in a shared engine home sends no SIGTERM to an
     fs.writeFileSync(release, '');
     // Every supervisor this test started has ended (DoD 5); nothing it did not start is touched.
     await until('every started supervisor to exit', () => supervisors.every((pid) => !alive(pid)), 60000).catch(() => {});
+    thawWorkflowSources(process.env.ARCHON_HOME);
     assert.deepEqual(supervisors.filter(alive), [], 'every started supervisor ended');
   }
 });

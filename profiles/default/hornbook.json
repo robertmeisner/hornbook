@@ -18,7 +18,7 @@
       "rationale": "The harness uses it so grooming, building, review and landing run as fixed steps with retry limits rather than as one long free chat.",
       "effect": "Without it no workflow runs, so hb run cannot groom, build or land a task and every step would have to be done by hand.",
       "kind": "tool",
-      "source": { "type": "github-release", "repo": "coleam00/Archon", "constraint": "0.19.0" },
+      "source": { "type": "github-release", "repo": "coleam00/Archon", "constraint": "0.20.2" },
       "license": "MIT",
       "assets": {
         "win32-x64": "archon-windows-x64.exe",

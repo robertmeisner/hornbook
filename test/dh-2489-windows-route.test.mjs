@@ -54,6 +54,7 @@ test('primary selects origin across drive, folder and separator aliases', (t) =>
 
 test('linked uses the private route across administrative and shared directory aliases', (t) => {
   fs.writeFileSync(path.join(main, 'hornbook.json'), '{"workflowRemote":"private"}');
+  t.after(() => fs.unlinkSync(path.join(main, 'hornbook.json')));
   const run = windows(t);
   for (const legacy of [false, true]) {
     const config = workflowConfig(linked, run(root + '/c:/Project', legacy));
@@ -66,6 +67,7 @@ test('refusal for missing identity and a distinct repository even when only case
   const other = path.join(root, fs.existsSync(path.join(root, 'PROJECT')) ? 'other' : 'PROJECT');
   git(root, ['init', '-q', other]);
   const run = windows(t, other);
+  assert.throws(() => workflowConfig(main, run(other)), /worktree could not be identified/);
   assert.throws(() => workflowConfig(main, run(root + '/C:/PROJECT')), /worktree could not be identified/);
   assert.throws(() => workflowConfig(main, run(root + '/missing')), /checkout root could not be identified/);
 });

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { runSetupCommands } from './setup-shell.mjs';
 import { applyProject, printApply } from '../src/apply.mjs';
 import { localRemotePath } from '../src/edit.mjs';
 import { manifestName, manifestPath, statePath } from '../src/names.mjs';
@@ -51,7 +52,7 @@ function fixture({ origin = 'local', integration } = {}) {
 
 // The person's part: the commands hb prints, then one commit.
 const saveSetup = (dir, setup) => {
-  for (const command of setup.commands) execFileSync('/bin/sh', ['-c', command], { cwd: dir, stdio: 'pipe', windowsHide: true });
+  runSetupCommands(dir, setup.commands);
   git(dir, 'add', '-A');
   git(dir, 'commit', '-qm', 'setup');
 };

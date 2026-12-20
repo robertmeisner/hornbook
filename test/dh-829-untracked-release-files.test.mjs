@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { runSetupCommands } from './setup-shell.mjs';
 import { preflightReport, preflightRun } from '../src/archon.mjs';
 import { doctor, doctorProbe } from '../src/doctor.mjs';
 import { formatUpgrade, upgrade } from '../src/upgrade.mjs';
@@ -40,7 +41,7 @@ git(dir, 'commit', '-qm', 'fixture');
 
 // Runs the printed commands as a person would, then commits what they staged.
 const saveSetup = (setup) => {
-  for (const command of setup.commands) execFileSync('/bin/sh', ['-c', command], { cwd: dir, stdio: 'pipe', windowsHide: true });
+  runSetupCommands(dir, setup.commands);
   git(dir, 'commit', '-qm', 'setup');
 };
 // The machine's CLI, Claude sign-in and plugin-list probes are read once for every doctor call: the HEAD warning reads

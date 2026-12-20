@@ -58,7 +58,7 @@ test('guidance', () => {
   const { entries } = appWorktrees(p.project, { tmpdir: TMP });
   const [clean, dirty, split] = ['clean', 'dirty', 'split'].map((n) => byPath(entries, p.wt[n]));
   for (const e of [clean, dirty]) assert.ok(e.line.includes(`git -C "${e.path}" merge --ff-only origin/main`), e.line);
-  assert.ok([p.project, real(p.project)].some((dir) => dirty.line.includes(dir)), dirty.line);
+  assert.ok(dirty.line.endsWith(`main checkout at ${git(p.project, 'rev-parse', '--show-toplevel')}`), dirty.line);
   assert.ok(split.line.includes(`git -C "${split.path}" merge origin/main`), split.line);
   assert.doesNotMatch(split.line, /--ff-only/);
   for (const e of entries) assert.doesNotMatch(e.line, /reset|--force|stash drop|checkout --/);

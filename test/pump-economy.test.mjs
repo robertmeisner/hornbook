@@ -14,7 +14,7 @@ import { makeReady, refine, setup, task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-14T12:00:00Z');
-const ACTOR = 'claude:coordinator';
+const ACTOR = 'claude:coord';
 const ACTIONS = /^(start|claim|handoff) /;
 const POOL = { total: 5, roles: { build: 2, 'small-fix': 1, refine: 1 } };
 
@@ -194,13 +194,13 @@ test('economy applies only to its own launches and keeps claim and groom markers
 });
 
 const queue = ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6'];
-function readyQueue(fixes, prepare) {
-  const { project } = setup(queue.length);
+function readyQueue(fixes, prepare, ids = queue) {
+  const { project } = setup(ids.length);
   const owner = { as: 'human:robert' };
   task(project, ['set', 'parallel.max', '12'], owner);
   task(project, ['set', 'fastLane', '{"enabled":true}'], owner);
   prepare?.(project);
-  for (const id of queue) {
+  for (const id of ids) {
     if (!fixes.includes(id)) makeReady(project, id);
     else {
       task(project, ['fast-lane', id, '--attest', 'observable'], { as: 'claude:coord' });
@@ -266,4 +266,17 @@ test('READY limits selected roles while preserving holds, dependencies, conflict
   await stopped.cycle();
   assert.deepEqual(stopped.actions(), []);
   assert.ok(stopped.lines.some(l => l.startsWith('quota: ')));
+});
+
+test('a fix outside pump authority leaves the small-fix place for a delegated fix', async () => {
+  const fixes = ['DH-1', 'DH-2'];
+  const { project } = readyQueue(fixes, undefined, fixes);
+  const deputy = 'claude:deputy';
+  task(project, ['delegate', 'DH-2', '--role', 'po', '--delegate', deputy, '--channel', 'coordinate this fix'], { as: 'human:robert' });
+  const ledger = projectIo(project, deputy, POOL);
+  assert.deepEqual(ledger.propose(5).ids, fixes);
+  const p = fake({ fastLane: fixes, more: { propose: ledger.propose, rolesBatch: ledger.rolesBatch } });
+  await p.cycle(POOL, { actor: deputy });
+  assert.ok(p.lines.some(line => line.includes('DH-1 has coordinator claude:coord') && line.includes('leaves its build to them')), p.lines.join('\n'));
+  assert.deepEqual(p.actions(), ['claim DH-2', 'start hornbook-task DH-2']);
 });

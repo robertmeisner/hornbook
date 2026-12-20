@@ -11,6 +11,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import { localSocket } from '../src/local-socket.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
@@ -592,7 +593,7 @@ describe('the messages that give the abandon command', () => {
 describe('the supervisor answer of hb run --cancel', () => {
   async function answer(t, reply, confirmed = false) {
     const token = randomBytes(12).toString('hex');
-    const address = process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
+    const address = localSocket(token, { bind: true });
     const fake = net.createServer((socket) => { socket.on('data', (data) => {
       const { challenge } = JSON.parse(String(data));
       socket.end(JSON.stringify({ ...reply, proof: createHmac('sha256', token).update(`${challenge}:${reply.status}`).digest('hex') }));

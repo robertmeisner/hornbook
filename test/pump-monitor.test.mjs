@@ -123,7 +123,7 @@ test('busy probe: a listener that accepts and says nothing is a holder with pid 
   const busy = project();
   const sockets = [];
   const server = net.createServer((s) => { sockets.push(s); s.on('error', () => {}); });
-  await new Promise((resolve) => server.listen(pumpLockAddress(busy), resolve));
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(pumpLockAddress(busy, { bind: true }), resolve); });
   try {
     assert.deepEqual(await probePump(busy, { timeoutMs: 300 }), { pid: null });
   } finally {

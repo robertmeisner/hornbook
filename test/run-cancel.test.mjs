@@ -8,6 +8,7 @@ import { EventEmitter } from 'node:events';
 import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import { localSocket } from '../src/local-socket.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -677,7 +678,7 @@ test('cancelling a paused run whose supervisor does not answer names check, its 
 
 test('a stale endpoint cannot impersonate a supervisor acknowledgement', async (t) => {
   const token = randomBytes(12).toString('hex');
-  const address = process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
+  const address = localSocket(token, { bind: true });
   const fake = net.createServer((socket) => { socket.on('data', () => socket.end(JSON.stringify({ status: 'cancelled', proof: 'wrong' }))); });
   await new Promise((resolve, reject) => { fake.once('error', reject); fake.listen(address, resolve); });
   t.after(() => fake.close());
@@ -690,7 +691,7 @@ test('a stale endpoint cannot impersonate a supervisor acknowledgement', async (
 
 test('a proven failed or completed status says the run had ended, and still exits nonzero: cleanup is not confirmed (DH-660)', async (t) => {
   const token = randomBytes(12).toString('hex');
-  const address = process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
+  const address = localSocket(token, { bind: true });
   const fake = net.createServer((socket) => { socket.on('data', (data) => {
     const request = JSON.parse(String(data)); const status = 'failed';
     const proof = createHmac('sha256', token).update(`${request.challenge}:${status}`).digest('hex');
@@ -714,7 +715,7 @@ test('a proven failed or completed status says the run had ended, and still exit
 // its own; the status-only proof stays as it is, so an older caller still verifies the answer and keeps the old words.
 test('a proven cancel mark says the cancel stopped the run, and a mark the proof does not cover is refused', async (t) => {
   const token = randomBytes(12).toString('hex');
-  const address = process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
+  const address = localSocket(token, { bind: true });
   const sign = (text) => createHmac('sha256', token).update(text).digest('hex');
   let forge = false;
   const answers = [];

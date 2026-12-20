@@ -32,6 +32,7 @@ function fixture(name, onBranch) {
     write(`.hornbook/releases/${ID}/release.json`, JSON.stringify({ id: ID, content: treeHash(folder), skills: {}, gates: {} }));
     write('.hornbook/ledger.json', JSON.stringify({ release: ID, files: Object.fromEntries(['task.mjs', 'run.sh'].map((f) => [`.hornbook/bin/${f}`, hashFile(path.join(folder, 'bin', f))])) }));
     git('add', '-f', '.hornbook/ledger.json', `.hornbook/releases/${ID}`);
+    git('update-index', '--chmod=+x', `.hornbook/releases/${ID}/bin/run.sh`);
   };
   git('init', '-q', '-b', 'main');
   git('config', 'core.filemode', 'false'); // Exercise a checkout that cannot infer executable bits.
@@ -63,7 +64,8 @@ test('a run whose release folder another checkout\'s activation removed is resto
   assert.equal(r.id, ID);
   assert.equal(r.release?.id, ID);
   assert.equal(fs.readFileSync(path.join(folder, 'bin/task.mjs'), 'utf8'), 'task\n');
-  assert.equal(fs.statSync(path.join(folder, 'bin/run.sh')).mode & 0o777, 0o755);
+  assert.equal(fs.readFileSync(path.join(folder, 'bin/run.sh'), 'utf8'), '#!/bin/sh\n');
+  if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(folder, 'bin/run.sh')).mode & 0o777, 0o755);
   assert.equal(fs.statSync(path.join(folder, 'bin/task.mjs')).mode & 0o111, 0);
   assert.deepEqual(fs.readdirSync(path.dirname(folder)).sort(), [ID, 'rel-B'], 'no scratch folder is left');
   assert.equal(staged(git), '');

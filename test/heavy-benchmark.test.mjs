@@ -16,6 +16,9 @@ import { hostPlatform, toolPath } from '../src/tools.mjs';
 import { sha256, treeHash, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
+// The subscription fixture checks its exact child environment.
+delete process.env.NODE_V8_COVERAGE;
+
 const { admitLocal, runPair, solveHarness, stageSolver, validateStagedInputs, validatedScore, verify } = runner;
 const ids = ['a__a-100', 'a__a-101', 'b__b-102'];
 const seed = 'repeatable';

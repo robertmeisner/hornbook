@@ -11,6 +11,9 @@ import { doctor, printDoctor } from '../src/doctor.mjs';
 import writes from '../components/workflows/.shared/test-writes.cjs';
 import { TEST_TMP } from './temp-root.mjs';
 
+// Raw V8 files would count toward the fixture write budget.
+delete process.env.NODE_V8_COVERAGE;
+
 const ROOT = path.resolve(import.meta.dirname, '..');
 const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
 const SHARED = '.archon/workflows/hornbook/.shared';

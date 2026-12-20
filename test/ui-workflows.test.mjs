@@ -1282,15 +1282,15 @@ test('today: runs settled today, pass rate and medians with their counts; earlie
   const strip = (body) => visible(body.split('<ul class="today" aria-label="Today">')[1]?.split('</ul>')[0] ?? '').replace(/\s+/g, ' ').trim();
   for (const q of ['', '?verdict=blocked&task=DH-9']) {
     const body = await page(s.url, `/p/shop/workflows${q}`);
-    assert.equal(strip(body), `4 runs today 75% passed ${duration(20 * MIN)} median time · 3 runs $2.50 median cost · 4 runs`, `${q || 'no filter'}: the strip`);
+    assert.equal(strip(body), `4 delivery runs today UTC 75% passed ${duration(20 * MIN)} median time · 3 runs $2.50 median cost · 4 runs`, `${q || 'no filter'}: the strip`);
   }
   writeJournal(s.dir, s.b, [{ run: ID(907), task: 'DH-1', verdict: 'passed', at: iso(-MIN), record: false, usd: 0 }]);
   const unmeasured = await page(s.url, '/p/shop/workflows');
-  assert.match(unmeasured, /<li><b><span class="dash" title="no run settled today recorded its start and end time">—<\/span><\/b> median time<\/li>/, 'a median no run recorded is a dash with its reason');
-  assert.match(unmeasured, /<li><b><span class="dash" title="no run settled today recorded a cost">—<\/span><\/b> median cost<\/li>/);
+  assert.match(unmeasured, /<li><b><span class="dash" title="no sampled delivery run recorded its start and end time">—<\/span><\/b> median time<\/li>/, 'a median no run recorded is a dash with its reason');
+  assert.match(unmeasured, /<li><b><span class="dash" title="no sampled delivery run recorded a cost">—<\/span><\/b> median cost<\/li>/);
   writeJournal(s.dir, s.b, [{ run: ID(908), task: 'DH-1', verdict: 'passed', at: iso(day), startedAt: iso(day - MIN), completedAt: iso(day), cost: 1, usd: 1 }]);
   const none = await page(s.url, '/p/shop/workflows');
-  assert.match(none, /<p class="today-none muted">No recorded runs today\.<\/p>/);
+  assert.match(none, /<p class="today-none muted">No delivery runs today UTC\.<\/p>/);
   assert.ok(!none.includes('<ul class="today"'), 'no strip on a day with no run');
 });
 

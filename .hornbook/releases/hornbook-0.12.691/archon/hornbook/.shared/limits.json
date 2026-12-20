@@ -1,0 +1,21 @@
+{
+  "runUsd": 9999,
+  "runTokens": 100000000000,
+  "stepUsd": 9999,
+  "dayUsd": 9999,
+  "dayTokens": 1000000000000,
+  "countEstimates": false,
+  "deriveStepCaps": false,
+  "stepCaps": {
+    "hornbook-adjudicate": {},
+    "hornbook-conflict": {},
+    "hornbook-groom": {},
+    "hornbook-integrate": {},
+    "hornbook-judge": {},
+    "hornbook-maintain": {},
+    "hornbook-recheck": {},
+    "hornbook-retro": {},
+    "hornbook-selftest": {},
+    "hornbook-task": {}
+  }
+}

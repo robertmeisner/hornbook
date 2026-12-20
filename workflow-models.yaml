@@ -1,23 +1,8 @@
-# This map applies only to a run without a provider profile. Fresh runs here use the claude-subscription profile of
-# hornbook.json and its model set (DH-1543), so they do not read this file.
-# 2026-11-30, owner instruction in the coordinator session: run the workflow steps on a Claude subscription, models and
-# effort chosen by the coordinator for good quality at the lowest quota cost.
-# A step that resumes another step's session keeps that step's model, so the resumed turns stay in the prompt cache:
-# hornbook-task.fix and implement-continue resume implement (Sonnet, from default); every review round resumes the
-# previous round (Opus). Extra thinking goes where a miss costs most: the groom grills (max) and code review (Opus).
-# Revert: restore the DeepSeek file from git history, or delete this file to fall back to modelSet.
-# 2026-12-01, owner permission in the coordinator session: implementation may run on Opus. The remaining work is the
-# mockup-conformance UI batch under DH-1156, so implement and the steps that resume its session (implement-continue,
-# fix) run on Opus; grooms stay on Sonnet. Go back to Sonnet here when the UI batch is done.
-# 2026-12-01, owner: halve delivery time. Groom grills move from max to high thinking (optimisation entry O62); revert to max
-# if rounds per groom or the build pass rate after grooms get worse.
-default: claude/sonnet high
-hornbook-task.implement: claude/opus high
-hornbook-task.implement-continue: claude/opus high
-hornbook-task.fix: claude/opus high
-hornbook-groom.grill-structure: claude/sonnet high
-hornbook-groom.grill-risk: claude/sonnet high
-hornbook-groom.synthesize: claude/haiku medium
-hornbook-task.review: claude/opus high
-hornbook-recheck.review: claude/opus high
-hornbook-adjudicate.propose: claude/haiku high
+# Local subscription runs use the same model map during preflight and execution.
+default: codex/gpt-6.3-astra low
+hornbook-groom.grill-structure: codex/gpt-6.3-astra medium
+hornbook-groom.grill-risk: codex/gpt-6.3-astra medium
+hornbook-task.review: codex/gpt-6.3-astra medium
+hornbook-recheck.review: codex/gpt-6.3-astra medium
+hornbook-adjudicate.propose: codex/gpt-6.3-astra medium
+hornbook-judge.judge: codex/gpt-6.3-astra medium

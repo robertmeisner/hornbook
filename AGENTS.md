@@ -78,7 +78,11 @@ For provider or model comparisons, pair models of the same class (for example, C
 
 ### Checking component use (DH-2126)
 
-At setup, after relevant changes, after each batch and when cost or quality looks off, the coordinator compares each component’s purpose in the active profile and selected workflow with the work needed and observed use in run records. Disabled or inapplicable components are set aside. Availability or supplied guidance alone leaves use unknown.
+At the start of every interactive coordinator session, after `hb brief`, review every disabled component in the `hb guide` inventory against existing `hb doctor` diagnostics. Check whether each would help the planned work given the project goals, host, active profile and selected workflow. Keep installed, enabled and exercised distinct. Use local evidence without extra provider calls.
+
+If none would help, continue without asking. Otherwise ask the person once in chat which to enable, grouping all useful options with each benefit, cost or risk, your recommendation and the choice to leave all off. Continue other authorized work while awaiting a reply. Enable only explicitly selected components, subject to existing approval and spending rules. Never repeat the offer in the same session. Workflow nodes never ask. Tracked by DH-2456.
+
+At setup, after relevant changes, after each batch and when cost or quality looks off, the coordinator compares each component’s purpose in the active profile and selected workflow with the work needed and observed use in run records. Assess actual use only for enabled, applicable components. Availability or supplied guidance alone leaves use unknown.
 
 The coordinator investigates gaps and waste using existing authorized evidence, records findings or uncertainty and weighs quality against cost, keeping estimates separate from actual charges. The coordinator fixes issues within existing authority, tracks outstanding fixes and checks their effect on later comparable work.
 

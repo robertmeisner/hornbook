@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
@@ -65,14 +66,14 @@ function cliDeliveryProject() {
   git('add', '-f', '.harness/active.json', '.harness/ledger.json', '.harness/bin/task.mjs', receipt);
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'installed release');
   importHost(ROOT, builder, { HB_HOME: home });
-  const chatty = path.join(project, 'chatty.mjs');
+  const chatty = path.join(project, 'chatty #1.mjs');
   fs.writeFileSync(chatty, CHATTY);
   return { project, home, chatty };
 }
 
 const chattyCli = (f, args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', f.project], {
   encoding: 'utf8', windowsHide: true,
-  env: { ...process.env, HB_HOME: f.home, NODE_OPTIONS: `--import=${JSON.stringify(f.chatty.replaceAll('\\', '/'))}` },
+  env: { ...process.env, HB_HOME: f.home, NODE_OPTIONS: `--import=${pathToFileURL(f.chatty).href}` },
 });
 
 // The one document stdout holds; a second document or a stray line fails here with the whole output.

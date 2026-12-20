@@ -45,7 +45,7 @@ async function leftByGate(run) {
   const shared = path.join(project, '.archon/workflows/hornbook/.shared');
   const art = path.join(TEST_TMP, 'artifacts/runs', run);
   const [started, release] = ['started', 'release'].map((name) => path.join(TEST_TMP, `${name}-${run}`));
-  const wait = `const fs = require('fs'); fs.writeFileSync(${JSON.stringify(started)}, ''); const end = Date.now() + 60000;
+  const wait = `const fs = require('fs'); fs.writeFileSync(${JSON.stringify(started)}, process.env.HB_HOME); const end = Date.now() + 60000;
     (function poll() { if (fs.existsSync(${JSON.stringify(release)}) || Date.now() > end) process.exit(0); setTimeout(poll, 50); })();`;
   for (const [file, value] of [[path.join(shared, 'checks.json'), { wait: [process.execPath, '-e', wait] }], [path.join(shared, 'check-limit.json'), { seconds: 120 }],
     [path.join(art, 'task.json'), { id: 'T-1', meta: { baseline: 'main' } }], [path.join(art, 'provenance.json'), { release: 'test' }], [path.join(art, 'run-input.json'), []]]) {
@@ -64,6 +64,7 @@ async function leftByGate(run) {
   const checkout = registered().find((p) => !before.has(p));
   assert.ok(fs.existsSync(started) && checkout, `the gate did not reach its baseline check: ${stderr}`);
   made.push(path.dirname(checkout));
+  assert.equal(fs.readFileSync(started, 'utf8'), path.join(TEST_TMP, run), 'each interrupted gate needs its own slot home');
   return checkout;
 }
 

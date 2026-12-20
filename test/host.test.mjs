@@ -356,7 +356,7 @@ test('recovery binding detects a changed activation or engine identity', () => {
     const record = { id: '12345678-1234-4123-8123-123456789abc', workflow_name: 'probe', status: 'completed' };
     const args = ['workflow', 'get', record.id, '--verbose', '--json'];
     const shim = path.join(root, 'read-record.cjs');
-    fs.writeFileSync(shim, `require('node:assert/strict').deepEqual(process.argv.slice(1), ${JSON.stringify(args)});
+    fs.writeFileSync(shim, `require('node:assert/strict').deepEqual([require('node:path').basename(process.argv[1]), ...process.argv.slice(2)], ${JSON.stringify(args)});
       console.log(JSON.stringify(${JSON.stringify(record)})); process.exit(0);`);
     assert.equal(reader.bin, fs.realpathSync(candidate));
     assert.deepEqual(archonTry(reader.bin, project, args, 10000, {

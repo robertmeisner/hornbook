@@ -5,14 +5,14 @@ description: Write and design fast, focused automated tests that prove the chang
 
 # Writing tests
 
+These rules apply to code and tests. For text or data, inspect each criterion instead.
+
 Pick the smallest independent check for each risk. Call a function for logic, exercise components together in process for mismatches and isolate a real invocation for launch failures.
 
 - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
 - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
 When two process tests exercise the same branch, ask what each alone catches. Keep distinct launch coverage and test other inputs in process. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
-
-For code and tests:
 
 - Test behavior named by acceptance criteria. Reviewers map tests to criteria.
 - A behaviour test targets the address or function it tests, never the page root or a layout. A check that only proves a sentence was written is left to the task's acceptance inspection, not kept as a permanent test; structural checks such as links resolving and no conflict markers stay.

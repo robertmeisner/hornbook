@@ -469,3 +469,19 @@ for (const [name, provider, installed, enabled] of [
   }, { exit: missing ? 1 : 0, unmet: missing, launch: missing ? 'hb-read-guard' : true,
     cliCalls: expected, launchCalls: expected }, result.stdout + result.stderr + launch?.message);
 });
+
+test('a profile selecting the default Claude folder gets the same trust command as its probe', () => {
+  const configDir = path.join(process.env.HOME, '.claude');
+  fs.mkdirSync(configDir, { recursive: true });
+  const selection = {
+    configDir, accounts: [{ provider: 'claude', mode: 'config-dir', reference: configDir }],
+    profile: { models: { demo: { plan: { provider: 'claude', model: 'opus' } } } },
+  };
+  let probe;
+  const { message } = workflowPluginsProblem(TEST_TMP, {}, [{ id: 'read-guard', name: 'hb-read-guard', dir: 'guard-dir' }], {
+    selection, noWorktree: true, env: { ...process.env, CLAUDE_CONFIG_DIR: path.join(TEST_TMP, 'ambient') },
+    list: (_, env) => { probe = env; return { ok: true, stdout: '[]' }; },
+  });
+  assert.equal('CLAUDE_CONFIG_DIR' in probe, false);
+  assert.match(message, /start claude there and accept its trust dialog/);
+});

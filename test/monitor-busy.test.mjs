@@ -32,11 +32,12 @@ async function standIn(project, onConnection, fn) {
   }
 }
 
-const withKey = (project) => fs.writeFileSync(path.join(monitorDir(project), 'monitor.key'), 'k'.repeat(64));
+const key = 'a'.repeat(64);
+const withKey = (project) => fs.writeFileSync(path.join(monitorDir(project), 'monitor.key'), key);
 
 test('PID first: closing the client before the reply loses the stop decision', async () => {
   const { project } = fixtures.tasks(0);
-  const request = 'stop ' + 'a'.repeat(64);
+  const request = 'stop ' + key;
   await standIn(project, (s) => {
     s.write('4242\n');
     let data = '';
@@ -59,6 +60,7 @@ test('late answer: a monitor that sends its pid 2500 ms after the first connecti
   const result = await standIn(project, (s, server) => {
     if (first) {
       first = false;
+      s.resume();
       const timer = setTimeout(() => s.end('4242\n'), 2500);
       s.on('close', () => clearTimeout(timer));
       return;
@@ -66,10 +68,12 @@ test('late answer: a monitor that sends its pid 2500 ms after the first connecti
     // The stop request: answer as the monitor does, then stop listening.
     let request = '';
     s.write('4242\n');
-    s.on('data', (d) => { request += d; });
-    s.on('end', () => {
-      s.end(request.startsWith('stop ') ? 'stopping\n' : '');
-      if (request.startsWith('stop ')) server.close();
+    s.on('data', (d) => {
+      request += d;
+      if (!request.endsWith('\n')) return;
+      if (request !== `stop ${key}\n`) return s.end('refused\n');
+      s.end('stopping\n');
+      server.close();
     });
   }, () => stopMonitor(project));
   assert.deepEqual(result, { code: 0, line: 'monitor stopped (process 4242)' });

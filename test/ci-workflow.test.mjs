@@ -11,26 +11,46 @@ test('only manual dispatch can request hosted CI', () => {
   assert.deepEqual(block('on').match(/^ {2}\S.*$/gm), ['  workflow_dispatch:']);
 });
 
-test('missing or false macos skips the only job before runner allocation', () => {
-  const jobs = block('jobs');
+const jobs = block('jobs');
+const matrix = jobs.match(/^        os: \$\{\{ fromJSON\(inputs\.full && '([^']+)' \|\| '([^']+)'\) \}\}$/m);
+
+test('absent or false options skip the only job before runner allocation', () => {
   assert.deepEqual(jobs.match(/^ {2}\S.*$/gm), ['  test:']);
-  assert.match(jobs, /^ {4}if: inputs\.macos$/m);
-  assert.match(block('on'), /^ {2}workflow_dispatch:\n {4}inputs:\n {6}macos:\n(?: {8}.*\n)*? {8}type: boolean\n(?: {8}.*\n)*? {8}default: false\n/m);
+  assert.match(jobs, /^    if: inputs\.macos(?: \|\| inputs\.full)?$/m);
+  assert.match(block('on'), /^  workflow_dispatch:\n    inputs:\n      macos:\n(?:        .*\n)*?        type: boolean\n        default: false\n/m);
 });
 
-test('macos=true selects one advisory Mac with Node 24 and full history', () => {
-  const jobs = block('jobs');
-  assert.deepEqual(jobs.match(/^ {4}runs-on: .*$/gm), ['    runs-on: macos-latest']);
-  assert.doesNotMatch(jobs, /strategy:|matrix:|sysctl/);
+test('macos=true alone selects one advisory Mac with full history', () => {
   assert.match(jobs, /fetch-depth: 0$/m);
   assert.match(jobs, /node-version: 24$/m);
-  assert.match(jobs, /run: npm test$/m);
-  assert.match(jobs, /run: node scripts\/ci-smoke\.mjs$/m);
-  assert.deepEqual(jobs.match(/^ +continue-on-error: .*$/gm), ['    continue-on-error: true']);
+  if (!matrix) {
+    assert.match(jobs, /^    runs-on: macos-latest$/m);
+    assert.doesNotMatch(jobs, /strategy:|matrix:|sysctl/);
+    assert.match(jobs, /^    continue-on-error: true$/m);
+    return;
+  }
+  assert.deepEqual(JSON.parse(matrix[2]), ['macos-latest']);
+  assert.match(jobs, /^    continue-on-error: \$\{\{ !inputs\.full \}\}$/m);
+});
+
+test('full=true selects exactly three runners regardless of macos', () => {
+  assert.match(block('on'), /^      full:\n(?:        .*\n)*?        type: boolean\n        default: false$/m);
+  assert.match(jobs, /^    if: inputs\.macos \|\| inputs\.full$/m);
+  assert.deepEqual(jobs.match(/^    runs-on: .*$/gm), ['    runs-on: ${{ matrix.os }}']);
+  assert.ok(matrix);
+  assert.deepEqual(JSON.parse(matrix[1]), ['ubuntu-latest', 'windows-latest', 'macos-latest']);
+  assert.deepEqual(jobs.split('      matrix:\n')[1].match(/^        \S.*$/gm), [matrix[0]]);
+});
+
+test('full runs finish all legs and propagate every failure', () => {
+  assert.match(jobs, /^    strategy:\n      fail-fast: false\n      matrix:$/m);
+  assert.deepEqual(jobs.match(/^ +continue-on-error: .*$/gm), ['    continue-on-error: ${{ !inputs.full }}']);
 });
 
 test('smoke follows the suite even on failure unless cancelled', () => {
   const steps = block('jobs').split(/^ {6}- /m).slice(1);
+  assert.deepEqual(steps.join('').match(/^        run: (?:npm test|node scripts\/ci-smoke\.mjs)$/gm),
+    ['        run: npm test', '        run: node scripts/ci-smoke.mjs']);
   const suite = steps.findIndex((s) => /^ {8}run: npm test$/m.test(s));
   const smoke = steps.findIndex((s) => /^ {8}run: node scripts\/ci-smoke\.mjs$/m.test(s));
   assert.ok(suite >= 0 && smoke > suite);
@@ -59,8 +79,8 @@ test('the smoke script runs init, apply, doctor and run hornbook-selftest in ord
   assert.match(smoke, /ci-smoke: failed at step: \$\{failed\}[\s\S]*process\.exit\(1\)/);
 });
 
-// DH-1111: a fresh runner lacks the pinned tools and Archon providers, so the Mac prepares them before the suite.
-test('the Mac runs the preparation script unconditionally, after setup-node and before npm test', () => {
+// DH-1111: a fresh runner lacks the pinned tools and Archon providers, so each runner prepares them before the suite.
+test('each runner runs the preparation script unconditionally, after setup-node and before npm test', () => {
   const steps = block('jobs').split(/^ {6}- /m).slice(1);
   const at = (pattern) => steps.findIndex((s) => pattern.test(s));
   const prepare = at(/^ {8}run: node scripts\/ci-prepare\.mjs$/m);
@@ -68,6 +88,15 @@ test('the Mac runs the preparation script unconditionally, after setup-node and 
   assert.doesNotMatch(steps[prepare], /^\s*if:/m);
   assert.ok(at(/^uses: actions\/setup-node@/) < prepare, 'the preparation runs after setup-node');
   assert.ok(prepare < at(/^ {8}run: npm test$/m), 'the preparation runs before npm test');
+});
+
+test('only Linux prepares the browser sandbox between Node setup and preparation', () => {
+  const steps = jobs.split(/^ {6}- /m).slice(1);
+  assert.equal(steps.length, 6);
+  assert.match(steps[0], /^uses: actions\/checkout@.*\n        with:\n          fetch-depth: 0\n$/);
+  assert.match(steps[1], /^uses: actions\/setup-node@.*\n        with:\n          node-version: 24\n$/);
+  assert.match(steps[2], /^name: .*\n        if: runner\.os == 'Linux'\n        run: sudo sysctl -w kernel\.apparmor_restrict_unprivileged_userns=0\n$/);
+  assert.match(steps[3], /^        run: node scripts\/ci-prepare\.mjs$/m);
 });
 
 test('the fresh-clone reproduction runs the same preparation unless --no-prepare is given, then npm test', () => {

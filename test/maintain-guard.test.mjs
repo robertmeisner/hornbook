@@ -35,9 +35,11 @@ const end = (child) => new Promise((resolve) => {
 function processTree(root, pid, cwd) {
   const folder = fs.mkdtempSync(path.join(root, 'proc-'));
   const dir = path.join(folder, String(pid));
-  if (PROC) fs.symlinkSync(`/proc/${pid}`, dir);
+  if (PROC && pid === process.pid) fs.symlinkSync(`/proc/${pid}`, dir);
   else {
     fs.mkdirSync(path.join(dir, 'fd'), { recursive: true });
+    // Snapshot the live child's cwd without importing its changing descriptor table.
+    if (PROC) cwd = fs.readlinkSync(`/proc/${pid}/cwd`);
     fs.symlinkSync(cwd, path.join(dir, 'cwd'));
   }
   return folder;

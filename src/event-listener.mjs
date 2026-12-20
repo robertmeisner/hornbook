@@ -154,6 +154,7 @@ export async function attachListener({ project, consumer, thread, optIn }, host)
       const state = health();
       heartbeat(state);
       if (!allowed(state)) return state;
+      if (pending?.receipt && pending.signal && !allowed(health(pending.signal.command))) pending = null;
       if (pending?.acknowledged && drainAcknowledged()) return 'confirmed';
       if (pending) return 'queued';
       const { found, end } = feed.pending(actionable, checked);

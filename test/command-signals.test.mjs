@@ -88,3 +88,29 @@ test('recovery fences competing reconnects with empty and mixed feeds', async ()
     assert.equal(await (await attach()).poll(), 'idle');
   }
 });
+
+test('recovery keeps revoked commands pending without blocking project events', async () => {
+  const { attach, current, trace, seen, control, ack, host } = await fixture('chat:binding');
+  const listener = await attach();
+  assert.equal(await listener.exit('a', 'private'), false);
+  assert.equal(await listener.exit('a', 1), true);
+  assert.equal(await listener.output('a'), false);
+  assert.equal(await listener.poll(), 'queued');
+  current.commands.delete('a');
+  assert.equal(await listener.acknowledge(ack()), false);
+  const seq = appendEvent(project, { kind: 'needs' }).seq;
+  assert.equal(await listener.poll(), 'queued');
+  assert.equal(trace.length, 2);
+  assert.equal(await listener.acknowledge(ack()), true);
+  assert.deepEqual(seen, [seq]);
+  const [signal] = control('status').commands;
+  current.commands.add('a');
+  assert.equal(await listener.poll(), 'queued');
+  const receive = host.receiveCommand;
+  host.receiveCommand = () => false;
+  assert.equal(await listener.acknowledge(ack()), false);
+  host.receiveCommand = receive;
+  assert.equal(await listener.poll(), 'confirmed');
+  assert.deepEqual(seen, [seq, signal]);
+  assert.equal(trace.length, 3);
+});

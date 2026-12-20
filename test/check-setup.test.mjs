@@ -445,8 +445,11 @@ for (const orphan of [true, false]) test('Windows deferred setup with ' + (orpha
     Object.defineProperty(process, 'platform', { value: 'win32' });
     process.env.SystemRoot = 'C:\\\\Windows';
     const original = cp.spawnSync;
-    cp.spawnSync = (cmd, args, opts) => {
-      if (!cmd.endsWith('powershell.exe')) return original(cmd, args, opts);
+    cp.spawnSync = function spawnSync(cmd, args, opts) {
+      if (!cmd.endsWith('powershell.exe')) {
+        opts = { ...opts, windowsHide: true };
+        return original.call(this, cmd, args, opts);
+      }
       const script = args.at(-1);
       if (!cmd.endsWith('System32/WindowsPowerShell/v1.0/powershell.exe') ||
         !opts.timeout || !opts.maxBuffer || !script.includes('Win32_Process')) throw new Error('unexpected probe');

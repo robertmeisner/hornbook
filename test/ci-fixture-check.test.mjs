@@ -13,7 +13,7 @@ test('a readable pointer into another copy stops the probe without printing priv
     fs.copyFileSync(pointer(setup(1)), pointer(copy));
     const failure = await checkFixture(() => copy);
     if (failure) fail(failure);
-  `], { encoding: 'utf8' });
+  `], { encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 1, result.stderr);
   assert.equal(result.stdout, '');
   assert.equal(result.stderr.trim(),

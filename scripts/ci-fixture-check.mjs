@@ -21,7 +21,7 @@ export async function checkFixture(build) {
     const { root, project } = (build ?? setup)(1);
     operation = 'verify backlog pointer';
     const cwd = path.join(project, 'backlog');
-    const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+    const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
     const admin = fs.realpathSync(git('rev-parse', '--absolute-git-dir'));
     if (!fs.lstatSync(path.join(cwd, '.git')).isFile() ||
         path.relative(fs.realpathSync(root), admin) !== path.join('p', '.git', 'worktrees', 'backlog')) {

@@ -106,7 +106,10 @@ export const runAsync = (cmd, args, opts = {}) => new Promise((resolve) => {
   const child = spawn(cmd, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   if (child.pid) onSpawn?.(child.pid);
   if (timeout) {
-    const timer = setTimeout(() => endTree(child, { graceMs: 0 }), timeout);
+    const timer = setTimeout(() => {
+      out.timedOut = true;
+      endTree(child, { graceMs: 0 });
+    }, timeout);
     // A descendant can keep the pipes open after the group leader dies.
     child.once('exit', (_, signal) => { if (signal) endTree(child, { graceMs: 0 }); });
     child.once('close', () => clearTimeout(timer));
@@ -114,7 +117,10 @@ export const runAsync = (cmd, args, opts = {}) => new Promise((resolve) => {
   child.stdout.setEncoding('utf8').on('data', (d) => { out.stdout += d; });
   child.stderr.setEncoding('utf8').on('data', (d) => { out.stderr += d; });
   child.on('error', (error) => resolve({ ok: false, status: null, ...out, error }));
-  child.on('close', (status) => resolve({ ok: status === 0, status, ...out, error: null }));
+  child.on('close', (code) => {
+    const status = out.timedOut ? null : code;
+    resolve({ ok: status === 0, status, ...out, error: null });
+  });
 });
 
 export function git(cwd, ...args) {

@@ -45,7 +45,7 @@ test('#1 a fresh project with no tasks and no entries has empty upkeep lists or 
   run(f);
   const ev = JSON.parse(fs.readFileSync(path.join(f.artifacts, 'evidence.json'), 'utf8'));
   if (fs.existsSync('/proc')) assert.deepEqual(ev.processes, []);
-  else assert.deepEqual(ev.processes, { unavailable: "ENOENT: no such file or directory, scandir '/proc'" });
+  else assert.deepEqual(ev.processes, { unavailable: `ENOENT: no such file or directory, scandir '${path.resolve('/proc')}'` });
   for (const k of ['optimisation', 'claims', 'overlaps']) assert.deepEqual(ev[k], [], `${k}: ${JSON.stringify(ev[k])}`);
 });
 

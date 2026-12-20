@@ -7,11 +7,12 @@ test('a readable pointer into another copy stops the probe without printing priv
     import fs from 'node:fs';
     import path from 'node:path';
     import { setup } from './test/backlog-helpers.mjs';
-    import { checkFixture } from './scripts/ci-fixture-check.mjs';
+    import { checkFixture, fail } from './scripts/ci-fixture-check.mjs';
     const copy = setup(1);
     const pointer = p => path.join(p.project, 'backlog', '.git');
     fs.copyFileSync(pointer(setup(1)), pointer(copy));
-    process.exitCode = checkFixture(() => copy);
+    const failure = await checkFixture(() => copy);
+    if (failure) fail(failure);
   `], { encoding: 'utf8' });
   assert.equal(result.status, 1, result.stderr);
   assert.equal(result.stdout, '');

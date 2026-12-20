@@ -1113,7 +1113,7 @@ test('DH-2462: Read centres a visible card without choosing it and Fit restores 
   fire(read, 'click');
   const [x, y] = placeOf(node('DH-1'));
   const r = svg.getBoundingClientRect();
-  nearAll(at(box(), RECT.left + RECT.width / 2, r.top + r.height / 2, r), [x + NODE_W / 2, y + NODE_H / 2], 'nearest visible card');
+  nearAll(at(box(), r.left + (RECT.left + RECT.width - r.left) / 2, r.top + r.height / 2, r), [x + NODE_W / 2, y + NODE_H / 2], 'nearest visible card');
   assert.ok(rendered(svg, box()) >= 1);
   assert.equal(svg.classList.contains('has-selection'), false);
   fire(button('fit'), 'click');
@@ -1148,7 +1148,7 @@ test('DH-2462: keyboard Read keeps the selected path and shows the card clear of
       })()`);
       assert.equal(before[0], 'Read');
       assert.ok(before[2] < 1);
-      for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, sessionId);
+      for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }, sessionId);
       const result = await evaluate(`(() => {
         const q = s => document.querySelector(s), rect = s => q(s).getBoundingClientRect();
         const card = rect('.node.selected .node-box'), title = q('.node.selected .node-title');

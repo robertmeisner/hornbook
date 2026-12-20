@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -26,10 +27,30 @@ if (process.platform === 'linux') {
   const { binary } = findBrowser();
   if (binary) test('hosted Linux passes the probed browser to the suite ahead of PATH', async () => {
     assert.equal(findBrowser(env).binary, decoy);
-    await prepareBrowser(env, binary);
+    // Keep the real entry point and default selection. Map only the trusted Chrome path.
+    const preload = `
+      import { registerHooks } from 'node:module';
+      registerHooks({
+        load(url, context, next) {
+          if (url.endsWith('/src/tools.mjs')) return {
+            format: 'module', shortCircuit: true,
+            source: "export const installTool = async () => '/bin/true';",
+          };
+          const loaded = next(url, context);
+          if (!url.endsWith('/scripts/ci-browser.mjs')) return loaded;
+          const source = loaded.source.toString().replace("'/opt/google/chrome/chrome'", () => JSON.stringify(process.env.FIXTURE_CHROME));
+          return { ...loaded, source };
+        },
+      });
+    `;
+    const result = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload), 'scripts/ci-prepare.mjs'], {
+      env: { ...env, HOME: TEST_TMP, FIXTURE_CHROME: binary, HB_TEST_UI_BROWSER: decoy }, encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
     const values = Object.fromEntries(fs.readFileSync(file, 'utf8').trim().split('\n').map(line => line.split('=')));
     assert.equal(values.KEEP, 'yes');
     assert.equal(values.HB_TEST_UI_BROWSER, binary);
+    assert.match(result.stdout, /Browser.getVersion answered and Chrome shut down cleanly/);
     assert.equal(findBrowser(isolatedEnv({ ...env, ...values }, TEST_TMP)).binary, binary);
     assert.deepEqual(fs.readdirSync(TEST_TMP).filter(name => name.startsWith('hb-browser-')), []);
     await assert.rejects(prepareBrowser({ ...env, GITHUB_ENV: TEST_TMP }, binary), /browser export failed/);

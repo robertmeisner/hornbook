@@ -48,7 +48,7 @@ const project = (key) => ({ key, name: key, ledger: 'abc', needsYou: [], done: [
 const ctxAt = (now) => ({ now, ownRuns: async () => ({ runs: [] }) });
 const metricsAt = (p, read, signal, now = NOW, tail = []) => METRICS_VIEW.route({ project: p, parts: ['p', p.key, 'metrics', ...tail], query: new URLSearchParams(), ctx: ctxAt(now), metrics: read, signal });
 // DH-1603: the Overview reads Metrics only for its open Quality and cost section.
-const overviewAt = (p, read, signal, now = NOW) => OVERVIEW_VIEW.route({ project: p, parts: ['p', p.key, 'overview'], query: new URLSearchParams('quality=1'), ctx: ctxAt(now), projects: [p], read: async () => ({ tasks: [] }), metrics: read, signal });
+const overviewAt = (p, read, signal, ctx = ctxAt(NOW)) => OVERVIEW_VIEW.route({ project: p, parts: ['p', p.key, 'overview'], query: new URLSearchParams('quality=1'), ctx, projects: [p], read: async () => ({ tasks: [] }), metrics: read, signal });
 // Lets every settled fake read and the queue's next start run; the fakes settle within a few turns of the event loop.
 const drain = async () => { for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r)); };
 const tileValue = (body, label) => {
@@ -115,13 +115,21 @@ test('while a read is held, the Metrics, ladder and Overview pages of the other 
   const now = (answer) => Promise.race([answer, new Promise((r) => setImmediate(() => r(LATE)))]);
   const page = await now(metricsAt(b, reader.read, signal));
   const ladder = await now(metricsAt(b, reader.read, signal, NOW, ['class-ladder']));
-  const overview = await now(overviewAt(b, reader.read, signal));
+  // Let the unrelated run list finish after the old one-turn deadline.
+  let runsRead = false;
+  const ownRuns = async () => {
+    await new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
+    runsRead = true;
+    return { runs: [] };
+  };
+  const overview = await now(overviewAt(b, reader.read, signal, { now: NOW, ownRuns }));
   for (const [name, body] of [['Metrics', page], ['ladder', ladder], ['Overview', overview]]) assert.equal(typeof body, 'string', `the ${name} route answers HTML while the read is held`);
   for (const [name, body] of [['Metrics', page], ['ladder', ladder]]) {
     assert.ok(body.includes(NOTICE), `the ${name} answer holds the pending notice`);
     // DH-1748: the Metrics pages fill the part in place; only the Overview keeps the refresh tag.
     assert.ok(!body.includes(REFRESH) && body.includes('<div id="metrics-report" data-pending>'), `the ${name} answer marks its pending part and does not reload`);
   }
+  assert.ok(runsRead, 'Overview waited for the run list');
   assert.match(overview, /<section class="panel ov-quality"[\s\S]*class="ov-value ov-wait"/, 'the Overview answer holds the Quality and cost placeholder');
   assert.ok(overview.includes(REFRESH), 'and the refresh tag');
   assert.deepEqual(reader.calls, [['a', []]], 'nothing ran beside the held read');

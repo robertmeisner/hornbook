@@ -59,15 +59,17 @@ test('Results stays keyboard accessible through refresh alongside Inspect', asyn
     await withPage(browser, new URL('/p/shop/workflows', f.url).href, { width, features, preload }, async ({ evaluate, sessionId }) => {
       assert.equal(await evaluate(`(async () => {
         const row = document.querySelector('tr[data-run="${ID(5)}"]');
-        row.querySelector('td').click();
-        if (!row.matches('.selected')) return false;
-        const inspect = row.querySelector('button.run-pick');
-        inspect.click();
-        if (inspect.getAttribute('aria-pressed') !== 'true') return false;
         row.querySelector('a[href$="#featured-results"]').focus();
         await refreshRuns();
         const a = document.activeElement;
+        if (!a.closest('[data-live="runs"].live-updated')) return false;
         const box = a.getBoundingClientRect();
+        const current = a.closest('tr');
+        current.querySelector('td').click();
+        if (!current.matches('.selected')) return false;
+        const inspect = current.querySelector('button.run-pick');
+        inspect.click();
+        if (inspect.getAttribute('aria-pressed') !== 'true') return false;
         return a.textContent.trim() === '★ Results' && a.getAttribute('aria-label').includes('${ID(5)}')
           && a.hash === '#featured-results' && box.width > 0 && box.left >= 0 && box.right <= innerWidth
           && document.documentElement.scrollWidth <= innerWidth && !performance.getEntriesByType('resource').some(r => r.name.includes('/media/'));
@@ -78,7 +80,8 @@ test('Results stays keyboard accessible through refresh alongside Inspect', asyn
       });
       try {
         await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, sessionId);
-        await loaded.promise;
+        const timer = setTimeout(() => loaded.reject(Error('Results navigation did not load')), browser.commandMs);
+        try { await loaded.promise; } finally { clearTimeout(timer); }
         assert.equal(await evaluate('document.querySelector(":target")?.id'), 'featured-results');
       } finally { off(); }
     });

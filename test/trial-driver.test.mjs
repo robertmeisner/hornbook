@@ -620,6 +620,22 @@ test('removing a setup file after the sandbox baseline makes evidence incomplete
   assert.ok(row.reasons.includes('untracked sandbox content removed'));
 }));
 
+test('Git isolation keeps only PATH and restores the caller even on failure', () => withIsolatedEnvironment(() => {
+  process.env.PATH = 'fixture-tools';
+  process.env.TRIAL_TEST_TOKEN = 'synthetic';
+  const caller = { ...process.env };
+  const check = fail => withIsolatedEnvironment(() => {
+    assert.deepEqual({ ...process.env }, { PATH: 'fixture-tools' });
+    process.env.EXTRA = 'temporary';
+    if (fail) throw new Error('fixture failed');
+  }, { git: true });
+  check(false);
+  assert.deepEqual({ ...process.env }, caller);
+  assert.throws(() => check(true), /fixture failed/);
+  assert.deepEqual({ ...process.env }, caller);
+  withIsolatedEnvironment(() => assert.deepEqual({ ...process.env }, {}));
+}));
+
 test('a tracked parent edit remains proven when its free-form diff is omitted', () => withIsolatedEnvironment(() => {
   const project = path.join(TEST_TMP, 'parent-edit');
   fs.mkdirSync(project);

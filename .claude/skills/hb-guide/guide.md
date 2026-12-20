@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.699.
+Applies to builder 0.12.700.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -134,6 +134,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
 - [`guide/ui-workflows.md`](guide/ui-workflows.md): This page describes the Workflows view of active and recorded runs, and each run's page.
   - [The Workflows view in hb ui](guide/ui-workflows.md#the-workflows-view-in-hb-ui)
   - [The run detail in hb ui](guide/ui-workflows.md#the-run-detail-in-hb-ui)
+  - [Featured results](guide/ui-workflows.md#featured-results)
 - [`guide/ui-metrics.md`](guide/ui-metrics.md): This page describes the read-only Metrics view of `hb metrics` by model cohort (the previous period beside the current one; cross-cohort comparisons as separate, labelled views), read on demand one report at a time.
 - [`guide/ui-setup.md`](guide/ui-setup.md): This page describes the read-only Setup view at `/p/<project>/setup` of the release, components, accounts, models, settings and roles, read from local sources only.
 - [`guide/ui-improvements.md`](guide/ui-improvements.md): This page describes the Improvements view of the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective's cadence.
@@ -440,6 +441,13 @@ The guide is this index and the topic pages under `guide/`. This list is generat
 - [`guide/clean-success.md`](guide/clean-success.md): After a batch, compare the space used by successful and failed runs while keeping failed work for diagnosis. Run the preview from the project checkout. It fetches origin and lists what would go.
   - [Save a snapshot for Overview](guide/clean-success.md#save-a-snapshot-for-overview)
   - [Confirm removal](guide/clean-success.md#confirm-removal)
+- [`guide/lane-reports.md`](guide/lane-reports.md): A project can let a lane that only adds reports use the full test pass of its exact starting commit. The lane still checks the new head and shows which work it reused.
+  - [Enable the exception](guide/lane-reports.md#enable-the-exception)
+  - [What qualifies](guide/lane-reports.md#what-qualifies)
+  - [Read the evidence](guide/lane-reports.md#read-the-evidence)
+- [`guide/release-archives.md`](guide/release-archives.md): Install **Node.js 22 or newer** and **Git** first. Check them with `node --version` and `git --version`. Put Node on a trusted absolute PATH outside your project. The launcher skips relative entries and Node inside the working directory. You also need tar to unpack the download.
+  - [Verify and unpack](guide/release-archives.md#verify-and-unpack)
+  - [Build locally as a maintainer](guide/release-archives.md#build-locally-as-a-maintainer)
 
 ## Subscription quota
 
@@ -475,6 +483,7 @@ Run `npm test -- test/dh-776-node-policy.test.mjs` in the builder checkout to se
 - [docs/decision-record.md](decision-record.md): why it is built this way.
 - [docs/designs/DH-2-backlog.md](designs/DH-2-backlog.md): how the backlog and its gates work in detail.
 - [docs/testing.md](testing.md): working on this repository's tests. Its `npm test` runs the files named `*.test.mjs` under `test/`, and `npm test -- <file>...` only the existing `*.test.mjs` files it names, wherever they are; helpers and fixtures may live there too. Each test may run for at most 30 minutes; a test that does not settle by then fails, and its file's other tests still run.
+- [Checking new reports in a lane](guide/lane-reports.md) explains when a full pass on the starting commit covers unchanged code.
 - This repository’s [changed tier](testing.md#the-changed-tier) runs the quick tier (unless it already passed on the tree), changed test files, direct importers of changed source modules and mapped documentation, help and shipped-text readers. It uses a committed diff from the run's last proven whole-suite head, else its last passing changed-tier head, else the newest merged integration commit, else its claim baseline, and falls back to the whole suite when the base or diff is unusable, or when the whole selection is more than two thirds of the suite. The lane check covers dependencies outside the map.
 - [Python and Go fixture checks](guide/getting-started.md#python-and-go-fixture-checks) exercise native test commands through installed Hornbook check gates.
 - This repository's `npm test -- test/<file>.test.mjs` runs only the files it names, and the whole suite runs its quick source scans first and stops when one fails. A launch is confirmed within 5 minutes and a status read is given 60 seconds, because the machine is busy as a rule; [docs/testing.md](testing.md#time-limits-on-a-busy-machine) gives the rules for time limits.

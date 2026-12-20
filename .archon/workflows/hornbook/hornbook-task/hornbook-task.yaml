@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.699 06bc6e20cffb33476171af700ba1a6b37f1614f012fbc881c89d177ab78af4f9
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.700 40435797070ba14cf8378cfcca63d9ea3b13bfef5256b4eb0469b2e5ffe83d48
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-task "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs run-message "$ARTIFACTS_DIR" "$ARGUMENTS"
       node .archon/workflows/hornbook/.shared/gate.mjs jev-ready "$ARTIFACTS_DIR"
@@ -56,7 +56,7 @@ nodes:
 
         If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision. For code and tests only, even small fixes, always keep one current secret-free example there with any evidence. Name a file or helper, the simpler option taken or rejected and why. Update in place.
 
-        Declare a file the project keeps after the run (a mockup, a report) in `$ARTIFACTS_DIR/deliverables.json`: `{"files": [<path under $ARTIFACTS_DIR>], "project": [<path committed here>]}`; hb copies it to `hb-deliverables/`.
+        In `$ARTIFACTS_DIR/deliverables.json` list relative artifact paths to keep, e.g. `{"files":["final.png","draft.png"],"previews":["final.png"]}`. Use `project` for committed paths. Preview only finished media for the operator. Exclude private drafts, reference inputs and recordings without consent.
 
         Previous iteration: $LOOP_PREV_OUTPUT
 
@@ -696,7 +696,7 @@ nodes:
 
       If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision. For code and tests only, even small fixes, always keep one current secret-free example there with any evidence. Name a file or helper, the simpler option taken or rejected and why. Update in place.
 
-      Declare a file the project keeps after the run (a mockup, a report) in `$ARTIFACTS_DIR/deliverables.json`: `{"files": [<path under $ARTIFACTS_DIR>], "project": [<path committed here>]}`; hb copies it to `hb-deliverables/`.
+      In `$ARTIFACTS_DIR/deliverables.json` list relative artifact paths to keep, e.g. `{"files":["final.png","draft.png"],"previews":["final.png"]}`. Use `project` for committed paths. Preview only finished media for the operator. Exclude private drafts, reference inputs and recordings without consent.
 
       Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read the latest file in `$ARTIFACTS_DIR/reviews/`.
 
@@ -1105,7 +1105,7 @@ nodes:
 
       If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision. For code and tests only, even small fixes, always keep one current secret-free example there with any evidence. Name a file or helper, the simpler option taken or rejected and why. Update in place.
 
-      Declare a file the project keeps after the run (a mockup, a report) in `$ARTIFACTS_DIR/deliverables.json`: `{"files": [<path under $ARTIFACTS_DIR>], "project": [<path committed here>]}`; hb copies it to `hb-deliverables/`.
+      In `$ARTIFACTS_DIR/deliverables.json` list relative artifact paths to keep, e.g. `{"files":["final.png","draft.png"],"previews":["final.png"]}`. Use `project` for committed paths. Preview only finished media for the operator. Exclude private drafts, reference inputs and recordings without consent.
 
       Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read the latest file in `$ARTIFACTS_DIR/reviews/`.
 
@@ -1515,7 +1515,7 @@ nodes:
 
       If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision. For code and tests only, even small fixes, always keep one current secret-free example there with any evidence. Name a file or helper, the simpler option taken or rejected and why. Update in place.
 
-      Declare a file the project keeps after the run (a mockup, a report) in `$ARTIFACTS_DIR/deliverables.json`: `{"files": [<path under $ARTIFACTS_DIR>], "project": [<path committed here>]}`; hb copies it to `hb-deliverables/`.
+      In `$ARTIFACTS_DIR/deliverables.json` list relative artifact paths to keep, e.g. `{"files":["final.png","draft.png"],"previews":["final.png"]}`. Use `project` for committed paths. Preview only finished media for the operator. Exclude private drafts, reference inputs and recordings without consent.
 
       Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read the latest file in `$ARTIFACTS_DIR/reviews/`.
 
@@ -1662,7 +1662,7 @@ nodes:
     bash: |
       set -euo pipefail
       node .archon/workflows/hornbook/.shared/gate.mjs implement-complete "$ARTIFACTS_DIR" final 15
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.699 06bc6e20cffb33476171af700ba1a6b37f1614f012fbc881c89d177ab78af4f9
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.700 40435797070ba14cf8378cfcca63d9ea3b13bfef5256b4eb0469b2e5ffe83d48
       node .archon/workflows/hornbook/.shared/gate.mjs commits "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs rounds-ok "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs checks "$ARTIFACTS_DIR" final-gate --reuse

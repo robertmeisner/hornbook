@@ -191,7 +191,12 @@ export function boundaryExec(root, args, timeout = 30000, state) {
   return spawnSync(cmd.bin, cmd.args, { env: cmd.env, timeout, killSignal: 'SIGKILL', encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, windowsHide: true });
 }
 
+function requireProcFd() {
+  if (!fs.existsSync('/proc/self/fd')) throw new Error('the step boundary requires /proc/self/fd');
+}
+
 export function probeBoundary() {
+  requireProcFd();
   const root = fs.mkdtempSync(path.join(process.env.HB_TEST_TMP || '/tmp', 'hb-step-boundary-probe-'));
   try {
     rootLayout(root);
@@ -418,6 +423,7 @@ export function finishBoundary(boundary, outcome) {
 
 export function safeBoundaryFile(root, parts, limit = 1024 * 1024, identities) {
   if (parts.some((p) => !p || p === '.' || p === '..' || p.includes('/'))) throw new Error('invalid protected artifact path');
+  requireProcFd();
   const { O_RDONLY, O_NOFOLLOW, O_DIRECTORY, O_NONBLOCK } = fs.constants;
   const dirs = [];
   try {

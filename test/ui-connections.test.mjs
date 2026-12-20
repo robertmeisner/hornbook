@@ -4,6 +4,9 @@
 // detail's link back and the chosen task are checked on one fixture project served over loopback.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import http from 'node:http';
+import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
+import { withPage } from '../src/ui-inspect.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -341,10 +344,10 @@ function at(box, x, y, r) {
 const near = (actual, expected, what) => assert.ok(Math.abs(actual - expected) <= 1e-9 * Math.max(1, Math.abs(expected)), `${what}: ${actual} is not ${expected}`);
 const nearAll = (actual, expected, what) => expected.forEach((v, i) => near(actual[i], v, `${what}[${i}]`));
 
-test('the Connections body carries one inline script, keyboard buttons for Zoom in, Zoom out and Fit, and no selection line but a hidden live region', () => {
+test('the Connections body carries one inline script, keyboard buttons for Zoom in, Zoom out, Fit and Read, and no selection line but a hidden live region', () => {
   const { body } = render(FOCUS_TASKS);
   assert.deepEqual(body.match(/<script\b[^>]*>/g), ['<script>'], 'exactly one script, with no src');
-  for (const name of ['Zoom in', 'Zoom out', 'Fit']) assert.match(body, new RegExp(`<button type="button"[^>]*>${name}</button>`), `${name} is a button the keyboard reaches`);
+  for (const name of ['Zoom in', 'Zoom out', 'Fit', 'Read']) assert.match(body, new RegExp(`<button type="button"[^>]*>${name}</button>`), `${name} is a button the keyboard reaches`);
   assert.ok(!body.includes('conn-selection') && !body.includes('conn-open'), 'DH-2369: no selection line above the diagram');
   assert.match(body, /<p class="conn-chosen sr-only" aria-live="polite"><\/p>/, 'a visually hidden polite live region, empty until a task is chosen');
   assert.ok(!body.includes('conn-name'), 'no separate name span');
@@ -823,14 +826,14 @@ test('DH-1566: a selected path\'s compact Done and Closed cards show their statu
 });
 
 // DH-1481 criterion 1: finished tasks hidden, named on the one notice line (DH-2371 took the console note away).
-test('DH-1481: one toolbar holds the legend and the three zoom buttons, under at most one muted notice', () => {
+test('DH-1481: one toolbar holds the legend and the four zoom buttons, under at most one muted notice', () => {
   const { body } = render(HISTORY);
   assert.ok(!body.includes('<p class="lead">'), 'no lead paragraph');
   assert.equal((body.match(/class="conn-toolbar"/g) ?? []).length, 1, 'one toolbar');
   const doc = parse(body.replace(/<script>[\s\S]*?<\/script>/, ''));
   const [toolbar] = doc.querySelectorAll('.conn-toolbar');
   assert.equal(toolbar.querySelectorAll('.conn-legend').length, 1, 'the legend is in the toolbar');
-  assert.deepEqual(toolbar.querySelectorAll('.conn-zoom').map((b) => b.getAttribute('data-zoom')), ['in', 'out', 'fit'], 'Zoom in, Zoom out and Fit are in it');
+  assert.deepEqual(toolbar.querySelectorAll('.conn-zoom').map((b) => b.getAttribute('data-zoom')), ['in', 'out', 'fit', 'read'], 'Zoom in, Zoom out, Fit and Read are in it');
   assert.equal(doc.querySelectorAll('.conn-selection').length, 0, 'DH-2369: and no selection line');
   for (const cls of ['.conn-legend', '.conn-zoom']) assert.equal(doc.querySelectorAll(cls).length, toolbar.querySelectorAll(cls).length, `no ${cls} outside it`);
   const above = body.slice(0, body.indexOf('<div class="conn-scroll">'));
@@ -1100,4 +1103,86 @@ test('DH-1681: a crowded status spreads into further columns under its one headi
   assert.ok(heads[1].x > Math.max(...xs) && card(body, 'DH-9').x === heads[1].x, `CLOSED at ${heads[1].x} stands right of every Done column`);
   const all = [...done.map((t) => t.id), 'DH-1', 'DH-9'].map((id) => ({ id, ...card(body, id) }));
   for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) assert.ok(!overlap(a, b), `${a.id} and ${b.id} do not overlap`);
+});
+
+test('DH-2462: Read centres a visible card without choosing it and Fit restores the overview', () => {
+  assert.doesNotMatch(render([]).body, /data-zoom="read"/);
+  const { svg, button, box, node } = live(inColumns(7));
+  const read = button('read');
+  assert.ok(read, 'Read is available on the diagram');
+  fire(read, 'click');
+  const [x, y] = placeOf(node('DH-1'));
+  const r = svg.getBoundingClientRect();
+  nearAll(at(box(), RECT.left + RECT.width / 2, RECT.top + RECT.height / 2, r), [x + NODE_W / 2, y + NODE_H / 2], 'nearest visible card');
+  assert.ok(rendered(svg, box()) >= 1);
+  assert.equal(svg.classList.contains('has-selection'), false);
+  fire(button('fit'), 'click');
+  const overview = box();
+  fire(read, 'click');
+  assert.ok(rendered(svg, box()) >= 1);
+  fire(button('fit'), 'click');
+  nearAll(box(), overview, 'overview restored');
+});
+
+test('DH-2462: keyboard Read keeps the selected path and shows the card clear of the pane', async (t) => {
+  const { binary, reason } = findBrowser();
+  if (!binary) return t.skip(reason);
+  const tasks = Array.from({ length: 23 }, (_, i) => ({
+    id: 'DH-' + (i + 1), title: 'Review delivery options', stage: NINE[i % 7], dependencies: i ? ['DH-' + i] : [],
+  }));
+  const page = shell([], project, 'tasks', render(tasks, { selected: 'DH-21' }).body, { views: [TASKS_VIEW] });
+  const server = http.createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(page); });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const browser = await openBrowser(binary);
+  t.after(() => browser.close());
+  for (const width of [1440, 390]) for (const value of ['light', 'dark']) {
+    const features = [{ name: 'prefers-color-scheme', value }];
+    await withPage(browser, 'http://127.0.0.1:' + server.address().port, { width, features }, async ({ evaluate, sessionId }) => {
+      const before = await evaluate(`(() => {
+        const q = s => document.querySelector(s);
+        q('[data-zoom=fit]').click();
+        const read = q('[data-zoom=read]');
+        read?.focus();
+        return [read?.innerText, q('.conn-graph').getAttribute('viewBox'), q('.selected.node .node-title').getScreenCTM().a];
+      })()`);
+      assert.equal(before[0], 'Read');
+      assert.ok(before[2] < 1);
+      for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }, sessionId);
+      const result = await evaluate(`(() => {
+        const q = s => document.querySelector(s), rect = s => q(s).getBoundingClientRect();
+        const card = rect('.node.selected .node-box'), title = q('.node.selected .node-title');
+        const view = rect('.conn-scroll'), pane = rect('.task-pane'), read = q('[data-zoom=read]');
+        const button = read.getBoundingClientRect();
+        const state = {
+          id: q('.node.selected').dataset.id, pixels: parseFloat(getComputedStyle(title).fontSize) * title.getScreenCTM().a,
+          inside: card.left >= view.left && card.right <= view.right && card.top >= view.top && card.bottom <= view.bottom,
+          clear: innerWidth <= 760 || card.right <= pane.left,
+          focus: document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2) === read && read.matches(':focus-visible') && getComputedStyle(read).outlineStyle !== 'none',
+          fits: rect('.conn-bar').right <= innerWidth && rect('[data-zoom=in]').top === button.top
+        };
+        q('[data-zoom=fit]').click();
+        return {...state, fit: q('.conn-graph').getAttribute('viewBox')};
+      })()`);
+      assert.ok(result.pixels >= 12, JSON.stringify(result));
+      assert.deepEqual(result, { id: 'DH-21', pixels: result.pixels, inside: true, clear: true, focus: true, fits: true, fit: before[1] });
+    });
+  }
+});
+
+test('DH-2462: Read reaches visible cards panned below a short SVG without selecting one', () => {
+  const view = { ...RECT, width: 1120, height: 600 };
+  const { scroll, svg, node, box, button } = live(inColumns(7), {}, view, session(), 1440);
+  fire(scroll, 'pointerdown', { clientY: 100 });
+  fire(scroll, 'pointermove', { clientY: 300 });
+  fire(scroll, 'pointerup', { clientY: 300 });
+  const r = svg.getBoundingClientRect(), [x, y] = placeOf(node('DH-4'));
+  const [, top] = onScreen(box(), x, y, r);
+  assert.ok(top > r.top + r.height && top + NODE_H < view.top + view.height);
+  assert.ok(rendered(svg, box()) < 1);
+  fire(button('read'), 'click');
+  assert.ok(rendered(svg, box()) >= 1, 'Read enlarges the visible card below the SVG');
+  nearAll(at(box(), view.left + view.width / 2, view.top + view.height / 2, r),
+    [x + NODE_W / 2, y + NODE_H / 2], 'middle card centred in the scroll viewport');
+  assert.equal(svg.classList.contains('has-selection'), false);
 });

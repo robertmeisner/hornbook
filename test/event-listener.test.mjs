@@ -155,3 +155,21 @@ test('recovery rejects a late queue result and revoked permission between pages'
   assert.equal(await replacement.poll(), 'stopped');
   assert.equal(trace.length, 3);
 });
+
+test('cycles retry a refused acknowledged page before signaling later work', async () => {
+  const { attach, host, ack, trace, seen } = await fixture('chat:retry');
+  const { queue, receive } = host;
+  host.queue = message => ({ ...queue(message), ack: ack() });
+  host.receive = () => { host.receive = receive; return false; };
+  const listener = await attach();
+  const first = appendEvent(project, needs).seq;
+  await listener.poll();
+  assert.deepEqual(seen, []);
+  const second = appendEvent(project, needs).seq;
+  await listener.poll();
+  assert.deepEqual(seen, [first]);
+  assert.equal(trace.length, 1);
+  assert.equal(await listener.poll(), 'confirmed');
+  assert.deepEqual(seen, [first, second]);
+  assert.equal(trace.length, 2);
+});

@@ -96,15 +96,20 @@ export async function attachListener({ project, consumer, thread, optIn }, host)
     return update(feed.file, record => {
       if (record?.owner !== owner || !pending?.receipt || ack?.receipt !== pending.receipt ||
           ack.project !== project || ack.thread !== thread || !allowed(health())) return false;
-      if (!feed.drain(pending.end, events => {
-        if (!allowed(health())) return false;
-        const result = host.receive(events);
-        return result === undefined || result === true;
-      })) return false;
-      checked = pending.end;
-      pending = null;
-      return true;
+      pending.acknowledged = true;
+      return drainAcknowledged();
     });
+  }
+
+  function drainAcknowledged() {
+    if (!feed.drain(pending.end, events => {
+      if (!allowed(health())) return false;
+      const result = host.receive(events);
+      return result === undefined || result === true;
+    })) return false;
+    checked = pending.end;
+    pending = null;
+    return true;
   }
 
   async function poll() {
@@ -113,6 +118,7 @@ export async function attachListener({ project, consumer, thread, optIn }, host)
       const state = health();
       heartbeat(state);
       if (!allowed(state)) return state;
+      if (pending?.acknowledged && drainAcknowledged()) return 'confirmed';
       if (pending) return 'queued';
       const { found, end } = feed.pending(actionable, checked);
       if (!found) {

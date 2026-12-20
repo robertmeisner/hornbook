@@ -18,6 +18,10 @@ function prepared(whole = false) {
   const p = fixture({ base: {
     'package.json': JSON.stringify({ scripts: { test: 'node trace.cjs', 'test:quick': 'node trace.cjs quick', 'test:changed': 'node trace.cjs changed' } }),
     'trace.cjs': `const fs = require('fs');
+if (process.argv[2] === 'quick') {
+  fs.writeFileSync(process.env.HB_TEST_RESULTS + '.expected', JSON.stringify(['test/q.test.mjs']));
+  if (!process.env.REPORT_MISSING) fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: 'test/q.test.mjs', status: 'passed' }]));
+}
 if (process.argv[2] === 'changed' && process.env.REPORT_WHOLE) {
   fs.writeFileSync(process.env.HB_CHANGED_WHOLE_SUITE, 'whole');
   fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify([{ id: 'test/a.test.mjs', status: 'passed' }]));
@@ -144,6 +148,28 @@ test('a genuine whole changed pass qualifies, uncertain base or fresh evidence c
     assert.throws(() => laneLand(project, { actor: COORD }), /checks did not pass/);
     assert.equal(originMain(p), base.head);
   };
+  const repeat = () => reportProof(project, checked, head, 'test', closedLanes, true);
+  assert.ok(repeat());
+  const results = c => path.join(project, path.dirname(c.output), c.timing.results);
+  const whole = results(prior.result.records[0]), quick = results(checked.result.records[0]);
+  const original = read(whole);
+  for (const replacement of [[], [{ ...original[0], status: 'failed' }], [{ id: 'other', status: 'passed' }]]) {
+    write(whole, replacement);
+    assert.equal(proof(), null);
+    assert.equal(repeat(), null);
+  }
+  refused();
+  write(whole, original);
+  const plan = read(quick + '.expected');
+  fs.unlinkSync(quick + '.expected');
+  assert.equal(repeat(), null);
+  write(quick + '.expected', plan);
+  const passed = read(quick);
+  fs.unlinkSync(quick);
+  assert.equal(repeat(), null);
+  refused();
+  write(quick, passed);
+  assert.ok(repeat());
   write(policy, { ...tiers, afterFix: { test: 'changed contract' } });
   refused();
   write(policy, tiers);
@@ -175,5 +201,17 @@ test('reader failure and a moved review each stop a report landing', () => {
   pass(laneCheck(project));
   assert.ok(read(current).result.reportBase);
   assert.throws(() => laneLand(project, { actor: COORD }), /reviewed head is now/);
+  assert.equal(originMain(p), base.head);
+});
+
+test('a quick plan without results stops focused checks before readers run', () => {
+  const { project, p, base, trace } = prepared();
+  process.env.REPORT_MISSING = '1';
+  let checked;
+  try { checked = laneCheck(project); } finally { delete process.env.REPORT_MISSING; }
+  assert.equal(checked.ok, false);
+  assert.deepEqual(trace(), ['setup', 'quick']);
+  assert.match(checked.lines.join('\n'), /missing quick results/);
+  assert.throws(() => laneLand(project, { actor: COORD }), /checks did not pass/);
   assert.equal(originMain(p), base.head);
 });

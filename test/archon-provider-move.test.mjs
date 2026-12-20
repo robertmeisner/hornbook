@@ -1,5 +1,5 @@
 // DH-1152: Archon engines and their compatible providers side by side. The 0.14.0 legacy engine keeps the effective
-// ARCHON_HOME; another pinned engine (the lock's, 0.19.0 now) gets its own versioned home under it, with its own receipts, executables
+// ARCHON_HOME; another pinned engine (the lock's, 0.20.2 now) gets its own versioned home under it, with its own receipts, executables
 // and run state. Reads of today's spend, project inventories and a run's own route use both known homes.
 //
 // The ordinary cases below drive fake engines in-process. The rehearsal cases run the real checksum-verified engines and
@@ -346,7 +346,7 @@ const SOURCE = process.env.HB_TEST_SOURCE_STORE ?? storeDir();
 const sourceBin = (version) => (ASSET ? path.join(SOURCE, 'tools/archon', version, ASSET) : null);
 const have = (version) => Boolean(sourceBin(version) && fs.existsSync(sourceBin(version)) && fs.statSync(sourceBin(version)).size > 0);
 
-// The prepared protocol-6 provider receipts the pinned Archon ships beside its binary, and a protocol-3 0.14.0 receipt built
+// The prepared protocol-8 provider receipts the pinned Archon ships beside its binary, and a protocol-3 0.14.0 receipt built
 // from the repository's offline fixture. No executable or credential is needed: validation reads the receipt.
 function installProviders(home, version) {
   const dir = path.join(home, ...PROVIDER_RECEIPTS, 'provider-claude');
@@ -398,7 +398,7 @@ test('real engines: a shared home fails workflow validation on the provider prot
   const legacy = installProviders(base, '0.14.0');
   const candidate = installProviders(newHome, PIN);
   assert.deepEqual([legacy.tag, legacy.descriptor.protocol], ['v0.14.0', 3]);
-  assert.deepEqual([candidate.tag, candidate.descriptor.protocol], [`v${PIN}`, 6]);
+  assert.deepEqual([candidate.tag, candidate.descriptor.protocol], [`v${PIN}`, 8]);
   const before = [sha256(sourceBin('0.14.0')), sha256(sourceBin(PIN))];
   // Each engine validates against its own home.
   const legacyOk = validate(sourceBin('0.14.0'), base, project);
@@ -408,13 +408,13 @@ test('real engines: a shared home fails workflow validation on the provider prot
   // On the shared (legacy) home the protocol-3 receipt is not compatible with the pinned engine: the red case.
   const shared = validate(sourceBin(PIN), base, project);
   assert.equal(shared.ok, false, shared.output);
-  assert.match(shared.output, /uses protocol 3, but this Archon requires protocol 6/i);
+  assert.match(shared.output, /uses protocol 3, but this Archon requires protocol 8/i);
   assert.match(shared.output, /WARNING \[provider\].*not installed/i);
   // Rollback selects 0.14.0 again; both stores keep their verified receipt and neither binary changed.
   const rolledBack = validate(sourceBin('0.14.0'), base, project);
   assert.ok(rolledBack.ok, rolledBack.output);
   assert.ok(validate(sourceBin(PIN), newHome, project).ok);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(newHome, ...PROVIDER_RECEIPTS, 'provider-claude/receipt.json'), 'utf8')).descriptor.protocol, 6);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(newHome, ...PROVIDER_RECEIPTS, 'provider-claude/receipt.json'), 'utf8')).descriptor.protocol, 8);
   assert.deepEqual(before, [sha256(sourceBin('0.14.0')), sha256(sourceBin(PIN))]);
   fs.rmSync(root, { recursive: true, force: true });
 });

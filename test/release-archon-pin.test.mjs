@@ -16,6 +16,8 @@ const pin = readJson(path.join(repoRoot, 'hornbook.lock.json')).components.archo
 test('a normal build with the repository Archon pin records its exact locked commit, and the protected recheck accepts that tool', async () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'archon-pin-'));
   try {
+    assert.equal(readJson(path.join(repoRoot, 'profiles/default/hornbook.json')).components.archon.source.constraint, '0.20.2');
+    assert.deepEqual(pin, readJson(path.join(repoRoot, 'test/fixtures/archon/engines.json')).candidate);
     const { archon, ...others } = OFFLINE_COMPONENTS;
     assert.equal(archon, null, 'the default profile lists Archon');
     writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', extends: 'hb:default', components: { ...others, workflows: { shared: {} }, 'skill-stand-ins': skillsComponent(path.join(dir, 'skill-stand-ins'), ['ponytail']) } });
@@ -31,6 +33,6 @@ test('a normal build with the repository Archon pin records its exact locked com
       platform: 'linux-x64', enforce: () => true,
     });
     assert.equal(decision.available, false);
-    assert.doesNotMatch(decision.reason, /Archon 0\.19\.0 is required/);
+    assert.match(decision.reason, /matching installed Archon 0\.20\.2 Claude provider is required/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

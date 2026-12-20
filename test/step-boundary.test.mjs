@@ -3,6 +3,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { preparedProviderHome, preparedProviderReceipt } from './archon-fixtures.mjs';
+import { sharedWorkflowFile } from '../src/names.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { commitOnTaskBranch, fixtures, git, task, writeJsonFile } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeWorkflows } from './release-fixture.mjs';
@@ -29,6 +31,43 @@ const tool = JSON.parse(fs.readFileSync(path.join(ROOT, 'hornbook.lock.json'))).
 // The tool as a build records it in release.json (src/build.mjs), not the whole locked entry.
 const builtTool = { version: tool.version, assets: tool.assets, bin: { 'linux-x64': tool.assets['linux-x64'].name }, repo: tool.source.repo, tag: tool.tag, commit: tool.commit };
 const model = 'gpt-5.4';
+
+test('protected admission checks both protocol 8 providers against the staged Archon release', {
+  skip: process.platform !== 'linux' || process.arch !== 'x64' ? 'protected rechecks require Linux x64' : false,
+}, () => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'protected-pin-'));
+  const env = { HB_HOME: root, ARCHON_HOME: root, HB_STEP_BOUNDARY_CODEX_HOME: root,
+    HB_STEP_BOUNDARY_CODEX_BIN: process.execPath, HB_STEP_BOUNDARY_CLAUDE_BIN: process.execPath,
+    HB_STEP_BOUNDARY_ANTHROPIC_API_KEY: `sk-ant-${'k'.repeat(40)}` };
+  writeJsonFile(root, 'auth.json', { OPENAI_API_KEY: 'synthetic-dedicated' });
+  const gate = sharedWorkflowFile(root, 'gate.mjs');
+  fs.mkdirSync(path.dirname(gate), { recursive: true });
+  fs.symlinkSync(path.join(SOURCE, '.shared/gate.mjs'), gate);
+  const source = preparedProviderHome('0.20.2');
+  const tools = path.join(storeDir(env), 'tools/archon');
+  fs.mkdirSync(tools, { recursive: true });
+  fs.symlinkSync(source, path.join(tools, '0.20.2'));
+  const plugins = path.join(engineHome('0.20.2', env), 'plugins');
+  fs.mkdirSync(plugins, { recursive: true });
+  for (const provider of ['codex', 'claude']) {
+    const name = `archon-provider-${provider}`;
+    fs.symlinkSync(path.join(source, 'plugins', name), path.join(plugins, name));
+    const receipt = JSON.parse(fs.readFileSync(preparedProviderReceipt('0.20.2', provider)));
+    const dir = path.join(plugins, 'installed', receipt.id);
+    writeJsonFile(dir, 'receipt.json', receipt);
+    const admit = () => boundaryAdmission({ release: { tools: { archon: builtTool } }, releaseDir: root,
+      steps: [{ node: 'review', provider }], env, enforce: () => true });
+    const ready = admit();
+    assert.equal(ready.available, true, ready.reason);
+    receipt.descriptor.protocol = 6;
+    writeJsonFile(dir, 'receipt.json', receipt);
+    assert.match(admit().reason, /provider is required/);
+    receipt.descriptor.protocol = 8;
+    receipt.files.find((f) => f.path === name).sha256 = sha256('changed');
+    writeJsonFile(dir, 'receipt.json', receipt);
+    assert.match(admit().reason, /provider is required/);
+  }
+});
 
 test('protected admission refuses an ordinary profile, unsupported providers and unsupported platforms', () => {
   const home = fs.mkdtempSync(path.join(TEST_TMP, 'ordinary-'));
@@ -214,7 +253,7 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
 
 function installRuntime(root, metered) {
   const archonBase = path.join(root, 'archon');
-  // The pinned engine (0.19.0) keeps its providers in its own home, which both routes below resolve (DH-1152, DH-1144).
+  // The pinned engine (0.20.2) keeps its providers in its own home, which both routes below resolve (DH-1152, DH-1144).
   const archonHome = engineHome(tool.version, { ARCHON_HOME: archonBase });
   const hbHome = path.join(root, 'hb-home');
   const binary = path.join(hbHome, '.hornbook/tools/archon', tool.version, tool.assets['linux-x64'].name);

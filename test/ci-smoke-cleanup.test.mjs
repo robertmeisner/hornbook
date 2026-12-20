@@ -13,7 +13,7 @@ for (const outcome of ['success', 'failed step', 'failed step and cleanup']) {
     fs.writeFileSync(record, 'keep');
     fs.chmodSync(neighbor, 0o555);
     const mode = fs.statSync(neighbor).mode;
-    const { spawnSync } = cp;
+    const original = cp.spawnSync;
     const { rmSync } = fs;
     const { exit } = process;
     const { error } = console;
@@ -59,7 +59,7 @@ for (const outcome of ['success', 'failed step', 'failed step and cleanup']) {
       assert.equal(fs.statSync(neighbor).mode, mode);
       assert.equal(fs.readFileSync(record, 'utf8'), 'keep');
     } finally {
-      cp.spawnSync = spawnSync;
+      cp.spawnSync = original;
       fs.rmSync = rmSync;
       syncBuiltins();
       process.exit = exit;

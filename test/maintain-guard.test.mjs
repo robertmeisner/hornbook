@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { before, test } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
@@ -164,6 +165,9 @@ test('git-safe: an untracked file and a worktree commit on no remote-tracking br
 });
 
 test('attribution and keep: a folder outside every root is dropped, one that passes all five is kept with each proof', () => {
+  const tmp = path.join(fx.root, 'tmp');
+  assert.equal(os.tmpdir(), tmp);
+  for (const key of ['TMPDIR', 'TEMP', 'TMP']) assert.equal(process.env[key], tmp, key);
   const kept = [fx.dir(fx.p.old), fx.dir(fx.p.session), fx.dir(fx.p.archonRun)];
   const result = run([pathDraft(fx.dir(fx.p.outside)), pathDraft(fx.dir(fx.p.otherSession), 'agentTemp'),
     pathDraft(fx.project), ...kept.map((t) => pathDraft(t)), pathDraft(fx.p.gitTemp, 'gitTemp')]);

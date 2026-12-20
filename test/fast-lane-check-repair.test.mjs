@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { archonCommand } from './fixture-archon-command.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const gate = path.resolve('components/workflows/.shared/gate.mjs');
@@ -108,10 +109,7 @@ test('a failed quick check goes to the next fast-lane try with its output', () =
 
 // The final stop after the last try; with node states, a stand-in Archon answers them as test/implement-complete.test.mjs does.
 const finalStop = (nodes) => {
-  const stub = path.join(TEST_TMP, 'archon-stub.mjs');
-  write(stub, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify({ nodes }))});\n`);
-  fs.chmodSync(stub, 0o755);
-  const extra = nodes ? { WORKFLOW_ID: 'run1', HB_ARCHON: stub } : {};
+  const extra = nodes ? archonCommand(TEST_TMP, { nodes }) : {};
   return spawnSync(process.execPath, [gate, 'implement-complete', dir, 'final', '5'], { cwd: repo, env: { ...env, ...extra }, encoding: 'utf8', windowsHide: true });
 };
 

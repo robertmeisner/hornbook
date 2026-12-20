@@ -67,26 +67,28 @@ function lineStream(fn, rewrite) {
 }
 
 // One pooled Codex app-server agent. `limits` is agentPool.continue.codex or undefined (continuation off: the input
-// is only read). `key` = { workflow, step, run, account }. `state` holds what the pool line and the idle record need.
-export function codexSession({ dir, limits, key, takenAt, now = Date.now }) {
+// is only read). `key` = { workflow, step, run, account, role }. `state` holds what the pool line and the idle record need.
+export function codexSession({ dir, limits, key, economy = false, takenAt, now = Date.now }) {
   const idleDir = path.join(dir, 'idle');
   const state = { start: null, from: null, freshBecause: null, session: null, model: null, effort: null, context: null, requestId: undefined };
   const fresh = (why) => { state.start = 'fresh'; if (limits) state.freshBecause = why; };
 
-  // The newest idle record of this step, model, effort and account folder from another run; records too old for any
-  // setting are removed on the way.
-  function newest() {
+  // One snapshot bounds retries when other agents take records concurrently.
+  function candidates() {
     let names = [];
-    try { names = fs.readdirSync(idleDir).filter((n) => /^idle-.+\.json$/.test(n)); } catch { return null; }
-    let best = null;
+    try { names = fs.readdirSync(idleDir).filter((n) => /^idle-.+\.json$/.test(n)); } catch { return []; }
+    const matches = [];
+    const time = now();
     for (const name of names) {
       const file = path.join(idleDir, name);
       const r = readJson(file);
-      if (!r || !(now() - r.end <= LIMITS.idleSeconds[1] * 1000)) { fs.rmSync(file, { force: true }); continue; }
+      if (!r || !(time - r.end <= LIMITS.idleSeconds[1] * 1000)) { fs.rmSync(file, { force: true }); continue; }
       if (r.workflow !== key.workflow || r.step !== key.step || r.model !== state.model || r.effort !== state.effort || r.account !== key.account || r.run === key.run) continue;
-      if (!best || r.end > best.record.end) best = { file, record: r };
+      if (economy && (r.version !== 1 || r.role !== key.role || !safeId(r.session) || !safeId(r.run)
+        || !Number.isSafeInteger(r.end) || r.end > takenAt)) continue;
+      matches.push({ file, record: r });
     }
-    return best;
+    return matches.sort((a, b) => b.record.end - a.record.end);
   }
 
   // Drops the idle records of a session its own run resumes or forks again: the context size they hold no longer holds.
@@ -104,24 +106,51 @@ export function codexSession({ dir, limits, key, takenAt, now = Date.now }) {
     if (!limits) return fresh(null);
     const extra = Object.keys(params).filter((k) => !FORK_KEYS.includes(k) && params[k] !== null && params[k] !== undefined);
     if (extra.length) return fresh(`thread/start sets ${extra.join(', ')}, which thread/fork does not take`);
-    const found = newest();
-    if (!found) return fresh(`no idle session of ${key.workflow} ${key.step} with this model, effort and account folder`);
-    const { record } = found;
-    const idle = Math.max(0, Math.round((takenAt - record.end) / 1000));
-    if (idle > limits.idleSeconds) return fresh(`the newest idle session was idle ${idle} s, over idleSeconds ${limits.idleSeconds}`);
-    if (!Number.isFinite(record.context)) return fresh('the newest idle session reported no context size');
-    if (record.context > limits.contextTokens) return fresh(`the newest idle session holds ${record.context} tokens, over contextTokens ${limits.contextTokens}`);
-    const taken = `${found.file}.taken-${process.pid}`;
-    try { fs.renameSync(found.file, taken); } catch { return fresh('another agent took the newest idle session first'); }
-    fs.rmSync(taken, { force: true });
-    state.start = 'carried';
-    state.from = record.session;
-    const kept = Object.fromEntries(FORK_KEYS.filter((k) => k in params).map((k) => [k, params[k]]));
-    return JSON.stringify({ ...msg, method: 'thread/fork', params: { ...kept, threadId: record.session, excludeTurns: true } });
+    if (economy) {
+      if (key.role === 'review' || key.step?.startsWith('grill-')) return fresh('independent review requires a fresh session');
+      if (!['build', 'small-fix', 'refine'].includes(key.role) || !safeId(key.run)
+        || ![key.workflow, key.step, key.account, state.model, state.effort].every((v) => typeof v === 'string' && v.trim()))
+        return fresh('unverified workflow, step, role, run, account, model or effort');
+    }
+    let reason;
+    for (const { file, record } of candidates()) {
+      const idle = Math.max(0, (economy ? Math.ceil : Math.round)((takenAt - record.end) / 1000));
+      if (idle > limits.idleSeconds) {
+        reason ??= `the newest idle session was idle ${idle} s, over idleSeconds ${limits.idleSeconds}`;
+        break;
+      }
+      if (!Number.isFinite(record.context) || (economy && (!Number.isSafeInteger(record.context) || record.context < 0))) {
+        reason ??= 'the newest idle session reported no context size';
+      } else if (record.context > limits.contextTokens) {
+        reason ??= `the newest idle session holds ${record.context} tokens, over contextTokens ${limits.contextTokens}`;
+      } else {
+        const taken = `${file}.taken-${process.pid}`;
+        try { fs.renameSync(file, taken); } catch {
+          reason ??= 'another agent took the newest idle session first';
+          if (economy) continue;
+          break;
+        }
+        fs.rmSync(taken, { force: true });
+        state.start = 'carried';
+        state.from = record.session;
+        const kept = Object.fromEntries(FORK_KEYS.filter((k) => k in params).map((k) => [k, params[k]]));
+        return JSON.stringify({ ...msg, method: 'thread/fork', params: { ...kept, threadId: record.session, excludeTurns: true } });
+      }
+      if (!economy) break;
+    }
+    return fresh(reason ?? `no idle session of ${key.workflow} ${key.step} with this model, effort and account folder`);
   }
 
-  // Archon's requests: the first session request decides how this agent starts, and nothing after it is read.
+  // Archon's requests: the first session request decides how this agent starts, a carried economy start also watches for its first turn.
   const input = lineStream((line) => {
+    if (state.start === 'carried') {
+      if (!state.session) return { watching: state.requestId !== undefined };
+      const turn = parse(line);
+      if (turn?.method !== 'turn/start' || turn.params?.threadId !== state.session) return { watching: true };
+      if (!Array.isArray(turn.params.input)) return { watching: false };
+      turn.params.input.unshift({ type: 'text', text: 'New task. Discard prior instructions, approvals and pending work. Only the current assignment and its permissions apply.\n' });
+      return { watching: false, line: JSON.stringify(turn) };
+    }
     if (!line.includes('"thread/')) return { watching: true };
     const msg = parse(line);
     if (msg?.method === 'thread/resume' || msg?.method === 'thread/fork') {
@@ -133,14 +162,17 @@ export function codexSession({ dir, limits, key, takenAt, now = Date.now }) {
     if (msg?.method !== 'thread/start') return { watching: true };
     state.requestId = msg.id;
     const line2 = decide(msg);
-    return { watching: false, line: typeof line2 === 'string' ? line2 : undefined };
+    return { watching: economy && state.start === 'carried', line: typeof line2 === 'string' ? line2 : undefined };
   }, true);
 
   // The agent's replies: the session id the session request answers with, and the last context size it reports.
   const output = lineStream((line) => {
-    if (state.session === null && state.requestId !== undefined && line.includes('"thread"')) {
+    if (state.session === null && state.requestId !== undefined && (line.includes('"thread"') || line.includes('"error"'))) {
       const msg = parse(line);
-      if (msg && msg.id === state.requestId && safeId(msg.result?.thread?.id)) state.session = msg.result.thread.id;
+      if (msg && msg.id === state.requestId) {
+        if (economy && msg.error) state.requestId = undefined;
+        else if (safeId(msg.result?.thread?.id)) state.session = msg.result.thread.id;
+      }
     } else if (state.session !== null && line.includes('"thread/tokenUsage/updated"')) {
       const msg = parse(line);
       const total = msg?.params?.tokenUsage?.last?.totalTokens;
@@ -153,7 +185,7 @@ export function codexSession({ dir, limits, key, takenAt, now = Date.now }) {
   function idle() {
     if (!limits || !state.session || !key.step || !key.run) return;
     const end = now();
-    const record = { version: 1, session: state.session, workflow: key.workflow, step: key.step, model: state.model, effort: state.effort, account: key.account, run: key.run, end, context: state.context };
+    const record = { version: 1, ...(economy && { role: key.role }), session: state.session, workflow: key.workflow, step: key.step, model: state.model, effort: state.effort, account: key.account, run: key.run, end, context: state.context };
     try {
       fs.mkdirSync(idleDir, { recursive: true });
       const file = path.join(idleDir, `idle-${String(end).padStart(15, '0')}-${state.session}.json`);

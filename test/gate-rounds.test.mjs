@@ -95,6 +95,18 @@ function stubArchon(dir, source) {
 }
 const runDetail = (nodes) => `process.stdout.write(${JSON.stringify(JSON.stringify({ nodes }))});`;
 
+test('the Archon fixture only answers the requested run under a path with spaces', () => {
+  const nodes = [{ nodeId: 'review-r1', state: 'failed' }];
+  const stub = stubArchon(tmp('run detail '), runDetail(nodes));
+  const env = { ...process.env, WORKFLOW_ID: 'run1', HB_ARCHON: stub };
+  const read = (id) => spawnSync(env.HB_ARCHON, ['workflow', 'get', id, '--verbose', '--json'],
+    { env, encoding: 'utf8', windowsHide: true });
+  const result = read('run1');
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { nodes });
+  assert.equal(read('other').status, 1, 'reject an unrelated run');
+});
+
 // A changed round: capture the head, save a review, and return it.
 function reviewed(cwd, n, verdict = 'changes', findings = []) {
   capture(cwd, n);

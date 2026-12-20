@@ -361,7 +361,7 @@ export function fileImprovements(project, { findings, config, jev = false, runTa
       const at = new Date().toISOString();
       if (out?.filed || out?.reason === 'duplicate') {
         appendFriction(project, [{ kind: 'filed', cause: f.cause, evidence: out.task, at, detail: out.filed ? 'filed' : 'duplicate' }]);
-        (out.filed ? res.filed : res.alreadyOpen).push({ cause: f.cause, task: out.task });
+        (out.filed ? res.filed : res.alreadyOpen).push({ cause: f.cause, task: out.task, ...(out.jevFallbackCause && { jevFallbackCause: out.jevFallbackCause }) });
         if (out.jevFallback) appendFriction(project, [{ kind: 'judged', cause: f.cause, evidence: f.cause, at, detail: 'jev-fallback:retrospective' }]);
       } else if (out?.reason === 'judged-task') {
         appendFriction(project, [{ kind: 'judged', cause: f.cause, evidence: f.cause, at, detail: `task:${out.task ?? 'none'}` }]);
@@ -384,7 +384,7 @@ function summaryLine(findings, res) {
   const head = res.errors.length ? `retrospective: failed: ${res.errors[0]}`
     : `retrospective: ${findings.length} finding(s)${findings.length ? `: ${findings.map((f) => f.cause).join(', ')}` : ''}`;
   return [head,
-    ...res.filed.map((x) => `filed ${x.task} for ${x.cause}`),
+    ...res.filed.map((x) => `filed ${x.task} for ${x.cause}${x.jevFallbackCause ? ` (${x.jevFallbackCause})` : ''}`),
     ...res.alreadyOpen.map((x) => `already open as ${x.task} (${x.cause})`),
     ...res.busy.map((c) => `${c} is being filed by another process`),
     ...res.upstream.map((p) => `upstream draft ${p}`)].join('; ');

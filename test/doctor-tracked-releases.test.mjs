@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { trackedReleasesWarning } from '../src/doctor-tracked-releases.mjs';
 import { hashFile, run, treeHash, writeFile, writeJson } from '../src/util.mjs';
 
 function fixture(state) {
@@ -63,4 +64,13 @@ test('legacy state ignores local copies, direct files, unrelated paths and the a
   assert.ok(!JSON.parse(doctor('--json')).warnings.some(advisory));
   track('r10/file');
   assert.match(JSON.parse(doctor('--json')).warnings.find(advisory) ?? '', /1 inactive release folder/);
+});
+
+test('no advice without Git index or a usable active release', () => {
+  assert.equal(trackedReleasesWarning(TEST_TMP, 'r1'), null);
+  const { cwd, track } = fixture('.hornbook');
+  track('old/file');
+  for (const active of [undefined, '', ' ', '..', 'r1/sub', 1]) {
+    assert.equal(trackedReleasesWarning(cwd, active), null);
+  }
 });

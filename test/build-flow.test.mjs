@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { once } from 'node:events';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +19,7 @@ const SHARED = '.archon/workflows/hornbook/.shared';
 const ID = ['-c', 'user.name=t', '-c', 'user.email=t@t'];
 
 // A git repository with the gate's shared files, and a run artifacts folder outside it.
-function mkRepo(name) {
+function mkRepo(name, runGate = (exe, args, options) => spawnSync(exe, args, { ...options, windowsHide: true })) {
   const repo = fs.mkdtempSync(path.join(TEST_TMP, `${name}-repo-`));
   const out = fs.mkdtempSync(path.join(TEST_TMP, `${name}-out-`));
   const git = (...a) => {
@@ -31,13 +32,36 @@ function mkRepo(name) {
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, typeof data === 'string' ? data : JSON.stringify(data));
   };
-  const gate = (args, { env = {}, input } = {}) => spawnSync(process.execPath, [GATE, ...args], { cwd: repo, encoding: 'utf8', windowsHide: true, input, env: { ...process.env, ...env } });
+  // These checks are tiny stand-ins. Killing a gate can strand a slot on hosts without /proc.
+  const gateEnv = (env) => ({ ...process.env, HB_HEAVY_CHECKS: '0', ...env });
+  const gate = (args, { env = {}, input } = {}) => {
+    const timeout = 60000;
+    const result = runGate(process.execPath, [GATE, ...args], {
+      cwd: repo, encoding: 'utf8', input, env: gateEnv(env), timeout, killSignal: 'SIGKILL',
+    });
+    if (result.error?.code === 'ETIMEDOUT') assert.fail(`${name}: gate ${args[0]} timed out after ${timeout} ms: ${result.stderr ?? ''}`);
+    if (result.error) throw result.error;
+    return result;
+  };
   git('init', '-q', '-b', 'main');
   fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n.harness/\n');
   git(...ID, 'commit', '-q', '--allow-empty', '-m', 'init');
   write(`${SHARED}/identity.json`, { release: 'r1' });
-  return { repo, out, git, write, gate, json: (f) => JSON.parse(fs.readFileSync(path.join(out, f), 'utf8')) };
+  return { repo, out, git, write, gate, gateEnv, json: (f) => JSON.parse(fs.readFileSync(path.join(out, f), 'utf8')) };
 }
+
+test('a silent gate stops at its deadline and names the operation', () => {
+  let now = 0;
+  const r = mkRepo('silent', (exe, args, options) => {
+    assert.equal(exe, process.execPath);
+    assert.deepEqual(args, [GATE, 'implement-complete', r.out]);
+    // Advance to the native spawn deadline, or the outer runner limit if unbounded.
+    now += options.timeout ?? 1800000;
+    return { status: null, error: Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
+  });
+  assert.throws(() => r.gate(['implement-complete', r.out]), /gate implement-complete.*60000 ms/);
+  assert.equal(now, 60000);
+});
 
 // Gives the repository an origin with a ledger branch and a stand-in for the task script's
 // `show DH-1 --ref origin/hb/backlog --json`. Returns a function that sets what the ledger holds for DH-1.
@@ -523,14 +547,25 @@ test('resume after a coordinator stop: an evaluation killed midway is judged aga
   const { r, onLedger, env, result, answer, runs, needed, hang, verdict } = stoppedRun('killed', [item]);
   onLedger('Split decision: one task.', { interpretations: [answer(item)] });
   fs.writeFileSync(hang, '');
-  const child = spawn(process.execPath, [GATE, 'implement-complete', r.out, 'final', '5'], { cwd: r.repo, env: { ...process.env, ...env(1) }, detached: true, stdio: 'ignore', windowsHide: true });
-  const exited = new Promise((resolve) => child.on('exit', resolve));
-  for (const end = Date.now() + 60000; !fs.existsSync(`${hang}.started`);) {
-    assert.ok(Date.now() < end, 'the checks did not start within 60 seconds');
-    await new Promise((resolve) => setTimeout(resolve, 20));
+  const child = spawn(process.execPath, [GATE, 'implement-complete', r.out, 'final', '5'], { cwd: r.repo, env: r.gateEnv({ ...env(1), HB_TEST_CHECK_GRACE_MS: '0' }), detached: true, stdio: 'ignore', windowsHide: true });
+  try {
+    for (const end = Date.now() + 60000; !fs.existsSync(`${hang}.started`);) {
+      assert.ok(Date.now() < end, 'implement-complete did not start the hanging check within 60 seconds');
+      assert.equal(child.exitCode ?? child.signalCode, null, 'implement-complete exited before the hanging check started');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null && child.pid) {
+      // Interrupt the evaluation and let its nested checks gate stop the detached check.
+      process.kill(-child.pid, 'SIGTERM');
+      const [, signal] = await once(child, 'exit', { signal: AbortSignal.timeout(60000) })
+        .catch((error) => {
+          process.kill(-child.pid, 'SIGKILL');
+          assert.fail(`waiting for implement-complete to exit: ${error.message}`);
+        });
+      assert.equal(signal, 'SIGTERM', 'implement-complete must be interrupted mid-check');
+    }
   }
-  process.kill(-child.pid, 'SIGKILL');
-  await exited;
   assert.deepEqual([verdict().blocked, verdict().message], [undefined, 'completion gates are still running']);
   // A result node read outside a resume names the pending stop, not the interim verdict.
   const retried = result();

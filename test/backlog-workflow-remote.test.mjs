@@ -159,7 +159,9 @@ test('a file URL with a trailing space refuses before pushing to the repository 
   absent(privateRepo, LEDGER);
 });
 
-test('a non-UTF-8 origin path cannot be mistaken for a distinct local repository', { skip: process.platform === 'win32' }, (t) => {
+test('a non-UTF-8 origin path cannot be mistaken for a distinct local repository', {
+  skip: process.platform === 'win32' || (process.platform === 'darwin' && 'APFS rejects non-UTF-8 symlink names with EILSEQ'),
+}, (t) => {
   const { root, project, privateRepo, publicRepo } = fixture();
   const prefix = path.join(root, 'alias-');
   const bytePath = Buffer.concat([Buffer.from(prefix), Buffer.from([0xff])]);

@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { git, readJson, sha256, storeDir, treeHash, walk, writeJsonAtomic } from './util.mjs';
+import { git, hashFile, readJson, sha256, storeDir, treeHash, walk, writeJsonAtomic } from './util.mjs';
 
 // In a Bun-compiled hb (scripts/build-hb-binary.mjs) every module's import.meta.url is the binary's entry under /$bunfs
 // (B:/~BUN on Windows, where the URL carries the tilde encoded as file:///B:/%7EBUN/), so hb's own files, the scripts it
@@ -71,13 +71,20 @@ function compute({ writeCache }) {
   const clean = head.ok && git(builderRoot, ...statusCommand, '--porcelain', '--', ...CODE).stdout.trim() === '';
   // Only the SOURCE paths this checkout holds: a builder without docs/guide/ has no HEAD:docs/guide id to ask for.
   const ids = tracked ? git(builderRoot, 'rev-parse', ...SOURCE.filter((p) => fs.existsSync(path.join(builderRoot, p))).map((p) => `HEAD:${p}`)) : null;
+  const digests = new Map();
+  const digest = file => {
+    if (!digests.has(file)) digests.set(file, hashFile(file));
+    return digests.get(file);
+  };
+  const version = readJson(path.join(builderRoot, 'package.json')).version;
+  const fingerprint = treeHash(builderRoot, listed(['bin', 'src', 'package.json']), digest);
+  const hostFingerprint = treeHash(builderRoot, listed(CODE), digest);
+  const sourceContent = treeHash(builderRoot, listed(SOURCE), digest);
   return {
-    version: readJson(path.join(builderRoot, 'package.json')).version,
-    fingerprint: treeHash(builderRoot, listed(['bin', 'src', 'package.json'])),
-    hostFingerprint: treeHash(builderRoot, listed(CODE)),
+    version, fingerprint, hostFingerprint,
     revision: clean ? head.stdout.trim() : null,
-    sourceContent: treeHash(builderRoot, listed(SOURCE)),
-    source: ids?.ok ? `git:${sha256(ids.stdout)}` : `files:${treeHash(builderRoot, listed(SOURCE))}`,
+    sourceContent,
+    source: ids?.ok ? `git:${sha256(ids.stdout)}` : `files:${sourceContent}`,
   };
 }
 

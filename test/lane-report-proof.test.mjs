@@ -33,7 +33,12 @@ fs.appendFileSync(process.env.LANE_CHECK_COUNTER, (process.argv[2] || 'full') + 
   write(path.join(shared, 'checks.json'), tiers.full);
   write(path.join(shared, 'check-setup.json'), [process.execPath, 'trace.cjs', 'setup']);
   const trace = () => fs.readFileSync(process.env.LANE_CHECK_COUNTER, 'utf8').trim().split('\n');
-  const stage = id => task(project, ['status', id, '--json'], { cli: true }).stage;
+  // Rollback reader: the fixture installs the unchanged claim-baseline backlog CLI.
+  const verified = id => {
+    const { history } = task(project, ['history', '--task', id, '--json'], { cli: true });
+    assert.equal(history.filter(entry => entry.type === 'verify').length, 1);
+    assert.equal(task(project, ['status', id, '--json'], { cli: true }).stage, 'ACCEPTANCE');
+  };
   if (whole) {
     const file = path.join(project, 'harness.json'), manifest = read(file);
     manifest.integration.commitEmails = [git(project, 'log', '-1', '--format=%ae')];
@@ -48,24 +53,21 @@ fs.appendFileSync(process.env.LANE_CHECK_COUNTER, (process.argv[2] || 'full') + 
   pass(base);
   assert.deepEqual(trace(), whole ? ['setup', 'quick', 'changed'] : ['setup', 'quick', 'changed', 'full']);
   pass(laneLand(project, { actor: COORD }));
-  assert.equal(stage('DH-1'), 'ACCEPTANCE');
+  verified('DH-1');
   const lane = receipts(p, 'DH-1', 'verify')[0].run;
   fs.writeFileSync(process.env.LANE_CHECK_COUNTER, '');
   pass(lanePrep(project, ['DH-2']));
   const current = path.join(project, '.harness/integration/lane/current.json');
-  return { p, project, current, shared, trace, stage, base, lane, tiers };
+  return { p, project, current, shared, trace, verified, base, lane, tiers };
 }
 
 test('a landed full pass covers the base, only quick and report checks run fresh', () => {
-  const { p, project, current, trace, stage, base, lane, tiers } = prepared();
+  const { p, project, current, trace, verified, base, lane, tiers } = prepared();
   const checked = laneCheck(project);
   pass(checked);
   const expected = ['setup', 'quick', 'test/guide-links.test.mjs', 'test/bun-files.test.mjs'];
   assert.deepEqual(trace(), expected);
   const { result } = read(current);
-  for (const r of [closedLanes(project)[0].result, result]) {
-    console.log(r.reportBase ? 'focused' : 'ordinary', Date.parse(r.timing.finishedAt) - Date.parse(r.timing.setupAt), 'ms, load', r.records[0].loadAverage);
-  }
   assert.deepEqual(result.reportBase, { lane, commit: base.head, release: 'test' });
   assert.ok(checked.lines.some(l => l.includes(lane) && l.includes(base.head)));
   assert.deepEqual(result.records.map(c => c.command), [tiers.quick.test, ...Object.values(readers)]);
@@ -75,7 +77,8 @@ test('a landed full pass covers the base, only quick and report checks run fresh
   const receipt = receipts(p, 'DH-2', 'verify')[0];
   assert.deepEqual(receipt.reportBase, result.reportBase);
   assert.deepEqual(receipt.checks, result.records);
-  assert.equal(stage('DH-2'), 'ACCEPTANCE');
+  verified('DH-1');
+  verified('DH-2');
 });
 
 test('only direct non-executable Markdown additions qualify across the entire range', () => {

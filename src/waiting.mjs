@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { currentWorkflow } from './names.mjs';
 import { readJson } from './util.mjs';
-import { INTEGRATE, journalFiles } from './integrate.mjs';
+import { INTEGRATE, REFUSALS, journalFiles } from './integrate.mjs';
 import { recordLockHolder, runRoute } from './archon.mjs';
 import { laneWaiting } from './lane.mjs';
 import { parkSuffix, readParks } from './run-park.mjs';
@@ -64,8 +64,8 @@ function readLane(project, unavailable, index) {
     if (files) {
       const open = new Set(refused.map(r => r.file));
       for (const { file, j } of files) {
-        if (j?.phase === 'refused' && (!open.has(file) || j.refusal?.code === 'closed')) continue;
-        index.set(path.basename(file, '.json'), { file, j });
+        const superseded = j?.phase === 'refused' && !open.has(file);
+        index.set(path.basename(file, '.json'), { file, j, superseded });
       }
     }
     if (lane) items.push({ part: 'lane', kind: 'lane', id: lane.id, stage: lane.stage, since: lane.since, action: lane.next });
@@ -112,7 +112,15 @@ function integrationRows(project, listing, index, tracked, now, recording = id =
     if (j?.phase === 'done') {
       rows.push({ ...base, state: 'done', next: brief });
     } else if (j?.phase === 'refused') {
-      rows.push({ ...base, state: `refused [${j.refusal?.code ?? 'unknown'}]`, next: check, needsCoordinator: true });
+      const code = j.refusal?.code ?? 'unknown';
+      if (code === 'closed' || entry.superseded) {
+        rows.push({ ...base, state: code === 'closed' ? 'closed' : 'superseded', next: brief });
+        continue;
+      }
+      const kind = j.refusal?.kind ?? REFUSALS[code];
+      const next = kind === 'final' ? `when the task is at VERIFY with current facts, launch again with hb run ${INTEGRATE} --task ${j.task} --as <you>`
+        : kind === 'retry' ? check : brief;
+      rows.push({ ...base, state: `refused [${code}]`, next, needsCoordinator: true });
     } else if (holder?.host === os.hostname() && Number.isInteger(holder.pid) && holder.pid > 0 && holder.pid <= 0x7fffffff) {
       rows.push({ ...base, state: j.phase === 'prepared' ? 'verifying' : 'recording', confirmed: true, next: 'hb watch --all --as <you>' });
     } else if (row.stale && !holder && !old?.confirmed) {

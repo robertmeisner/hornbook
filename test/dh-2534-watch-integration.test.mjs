@@ -159,7 +159,7 @@ for (const outcome of ['replacement', 'closed', 'missing']) {
         if (!tick) return {};
         if (outcome === 'replacement') journal('done', 'new-run');
         if (outcome === 'closed') journal('refused', id, { refusal: { code: 'closed', kind: 'final' } });
-        if (outcome === 'missing') fs.unlinkSync(path.join(dir, id + '.json'));
+        if (outcome === 'missing') fs.rmSync(path.join(dir, id + '.json'), { force: true });
         return { integrations: readInFlight(p, { ...options, client: { runs: () => [] } }).runs };
       },
     });

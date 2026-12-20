@@ -11,6 +11,7 @@ import { readJson, writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
+const journalFile = (dir) => path.join(dir, '.hornbook', 'runs.jsonl');
 const ten = [0.5, 0.8, 1.0, 1.1, 1.2, 1.3, 1.4, 1.45, 1.5, 2.0];
 
 const WORKFLOW = `name: demo
@@ -70,7 +71,7 @@ function passedRun(dir, id, usd) {
     bindings: { draft: { provider: 'claude', requestedModel: 'm', effort: 'high' } },
     spend: { nodes: { draft: { usd, tokens: 10 } } },
   });
-  const file = path.join(dir, '.hornbook/runs.jsonl');
+  const file = journalFile(dir);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.appendFileSync(file, `${JSON.stringify({ run: id, workflow: 'demo', verdict: 'passed', artifacts, at: '2026-12-14T10:00:00.000Z' })}\n`);
 }
@@ -90,7 +91,7 @@ test('AC1, AC2: a worktree build learns the caps from the main checkout journal 
   ten.forEach((usd, i) => passedRun(main, `r${i}`, usd));
   const { caps, journal } = await build(worktree);
   assert.deepEqual(caps, { draft: { usd: 3, samples: 10 }, judge: { usd: 10, samples: 0 } });
-  assert.deepEqual(journal, [`hb: step caps learned from ${main}/.hornbook/runs.jsonl (10 runs)`]);
+  assert.deepEqual(journal, [`hb: step caps learned from ${journalFile(main)} (10 runs)`]);
 });
 
 test('a project in a repository subfolder learns from the same subfolder of the main checkout', async () => {
@@ -98,14 +99,14 @@ test('a project in a repository subfolder learns from the same subfolder of the 
   ten.forEach((usd, i) => passedRun(main, `r${i}`, usd));
   const { caps, journal } = await build(worktree);
   assert.deepEqual(caps.draft, { usd: 3, samples: 10 });
-  assert.deepEqual(journal, [`hb: step caps learned from ${main}/.hornbook/runs.jsonl (10 runs)`]);
+  assert.deepEqual(journal, [`hb: step caps learned from ${journalFile(main)} (10 runs)`]);
 });
 
 test('AC3: a worktree build with no journal anywhere warns; a main checkout build with none prints neither line', async () => {
   const { main, worktree } = repository();
   const { caps, journal } = await build(worktree);
   assert.deepEqual(caps, { draft: { usd: 10, samples: 0 }, judge: { usd: 10, samples: 0 } });
-  assert.deepEqual(journal, [`hb: no run journal at ${worktree}/.hornbook/runs.jsonl or ${main}/.hornbook/runs.jsonl; every capped step keeps its configured cap (stepUsd 10 USD)`]);
+  assert.deepEqual(journal, [`hb: no run journal at ${journalFile(worktree)} or ${journalFile(main)}; every capped step keeps its configured cap (stepUsd 10 USD)`]);
   assert.deepEqual((await build(main)).journal, [], 'a fresh project has no history by nature');
 });
 
@@ -115,5 +116,5 @@ test('AC4: a worktree with a journal of its own learns from it, not from the mai
   [1, 1, 1, 1, 1, 1, 1, 1, 2, 5].forEach((usd, i) => passedRun(worktree, `w${i}`, usd));
   const { caps, journal } = await build(worktree);
   assert.deepEqual(caps.draft, { usd: 5, samples: 10 });
-  assert.deepEqual(journal, [`hb: step caps learned from ${worktree}/.hornbook/runs.jsonl (10 runs)`]);
+  assert.deepEqual(journal, [`hb: step caps learned from ${journalFile(worktree)} (10 runs)`]);
 });

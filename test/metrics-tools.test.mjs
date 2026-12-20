@@ -119,7 +119,7 @@ function snapshotTree(dirs) {
 // Parse pipe-delimited tables out of `formatMetrics` text to verify exact text/JSON parity.
 function parseSectionLines(text, project, period, sectionTitle) {
   const lines = text.split('\n');
-  const pIdx = lines.indexOf(project);
+  const pIdx = lines.indexOf(project.replaceAll('\\', '\\u{5c}'));
   assert.ok(pIdx >= 0, `project header ${project} present in text`);
   const periodPrefix = `${period} [`;
   let idx = lines.findIndex((l, i) => i > pIdx && l.startsWith(periodPrefix));

@@ -37,10 +37,10 @@ const reportFor = (dir, ui) => report(dir, { now: NOW, since: NOW, runs: async (
 const assertBothOutputs = async (dir, ui, line) => {
   const b = briefFor(dir, ui);
   assert.deepEqual(b.uiState, ui, 'hb brief --json carries the ui state');
-  assert.match(briefText(b), line);
+  assert.ok(briefText(b).split('\n').includes(line), line);
   const r = await reportFor(dir, ui);
   assert.deepEqual(r.uiState, ui, 'hb report --json carries the ui state');
-  assert.match(render(r), line);
+  assert.ok(render(r).split('\n').includes(line), line);
 };
 
 test('a live page record with an answering page shows its URL and pid', async () => {
@@ -51,7 +51,7 @@ test('a live page record with an answering page shows its URL and pid', async ()
   const ui = await uiState(dir, { fetchImpl });
   assert.deepEqual(urls, ['http://127.0.0.1:3090/'], 'one page read, on the recorded port');
   assert.deepEqual(ui, { state: 'live', url: 'http://127.0.0.1:3090/', pid: process.pid });
-  await assertBothOutputs(dir, ui, new RegExp(`ui: running at http://127\\.0\\.0\\.1:3090/ \\(pid ${process.pid}\\)`));
+  await assertBothOutputs(dir, ui, `ui: running at http://127.0.0.1:3090/ (pid ${process.pid})`);
 });
 
 test('a dead page record shows the proposal, and a dead pid is not read', async () => {
@@ -61,7 +61,7 @@ test('a dead page record shows the proposal, and a dead pid is not read', async 
   const ui = await uiState(dir, { fetchImpl: async () => { reads += 1; return { ok: true }; } });
   assert.equal(reads, 0, 'a recorded pid that is gone is not read');
   assert.deepEqual(ui, { state: 'dead', url: 'http://127.0.0.1:3090/', pid: DEAD_PID, command: command(dir), proposal: `to start the page, run: ${command(dir)}` });
-  await assertBothOutputs(dir, ui, new RegExp(`ui: not running; to start the page, run: ${command(dir).replaceAll('.', '\\.')}`));
+  await assertBothOutputs(dir, ui, `ui: not running; to start the page, run: ${command(dir)}`);
 
   // DH-1762: any HTTP answer from a live pid's port is a running page, whatever its status, after exactly one read.
   writeJson(pageRecordPath(dir), record(dir, {}));
@@ -83,7 +83,7 @@ test('no page record shows the proposal', async () => {
   const ui = await uiState(dir, { fetchImpl: async () => { reads += 1; return { ok: true }; } });
   assert.equal(reads, 0, 'no record means no page read');
   assert.deepEqual(ui, { state: 'none', command: command(dir), proposal: `to start the page, run: ${command(dir)}` });
-  await assertBothOutputs(dir, ui, new RegExp(`ui: not running; to start the page, run: ${command(dir).replaceAll('.', '\\.')}`));
+  await assertBothOutputs(dir, ui, `ui: not running; to start the page, run: ${command(dir)}`);
 });
 
 test('no ui-page.json at all shows the proposal with the bare command', async () => {
@@ -91,7 +91,7 @@ test('no ui-page.json at all shows the proposal with the bare command', async ()
   const ui = await uiState(dir);
   assert.deepEqual(ui, { state: 'none', command: command(dir), proposal: `to start the page, run: ${command(dir)}` });
   assert.equal(ui.command, `hb ui --project ${path.resolve(dir)}`, 'the bare command is printed exactly');
-  await assertBothOutputs(dir, ui, new RegExp(`ui: not running; to start the page, run: hb ui --project ${path.resolve(dir).replaceAll('.', '\\.')}`));
+  await assertBothOutputs(dir, ui, `ui: not running; to start the page, run: ${command(dir)}`);
 });
 
 test('a live console record alone does not make the line say running', async () => {
@@ -101,7 +101,7 @@ test('a live console record alone does not make the line say running', async () 
   const ui = await uiState(dir, { fetchImpl: async () => { reads += 1; return { ok: true }; } });
   assert.equal(reads, 0, 'a console is not the page, so nothing is read');
   assert.deepEqual(ui, { state: 'none', command: command(dir), proposal: `to start the page, run: ${command(dir)}` });
-  await assertBothOutputs(dir, ui, new RegExp(`ui: not running; to start the page, run: ${command(dir).replaceAll('.', '\\.')}`));
+  await assertBothOutputs(dir, ui, `ui: not running; to start the page, run: ${command(dir)}`);
 });
 
 // DH-1762: a real page on a local port whose `/` answers at once with a redirect to a page that takes 2 seconds to render,
@@ -131,7 +131,7 @@ test('a live page whose / redirects at once to a page that takes 2 seconds to re
   writeJson(pageRecordPath(dir), record(dir, { port: page.port }));
   const ui = await uiState(dir);
   assert.deepEqual(ui, { state: 'live', url: `http://127.0.0.1:${page.port}/`, pid: process.pid });
-  await assertBothOutputs(dir, ui, new RegExp(`ui: running at http://127\\.0\\.0\\.1:${page.port}/ \\(pid ${process.pid}\\)`));
+  await assertBothOutputs(dir, ui, `ui: running at http://127.0.0.1:${page.port}/ (pid ${process.pid})`);
 });
 
 test('a live pid whose port gives no answer within the limit shows the proposal', async (t) => {
@@ -141,5 +141,5 @@ test('a live pid whose port gives no answer within the limit shows the proposal'
   writeJson(pageRecordPath(dir), record(dir, { port: page.port }));
   const ui = await uiState(dir, { timeout: 50 });
   assert.deepEqual(ui, { state: 'dead', url: `http://127.0.0.1:${page.port}/`, pid: process.pid, command: command(dir), proposal: `to start the page, run: ${command(dir)}` });
-  await assertBothOutputs(dir, ui, new RegExp(`ui: not running; to start the page, run: ${command(dir).replaceAll('.', '\\.')}`));
+  await assertBothOutputs(dir, ui, `ui: not running; to start the page, run: ${command(dir)}`);
 });

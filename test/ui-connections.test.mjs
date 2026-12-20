@@ -1169,3 +1169,20 @@ test('DH-2462: keyboard Read keeps the selected path and shows the card clear of
     });
   }
 });
+
+test('DH-2462: Read reaches visible cards panned below a short SVG without selecting one', () => {
+  const view = { ...RECT, width: 1120, height: 600 };
+  const { scroll, svg, node, box, button } = live(inColumns(7), {}, view, session(), 1440);
+  fire(scroll, 'pointerdown', { clientY: 100 });
+  fire(scroll, 'pointermove', { clientY: 300 });
+  fire(scroll, 'pointerup', { clientY: 300 });
+  const r = svg.getBoundingClientRect(), [x, y] = placeOf(node('DH-4'));
+  const [, top] = onScreen(box(), x, y, r);
+  assert.ok(top > r.top + r.height && top + NODE_H < view.top + view.height);
+  assert.ok(rendered(svg, box()) < 1);
+  fire(button('read'), 'click');
+  assert.ok(rendered(svg, box()) >= 1, 'Read enlarges the visible card below the SVG');
+  nearAll(at(box(), view.left + view.width / 2, view.top + view.height / 2, r),
+    [x + NODE_W / 2, y + NODE_H / 2], 'middle card centred in the scroll viewport');
+  assert.equal(svg.classList.contains('has-selection'), false);
+});

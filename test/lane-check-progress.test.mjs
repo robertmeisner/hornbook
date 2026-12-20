@@ -15,13 +15,16 @@ import { report } from '../src/report.mjs';
 import { processStart } from '../src/retrospect.mjs';
 import { statePath } from '../src/names.mjs';
 
-// No case here exercises heavy-slot admission; the child inherits this, so it takes no slot in a shared store.
+import { hb, fixture as integrateFixture, useArchon } from './integrate-helpers.mjs';
+import { acquireHeavyCheckSync, ADMITTED_ENV, CUSTODY_ENV, lockDirectory } from '../components/backlog/lib/heavy-checks.mjs';
+
+// Only the isolated CLI fixture takes a slot.
 process.env.HB_HEAVY_CHECKS = '0';
 const skip = process.platform === 'win32';
 const LANE = pathToFileURL(fileURLToPath(new URL('../src/lane.mjs', import.meta.url))).href;
 // The check: it writes `started` with its pid and process group, then exits 0 once `release` exists.
 const BARRIER = `const fs = require('fs'), path = require('path');
-const dir = process.env.LANE_BARRIER, release = path.join(dir, 'release');
+const dir = path.join(process.env.LANE_BARRIER, process.argv[1] === 'setup' ? 'setup' : ''), release = path.join(dir, 'release');
 let pgid = null;
 try { const s = fs.readFileSync('/proc/self/stat', 'utf8'); pgid = Number(s.slice(s.lastIndexOf(')') + 2).split(' ')[2]); } catch {}
 fs.writeFileSync(path.join(dir, 'started.tmp'), JSON.stringify({ pid: process.pid, pgid }));
@@ -46,37 +49,59 @@ after(async () => {
 });
 
 // A prepared two-task lane whose one check is the barrier, and laneCheck started on it in a child process.
-function startCheck() {
-  const p = fixture();
-  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+function startCheck(cli = false) {
+  const p = cli ? integrateFixture({
+    checkSetup: [process.execPath, '-e', "require(process.env.BARRIER_SCRIPT)", 'setup'],
+    hostCheck: 'node -e "require(process.env.BARRIER_SCRIPT)"',
+  }) : fixture();
+  const prep = lanePrep(p.project, cli ? ['DH-1'] : ['DH-1', 'DH-2']);
   assert.equal(prep.ok, true, prep.lines.join('\n'));
   const dir = path.join(p.root, 'barrier');
   fs.mkdirSync(dir);
   fs.writeFileSync(path.join(p.root, 'barrier.cjs'), BARRIER);
   const shared = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
-  fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ test: `"${process.execPath}" "${path.join(p.root, 'barrier.cjs')}"` }));
+  if (!cli) fs.writeFileSync(path.join(shared, 'checks.json'), JSON.stringify({ test: `"${process.execPath}" "${path.join(p.root, 'barrier.cjs')}"` }));
   const code = `import { laneCheck } from ${JSON.stringify(LANE)};
 const r = laneCheck(process.env.LANE_PROJECT);
 console.log(r.lines.join('\\n'));
 process.exit(r.ok ? 0 : 1);`;
-  const child = spawn(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, LANE_PROJECT: p.project, LANE_BARRIER: dir }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  if (cli) useArchon(p);
+  const env = { ...process.env, LANE_PROJECT: p.project, LANE_BARRIER: dir };
+  const setup = path.join(dir, 'setup');
+  let slot;
+  if (cli) {
+    fs.mkdirSync(setup);
+    env.BARRIER_SCRIPT = path.join(p.root, 'barrier.cjs');
+    Object.assign(env, { HB_HEAVY_CHECKS: '1', HB_TEST_PROC_ROOT: path.join(p.root, 'empty-proc') });
+    fs.mkdirSync(env.HB_TEST_PROC_ROOT);
+    env[ADMITTED_ENV] = undefined;
+    env[CUSTODY_ENV] = undefined;
+    slot = acquireHeavyCheckSync({ project: p.project, run: 'holder', env, log: () => {} });
+  }
+  const args = cli ? [path.resolve('bin/hb.mjs'), 'lane', 'check', '--project', p.project] : ['--input-type=module', '-e', code];
+  const child = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let output = '';
   child.stdout.on('data', (d) => { output += d; });
   child.stderr.on('data', (d) => { output += d; });
   const exit = new Promise((resolve) => child.on('exit', (code, signal) => resolve({ code, signal, output })));
-  const s = { p, dir, child, exit, barrier: null, settled: false };
+  const s = { p, dir, child, exit, setup, slot, env, barrier: null, settled: false };
   started.push(s);
   return s;
 }
 
 // Resolves with the barrier's { pid, pgid } once it has started; a lane check that ends first fails the wait.
-function atBarrier(s) {
-  const file = path.join(s.dir, 'started');
+function atBarrier(s, dir = s.dir, waiting = false) {
+  const file = path.join(dir, 'started');
   return new Promise((resolve, reject) => {
     let done = false;
-    const finish = (fn, v) => { if (!done) { done = true; w.close(); fn(v); } };
-    const check = () => { if (fs.existsSync(file)) finish(resolve, (s.barrier = JSON.parse(fs.readFileSync(file, 'utf8')))); };
-    const w = fs.watch(s.dir, check);
+    const finish = (fn, v) => { if (!done) { done = true; clearTimeout(timer); w.close(); fn(v); } };
+    const check = () => {
+      if (waiting) {
+        if (fs.readdirSync(dir).some(f => f.startsWith('wait-'))) finish(resolve);
+      } else if (fs.existsSync(file)) finish(resolve, (s.barrier = JSON.parse(fs.readFileSync(file, 'utf8'))));
+    };
+    const w = fs.watch(dir, check);
+    const timer = setTimeout(() => finish(reject, new Error('Timed out waiting for ' + (waiting ? 'slot waiter' : 'barrier'))), 30000);
     check();
     s.exit.then((e) => finish(reject, new Error(`the lane check ended before its check started: ${JSON.stringify(e)}`)));
   });
@@ -167,3 +192,41 @@ test('report lists a live lane check under Running', { skip }, () => withSleeper
   assert.deepEqual(data.running.filter((i) => i.id === 'lane-1').map((i) => [i.outcome, i.result.split(';')[0]]), [['Lane check', 'checking, 1h 00m']]);
   assert.deepEqual(data.needsYou.filter((i) => /^Lane/.test(i.outcome)), []);
 }));
+
+test('CLI separates setup, slot wait and execution on one attempt', { skip }, async (t) => {
+  const run = startCheck(true);
+  const snapshot = () => {
+    const call = (...args) => {
+      const r = hb(run.p, ['lane', 'status', ...args], run.env);
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      return r.stdout;
+    };
+    return { text: call(), state: JSON.parse(call('--json')) };
+  };
+  let setup, queued;
+  try {
+    await atBarrier(run, run.setup);
+    setup = snapshot();
+    fs.writeFileSync(path.join(run.setup, 'release'), '');
+    await atBarrier(run, lockDirectory(run.env), true);
+    queued = snapshot();
+  } finally { run.slot.releaseSync(); }
+  await atBarrier(run);
+  const running = snapshot();
+  fs.writeFileSync(path.join(run.dir, 'release'), '');
+  const exit = await run.exit;
+  run.settled = true;
+  assert.equal(exit.code, 0, exit.output);
+  const passed = snapshot();
+  for (const [sample, phase] of [[setup, 'setup'], [queued, 'queued'], [running, 'running'], [passed, 'passed']]) {
+    assert.equal(sample.state.checks, sample === passed ? 'passed' : 'checking');
+    if (sample !== passed) assert.deepEqual(sample.state.checking, setup.state.checking);
+    assert.equal(sample.state.progress?.phase, phase);
+    assert.ok(sample.text.includes('check phase: ' + phase));
+    t.diagnostic(sample.text.split('\n').find(line => line.startsWith('check phase:')) + ' / JSON ' + JSON.stringify(sample.state.progress));
+  }
+  assert.ok(queued.state.progress.queueMs > 0);
+  assert.equal(queued.state.progress.executionMs, null);
+  assert.ok(running.state.progress.executionMs > 0);
+  assert.equal(running.state.progress.queueMs, passed.state.progress.queueMs);
+});

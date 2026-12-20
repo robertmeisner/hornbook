@@ -40,6 +40,16 @@ const steps = [
   ['hb run --wait', ...hb('run', '--wait', '<run id>', '--as', 'ci:smoke')],
 ];
 
+// Engine snapshots seal directories. Unlinking their contents only needs writable parents.
+function makeDirectoriesWritable(dir) {
+  const stat = fs.lstatSync(dir);
+  if (!stat.isDirectory()) return;
+  if (!(stat.mode & 0o200)) fs.chmodSync(dir, stat.mode | 0o200);
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) makeDirectoriesWritable(path.join(dir, entry.name));
+  }
+}
+
 let failed;
 let out = '';
 try {
@@ -52,7 +62,9 @@ try {
     if (r.status !== 0) { failed = `${name} (${r.error?.message ?? `exit ${r.status}`})`; break; }
   }
 } finally {
+  if (failed) console.error(`ci-smoke: failed at step: ${failed}`);
+  makeDirectoriesWritable(tmp);
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 });
 }
-if (failed) { console.error(`ci-smoke: failed at step: ${failed}`); process.exit(1); }
+if (failed) process.exit(1);
 console.log('ci-smoke: ok');

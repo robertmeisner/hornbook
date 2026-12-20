@@ -50,7 +50,7 @@ describe('fixture snapshots', () => {
   test('a hidden worktree pointer is shortened without a create open', (t) => {
     const source = copy();
     const pointer = (repo) => path.join(repo.project, 'backlog', '.git');
-    fs.appendFileSync(pointer(source), ' '.repeat(64));
+    fs.appendFileSync(pointer(source), ' '.repeat(64), { flag: fs.constants.O_WRONLY | fs.constants.O_APPEND });
     const before = fs.readFileSync(pointer(source), 'utf8');
     // Windows refuses a create open on an existing hidden file.
     const writes = t.mock.method(fs, 'writeFileSync');

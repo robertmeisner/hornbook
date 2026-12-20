@@ -276,7 +276,8 @@ function relocate(name, from, to) {
         if (path.basename(old) === '.git' && fs.lstatSync(pointer, { throwIfNoEntry: false })?.isFile()
             && fs.readFileSync(pointer, 'utf8').trim() === `gitdir: ${previous}`) {
           fs.writeFileSync(gitdir, pointer.replaceAll('\\', '/') + '\n');
-          fs.writeFileSync(pointer, `gitdir: ${entry.replaceAll('\\', '/')}\n`);
+          // Windows rejects O_CREAT on hidden files. Truncate the validated pointer in place.
+          fs.writeFileSync(pointer, `gitdir: ${entry.replaceAll('\\', '/')}\n`, { flag: fs.constants.O_WRONLY | fs.constants.O_TRUNC });
           continue;
         }
         // Piped: git prints "repair: gitdir incorrect" on stderr for every moved worktree.

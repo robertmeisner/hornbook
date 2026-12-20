@@ -31,9 +31,22 @@ const end = (child) => new Promise((resolve) => {
   child.kill('SIGKILL');
 });
 
+// Inspect just the fixture process. On macOS model its cwd without relying on Linux procfs.
+function processTree(root, pid, cwd) {
+  const folder = fs.mkdtempSync(path.join(root, 'proc-'));
+  const dir = path.join(folder, String(pid));
+  if (PROC) fs.symlinkSync(`/proc/${pid}`, dir);
+  else {
+    fs.mkdirSync(path.join(dir, 'fd'), { recursive: true });
+    fs.symlinkSync(cwd, path.join(dir, 'cwd'));
+  }
+  return folder;
+}
+
 let fx;
 before(async () => {
-  const root = fs.mkdtempSync(path.join(TEST_TMP, 'guard-'));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(TEST_TMP, 'guard-')));
+  const procFolder = processTree(root, process.pid, root);
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
   const project = path.join(root, 'p');
@@ -81,30 +94,50 @@ before(async () => {
   age(root, 48);
   age(p.recent, 1);
   age(p.gitTemp, 2);
-  fx = { root, project, wt, archon, p, dir: (f) => path.dirname(f) };
+  fx = { root, procFolder, project, wt, archon, p, dir: (f) => path.dirname(f) };
 });
 
 // Runs the guard over drafts with a fresh artifacts folder; returns its result and the folder.
-function run(proposals, evidence = {}) {
+function run(proposals, evidence = {}, options = { procFolder: fx.procFolder }) {
   const artifacts = fs.mkdtempSync(path.join(fx.root, 'artifacts-'));
   fs.writeFileSync(path.join(artifacts, 'draft-proposals.json'), JSON.stringify({ proposals }));
   fs.writeFileSync(path.join(artifacts, 'evidence.json'), JSON.stringify({ roots: { project: fx.project, archonWorkspace: fx.archon }, ...evidence }));
-  return { ...guard(artifacts), artifacts };
+  return { ...guard(artifacts, options), artifacts };
 }
 const pathDraft = (target, kind = 'checkTemp') => ({ kind, target, apply: `rm -rf ${target}`, reason: 'old' });
 const dropOf = (result, target) => result.dropped.find((d) => d.target === target);
 const keptOf = (result, target) => result.kept.find((k) => k.target === target);
 
+test('missing process data or an unreadable process means the folder is in use', async (t) => {
+  const target = fx.dir(fx.p.busy);
+  const child = await startIn(t, target);
+  const procFolder = path.join(fx.root, 'missing-proc');
+  const unavailable = run([{ kind: 'process', target: child.pid, apply: 'stop' }],
+    { processes: { unavailable: 'no /proc' } }, { procFolder });
+  assert.equal(dropOf(unavailable, child.pid).reason, 'running');
+  const refusal = () => {
+    const result = run([pathDraft(target)], {}, { procFolder });
+    assert.deepEqual(result.kept, []);
+    const drop = dropOf(result, target);
+    assert.equal(drop.reason, 'idle');
+    return drop.detail;
+  };
+  assert.match(refusal(), /in use.*missing-proc/);
+  fs.mkdirSync(path.join(procFolder, String(child.pid)), { recursive: true });
+  assert.match(refusal(), new RegExp(`in use.*${child.pid}`));
+});
+
 test('activity and protection: a recent file, a .hb-keep and a live working folder each stop a proposal', async (t) => {
-  if (PROC) await startIn(t, fx.dir(fx.p.busy));
+  const child = await startIn(t, fx.dir(fx.p.busy));
+  const procFolder = processTree(fx.root, child.pid, fx.dir(fx.p.busy));
   const rows = [
     { name: 'a file modified one hour ago', target: fx.dir(fx.p.recent), reason: 'quiet' },
     { name: 'a .hb-keep inside', target: fx.dir(fx.p.keep), reason: 'unprotected' },
     { name: 'a .hb-keep in a parent', target: path.join(fx.dir(fx.p.keepAbove), 'inner'), reason: 'unprotected' },
-    { name: 'a live process working inside', target: fx.dir(fx.p.busy), reason: 'idle', skip: !PROC },
+    { name: 'a live process working inside', target: fx.dir(fx.p.busy), reason: 'idle' },
     { name: 'a path that does not exist', target: path.join(fx.project, 'build/none'), reason: 'gone' },
-  ].filter((r) => !r.skip);
-  const result = run(rows.map((r) => pathDraft(r.target)));
+  ];
+  const result = run(rows.map((r) => pathDraft(r.target)), {}, { procFolder });
   for (const r of rows) assert.equal(dropOf(result, r.target)?.reason, r.reason, `${r.name}: ${JSON.stringify(result.dropped)}`);
   assert.deepEqual(result.kept, []);
 });
@@ -144,20 +177,20 @@ test('attribution and keep: a folder outside every root is dropped, one that pas
   assert.equal(keptOf(result, fx.p.gitTemp)?.tier, 'lossless', JSON.stringify(result.dropped));
 });
 
-test('processes: kept as judgment while the pid runs with its start time, gone once it ended', { skip: !PROC }, async (t) => {
+test('processes: kept as judgment while the pid runs with its start time, gone once it ended', { skip: !PROC && 'macOS lacks Linux /proc start times' }, async (t) => {
   const sleeper = await startIn(t, fx.root);
   const pid = sleeper.pid;
   const evidence = { processes: [{ pid, startTime: startTimeOf(pid) }, { pid: 1, startTime: '-1' }] };
   const draft = [{ kind: 'process', target: pid, apply: `kill ${pid}`, reason: 'left to init' },
     { kind: 'process', target: 1, apply: 'kill 1' }];
-  const live = run(draft, evidence);
+  const live = run(draft, evidence, { procFolder: '/proc' });
   const k = keptOf(live, pid);
   assert.equal(k?.tier, 'judgment', JSON.stringify(live.dropped));
   assert.equal(k.batch, false);
   assert.equal(k.proofs.running.ok, true);
   assert.equal(dropOf(live, 1)?.reason, 'gone', 'a start time that differs is a reused pid');
   await end(sleeper);
-  assert.equal(dropOf(run(draft, evidence), pid)?.reason, 'gone');
+  assert.equal(dropOf(run(draft, evidence, { procFolder: '/proc' }), pid)?.reason, 'gone');
 });
 
 test('tier and check: the kind sets the tier and batch, and check names a kept entry with no apply command', () => {

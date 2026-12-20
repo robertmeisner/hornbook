@@ -1350,8 +1350,7 @@ export function laneConflicts(project, { now = Date.now(), windowMs = 24 * 60 * 
   return [...newest.values()].map(({ t, ...c }) => c);
 }
 
-export function laneWaiting(project) {
-  const all = journals(project);
+export function laneWaiting(project, all = journals(project)) {
   const state = readJson(stateFile(project), null);
   const done = new Set([...all.filter(({ j }) => j.phase === 'done').map(({ j }) => j.task), ...laneLanded(project, state)]);
   const refused = all.filter(({ j }) => j.phase === 'refused' && !done.has(j.task))

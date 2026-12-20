@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { fixtureEnv } from './fixture-program.mjs';
+import { executableBin, fixtureEnv } from './fixture-program.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { preflightRun, preflightReport, prepareRun } from '../src/archon.mjs';
 import { stepEnv } from '../src/node-env.mjs';
@@ -37,7 +37,9 @@ function fixture({ list = ['read-guard'], provider = 'claude', nodes } = {}) {
   const response = path.join(root, 'response.json');
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
-  const script = path.join(bin, process.platform === 'win32' ? 'claude.mjs' : 'claude');
+  const windows = process.platform === 'win32';
+  if (!windows) executableBin(bin);
+  const script = path.join(bin, windows ? 'claude.mjs' : 'claude');
   writeFile(script, [
     '#!' + process.execPath,
     "import fs from 'node:fs';",
@@ -49,10 +51,11 @@ function fixture({ list = ['read-guard'], provider = 'claude', nodes } = {}) {
     "process.stdout.write(args[0] === 'auth' ? '{\"loggedIn\":true}' : fs.readFileSync(process.env.PLUGIN_RESPONSE, 'utf8'));",
   ].join('\n'));
   fs.chmodSync(script, 0o755);
-  const codex = path.join(bin, 'codex.mjs');
-  writeFile(codex, 'process.exit(1);');
+  const codex = path.join(bin, windows ? 'codex.mjs' : 'codex');
+  writeFile(codex, '#!/usr/bin/env node\nprocess.exit(1);');
+  fs.chmodSync(codex, 0o755);
   writeJson(response, [{ id: 'hb-read-guard@skills-dir', enabled: true }]);
-  const env = { ...fixtureEnv(bin, { claude: script, codex }), HB_HOME: path.join(root, 'home'), HB_CLAUDE_CONFIG_DIR: config,
+  const env = { ...fixtureEnv(bin, windows && { claude: script, codex }), HB_HOME: path.join(root, 'home'), HB_CLAUDE_CONFIG_DIR: config,
     ANTHROPIC_BASE_URL: 'https://invalid.test', PLUGIN_CALLS: calls, PLUGIN_RESPONSE: response };
   const release = { id: 'fixture', files: {}, archon: { provider, model: 'test', ...(list !== undefined && { workflowPlugins: list }) },
     plugins: [{ id: 'read-guard', name: 'hb-read-guard', dir: 'guard-dir' }] };
@@ -74,7 +77,7 @@ function fixture({ list = ['read-guard'], provider = 'claude', nodes } = {}) {
     git(project, 'commit', '-qm', 'plugin');
     git(project, 'push', '-q', 'origin', 'main');
   };
-  return { root, project, config, bin, script, response, env, release, install, readCalls, push };
+  return { root, project, config, bin, script, codex, response, env, release, install, readCalls, push };
 }
 const cliPreflight = (f, ...args) => spawnSync(process.execPath, [cli, 'run', 'demo', '--preflight', ...args], { cwd: f.project, env: f.env, encoding: 'utf8', windowsHide: true });
 function prepareFixture(f, options) {
@@ -437,7 +440,8 @@ for (const [name, provider, installed, enabled] of [
   writeFile(file, codex ? text : text.replace('prompt: plan', 'prompt: plan\n    plugins: [hb-read-guard@skills-dir]'));
   if (codex) {
     writeJson(path.join(folder, 'auth.json'), { tokens: { account_id: 'fixture', access_token: 'synthetic' } });
-    writeFile(path.join(f.bin, 'codex.mjs'), `if (process.argv.slice(2).join(' ') !== 'login status') process.exit(1);
+    writeFile(f.codex, `#!/usr/bin/env node
+if (process.argv.slice(2).join(' ') !== 'login status') process.exit(1);
 console.log('Logged in using ChatGPT');`);
   } else writeJson(path.join(folder, '.claude.json'), { oauthAccount: { accountUuid: 'fixture' } });
   if (enabled) f.env.ENABLED_FOLDER = folder;

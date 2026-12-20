@@ -10,7 +10,7 @@ import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
-import { fixtureEnv } from './fixture-program.mjs';
+import { executableBin, fixtureEnv } from './fixture-program.mjs';
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 export const CLI = path.join(ROOT, 'bin/hb.mjs');
@@ -42,11 +42,14 @@ writeJson(DATASET, ORDER.map((id) => ({ instance_id: id, repo: upstream, base_co
 // The fixture programs all read the call log bench hands through the environment.
 const LOG_LINE = "if (process.env.HB_BENCH_FIXTURE_LOG) require('node:fs').appendFileSync(process.env.HB_BENCH_FIXTURE_LOG, JSON.stringify({ prog: TOOL, cwd: process.cwd(), argv: process.argv.slice(2), archonHome: process.env.ARCHON_HOME ?? null, baseUrl: process.env.ANTHROPIC_BASE_URL ?? null, authToken: Boolean(process.env.ANTHROPIC_AUTH_TOKEN) }) + '\\n');";
 const script = (tool, body) => `'use strict';\nconst fs = require('node:fs');\nconst os = require('node:os');\nconst path = require('node:path');\nconst { createHash } = require('node:crypto');\nconst { execFileSync } = require('node:child_process');\nconst TOOL = ${JSON.stringify(tool)};\n${LOG_LINE}\n${body}\n`;
+const windows = process.platform === 'win32';
 const makeBin = (name, files) => {
   const dir = path.join(TMP, `bin-${name}`);
   fs.mkdirSync(dir, { recursive: true });
+  if (!windows) executableBin(dir);
   for (const [file, body] of Object.entries(files)) {
-    fs.writeFileSync(path.join(dir, file + '.cjs'), script(file, body));
+    if (windows) fs.writeFileSync(path.join(dir, file + '.cjs'), script(file, body));
+    else fs.writeFileSync(path.join(dir, file), '#!/usr/bin/env node\n' + script(file, body), { mode: 0o755 });
   }
   return dir;
 };
@@ -328,7 +331,7 @@ fs.mkdirSync(CLAUDE_DIR, { recursive: true });
 const { CLAUDE_CONFIG_DIR: _ambient, ...BENCH_ENV } = process.env;
 export const cli = (args, { cwd = ROOT, pathPrefix = BIN, log, env = {} } = {}) => spawnSync(process.execPath, [CLI, ...args], {
   cwd, encoding: 'utf8', windowsHide: true,
-  env: fixtureEnv(pathPrefix, {
+  env: fixtureEnv(pathPrefix, windows && {
     claude: path.join(pathPrefix, 'claude.cjs'),
     python3: path.join(pathPrefix, 'python3.cjs'),
     docker: path.join(pathPrefix, 'docker.cjs'),

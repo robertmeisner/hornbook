@@ -11,6 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { agentPoolProblem } from '../src/agent-pool.mjs';
+import { codexSession } from '../src/agent-pool-continue.mjs';
 import { agentPoolEnv } from '../src/node-env.mjs';
 import { validate } from '../src/manifest.mjs';
 
@@ -105,7 +106,7 @@ function step(env, node, requests, { context = 5000, account, provider = 'codex'
     const session = stdout.split('\n').map(parseLine).find((m) => m?.result?.thread)?.result.thread.id;
     return { run, line, argv: logged[0].argv, requests: logged.slice(1).map((l) => l.request), session };
   };
-  return { run, answered, release };
+  return { run, answered, release, sendTurn() { const request = turn(stdout.split('\n').map(parseLine).find((m) => m?.result?.thread).result.thread.id); requests.push(request); child.stdin.write(JSON.stringify(request) + '\n'); } };
 }
 const once = async (env, node, requests, opts) => { const s = step(env, node, requests, opts); await s.answered(); return s.release(); };
 const startReq = (cwd, effort) => [{ id: 0, method: 'initialize', params: {} }, { id: 1, method: 'thread/start', params: startParams(cwd, effort) }];
@@ -231,4 +232,91 @@ test('lines without the setting: a Codex session request passes unchanged and th
   assert.equal(claude.line.start, 'resumed');
   const fresh = await once(on, 'review', [], { provider: 'claude', argv: ['-p'] });
   assert.deepEqual([fresh.line.start, fresh.line.freshBecause], ['fresh', 'agentPool.continue covers Codex only']);
+});
+
+const economy = (workflow) => ({ ...poolEnv(project({ total: 3, continue: { codex: LIMITS } }), workflow), HB_AGENT_POOL_ECONOMY: '1' });
+const turn = (threadId) => ({ id: 2, method: 'turn/start', params: { threadId, input: [{ type: 'text', text: 'Do this task.' }] } });
+
+test('economy contenders take the older short conversation only once', posixOnly, async () => {
+  const env = economy();
+  const first = await once(env, 'implement', startReq('/a'));
+  const [record] = records(env);
+  fs.writeFileSync(path.join(idleDir(env), 'idle-big.json'), JSON.stringify({ ...record, session: 'big', context: 50000 }));
+  fs.writeFileSync(record.file, JSON.stringify({ ...record, end: record.end - 1000 }));
+  const both = ['/b', '/c'].map((cwd) => step(env, 'implement', startReq(cwd)));
+  await Promise.all(both.map((s) => s.answered()));
+  const lines = (await Promise.all(both.map((s) => s.release()))).map((s) => s.line);
+  assert.deepEqual(lines.map((l) => l.start).sort(), ['carried', 'fresh']);
+  assert.equal(lines.find((l) => l.start === 'carried').from, first.session);
+});
+
+for (const [workflow, node] of [['task', 'review'], ['recheck', 'review'], ['groom', 'grill-risk'],
+  ['groom', 'grill-structure'], ['adjudicate', 'propose'], ['judge', 'judge']]) {
+  test(`economy keeps ${workflow} ${node} independent`, posixOnly, async () => {
+    const env = economy('hornbook-' + workflow);
+    await once(env, node, startReq('/a'));
+    const requests = [...startReq('/b'), turn('other')];
+    const next = await once(env, node + '-r2', requests);
+    assert.deepEqual(next.requests, requests);
+    assert.equal(next.line.start, 'fresh');
+  });
+}
+
+function exchange(changes = {}, params = startParams('/new'), elsewhere = false) {
+  const dir = scratch('exchange');
+  const key = { workflow: 'hornbook-task', step: 'implement', run: 'new', role: 'build', account: '/account' };
+  const now = () => 1000000;
+  const record = { version: 1, ...key, run: 'old', model: 'gpt-test', effort: 'low', session: 'original', end: now() - 1000, context: 5000, ...changes };
+  fs.mkdirSync(path.join(dir, 'idle'));
+  fs.writeFileSync(path.join(dir, 'idle', 'idle-old.json'), JSON.stringify(record));
+  const { input, output } = codexSession({ dir: elsewhere ? scratch('other') : dir, key, economy: true, limits: LIMITS, now, takenAt: now() });
+  function send(msg, stream = input) {
+    const line = JSON.stringify(msg) + '\n';
+    stream.write(line.slice(0, 7));
+    stream.write(line.slice(7));
+    return JSON.parse(stream.read().toString());
+  }
+  const start = send({ id: 1, method: 'thread/start', params });
+  return { start, send, reply: (msg) => send(msg, output) };
+}
+
+test('economy requires verified identity, age and size within the project', () => {
+  for (const [changes, params, elsewhere] of [
+    [{ model: null }, { ...startParams('/new'), model: undefined }], [{ effort: null }, { ...startParams('/new'), config: {} }],
+    [{ role: undefined }], [{ role: 'small-fix' }], [{ end: 399999 }], [{ context: null }], [{ context: -1 }],
+    [{ account: '/other' }], [{ model: 'other' }], [{ effort: 'high' }], [{ workflow: 'other' }],
+    [{ step: 'fix' }], [{ run: 'new' }], [{ run: undefined }], [{}, undefined, true],
+  ]) assert.equal(exchange(changes, params, elsewhere).start.method, 'thread/start', JSON.stringify(changes));
+});
+
+test('economy adds one notice after the matching fork succeeds', () => {
+  const { start, send, reply } = exchange();
+  assert.deepEqual(start, { id: 1, method: 'thread/fork', params: { ...startParams('/new'), threadId: 'original', excludeTurns: true } });
+  const result = { thread: { id: 'fork' } };
+  reply({ id: 9, result });
+  assert.deepEqual(send(turn('fork')), turn('fork'));
+  reply({ id: 1, result });
+  assert.deepEqual(send(turn('other')), turn('other'));
+  const first = send(turn('fork'));
+  const notice = first.params.input.shift();
+  assert.match(notice.text, /Only the current assignment and its permissions apply/);
+  assert.deepEqual(first, turn('fork'));
+  assert.deepEqual(send(turn('fork')), turn('fork'));
+  const failed = exchange();
+  failed.reply({ id: 1, error: { code: -32600, message: 'no rollout' } });
+  assert.deepEqual(failed.send(turn('fork')), turn('fork'));
+});
+
+test('economy wrapper delivers the notice in the existing turn only on carry', posixOnly, async () => {
+  const env = economy();
+  for (const cwd of ['/a', '/b']) {
+    const s = step(env, 'implement', startReq(cwd));
+    await s.answered();
+    s.sendTurn();
+    await s.answered();
+    const { requests, session } = await s.release();
+    assert.equal(requests.length, 3);
+    if (cwd === '/b') assert.match(requests[2].params.input.shift().text, /Only the current assignment/);
+    assert.deepEqual(requests[2], turn(session));
+  }
 });

@@ -131,3 +131,43 @@ export async function serveMedia(project, journal, parts, req, res, defaults) {
   headers['content-range'] = `bytes ${start}-${end}/${bytes.length}`;
   return send(206, bytes.subarray(start, end + 1));
 }
+
+function card(root, prefix, item, showRun) {
+  const { run, name, mime, id } = item;
+  const url = `${prefix}/media/${run}/${id}`;
+  const label = esc(name);
+  const kind = mime.split('/')[0];
+  const origin = showRun ? `<a href="${prefix}/workflows/run/${run}">Run ${run}</a>` : '';
+  let preview;
+  try {
+    inspect(root, item.location, MEDIA_LIMIT);
+    preview = kind === 'image' ? `<a href="${url}" target="_blank" rel="noopener" aria-label="Open full image of ${label} in a new tab">Open full image ↗</a>`
+      : `<${kind} controls preload="none" aria-label="${label}" src="${url}"></${kind}>`;
+  } catch { preview = '<span class="muted">Unavailable</span>'; }
+  return `<article><span class="muted">${path.extname(name).slice(1).toUpperCase()}</span><strong>${label}</strong>${preview}${origin}</article>`;
+}
+
+// Keep players outside data-live regions. A normal refresh only replaces their siblings.
+export function featured(project, journal, task, run) {
+  if (!task || !project.dir) return '';
+  const runs = run ? [run] : [...new Set(journal.verdicts.slice(0, 100).map(v => v.run)
+    .filter(id => journal.launches.get(id)?.task === task))].slice(0, 16);
+  if (!runs.length) return '';
+  const root = checkoutOf(project.dir);
+  const items = [];
+  for (const id of runs) {
+    items.push(...selections(root, task, id).slice(0, 128 - items.length));
+    if (items.length === 128) break;
+  }
+  if (!items.length) return '';
+  const prefix = '/p/' + encodeURIComponent(project.key);
+  return `<style>
+#featured-results{min-width:0;overflow-wrap:anywhere}
+#featured-results .featured-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:12px;margin-top:12px}
+#featured-results article{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0;padding:12px;border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--glass-2)}
+#featured-results article>*{max-width:100%;min-width:0;white-space:normal}
+#featured-results audio,#featured-results video{width:100%;max-height:18rem;border-radius:var(--radius)}
+#featured-results a{font-size:var(--text-sm)}
+</style><section class="panel" id="featured-results" aria-labelledby="featured-title"><h2 id="featured-title">Featured results <span class="muted">(${items.length})</span></h2>
+<div class="featured-grid">${items.map(item => card(root, prefix, item, !run)).join('')}</div></section>`;
+}

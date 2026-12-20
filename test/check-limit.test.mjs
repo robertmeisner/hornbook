@@ -147,7 +147,11 @@ function runGate(repo, out, env, step) {
 }
 
 function startGate(repo, out, env, step = null) {
-  const child = spawn(process.execPath, gateArgs(out, step), { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  return launch(repo, env, gateArgs(out, step));
+}
+
+function launch(repo, env, args) {
+  const child = spawn(process.execPath, args, { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (d) => { stdout += d; });
@@ -620,6 +624,19 @@ test('unusable coordination storage is reported and the check runs without a slo
   const [e] = evidence(p.out);
   assert.equal(e.exitCode, 0);
   assert.ok(e.loadAverage === null || Number.isFinite(e.loadAverage));
+});
+
+function waitForHost(host, ms) {
+  return waitFor(() => host.output().stderr.includes('heavy checks: waiting for a slot'), 'the host check to wait for a slot', ms, host);
+}
+
+test('a broken host import reports the launch error before the readiness deadline', async () => {
+  const b = gateProject('broken-host');
+  fs.writeFileSync(path.join(b.repo, 'host.mjs'), "import './missing-host.mjs';");
+  const host = launch(b.repo, heavyEnv(heavyHome('broken'), 'broken'), ['host.mjs']);
+  try {
+    await assert.rejects(waitForHost(host, 5000), /exit 1[\s\S]*ERR_MODULE_NOT_FOUND[\s\S]*missing-host/);
+  } finally { stop(host.child); await host.done; }
 });
 
 test('a host integration check waits for a heavy slot and records its duration and load', async () => {

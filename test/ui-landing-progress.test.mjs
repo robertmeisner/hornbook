@@ -49,7 +49,7 @@ test('the current check replaces previous timings and freezes finished phases', 
   const again = await page({ result: failed, checking: retry });
   assert.match(again, /Preparing checks .*Setup 5 s/);
   assert.doesNotMatch(again, /Execution|Queue/);
-  const stopped = await page({ result: failed, checking: { ...retry, pid: 0 } });
+  const stopped = await page({ result: failed, checking: { ...retry, pid: process.pid } });
   assert.match(stopped, /stopped without a result .*hb lane check/);
   assert.doesNotMatch(stopped, /Execution|Setup 5 s/);
   assert.match(await page({ checking: { ...checking, timing: { ...timing, queuedAt: 'bad' } } }), /Check phase unknown/);

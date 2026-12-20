@@ -7,6 +7,10 @@ delete process.env.BUN_BE_BUN;
 const [bin, version, ...args] = process.argv.slice(2);
 function call(argv, timeout = 120000) {
   const result = spawnSync(bin, argv, { encoding: 'utf8', windowsHide: true, timeout });
+  if (result.status === 3 && argv[1] === 'wait') {
+    const reply = JSON.parse(result.stdout);
+    if (reply.ok && reply.runId === argv[2] && reply.result === 'deadline') return reply;
+  }
   if (result.status !== 0) {
     console.error(refusal(result) ?? result.error?.message ?? result.stderr);
     process.exit(result.status ?? 1);
@@ -45,8 +49,10 @@ if (!answer.ok || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) th
 console.log('hb archon run ' + id);
 let stalled = false;
 for (;;) {
-  const result = call(['workflow', 'wait', id, '--json'], 0);
+  // Without a deadline the 0.20.2 binary can exit before it writes a wait result.
+  const result = call(['workflow', 'wait', id, '--timeout', '3600', '--json'], 0);
   if (!result.ok || result.runId !== id) throw new Error('Archon did not confirm the requested wait');
+  if (result.result === 'deadline') continue;
   if (result.attention?.kind !== 'stalled_tool_calls') {
     process.exitCode = ['failed', 'cancelled'].includes(result.attention?.status) || result.result === 'owner_lost' ? 1 : 0;
     break;

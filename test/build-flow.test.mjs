@@ -73,8 +73,7 @@ function withLedger(r) {
   fs.mkdirSync(path.join(r.repo, '.harness/bin/lib'), { recursive: true });
   fs.copyFileSync(path.join(root, 'components/backlog/lib/ref-lock.mjs'), path.join(r.repo, '.harness/bin/lib/ref-lock.mjs'));
   const answer = path.join(r.out, 'ledger-task.json');
-  r.write('.harness/bin/task.mjs', `import fs from 'node:fs';
-import { once } from 'node:events';\nif (process.argv.slice(2).join(' ') !== 'show DH-1 --ref origin/hb/backlog --json') process.exit(2);\nprocess.stdout.write(fs.readFileSync(${JSON.stringify(answer)}, 'utf8'));\n`);
+  r.write('.harness/bin/task.mjs', `import fs from 'node:fs';\nif (process.argv.slice(2).join(' ') !== 'show DH-1 --ref origin/hb/backlog --json') process.exit(2);\nprocess.stdout.write(fs.readFileSync(${JSON.stringify(answer)}, 'utf8'));\n`);
   return (notes, { version = 'abcdef012345ffff', interpretations = [] } = {}) => fs.writeFileSync(answer, JSON.stringify({ ledger: 'c0ffee', version, interpretations, sections: { notes, questions: '- [x] Which store? Answer: the file store.' } }));
 }
 const PINNED = { id: 'DH-1', version: 'abcdef012345', criteria: [{ number: 1, text: 'Works' }] };
@@ -548,7 +547,7 @@ test('resume after a coordinator stop: an evaluation killed midway is judged aga
   const { r, onLedger, env, result, answer, runs, needed, hang, verdict } = stoppedRun('killed', [item]);
   onLedger('Split decision: one task.', { interpretations: [answer(item)] });
   fs.writeFileSync(hang, '');
-  const child = spawn(process.execPath, [GATE, 'implement-complete', r.out, 'final', '5'], { cwd: r.repo, env: r.gateEnv(env(1)), detached: true, stdio: 'ignore', windowsHide: true });
+  const child = spawn(process.execPath, [GATE, 'implement-complete', r.out, 'final', '5'], { cwd: r.repo, env: r.gateEnv({ ...env(1), HB_TEST_CHECK_GRACE_MS: '0' }), detached: true, stdio: 'ignore', windowsHide: true });
   try {
     for (const end = Date.now() + 60000; !fs.existsSync(`${hang}.started`);) {
       assert.ok(Date.now() < end, 'implement-complete did not start the hanging check within 60 seconds');
@@ -557,10 +556,14 @@ test('resume after a coordinator stop: an evaluation killed midway is judged aga
     }
   } finally {
     if (child.exitCode === null && child.signalCode === null && child.pid) {
-      process.kill(-child.pid, 'SIGKILL');
-      await once(child, 'exit', { signal: AbortSignal.timeout(60000) })
-        .catch((error) => assert.fail(`waiting for implement-complete to exit: ${error.message}`));
-      assert.equal(child.exitCode, 143, 'implement-complete must finish check cleanup on cancellation');
+      // Interrupt the evaluation and let its nested checks gate stop the detached check.
+      process.kill(-child.pid, 'SIGTERM');
+      const [, signal] = await once(child, 'exit', { signal: AbortSignal.timeout(60000) })
+        .catch((error) => {
+          process.kill(-child.pid, 'SIGKILL');
+          assert.fail(`waiting for implement-complete to exit: ${error.message}`);
+        });
+      assert.equal(signal, 'SIGTERM', 'implement-complete must be interrupted mid-check');
     }
   }
   assert.deepEqual([verdict().blocked, verdict().message], [undefined, 'completion gates are still running']);

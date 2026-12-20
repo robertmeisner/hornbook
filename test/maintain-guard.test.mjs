@@ -130,6 +130,8 @@ test('missing process data or an unreadable process means the folder is in use',
 test('activity and protection: a recent file, a .hb-keep and a live working folder each stop a proposal', async (t) => {
   const child = await startIn(t, fx.dir(fx.p.busy));
   const procFolder = processTree(fx.root, child.pid, fx.dir(fx.p.busy));
+  // The cwd proof must be independent of descriptors that disappear during Node startup.
+  assert.deepEqual(fs.readdirSync(path.join(procFolder, String(child.pid), 'fd')), []);
   const rows = [
     { name: 'a file modified one hour ago', target: fx.dir(fx.p.recent), reason: 'quiet' },
     { name: 'a .hb-keep inside', target: fx.dir(fx.p.keep), reason: 'unprotected' },
@@ -139,6 +141,8 @@ test('activity and protection: a recent file, a .hb-keep and a live working fold
   ];
   const result = run(rows.map((r) => pathDraft(r.target)), {}, { procFolder });
   for (const r of rows) assert.equal(dropOf(result, r.target)?.reason, r.reason, `${r.name}: ${JSON.stringify(result.dropped)}`);
+  const busy = fx.dir(fx.p.busy);
+  assert.equal(dropOf(result, busy).detail, `process ${child.pid} holds ${busy}`);
   assert.deepEqual(result.kept, []);
 });
 

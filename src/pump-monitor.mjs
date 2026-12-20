@@ -124,10 +124,10 @@ function holdsOf(known) {
 
 // Connect-only probe of the pump lock: it never listens or binds. null when no pump listens, { pid } (null when the
 // holder sends no pid within timeoutMs), or an Error for any other failure.
-export function probePump(project, { timeoutMs = PROBE_MS } = {}) {
+export function probePump(project, { timeoutMs = PROBE_MS, socketOptions } = {}) {
   let at;
   try {
-    at = pumpLockAddress(project, { probe: true });
+    at = pumpLockAddress(project, { ...socketOptions, probe: true });
     if (!at) return Promise.resolve(null);
   } catch (e) { return Promise.resolve(e); }
   return new Promise((resolve) => {
@@ -171,7 +171,7 @@ export function askMonitor(project, { request = '', timeoutMs = PROBE_MS, socket
 // `stop <key>` with the key only this monitor's monitor.key holds (owner-only), by calling stop. Resolves to the release
 // function, or rejects when a monitor already listens.
 // shortcut: on macOS the socket is a file a killed monitor leaves behind, as for the pump lock; remove that file.
-function monitorLock(project, key, stop) {
+export function monitorLock(project, key, stop, socketOptions) {
   // Only a key of the exact form is compared, so the two buffers always have the same length.
   const same = (asked) => KEY.test(asked) && timingSafeEqual(Buffer.from(asked), Buffer.from(key));
   return new Promise((resolve, reject) => {
@@ -190,7 +190,7 @@ function monitorLock(project, key, stop) {
       });
     });
     server.once('error', (e) => reject(e.code === 'EADDRINUSE' ? new Error('a monitor already runs for this project') : e));
-    server.listen(monitorAddress(project, { bind: true }), () => resolve(() => new Promise((done) => server.close(() => done()))));
+    server.listen(monitorAddress(project, { ...socketOptions, bind: true }), () => resolve(() => new Promise((done) => server.close(() => done()))));
   });
 }
 

@@ -4,7 +4,7 @@
 // /api/health, /api/project/list (formerly /api/codebases), /api/dashboard/runs (scoped to the checkout's codebase) and /api/workflows/runs/<id>, plus
 // /api/workflows?cwd=<codebase path> for the definition. A run is drawn only when its workflow source origin proves it
 // belongs to this checkout (src/report.mjs's rule); every request is bounded and stays on the console's own origin.
-import { featured } from './ui-media.mjs';
+import { featured, featuredRuns } from './ui-media.mjs';
 import { completedBinding, runModel, stepName } from './ui-run-model.mjs';
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
@@ -451,7 +451,7 @@ const settledRows = (rows, liveById) => rows.map((r) => (r.landing ? r : settled
 // run (DH-1837, src/ui-run-row.mjs runList). DH-1472: one line per run. DH-1766: the shared run row's six cells, then
 // Tokens, Cost and Inspect.
 const rowKey = r => (r.landing ? `landing:${r.landing}` : `run:${r.run}:${r.attempt ?? 0}${r.superseded ? ':live' : ''}`);
-function runsTable(project, rows, selected, now) {
+function runsTable(project, journal, rows, selected, now) {
   if (!rows.length) return '<p class="empty">No recorded runs and no active runs.</p>';
   // `html` answers the cell's markup (DH-1836: the token form carries its exact count on hover).
   const cell = (v, r, why, html) => (v === null || v === undefined ? dash(why) : v === 'not read' ? dash(r.unread) : html(v));
@@ -460,9 +460,13 @@ function runsTable(project, rows, selected, now) {
   const landing = (r) => `<tr data-landing="${esc(r.landing)}" data-key="${esc(rowKey(r))}">${landingCells(project, r, now).join('')}
 <td class="num">${dash('a landing records no tokens')}</td><td class="num">${dash('a landing records no cost')}</td>
 <td><a class="run-pick" href="${landingHref(project, r.landing)}" aria-label="Inspect landing ${esc(r.landing)}">Inspect</a></td></tr>`;
-  const tr = (r) => r.landing ? landing(r) : `<tr data-run="${esc(r.run)}" data-key="${esc(rowKey(r))}"${r === selected ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, r, now).join('')}
+  const results = featuredRuns(project, journal, rows.slice(0, FOLD_AT));
+  const shortcut = (r, index) => index < FOLD_AT && results.has(r.run)
+    ? ` <a class="run-results" href="${runHref(project, r.run)}#featured-results" aria-label="Results for run ${esc(r.run)}"><span aria-hidden="true">★</span> Results</a>`
+    : '';
+  const tr = (r, index) => r.landing ? landing(r) : `<tr data-run="${esc(r.run)}" data-key="${esc(rowKey(r))}"${r === selected ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, r, now).join('')}
 <td class="num">${cell(r.tokens, r, 'no token count was recorded', tokenCount)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', (v) => esc(money(v)))}</td>
-<td><button type="button" class="run-pick" aria-pressed="${r === selected}" aria-label="Inspect run ${esc(r.run)}${r.attempt ? ` attempt ${esc(r.attempt)}` : ''}">Inspect</button></td></tr>`;
+<td><button type="button" class="run-pick" aria-pressed="${r === selected}" aria-label="Inspect run ${esc(r.run)}${r.attempt ? ` attempt ${esc(r.attempt)}` : ''}">Inspect</button>${shortcut(r, index)}</td></tr>`;
   // DH-1372: the table scrolls sideways in its own box on a wide window; on a phone its rows are two lines (DH-1837).
   return runList('runs', headers, rows.map(tr), { box: 'runs-scroll', key: 'fold:runs', open: rows.indexOf(selected) >= FOLD_AT });
 }
@@ -851,7 +855,7 @@ async function workflowsView(project, ctx, query) {
     : `<p class="unavailable">Step graph unavailable for run ${esc(row.run)}${because}. ${(chosen?.errors ?? []).map(e => `${esc(e.source)} is unavailable: ${esc(e.reason)}.`).join(' ')}</p>`;
   const counts = [live.reader && shownActive.length > drawn.length ? `Round, step, tokens and cost are read for the newest ${drawn.length} active runs; the other ${shownActive.length - drawn.length} show a dash, open them in Archon.` : null].filter(Boolean);
   const outOfRange = list.f.page > 1 && !list.shown.length;
-  const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, rows, row, ctx.now);
+  const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, journal, rows, row, ctx.now);
   // DH-1687: today's strip and the run list update themselves; the filter form between them stays as the person set it.
   const table = `<div data-live="today">${todayStrip(project, journal, readRecord, ctx)}</div>${filterForm(project, list)}<div data-live="runs">${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length + landings.length + active.length + (open ? 1 : 0), list.f.page === 1 ? rows.length - recorded.length : matching.length + openRow.length)}${outOfRange ? '' : empty}</div>`;
   const archon = archonLink(ctx);
@@ -1090,6 +1094,8 @@ details.fold{margin:8px 0 0}
 .runs-main .ov-over{max-width:10ch;white-space:normal}
 .runs-main .ov-usual{display:grid;grid-template-columns:minmax(4em,max-content)}
 }
+.runs a.run-results{display:inline-block;white-space:nowrap;padding:3px 7px;border-radius:var(--radius-pill);background:var(--accent-soft);color:var(--text);font-weight:700;text-decoration:underline}
+.runs a.run-results:focus-visible{outline:2px solid currentColor;outline-offset:1px}
 .run-pick{padding:3px 8px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);font:inherit;font-size:var(--text-xs);background:var(--glass-2);color:var(--text);cursor:pointer}
 .run-pick[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent)}
 @media (scripting:none){.runs-main table.runs :is(th,td):last-child{display:none}.runs-main tr[data-run]{cursor:auto}}

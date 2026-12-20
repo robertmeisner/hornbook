@@ -6,7 +6,9 @@ import { isMainThread, parentPort, workerData, Worker } from 'node:worker_thread
 // Imported here and not where it is patched: test/windows-hidden.test.mjs follows only a static import of child_process.
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
+import { psStat } from './ps-stat.mjs';
 const registry = process.env.HB_TEST_PROCESS_REGISTRY;
+const MAC = process.platform === 'darwin';
 const LINUX = process.platform === 'linux';
 // A /proc/<pid>/stat line: the start time in clock ticks (field 22) and whether it is a zombie; null when it does not read.
 // The comm field may hold spaces and parentheses, so the fields after it start at the last ')'.
@@ -62,7 +64,8 @@ if (!isMainThread && workerData?.leakGuard) {
     const { after } = await import('node:test');
     after(async () => {
       await new Promise((resolve) => setImmediate(resolve));
-      const leaked = [...children].filter((child) => child.pid && child.exitCode === null && child.signalCode === null);
+      const leaked = [...children].filter((child) => child.pid && child.exitCode === null && child.signalCode === null
+        && !(MAC && psStat(child.pid)?.zombie));
       if (!leaked.length) return;
       const { endTree } = await import('../components/backlog/lib/process-tree.mjs');
       await Promise.all(leaked.map(async (child) => {
@@ -102,7 +105,8 @@ if (!isMainThread && workerData?.leakGuard) {
     });
     worker.unref();
     const file = path.join(registry, process.pid + '-' + nonce + '.json');
-    fs.writeFileSync(file, JSON.stringify({ owner, pid: process.pid, nonce, port }));
+    const psStart = MAC ? psStat(process.pid)?.startTime : undefined;
+    fs.writeFileSync(file, JSON.stringify({ owner, pid: process.pid, nonce, port, psStart }));
     process.once('exit', () => { try { fs.unlinkSync(file); } catch {} });
   }
 }
@@ -123,6 +127,12 @@ async function recordedLeak(entry) {
 
 // A process registered with an endpoint: an authenticated process ends itself, so a reused PID is never signalled by the supervisor.
 async function endpointLeak(entry, file) {
+  const ended = () => {
+    if (!entry.psStart) return false;
+    const stat = psStat(entry.pid);
+    return stat && (stat.zombie || stat.startTime !== entry.psStart);
+  };
+  if (ended()) return null;
   const net = await import('node:net');
   const owned = await new Promise((resolve) => {
     let reply = '';
@@ -142,8 +152,9 @@ async function endpointLeak(entry, file) {
       }
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    return { ...entry, stopped: false };
+    return { ...entry, stopped: !!ended() };
   }
+  if (ended()) return null;
   try {
     process.kill(entry.pid, 0);
     return { ...entry, stopped: false };

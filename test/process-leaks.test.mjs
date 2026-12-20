@@ -31,7 +31,7 @@ function fixture(mode) {
     `import { startTimeOf } from ${JSON.stringify(HELPER)};`,
     "fs.writeFileSync(process.argv[2], JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) }));",
     ['busy', 'shellbusy'].includes(mode)
-      ? 'const end = performance.now() + 60000; while (performance.now() < end) {}'
+      ? 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000);'
       : 'setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 60000)',
   ].join('\n'));
   fs.writeFileSync(path.join(dir, 'launcher.cjs'),

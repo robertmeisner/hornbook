@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
+import { processStart } from '../components/workflows/.shared/heavy-checks.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid } from './started-pid.mjs';
 import { gateRepo } from './jev-helpers.mjs';
@@ -261,4 +262,16 @@ describe('Linux check supervisor grace', { skip: process.platform !== 'linux' },
     assert.ok(end - BigInt(fs.readFileSync(f.file + '.end', 'utf8')) >= 1500000000n);
     await gone(child.pid);
   });
+});
+
+test('the gate recognises a live macOS helper and a finished one through ps', () => {
+  const started = 'Sun Dec 20 04:56:39 2026';
+  const read = (line) => processStart(4242, (args) => {
+    assert.deepEqual(args, ['-p', '4242', '-o', 'state=', '-o', 'lstart=']);
+    return line;
+  });
+  assert.equal(read(` S+  ${started}\n`), Date.UTC(2026, 11, 20, 4, 56, 39));
+  assert.equal(read(` Z  ${started}\n`), null);
+  assert.equal(read(null), null);
+  assert.equal(read('S unknown'), null);
 });

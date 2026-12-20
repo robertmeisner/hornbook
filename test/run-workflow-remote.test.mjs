@@ -2,6 +2,7 @@
 // workflowRemote keeps its ledger and task branches on a private bare remote and only code on its public origin. The
 // pinned Archon cuts a run at the exact private tip, a step loads its task from the private ledger, a step's task CLI
 // cannot write that ledger, and hb run --check fast-forwards the private task branch, all without public ref changes.
+import { archon, pin, probe } from './archon-probe.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -12,7 +13,7 @@ import { fetchBranch, readOnlyValue, runChildEnv, runRoute } from '../src/archon
 import { restoreBaseView, workflowBaseView } from '../src/archon-gitconfig.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
-import { hashFile, storeDir } from '../src/util.mjs';
+import { hashFile } from '../src/util.mjs';
 import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
@@ -21,8 +22,6 @@ const GATE = path.join(ROOT, 'components/workflows/.shared/gate.mjs');
 const REMOTE = 'hb-private';
 const COORD = { as: 'claude:coord' };
 const GATES = ['provenance', 'verify', 'final-gate'];
-const pin = JSON.parse(fs.readFileSync(path.join(ROOT, 'hornbook.lock.json'), 'utf8')).components.archon;
-const archon = process.env.HB_TEST_REAL_ARCHON ?? path.join(storeDir({ HB_HOME: process.env.HB_TEST_REAL_HOME }), 'tools/archon', pin.version, pin.assets[`${process.platform}-${process.arch}`].name);
 
 // What a run must leave alone on the public side: origin's tracking refs, its configuration and the public remote's refs.
 const publicState = (p, publicRepo) => ({
@@ -116,7 +115,7 @@ test('the Git view points origin at the private remote even when the person\'s c
   } finally { restoreBaseView(f.p, view, null, true); }
 });
 
-test('pinned private checkout: the pinned Archon cuts the run worktree at the exact private tip and the public side stays as it was', { skip: !fs.existsSync(archon) && `the pinned Archon ${pin.version} is not cached at ${archon}` }, () => {
+test('pinned private checkout: the pinned Archon cuts the run worktree at the exact private tip and the public side stays as it was', { skip: !fs.existsSync(archon) && `the pinned Archon ${pin.version} is not cached at ${archon}` }, t => {
   const f = routed();
   const tip = privateCommit(f);
   fs.mkdirSync(path.join(f.p, '.archon/workflows'), { recursive: true });
@@ -125,13 +124,12 @@ test('pinned private checkout: the pinned Archon cuts the run worktree at the ex
   git(f.p, 'update-ref', 'refs/remotes/origin/hb/task/DH-1', git(f.p, 'rev-parse', 'main'));
   rewriteOrigin(f);
   const before = publicState(f.p, f.publicRepo);
-  const runArchon = (branch, env = {}) => spawnSync(archon, ['workflow', 'run', 'probe', '--branch', branch, '--base', 'hb/task/DH-1', '--from', tip, 'probe'],
-    { cwd: f.p, encoding: 'utf8', timeout: 240000, windowsHide: true, env: { ...process.env, ...env } });
+  const run = probe(t, f.p);
+  const runArchon = (branch, env) => run(['--branch', branch, '--base', 'hb/task/DH-1', '--from', tip], env);
   // Without the view, Archon's origin is the public remote, which does not have the private task branch.
   const refused = runArchon('probe-public');
-  assert.notEqual(refused.status, 0, refused.stdout + refused.stderr);
-  // 0.14.0 said "not found on remote 'origin'"; 0.17.1 names the branch it could not read.
-  assert.match(refused.stdout + refused.stderr, /not found on remote 'origin'|Cannot read origin\/hb\/task\/DH-1, the base branch/);
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+  assert.match(refused.launchError, /^\*\*Error:\*\* Base branch 'hb\/task\/DH-1' not found on remote 'origin'\./);
   const fetched = fetchBranch(f.p, 'hb/task/DH-1', f.route);
   assert.equal(git(f.p, 'rev-parse', fetched.ref), tip);
   const view = workflowBaseView(f.p, f.route, 'hb/task/DH-1', tip);

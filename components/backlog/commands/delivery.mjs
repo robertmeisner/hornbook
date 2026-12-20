@@ -87,13 +87,22 @@ function openRuns(id) {
 function proposeParallel(opts) {
   if (!/^[1-9]\d*$/.test(opts.parallel)) throw new Error(`--parallel needs a positive whole number, not "${opts.parallel}"`);
   const n = Number(opts.parallel);
+  let places;
+  if (opts.economyPlaces !== undefined) {
+    places = JSON.parse(opts.economyPlaces);
+    const roles = ['build', 'small-fix'];
+    if (!roles.every(role => Number.isSafeInteger(places?.[role]) && places[role] >= 0)
+      || !Array.isArray(places.uncapped) || !places.uncapped.every(role => roles.includes(role))) {
+      throw new Error('--economy-places needs nonnegative build and small-fix counts and the uncapped roles');
+    }
+  }
   const model = load(opts);
   const settings = parallelSettings(model.hb);
   const actor = opts.as || call.env.HB_ACTOR ? makeActor(opts, call.env) : null;
   // The runs in progress are read here from hb's own run records, kept in the main checkout's state folder (a linked
   // worktree has none); never from the environment, which can be stale or forged.
   const running = runningTasks(mainCheckout());
-  const { max, inFlight, noRun, free, reason, tasks, skipped, heldBack } = proposeSet(model, actor, n, { ...settings, running });
+  const { max, inFlight, noRun, free, reason, tasks, skipped, heldBack } = proposeSet(model, actor, n, { ...settings, running, places });
   for (const c of noRun ?? []) out('stderr', `note: ${c.id} claimed by ${c.actor}, no run, quiet for ${c.quietMinutes} min${c.holds ? '' : ' (over 6 hours, so it holds no build place; its claim and paths stay)'}: heartbeat, resume or release it\n`);
   if (n > free) out('stderr', `note: --parallel ${n} exceeds the ${free} free slots (parallel.max ${max}; in flight: ${inFlight.join(', ') || 'none'})\n`);
   // The line says why the task is proposed: what it unblocks, its written priority and the size of its run text.

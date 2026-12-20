@@ -545,7 +545,8 @@ export function readyPathCounts(model) {
 // Why a READY task under a start hold (DH-2146) is not proposed; the pump reads this form back (proposalOf).
 export const startHoldText = (id, h) => `${id} is held: ${h.reason}${h.until ? ` (until ${h.until} is DONE)` : ''}`;
 
-export function proposeSet(model, actor, n, { max, exclusive, running }) {
+export function proposeSet(model, actor, n, { max, exclusive, running, places }) {
+  const selected = { build: 0, 'small-fix': 0 };
   const claims = pathHolders(model);
   const { inFlight, noRun } = buildPlaces(model, running);
   const free = Math.max(0, max - inFlight.length);
@@ -558,8 +559,14 @@ export function proposeSet(model, actor, n, { max, exclusive, running }) {
     try {
       const proposed = tasks.map((p) => ({ id: p.id, paths: p.paths, by: 'proposed in this set' }));
       const shared = claimChecks(model, t, actor, [...claims, ...proposed], exclusive);
-      if (tasks.length >= limit) skipped.push({ id: t.id, reason: 'no free slot' });
-      else tasks.push({ id: t.id, title: t.meta.title, paths: t.meta.paths ?? [], shared, unblocks, priority, chars });
+      const role = d.fastLane?.selected ? 'small-fix' : 'build';
+      // Every proposal uses a place against an uncapped role's pool-wide limit.
+      const used = places?.uncapped.includes(role) ? tasks.length : selected[role];
+      if (tasks.length >= limit || (places && used >= places[role])) skipped.push({ id: t.id, reason: 'no free slot' });
+      else {
+        tasks.push({ id: t.id, title: t.meta.title, paths: t.meta.paths ?? [], shared, unblocks, priority, chars });
+        selected[role]++;
+      }
     } catch (e) {
       if (!e.refusal) throw e;
       for (const p of e.held ?? []) held.add(p);
@@ -570,8 +577,8 @@ export function proposeSet(model, actor, n, { max, exclusive, running }) {
   const counts = tasks.length < n && held.size ? readyPathCounts(model) : new Map();
   const heldBack = [...held].map((p) => ({ path: p, tasks: counts.get(p) ?? 0 })).filter((h) => h.tasks >= 2);
   const reason = tasks.length ? null : free === 0 ? `parallel.max ${max} reached; in flight: ${inFlight.join(', ') || 'none'}` : 'no task qualifies';
-  // With nothing proposed, every unfinished task says why it was passed over; a proposal keeps its own skipped list.
-  return { max, inFlight, ...(noRun.length && { noRun }), free, reason, tasks, skipped: tasks.length ? skipped : passedOver(model, actor, exclusive, { capped: true }),
+  // Only ordinary empty proposals need a second pass explaining every unfinished task.
+  return { max, inFlight, ...(noRun.length && { noRun }), free, reason, tasks, skipped: tasks.length || places ? skipped : passedOver(model, actor, exclusive, { capped: true }),
     ...(heldBack.length && { heldBack }) };
 }
 

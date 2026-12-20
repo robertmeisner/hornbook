@@ -653,7 +653,11 @@ export function casWrite(repo, prepare, { attempts = 5, unrelatedAttempts = UNRE
     const { commit, blobs } = buildCommit(repo, base, plan.changes, `${plan.message}\n\n${body}\n`);
     const leases = [...(plan.leases ?? []), ...(route.key ? [`refs/heads/${BRANCH}:${base ?? ''}`] : [])];
     const flags = ['--porcelain', ...(plan.extraRefs?.length ? ['--atomic'] : []), ...leases.map((l) => `--force-with-lease=${l}`)];
-    const send = () => { pushes++; return pushWorkflowRefs(repo, git, flags, [`${commit}:refs/heads/${BRANCH}`, ...(plan.extraRefs ?? [])], { route, env: callEnv }); };
+    const send = () => {
+      plan.beforeSend?.();
+      pushes++;
+      return pushWorkflowRefs(repo, git, flags, [`${commit}:refs/heads/${BRANCH}`, ...(plan.extraRefs ?? [])], { route, env: callEnv });
+    };
     let res = send();
     let landed = false;
     // A push answered with a server fault or a lost connection may still have landed, so the ledger is read before the

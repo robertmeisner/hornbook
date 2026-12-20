@@ -12,7 +12,7 @@ import { doctor } from '../src/doctor.mjs';
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 
 // The checkout doctor runs in, with the issue's SSH-form origin, and one linked worktree of it.
-const CHECKOUT = path.join(TEST_TMP, 'checkout');
+const CHECKOUT = path.join(TEST_TMP, "demo's checkout");
 const LINKED = path.join(TEST_TMP, 'linked');
 fs.mkdirSync(CHECKOUT);
 git(CHECKOUT, 'init', '-q');
@@ -26,6 +26,9 @@ fs.mkdirSync(PRESENT);
 const REMOTE = 'https://github.com/example/demo.git';
 const PARTS = { bin: '/opt/archon/archon', home: '/srv/archon-home', provider: 'codex' };
 const UPDATE = `/update-project "demo" "${path.resolve(CHECKOUT)}"`;
+const COMMAND = process.platform === 'win32'
+  ? `$env:ARCHON_HOME='${PARTS.home}'; $env:DEFAULT_AI_ASSISTANT='codex'; & '${PARTS.bin}' chat '${UPDATE.replaceAll("'", "''")}'`
+  : `ARCHON_HOME=${PARTS.home} DEFAULT_AI_ASSISTANT=codex ${PARTS.bin} chat '${UPDATE.replaceAll("'", "'\\''")}'`;
 const LEFTOVER = ': remove it in the Archon Web UI';
 // Every relocation line says whose registration it is about.
 const MARK = "for this checkout's remote";
@@ -63,7 +66,7 @@ test('a gone registration of this remote gets one line with the exact relocation
   assert.ok(line.includes(MARK), line);
   assert.match(line, /Archon project demo /);
   assert.ok(line.includes(`${GONE}, which is gone`), line);
-  assert.ok(line.includes(`ARCHON_HOME=${PARTS.home} DEFAULT_AI_ASSISTANT=codex ${PARTS.bin} chat '${UPDATE}'`), line);
+  assert.ok(line.endsWith(`: ${COMMAND}`), line);
   assert.equal(line.includes(LEFTOVER), false, line);
   assert.equal(r.archonProjects, undefined);
 });
@@ -77,7 +80,7 @@ test('a present registration says to relocate only when this checkout replaces i
   assert.match(line, /relocate it only if this checkout replaces that clone/);
   assert.match(line, /its own ARCHON_HOME/);
   assert.match(line, /worktree/);
-  assert.ok(line.includes(UPDATE), line);
+  assert.ok(line.includes(`: ${COMMAND}; otherwise `), line);
   // The clone lies under the test temporary root, which doctor otherwise names as a leftover.
   assert.equal(line.includes('is in a temporary folder'), false, line);
 });

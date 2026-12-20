@@ -2492,24 +2492,21 @@ function preflightRunBody(project, workflow, message, { noWorktree, task, actor,
   }
   let release, preparedPath;
   try { release = activeRelease(project); } catch { /* older callers can preflight without an installed release */ }
+  let installed = [];
+  if (!profileResolved || (!profileSelection && release?.archon?.workflowPlugins?.length)) {
+    try { installed = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+  }
+  const selected = profileResolved ? profileSelection : resolveRunProfile(release, release ? releasePath(project, release.id) : null,
+    { workflow, requested: profile, steps: installed, env });
   if (release?.archon?.workflowPlugins?.length) {
-    let steps = [];
-    try { steps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
+    const steps = selected ? profileSteps(project, release, selected) : installed;
     const plugins = requiredWorkflowPlugins(release, steps);
     if (plugins.length) {
       try { preparedPath = stepPath(env, { rtk: pinnedRtk(release), preview: !prepareSteps }); }
       catch (err) { throw refused(`Cannot determine the step PATH for the workflow plugin check: ${err.message}. Nothing launched.`, 'workflow-plugins'); }
-      const problem = workflowPluginsProblem(project, release, plugins, { base, baseRef: base && route.ref(base), noWorktree, env: { ...env, ...preparedPath }, list: pluginList });
+      const problem = workflowPluginsProblem(project, release, plugins, { selection: selected, base, baseRef: base && route.ref(base), noWorktree, env: { ...env, ...preparedPath }, list: pluginList });
       if (problem) throw Object.assign(refused(problem.message, 'workflow-plugins'), { workflowPluginName: problem.pluginName });
     }
-  }
-  // The provider profile this fresh run selects, resolved once here so launch and preflight share the choice, the
-  // account references and the roster-only/model-free refusals (DH-1170). A model-free workflow is read from the tree.
-  let selected = profileSelection;
-  if (!profileResolved) {
-    let steps = [];
-    try { steps = workflowSteps(project, workflow); } catch { /* not a rendered harness workflow */ }
-    selected = resolveRunProfile(release, release ? releasePath(project, release.id) : null, { workflow, requested: profile, steps, env });
   }
   return { message, base, integration, sourceFacts, warnings, route, baseTip,
     ...(prepareSteps && preparedPath && { preparedPath, stepRelease: release.id }),
@@ -2840,7 +2837,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
       lines.push('launch checks: Archon run-state checks unknown without an Archon process');
     } else {
       // The read-only report changes nothing, so a stale task branch is reported, never refreshed here (DH-1182).
-      const checked = preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env, refreshStale: false, profile });
+      const checked = preflightRun(project, workflow, message, { noWorktree, task, actor, branch, claimed, env, refreshStale: false, profileSelection: selection, profileResolved: true });
       // The same line a launch prints when a groom the pump started finds the task no longer waiting (DH-2241).
       if (checked.noWork) lines.push(checked.noWork.message);
       // The same line the run preparation prints: the effort this task's hornbook-task run would apply and its source.

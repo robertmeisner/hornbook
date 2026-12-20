@@ -9,6 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
+import { workflowArgs } from '../src/archon-cli.mjs';
 import { stepEnv } from '../src/node-env.mjs';
 import { storeDir } from '../src/util.mjs';
 import { pinnedEngine } from './archon-fixtures.mjs';
@@ -73,7 +74,7 @@ test('the pinned Archon hands the percentage to a step and drops the CLAUDE_CODE
   const env = stepEnv({
     ...base, HB_HOME: path.join(root, 'hb-home'), ARCHON_HOME: archonHome, HOME: archonHome, USERPROFILE: archonHome, DO_NOT_TRACK: '1',
   }, { preview: true });
-  const run = spawnSync(BIN, ['workflow', 'run', 'dh1221', '--dry-run', '--json', '--exec-code'], {
+  const run = spawnSync(BIN, workflowArgs(PIN, ['workflow', 'run', 'dh1221', '--dry-run', '--json', '--exec-code']), {
     cwd: project, env, encoding: 'utf8', windowsHide: true, timeout: 120000,
   });
   assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);

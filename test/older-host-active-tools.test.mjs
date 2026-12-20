@@ -1,3 +1,4 @@
+import { historicalRevision, retainedHost } from './historical-revision.mjs';
 import { OLD_WORKFLOW_LAYOUT } from '../src/names.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -75,7 +76,7 @@ const { project } = setup(1);
 const binSha = createHash('sha256').update(fs.readFileSync(binary)).digest('hex');
 const archon = { version: '0.14.0', bin: { [platform]: binName }, assets: { [platform]: { name: binName, sha256: binSha } } };
 // A workflow whose review contract the recovery route can verify, as test/historical-recovery.test.mjs reads it.
-const revision = git(process.cwd(), 'rev-parse', 'cd9b31de06c87ee1fa6d298940bd2ea3bf4fe6d1');
+const revision = historicalRevision(process.cwd(), retainedHost);
 const oldPrefix = `${revision}:.harness/releases/hornbook-0.12.127`;
 const workflow = git(process.cwd(), 'show', `${oldPrefix}/archon/harness/harness-task/harness-task.yaml`) + '\n';
 const models = JSON.parse(git(process.cwd(), 'show', `${oldPrefix}/release.json`)).archon.models['harness-task'];

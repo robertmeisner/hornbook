@@ -1,5 +1,6 @@
 // DH-2140: an all-task handover stores its frozen list of task ids once, as handover-selections/<sha256>.json, and each
 // receipt names it, so a handover adds a small, fixed amount per task instead of the whole list per task.
+import { historicalRevision, handover } from './historical-revision.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -14,7 +15,7 @@ process.env.HB_FETCH_WINDOW = '0';
 Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PREVIOUS = 'ea4b85bf'; // release 0.12.503, the claim baseline and rollback target
+const PREVIOUS = historicalRevision(REPO, handover); // release 0.12.503, the claim baseline and rollback target
 const N = 300, old = 'claude:coord', next = 'codex:new', ref = 'refs/heads/hb/backlog';
 const roles = ['po', 'owner', 'coordinator', 'implementer'];
 const authorization = (words) => ({ owner: 'human:robert', delegate: next, roles, tasks: ['*'], words, source: 'owner chat 2026-12-14' });

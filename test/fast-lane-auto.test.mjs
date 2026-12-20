@@ -1,3 +1,4 @@
+import { historicalRevision, fastLane } from './historical-revision.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
@@ -63,7 +64,7 @@ test('an eligible signs selection reaches READY approval and exact diff attestat
   task(project, ['claim', 'DH-2'], { as: 'codex:w1' });
   const previous = tmp();
   const cwd = fileURLToPath(new URL('..', import.meta.url));
-  const archive = execFileSync('git', ['archive', '25847bd728be12148f803caf5a50042abf318c8a', '.hornbook/bin'], { cwd, windowsHide: true });
+  const archive = execFileSync('git', ['archive', historicalRevision(cwd, fastLane), '.hornbook/bin'], { cwd, windowsHide: true });
   execFileSync('tar', ['-xf', '-', '-C', previous], { input: archive, windowsHide: true });
   const { runSync } = await import(pathToFileURL(path.join(previous, '.hornbook/bin/task.mjs')));
   const oldTask = (...args) => {

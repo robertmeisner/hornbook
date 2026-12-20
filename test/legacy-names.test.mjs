@@ -1,3 +1,4 @@
+import { historicalRevision, legacy as legacyBaseline } from './historical-revision.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -82,10 +83,10 @@ test('storeDir defaults to the new folder in an empty home', () => {
 
 test('baseline release remains installed, activates, rolls back and verifies run provenance', async () => {
   const root = path.resolve(import.meta.dirname, '..');
-  const baseline = '97fe0b6bf2b7fb1cadcc04714055bd4ff1caa8bc';
   const clone = path.join(TEST_TMP, 'baseline');
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
   git(TEST_TMP, 'clone', '-q', '--no-hardlinks', root, clone);
+  const baseline = historicalRevision(clone, legacyBaseline);
   git(clone, 'checkout', '-q', '--detach', baseline);
   const manifest = readJson(path.join(clone, 'harness.json'));
   const lock = readJson(path.join(clone, 'harness.lock.json'));

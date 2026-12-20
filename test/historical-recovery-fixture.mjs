@@ -1,5 +1,6 @@
 // The real-Archon historical recovery fixture shared by the files that check a failed task run recorded after a newer
 // activation: the historical host built once per file, and a project whose task run failed on an older release.
+import { historicalRevision, retainedHost } from './historical-revision.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,7 +26,7 @@ export const CASE = [HISTORICAL_ENGINE.version, pinnedEngine().version]
 // and importing the host cost seconds; build them once per file under `shared` and copy the host into each case
 // (docs/testing.md, "The helpers", where a costly fixture is built once per file).
 export function historicalHost(shared) {
-  const revision = git(process.cwd(), 'rev-parse', 'cd9b31de06c87ee1fa6d298940bd2ea3bf4fe6d1');
+  const revision = historicalRevision(process.cwd(), retainedHost);
   const historical = path.join(shared, 'historical');
   fs.mkdirSync(historical);
   const archive = spawnSync('git', ['archive', revision, 'bin', 'src', 'components/backlog/lib', 'package.json', '.harness/releases/hornbook-0.12.127/archon/harness/.shared'], { cwd: process.cwd(), maxBuffer: 64 * 1024 * 1024, windowsHide: true });

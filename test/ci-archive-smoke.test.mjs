@@ -40,7 +40,11 @@ function exercise(target, fault, stage, count) {
       fs.mkdirSync(pkg);
       fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ ...expected,
         name: fault === 'identity' ? 'other' : expected.name }));
-      for (const file of [...expected.files, 'README.md', 'bin/hb.mjs', 'src/identity.mjs', 'GO-LICENSE', 'GO-PATENTS']) {
+      const modules = ['bin', 'src'].flatMap(dir => fs.readdirSync(path.join(root, dir), { recursive: true })
+        .filter(name => name.endsWith('.mjs')).map(name => dir + '/' + name));
+      for (const file of [...expected.files, ...modules, 'README.md', 'GO-LICENSE', 'GO-PATENTS']) {
+        if (fault === 'module' && file === 'bin/hb-main.mjs') continue;
+        if (fault === 'dependency' && file === 'src/apply.mjs') continue;
         if (fault === 'cli' && file === 'bin/hb.mjs') continue;
         const directory = expected.files.includes(file) && fs.statSync(path.join(root, file)).isDirectory();
         const dest = path.join(pkg, file, directory ? 'sample' : '');
@@ -81,6 +85,7 @@ for (const target of Object.keys(targets)) {
 for (const [fault, stage, count] of [
   ['tool', 'build', 1], ['missing', 'checksum', 1], ['digest', 'checksum', 1],
   ['version', 'checksum', 1], ['tar', 'extract', 2], ['target', 'package', 2],
+  ['module', 'package', 2], ['dependency', 'package', 2],
   ['identity', 'package', 2], ['cli', 'package', 2], ['launch', 'version', 4],
   ['stderr', 'version', 4], ['stdout', 'help', 6], ['status', 'rejection', 8],
 ]) {

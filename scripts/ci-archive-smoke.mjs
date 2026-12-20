@@ -64,7 +64,14 @@ export function archiveSmoke(spawn = spawnSync, platform = process.platform, arc
     const manifest = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json')));
     if (manifest.name !== expected.name || manifest.version !== expected.version ||
         JSON.stringify(manifest.files) !== JSON.stringify(expected.files)) return stage;
-    for (const file of [...expected.files, 'README.md', 'src/identity.mjs', 'bin/hb.mjs', 'GO-LICENSE', 'GO-PATENTS']) {
+    // Both rejection probes can fail identically when a lazy import is missing.
+    const required = [...expected.files, 'README.md', 'GO-LICENSE', 'GO-PATENTS'];
+    for (const dir of ['bin', 'src']) {
+      for (const name of fs.readdirSync(path.join(root, dir), { recursive: true })) {
+        if (name.endsWith('.mjs')) required.push(path.join(dir, name));
+      }
+    }
+    for (const file of required) {
       const stat = fs.lstatSync(path.join(pkg, file));
       if (expected.files.includes(file) && fs.statSync(path.join(root, file)).isDirectory()) {
         if (!stat.isDirectory() || !fs.readdirSync(path.join(pkg, file)).length) return stage;

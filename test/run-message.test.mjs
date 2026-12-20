@@ -239,10 +239,13 @@ test('#1 the file route gives Archon two lines and the full message from a file,
   assert.equal(lines.length, 2, call.message.slice(0, 300));
   assert.equal(lines[0], `Backlog task DH-59 (version ${VERSION.slice(0, 12)}): ${title}`.slice(0, 200));
   assert.equal(lines[0].length, 200);
-  const pointer = lines[1].match(/^Run message: sha256 ([0-9a-f]{64}) at (\/.*)$/);
+  const pointer = lines[1].match(/^Run message: sha256 ([0-9a-f]{64}) at (.+)$/);
   assert.ok(pointer, lines[1]);
   assert.ok(path.isAbsolute(pointer[2]));
-  assert.equal(lines[1], pointerLine(pointer[1], pointer[2]));
+  const dir = path.basename(path.dirname(pointer[2]));
+  assert.match(dir, /^hb-run-message-[a-zA-Z0-9]{6}$/);
+  const expected = path.resolve(OS_TMP, dir, 'message.md').split(path.sep).join('/');
+  assert.equal(lines[1], pointerLine(pointer[1], expected));
   assert.equal(call.exists, true, 'the named file exists while Archon runs');
   assert.equal(call.sha256, pointer[1]);
   assert.ok(call.length >= 100000, `${call.length}`);

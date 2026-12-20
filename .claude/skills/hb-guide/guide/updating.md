@@ -188,7 +188,9 @@ Prepare the index from the verified starting layout. The setup commands printed 
 
 A run check restores its own release by itself. When a run started on a release whose folder is gone, for example because this checkout received another checkout's activation, `hb run --check` (and the stop and retirement records that read the run's release) writes that folder back from the newest commit of the integration branch that holds it, the same way as the commands below, and then checks it as usual. It never takes the copy from the run's own branch, so a payload edited there still blocks. When no commit of the integration branch holds the release, the run blocks as not installed and a second line names the branch ref it searched. This applies to runs only: a rollback still needs the commands below.
 
-Only the active payload is tracked in Git. If an older payload is missing locally, find a commit containing it and note the state folder name in that commit. For an ordinary rollback, restore the payload under the state folder the project uses **now**. Keep the current project layout.
+A fresh checkout needs only the active release. If Git still tracks older copies, `hb doctor` reports the number of tracked files and inactive release folders, including the previous release. Review “Setup files to save” in the [setup instructions printed by `hb apply`](getting-started.md). The `git rm --cached` step stops tracking those copies but leaves them on disk for local rollback, so it frees no local disk space. Doctor changes neither the index nor the copies.
+
+If an older payload is missing locally, find a commit containing it and note the state folder name in that commit. For an ordinary rollback, restore the payload under the state folder the project uses **now**. Keep the current project layout.
 
 From the project root (Git Bash on Windows), set the four values below. This example reads the tracked file bytes directly from the chosen commit, bypassing export rules and checkout filters. Check that the selected state folder belongs to this project and is separate from the user store. Use a trusted commit containing the built release.
 

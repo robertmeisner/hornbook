@@ -16,6 +16,9 @@ import { hostPlatform, toolPath } from '../src/tools.mjs';
 import { sha256, treeHash, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
+// The subscription fixture checks its exact child environment.
+delete process.env.NODE_V8_COVERAGE;
+
 const { admitLocal, runPair, solveHarness, stageSolver, validateStagedInputs, validatedScore, verify } = runner;
 const ids = ['a__a-100', 'a__a-101', 'b__b-102'];
 const seed = 'repeatable';
@@ -826,7 +829,11 @@ test('scores only isolated verifier output and refuses missing test-execution ev
   { status: 'infrastructure-failure', reason: 'verifier-setup' });
 });
 
-test('streams test output without rereading the writable log and rejects an interrupted test command', () => {
+test('streams test output without rereading the writable log and rejects an interrupted test command', (t) => {
+  if (process.platform === 'darwin') {
+    const bash = spawnSync('bash', ['-c', '(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404 ))'], { windowsHide: true });
+    if (bash.status === 1) return t.skip('macOS system Bash cannot wait for the Linux verifier’s process substitution by PID (requires Bash 4.4+)');
+  }
   const [id] = ids;
   const instance = { id, source: { verifierImage: 'image', verifierSeconds: 10 }, expected: reportTests };
   const fixture = join(TEST_TMP, 'harbor-tests.sh');

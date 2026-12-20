@@ -25,8 +25,8 @@ const HOLD = `${SELF_RECORD} setTimeout(() => {}, 120000);`;
 const IGNORE_TERM = `process.on('SIGTERM', () => {}); ${HOLD}`;
 // A started process: a leader that starts a grandchild with the given script and waits; the grandchild records itself in argv[1].
 const leader = (grandchild) => `const hold = ${JSON.stringify(grandchild)}; const c = require('child_process').spawn(process.execPath, ['-e', hold, process.argv[1]], { stdio: 'ignore', windowsHide: true }); c.unref(); setTimeout(() => {}, 120000);`;
-// A leader that records itself, waits, then starts a grandchild that records itself, so the two start times differ.
-const STAGGERED = `const fs = require('fs'); import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => { fs.writeFileSync(process.argv[2], JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) })); setTimeout(() => require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(IGNORE_TERM)}, process.argv[1]], { stdio: 'ignore', windowsHide: true }), 100); }); setTimeout(() => {}, 120000);`;
+// A leader that records itself, waits, then starts a grandchild that records itself, so the two start times differ even at macOS ps resolution (one second).
+const STAGGERED = `const fs = require('fs'); import(${JSON.stringify(HELPER)}).then(({ startTimeOf }) => { fs.writeFileSync(process.argv[2], JSON.stringify({ pid: process.pid, startTime: startTimeOf(process.pid) })); setTimeout(() => require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(IGNORE_TERM)}, process.argv[1]], { stdio: 'ignore', windowsHide: true }), process.platform === 'darwin' ? 1100 : 100); }); setTimeout(() => {}, 120000);`;
 // A Jev launcher that starts a descendant holding its output, ignores SIGTERM and waits. The descendant records itself in PIDFILE.
 const DESCENDANT_LAUNCHER = path.join(root, 'launcher-descendant.mjs');
 fs.writeFileSync(DESCENDANT_LAUNCHER, `import { spawn } from 'node:child_process';

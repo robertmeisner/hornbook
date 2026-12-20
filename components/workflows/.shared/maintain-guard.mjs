@@ -104,23 +104,28 @@ function walk(target, now) {
   return out;
 }
 
-// Every path a process holds: its working folder and its open files. Processes of other users are not readable and skipped.
-function heldPaths() {
-  const held = [];
-  for (const pid of fs.readdirSync('/proc').filter((n) => /^\d+$/.test(n))) {
-    const links = [`/proc/${pid}/cwd`];
-    try { for (const fd of fs.readdirSync(`/proc/${pid}/fd`)) links.push(`/proc/${pid}/fd/${fd}`); } catch { /* not ours or ended */ }
-    for (const link of links) {
-      try { held.push({ pid, path: fs.readlinkSync(link).replace(/ \(deleted\)$/, '') }); } catch { /* not ours or ended */ }
-    }
-  }
-  return held;
-}
-
 function idle(target, procFolder) {
-  if (!fs.existsSync(procFolder)) return fail(`${procFolder} is missing, so no process can be ruled out`);
-  const holder = heldPaths().find((h) => inside(h.path, target));
-  return holder ? fail(`process ${holder.pid} holds ${holder.path}`) : ok('no process holds a working folder or open file inside');
+  try {
+    const pids = fs.readdirSync(procFolder).filter((n) => /^\d+$/.test(n));
+    if (!pids.length) return fail(`treated as in use because no processes are visible in ${procFolder}`);
+    for (const pid of pids) {
+      const dir = path.join(procFolder, pid);
+      const fds = path.join(dir, 'fd');
+      for (const link of [path.join(dir, 'cwd'), ...fs.readdirSync(fds).map((fd) => path.join(fds, fd))]) {
+        let held;
+        try { held = fs.readlinkSync(link).replace(/ \(deleted\)$/, ''); }
+        catch (error) {
+          // Listing our own descriptors opens and closes one before we can read it.
+          if (pid === String(process.pid) && path.dirname(link) === fds && error.code === 'ENOENT') continue;
+          throw error;
+        }
+        if (inside(held, target)) return fail(`process ${pid} holds ${held}`);
+      }
+    }
+    return ok('no process holds a working folder or open file inside');
+  } catch (error) {
+    return fail(`treated as in use because process inspection failed at ${error.path} (${error.code})`);
+  }
 }
 
 // A checkout that would go as a whole: nothing untracked or changed, and no commit on no remote-tracking branch. A linked
@@ -193,6 +198,7 @@ function startTime(pid, procFolder) {
 export function prove(p, evidence, roots, { now = Date.now(), procFolder = '/proc' } = {}) {
   if (p.kind === 'process') {
     const pid = Number(p.target);
+    if (evidence.processes?.unavailable) return { failed: 'running', detail: evidence.processes.unavailable };
     const recorded = (evidence.processes ?? []).find((e) => Number(e.pid) === pid);
     if (!fs.existsSync(procFolder)) return { failed: 'running', detail: `${procFolder} is missing` };
     const live = Number.isInteger(pid) && pid > 0 ? startTime(pid, procFolder) : null;

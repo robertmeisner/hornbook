@@ -11,6 +11,27 @@ const WINDOWS = process.platform === 'win32';
 export const DETACHED = !WINDOWS;
 export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', ...(WINDOWS ? ['SIGBREAK'] : [])];
 
+// Keep ps outside the supervisor's group so the scan never counts itself.
+export function readPs(args) {
+  const result = spawnSync('/bin/ps', args, {
+    encoding: 'utf8', windowsHide: true, detached: true, timeout: 2000, maxBuffer: 8 * 1024 * 1024,
+    env: { LC_ALL: 'C', TZ: 'UTC' },
+  });
+  return result.status === 0 ? result.stdout : null;
+}
+
+export function psGroupMembers() {
+  const rows = readPs(['-A', '-o', 'pid=', '-o', 'pgid=', '-o', 'state=']);
+  if (!rows) return null;
+  const members = [];
+  for (const line of rows.trim().split('\n')) {
+    const [pid, group, state] = line.trim().split(/\s+/);
+    if (!state || !/^\d+$/.test(pid) || !/^\d+$/.test(group)) return null;
+    if (Number(group) === process.pid && Number(pid) !== process.pid && !/^[ZX]/.test(state)) members.push(Number(pid));
+  }
+  return members;
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const running = (child) => child.exitCode === null && child.signalCode === null;
 const groupAlive = (pid) => { try { process.kill(-pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };

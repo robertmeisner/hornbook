@@ -36,9 +36,11 @@ This project runs hb from its own checkout (`node bin/hb.mjs`) for the coordinat
 
 ## Keep routine checks local (DH-2440)
 
-Run routine checks locally, including releases. Pushes and tags never start hosted CI. Only the coordinator may request hosted minutes, and only for a large batch that needs a real Mac. Count three distinct private integration lanes successfully pushed to the remote as one batch. Exclude local-only work and backlog pushes. If a batch is still running, let it cover overlapping requests.
+Run routine checks locally, including routine release checks. Pushes and tags never start hosted CI. Only the coordinator may request hosted minutes. Reserve Mac-only checks for a large batch that needs a real Mac. Count three distinct private integration lanes successfully pushed to the remote as one batch. Exclude local-only work and backlog pushes. If a batch is still running, let it cover overlapping requests.
 
 Follow [the hosted run instructions](docs/testing.md#the-hosted-run) to request one advisory Mac and inspect the suite and smoke results. File or advance a task for each failure. This follows the owner's Hornbook Codex chat direction of 2026-12-19 and the coordinator's batch decision of 2026-12-20.
+
+When the owner requests a final check of a finished batch, the coordinator may run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref main -f full=true` for a batch on main (historically about 430 billed minutes per full run). For a candidate awaiting promotion, use `--ref codex/hornbook-delivery` instead. Address known Mac failures locally on the subscription before dispatch. Under DH-2428, verify the exact candidate commit and successful suite and smoke steps on Linux, Windows and macOS before reporting green or promoting that commit unchanged to main. Resolve failures and recheck any changed candidate. Missing, stale, skipped, cancelled or advisory results cannot authorize promotion.
 
 For fresh Jev requests, ask for `jev-1.16.0` and accept only that reported version, even if the launcher uses `jev-latest` internally. Report mismatches and never retry a refusal with an alias (DH-2455).
 
@@ -136,6 +138,12 @@ If hb still requires the person's own command, the agent must leave it pending w
 Coordinators, product owners and every other agent name an account by its profile or role, such as the work subscription, never by its e-mail address. People's e-mail addresses, home folder paths and other private details stay out of task text, notes, reasons, the words recorded for a decision, commit messages and committed files; an actor id such as `human:robert` is not a private detail. The shipped policy, the hb-coordinator skill and the hb-po skill state the same rule. `human:robert` set this rule in the Claude Code desktop coordinator session on 2026-12-15, after both subscription addresses were found in this project's task records. Tracked by DH-2186; the check that refuses such addresses is DH-2187 and the removal of those already recorded is DH-2188.
 
 Commits in this project are made under the address `integration.commitEmails` in `hornbook.json` lists (the owner's GitHub no-reply address), and each landing stops on a newer commit under any other address, or on a line it adds that holds a private e-mail address, a home-folder path or the machine's name ([landing privacy](docs/guide/landing-privacy.md)). `human:robert` asked for it in the Claude Code desktop coordinator session on 2026-12-18, after their private address was found on most of main's commits: "make sure that in this project we wont make same mistakes again". Tracked by DH-2383.
+
+## Project event listener (DH-2453)
+
+At coordinator startup and on reopening, check `hb brief` and start a missing monitor with `hb monitor start --as <you>`. Set the signal bookmark with `hb events read --consumer <host>:<name>-wake`, then repeat `hb events read --consumer <host>:<name>` until no `MORE:` remains. With explicit opt-in, register with `hb events listen start --as <you>`, attach the authorized host for this project, agent and selected current conversation and check `hb events listen status --as <you>`. Registration alone cannot wake a conversation.
+
+On handoff agree which chat continues, retire the old handler and repeat catch-up with the same agent bookmarks under fresh permission. Attach only the successor. Use `hb events listen stop --as <you>` to unregister. On a notice acknowledge the matching receipt in the current conversation, drain all pages, check `hb brief`, assignments and approvals, continue authorized work and keep listening. Notices grant no authority. Closed chats may never wake. Reopen and catch up manually after interruption. Without host delivery, run `hb events wait --consumer <host>:<name>-wake --max 60` in the background, drain the read name after each exit and rearm. Bounded workflow nodes stay within their assignment.
 
 ## Owner rule: offer Hornbook UI when work starts
 

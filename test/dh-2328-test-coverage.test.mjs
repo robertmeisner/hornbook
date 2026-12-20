@@ -198,3 +198,49 @@ process.exit(1);
   assert.equal(fs.existsSync(`${latest}.pending`), false);
   assert.deepEqual(coverageEnv(p.project), {});
 });
+
+test('an interrupted child coverage write preserves other modules and a real test failure', () => {
+  const cwd = fs.mkdtempSync(path.join(TEST_TMP, 'coverage-'));
+  fs.mkdirSync(path.join(cwd, 'src'));
+  fs.writeFileSync(path.join(cwd, 'src/valid.mjs'), 'export const value = 1;');
+  fs.writeFileSync(path.join(cwd, 'probe.test.mjs'), `
+    import test from 'node:test';
+    import { spawnSync } from 'node:child_process';
+    import assert from 'node:assert/strict';
+    test('probe', () => {
+      const valid = spawnSync(process.execPath, ['src/valid.mjs'], { windowsHide: true });
+      assert.equal(valid.status, 0, String(valid.stderr));
+      const stopped = spawnSync(process.execPath, ['-e', \`
+        const file = require('node:path').join(process.env.NODE_V8_COVERAGE, 'coverage-' + process.pid + '-1700000000000-0.json');
+        require('node:fs').writeFileSync(file, '');
+        process.kill(process.pid, 'SIGKILL');
+      \`], { windowsHide: true });
+      assert.notEqual(stopped.status, 0);
+      assert.fail('intentional probe failure');
+    });
+  `);
+  const env = { ...process.env, TMPDIR: cwd, HB_TEST_PROCESS_REGISTRY: cwd,
+    NODE_OPTIONS: '--import=' + new URL('./process-leaks.mjs', import.meta.url).href,
+    HB_TEST_COVERAGE: path.join(cwd, 'latest.json') };
+  delete env.NODE_TEST_CONTEXT;
+  const run = suite.coverageRun({ env, files: [], home: cwd });
+  delete env.HB_TEST_COVERAGE;
+  const result = spawnSync(process.execPath, ['--test', ...suite.resultsReporters(env, null, run.args), 'probe.test.mjs'],
+    { cwd, env, windowsHide: true, encoding: 'utf8' });
+  const log = result.stdout + result.stderr;
+  assert.equal(result.status, 1, log);
+  assert.match(log, /intentional probe failure/);
+  const summary = fs.readFileSync(run.pending, 'utf8');
+  assert.ok(summary, log);
+  assert.deepEqual(JSON.parse(summary).files.map(f => f.path), ['src/valid.mjs']);
+});
+
+test('a completed collection without a coverage event still spends the day', () => {
+  const home = fs.mkdtempSync(path.join(TEST_TMP, 'coverage-empty-'));
+  const env = { HB_TEST_COVERAGE: path.join(home, 'latest.json') };
+  const run = suite.coverageRun({ env, files: [], home });
+  suite.coverageStart(run);
+  suite.coverageSettle(run, env.HB_TEST_COVERAGE, true);
+  assert.equal(fs.existsSync(env.HB_TEST_COVERAGE), false);
+  assert.equal(fs.existsSync(run.pending), true, 'the lane needs the pending marker');
+});

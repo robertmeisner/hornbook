@@ -14,6 +14,13 @@ test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 const home = path.join(root, 'home');
 const env = { HOME: home, USERPROFILE: home, HB_HOME: home, ARCHON_HOME: path.join(home, 'archon'),
   CODEX_HOME: path.join(home, '.codex'), PATH: '/usr/bin:/bin', ...process.platform === 'win32' && { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH } };
+// Keep the isolated PATH, but expose the runner's Python with tomllib on macOS.
+if (process.platform === 'darwin') {
+  const python = spawnSync('python3', ['-c', 'import sys, tomllib; print(sys.executable)'], { encoding: 'utf8', windowsHide: true });
+  assert.equal(python.status, 0, python.stderr);
+  fs.symlinkSync(python.stdout.trim(), path.join(root, 'python3'));
+  env.PATH = root + path.delimiter + env.PATH;
+}
 const state = path.join(root, '.hornbook');
 const dir = path.join(state, 'releases/r1');
 const task = 'hornbook-task', groom = 'hornbook-groom', review = 'hornbook-recheck';

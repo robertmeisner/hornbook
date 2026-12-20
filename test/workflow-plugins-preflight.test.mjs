@@ -7,7 +7,9 @@ import { TEST_TMP } from './temp-root.mjs';
 import { preflightRun, preflightReport, prepareRun } from '../src/archon.mjs';
 import { stepEnv } from '../src/node-env.mjs';
 import { hostPlatform, toolPath } from '../src/tools.mjs';
-import { writeFile, writeJson } from '../src/util.mjs';
+import { variant } from './profile-run-fixture.mjs';
+import { variantFile } from '../src/provider-profiles.mjs';
+import { hashFile, writeFile, writeJson } from '../src/util.mjs';
 import { shellFolder } from '../src/claude-config.mjs';
 import * as workflowPlugins from '../src/workflow-plugins.mjs';
 
@@ -42,6 +44,7 @@ function fixture({ list = ['read-guard'], provider = 'claude', nodes } = {}) {
     'fs.appendFileSync(process.env.PLUGIN_CALLS, JSON.stringify({args,stub:import.meta.filename,cwd:process.cwd(),config:process.env.CLAUDE_CONFIG_DIR,hasConfig:"CLAUDE_CONFIG_DIR" in process.env,routing:process.env.ANTHROPIC_BASE_URL}) + "\\n");',
     "if (args[0] === 'plugin' && process.env.PLUGIN_SWITCH_ACTIVE) fs.writeFileSync(process.env.PLUGIN_SWITCH_ACTIVE, JSON.stringify({release:'next'}));",
     "if (process.env.PLUGIN_STALL_MS && args[0] === 'plugin') await new Promise((resolve) => setTimeout(resolve, Number(process.env.PLUGIN_STALL_MS)));",
+    "if (args[0] === 'plugin' && process.env.ENABLED_FOLDER && process.env.CLAUDE_CONFIG_DIR !== process.env.ENABLED_FOLDER) { console.log('[]'); process.exit(0); }",
     "process.stdout.write(args[0] === 'auth' ? '{\"loggedIn\":true}' : fs.readFileSync(process.env.PLUGIN_RESPONSE, 'utf8'));",
   ].join('\n'));
   if (process.platform === 'win32') writeFile(path.join(bin, 'claude.cmd'), '@"' + process.execPath + '" "' + script + '" %*\r\n');
@@ -74,12 +77,12 @@ function fixture({ list = ['read-guard'], provider = 'claude', nodes } = {}) {
   };
   return { root, project, config, bin, script, response, env, release, install, readCalls, push };
 }
-const cliPreflight = (f) => spawnSync(process.execPath, [cli, 'run', 'demo', '--preflight'], { cwd: f.project, env: f.env, encoding: 'utf8', windowsHide: true });
-function prepareFixture(f) {
+const cliPreflight = (f, ...args) => spawnSync(process.execPath, [cli, 'run', 'demo', '--preflight', ...args], { cwd: f.project, env: f.env, encoding: 'utf8', windowsHide: true });
+function prepareFixture(f, options) {
   const old = process.env;
   try {
     process.env = { ...f.env };
-    return prepareRun(f.project, 'demo', '');
+    return prepareRun(f.project, 'demo', '', options);
   } finally { process.env = old; }
 }
 
@@ -417,4 +420,69 @@ test('an unusable Claude config folder is printed once by the preflight', () => 
   const unmet = report.lines.join('\n').split('\n').filter((line) => line.startsWith('unmet:'));
   assert.equal(unmet.length, 1, unmet.join('\n'));
   assert.ok(unmet[0].includes('HB_CLAUDE_CONFIG_DIR is ' + missing + ', which does not exist'), unmet[0]);
+});
+
+for (const [name, provider, installed, enabled] of [
+  ['Codex-only variant', 'codex', true, false],
+  ['variant-only guard', 'claude', false, false],
+  ['variant account', 'claude', true, true],
+]) test(name + ' controls plugin readiness in CLI preflight and launch preparation', t => {
+  const f = fixture(installed ? {} : { nodes: '  - id: work\n    prompt: plan\n' });
+  f.push();
+  const folder = path.join(f.root, 'selected');
+  const rel = path.join(f.project, '.harness/releases/fixture');
+  const codex = provider === 'codex';
+  const model = { provider, model: codex ? 'gpt-5' : 'opus', effort: 'high' };
+  const file = variantFile(rel, 'chosen', 'demo');
+  const text = variant(model);
+  writeFile(file, codex ? text : text.replace('prompt: plan', 'prompt: plan\n    plugins: [hb-read-guard@skills-dir]'));
+  if (codex) {
+    writeJson(path.join(folder, 'auth.json'), { tokens: { account_id: 'fixture', access_token: 'synthetic' } });
+    writeFile(path.join(f.bin, 'codex'), '#!/bin/sh\n[ "$*" = "login status" ] || exit 1\necho "Logged in using ChatGPT"\n');
+    if (process.platform === 'win32') writeFile(path.join(f.bin, 'codex.cmd'), '@if not "%*"=="login status" exit /b 1\r\n@echo Logged in using ChatGPT\r\n');
+  } else writeJson(path.join(folder, '.claude.json'), { oauthAccount: { accountUuid: 'fixture' } });
+  if (enabled) f.env.ENABLED_FOLDER = folder;
+  else writeJson(f.response, []);
+  f.release.gates = { demo: ['final-gate'] };
+  f.release.sessions = { demo: {} };
+  f.release.providerProfiles = { runtime: 'profile-selection', failover: false, profiles: [{
+    id: 'chosen', modelClass: 'chosen', providers: [provider], variants: { demo: hashFile(file) },
+    accounts: codex ? { codex: { codexHome: folder } } : { claude: { claudeConfigDir: folder } },
+    efforts: { demo: { plan: model.effort } }, models: { demo: { plan: model } },
+    gates: f.release.gates, sessions: f.release.sessions, stepCaps: {},
+  }] };
+  writeJson(path.join(rel, 'provider-profiles.json'), f.release.providerProfiles);
+  f.install(f.project);
+  const result = cliPreflight(f, ...enabled ? [] : ['--profile', 'chosen']);
+  const lists = () => f.readCalls().filter(c => c.args[0] === 'plugin').map(c => [c.args, c.config]);
+  t.diagnostic(result.stdout.split('\n').filter(line => /^(step plan|launch checks|unmet:)/.test(line)).map(line => line.split('. Claude config folder')[0]).join('\n'));
+  const cliCalls = lists();
+  let launch;
+  try { prepareFixture(f, enabled ? {} : { profile: 'chosen' }); }
+  catch (err) { launch = err; }
+  const expected = codex ? [] : [[['plugin', 'list', '--json'], folder]];
+  const missing = !codex && !enabled;
+  assert.deepEqual({
+    exit: result.status, unmet: /unmet:.*hb-read-guard@skills-dir/.test(result.stdout),
+    launch: launch?.refusal === 'workflow-plugins' ? launch.workflowPluginName : /pins no Archon tool/.test(launch?.message),
+    cliCalls, launchCalls: lists().slice(cliCalls.length),
+  }, { exit: missing ? 1 : 0, unmet: missing, launch: missing ? 'hb-read-guard' : true,
+    cliCalls: expected, launchCalls: expected }, result.stdout + result.stderr + launch?.message);
+});
+
+test('a profile selecting the default Claude folder gets the same trust command as its probe', () => {
+  const configDir = path.join(process.env.HOME, '.claude');
+  fs.mkdirSync(configDir, { recursive: true });
+  const selection = {
+    configDir, accounts: [{ provider: 'claude', mode: 'config-dir', reference: configDir }],
+    profile: { models: { demo: { plan: { provider: 'claude', model: 'opus' } } } },
+  };
+  let probe;
+  const { message } = workflowPluginsProblem(TEST_TMP, {}, [{ id: 'read-guard', name: 'hb-read-guard', dir: 'guard-dir' }], {
+    selection, noWorktree: true, env: { ...process.env, CLAUDE_CONFIG_DIR: path.join(TEST_TMP, 'ambient') },
+    list: (_, env) => { probe = env; return { ok: true, stdout: '[]' }; },
+  });
+  assert.equal('CLAUDE_CONFIG_DIR' in probe, false);
+  assert.match(message, /start claude there and accept its trust dialog/);
+  assert.match(message, /with CLAUDE_CONFIG_DIR unset/);
 });

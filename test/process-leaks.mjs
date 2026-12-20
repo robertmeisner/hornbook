@@ -32,6 +32,8 @@ if (!isMainThread && workerData?.leakGuard) {
   parentPort.postMessage(server.address().port);
 } else if (registry && isMainThread) {
   if (process.argv[1]?.endsWith('.test.mjs')) {
+    const raw = process.env.NODE_V8_COVERAGE;
+    if (raw && path.basename(raw).startsWith('node-coverage-')) stageChildCoverage(raw);
     process.env.HB_TEST_PROCESS_OWNER = path.resolve(process.argv[1]);
     const children = new Set();
     const track = (child) => {
@@ -160,4 +162,25 @@ export async function collectLeaks(dir) {
     return typeof entry.startTime === 'string' ? recordedLeak(entry) : endpointLeak(entry, file);
   }));
   return found.filter(Boolean);
+}
+
+// V8 already knows the test file's destination. Stage its descendants separately so a killed
+// child cannot leave a partial file in the directory Node merges after the test files exit.
+function stageChildCoverage(raw) {
+  const dir = fs.mkdtempSync(path.join(raw, 'children-'));
+  process.env.NODE_V8_COVERAGE = dir;
+  process.once('exit', () => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !/^coverage-\d+-\d{13}-\d+\.json$/.test(entry.name)) continue;
+      const file = path.join(dir, entry.name);
+      try {
+        if (!(fs.statSync(file).mode & 0o400)) fs.chmodSync(file, 0o600);
+        JSON.parse(fs.readFileSync(file, 'utf8'));
+        fs.renameSync(file, path.join(raw, entry.name));
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        console.error('Skipping incomplete child coverage:', entry.name);
+      }
+    }
+  });
 }

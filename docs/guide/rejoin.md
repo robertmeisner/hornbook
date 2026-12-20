@@ -20,7 +20,7 @@ Check the remote names, common ancestor, both ledger tips and both integration h
 
 - **transfer** lists common leaf tasks still READY on the shared queue with the same version throughout. Check the proposed files under **records**. The original delivery receipts, independent review, passing verification and owner acceptance must count together under shared authority. Shared notes stay on the card.
 - **retained** lists shared acceptances for the same version and identical changes across the two accepted ranges. The comparison includes file paths, modes and exact old and new contents. Different integration commit IDs are fine. A common review alone cannot establish equivalence.
-- **omitted** explains what stays behind, including unfinished work and live claims. Shared settings, grants, task text, notes and optimisation history win. No isolated settings, grants or optimisation entries are imported, even when entry numbers collide.
+- **omitted** explains what stays behind, including unfinished work and live claims. If an already completed task has only new role grants, the preview lists it here without comparing the old acceptance again. Shared settings, grants, task text, notes and optimisation history win. No isolated settings, grants or optimisation entries are imported, even when entry numbers collide.
 - **blocked** names conflicts. A single blocker stops the whole batch. A failed ledger check may stop the preview before it lists tasks.
 
 If the plan is correct, set `DIGEST` to the full `digest` from that preview and confirm with the same arguments.

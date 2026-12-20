@@ -16,13 +16,16 @@ const preview = p => task(p.project, args, { as, cli: true });
 const apply = digest => [...args, '--confirm', digest];
 const offered = p => task(p.project, ['next', '--parallel', '1', '--json'], { as: 'codex:w1' }).tasks;
 const common = blankOwner => snapshot(blankOwner ? 'rejoin-default-owner' : 'rejoin-base', () => {
-  const p = fixtures.tasks(3);
+  const p = fixtures.tasks(4);
   const { project } = p;
   if (blankOwner) {
     task(project, ['role-default', 'owner=human:robert'], { as: 'human:robert' });
     refine(project, 'DH-1', as, { owner: '' });
   }
   for (const id of ['DH-1', 'DH-2', 'DH-3']) makeReady(project, id);
+  makeReady(project, 'DH-4');
+  task(project, ['claim', 'DH-4'], { as: 'codex:w1' });
+  advance(project, 'DH-4', 'DONE');
   task(project, ['claim', 'DH-2'], { as: 'codex:w1' });
   advance(project, 'DH-2', 'VERIFY');
   return p;
@@ -78,6 +81,11 @@ const pair = (variant = 'same') => snapshot('rejoin-' + variant, () => {
 
 test('preview, preservation and completion on diverged private ledgers', () => {
   const p = pair();
+  const authorization = writeJsonFile(p.root, 'handover.json', {
+    owner: 'human:robert', delegate: 'codex:new', roles: ['coordinator'], tasks: ['DH-4'],
+    words: 'Appoint codex:new as coordinator for DH-4.', source: 'fixture chat',
+  });
+  task(p.other, ['handover', 'DH-4', '--authorization', authorization], { as: 'codex:new' });
   const before = ledgerTip(p.remote), source = ledgerTip(p.source);
   assert.match(JSON.stringify(offered(p)), /DH-1/);
   const plan = preview(p);
@@ -91,11 +99,12 @@ test('preview, preservation and completion on diverged private ledgers', () => {
   assert.deepEqual(plan.retained, ['DH-2']);
   assert.match(plan.omitted.join(), /DH-3.*claim/);
   assert.match(plan.omitted.join(), /optimisation/);
+  assert.match(plan.omitted.join(), /DH-4: .*grant/);
   assert.equal(ledgerTip(p.remote), before);
   task(p.project, apply(plan.digest), { as, cli: true });
   const after = ledgerTip(p.remote);
   assert.equal(git(p.remote, 'show', '-s', '--format=%P', after), before);
-  assert.equal(git(p.remote, 'diff', '--name-only', before, after, '--', 'optimisation.jsonl', 'receipts/DH-2', 'versions'), '');
+  assert.equal(git(p.remote, 'diff', '--name-only', before, after, '--', 'optimisation.jsonl', 'receipts/DH-2', 'receipts/DH-4', 'versions'), '');
   assert.equal(git(p.remote, 'diff', '--diff-filter=MD', '--name-only', before, after, '--', 'receipts'), '');
   assert.equal(git(p.project, 'diff', '--name-only', source, after, '--', 'receipts/DH-1'), '');
   assert.equal(task(p.project, ['verify', '--json'], { cli: true }).ok, true);

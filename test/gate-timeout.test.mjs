@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { readPs } from '../components/backlog/lib/process-tree.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const WINDOWS = process.platform === 'win32';
@@ -77,6 +78,11 @@ const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').spl
 
 // Reads a process's command line: { gone } when no such process is listed, { line } when it is read, else { why }.
 function commandLine(pid) {
+  if (process.platform === 'darwin') {
+    const line = readPs(['-ww', '-p', String(pid), '-o', 'command='])?.trim();
+    if (line) return { line };
+    return alive(pid) ? { why: 'ps could not read the command line' } : { gone: true };
+  }
   if (!WINDOWS) {
     try {
       const line = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ').trim();

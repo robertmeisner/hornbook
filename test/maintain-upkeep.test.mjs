@@ -40,11 +40,13 @@ function run(f, opts = {}) {
 }
 const calls = (f) => fs.readFileSync(f.log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 
-test('#1 a fresh project with no tasks and no entries gets every upkeep kind as an empty list', () => {
+test('#1 a fresh project with no tasks and no entries has empty upkeep lists or explicitly unavailable process data on macOS', () => {
   const f = fixture({ tasks: [], claims: [], entries: [] });
   run(f);
   const ev = JSON.parse(fs.readFileSync(path.join(f.artifacts, 'evidence.json'), 'utf8'));
-  for (const k of ['processes', 'optimisation', 'claims', 'overlaps']) assert.deepEqual(ev[k], [], `${k}: ${JSON.stringify(ev[k])}`);
+  if (process.platform === 'darwin' && !fs.existsSync('/proc')) assert.match(ev.processes.unavailable, /ENOENT.*\/proc/);
+  else assert.deepEqual(ev.processes, []);
+  for (const k of ['optimisation', 'claims', 'overlaps']) assert.deepEqual(ev[k], [], `${k}: ${JSON.stringify(ev[k])}`);
 });
 
 test('#2 a process left to init in the project is listed with its port; one elsewhere and an hb pump are not', { skip: process.platform !== 'linux' && 'reads /proc' }, (t) => {

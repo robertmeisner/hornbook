@@ -531,10 +531,11 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
 test('locked upgrade reuses a cached pin and refuses missing or changed pins and component arguments', async () => {
   const { upgrade } = await import('../src/upgrade.mjs');
   const upstream = fork('locked');
+  const host = process.platform + '-' + process.arch;
   const dir = project('locked', (dir) => {
     const policy = path.join(dir, 'policy');
     fs.cpSync(path.join(repoRoot, 'components/policy'), policy, { recursive: true });
-    return { up: gitUp(upstream, { constraint: '1.0.0' }), archon: { ...tool(upstream, '1.0.0'), bin: { 'linux-x64': 'archon' } }, policy: { kind: 'policy', source: { type: 'local', path: policy } } };
+    return { up: gitUp(upstream, { constraint: '1.0.0' }), archon: { ...tool(upstream, '1.0.0'), assets: { [host]: 'tool.tar.gz' }, bin: { [host]: 'archon' } }, policy: { kind: 'policy', source: { type: 'local', path: policy } } };
   });
   const policy = path.join(dir, 'policy');
   releaseSums('a'.repeat(64));

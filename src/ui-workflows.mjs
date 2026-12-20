@@ -1,13 +1,14 @@
 // The Workflows view of hb ui (DH-1229): the selected project's runs and their step graphs, read-only.
 // Recorded history comes from the project's own run journal (runs.jsonl, either folder name) and the run records its rows
 // name; live status, workflow definitions and events come from the selected loopback Archon console through GETs only:
-// /api/health, /api/codebases, /api/dashboard/runs (scoped to the checkout's codebase) and /api/workflows/runs/<id>, plus
+// /api/health, /api/project/list (formerly /api/codebases), /api/dashboard/runs (scoped to the checkout's codebase) and /api/workflows/runs/<id>, plus
 // /api/workflows?cwd=<codebase path> for the definition. A run is drawn only when its workflow source origin proves it
 // belongs to this checkout (src/report.mjs's rule); every request is bounded and stays on the console's own origin.
 import { completedBinding, runModel, stepName } from './ui-run-model.mjs';
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { operatorCli } from './archon-cli.mjs';
 import { isLegacyEngine } from './archon-home.mjs';
 import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
@@ -172,15 +173,18 @@ export async function liveRuns(project, ctx, journal) {
   const reader = consoleReader(ctx.consoleUrl, ctx);
   live.reader = reader;
   const fail = (source, e) => { live.unavailable.push({ source, reason: e.message }); return live; };
+  let projectList;
   try {
     const health = await reader.get('/api/health');
+    projectList = operatorCli(health?.version);
     if (isLegacyEngine(health?.version) && health?.version) { live.legacy = true; return live; }
   } catch (e) { return fail('Archon health', e); }
   const checkout = checkoutOf(project.dir);
   try {
-    const all = await reader.get('/api/codebases');
+    const all = projectList ? (await reader.get('/api/project/list'))?.projects : await reader.get('/api/codebases');
     if (!Array.isArray(all)) throw new Error('its codebase list is unreadable');
-    live.codebases = all.filter((c) => isObject(c) && typeof c.id === 'string' && typeof c.default_cwd === 'string' && samePath(c.default_cwd, checkout));
+    const rows = projectList ? all.map(p => ({ id: p?.id, default_cwd: p?.path })) : all;
+    live.codebases = rows.filter((c) => isObject(c) && typeof c.id === 'string' && typeof c.default_cwd === 'string' && samePath(c.default_cwd, checkout));
   } catch (e) { return fail('Archon codebase list', e); }
   if (!live.codebases.length) { live.unavailable.push({ source: 'Archon codebase list', reason: NO_CODEBASE }); return live; }
   for (const codebase of live.codebases.slice(0, 3)) {
@@ -682,23 +686,27 @@ function filterForm(project, { f, workflows, filtering }) {
 ${group('workflow', 'Workflow', workflows, workflowName)}${group('verdict', 'Status', VERDICTS, word)}</div>`;
 }
 
-// DH-1472: today (the UTC day of the page clock) over every recorded run, whatever the filters: the runs settled and the
+// DH-1472: today (the UTC day of the page clock) over recorded delivery runs, whatever the filters: the runs settled and the
 // pass rate from the journal's verdict rows, and the median time and cost from the records of the newest LIMITS.list of them.
 const middle = (values) => {
   const v = values.filter((x) => typeof x === 'number').sort((a, b) => a - b);
   const m = v.length >> 1;
   return { value: !v.length ? null : v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2, count: v.length };
 };
-function todayStrip(journal, readRecord, ctx) {
+function todayStrip(project, journal, readRecord, ctx) {
   const day = new Date(ctx.now).toISOString().slice(0, 10);
   const today = journal.verdicts.filter((v) => stamp(v.at) !== null && new Date(stamp(v.at)).toISOString().slice(0, 10) === day);
-  if (!today.length) return '<p class="today-none muted">No recorded runs today.</p>';
-  const read = today.slice(0, limits(ctx).list).map((v) => recordedRow(v, journal, readRecord));
+  const workflow = 'hornbook-selftest';
+  const delivery = today.filter(v => v.workflow !== workflow);
+  const count = today.length - delivery.length;
+  const diagnostics = count ? `<a href="${listHref(project, { workflow })}">${number(count)} diagnostic self-test${count === 1 ? '' : 's'}</a>` : '';
+  if (!delivery.length) return `<p class="today-none muted">No delivery runs today UTC.${diagnostics ? ` ${diagnostics}` : ''}</p>`;
+  const read = delivery.slice(0, limits(ctx).list).map((v) => recordedRow(v, journal, readRecord));
   const runs = (n) => `${number(n)} run${n === 1 ? '' : 's'}`;
   const figure = ({ value, count }, show, label, why) => `<li><b>${value === null ? dash(why) : esc(show(value))}</b> ${label}${count ? ` <span class="muted">· ${runs(count)}</span>` : ''}</li>`;
-  const passed = today.filter((v) => v.verdict === 'passed').length;
-  return `<ul class="today" aria-label="Today"><li><b>${runs(today.length)}</b> today</li><li><b>${percent((100 * passed) / today.length)}</b> passed</li>
-${figure(middle(read.map((r) => r.durationMs)), duration, 'median time', 'no run settled today recorded its start and end time')}${figure(middle(read.map((r) => r.usd)), money, 'median cost', 'no run settled today recorded a cost')}</ul>`;
+  const passed = delivery.filter((v) => v.verdict === 'passed').length;
+  return `<ul class="today" aria-label="Today"><li><b>${number(delivery.length)} delivery run${delivery.length === 1 ? '' : 's'}</b> today UTC</li><li><b>${percent((100 * passed) / delivery.length)}</b> passed</li>
+${figure(middle(read.map((r) => r.durationMs)), duration, 'median time', 'no sampled delivery run recorded its start and end time')}${figure(middle(read.map((r) => r.usd)), money, 'median cost', 'no sampled delivery run recorded a cost')}${diagnostics ? `<li>${diagnostics}</li>` : ''}</ul>`;
 }
 // The range line with Previous and Next links that keep the filters, or, past the last page, an empty line with page 1.
 // DH-1837: it counts the rows it shows: the `ahead` matching runs in progress are page 1's first rows and later pages shift
@@ -844,7 +852,7 @@ async function workflowsView(project, ctx, query) {
   const outOfRange = list.f.page > 1 && !list.shown.length;
   const empty = list.filtering && !rows.length ? `<p class="empty">No runs match these filters. <a href="${listHref(project, {}, null)}">Show all runs</a></p>` : runsTable(project, rows, row, ctx.now);
   // DH-1687: today's strip and the run list update themselves; the filter form between them stays as the person set it.
-  const table = `<div data-live="today">${todayStrip(journal, readRecord, ctx)}</div>${filterForm(project, list)}<div data-live="runs">${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length + landings.length + active.length + (open ? 1 : 0), list.f.page === 1 ? rows.length - recorded.length : matching.length + openRow.length)}${outOfRange ? '' : empty}</div>`;
+  const table = `<div data-live="today">${todayStrip(project, journal, readRecord, ctx)}</div>${filterForm(project, list)}<div data-live="runs">${counts.map((c) => `<p class="muted">${esc(c)}</p>`).join('')}${pager(project, list, journal.verdicts.length + landings.length + active.length + (open ? 1 : 0), list.f.page === 1 ? rows.length - recorded.length : matching.length + openRow.length)}${outOfRange ? '' : empty}</div>`;
   const archon = archonLink(ctx);
   const region = (key, body) => `<div data-live="${key}"><div data-key="${key}" style="display:contents">${body}</div></div>`;
   return `<h1>Workflows</h1>${howLink(project.key, 'workflows', 'the-run-list')}
@@ -1142,7 +1150,7 @@ table.runs tbody tr:has(.sign-running)::after{content:"";position:absolute;inset
 export const WORKFLOWS_VIEW = {
   id: 'workflows', label: 'Workflows', manual: 'workflows', keepOnSwitch: true, style: WORKFLOW_STYLE + FLOW_STYLE + DETAIL_STYLE + RUN_LIST_STYLE + LANDING_STYLE,
   icon: '<svg class="icon workflows" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2" width="4.5" height="4" rx="1"/><rect x="9.75" y="2" width="4.5" height="4" rx="1"/><rect x="5.75" y="10" width="4.5" height="4" rx="1"/><path d="M4 6v1.5c0 .8.6 1.5 1.5 1.5H8m4-3v1.5c0 .8-.6 1.5-1.5 1.5H8m0 0v1"/></svg>',
-  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn. Click a row outside its links or use Inspect to see the run and its timings beside the list and its graph below. Task opens the task and Workflow opens the full run. The run list and the strip above it update every 15 seconds while you look at the page, along with both panels. Your choice stays while its row is on this page. Otherwise the newest matching active run is selected, or none if there are no active runs. The title and header card of a run in progress update every 15 seconds too. The full run page reloads when the step changes or Hornbook records the verdict. The strip above the runs sums up today\'s recorded runs whatever the filters; hover a run\'s workflow for its run id. Each run is the same row here, on the Overview\'s Running now and on a task\'s page: Task, Workflow, State, Step, When and Elapsed. A workflow shows without its leading hornbook-, as task; hover it for the full name. On a phone each row reads as two lines: the task first, then the other cells, muted and joined by \' · \', a dash-only cell left out. The first 8 rows show and the rest fold behind Show N more in the same table; it opens itself when it holds the selected run and stays open across the update. The range line counts the runs in progress as the first rows of page 1. When reads as \'9 min ago\', the start of a run in progress or the end of a settled one; hover it for the exact time. Durations read as \'9 min 35 s\'. A settled run\'s verdict, time, tokens and cost come from the project\'s run journal and run records; an active run\'s from Archon. A running run has a pulsing dot beside Running and a clock that keeps counting; on its page a bar shows its steps done, the running step pulses, and its time is set against the workflow\'s usual time, amber and saying by how much past it. Finished runs stay still. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon.',
+  help: '<strong>Workflows</strong> shows runs, step graphs and each run\'s steps, tools, log and artifacts, and every installed workflow with its description, usual time and cost and its steps drawn. Click a row outside its links or use Inspect to see the run and its timings beside the list and its graph below. Task opens the task and Workflow opens the full run. The run list and the strip above it update every 15 seconds while you look at the page, along with both panels. Your choice stays while its row is on this page. Otherwise the newest matching active run is selected, or none if there are no active runs. The title and header card of a run in progress update every 15 seconds too. The full run page reloads when the step changes or Hornbook records the verdict. The strip shows delivery runs settled today UTC and their pass rate across all filters. Time and cost are medians of available measurements among the newest 100 delivery runs today. Only runs recorded as hornbook-selftest count separately as diagnostics. Follow their count to see all self-test results. To see the run id, hover a run\'s workflow for its run id. Each run is the same row here, on the Overview\'s Running now and on a task\'s page: Task, Workflow, State, Step, When and Elapsed. A workflow shows without its leading hornbook-, as task; hover it for the full name. On a phone each row reads as two lines: the task first, then the other cells, muted and joined by \' · \', a dash-only cell left out. The first 8 rows show and the rest fold behind Show N more in the same table; it opens itself when it holds the selected run and stays open across the update. The range line counts the runs in progress as the first rows of page 1. When reads as \'9 min ago\', the start of a run in progress or the end of a settled one; hover it for the exact time. Durations read as \'9 min 35 s\'. A settled run\'s verdict, time, tokens and cost come from the project\'s run journal and run records; an active run\'s from Archon. A running run has a pulsing dot beside Running and a clock that keeps counting; on its page a bar shows its steps done, the running step pulses, and its time is set against the workflow\'s usual time, amber and saying by how much past it. Finished runs stay still. A value that was never recorded is a dash; hover it for the reason. Open a run for its steps, tools, log and artifacts; for controls open it in Archon.',
   route: async ({ project, parts, query, ctx, read }) => {
     const landing = parts.length === 5 && parts[3] === 'landing';
     const artifact = parts.length >= 7 && parts[3] === 'run' && parts[5] === 'artifact';

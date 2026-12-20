@@ -6,7 +6,9 @@ import assert from 'node:assert/strict';
 import { git } from './backlog-helpers.mjs';
 import { admitBuild } from '../src/launch-reservations.mjs';
 import { appendRunsLine, checkBuildCapacity, resolveTaskLaunch } from '../src/archon.mjs';
-import { beginTaskAttempt, handoffTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
+import path from 'node:path';
+import { TEST_TMP } from './temp-root.mjs';
+import { acquireDeliveryLock, lockProcess, lockRecord, beginTaskAttempt, handoffTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { fixture } from './launch-fixture.mjs';
 
 test('linked grooms overlap before listing and restore the public ref', async t => {
@@ -156,4 +158,30 @@ test('last place stays available when a build is named and confirmed during inve
     appendRunsLine(p, { launch: randomUUID(), log, run: run.id });
     checkBuildCapacity(p, 'DH-2', { id: 'test' }, { rows }, pending);
   })();
+});
+
+test('macOS waits for a live launch and takes its lock after exit without procfs', t => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'launch-ps-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'delivery.lock');
+  let state = 'S+';
+  const readProcess = pid => lockProcess(pid, { platform: 'darwin', ps(command, args) {
+    assert.equal(command, 'ps');
+    assert.deepEqual(args, ['-p', String(process.pid), '-o', 'state=', '-o', 'lstart=']);
+    return { status: 0, stdout: state + '  Mon Dec  7 12:34:56 2026\n' };
+  } });
+  const held = lockRecord(file, 'DH-1', 'codex:w1', readProcess, 'launch');
+  const { current, body } = lockRecord(file, 'DH-2', 'codex:w2', readProcess);
+  const take = () => acquireDeliveryLock(file, 'DH-2', 'codex:w2', body, { current, readProcess });
+  fs.writeFileSync(file, held.body);
+  const live = take();
+  assert.equal(live.busy, 'launch');
+  assert.match(live.blocked.reason, /delivery lock held by process/);
+  assert.equal(fs.readFileSync(file, 'utf8'), held.body);
+  state = '?';
+  assert.match(take().blocked.reason, /cannot determine/);
+  assert.equal(fs.readFileSync(file, 'utf8'), held.body);
+  state = 'Z';
+  assert.ok(take().tookOver);
+  assert.equal(fs.readFileSync(file, 'utf8'), body);
 });

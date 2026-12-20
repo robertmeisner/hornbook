@@ -96,31 +96,50 @@ const jevEnv = (over = {}) => ({
   ...process.env, HB_JEV_LAUNCHER: jevStub, HB_PROBE_ROOT: path.join(TEST_TMP, 'probe-trigger-jev'), ...over,
 });
 
+function triggerAnswer(dir, model = 'jev-1.16.0') {
+  const answer = JSON.parse(fs.readFileSync(path.join(fixtureDir, 'jev-adjudication-answer.json'), 'utf8'));
+  const file = path.join(dir, 'answer.json');
+  fs.writeFileSync(file, JSON.stringify({ ...answer, model }));
+  return file;
+}
+
+test('only a named version change triggers the other probe on mismatch', async () => {
+  for (const model of ['jev-1.14.0', null]) {
+    const dir = project(`jev-mismatch-${model}`);
+    appendHistory(dir, line({ probe: 'jev-adjudication', service: 'jev', version: 'jev-1.16.0' }));
+    const env = jevEnv({ HB_JEV_STUB_ANSWER: triggerAnswer(dir, model) });
+    const results = await runProbes([probeOf('jev-adjudication')], createContext(dir, { env, now: fixedNow, print: () => {} }));
+    assert.equal(results.length, model ? 2 : 1);
+    assert.equal(results[0].record.result, 'error');
+    assert.equal(results[0].record.version, model);
+  }
+});
+
 test('a Jev answer naming a new model runs the other Jev probe once, even when --only named one', async () => {
   const dir = project('jev-trigger');
   appendHistory(dir, line({ probe: 'jev-adjudication', service: 'jev', version: 'jev-1.13.0' }));
   const lines = [];
   const ctx = createContext(dir, {
-    env: jevEnv({ HB_JEV_STUB_ANSWER: path.join(fixtureDir, 'jev-adjudication-answer.json') }),
+    env: jevEnv({ HB_JEV_STUB_ANSWER: triggerAnswer(dir) }),
     now: fixedNow,
     print: (l) => lines.push(l),
   });
   const results = await runProbes([probeOf('jev-adjudication')], ctx);
   assert.deepEqual(results.map((r) => r.record.probe), ['jev-adjudication', 'jev-acceptance']);
   assert.equal(results[0].record.result, 'unchanged');
-  assert.equal(results[0].record.version, 'jev-1.14.0');
-  assert.ok(lines.includes('Jev answered with jev-1.14.0 after jev-1.13.0; running jev-acceptance'));
+  assert.equal(results[0].record.version, 'jev-1.16.0');
+  assert.ok(lines.includes('Jev answered with jev-1.16.0 after jev-1.13.0; running jev-acceptance'));
   const history = readHistory(dir);
   assert.equal(history.length, 3);
-  assert.deepEqual(history.slice(1).map((r) => r.version), ['jev-1.14.0', 'jev-1.14.0'], 'the history records the new model');
+  assert.deepEqual(history.slice(1).map((r) => r.version), ['jev-1.16.0', 'jev-1.16.0'], 'the history records the new model');
 });
 
 test('a Jev answer naming the same model runs only the probes named, and no probe twice', async () => {
   const dir = project('jev-same');
-  appendHistory(dir, line({ probe: 'jev-adjudication', service: 'jev', version: 'jev-1.14.0' }));
+  appendHistory(dir, line({ probe: 'jev-adjudication', service: 'jev', version: 'jev-1.16.0' }));
   const lines = [];
   const ctx = createContext(dir, {
-    env: jevEnv({ HB_JEV_STUB_ANSWER: path.join(fixtureDir, 'jev-adjudication-answer.json') }),
+    env: jevEnv({ HB_JEV_STUB_ANSWER: triggerAnswer(dir) }),
     now: fixedNow,
     print: (l) => lines.push(l),
   });

@@ -51,7 +51,7 @@ test('a builder asks about each criterion once and the answer is printed and rec
   assert.deepEqual(lines, [1, 2, 3].map((n) => `jev criterion #${n}: met (selected, p=0.9)`));
   const [record] = records(p);
   assert.equal(records(p).length, 1);
-  assert.deepEqual({ ...record, answers: undefined }, { step: 'implement', kind: 'criteria', called: true, questions: 3, model: 'jev-stub-1.0.0', answers: undefined, request: 1 });
+  assert.deepEqual({ ...record, answers: undefined }, { step: 'implement', kind: 'criteria', called: true, questions: 3, model: 'jev-1.16.0', answers: undefined, request: 1 });
   assert.deepEqual(record.answers.map((a) => [a.criterion, a.value, a.status, a.probability]), [[1, true, 'selected', 0.9], [2, true, 'selected', 0.9], [3, true, 'selected', 0.9]]);
   // The request carries the criteria, the diff since the claim baseline and the latest check results.
   const sent = JSON.parse(fs.readFileSync(p.keep, 'utf8'));
@@ -80,7 +80,7 @@ test("a reviewer's second opinion sends the named file as it is at HEAD and is r
   assert.doesNotMatch(evidence, /uncommitted-text/);
   assert.match(sent.state.finding, /<email>/, 'the finding text is scrubbed');
   const [record] = records(p);
-  assert.deepEqual([record.kind, record.step, record.called, record.questions, record.model], ['finding', 'review', true, 1, 'jev-stub-1.0.0']);
+  assert.deepEqual([record.kind, record.step, record.called, record.questions, record.model], ['finding', 'review', true, 1, 'jev-1.16.0']);
   assert.deepEqual(record.answers.map((a) => [a.value, a.status, a.probability]), [[true, 'selected', 0.9]]);
 });
 

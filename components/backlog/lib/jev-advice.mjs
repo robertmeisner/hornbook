@@ -3,7 +3,7 @@
 // under jev-advice/ in the run's artifacts; it is advice only, and no gate, verdict, receipt or disposition reads it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { ALIAS, MAX_CRITERION_CHARS, MAX_REQUEST_CHARS, MIN_ITEM_CHARS, callJevAsync, codePassages, launcher, requestSize, scrub } from './jev.mjs';
+import { JEV_MODEL, MAX_CRITERION_CHARS, MAX_REQUEST_CHARS, MIN_ITEM_CHARS, callJevAsync, codePassages, launcher, requestSize, scrub } from './jev.mjs';
 import { spawnGit } from './ledger.mjs';
 
 const DIR = 'jev-advice';
@@ -73,7 +73,7 @@ function criteriaRequest(artifacts, repo) {
     type: 'noul',
     instructions: `Does the change at HEAD meet acceptance criterion #${c.number}, on the evidence given? true means it is met, false means it is not.`,
   }]));
-  return { request: { model: ALIAS, state, questions }, keys: criteria.map((c) => [`c${c.number}`, c.number]) };
+  return { request: { model: JEV_MODEL, state, questions }, keys: criteria.map((c) => [`c${c.number}`, c.number]) };
 }
 
 function findingRequest(repo, file) {
@@ -88,7 +88,7 @@ function findingRequest(repo, file) {
     evidence: cites.map((c) => ({ ref: c.ref, kind: c.kind, description: c.description, text: scrub(c.text), ...(c.startLine > 1 && { startLine: c.startLine }) })),
   };
   const questions = { defect: { type: 'noul', instructions: 'Does the change at HEAD have the defect the finding describes? true means the defect is present, false means it is absent.' } };
-  return { request: { model: ALIAS, state, questions }, keys: [['defect', null]] };
+  return { request: { model: JEV_MODEL, state, questions }, keys: [['defect', null]] };
 }
 
 // Shrinks the last evidence item by the excess, dropping it when that leaves less than MIN_ITEM_CHARS, until the request

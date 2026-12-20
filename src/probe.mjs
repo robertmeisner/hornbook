@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { operatorCli, registeredProject, refusal, workflowArgs } from './archon-cli.mjs';
 import { activeRelease, archonBin, runWorkflow, workflowSteps } from './archon.mjs';
-import { callJev, MAX_REQUEST_CHARS, requestSize } from '../components/backlog/lib/jev.mjs';
+import { callJev, JEV_MODEL, MAX_REQUEST_CHARS, requestSize } from '../components/backlog/lib/jev.mjs';
 import { parseNodes } from './models.mjs';
 import { assertStoreSeparate, lockPath, manifestPath, statePath } from './names.mjs';
 import { copyTree, exists, readJson, storeDir, userHome, writeJson } from './util.mjs';
@@ -445,10 +445,11 @@ export function createContext(project, options = {}) {
   const jevRequest = jev.request ?? ((probeId, name) => {
     const source = fixturePath(name);
     const request = JSON.parse(fs.readFileSync(source, 'utf8'));
+    request.model = JEV_MODEL;
     const size = requestSize(request);
     if (size > MAX_REQUEST_CHARS) throw new Error(`${name} needs ${size} characters, over the limit of ${MAX_REQUEST_CHARS}`);
     const file = path.join(work(probeId), name);
-    fs.copyFileSync(source, file);
+    fs.writeFileSync(file, JSON.stringify(request));
     return file;
   });
 

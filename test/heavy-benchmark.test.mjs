@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import fs, { cpSync, mkdirSync, readFileSync, readdirSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import path, { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { comparePairs, saveComparison, selectTasks } from '../benchmarks/heavy/analysis.mjs';
 import { verifyRenderedModels } from '../benchmarks/heavy/model.mjs';
@@ -472,6 +473,32 @@ test('plans a Harbor export before launch and atomically saves a release-specifi
     assert.deepEqual(validateStagedInputs(verifierInputs, {
       ...plan, mode: 'subscription-preview', dataset: admission.plan.dataset, instances: admission.plan.instances,
     }), admission.instances);
+  });
+  await t.test('staged exports accept only the native separator and exact file list', t => {
+    const read = fs.readdirSync;
+    const native = path.sep;
+    const validate = () => validateStagedInputs(local, plan);
+    for (const separator of ['/', '\\']) {
+      let alter = entries => entries;
+      t.mock.property(path, 'sep', separator);
+      t.mock.method(fs, 'readdirSync', (root, options) => {
+        const entries = read(root, options);
+        return options.recursive ? alter(entries.map(name => name.replaceAll(native, separator))) : entries;
+      });
+      try {
+        syncBuiltinESMExports();
+        assert.deepEqual(validate(), admission.instances);
+        alter = entries => [...entries, 'extra'];
+        assert.throws(validate, /Staged export files do not match/);
+        if (separator === '/') {
+          alter = entries => entries.map(name => name.replace('/', '\\'));
+          assert.throws(validate, /Staged export files do not match/);
+        }
+      } finally {
+        t.mock.restoreAll();
+        syncBuiltinESMExports();
+      }
+    }
   });
 });
 

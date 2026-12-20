@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { claudeConfig, claudeEnv, namedFolder, shellFolder } from './claude-config.mjs';
+import { profileEnv } from './provider-profiles.mjs';
+import { HB_VAR, claudeConfig, claudeEnv, namedFolder, shellFolder } from './claude-config.mjs';
 import { pathKey } from './node-env.mjs';
 import { git, run } from './util.mjs';
 
@@ -31,11 +32,13 @@ export function requiredWorkflowPlugins(release, steps) {
 
 // One offline list in the main checkout, under the same configuration the run hands to Archon.
 // Report every unmet plugin and the first known failing name for the refusal reproduction.
-export function workflowPluginsProblem(project, release, plugins, { base, baseRef, noWorktree, env = process.env, timeoutMs = LIST_TIMEOUT_MS, list = (cwd, chosenEnv) => listPlugins(cwd, chosenEnv, timeoutMs) } = {}) {
+export function workflowPluginsProblem(project, release, plugins, { selection, base, baseRef, noWorktree, env = process.env, timeoutMs = LIST_TIMEOUT_MS, list = (cwd, chosenEnv) => listPlugins(cwd, chosenEnv, timeoutMs) } = {}) {
   if (!plugins.length) return null;
-  const config = claudeConfig(release.archon, env);
+  const folderEnv = selection?.configDir ? { ...env, [HB_VAR]: selection.configDir } : env;
+  const config = claudeConfig(selection ? { models: selection.profile.models } : release.archon, folderEnv);
+  const baseEnv = claudeEnv(config, folderEnv).env;
+  const chosen = selection ? profileEnv(selection, baseEnv).env : baseEnv;
   // Resolve relative step PATH entries from the project, even though Claude lists from the main checkout.
-  const chosen = claudeEnv(config, env).env;
   const key = pathKey(chosen);
   const lookup = chosen[key]?.split(path.delimiter).map((dir) =>
     path.isAbsolute(dir) ? dir : path.resolve(project) + path.sep + dir).join(path.delimiter);

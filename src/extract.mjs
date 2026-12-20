@@ -9,6 +9,22 @@ import { run } from './util.mjs';
 export const MOVED_KEYS = ['components', 'checks', 'checkSetup', 'limits', 'testBudget', 'archon', 'policy'];
 
 export const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+// Keep literal references and selections out of shell and JavaScript escape processing.
+export function rewriteManifest(file, ext, { keys = [], ids = [], policy = false } = {}) {
+  const data = Buffer.from(JSON.stringify({ file, ext, keys, ids, policy })).toString('base64url');
+  const script = [
+    'const fs=require("fs")',
+    'const {file,ext,keys,ids,policy}=JSON.parse(Buffer.from(process.argv[1],"base64url"))',
+    'const m=JSON.parse(fs.readFileSync(file,"utf8"))',
+    'for(const id of ids)delete m.components[id]',
+    'for(const key of keys)delete m[key]',
+    'if(policy){delete m.policy.append;if(!Object.keys(m.policy).length)delete m.policy}',
+    'm.extends=ext',
+    'fs.writeFileSync(file,JSON.stringify(m,null,2)+String.fromCharCode(10))',
+  ].join(';');
+  return `node -e ${quote(script)} ${data}`;
+}
+
 export const slash = (p) => p.split(path.sep).join('/');
 export const inside = (child, parent) => {
   const rel = path.relative(parent, child);
@@ -98,7 +114,6 @@ export function extractRoute(projectDir, folder, cwd = process.cwd()) {
   const second = `${own.name}-${bump(bump(own.version))}`;
   const build = (id) => quote(`${stateName(project)}/build/${id}`);
   const to = (p) => quote(`${slash(target)}/${p}`);
-  const rewrite = (drop, ext) => `node -e ${quote(`const fs=require("fs"),f=${JSON.stringify(manifest)},m=JSON.parse(fs.readFileSync(f,"utf8"));for(const k of ${JSON.stringify(drop)})delete m[k];m.extends=${JSON.stringify(ext)};fs.writeFileSync(f,JSON.stringify(m,null,2)+"\\n")`)}`;
   const files2 = `${quote(manifest)} ${quote(lock)}`;
   const dirs = [...new Set(files.map((f) => path.posix.dirname(f)))];
   const save = `commit ${manifest}, ${lock}`;
@@ -115,7 +130,7 @@ export function extractRoute(projectDir, folder, cwd = process.cwd()) {
     ...JSON.stringify(domain, null, 2).split('\n'),
     'HB_EXTRACT_EOF',
     `# 4. Extend the folder by its absolute path; the moved keys leave ${manifest}, and the version step 2 wrote stays.`,
-    rewrite(moved, target),
+    rewriteManifest(manifest, target, { keys: moved }),
     `# 5. Build again: it must print release ${first} with "unchanged": true. If hb refuses, undo and stop: git checkout HEAD -- ${files2}, remove the folder, and bump past ${first} at the next build.`,
     'hb build',
     `# 6. Check and install that build, then check the project.`,
@@ -131,7 +146,7 @@ export function extractRoute(projectDir, folder, cwd = process.cwd()) {
     `git -C ${quote(slash(target))} commit -q -m 'Domain harness 0.1.0'`,
     `git -C ${quote(slash(target))} tag v0.1.0`,
     `# 9. Extend the folder by its git tag, build release ${second} (every other pin stays) and compare it with release ${first}.`,
-    rewrite([], `git:${target}@0.1`),
+    rewriteManifest(manifest, `git:${target}@0.1`),
     'hb build --bump patch',
     `hb diff ${build(first)} ${build(second)}`,
     `# Go on only if hb diff shows no component, policy, check or archon change; otherwise undo: git checkout HEAD -- ${files2}.`,

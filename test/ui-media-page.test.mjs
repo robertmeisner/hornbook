@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import '../src/ui.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
 import { LIVE_MS } from '../src/ui-live.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
@@ -45,8 +46,23 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
     const browser = await openBrowser(binary);
     try {
       for (const width of [390, 1440]) for (const scheme of ['light', 'dark']) {
+        const features = [{ name: 'prefers-color-scheme', value: scheme }];
+        await withPage(browser, new URL(run(1), f.url).href, { width, features }, async ({ evaluate, sessionId }) => {
+          assert.equal(await evaluate(`(() => {
+            const link = document.querySelector('#featured-results a[href*="/media/"]');
+            link.focus();
+            return link === document.activeElement && link.getBoundingClientRect().right <= innerWidth;
+          })()`), true);
+          const opened = [];
+          const off = browser.on(message => {
+            if (message.sessionId === sessionId && message.method === 'Page.windowOpen') opened.push(message.params.url);
+          });
+          for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, sessionId);
+          off();
+          assert.deepEqual(opened, [a.url(a.items[0]).href]);
+        });
         const preload = `const interval = window.setInterval; window.setInterval = (fn, ms) => ms === ${LIVE_MS} ? (window.refreshMediaTest = fn) : interval(fn, ms)`;
-        await withPage(browser, new URL(task, f.url).href, { width, features: [{ name: 'prefers-color-scheme', value: scheme }], preload }, async ({ evaluate, sessionId }) => {
+        await withPage(browser, new URL(task, f.url).href, { width, features, preload }, async ({ evaluate, sessionId }) => {
           assert.equal(await evaluate(`(() => {
             const panel = document.querySelector('#featured-results');
             window.player = panel.querySelector('audio');
@@ -71,9 +87,12 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
   writeJournal(f.dir, f.b, Array.from({ length: 60 }, (_, i) => ({ run: ID(i + 1), task: 'DH-1', verdict: 'passed', record: false })));
   const stat = t.mock.method(fs, 'lstatSync');
   const open = t.mock.method(fs, 'openSync');
+  const asyncOpen = t.mock.method(fs.promises, 'open');
   await page(f.url, task);
   const reads = mock => mock.mock.calls.map(c => String(c.arguments[0])).filter(p => p.includes('hb-deliverables'));
-  const manifests = reads(stat).filter(p => p.endsWith('manifest.json'));
-  assert.ok(manifests.length > 0 && manifests.length <= 16);
+  const root = path.join(f.dir, 'hb-deliverables', 'DH-1');
+  const visited = new Set(reads(stat).map(p => path.relative(root, p).split(path.sep)[0]).filter(id => id.startsWith('0000')));
+  assert.equal(visited.size, 16);
+  assert.deepEqual(reads(asyncOpen), []);
   assert.deepEqual(reads(open).filter(p => !p.endsWith('manifest.json')), []);
 });

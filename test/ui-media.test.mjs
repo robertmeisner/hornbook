@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import '../src/ui.mjs';
 import { detailFixture, ID } from './ui-run-detail-helpers.mjs';
 import { kept, png, wav } from './ui-media-helpers.mjs';
 
@@ -61,13 +62,20 @@ test('only journal-bound preserved media serves verified bytes, including seeks'
     save({ items: [bad] });
     await refused(url(bad));
   }
+  const renamed = kept(f, 3, { 'fake.png': Buffer.from('<html>active</html>'), 'fake.mp3': Buffer.from('ID3<script>') });
+  for (const bad of renamed.items) await refused(renamed.url(bad));
+  await refused(new URL('/p/shop/media/' + ID(2) + '/still.png', f.url));
+  await refused(new URL(url(first).href.replace('/shop/', '/elsewhere/')));
   fs.writeFileSync(manifest, ' '.repeat(131073));
   await refused();
   save();
   fs.writeFileSync(file, Buffer.concat([png, png]));
   await refused();
   fs.truncateSync(file, 32 * 1024 * 1024 + 1);
+  const open = t.mock.method(fs.promises, 'open');
   await refused();
+  assert.equal(open.mock.callCount(), 0, 'size checked before opening media');
+  open.mock.restore();
   fs.writeFileSync(file, png);
   const copy = file + '.copy';
   fs.linkSync(file, copy);

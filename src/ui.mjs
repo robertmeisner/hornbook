@@ -285,9 +285,9 @@ function handler(state) {
       const all = parts.length === 1 && parts[0] === 'overview';
       if (!all && (parts[0] !== 'p' || parts.length < 2)) return notFound(state, res, method, null, parts, 'this page');
       project = all ? projects[0] : byKey.get(parts[1]);
+      if (parts[2] === 'media') return await serveMedia(project, readJournal, parts, req, res, HEADERS);
       if (!project) return notFound(state, res, method, null, parts, `project ${parts[1]}`);
       if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/overview`);
-      if (parts[2] === 'media') return await serveMedia(project, readJournal(project.dir), parts, req, res, HEADERS);
       if (parts[2] === 'open') {
         const answer = await answerOpen(state.open, { parts, method, headers: req.headers });
         if (answer.status === 404) return notFound(state, res, method, project, parts, 'this page');

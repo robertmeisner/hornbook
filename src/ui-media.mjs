@@ -3,6 +3,7 @@ import { hash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkoutOf } from './report.mjs';
+import { runHref } from './ui-run-row.mjs';
 import { escapeHtml as esc } from './ui-components.mjs';
 
 const MEDIA_LIMIT = 32 << 20;
@@ -37,8 +38,10 @@ function manifest(root, file) {
   } finally { fs.closeSync(fd); }
 }
 
+const protectedName = name => /^(references|refere~[0-9]+)$/i.test(name);
+
 function selections(root, task, run) {
-  if (typeof task !== 'string' || !/^[a-z0-9][a-z0-9._-]*$/i.test(task) || !segment(task) || !/^[a-z0-9][a-z0-9-]{7,63}$/i.test(run)) return [];
+  if (typeof task !== 'string' || !/^[a-z0-9][a-z0-9._-]*$/i.test(task) || !segment(task) || protectedName(run) || !/^[a-z0-9][a-z0-9-]{7,63}$/i.test(run)) return [];
   const base = `hb-deliverables/${task}/${run}`;
   let m;
   try { m = manifest(root, base + '/manifest.json'); } catch { return []; }
@@ -50,7 +53,7 @@ function selections(root, task, run) {
     if (typeof name !== 'string' || name.length > 1024 || location !== base + '/files/' + name ||
         typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) continue;
     const parts = name.split('/');
-    if (parts.length > 12 || !parts.every(segment) || /^(references|refere~\d+)$/i.test(parts[0])) continue;
+    if (parts.length > 12 || !parts.every(segment) || protectedName(parts[0])) continue;
     const mime = formats.get(path.extname(name).slice(1).toLowerCase());
     if (mime) results.push({ run, name, location, sha256, mime, id: hash('sha256', name + '\0' + sha256) });
   }
@@ -69,8 +72,8 @@ function signature(b, mime) {
         if (b.length < 10 || b[3] < 2 || b[3] > 4 || b.subarray(6, 10).some(n => n > 127)) return false;
         i = 10 + b.subarray(6, 10).reduce((n, v) => n * 128 + v, 0);
       }
-      return b.length >= i + 4 && b[i] === 255 && (b[i+1] & 230) === 226 && (b[i+1] & 24) !== 8 &&
-        (b[i+2] & 240) !== 240 && (b[i+2] & 12) !== 12;
+      return b.length >= i + 4 && b[i] === 255 && (b[i + 1] & 230) === 226 && (b[i + 1] & 24) !== 8 &&
+        (b[i + 2] & 240) !== 240 && (b[i + 2] & 12) !== 12;
     }
     case 'video/mp4': return tag(4, 4) === 'ftyp' && b.readUInt32BE() >= 16 && b.readUInt32BE() <= b.length &&
       /^(isom|iso[2-9]|mp4[12]|avc1|M4V )$/.test(tag(8, 4));
@@ -106,7 +109,7 @@ function byteRange(range, size) {
   return [start, Math.min(end, size - 1)];
 }
 
-export async function serveMedia(project, journal, parts, req, res, defaults) {
+export async function serveMedia(project, readJournal, parts, req, res, defaults) {
   const headers = { ...defaults, 'cross-origin-resource-policy': 'same-origin', 'cache-control': 'private, no-store',
     'content-security-policy': "default-src 'none'; frame-ancestors 'none'; sandbox", 'accept-ranges': 'bytes' };
   const send = (status, data = Buffer.alloc(0)) => {
@@ -114,8 +117,9 @@ export async function serveMedia(project, journal, parts, req, res, defaults) {
     res.end(req.method === 'HEAD' ? undefined : data);
   };
   const [, , , run, id] = parts;
-  if (parts.length !== 5 || project.error || !/^[a-f0-9]{64}$/.test(id)) return send(404);
+  if (parts.length !== 5 || !project || project.error || !/^[a-f0-9]{64}$/.test(id)) return send(404);
   const root = checkoutOf(project.dir);
+  const journal = readJournal(project.dir);
   const item = selections(root, journal.launches.get(run)?.task, run).find(x => x.id === id);
   if (!item) return send(404);
   let bytes;
@@ -132,12 +136,12 @@ export async function serveMedia(project, journal, parts, req, res, defaults) {
   return send(206, bytes.subarray(start, end + 1));
 }
 
-function card(root, prefix, item, showRun) {
+function card(root, project, item, showRun) {
   const { run, name, mime, id } = item;
-  const url = `${prefix}/media/${run}/${id}`;
+  const url = `/p/${encodeURIComponent(project.key)}/media/${run}/${id}`;
   const label = esc(name);
   const kind = mime.split('/')[0];
-  const origin = showRun ? `<a href="${prefix}/workflows/run/${run}">Run ${run}</a>` : '';
+  const origin = showRun ? `<a href="${runHref(project, run)}">Run ${run}</a>` : '';
   let preview;
   try {
     inspect(root, item.location, MEDIA_LIMIT);
@@ -160,7 +164,6 @@ export function featured(project, journal, task, run) {
     if (items.length === 128) break;
   }
   if (!items.length) return '';
-  const prefix = '/p/' + encodeURIComponent(project.key);
   return `<style>
 #featured-results{min-width:0;overflow-wrap:anywhere}
 #featured-results .featured-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:12px;margin-top:12px}
@@ -169,5 +172,5 @@ export function featured(project, journal, task, run) {
 #featured-results audio,#featured-results video{width:100%;max-height:18rem;border-radius:var(--radius)}
 #featured-results a{font-size:var(--text-sm)}
 </style><section class="panel" id="featured-results" aria-labelledby="featured-title"><h2 id="featured-title">Featured results <span class="muted">(${items.length})</span></h2>
-<div class="featured-grid">${items.map(item => card(root, prefix, item, !run)).join('')}</div></section>`;
+<div class="featured-grid">${items.map(item => card(root, project, item, !run)).join('')}</div></section>`;
 }

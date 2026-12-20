@@ -20,6 +20,12 @@ export function parseStat(stat) {
 function procStat(pid) {
   try { return parseStat(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return null; }
 }
+// Node may still be waiting to deliver the child's exit event. A failed ps alone does not prove exit.
+function macEnded(pid, start) {
+  const stat = psStat(pid);
+  if (stat) return stat.zombie || (start !== undefined && stat.startTime !== start);
+  try { process.kill(pid, 0); return false; } catch (error) { return error.code === 'ESRCH'; }
+}
 if (!isMainThread && workerData?.leakGuard) {
   // The control endpoint stays responsive even when the owned process's main event loop is blocked.
   const net = await import('node:net');
@@ -65,7 +71,7 @@ if (!isMainThread && workerData?.leakGuard) {
     after(async () => {
       await new Promise((resolve) => setImmediate(resolve));
       const leaked = [...children].filter((child) => child.pid && child.exitCode === null && child.signalCode === null
-        && !(MAC && psStat(child.pid)?.zombie));
+        && !(MAC && macEnded(child.pid)));
       if (!leaked.length) return;
       const { endTree } = await import('../components/backlog/lib/process-tree.mjs');
       await Promise.all(leaked.map(async (child) => {
@@ -127,11 +133,7 @@ async function recordedLeak(entry) {
 
 // A process registered with an endpoint: an authenticated process ends itself, so a reused PID is never signalled by the supervisor.
 async function endpointLeak(entry, file) {
-  const ended = () => {
-    if (!entry.psStart) return false;
-    const stat = psStat(entry.pid);
-    return stat && (stat.zombie || stat.startTime !== entry.psStart);
-  };
+  const ended = () => !!entry.psStart && macEnded(entry.pid, entry.psStart);
   if (ended()) return null;
   const net = await import('node:net');
   const owned = await new Promise((resolve) => {
@@ -152,7 +154,7 @@ async function endpointLeak(entry, file) {
       }
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    return { ...entry, stopped: !!ended() };
+    return { ...entry, stopped: ended() };
   }
   if (ended()) return null;
   try {

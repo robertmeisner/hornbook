@@ -36,6 +36,7 @@ import { releaseBanner, shell } from './ui-shell.mjs';
 import { pageRecordPath } from './ui-state.mjs';
 import { updateChecker } from './ui-update-check.mjs';
 import { readJournal } from './ui-workflows.mjs';
+import { serveMedia } from './ui-media.mjs';
 import { buildViews } from './ui-views.mjs';
 import { landingOf } from './ui-landing.mjs';
 import { readJson, writeJson } from './util.mjs';
@@ -286,6 +287,7 @@ function handler(state) {
       project = all ? projects[0] : byKey.get(parts[1]);
       if (!project) return notFound(state, res, method, null, parts, `project ${parts[1]}`);
       if (parts.length === 2) return redirect(`/p/${encodeURIComponent(project.key)}/overview`);
+      if (parts[2] === 'media') return await serveMedia(project, readJournal(project.dir), parts, req, res, HEADERS);
       if (parts[2] === 'open') {
         const answer = await answerOpen(state.open, { parts, method, headers: req.headers });
         if (answer.status === 404) return notFound(state, res, method, project, parts, 'this page');

@@ -21,7 +21,7 @@ function fixture() {
   const calls = [
     ['branches/main', { commit: { sha: main } }],
     [`branches/${branch}`, { commit: { sha: delivery } }],
-    [`compare/${main}...${delivery}?per_page=1`, compare],
+    [`compare/${main}...${delivery}?per_page=1`, compare, '--jq', '{status: .status, merge_base_commit: {sha: .merge_base_commit.sha}}'],
     ['actions/runs/42', run],
     ['actions/runs/42/attempts/2/jobs', pages, '--paginate', '--slurp'],
     ['actions/runs/42', last],
@@ -31,7 +31,13 @@ function fixture() {
   function execute(file, argv) {
     const [endpoint, response, ...flags] = calls.shift();
     assert.equal(file, 'gh');
+    if (response === compare && !argv.includes('--jq')) {
+      assert.ok(Buffer.byteLength(JSON.stringify(response)) <= 1024 * 1024, 'ENOBUFS');
+    }
     assert.deepEqual(argv, ['api', '--hostname', 'github.com', '--method', 'GET', `repos/${repo}/${endpoint}`, ...flags]);
+    if (response === compare) {
+      return JSON.stringify({ status: compare.status, merge_base_commit: { sha: compare.merge_base_commit?.sha } });
+    }
     return JSON.stringify(response);
   }
   return { run, jobs, pages, compare, last, finalMain, finalDelivery, calls, execute };
@@ -40,6 +46,8 @@ function fixture() {
 test('one full dispatch identifies the exact promotion and checks both tips twice', () => {
   const f = fixture();
   assert.ok(verify, 'no release verifier');
+  // Even per_page=1 includes file patches that exceed execFileSync's default buffer.
+  f.compare.files = [{ patch: '+line\n'.repeat(200_000) }];
   assert.equal(verify(args, f.execute), `eligible delivery=${delivery} main=${main} run=42 attempt=2`);
   assert.equal(f.calls.length, 0);
 });

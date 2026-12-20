@@ -264,7 +264,7 @@ test('Windows preserves uncertain owners and takes over only absence or exact PI
   check(held, { ...windows, identity: creation.replace('7Z', '8Z') }, 'take');
 });
 
-test('Windows holder probes share the launch wait budget', async () => {
+test('Windows holder probes share the launch wait budget', async t => {
   let elapsed = 0;
   const timeouts = [];
   const probe = (exe, args, options) => {
@@ -272,10 +272,28 @@ test('Windows holder probes share the launch wait budget', async () => {
     elapsed += 400;
     return { status: 0, stdout: process.ppid + ' ' + creation };
   };
-  await acquireWaiting(remaining => {
-    lockProcess(process.ppid, { ...winOptions, probe, timeout: remaining?.() });
-    return { busy: 'launch' };
-  }, { waitMs: 3000, now: () => elapsed, pause: ms => { elapsed += ms; } });
-  assert.deepEqual(timeouts, [3000, 600]);
-  assert.equal(elapsed, 3000);
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'launch-budget-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'delivery.lock');
+  const { current, body } = lockRecord(file, 'DH-2', 'codex:w2', () => windows);
+  const held = { ...JSON.parse(body), task: 'DH-1', pid: process.ppid, kind: 'launch' };
+  const readProcess = (pid, options) => lockProcess(pid, { ...winOptions, probe, ...options });
+  for (const replace of [false, true]) {
+    elapsed = 0;
+    timeouts.length = 0;
+    const raw = JSON.stringify(held);
+    const final = replace ? JSON.stringify({ ...held, token: randomUUID() }) : raw;
+    fs.writeFileSync(file, raw);
+    const result = await acquireWaiting(probeBudget =>
+      acquireDeliveryLock(file, 'DH-2', 'codex:w2', body, { current, readProcess, probeBudget }),
+    { waitMs: 3000, now: () => elapsed, pause(ms) {
+      elapsed += ms;
+      if (replace && elapsed === 3000) fs.writeFileSync(file, final);
+    } });
+    assert.deepEqual(timeouts, [3000, 600]);
+    assert.equal(elapsed, 3000);
+    assert.equal(fs.readFileSync(file, 'utf8'), final);
+    assert.equal(result.busy, replace ? undefined : 'launch');
+    assert.match(result.blocked.nextAction, replace ? /preserve/ : /launch of task DH-1/);
+  }
 });

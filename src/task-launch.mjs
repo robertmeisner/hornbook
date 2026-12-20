@@ -159,9 +159,12 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
       const reason = prefix + (live.identity === held.identity && held.kind === 'launch' ? `the holder is a launch of that task, not a delivery; ${inspect}` : inspect);
       // A matching identity is the delivery itself, still running: wait for it rather than escalate.
       // A launch of another task holds the lock only until Archon names its run (DH-938), so hb deliver may wait for it (DH-1419).
+      const unchanged = win ? () => {
+        try { return fs.readFileSync(lock, 'utf8') === raw; } catch { return false; }
+      } : undefined;
       if (live.identity === held.identity && ['register', 'admission', 'activation'].includes(held.kind))
-        return { busy: held.kind, holder: held.task, blocked: { outcome: 'blocked', task: id, reason, nextAction: 'Retry after the holder finishes.' } };
-      if (live.identity === held.identity && held.kind === 'launch' && held.task !== id) return { busy: 'launch', project: held.project, log: held.log, blocked: { outcome: 'blocked', task: id, reason, nextAction: `a launch of task ${held.task ?? 'unknown'} is being admitted or named; wait for Archon to name its run, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
+        return { busy: held.kind, unchanged, holder: held.task, blocked: { outcome: 'blocked', task: id, reason, nextAction: 'Retry after the holder finishes.' } };
+      if (live.identity === held.identity && held.kind === 'launch' && held.task !== id) return { busy: 'launch', unchanged, project: held.project, log: held.log, blocked: { outcome: 'blocked', task: id, reason, nextAction: `a launch of task ${held.task ?? 'unknown'} is being admitted or named; wait for Archon to name its run, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
       if (live.identity === held.identity) return { blocked: { outcome: 'blocked', task: id, reason, nextAction: `wait for that delivery to finish, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
     }
     // The holder is gone, but another delivery may finish its own takeover before this process renames it. The claim lets
@@ -254,6 +257,8 @@ export async function acquireWaiting(acquire, { waitMs, pollMs = 2000, pause, no
     if (delay <= 0) break;
     await pause(delay);
     waited += delay;
+    // At expiry only the same reservation can retain its verified refusal without a fresh probe.
+    if (remaining() <= 0 && result.unchanged?.()) break;
     result = acquire(remaining);
   }
   return result;

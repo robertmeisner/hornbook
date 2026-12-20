@@ -146,19 +146,66 @@ function foreignRun(r, own) {
 // is still a failed run in Archon and retires like a blocked one. A failed run recorded interrupted (stopped from outside,
 // DH-1191) retires like a blocked one too, but an interrupted line never checks a completed run (DH-1201). So does a
 // failed run that hb run --retire settled with a complete retired line (DH-1542); a retired line never checks a completed run.
-function verdicts(project) {
+function verdicts(project, latest) {
   const file = statePath(project, 'runs.jsonl');
   const out = new Map();
   if (!exists(file)) return out;
   for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
     let r;
-    try { r = JSON.parse(line); } catch { continue; }
+    try { r = JSON.parse(line); } catch {
+      if (line.trim()) latest?.clear();
+      continue;
+    }
+    if (latest && r?.run) latest.set(r.run, r);
     if (r?.run && ['passed', 'blocked', 'interrupted'].includes(r.verdict)) out.set(r.run, r.verdict === 'passed' && r.outcome === 'refusal-repaired' ? 'repaired' : r.verdict);
     else if (settledRunLine(r)?.verdict === 'retired') out.set(r.run, 'retired');
   }
   return out;
 }
 const failedRecorded = (verdict) => ['blocked', 'repaired', 'interrupted', 'retired'].includes(verdict);
+
+// Broad cleanup accepts several retirement verdicts. Estimates need positive, current
+// evidence for every owner, including a unique identity across all engine homes.
+function outcomes(latest, runs) {
+  const seen = new Set();
+  for (const r of runs) {
+    if (seen.has(r.id)) latest.delete(r.id);
+    seen.add(r.id);
+  }
+  return (used) => {
+    let group = 'successful';
+    for (const r of used) {
+      const row = latest.get(r.id);
+      if (!row || typeof r.id !== 'string' || !r.id.trim() || r._fallback || ownerProblem(r) || isOperatorStop(r)) return null;
+      if (row.retired || row.stopped || row.cancelledBy || row.outcome || row.operatorStop) return null;
+      if (row.status && row.status !== r.status) return null;
+      if (row.archonStatus && row.archonStatus !== r.status) return null;
+      if (r.completed_at != null && Date.parse(row.at) !== Date.parse(r.completed_at)) return null;
+      if (row.at != null && !Number.isFinite(Date.parse(row.at))) return null;
+      if (row.workflow && r.workflow_name && row.workflow !== r.workflow_name) return null;
+      if (row.workingPath != null && (typeof row.workingPath !== 'string' || key(row.workingPath) !== key(r.working_path))) return null;
+      if (r.status === 'failed' && row.verdict === 'blocked') group = 'failed';
+      else if (r.status !== 'completed' || row.verdict !== 'passed') return null;
+    }
+    return used.length ? group : null;
+  };
+}
+
+const owners = used => JSON.stringify(used.map(r => r.id).sort());
+function completionChanged(project, item, expected) {
+  try {
+    const runs = archonRuns(project, () => engineListings(project, { limit: LIST_LIMIT, fresh: true }));
+    const used = runs.filter(r => r.working_path && key(r.working_path) === key(item.path));
+    const hold = heldReason(holdsOf(project, runs), item.path, item.branch);
+    if (hold) return hold;
+    const latest = new Map();
+    verdicts(project, latest);
+    if (owners(used) !== expected || outcomes(latest, runs)(used) !== 'successful' || used.some(r => journal(project, r.id))) {
+      return 'sharing runs or completion evidence changed since the listing';
+    }
+    return null;
+  } catch (e) { return e.message; }
+}
 
 // Why Archon's record of a run does not prove no owner process is active, or null when it does. An absent owner is
 // safe, as it is for Archon's own abandon; another host, another uid or a live pid keeps the checkout.
@@ -510,8 +557,8 @@ const goneKey = (gone) => (gone.length ? { gone } : {});
  * for its own commits, changes or an unfinished journal is listed for removal after an archive (DH-1540); now is the
  * clock for that. */
 export function cleanPlan(project, opts) {
-  const { remove, keep, gone, engines } = completePlan(project, opts);
-  return { remove, keep, ...goneKey(gone), engines };
+  const { remove, keep, gone, engines, estimates } = completePlan(project, opts);
+  return { remove, keep, ...goneKey(gone), engines, estimates };
 }
 
 // The plan plus what the removal needs to re-verify: origin's path when it is a directory (null for a URL, which is
@@ -520,12 +567,13 @@ export function cleanPlan(project, opts) {
 // progress receives one `clean: <phase> <seconds>s` line as each phase ends (DH-1612). releases false (a run's retirement)
 // leaves old releases and builds (DH-2317), the workflow copies of finished runs (DH-2320) and the report of
 // unused engine homes and programs (DH-2321, engines; it removes nothing) unread.
-function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {}, taskCache = 'read', releases = true } = {}) {
+function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {}, taskCache = 'read', releases = true, completedWorktreesOnly = false } = {}) {
+  if (completedWorktreesOnly && archive) throw new Error('completed worktrees cannot be combined with archive');
   const phase = timer(progress);
   const url = git(project, 'remote', 'get-url', 'origin');
   if (!url.ok) throw new Error('no origin remote');
   // The run list first: when it is unusable the plan fails before any git work.
-  const listings = engineListings(project, { limit: LIST_LIMIT });
+  const listings = engineListings(project, { limit: LIST_LIMIT, fresh: completedWorktreesOnly });
   const runs = archonRuns(project, () => listings);
   phase('runs');
   must(project, ['fetch', '-q', '--prune', 'origin', '+refs/heads/*:refs/remotes/origin/*'], 'git fetch origin failed');
@@ -533,7 +581,8 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   const { local, origin, defaultBranch } = refs(project);
   const [main, ...others] = worktrees(project);
   const holds = holdsOf(project, runs);
-  const checked = verdicts(project);
+  const latest = !archive && releases ? new Map() : null;
+  const checked = verdicts(project, latest);
   const ledger = origin.get('hb/backlog');
   const tasks = backlog(project, ledger, taskCache);
   phase('backlog');
@@ -621,6 +670,9 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     }
     return route;
   };
+  const estimates = !latest ? undefined : { successful: { count: 0, bytes: 0 }, failed: { count: 0, bytes: 0 } };
+  const classify = estimates && outcomes(latest, runs);
+  const successful = new Map();
   const byPath = new Map();
   for (const r of runs) if (r.working_path) byPath.set(key(r.working_path), [...(byPath.get(key(r.working_path)) ?? []), r]);
 
@@ -708,6 +760,12 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     if (reason) { keep.push(item); continue; }
     item.bytes = size(wt.path);
     item.reason = `runs ${used.map((r) => `${r.id} ${r.status}`).join(', ')}; ${mb(item.bytes)} MB`;
+    const group = classify && (mode === 'complete' || mode === 'abandon') && classify(used);
+    if (group) {
+      estimates[group].count++;
+      estimates[group].bytes += item.bytes;
+      if (group === 'successful' && mode === 'complete') successful.set(item, owners(used));
+    }
     remove.push(item);
     if (mode === 'complete') {
       if (wt.branch) removedBranches.add(wt.branch);
@@ -769,7 +827,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   }
   phase('branches');
   let engines;
-  if (releases) {
+  if (releases && !completedWorktreesOnly) {
     const r = releasePlan(project, { runs, verdicts: checked, foreign: (row) => foreignRun(row, own) });
     remove.push(...r.remove);
     keep.push(...r.keep);
@@ -781,7 +839,12 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     engines = engineReport(project, { listings, verdicts: checked, foreign: (row) => foreignRun(row, own) });
     phase('engines');
   }
-  return { remove: order(remove), keep: order(keep), gone: order(gone), engines, remote: {
+  if (completedWorktreesOnly) {
+    for (const item of remove) if (item.kind === 'worktree' && !successful.has(item)) {
+      keep.push({ ...item, reason: 'outside successful selection; ' + item.reason });
+    }
+  }
+  return { estimates, successful, remove: completedWorktreesOnly ? [...successful.keys()] : order(remove), keep: order(keep), gone: order(gone), engines, remote: {
     path: isPath ? path.resolve(project, originPath) : null, ledger: ledger ?? null,
     view: { origin, files: tasks?.files ?? new Map(), receipts: tasks?.receipts ?? [] },
   } };
@@ -789,12 +852,13 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
 
 const line = (verb, i) => `${verb} ${i.kind} ${i.name}: ${i.reason}`;
 
-export function formatClean({ remove, keep, gone = [], removed = [], failed = [], engines }) {
+export function formatClean({ remove, keep, gone = [], removed = [], failed = [], engines, estimates }) {
   const count = (k) => remove.filter((i) => i.kind === k).length;
   const sum = (k) => remove.filter((i) => i.kind === k).reduce((n, i) => n + (i.bytes ?? 0), 0);
   const bytes = sum('worktree');
   return [
     ...order([...remove.map((i) => ({ ...i, verb: 'remove' })), ...keep.map((i) => ({ ...i, verb: 'keep' })), ...gone.map((i) => ({ ...i, verb: 'gone' }))]).map((i) => line(i.verb, i)),
+    ...Object.entries(estimates ?? {}).map(([name, g]) => `${name}: ${g.count} worktrees (${g.bytes} bytes)`),
     `total: remove ${count('worktree')} worktrees (${mb(bytes)} MB), ${count('branch')} branches, ${count('origin-branch')} origin branches${count('baseline-checkout') ? `, ${count('baseline-checkout')} baseline checkouts (${mb(sum('baseline-checkout'))} MB)` : ''}${count('temp-worktree') ? `, ${count('temp-worktree')} temp worktrees (${mb(sum('temp-worktree'))} MB)` : ''}${count('release') ? `, ${count('release')} releases (${mb(sum('release'))} MB)` : ''}${count('build') ? `, ${count('build')} builds (${mb(sum('build'))} MB)` : ''}${count(COPY_KIND) ? `, ${count(COPY_KIND)} workflow copies (${mb(sum(COPY_KIND))} MB)` : ''}; keep ${keep.length} items${gone.length ? `; ${gone.length} gone` : ''}`,
     ...(engines ? engineLines(engines) : []), ...removed.map(removedLine), ...failed.map((i) => line('failed', i)),
   ].join('\n');
@@ -1073,15 +1137,15 @@ function archiveWorktree(project, item, tips, now) {
 // progress also receives `clean: remove <i>/<n> <kind> <name>` as each item starts, with the item as its second argument,
 // and a timed remove line at the end.
 // beforeLock(attempt) runs before each lock attempt, from 1.
-export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock = () => {}, afterLock = () => {}, print = () => {}, only, archive = false, now = new Date(), progress = () => {} } = {}) {
+export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock = () => {}, afterLock = () => {}, print = () => {}, only, completedWorktreesOnly = false, archive = false, now = new Date(), progress = () => {} } = {}) {
   if (process.env.HB_READONLY) throw new Error('hb clean --yes cannot run inside a workflow run (HB_READONLY is set)');
   // A removal (hb clean --yes, --archive --yes, a run's retire) keeps the project's task cache as any task read does.
-  const plan = completePlan(project, { cwd, archive, now, progress, taskCache: 'write', releases: !only });
+  const plan = completePlan(project, { cwd, archive, completedWorktreesOnly, now, progress, taskCache: 'write', releases: !only });
   const phase = timer(progress);
-  const { remote } = plan;
+  const { remote, estimates } = plan;
   // only: the items one caller may touch (retireRun's one run); every other item is neither listed nor removed.
   const [remove, keep, gone] = [plan.remove, plan.keep, plan.gone].map((items) => (only ? items.filter(only) : items));
-  print(formatClean({ remove, keep, gone, engines: plan.engines }));
+  print(formatClean({ remove, keep, gone, estimates, engines: plan.engines }));
   beforeRemove({ remove, keep });
   const removed = [];
   const failed = [];
@@ -1097,7 +1161,7 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
   const stop = (why) => {
     for (const item of pending) fail(item, why);
     phase('remove', ` (0 removed, ${failed.length} failed)`);
-    return { remove, keep, ...goneKey(gone), removed, failed };
+    return { remove, keep, ...goneKey(gone), estimates, removed, failed };
   };
   let release = null;
   // A ledger that moved since the listing is read again for what the move can change, outside the lock so ledger
@@ -1139,7 +1203,8 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
   try {
     for (const [n, item] of pending.entries()) {
       progress(`clean: remove ${n + 1}/${pending.length} ${item.kind} ${item.name}`, item);
-      let why = RELEASE_KINDS.includes(item.kind) ? releaseChanged(project, item, needs ??= releaseNeeds())
+      let why = completedWorktreesOnly ? completionChanged(project, item, plan.successful.get(item)) ?? changed(project, item)
+        : RELEASE_KINDS.includes(item.kind) ? releaseChanged(project, item, needs ??= releaseNeeds())
         : item.kind === COPY_KIND ? copyChanged(project, item, copyState ??= readCopyState()) : changed(project, item);
       let files = null;
       if (!why && ['branch', 'origin-branch'].includes(item.kind) && keptWorktrees.has(item.name)) why = `its worktree ${keptWorktrees.get(item.name)} was not removed`;
@@ -1175,5 +1240,5 @@ export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock 
     release?.();
   }
   phase('remove', ` (${removed.length} removed, ${failed.length} failed)`);
-  return { remove, keep, ...goneKey(gone), removed, failed, engines: plan.engines };
+  return { remove, keep, ...goneKey(gone), estimates, removed, failed, engines: plan.engines };
 }

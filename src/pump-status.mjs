@@ -2,9 +2,8 @@
 // and io, each wrapping the one the pump would use and answering exactly what it answers, and writes
 // monitor/pump-status.json in the state folder of the project's primary checkout only while it holds the pump lock.
 // No scheduler, launch, quota or hold rule is copied here, and nothing is read from the pump's lines.
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
+export { pumpLockAddress } from './local-socket.mjs';
 import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git } from '../components/backlog/lib/ledger.mjs';
@@ -18,7 +17,6 @@ import { currentNiceness } from './pump-priority.mjs';
 import { pumpMissing } from './pump-path.mjs';
 
 const real = (dir) => { try { return fs.realpathSync(dir); } catch { return null; } };
-const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
 
 // The Git directory a checkout's own .git names: a folder, or a gitdir: pointer file.
 function gitDirOf(checkout) {
@@ -67,15 +65,6 @@ export function monitorDir(project) {
 // The status file a pump of this project writes, parsed; null when there is none or it cannot be read.
 export function readPumpStatus(project) {
   try { return JSON.parse(fs.readFileSync(path.join(monitorPath(project), 'pump-status.json'), 'utf8')); } catch { return null; }
-}
-
-// The address pumpLock listens on for this project, so a probe can ask the holder for its process id.
-// shortcut: repeats the rule of pumpLock in src/pump.mjs, which cannot be edited now; move pumpLock onto this after DH-1541.
-export function pumpLockAddress(project) {
-  const common = commonDir(project);
-  if (!common) throw new Error('cannot identify the project Git common directory');
-  const key = createHash('sha256').update(norm(fs.realpathSync(common))).digest('hex').slice(0, 24);
-  return process.platform === 'win32' ? `\\\\.\\pipe\\hb-pump-${key}` : process.platform === 'linux' ? `\0hb-pump-${key}` : path.join(os.tmpdir(), `hb-pump-${key}.sock`);
 }
 
 // Calls fn and hands its answer, or what it threw, to ok or fail, for a promise once it settles; returns or throws

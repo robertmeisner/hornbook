@@ -76,7 +76,7 @@ test('a detached pump outlives its launcher\'s process group, logs its start and
 test('a pump already holding the lock: the launcher exits 1 naming its process and starts nothing', { skip: process.platform === 'win32' }, async () => {
   const dir = project();
   const server = net.createServer((socket) => socket.end('424242'));
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(pumpLockAddress(dir), resolve); });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(pumpLockAddress(dir, { bind: true }), resolve); });
   try {
     let started = 0;
     const r = await startPump(dir, { as: 'claude:test', detach: true }, { start: async () => { started++; return 1; } });

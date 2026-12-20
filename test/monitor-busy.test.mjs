@@ -25,7 +25,7 @@ async function standIn(project, onConnection, fn) {
     s.on('close', () => sockets.delete(s));
     onConnection(s, server);
   });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(monitorAddress(project), resolve); });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(monitorAddress(project, { bind: true }), resolve); });
   try { return await fn(); } finally {
     for (const s of sockets) s.destroy();
     await new Promise((resolve) => (server.listening ? server.close(resolve) : resolve()));

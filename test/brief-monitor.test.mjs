@@ -24,7 +24,7 @@ const briefed = (monitor) => brief(project, { fetch: false, now: NOW, archon, ..
 // Runs fn while a stand-in listener on the project's (or `at`'s) monitor socket answers every connection with `answer`.
 async function listening(answer, fn, at = project) {
   const server = net.createServer((s) => { s.on('error', () => {}); s.end(answer); });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(monitorAddress(at), resolve); });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(monitorAddress(at, { bind: true }), resolve); });
   try { return await fn(); } finally { await new Promise((resolve) => server.close(resolve)); }
 }
 

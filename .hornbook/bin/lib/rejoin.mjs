@@ -55,6 +55,12 @@ export function compare(base, source, shared, files, report, authorized) {
       const receipts = source.receipts.get(id) ?? [];
       const added = receipts.filter(r => paths.includes(r.file));
       requireThat(added.length === paths.length, 'invalid receipt or task identity');
+      const old = base.tasks.get(id);
+      if (old?.meta.status === 'DONE' && s.meta.status === 'DONE' && old.version === s.version
+        && added.every(r => ['handover', 'delegation', 'appointment'].includes(r.type))) {
+        omitted.push(`${id}: isolated role grants`);
+        continue;
+      }
       const prior = t && decisionOf(shared, id);
       const rejection = countedReceipts(source, id).rejection;
       requireThat(!(prior && rejection && paths.includes(rejection.receipt)), 'isolated rejection conflicts with shared acceptance');

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, heavyCheckSettings, heavyWorkers, identityGone, loadAverage, machineSnapshot, processIdentity, WORKERS_ENV } from './heavy-checks.mjs';
-import { DETACHED, STOP_SIGNALS, endTree, whenReady } from './process-tree.mjs';
+import { DETACHED, STOP_SIGNALS, endTree, psGroupMembers, whenReady } from './process-tree.mjs';
 import { isTestPath } from './test-changes.mjs';
 import { workspaceLfs } from './lfs-bytes.mjs';
 import { PROSE, wordMergeFile } from './wordmerge.mjs';
@@ -265,8 +265,10 @@ const checkGraceMs = () => {
   return Number.isFinite(value) && value >= 0 ? value : 1000;
 };
 
-// The Linux supervisor leads the group. If procfs is unavailable, keep the full grace.
+const supervised = process.platform === 'linux' || process.platform === 'darwin';
+// The supervisor leads the group. If the process list is unavailable, keep the full grace.
 function groupHasOthers() {
+  if (process.platform === 'darwin') return psGroupMembers()?.length !== 0;
   try {
     for (const pid of fs.readdirSync('/proc')) {
       if (!/^\d+$/.test(pid) || Number(pid) === process.pid) continue;
@@ -338,7 +340,7 @@ async function superviseCheck(command) {
 // exit, not for its output to close. A check whose own process has already exited keeps its status, and the first exit
 // (or failure to start) settles the result; the limit owns the end once it starts.
 function runCheck(name, command, env, seconds, options = {}) {
-  // A check is admitted only under a held slot: the supervisor (Linux) or this gate (elsewhere) then names it, so a test
+  // A check is admitted only under a held slot: the supervisor (Linux and macOS) or this gate (elsewhere) then names it, so a test
   // command inside it takes no second slot, and its worker budget (DH-1644) sizes its test workers; with no slot none of
   // the three may leak in from the gate's own environment. The budget follows the limit the slot was taken under.
   const held = options.slot?.slot != null;
@@ -348,7 +350,7 @@ function runCheck(name, command, env, seconds, options = {}) {
   delete env[CUSTODY_ENV];
   delete env[ADMITTED_ENV];
   delete env[WORKERS_ENV];
-  if (held && process.platform !== 'linux') {
+  if (held && !supervised) {
     env[ADMITTED_ENV] = '1';
     if (workers !== null) env[WORKERS_ENV] = String(workers);
   }
@@ -357,7 +359,7 @@ function runCheck(name, command, env, seconds, options = {}) {
   const readyFile = process.env.HB_TEST_CHECK_READY ? path.join(process.env.HB_TEST_CHECK_READY, `${name}.ready`) : '';
   if (readyFile) fs.rmSync(readyFile, { force: true });
   return new Promise((resolve) => {
-    const child = process.platform === 'linux'
+    const child = supervised
       ? spawn(process.execPath, [process.argv[1], 'check-supervisor', JSON.stringify(command)], { cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true, detached: true, env })
       : spawn(Array.isArray(command) ? command[0] : command, Array.isArray(command) ? command.slice(1) : [], { shell: !Array.isArray(command), cwd: options.cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: DETACHED, env });
     running = child;
@@ -366,7 +368,7 @@ function runCheck(name, command, env, seconds, options = {}) {
     const size = { stdout: 0, stderr: 0 };
     let capped = null;
     let ending = null;
-    const end = () => (ending ??= process.platform === 'linux' ? endCheckSupervisor(child) : endTree(child, JEV_GRACE).then(() => true));
+    const end = () => (ending ??= supervised ? endCheckSupervisor(child) : endTree(child, JEV_GRACE).then(() => true));
     runningEnd = end;
     const requireEnd = async () => { if (!await end()) die(`check ${name} supervisor (pid ${child.pid}) did not exit; cleanup unconfirmed; no further check runs`); };
     let timedOut = false;
@@ -414,7 +416,7 @@ function runCheck(name, command, env, seconds, options = {}) {
     let supervisorWrites = null;
     let supervisorError;
     let supervisorRecorded = false;
-    if (process.platform === 'linux') child.on('message', (message) => {
+    if (supervised) child.on('message', (message) => {
       if (Number.isInteger(message?.status)) {
         supervisorStatus = message.status;
         if (Number.isInteger(message.writeBytes)) supervisorWrites = message.writeBytes;
@@ -432,7 +434,7 @@ function runCheck(name, command, env, seconds, options = {}) {
       try { postFixSupervisor(supervisor); } catch (e) { die('post-fix: cannot record check owner: ' + e.message); }
       try { child.send({ start: true, custody: registered ? options.slot?.custody : null, admitted: registered && held, workers }); } catch { /* the supervisor is gone; its exit settles the result */ }
     });
-    child.on('exit', (code) => settle(process.platform === 'linux' ? supervisorStatus : code, supervisorError));
+    child.on('exit', (code) => settle(supervised ? supervisorStatus : code, supervisorError));
   });
 }
 

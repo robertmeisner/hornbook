@@ -5,6 +5,8 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease, dryRunBuild, recoverRelease } from '../src/build.mjs';
 import { skillDescription, statesWhenToUse } from '../src/skill-condition.mjs';
+import { snapshotDir } from '../src/resolve.mjs';
+import { readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 
 // DH-2402: every skill's description says when to use it, so an agent reading the skill list knows when to load it.
 const ROOT = path.join(import.meta.dirname, '..');
@@ -74,9 +76,6 @@ test('project skill: the build warns once for a skill that does not say when to 
   assert.match(bare[0], /skill house-style \(component my-skills\) does not say when to use it/);
   assert.deepEqual(about(await dryRunErrors(project('The house style for this project. Use whenever you write prose here.'))), []);
 });
-
-import { snapshotDir } from '../src/resolve.mjs';
-import { readJson, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const pins = {
   egm: ['google/elephant-goldfish-model', '0.2.0', '95a088f4348798a1e0053d026d27d9b4b81ec613'],
@@ -150,18 +149,24 @@ test('default release inventories both surfaces, changes only five pinned descri
   const build = (folder, options) => buildRelease(dir, { outDir: path.join(dir, folder), ...options });
   const first = await build('first');
   const probe = await build('probe', { recovery: true });
-  const content = result => readJson(path.join(result.dir, 'release.json')).content;
+  const release = result => readJson(path.join(result.dir, 'release.json'));
   for (const result of [first, probe]) {
     const files = skillsIn(result.dir);
     assert.deepEqual(files, [...expected.keys()].sort());
     assert.deepEqual(files.filter(f => !statesWhenToUse(skillDescription(read(path.join(result.dir, f))))), []);
     for (const [file, text] of expected) if (text !== null) assert.equal(read(path.join(result.dir, file)), text, file);
   }
-  assert.equal(content(first), content(probe));
+  assert.equal(release(first).content, release(probe).content);
   const old = await build('old', { recovery: true, originalPluginSkills: true });
-  assert.notEqual(content(old), content(first));
+  assert.notEqual(release(old).content, release(first).content);
+  for (const [id, [, , commit]] of Object.entries(pins)) {
+    for (const file of skillsIn(snapshotDir(commit))) {
+      assert.equal(read(path.join(old.dir, 'claude/hb-' + id, file)), read(path.join(snapshotDir(commit), file)));
+    }
+  }
   for (const result of [old, first]) {
-    writeJson(path.join(dir, '.hornbook/active.json'), { release: result.id, content: content(result), stepCaps: readJson(path.join(result.dir, 'release.json')).stepCaps });
+    const { content, stepCaps } = release(result);
+    writeJson(path.join(dir, '.hornbook/active.json'), { release: result.id, content, stepCaps });
     assert.equal(await recoverRelease(dir), true);
     fs.renameSync(path.join(dir, '.hornbook/releases', result.id), result.dir + '-restored');
   }

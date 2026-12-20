@@ -691,6 +691,10 @@ async function recordDetached(project, runId, actor, attempt, detail, out) {
   }
   if (!workingPath || workingPath !== detail.working_path || (detail.id && detail.id !== runId)) return skip('missing or mismatched checkout');
   try {
+    // A resume can still share the checkout with the failed source of an earlier adoption.
+    if (result.continuation?.mode === 'adopt' || launchLine(project, row => row.run === runId && row.recovery === 'adopt')) {
+      return skip('adopted checkout shared with the source run');
+    }
     const lines = retireRun(project, runId, workingPath, { beforeRemove({ remove }) {
       if (remove.some(item => (item.branch ?? item.name).startsWith('hb/task/'))) throw new Error('keeping task branch');
     } });

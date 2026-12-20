@@ -79,10 +79,13 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
         assert.equal(await evaluate(`(() => {
           const panel = document.querySelector('#featured-results');
           window.pictures = panel.querySelectorAll('details');
-          window.toggled = new Promise(resolve => pictures[0].addEventListener('toggle', resolve, { once: true }));
+          if (!pictures.length) throw Error('Missing keyboard picture preview');
+          window.toggleDone = () => new Promise(resolve => pictures[0].addEventListener('toggle', resolve, { once: true }));
+          window.toggled = toggleDone();
           window.loaded = new Promise(resolve => pictures[0].querySelector('img').addEventListener('load', resolve, { once: true }));
           pictures[0].querySelector('summary').focus();
-          return !performance.getEntriesByType('resource').some(r => r.name.includes('/media/')) &&
+          return [...panel.querySelectorAll('audio,video')].every(el => el.paused && !el.autoplay) &&
+            !performance.getEntriesByType('resource').some(r => r.name.includes('/media/')) &&
             [...pictures].every(d => !d.open && !d.querySelector('img[src]'));
         })()`), true);
         for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }, sessionId);
@@ -96,6 +99,15 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
           return img.alt === 'still.png' && img.currentSrc === '${a.url(a.items[0]).href}' && img.clientWidth > 0 &&
             img.getBoundingClientRect().right <= innerWidth && !pictures[1].open;
         })()`), true);
+        for (const open of [false, true, false]) {
+          await evaluate('window.toggled = toggleDone(); true');
+          for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }, sessionId);
+          assert.equal(await evaluate(`(async () => {
+            if (pictures[0].open !== ${open}) return false;
+            await toggled;
+            return performance.getEntriesByName(pictures[0].querySelector('img').src).length === 1;
+          })()`), true);
+        }
         assert.equal(await evaluate(`(async () => {
           const failed = new Promise(resolve => new MutationObserver(resolve).observe(pictures[1], { childList: true, subtree: true }));
           pictures[1].open = true;
@@ -105,6 +117,9 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
       };
       for (const width of [390, 1440]) for (const scheme of ['light', 'dark']) {
         const features = [{ name: 'prefers-color-scheme', value: scheme }];
+        for (const suffix of ['', '?layout=links']) {
+          await withPage(browser, new URL('/p/shop/task/DH-1' + suffix, f.url).href, { width, features }, preview);
+        }
         await withPage(browser, new URL(run(1), f.url).href, { width, features }, async ({ evaluate, sessionId }) => {
           await preview({ evaluate, sessionId });
           assert.equal(await evaluate(`(() => {
@@ -120,17 +135,16 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
           off();
           assert.deepEqual(opened, [a.url(a.items[0]).href]);
         });
-        await withPage(browser, new URL('/p/shop/tasks?layout=list', f.url).href, { width, features }, async page => {
+        for (const layout of ['list', 'board']) await withPage(browser, new URL('/p/shop/tasks?layout=' + layout, f.url).href, { width, features }, async page => {
           assert.equal(await page.evaluate(`(async () => {
-            const list = document.querySelector('.task-list');
-            const old = document.querySelector('.task-pane');
+            const list = document.querySelector('.task-list, .stage-board');
             const swapped = new Promise(resolve => {
               const observer = new MutationObserver(() => {
-                if (old.isConnected) return;
+                if (!document.querySelector('.task-pane #featured-results')) return;
                 observer.disconnect();
                 resolve();
               });
-              observer.observe(old.parentNode, { childList: true });
+              observer.observe(document.body, { childList: true, subtree: true });
             });
             [...list.querySelectorAll('.task-link')].find(link => link.textContent === 'DH-1').click();
             await swapped;

@@ -36,8 +36,11 @@ test('protected admission checks both protocol 8 providers against the staged Ar
   skip: process.platform !== 'linux' || process.arch !== 'x64' ? 'protected rechecks require Linux x64' : false,
 }, () => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'protected-pin-'));
+  const executable = path.join(root, 'provider');
+  fs.writeFileSync(executable, '#!/bin/sh\nexit 0\n');
+  fs.chmodSync(executable, 0o720);
   const env = { HB_HOME: root, ARCHON_HOME: root, HB_STEP_BOUNDARY_CODEX_HOME: root,
-    HB_STEP_BOUNDARY_CODEX_BIN: process.execPath, HB_STEP_BOUNDARY_CLAUDE_BIN: process.execPath,
+    HB_STEP_BOUNDARY_CODEX_BIN: executable, HB_STEP_BOUNDARY_CLAUDE_BIN: executable,
     HB_STEP_BOUNDARY_ANTHROPIC_API_KEY: `sk-ant-${'k'.repeat(40)}` };
   writeJsonFile(root, 'auth.json', { OPENAI_API_KEY: 'synthetic-dedicated' });
   const gate = sharedWorkflowFile(root, 'gate.mjs');

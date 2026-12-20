@@ -7,20 +7,24 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 )
 
-func outside(dir, file string) bool {
-	rel, err := filepath.Rel(dir, file)
-	return err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+func outside(project os.FileInfo, dir string) bool {
+	for {
+		info, err := os.Stat(dir)
+		if err != nil || os.SameFile(project, info) {
+			return false
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return true
+		}
+		dir = parent
+	}
 }
 
 func nodePath() (string, error) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	cwd, err = filepath.EvalSymlinks(cwd)
+	cwd, err := os.Stat(".")
 	if err != nil {
 		return "", err
 	}
@@ -38,7 +42,7 @@ func nodePath() (string, error) {
 			continue
 		}
 		candidate, err := filepath.EvalSymlinks(filepath.Join(realDir, name))
-		if err != nil || !outside(cwd, candidate) {
+		if err != nil || !outside(cwd, filepath.Dir(candidate)) {
 			continue
 		}
 		if file, err := exec.LookPath(candidate); err == nil {

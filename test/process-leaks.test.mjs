@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import nodeTest from 'node:test';
@@ -128,3 +129,38 @@ for (const mode of ['clean', 'direct', 'shell', 'busy', 'shellbusy', 'nonnode'])
     if (mode !== 'clean') assert.equal(endedAtReturn, true, 'guard must end the child before returning, before fixture cleanup');
   });
 }
+
+test('ps identifies a live leak and ignores a reused or ended pid', { skip: process.platform === 'win32' && 'requires POSIX ps' }, async () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'ps-leak-'));
+  const guard = pathToFileURL(path.join(here, 'process-leaks.mjs')).href;
+  const script = `
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    await import(${JSON.stringify(guard)});
+    const { startTimeOf } = await import(${JSON.stringify(HELPER)});
+    process.send(startTimeOf(process.pid));
+    setTimeout(() => process.exit(1), 30000);
+  `;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+    env: { ...process.env, NODE_OPTIONS: '', HB_TEST_PROCESS_REGISTRY: dir, HB_TEST_PROCESS_OWNER: 'ps fixture' },
+    stdio: ['ignore', 'ignore', 'inherit', 'ipc'], windowsHide: true,
+  });
+  const exited = once(child, 'exit');
+  try {
+    const [start] = await Promise.race([once(child, 'message'), exited.then(() => { throw Error('ps fixture exited before registration'); })]);
+    const file = path.join(dir, fs.readdirSync(dir)[0]);
+    const entry = recordOf(file);
+    assert.ok(start);
+    assert.equal(entry.psStart, start);
+    fs.writeFileSync(file, JSON.stringify({ ...entry, psStart: 'another start' }));
+    assert.deepEqual(await collectLeaks(dir), []);
+    fs.writeFileSync(file, JSON.stringify(entry));
+    const [leak] = await collectLeaks(dir);
+    assert.deepEqual([leak.owner, leak.pid, leak.stopped], ['ps fixture', child.pid, true]);
+    await exited;
+    assert.equal(child.signalCode, 'SIGKILL');
+    assert.deepEqual(await collectLeaks(dir), []);
+  } finally {
+    child.kill('SIGKILL');
+    await exited;
+  }
+});

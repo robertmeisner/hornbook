@@ -300,7 +300,7 @@ test('Done, last 24 hours shows its first 8 rows and folds the other 4 behind a 
   const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done, dir: path.join(TEST_TMP, 'ui-overview-none') };
   const read = async () => ({ tasks: done.map((d) => ({ id: d.id, title: `Title ${d.id}` })) });
   const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 }, projects: [project], read, metrics: noMetrics });
-  assert.match(body.split('<ul class="ov-cards">')[0], /href="#failed-attempts"[^>]*>3 open failed attempts/);
+  assert.doesNotMatch(body, /href="#failed-attempts"/);
   const landed = section(body, 'ov-done');
   assert.match(landed, /<h2>Done, last 24 hours <span class="badge">12<\/span><\/h2>/, 'the badge counts all 12');
   const [shownRows, hiddenRows] = landed.split('<tbody class="run-rest">');

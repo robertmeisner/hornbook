@@ -150,13 +150,19 @@ describe('the folder resolver and the run environment', () => {
 // Bun's os.homedir() keeps the HOME the process started with, so underHome would reach the person's own ~/.claude (DH-1911).
 const HOME_UNDER_BUN = { skip: process.versions.bun && "under Bun: os.homedir() does not follow a HOME the running process sets, which these cases change" };
 describe('the default folder and the bench trust entry', () => {
-  // os.homedir() follows HOME, so each case runs under a temporary home and never touches the person's ~/.claude.json.
+  const setHomes = (home, profile) => {
+    if (home === undefined) delete process.env.HOME; else process.env.HOME = home;
+    if (profile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = profile;
+  };
   const underHome = (fn) => {
-    const saved = process.env.HOME;
-    const tmpHome = fs.mkdtempSync(path.join(root, 'home-'));
-    fs.mkdirSync(path.join(tmpHome, '.claude'));
-    process.env.HOME = tmpHome;
-    try { return fn(tmpHome); } finally { process.env.HOME = saved; }
+    const saved = [process.env.HOME, process.env.USERPROFILE];
+    const tmpHome = fs.mkdtempSync(path.join(root, 'home [test]+ (local)-'));
+    try {
+      setHomes(tmpHome, tmpHome);
+      assert.equal(os.homedir(), tmpHome, 'unexpected home');
+      fs.mkdirSync(path.join(tmpHome, '.claude'));
+      return fn(tmpHome);
+    } finally { setHomes(...saved); }
   };
   const readFile = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 
@@ -166,10 +172,6 @@ describe('the default folder and the bench trust entry', () => {
     const sentinel = '{"keep":true}';
     fs.writeFileSync(file, sentinel);
     const saved = [process.env.HOME, process.env.USERPROFILE];
-    const setHomes = (home, profile) => {
-      if (home === undefined) delete process.env.HOME; else process.env.HOME = home;
-      if (profile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = profile;
-    };
     try {
       for (const pair of [[outer, outer], [undefined, outer], [outer, undefined]]) {
         setHomes(...pair);
@@ -206,10 +208,11 @@ describe('the default folder and the bench trust entry', () => {
       assert.equal('CLAUDE_CONFIG_DIR' in out, false, 'the ambient CLAUDE_CONFIG_DIR is removed too');
       for (const k of STRIPPED) assert.equal(k in out, false, k);
       assert.deepEqual(removed, STRIPPED);
-      assert.match(claudeConfigLine(config, removed), new RegExp(`Claude config folder ${dir.replace(/[\\.]/g, '\\$&')}\\${path.sep}? \\(from ${HB}\\)`));
+      assert.ok(claudeConfigLine(config, removed).startsWith(`hb: Claude config folder ${env[HB]} (from ${HB});`));
     }
-    const other = claudeEnv({ dir: WORK, source: HB }, { ...ENV, [HB]: WORK });
-    assert.equal(other.env.CLAUDE_CONFIG_DIR, WORK);
+    const override = folder('override [test]+ (local)');
+    const other = claudeEnv({ dir: override, source: HB }, { ...ENV, [HB]: override });
+    assert.equal(other.env.CLAUDE_CONFIG_DIR, override);
   }));
 
   test('the trust entry is added beside the other keys, and the restore takes back only that entry', HOME_UNDER_BUN, () => underHome((tmpHome) => {
@@ -259,7 +262,7 @@ describe('the default folder and the bench trust entry', () => {
 
   test('the trust is written to the file Claude reads under the arm environment', HOME_UNDER_BUN, () => underHome((tmpHome) => {
     const project = folder('trust-where');
-    const own = folder('trust-own');
+    const own = folder('trust [own]+ (local)');
     const key = fs.realpathSync(project);
     const cases = [
       ['no folder variable', {}, path.join(tmpHome, '.claude.json')],

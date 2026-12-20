@@ -1,17 +1,15 @@
 // The run invocation of hornbook-integrate against the real Archon binary, in a throwaway repository with a local bare
 // origin. Uses the pinned cached Archon, or HB_TEST_REAL_ARCHON when set. It shows only how the pinned Archon
-// (0.17.1; 0.13.2 was the earlier observation) cuts a worktree for the flags hb passes, not provider execution or
+// cuts a worktree for the flags hb passes, not provider execution or
 // authority over a real target.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { storeDir } from '../src/util.mjs';
+import { probe } from './archon-probe.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
-const pin = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../hornbook.lock.json'), 'utf8')).components.archon;
-const archon = process.env.HB_TEST_REAL_ARCHON ?? path.join(storeDir({ HB_HOME: process.env.HB_TEST_REAL_HOME }), 'tools/archon', pin.version, pin.assets[`${process.platform}-${process.arch}`].name);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
 
 // A one-node bash workflow that prints HEAD, a bare origin with main, and a local-only branch one commit behind it.
@@ -44,10 +42,11 @@ const worktreeOf = (proj, branch) => {
   return blocks.find((b) => b.includes(`branch refs/heads/${branch}`))?.match(/^worktree (.+)$/m)?.[1]?.trim() ?? null;
 };
 
-test('real Archon cuts the run worktree at --from, and refuses a --base that origin does not have', () => {
+test('real Archon cuts the run worktree at --from, and refuses a --base that origin does not have', t => {
   const { proj, one, two } = project();
+  const run = probe(t, proj);
   // The invocation hb uses: --base names the integration branch (on origin), --from the per-launch base (local only).
-  const ok = spawnSync(archon, ['workflow', 'run', 'probe', '--branch', 'probe-from', '--base', 'main', '--from', 'local-base', 'probe'], { cwd: proj, encoding: 'utf8', timeout: 240000, windowsHide: true });
+  const ok = run(['--branch', 'probe-from', '--base', 'main', '--from', 'local-base']);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   const wt = worktreeOf(proj, 'probe-from');
   assert.ok(wt, 'Archon created a worktree for the branch');
@@ -55,9 +54,8 @@ test('real Archon cuts the run worktree at --from, and refuses a --base that ori
   assert.notEqual(one, two);
   git(proj, 'worktree', 'remove', '--force', wt);
   // A --base naming a branch origin lacks does not start: that is why the per-launch base is passed as --from.
-  const refused = spawnSync(archon, ['workflow', 'run', 'probe', '--branch', 'probe-base', '--base', 'local-base', 'probe'], { cwd: proj, encoding: 'utf8', timeout: 240000, windowsHide: true });
-  assert.notEqual(refused.status, 0);
-  // 0.14.0 said "not found on remote 'origin'"; 0.17.1 names the branch it could not read.
-  assert.match(refused.stdout + refused.stderr, /not found on remote 'origin'|Cannot read origin\/local-base, the base branch/);
+  const refused = run(['--branch', 'probe-base', '--base', 'local-base']);
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+  assert.match(refused.launchError, /^\*\*Error:\*\* Base branch 'local-base' not found on remote 'origin'\./);
   assert.equal(worktreeOf(proj, 'probe-base'), null);
 });

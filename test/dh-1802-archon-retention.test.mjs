@@ -86,6 +86,6 @@ test(`the lock's Archon ${PIN} reads the config.yaml hb wrote and keeps run file
   assert.equal(list.status, 0, `${list.stdout}\n${list.stderr}`);
   assert.doesNotMatch(`${list.stdout}${list.stderr}`, /Invalid retention config/);
   const listing = archon(['workflow', 'cleanup', '--retention']);
-  assert.equal(listing.status, 0, `${listing.stdout}\n${listing.stderr}`);
-  assert.match(listing.stdout, /retention is off \(retention\.days: false in /);
+  assert.equal(listing.status, 2, `${listing.stdout}\n${listing.stderr}`);
+  assert.equal(listing.stderr.trim(), `Error: Run-file retention is off (retention.days: false in ${config(home)}).`);
 });

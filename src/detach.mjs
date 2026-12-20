@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
 import { withArchonHome } from './archon-home.mjs';
+import { retireRun } from './clean.mjs';
 import { INTEGRATE, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
@@ -24,7 +25,7 @@ import { memoryTmpFor } from './run-memory-tmp.mjs';
 import { runSpend, spendStop } from './limits.mjs';
 import { accounting } from './costs.mjs';
 import { interruptedOf } from './run-interrupted.mjs';
-import { boundaryCommand, boundaryExec, boundaryRunEnv, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
+import { boundaryCommand, boundaryExec, boundaryRunEnv, boundaryStartArgs, boundaryStatus, boundaryArtifactParts, finishBoundary, startBoundary } from './step-boundary.mjs';
 import { KEY_VAR, startKeyHelper } from './step-boundary-claude.mjs';
 import { builderRoot, compiled, startEnv } from './identity.mjs';
 
@@ -668,6 +669,40 @@ export function freshRunStart(start, launchedAt, ownerStart) {
   return new Date(time).toISOString() === start.replace(/(T\d\d:\d\d:\d\d)Z$/, '$1.000Z');
 }
 
+async function recordDetached(project, runId, actor, attempt, detail, out) {
+  const say = line => out(`hb: run ${runId} ${line}\n`);
+  const skip = reason => say(`retirement skipped: ${reason}`);
+  // Another checker may win between the journal lookup and the record lock.
+  let appended, result;
+  try {
+    result = await checkRun(project, runId, actor, { onVerdict: row => { appended = row; } });
+  } catch (e) {
+    const why = String(e?.message ?? e).replace(/\s+/g, ' ').trim();
+    return out(`hb: recording run ${runId} was refused: ${why}; run hb run --check ${runId} --as ${actor} to verify and record the result\n`);
+  }
+  const { recorded, workingPath } = result;
+  if (result.proposal || (currentWorkflow(result.workflow) === 'hornbook-groom' && !recorded?.proposalApplied)) return skip('proposal not applied');
+  if (recorded?.held || recorded?.refused || (recorded?.delivery && !['unchanged', 'pushed'].includes(recorded.delivery.outcome))) {
+    return skip('receipts or delivery unsettled');
+  }
+  if (!appended || appended.run !== runId || (appended.attempt ?? 0) !== attempt || result.run !== runId) return skip('no new verdict for this attempt');
+  if (detail.status !== 'completed' || result.status !== 'completed' || result.verdict !== 'passed' || result.outcome === 'refusal-repaired') {
+    return skip(result.outcome ?? `${detail.status} / ${result.verdict}`);
+  }
+  if (!workingPath || workingPath !== detail.working_path || (detail.id && detail.id !== runId)) return skip('missing or mismatched checkout');
+  try {
+    // A resume can still share the checkout with the failed source of an earlier adoption.
+    if (result.continuation?.mode === 'adopt' || launchLine(project, row => row.run === runId && row.recovery === 'adopt')) {
+      return skip('adopted checkout shared with the source run');
+    }
+    const lines = retireRun(project, runId, workingPath, { beforeRemove({ remove }) {
+      if (remove.some(item => (item.branch ?? item.name).startsWith('hb/task/'))) throw new Error('keeping task branch');
+    } });
+    if (!lines.length) return skip('no registered checkout to retire');
+    for (const line of lines) say(line);
+  } catch (e) { say(`worktree retirement failed: ${String(e?.message ?? e).split('\n')[0]}`); }
+}
+
 // The supervisor: runs the workflow, names it in the launch line, keeps its log alive, enforces the spend limits and, once
 // Archon exits, records the ended run through the verified check. Its log is also where a wait reads its heartbeats and
 // diagnostics.
@@ -750,7 +785,7 @@ export async function supervise() {
       process.exit(1);
     }
   }
-  const command = boundary ? boundaryCommand(boundary.root, ['/tools/archon', 'workflow', 'run', workflow, '--folder', '--workflow-source', '/input', boundary.message], boundary.state,
+  const command = boundary ? boundaryCommand(boundary.root, boundaryStartArgs(boundary.message), boundary.state,
     helper && boundaryRunEnv('claude', helper.env))
     : { bin, args: argv ?? ['workflow', 'run', workflow, ...args], env: { ...env, ...view?.env, ...memory?.env } };
   if (view) lockBaseView(project, view);
@@ -802,7 +837,7 @@ export async function supervise() {
     if ((runId && !listGuess) || candidateId) return;
     const seen = carry + d.toString();
     carry = seen.slice(-120);
-    const id = seen.match(RUN_ID)?.[1];
+    const id = seen.match(boundary ? /^Started workflow run ([0-9a-f-]{36})$/m : RUN_ID)?.[1];
     if (id) {
       if (boundary) candidateId = id;
       nameRun(id);
@@ -883,10 +918,10 @@ export async function supervise() {
     let cleanup;
     if (boundary) {
       if ((limited || clients.length) && runId) {
-        boundaryExec(boundary.root, ['/tools/archon', 'workflow', 'cancel', runId, '--json'], timing.readMs, boundary.state);
+        boundaryExec(boundary.root, ['/tools/archon', 'workflow', 'cancel', '--run', runId, '--json'], timing.readMs, boundary.state);
         status = boundaryStatus(boundary, runId)?.status ?? null;
         if (ACTIVE.includes(status)) {
-          boundaryExec(boundary.root, ['/tools/archon', 'workflow', 'abandon', runId, '--json'], timing.readMs, boundary.state);
+          boundaryExec(boundary.root, ['/tools/archon', 'workflow', 'abandon', '--run', runId, '--json'], timing.readMs, boundary.state);
           status = boundaryStatus(boundary, runId)?.status ?? null;
         }
         cleanup = 'process cleanup confirmed: the run PID namespace ended';
@@ -939,13 +974,9 @@ export async function supervise() {
     // in the log for the coordinator. An integration is never recorded here: finishing it pushes the candidate to the
     // integration branch, which stays the coordinator's explicit `hb run --check`.
     if (!boundary && runId && actor && currentWorkflow(detail?.workflow_name) !== INTEGRATE &&
-        ['completed', 'failed', 'cancelled'].includes(detail?.status) && !recordedVerdict()) {
-      try { await checkRun(project, runId, actor); }
-      catch (e) {
-        // One log line, so the run and its failure read whole without spilling over the lines that follow.
-        const why = String(e?.message ?? e).replace(/\s+/g, ' ').trim();
-        out(`hb: recording run ${runId} was refused: ${why}; run hb run --check ${runId} --as ${actor} to verify and record the result\n`);
-      }
+        ['completed', 'failed', 'cancelled'].includes(detail?.status)) {
+      if (recordedVerdict()) out(`hb: run ${runId} retirement skipped: verdict already recorded\n`);
+      else await recordDetached(project, runId, actor, currentAttempt, detail, out);
     }
     process.exit(code ?? 1);
   };

@@ -21,8 +21,8 @@ import { statePath } from '../src/names.mjs';
 import { transcriptFolder } from '../src/evidence.mjs';
 import { deepseekPrice } from '../src/deepseek.mjs';
 import { guideText } from './guide-text.mjs';
-import { engineHome, engineTag } from '../src/archon-home.mjs';
-import { preparedProviderReceipt, requirePrepared, writeProviderReceipt } from './archon-fixtures.mjs';
+import { engineHome } from '../src/archon-home.mjs';
+import { preparedProviderReceipt, requirePrepared } from './archon-fixtures.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -60,7 +60,10 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const alive = () => { try { process.kill(json('run.pid'), 0); return true; } catch { return false; } };
   const args = process.argv.slice(2);
   const [sub, id] = args;
-  if (path.basename(process.argv[1] ?? '') === 'project') out({ projects: [] });
+  if (path.basename(process.argv[1] ?? '') === 'project') {
+    if (sub === 'add' && id === '--path' && args[2] === process.cwd()) out({ ok: true, project: { id: 'p1', path: process.cwd() }, registered: true });
+    out({ projects: [] });
+  }
   fs.appendFileSync(f('argv.jsonl'), JSON.stringify(args) + '\\n');
   if (sub === 'status') out({ runs: [] });
   if (sub === 'runs') out(json('listing.json', { runs: [] }));
@@ -78,6 +81,14 @@ const SHIM = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   }
   if (sub === 'get') out(json('final.json', {}));
   if (['cancel', 'abandon'].includes(sub) && has(sub + '.fail')) { fs.writeSync(2, sub + ' refused'); process.exit(1); }
+  if (sub === 'wait' && id === ${JSON.stringify(RUN)}) {
+    out({ ok: true, action: 'wait', runId: id, result: 'attention', attention: { kind: 'terminal', runId: id, status: 'completed' } });
+  }
+  if (sub === 'run' && id === '--workflow') {
+    const flag = key => args[args.indexOf(key) + 1];
+    if (flag('--workflow') !== 'w' || flag('--project') !== 'p1' || flag('--message') !== 'x' || !args.includes('--no-worktree')) process.exit(1);
+    out({ ok: true, status: 'admitted', workflowName: 'w', runId: ${JSON.stringify(RUN)} });
+  }
   if (sub === 'run') {
     fs.writeFileSync(f('run.pid'), String(process.pid));
     // What the run's steps would inherit from this process: PATH and the self-update setting.
@@ -1178,7 +1189,10 @@ nodes:
       assert.deepEqual(readJson(path.join(dir, '.archon/workflows/hornbook/.shared/limits.json')), { ...DEFAULT_LIMITS, stepCaps: { w: {} } });
       const active = fs.readFileSync(statePath(dir, 'active.json'), 'utf8');
       // The release pins the repository's Archon and binds claude, so its engine home holds that receipt (DH-2156).
-      writeProviderReceipt(engineHome(repoArchon.version), 'claude', engineTag(repoArchon.version));
+      const receipt = preparedProviderReceipt(repoArchon.version);
+      const installed = path.join(engineHome(repoArchon.version), 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
+      fs.mkdirSync(path.dirname(installed), { recursive: true });
+      fs.copyFileSync(receipt, installed);
 
       put('listing.json', { runs: [today('a', 1500)] });
       put('final.json', detail('completed', [gate]));

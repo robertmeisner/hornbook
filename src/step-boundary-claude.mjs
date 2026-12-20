@@ -9,10 +9,10 @@ import path from 'node:path';
 // over loopback with a per-run random token. Archon's provider and the client see only the token.
 export const KEY_VAR = 'HB_STEP_BOUNDARY_ANTHROPIC_API_KEY';
 export const CLAUDE_BIN_VAR = 'HB_STEP_BOUNDARY_CLAUDE_BIN';
-// The Claude provider plugin of Archon 0.19.0, pinned like the Codex one in step-boundary.mjs.
+// The Claude provider plugin of Archon 0.20.2, pinned like the Codex one in step-boundary.mjs.
 export const claudePin = {
   id: 'coleam00/Archon/plugins/provider-claude', plugin: 'archon-provider-claude', descriptor: 'claude',
-  hash: '76e4b6cac5d4b445620552e2d000866307ea2b91a8777ab7db2b5d7268ae00d8',
+  hash: 'f7032007bb089815e619bd795e1bbfe296932f1086f344ea9b9511343791805e',
 };
 // The variables an ordinary Claude run reads for an Anthropic credential: the dedicated key must be none of them.
 const ORDINARY = ['ANTHROPIC_API_KEY', 'CLAUDE_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'];

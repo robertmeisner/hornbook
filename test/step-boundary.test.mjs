@@ -3,6 +3,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { thawWorkflowSources, preparedProviderHome, preparedProviderReceipt } from './archon-fixtures.mjs';
+import { sharedWorkflowFile } from '../src/names.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { commitOnTaskBranch, fixtures, git, task, writeJsonFile } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeWorkflows } from './release-fixture.mjs';
@@ -29,6 +31,44 @@ const tool = JSON.parse(fs.readFileSync(path.join(ROOT, 'hornbook.lock.json'))).
 // The tool as a build records it in release.json (src/build.mjs), not the whole locked entry.
 const builtTool = { version: tool.version, assets: tool.assets, bin: { 'linux-x64': tool.assets['linux-x64'].name }, repo: tool.source.repo, tag: tool.tag, commit: tool.commit };
 const model = 'gpt-5.4';
+
+test('protected admission checks both protocol 8 providers against the staged Archon release', {
+  skip: process.platform !== 'linux' || process.arch !== 'x64' ? 'protected rechecks require Linux x64' : false,
+}, () => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'protected-pin-'));
+  const env = { HB_HOME: root, ARCHON_HOME: root, HB_STEP_BOUNDARY_CODEX_HOME: root,
+    HB_STEP_BOUNDARY_CODEX_BIN: process.execPath, HB_STEP_BOUNDARY_CLAUDE_BIN: process.execPath,
+    HB_STEP_BOUNDARY_ANTHROPIC_API_KEY: `sk-ant-${'k'.repeat(40)}` };
+  writeJsonFile(root, 'auth.json', { OPENAI_API_KEY: 'synthetic-dedicated' });
+  const gate = sharedWorkflowFile(root, 'gate.mjs');
+  fs.mkdirSync(path.dirname(gate), { recursive: true });
+  fs.symlinkSync(path.join(SOURCE, '.shared/gate.mjs'), gate);
+  const source = preparedProviderHome('0.20.2');
+  const tools = path.join(storeDir(env), 'tools/archon');
+  fs.mkdirSync(tools, { recursive: true });
+  fs.symlinkSync(source, path.join(tools, '0.20.2'));
+  const plugins = path.join(engineHome('0.20.2', env), 'plugins');
+  fs.mkdirSync(plugins, { recursive: true });
+  for (const provider of ['codex', 'claude']) {
+    const name = `archon-provider-${provider}`;
+    fs.symlinkSync(path.join(source, 'plugins', name), path.join(plugins, name));
+    const receipt = JSON.parse(fs.readFileSync(preparedProviderReceipt('0.20.2', provider)));
+    const dir = path.join(plugins, 'installed', receipt.id);
+    fs.mkdirSync(dir, { recursive: true });
+    writeJsonFile(dir, 'receipt.json', receipt);
+    const admit = () => boundaryAdmission({ release: { tools: { archon: builtTool } }, releaseDir: root,
+      steps: [{ node: 'review', provider }], env, enforce: () => true });
+    const ready = admit();
+    assert.equal(ready.available, true, ready.reason);
+    receipt.descriptor.protocol = 6;
+    writeJsonFile(dir, 'receipt.json', receipt);
+    assert.match(admit().reason, /provider is required/);
+    receipt.descriptor.protocol = 8;
+    receipt.files.find((f) => f.path === name).sha256 = sha256('changed');
+    writeJsonFile(dir, 'receipt.json', receipt);
+    assert.match(admit().reason, /provider is required/);
+  }
+});
 
 test('protected admission refuses an ordinary profile, unsupported providers and unsupported platforms', () => {
   const home = fs.mkdtempSync(path.join(TEST_TMP, 'ordinary-'));
@@ -135,7 +175,7 @@ else:
 `;
 
 // Only the model server is synthetic. The workflow, gates, Archon and its provider are the shipped versions.
-const appServer = (metered) => String.raw`#!/usr/bin/env node
+const appServer = (metered, archonHome) => String.raw`#!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
 const rl = require('node:readline');
@@ -160,7 +200,7 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
     const turn = {id: 'offline-turn', status:'inProgress', items:[], error:null};
     answer({turn});
     const git = (...args) => execFileSync('git', args, {cwd, encoding: 'utf8', windowsHide:true});
-    const root = process.env.ARCHON_HOME;
+    const root = cwd === '/work' ? '/archon' : ${JSON.stringify(archonHome)};
     const runDir = fs.readdirSync(path.join(root, 'workspaces'), {recursive:true, withFileTypes:true})
       .filter((entry) => entry.isFile() && entry.name === 'selection.json').map((entry) => entry.parentPath)
       .find((p) => !fs.existsSync(path.join(p, 'inventory.json')));
@@ -214,7 +254,7 @@ rl.createInterface({input: process.stdin}).on('line', (line) => {
 
 function installRuntime(root, metered) {
   const archonBase = path.join(root, 'archon');
-  // The pinned engine (0.19.0) keeps its providers in its own home, which both routes below resolve (DH-1152, DH-1144).
+  // The pinned engine (0.20.2) keeps its providers in its own home, which both routes below resolve (DH-1152, DH-1144).
   const archonHome = engineHome(tool.version, { ARCHON_HOME: archonBase });
   const hbHome = path.join(root, 'hb-home');
   const binary = path.join(hbHome, '.hornbook/tools/archon', tool.version, tool.assets['linux-x64'].name);
@@ -242,7 +282,7 @@ function installRuntime(root, metered) {
   for (const dir of [ordinary, profile, path.dirname(codex)]) fs.mkdirSync(dir, { recursive: true });
   writeJsonFile(ordinary, 'auth.json', { label: 'ordinary', OPENAI_API_KEY: 'synthetic-ordinary' });
   writeJsonFile(profile, 'auth.json', { label: 'dedicated', OPENAI_API_KEY: 'synthetic-dedicated' });
-  fs.writeFileSync(codex, appServer(metered), { mode: 0o700 });
+  fs.writeFileSync(codex, appServer(metered, archonHome), { mode: 0o700 });
   const env = { ...process.env, HB_HOME: hbHome, HOME: home, ARCHON_HOME: archonHome, CODEX_HOME: ordinary,
     ARBITRARY_SENTINEL: 'synthetic', HB_STEP_BOUNDARY_CODEX_HOME: profile, HB_STEP_BOUNDARY_CODEX_BIN: codex,
     PATH: `${path.dirname(codex)}:${process.env.PATH}` };
@@ -289,8 +329,9 @@ function installRelease(project, env) {
   importHost(ROOT, builder, env);
 }
 
-function prepareFixture({ metered = true } = {}) {
+function prepareFixture(t, { metered = true } = {}) {
   const { root, project } = fixtures.claimed();
+  t.after(() => thawWorkflowSources(root));
   const { env, binary, ordinary } = installRuntime(root, metered);
   const version = spawnSync(binary, ['--version'], { env, encoding: 'utf8', windowsHide: true });
   assert.match(version.stdout, new RegExp(tool.version.replaceAll('.', '\\.')));
@@ -367,7 +408,7 @@ function prepareFixture({ metered = true } = {}) {
 test('pinned offline provider compares ordinary and protected inventories and confirms the exact protected head', { skip: !PIN_DIR }, (t) => {
   assert.equal(`${process.platform}-${process.arch}`, 'linux-x64');
   assert.equal(probeBoundary(), true);
-  const { root, env, hb, marker, head, start, inspect, confirm, reads, artifactsFor, project } = prepareFixture({ metered: false });
+  const { root, env, hb, marker, head, start, inspect, confirm, reads, artifactsFor, project } = prepareFixture(t, { metered: false });
   const unavailable = [hb(['doctor', '--json'], { HB_STEP_BOUNDARY_CODEX_HOME: '' }),
     hb(['run', ...TARGET, FLAG, '--preflight'], { HB_STEP_BOUNDARY_CODEX_HOME: '' }),
     hb(['run', ...TARGET, FLAG], { HB_STEP_BOUNDARY_CODEX_HOME: '' })];
@@ -507,14 +548,16 @@ function waitForFile(file) {
       watcher.close();
       resolve();
     };
-    const watcher = fs.watch(path.dirname(file), found);
+    let parent = path.dirname(file);
+    while (!fs.existsSync(parent)) parent = path.dirname(parent);
+    const watcher = fs.watch(parent, { recursive: true }, found);
     const timer = setTimeout(() => { watcher.close(); reject(new Error(`fixture did not produce ${path.basename(file)}`)); }, 10000);
     found();
   });
 }
 
-test('authoritative selection changes refuse both confirmations and suppress a protected proposal before inspection', { skip: !PIN_DIR }, async () => {
-  const { root, project, head, hb, start, inspect, confirm } = prepareFixture();
+test('authoritative selection changes refuse both confirmations and suppress a protected proposal before inspection', { skip: !PIN_DIR }, async (t) => {
+  const { root, project, head, hb, start, inspect, confirm } = prepareFixture(t);
   const ordinary = start(false);
   const ordinaryDigest = inspect(ordinary);
   const inspected = start();
@@ -550,8 +593,8 @@ test('authoritative selection changes refuse both confirmations and suppress a p
   assert.equal(git(project, 'ls-remote', 'origin', 'refs/heads/hb/backlog'), ledger);
 });
 
-test('hb cancels a held protected review and ends its own PID namespace', { skip: !PIN_DIR }, async () => {
-  const { project, hb, start } = prepareFixture();
+test('hb cancels a held protected review and ends its own PID namespace', { skip: !PIN_DIR }, async (t) => {
+  const { project, hb, start } = prepareFixture(t);
   git(project, 'switch', '-q', 'work-DH-1');
   fs.appendFileSync(path.join(project, 'selected.txt'), 'hold review\n');
   git(project, 'commit', '-qam', 'hold fixture review');

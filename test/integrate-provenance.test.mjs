@@ -11,7 +11,7 @@ import { install } from '../src/project.mjs';
 import { runWorkflow } from '../src/archon.mjs';
 import { readJson, storeDir, writeJson } from '../src/util.mjs';
 import { engineHome } from '../src/archon-home.mjs';
-import { pinnedEngine, preparedProviderReceipt, requirePrepared } from './archon-fixtures.mjs';
+import { pinnedEngine, preparedProviderReceipt, requirePrepared, thawWorkflowSources } from './archon-fixtures.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const local = (name) => path.join(root, 'components', name);
@@ -24,7 +24,9 @@ fs.mkdirSync(path.dirname(tool), { recursive: true });
 fs.copyFileSync(binary, tool);
 fs.chmodSync(tool, 0o755);
 process.env.HB_HOME = home;
-const receipt = path.join(engineHome(pin.version), 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
+const archon = engineHome(pin.version);
+test.after(() => thawWorkflowSources(archon));
+const receipt = path.join(archon, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
 fs.mkdirSync(path.dirname(receipt), { recursive: true });
 // Bash-only nodes need matching-tag provider metadata for workflow loading but never execute a provider.
 fs.copyFileSync(requirePrepared(preparedProviderReceipt(pin.version), `the Archon ${pin.version} Claude provider receipt`), receipt);

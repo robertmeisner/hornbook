@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
@@ -281,13 +281,21 @@ test('AC3: documented scratch snapshots refresh without retaining deleted tasks 
   const board = read(BOARD);
   const blocks = [...board.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]);
   assert.ok(blocks.length >= 2);
+  const windows = process.platform === 'win32';
+  const bash = windows
+    ? path.resolve(execFileSync('git', ['--exec-path'], { encoding: 'utf8', windowsHide: true }).trim(), '../../..', 'bin/bash.exe')
+    : 'bash';
   for (const block of blocks) {
-    const parsed = spawnSync('bash', ['-n'], { input: block, encoding: 'utf8', windowsHide: true });
+    const parsed = spawnSync(bash, ['-n'], { input: block, encoding: 'utf8', windowsHide: true });
     assert.equal(parsed.status, 0, parsed.stderr);
     assert.doesNotMatch(block, /\brm\s+-rf\b|taskkill/i);
   }
-  const setup = blocks.find((block) => block.includes('git archive origin/hb/backlog tasks config.yml') && !block.includes('npx'));
-  assert.ok(setup, 'Linux snapshot commands are present');
+  const recipe = windows
+    ? board.split('## Windows Git Bash')[1].match(/```bash\n([\s\S]*?)```/)[1]
+    : blocks.find((block) => block.includes('git archive origin/hb/backlog tasks config.yml') && !block.includes('npx'));
+  assert.ok(recipe, 'snapshot commands are present');
+  const browser = windows ? `npx() { [ "$*" = "-y -p backlog.md@1.55.3 backlog browser --port 6420 --no-open" ] && [ "$PWD" = "$scratch" ]; }; ` : '';
+  const setup = browser + recipe;
   const root = mkdtempSync(path.join(TEST_TMP, 'hb-board-refresh-'));
   try {
     const origin = path.join(root, 'origin.git');
@@ -308,21 +316,26 @@ test('AC3: documented scratch snapshots refresh without retaining deleted tasks 
     git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/backlog');
     const sentinel = path.join(project, 'untouched.txt');
     writeFileSync(sentinel, 'project stays');
+    const cygpath = (flag, dir) => execFileSync(bash, ['-c', 'cygpath "$1" "$2"', 'bash', flag, dir], { encoding: 'utf8', windowsHide: true }).trim();
+    const env = { ...process.env, TMPDIR: windows ? cygpath('-u', temp) : temp };
+    const snapshot = (prefix = '') => spawnSync(bash, ['-c', prefix + setup], { cwd: project, env, encoding: 'utf8', windowsHide: true });
     const run = () => {
       const beforeStatus = git(project, 'status', '--porcelain');
       const beforeLedger = git(root, '--git-dir', origin, 'rev-parse', 'refs/heads/hb/backlog').trim();
-      const result = spawnSync('bash', ['-c', setup], { cwd: project, env: { ...process.env, TMPDIR: temp }, encoding: 'utf8', windowsHide: true });
+      const result = snapshot();
       assert.equal(result.status, 0, result.stderr);
       assert.equal(git(project, 'status', '--porcelain'), beforeStatus, 'snapshot does not change project files');
       assert.equal(git(root, '--git-dir', origin, 'rev-parse', 'refs/heads/hb/backlog').trim(), beforeLedger, 'snapshot does not change ledger');
-      const scratch = result.stdout.match(/^scratch: (.+)$/m)?.[1];
-      assert.ok(scratch && scratch.startsWith(temp + path.sep));
+      const printed = result.stdout.match(/^scratch: (.+)$/m)?.[1];
+      assert.ok(printed, result.stderr);
+      const scratch = realpathSync(windows ? cygpath('-w', printed) : printed);
+      assert.equal(path.dirname(scratch), realpathSync(temp));
       return scratch;
     };
-    const failure = spawnSync('bash', ['-c', `mktemp() { return 1; }; mkdir() { echo unexpected-mkdir; return 1; }; ${setup}`], { cwd: project, env: { ...process.env, TMPDIR: temp }, encoding: 'utf8', windowsHide: true });
+    const failure = snapshot(`mktemp() { return 1; }; mkdir() { echo unexpected-mkdir; return 1; }; `);
     assert.doesNotMatch(failure.stdout, /unexpected-mkdir/);
     assert.match(failure.stderr, /Could not create the scratch board snapshot/);
-    const archiveFailure = spawnSync('bash', ['-c', `git() { [ "$1" = fetch ]; }; tar() { return 0; }; ${setup}`], { cwd: project, env: { ...process.env, TMPDIR: temp }, encoding: 'utf8', windowsHide: true });
+    const archiveFailure = snapshot(`git() { [ "$1" = fetch ]; }; tar() { return 0; }; `);
     assert.doesNotMatch(archiveFailure.stdout, /^scratch:/m);
     assert.match(archiveFailure.stderr, /Could not create the scratch board snapshot/);
     const first = run();

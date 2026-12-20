@@ -43,12 +43,10 @@ test('five worktrees behind fold into one line, the most recently changed first'
   const result = brief(p.project, { fetch: false, archon });
   assert.equal(result.appWorktrees.entries.length, 5);
   const [first, second] = briefText(result).split('\n');
-  assert.match(first, /^app worktrees behind origin\/main: 5;/);
-  assert.match(first, /hb doctor/);
-  const named = result.appWorktrees.entries.filter((e) => first.includes(`${e.path} `)).map((e) => path.basename(e.path));
-  assert.deepEqual(named.sort(), ['w1', 'w3', 'w5']);
-  const at = (name) => first.indexOf(`${path.join(path.dirname(p.w1), name)} `);
-  assert.ok(at('w3') < at('w1') && at('w1') < at('w5'), first);
-  for (const e of result.appWorktrees.entries.filter((x) => named.includes(path.basename(x.path)))) assert.ok(first.includes(merge(e.path)), first);
+  const recent = ['w3', 'w1', 'w5'].map((name) => {
+    const dir = git(path.join(path.dirname(p.w1), name), 'rev-parse', '--show-toplevel');
+    return `${dir} (app/${name}): ${merge(dir)}`;
+  });
+  assert.equal(first, `app worktrees behind origin/main: 5; the most recently changed: ${recent.join('; ')}; all 5 with their state: hb doctor`);
   assert.doesNotMatch(second, /^ {2}\S/, 'no worktree row follows the folded line');
 });

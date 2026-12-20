@@ -72,7 +72,10 @@ function project({ manifest = ownManifest(), file = 'hornbook.json' } = {}) {
 
 const extract = (dir, folder, extra = {}) => spawnSync(process.execPath, [HB, 'extract', folder], { cwd: dir, encoding: 'utf8', env: { ...env, ...extra }, windowsHide: true });
 const sh = (dir, script) => {
-  const r = spawnSync('sh', ['-e', '-c', script], { cwd: dir, encoding: 'utf8', env, windowsHide: true });
+  // Git for Windows sh collapses doubled backslashes in argv. Model only that boundary on POSIX.
+  const args = ['-e', '-c', script];
+  const argv = process.platform === 'win32' ? args : args.map((arg) => arg.replaceAll('\\\\', '\\'));
+  const r = spawnSync('sh', argv, { cwd: dir, encoding: 'utf8', env, windowsHide: true });
   assert.equal(r.status, 0, `${script}\n${r.stderr}`);
   return r.stdout;
 };
@@ -114,19 +117,21 @@ test('route: hb extract prints the nine steps and writes nothing', () => {
 });
 
 test('printed rewrites preserve Windows separators and shell punctuation through the final pin', () => {
-  const dir = project();
   const drive = String.raw`D:\Acme's $team & (QA)\Shared`;
+  const ref = `git:${drive}@1.2`;
+  const dir = project({ manifest: ownManifest({ extends: ref }) });
   const folder = process.platform === 'win32' ? path.join(TEST_TMP, drive.slice(3)) : path.join(TEST_TMP, drive);
   const r = extract(dir, folder);
   assert.equal(r.status, 0, r.stderr);
   const route = steps(r.stdout);
+  sh(dir, route[3].join('\n'));
   const values = [4, 9].map((step) => {
     const command = commands(route[step]).find((line) => line.startsWith('node -e '));
-    // Model one lost escape layer on the way to sh -c. On Windows exercise the native handoff.
-    sh(dir, process.platform === 'win32' ? command : command.replaceAll('\\\\', '\\'));
+    sh(dir, command);
     return JSON.parse(fs.readFileSync(path.join(dir, 'hornbook.json'), 'utf8')).extends;
   });
   assert.deepEqual(values, [folder, `git:${folder}@0.1`]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(folder, 'hornbook.json'), 'utf8')).extends, ref);
 });
 
 function runExtracted(name) {

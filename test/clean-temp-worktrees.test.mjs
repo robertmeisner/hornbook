@@ -2,6 +2,7 @@
 // in the system temporary folder, and keeps one with uncommitted changes, a live owner or, with no owner record, a
 // folder younger than 6 hours (DH-1499).
 import { after, test } from 'node:test';
+import { registeredPaths } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -65,7 +66,7 @@ test('a clean leftover whose owner exited is listed as a temp-worktree and remov
   assert.ok(lines.includes(`removed temp-worktree ${wt}`), lines.join('\n'));
   assert.ok(!fs.existsSync(wt));
   assert.ok(!fs.existsSync(path.dirname(wt)), 'the folder goes with the worktree');
-  assert.ok(!git(project, 'worktree', 'list', '--porcelain').includes(wt));
+  assert.ok(!registeredPaths(project).includes(wt));
 });
 
 test('a leftover with an uncommitted file is kept and stays on disk', () => {
@@ -122,7 +123,7 @@ test('a leftover holding a setup result file is kept with the unconfirmed setup 
   assert.ok(!find(plan.remove, wt), 'listed for removal');
   assert.match(find(plan.keep, wt)?.reason ?? '', /setup cleanup.*unconfirmed|unconfirmed.*setup cleanup/);
   cleanRemove(project);
-  assert.ok(git(project, 'worktree', 'list', '--porcelain').includes(wt), 'unregistered');
+  assert.ok(registeredPaths(project).includes(wt), 'unregistered');
   assert.ok(fs.existsSync(wt) && fs.existsSync(result), 'folder or result file removed');
 });
 
@@ -133,5 +134,5 @@ test('a leftover whose owner exited and with no setup result file is still remov
   const result = cleanRemove(project);
   assert.deepEqual(result.failed.filter((i) => i.path === wt), []);
   assert.ok(!fs.existsSync(path.dirname(wt)));
-  assert.ok(!git(project, 'worktree', 'list', '--porcelain').includes(wt));
+  assert.ok(!registeredPaths(project).includes(wt));
 });

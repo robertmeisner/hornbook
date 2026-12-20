@@ -3,6 +3,7 @@
 // hb's list of projects last, and names what stays. One --all --yes run over the fixture also checks the results of DH-885
 // and DH-886 (no .harness/ folder, no hb/ branch on the remote, no remote folder). The stand-in Archon is a copy of node
 // whose --require shim answers `workflow runs` and `project list` from files of the fixture.
+import { esc } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -12,11 +13,26 @@ import { runsHolding } from '../src/activation.mjs';
 import { projectsFile } from '../src/changes.mjs';
 import { initProject, localRemotePath } from '../src/edit.mjs';
 import { statePath } from '../src/names.mjs';
-import { apply, plan } from '../src/uninstall-all.mjs';
+import { parseWorktrees } from '../src/clean.mjs';
+import { apply, isRunWorktree, plan } from '../src/uninstall-all.mjs';
 import { hashFile, storeDir, walk, writeFile, writeJson } from '../src/util.mjs';
 import { task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+
+test('local uninstall recognizes Windows run paths and preserves literal POSIX backslashes', () => {
+  const gitPath = 'C:/workspaces/o/r/worktrees/run [1]+';
+  const native = path.win32.normalize(gitPath);
+  const paths = (names, platform) => parseWorktrees(names.map(name => `worktree ${name}\ndetached\n`).join('\n'), platform).map(w => w.path);
+  for (const spelling of [gitPath, native]) {
+    const listed = paths([spelling, 'C:/unrelated/worktrees/run'], 'win32');
+    assert.deepEqual(listed, [native, 'C:\\unrelated\\worktrees\\run']);
+    assert.deepEqual(listed.filter(dir => isRunWorktree(dir, 'win32')), [native]);
+  }
+  const posix = ['/workspaces/o/r/worktrees/run', '/workspaces/o/r/worktrees\\run'];
+  assert.deepEqual(paths(posix, 'linux'), posix);
+  assert.deepEqual(posix.filter(dir => isRunWorktree(dir, 'linux')), [posix[0]]);
+});
 
 // A run of the workflow-run suite has it set; only the refusal case sets it, on purpose.
 delete process.env.HB_READONLY;
@@ -25,7 +41,6 @@ const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const EXE = path.basename(process.execPath);
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 const clean = (s) => s.replace(/\r/g, '');
-const esc = (s) => s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 const RUN = '00000000-0000-4000-8000-000000000001';
 const PAUSED = '00000000-0000-4000-8000-000000000002';
 
@@ -96,7 +111,7 @@ function fixture() {
   const ws = path.join(ARCHON_HOME, 'workspaces', 'acme', `proj${n}`);
   link(p, path.join(ws, 'source'));
   for (const d of ['artifacts/runs/x/plan.md', 'logs/x.jsonl', 'state/x.json', 'workflow-source/hornbook-task.yaml']) writeFile(path.join(ws, d), `${d}\n`);
-  const wt = { W1: path.join(ws, 'worktrees/proj-w1'), W2: path.join(ws, 'worktrees/proj-w2'), W3: path.join(ws, 'worktrees/hb/proj-w3') };
+  const wt = { W1: path.join(ws, 'worktrees/proj-w1'), W2: path.join(ws, 'worktrees/proj [2]+'), W3: path.join(ws, 'worktrees/hb/proj-w3') };
   git(p, 'worktree', 'add', '-q', '-b', 'hb/hornbook-task-1001', wt.W1, 'main');
   git(wt.W1, 'commit', '-q', '--allow-empty', '-m', 'own commit');
   git(p, 'worktree', 'add', '-q', '-b', 'hb/hornbook-task-1002', wt.W2, 'main');
@@ -336,7 +351,7 @@ test('plan lists each run worktree and local hb/ branch with size, uncommitted c
   assert.match(out, line(f.wt.W2, 'hb/hornbook-task-1002', 'uncommitted changes', '0 commits no other branch holds', '; kept: has uncommitted changes'));
   assert.match(out, line(f.wt.W3, 'no branch', 'no uncommitted changes', '0 commits no other branch holds'));
   assert.match(out, /^  hb\/hornbook-task-1001 [0-9a-f]{8}, 1 commit no other branch holds$/m);
-  assert.match(out, /^  hb\/hornbook-task-1002 [0-9a-f]{8}, 0 commits no other branch holds; kept: checked out in .*proj-w2$/m);
+  assert.match(out, new RegExp(`^  hb/hornbook-task-1002 [0-9a-f]{8}, 0 commits no other branch holds; kept: checked out in ${esc(f.wt.W2)}$`, 'm'));
   assert.match(out, /^  hb\/task\/DH-1 [0-9a-f]{8}, 0 commits no other branch holds$/m);
   assert.match(out, /^  hb\/backlog [0-9a-f]{8}, 0 commits no other branch holds; kept: /m);
   assert.doesNotMatch(out, /feature\/x/, 'a branch outside hb/ is not listed');
@@ -433,7 +448,7 @@ test('a worktree with uncommitted changes keeps itself, its branch and the works
   assert.deepEqual([f.wt.W1, f.wt.W3].map((w) => fs.existsSync(w)), [false, false], 'the clean worktrees are removed');
   assert.equal(fs.existsSync(path.join(f.wt.W2, 'new.txt')), true, 'the changes are not lost');
   assert.match(out, new RegExp(`^kept worktree ${esc(f.wt.W2)}: has uncommitted changes$`, 'm'));
-  assert.match(out, /^kept branch hb\/hornbook-task-1002: checked out in .*proj-w2$/m);
+  assert.match(out, new RegExp(`^kept branch hb/hornbook-task-1002: checked out in ${esc(f.wt.W2)}$`, 'm'));
   assert.deepEqual(branches(f.p), ['feature/x', 'hb/backlog', 'hb/hornbook-task-1002', 'main']);
   assert.match(out, new RegExp(`^skipped remove the project's Archon workspace folder: the worktree ${esc(f.wt.W2)} is kept; the records sweep can still delete the workspace if nested inside the project state folder$`, 'm'));
   assert.equal(fs.existsSync(path.join(f.ws, 'artifacts/runs/x/plan.md')), true, 'its artifacts stay');

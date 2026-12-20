@@ -84,8 +84,11 @@ const sizeOf = (dir) => {
   } catch (e) { return `size unknown (${e.code ?? e.message})`; }
 };
 
-// The folders Archon makes for a run (as src/archon-gitconfig.mjs reads them; git prints paths with forward slashes).
-const RUN_WORKTREE = /\/workspaces\/[^/]+\/[^/]+\/worktrees\//;
+// The folders Archon makes for a run (as src/archon-gitconfig.mjs reads them).
+export function isRunWorktree(dir, platform = process.platform) {
+  const name = platform === 'win32' ? dir.replaceAll('\\', '/') : dir;
+  return /\/workspaces\/[^/]+\/[^/]+\/worktrees\//.test(name);
+}
 // The store folders every project on this machine shares: hb names them and their size, and never removes them.
 const SHARED = ['tools', 'hosts', 'cache', 'run-bin', 'git', 'sessions', 'locks'];
 const archonHome = () => process.env.ARCHON_HOME || path.join(os.homedir(), '.archon');
@@ -133,7 +136,7 @@ function keepWorkspace(dir, project, listed, gone) {
 function localPlan(project) {
   const all = worktrees(project);
   const here = real(project);
-  const mine = all.slice(1).filter((w) => RUN_WORKTREE.test(w.path));
+  const mine = all.slice(1).filter((w) => isRunWorktree(w.path));
   const items = mine.map((w) => {
     const present = exists(w.path);
     const changes = present ? dirty(w.path) : null;

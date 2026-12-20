@@ -99,9 +99,15 @@ function refs(project) {
   return { local, origin, defaultBranch };
 }
 
-export function worktrees(project) {
-  return must(project, ['worktree', 'list', '--porcelain'], 'git worktree list failed').split(/\r?\n\r?\n/).filter((b) => b.trim()).map((block) => {
+export function worktrees(project, platform = process.platform) {
+  const output = must(project, ['worktree', 'list', '--porcelain'], 'git worktree list failed');
+  return parseWorktrees(output, platform);
+}
+
+export function parseWorktrees(output, platform) {
+  return output.split(/\r?\n\r?\n/).filter((b) => b.trim()).map((block) => {
     const f = Object.fromEntries(block.split(/\r?\n/).map((l) => [l.split(' ')[0], l.slice(l.indexOf(' ') + 1)]));
+    if (platform === 'win32') f.worktree = f.worktree.replaceAll('/', '\\');
     return { path: f.worktree, sha: f.HEAD ?? null, branch: f.branch ? f.branch.replace(/^refs\/heads\//, '') : null, bare: 'bare' in f };
   });
 }

@@ -2,6 +2,7 @@
 // starts no git read of the ledger; its lines stay the same, and the hb clean listing still writes no cache file.
 // DH-1906: the hb clean listing and a whole hb clean read through that cache too, the listing without writing it.
 import { test } from 'node:test';
+import { registeredPaths } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -49,7 +50,7 @@ function fixture() {
   fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } }));
   const dirs = [[1, 'hb/hornbook-task-5'], [2, 'hb/task/DH-1'], [3, 'hb/hornbook-groom-3']].map(([n, branch]) => {
     git(project, 'worktree', 'add', '-q', '-b', branch, path.join(root, `run-${n}`), 'main');
-    return git(project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).at(-1).slice(9);
+    return registeredPaths(project).at(-1);
   });
   fs.writeFileSync(RUNS, JSON.stringify({ runs: dirs.map((dir, i) => ({ id: id(i + 1), workflow_name: 'hornbook-task', status: 'completed', working_path: dir })), total: 3, scopeFallback: false }));
   fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), dirs.map((_, i) => JSON.stringify({ run: id(i + 1), verdict: 'passed', at: '2026-12-10T10:00:00Z' })).join('\n') + '\n');

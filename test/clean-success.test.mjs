@@ -4,14 +4,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git } from './backlog-helpers.mjs';
 import { hb, inProcess, outcomeFixture, project, runId, writeRuns } from './clean-fixture.mjs';
+import { walk } from '../src/util.mjs';
 import { cleanRemove } from '../src/clean.mjs';
 
 const narrow = '--completed-worktrees-only';
 test('ordinary estimates count each eligible checkout once and narrow confirmation removes just successes', () => {
   const f = outcomeFixture();
+  fs.appendFileSync(path.join(f.project, '.git/info/exclude'), '\n/size.bin\n');
+  for (const [w, length] of [['ok', 11], ['mixed', 23], ['failure', 47]]) {
+    fs.writeFileSync(path.join(f.wt(w), 'size.bin'), Buffer.alloc(length));
+  }
   const preview = hb(f, ['--json']);
   assert.equal(preview.status, 0, preview.stderr);
-  const bytes = w => preview.out.remove.find(i => i.path === f.wt(w)).bytes;
+  const bytes = w => {
+    const dir = f.wt(w);
+    const total = walk(dir, new Set(['.git'])).reduce((sum, file) => sum + fs.lstatSync(path.join(dir, file)).size, 0);
+    assert.deepEqual(preview.out.remove.filter(i => i.path === dir).map(i => i.bytes), [total]);
+    return total;
+  };
   const expected = { successful: { count: 1, bytes: bytes('ok') }, failed: { count: 2, bytes: bytes('mixed') + bytes('failure') } };
   assert.deepEqual(preview.out.estimates, expected);
   const text = hb(f, []);

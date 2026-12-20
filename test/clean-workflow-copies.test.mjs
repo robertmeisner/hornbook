@@ -1,6 +1,7 @@
 // DH-2320: hb clean lists the workflow copies Archon keeps for finished runs that can no longer be continued, with their
 // bytes, and removes them on --yes; copies a run may still need, another project's copies and the shared store stay.
 import { test } from 'node:test';
+import { esc } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,7 +37,7 @@ let n = 0;
 // A project on the active engine, an Archon base under the test folder (the legacy home) and two versioned homes.
 function fixture(t) {
   n += 1;
-  const base = path.join(TEST_TMP, `base-${n}`);
+  const base = path.join(TEST_TMP, `base [1]+-${n}`);
   const home = (v) => (v ? path.join(base, 'hornbook-engines', v) : base);
   for (const v of [ACTIVE, OLD]) fs.mkdirSync(home(v), { recursive: true });
   setEnv(t, 'ARCHON_HOME', base);
@@ -94,8 +95,8 @@ test('AC1: a passed run\'s copy and a blocked run\'s copy whose worktree is gone
   assert.deepEqual(copies(plan.remove).map((i) => [i.path, i.run]), [[passed, id(1)], [blocked, id(2)]]);
   for (const i of copies(plan.remove)) assert.ok(i.bytes >= 3000, `${i.path}: ${i.bytes}`);
   const text = formatClean(plan);
-  assert.match(text, new RegExp(`^remove workflow-copy ${passed}: run ${id(1)} passed; [\\d.]+ MB$`, 'm'), text);
-  assert.match(text, new RegExp(`^remove workflow-copy ${blocked}: run ${id(2)} is blocked and its worktree is gone; [\\d.]+ MB$`, 'm'), text);
+  assert.match(text, new RegExp(`^remove workflow-copy ${esc(passed)}: run ${esc(id(1))} passed; [\\d.]+ MB$`, 'm'), text);
+  assert.match(text, new RegExp(`^remove workflow-copy ${esc(blocked)}: run ${esc(id(2))} is blocked and its worktree is gone; [\\d.]+ MB$`, 'm'), text);
   assert.match(text, /^total: .*, 2 workflow copies \([\d.]+ MB\); keep \d+ items$/m, text);
   const r = cleanRemove(f.project);
   assert.deepEqual(r.failed, []);

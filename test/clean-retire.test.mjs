@@ -1,6 +1,7 @@
 // DH-688: once hb records a run's verdict, the run gives back its own worktree and branch through hb clean's plan; a
 // worktree with uncommitted work is kept and the line says why; another run's worktree is not touched.
 import { test } from 'node:test';
+import { registeredPaths } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,7 +39,7 @@ test('a checked run retires its own worktree and branch; uncommitted work is kep
   fs.mkdirSync(path.join(project, '.harness/releases/test'), { recursive: true });
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test' }));
   fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } }));
-  const registered = () => git(project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9));
+  const registered = () => registeredPaths(project);
   const worktree = (n) => {
     git(project, 'worktree', 'add', '-q', '-b', `hb/hornbook-groom-${n}`, path.join(TEST_TMP, `run-${n}`), 'main');
     return registered().at(-1);
@@ -67,7 +68,7 @@ test('DH-1542: hb clean lists a failed run that hb run --retire settled for remo
   fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } }));
   const dir = path.join(TEST_TMP, 'retired-run-4');
   git(project, 'worktree', 'add', '-q', '-b', 'hb/hornbook-task-4', dir, 'main');
-  const wt = git(project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).at(-1).slice(9);
+  const wt = registeredPaths(project).at(-1);
   fs.writeFileSync(RUNS, JSON.stringify({ runs: [{ id: id(4), workflow_name: 'hornbook-task', status: 'failed', working_path: wt }], total: 1, scopeFallback: false }));
   const journal = (line) => fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: id(4), workflow: 'hornbook-task', retired: true, by: 'claude:coord', retiredAt: '2026-12-04T22:47:00Z', ...line })}\n`);
   const worktreeIn = (items) => items.find((i) => i.kind === 'worktree' && path.resolve(i.path) === path.resolve(wt));

@@ -4,6 +4,7 @@
 // DH-2234: a worktree holding leftover files gets the forced command and the files' names, and the printed commands
 // work as printed; on Windows the worktree command allows long paths.
 import { test } from 'node:test';
+import { registeredPaths } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -58,7 +59,7 @@ function landing(s, { onTarget }) {
   const branch = `hb/hornbook-integrate-${launch}`;
   const target = git(s.project, 'rev-parse', 'main');
   git(s.project, 'worktree', 'add', '-q', '-b', branch, path.join(TEST_TMP, `integrate-${n}`), 'main');
-  const wt = git(s.project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).find((w) => path.basename(w) === `integrate-${n}`);
+  const wt = registeredPaths(s.project).find((w) => path.basename(w) === `integrate-${n}`);
   fs.writeFileSync(path.join(wt, 'landed.txt'), `${n}\n`);
   git(wt, 'add', 'landed.txt');
   git(wt, 'commit', '-qm', 'land');

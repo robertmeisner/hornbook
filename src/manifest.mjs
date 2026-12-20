@@ -435,6 +435,24 @@ function checkPatchKeys(id, file, patch, fail, at = '') {
   }
 }
 
+export function validateTiers(tiers, fail = message => { throw new Error(message); }) {
+  const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  const argv = (v) => Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' && x.trim());
+  if (!object(tiers) || Object.keys(tiers).some((k) => !['quick', 'full', 'singleTest', 'baselineSetup', 'afterFix', 'reportOnly'].includes(k))) fail('checkTiers must contain quick, full, singleTest and optional baselineSetup, afterFix and reportOnly');
+  const report = tiers.reportOnly;
+  if (report !== undefined && (!object(report) || Object.keys(report).some(k => !['directory', 'checks'].includes(k))
+    || typeof report.directory !== 'string' || !report.directory.split('/').every(part => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(part)))) {
+    fail('checkTiers.reportOnly requires one literal relative directory and checks');
+  }
+  for (const tier of ['quick', 'full', 'afterFix', ...(report ? ['reportOnly'] : [])]) {
+    const checks = tier === 'reportOnly' ? report.checks : tiers[tier];
+    if (tier === 'afterFix' && checks === undefined) continue;
+    if (!object(checks) || !Object.keys(checks).length || Object.entries(checks).some(([k, v]) => !k.trim() || typeof v !== 'string' || !v.trim())) fail(`checkTiers.${tier} must be a nonempty map of commands`);
+  }
+  if (!argv(tiers.singleTest) || tiers.singleTest.filter((x) => x === '{test}').length !== 1 || tiers.singleTest.some((x) => x !== '{test}' && x.includes('{test}'))) fail('checkTiers.singleTest must contain exactly one whole-argument {test}');
+  if (tiers.baselineSetup !== undefined && !argv(tiers.baselineSetup)) fail('checkTiers.baselineSetup must be a nonempty argv array');
+}
+
 export function validate(m, MANIFEST = 'the manifest') {
   const fail = (msg) => {
     throw new Error(`${MANIFEST}: ${msg}`);
@@ -535,19 +553,7 @@ export function validate(m, MANIFEST = 'the manifest') {
       if (typeof v !== 'boolean') fail(`run.memoryTmp must be true or false, not ${JSON.stringify(v)}`);
     }
   }
-  if (m.checkTiers !== undefined) {
-    const tiers = m.checkTiers;
-    const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
-    const argv = (v) => Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' && x.trim());
-    if (!object(tiers) || Object.keys(tiers).some((k) => !['quick', 'full', 'singleTest', 'baselineSetup', 'afterFix'].includes(k))) fail('checkTiers must contain quick, full, singleTest and optional baselineSetup and afterFix');
-    for (const tier of ['quick', 'full', 'afterFix']) {
-      const checks = tiers[tier];
-      if (tier === 'afterFix' && checks === undefined) continue;
-      if (!object(checks) || !Object.keys(checks).length || Object.entries(checks).some(([k, v]) => !k.trim() || typeof v !== 'string' || !v.trim())) fail(`checkTiers.${tier} must be a nonempty map of commands`);
-    }
-    if (!argv(tiers.singleTest) || tiers.singleTest.filter((x) => x === '{test}').length !== 1 || tiers.singleTest.some((x) => x !== '{test}' && x.includes('{test}'))) fail('checkTiers.singleTest must contain exactly one whole-argument {test}');
-    if (tiers.baselineSetup !== undefined && !argv(tiers.baselineSetup)) fail('checkTiers.baselineSetup must be a nonempty argv array');
-  }
+  if (m.checkTiers !== undefined) validateTiers(m.checkTiers, fail);
   if (m.checkLimitSeconds !== undefined && !(typeof m.checkLimitSeconds === 'number' && m.checkLimitSeconds > 0)) fail('checkLimitSeconds must be a positive number of seconds');
   if (m.release !== undefined) checkRelease(m.release, fail);
 }

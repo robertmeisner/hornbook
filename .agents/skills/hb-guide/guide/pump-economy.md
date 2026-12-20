@@ -2,6 +2,8 @@
 
 `hb pump --economy` starts builds, small fixes and grooms by the free places of the project's agent pool instead of fixed build and groom limits; this page says when to use it, how it counts places, what it refuses and how it works with `--land`.
 
+Economy mode alone does not enable conversation reuse. With [`agentPool.continue.codex`](agent-pool-continue.md), an economy launch tries recent short conversations from the same project, account, workflow step, role, model and effort. Independent reviews and grills stay fresh. A fork copies history and adds a brief notice to the first turn without changing the assignment. The notice costs tokens and cache hits are uncertain. Compare [tokens and retries per completed task](agent-pool-continue.md#seeing-whether-carrying-pays) before widening either limit.
+
 **When to use it.** Use Economy mode when the project sets [`agentPool`](agent-pool.md) in `hornbook.json` and you want the pump to keep exactly the pool's places busy: when a place for building, small fixes or refinement is free and nobody is waiting for it, the pump starts the next eligible task of that kind; while those places are taken it starts nothing more of that kind. Without `--economy` the pump behaves as before.
 
 ```bash

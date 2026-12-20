@@ -26,6 +26,7 @@ import groomingCommands from './commands/grooming.mjs';
 import deliveryCommands from './commands/delivery.mjs';
 import closingCommands from './commands/closing.mjs';
 import readingCommands from './commands/reading.mjs';
+import rejoinCommands from './commands/rejoin.mjs';
 import logCommands from './commands/log.mjs';
 export { briefOf, delivered, numstatCounts } from './commands/reading.mjs';
 export { handedOverRoleValue, ownershipOverlap } from './commands/editing.mjs';
@@ -390,6 +391,7 @@ export function write(opts, actor, prepare, saved, fetched) {
       throw new Error(`refused: ${guard.refused.map((r) => `this write would move ${r.task} from ${r.from} to ${r.to}${r.types.length ? ` (${r.types.join(', ')})` : ''}`).join('; ')}; reopen it with reject or scope-change, or change the task`);
     }
     refusePrivateEmails(files, model, after, changes);
+    plan.finalize?.(changes);
     last = { files, changes, after, plan, stages: guard.changes, viewed };
     return { ...plan, changes };
   };
@@ -398,6 +400,7 @@ export function write(opts, actor, prepare, saved, fetched) {
     const base = opts.noFetch ? tip(call.project, call.route) : fetchLedger(call.project, call.route);
     attempt(base);
     notes();
+    if (last?.plan.preview) return last.plan.preview;
     print(opts, ...dryRunReport(base, last));
     throw Object.assign(new Error('dry run'), { dryRun: true });
   }
@@ -800,7 +803,7 @@ export function assertRemoteBranch(branch, source) {
 
 // The commands live in commands/<group>.mjs by what they do (DH-2298). The table keeps the order they had when they
 // lived here; a command a group adds later goes after them.
-const COMMAND_GROUPS = [setupCommands, editingCommands, groomingCommands, deliveryCommands, closingCommands, readingCommands, logCommands];
+const COMMAND_GROUPS = [setupCommands, editingCommands, groomingCommands, deliveryCommands, closingCommands, readingCommands, logCommands, rejoinCommands];
 const ORDER = `docs init role-default new split improvement intake lesson answer goal-fit fixes save record
 record-batch findings jev-check adjudicate fast-lane fast-lane-diff interpret recheck-target
 confirm-recheck ready claim next brief start next-step set goals optimise decision heartbeat release
@@ -896,6 +899,7 @@ export function sharedNotes(id, shared) {
 }
 
 const HELP = `usage: task.mjs <command> [args]
+  rejoin --trusted-source REMOTE --trusted-destination REMOTE --integration BRANCH --as ACTOR [--confirm DIGEST]
   docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--initial-prefix DH] [--adopt]
                                        create or adopt the ledger and the backlog/ checkout; --prefix sets it while the ledger holds no task, --initial-prefix only when creating

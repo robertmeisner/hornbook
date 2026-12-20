@@ -82,7 +82,7 @@ Replace `<hornbook-location>` with the address or folder you clone Hornbook from
 To run hb yourself instead, you need:
 
 - Node.js 22 or newer and Git; on Windows, use Git Bash.
-- Supported platforms: `win32-x64` (Windows) and `linux-x64` (Linux), tested, and `darwin-arm64` (macOS), unverified. See the [support matrix](docs/capabilities.md#supported-platforms).
+- Supported platforms: `win32-x64` (Windows) and `linux-x64` (Linux), tested. macOS (`darwin-arm64`) is supported but unverified: reported by hosted CI, not gating, known failures listed ([failure list](docs/investigations/dh-2432-macos-failures.md)). See the [support matrix](docs/capabilities.md#supported-platforms).
 - A coding tool such as Claude Code or Codex, installed, signed in and trusted for your project, or Pi with a provider API key.
 - An existing Git project with at least one commit and a test command.
 - Approval for model spend: model usage can cost money, so review the default limits before a paid run.

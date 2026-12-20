@@ -25,13 +25,15 @@ warnings since the last check: the earlier record is unreadable, so none is mark
 
 The first is the first run in a project, the second a record that is not valid JSON. The run then saves a fresh record.
 
-## Comparison by exact text
+## Comparison by subject
 
-A warning counts as known only when the same text appeared at the last check. A warning that holds a number that moves, such as a load, a percentage or a count, therefore shows as new whenever the number changed.
+A warning counts as known when a warning about the same thing appeared at the last check. The load warning is one warning whatever its load average, each app-worktree warning is known by its worktree's path whatever its detail, and the app-worktree check that could not run is one warning whatever its reason. Every other warning is known by its exact text, so one that holds a number that moves, such as a percentage or a count, still shows as new when the number changed.
+
+A record written before doctor kept these keys is compared by exact text once; the run then saves the keys.
 
 ## When the record is written
 
-A plain `hb doctor` keeps every warning it showed, an empty list included, and the time of the run in `doctor-warnings.json` in the project's state folder (normally `.hornbook/`). The file is git-ignored, like `probe-history.jsonl`, so it never shows as a change to commit. Only the last plain run is kept, on this machine only.
+A plain `hb doctor` keeps every warning it showed, an empty list included, with the key it is compared by, and the time of the run in `doctor-warnings.json` in the project's state folder (normally `.hornbook/`). The file is git-ignored, like `probe-history.jsonl`, so it never shows as a change to commit. Only the last plain run is kept, on this machine only.
 
 The record is not written:
 
@@ -47,7 +49,7 @@ warnings record not saved: EACCES: permission denied, open '.hornbook/doctor-war
 
 ## The warningsSince field
 
-`hb doctor --json` reports the same comparison in `warningsSince`, beside an unchanged `warnings` array:
+`hb doctor --json` reports the same comparison in `warningsSince`, beside an unchanged `warnings` array and, when a warning is compared by its subject, a `warningKeys` object from its text to its key:
 
 ```json
 "warningsSince": { "at": "2026-12-18T09:30:00.000Z", "new": ["…"], "gone": 2, "reason": null }

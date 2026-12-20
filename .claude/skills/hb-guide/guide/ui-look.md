@@ -30,9 +30,9 @@ hb ui's Light and Dark themes have the Chromatic Motion look: soft drifting colo
 - **Disk** shows the share of time the disks were busy.
 - **Free** shows available space on the first project’s drive in every view. In WSL the Linux disk grows inside the Windows system drive, so the smaller of the two free-space readings applies.
 
-The explanation shows the sample time and age and stays open across updates. The age keeps ticking even on a static page. After three minutes the line says **Old**. Missing values are named in the explanation and omitted from the line. Without any readings the line stays hidden.
+The explanation shows the sample time and age and stays open across updates. The age keeps ticking even on a static page. After three minutes the line says **Old**. Missing values are named in the explanation and omitted from the line. Without any readings the line stays hidden. When only the free space can be read, the line says **load unavailable** beside it, and the explanation names the cause (under WSL, usually Windows not answering) and the remedy: close the terminal, run `wsl --shutdown` in Windows PowerShell, open WSL again and restart `hb ui`.
 
-In WSL, `hb ui` reads these numbers from Windows through the connection to Windows it inherited from the terminal that started it. When that connection stops answering, for example after that terminal closes, `hb ui` falls back to WSL's own connection to Windows and keeps using it.
+In WSL, `hb ui` reads these numbers from Windows through the connection to Windows it inherited from the terminal that started it. When that connection stops answering, for example after that terminal closes, `hb ui` falls back to WSL's own connection to Windows and keeps using it. If Windows still gives no processor, graphics or disk number, the line shows Linux's own readings of the WSL machine instead, and the explanation says they were **read inside WSL**.
 
 `hb ui` samples about once a minute while a page is open. Pages show the last reading without waiting for a new one. Overview and Tasks pick up new readings as they refresh. Documents, Decisions and Help keep the reading from when the page opened.
 

@@ -6,7 +6,7 @@ import { builderIdentity, startEnv, versionLine } from '../src/identity.mjs';
 import { hbOrigin, originLine } from '../src/cli-origin.mjs';
 import { STATE_DIRS, stateName, statePath } from '../src/names.mjs';
 import { exists } from '../src/util.mjs';
-import { HELP, EXAMPLE } from '../src/help-text.mjs';
+import { HELP, EXAMPLE, WAKE_HELP } from '../src/help-text.mjs';
 import { guardActor, guardProject, withLocalGit } from './hb-gates.mjs';
 
 // The verified host snapshot binds this capability to its CLI and push implementation. 2: hb run routes its launch,
@@ -385,7 +385,7 @@ try {
     dataset: { type: 'string' }, 'dataset-file': { type: 'string' }, instances: { type: 'string' }, sample: { type: 'string' },
     work: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' }, hb: { type: 'string' },
     into: { type: 'string' }, component: { type: 'string', multiple: true }, key: { type: 'string', multiple: true }, policy: { type: 'boolean' },
-    max: { type: 'string' }, every: { type: 'string' }, consumer: { type: 'string' }, classes: { type: 'string' }, out: { type: 'string' }, tap: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, arm: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
+    max: { type: 'string' }, every: { type: 'string' }, consumer: { type: 'string' }, simulate: { type: 'boolean' }, classes: { type: 'string' }, out: { type: 'string' }, tap: { type: 'string' }, full: { type: 'string' }, variants: { type: 'string' }, arm: { type: 'string' }, set: { type: 'string' }, worktree: { type: 'string' }, approved: { type: 'string' },
     count: { type: 'string' }, 'same-model': { type: 'boolean' }, 'dry-run': { type: 'boolean' },
   };
   const argv = process.argv.slice(2);
@@ -395,6 +395,7 @@ try {
   if (benchCommand) Object.assign(options, { resume: { type: 'boolean' }, batch: { type: 'string' }, seed: { type: 'string' }, source: { type: 'string' } });
   if (benchCommand && argv.includes('bench-replay')) Object.assign(options, { arms: { type: 'string' }, 'cross-class': { type: 'boolean' }, plan: { type: 'boolean' } });
   ({ values: opts, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
+  if (opts.simulate && (positionals[0] !== 'events' || positionals[1] !== 'wake')) throw new Error('--simulate requires hb events wake');
   if (positionals[0] !== 'recover' && (opts['expect-journal'] !== undefined || opts['confirm-reconciled'])) throw new Error('journal options require hb recover');
   if (positionals[0] !== 'recover' && (opts['expect-lock'] !== undefined || opts['confirm-inactive-everywhere'])) throw new Error('delivery lock options require hb recover');
   const metricsOption = ['until', 'by', 'change', 'window-days', 'view', 'step', 'class'].find(key => Object.hasOwn(opts, key));
@@ -514,6 +515,7 @@ function printHelp() {
       for (let j = i + 1; j < lines.length && /^ {4}\S/.test(lines[j]); j++) more.push(lines[j]);
       return [l, ...more];
     });
+    if (helpFor === 'events') own.push(WAKE_HELP);
     console.log([`usage: ${HELP[helpFor]}`, ...own, `example: ${EXAMPLE[helpFor].replaceAll('{state}', stateName(project))}`].join('\n'));
     process.exitCode = 0;
   }

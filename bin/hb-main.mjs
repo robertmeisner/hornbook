@@ -1433,7 +1433,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // DH-1595: the project event feed, read from this consumer's own bookmark; writes only that bookmark.
     async events() {
       const [sub, ...rest] = args;
-      if (!['read', 'wait'].includes(sub) || rest.length) throw new Error(`usage: ${HELP.events}`);
+      if (!['read', 'wait', 'wake'].includes(sub) || rest.length) throw new Error(`usage: ${HELP.events}`);
       // The bookmark moves only once stdout has taken the page, so a closed chat or a failed write leaves it unread.
       const out = (text) => new Promise((resolve, reject) => process.stdout.write(text, (e) => (e ? reject(e) : resolve())));
       if (sub === 'read') {
@@ -1444,6 +1444,15 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         return;
       }
       if (opts.json) throw new Error('--json applies only to hb events read');
+      if (sub === 'wake') {
+        const allowed = opts.simulate ? ['project', 'simulate'] : ['project', 'consumer', 'max', 'every'];
+        if (Object.keys(opts).some(key => !allowed.includes(key))) throw new Error(`usage: ${HELP.events}`);
+        const { localWake, NOTICE } = await import('../src/event-wake.mjs');
+        const result = opts.simulate ? 'SIMULATED: ' + NOTICE : await localWake({
+          project, consumer: opts.consumer, maxMinutes: positive('max', 30), everySeconds: positive('every', 10),
+        });
+        return out(result + '\n');
+      }
       await waitEvents(project, opts.consumer, { maxMinutes: positive('max', 30), everySeconds: positive('every', 10), say: (line) => out(`${line}\n`) });
     },
     // DH-1596: the project's one pump monitor; it only reads, and writes only under monitor/.

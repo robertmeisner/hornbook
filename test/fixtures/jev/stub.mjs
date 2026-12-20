@@ -35,7 +35,7 @@ if (rest.length && !(rest.length === 1 && rest[0] === '--live')) refuse();
 let request;
 try { request = JSON.parse(fs.readFileSync(requestFile, 'utf8')); } catch { refuse(); }
 if (!isObject(request)) refuse();
-if (typeof request.model !== 'string' || !request.model.trim() || request.model !== 'jev-latest') refuse();
+if (typeof request.model !== 'string' || !request.model.trim() || request.model !== 'jev-1.16.0') refuse();
 if (!(typeof request.state === 'string' || isObject(request.state))) refuse();
 if (!isObject(request.questions) || !Object.keys(request.questions).length) refuse();
 
@@ -118,5 +118,5 @@ if (mode === 'timeout') {
     const status = mode === 'needs-review' ? 'needs_review' : 'selected';
     decisions[id] = { status, value, probability: 0.9, margin: 0.5 };
   }
-  answer({ mode: 'live', transport: 'stub', model: process.env.HB_JEV_STUB_MODEL ?? 'jev-stub-1.0.0', jev_called: true, decisions }, mode === 'needs-review' ? 2 : 0);
+  answer({ mode: 'live', transport: 'stub', model: process.env.HB_JEV_STUB_MODEL ?? 'jev-1.16.0', jev_called: true, decisions }, mode === 'needs-review' ? 2 : 0);
 }

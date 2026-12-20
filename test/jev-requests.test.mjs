@@ -20,7 +20,7 @@ test('a run whose findings fit in one request sends one request and records requ
   const env = standIn();
   const res = gateRun(root, dir, env);
   assert.equal(res.stdout, 'jev\n');
-  assert.deepEqual(res.route, { route: 'jev', model: 'jev-stub-1.0.0', requests: 1 });
+  assert.deepEqual(res.route, { route: 'jev', model: 'jev-1.16.0', requests: 1 });
   assert.deepEqual(callsLogged(env).map((c) => c.request), ['request.json']);
   assert.ok(!fs.existsSync(path.join(dir, 'jev/request-2.json')));
   assert.deepEqual(Object.keys(read(path.join(dir, 'jev/request.json')).questions), ['d0', 'c0_0', 'c0_1', 'd1', 'c1_0', 'c1_1', 'd2', 'c2_0', 'c2_1']);
@@ -37,7 +37,7 @@ test('a run over the limit sends consecutive requests and merges each finding it
   const env = standIn();
   const res = gateRun(root, dir, env);
   assert.equal(res.stdout, 'jev\n');
-  assert.deepEqual(res.route, { route: 'jev', model: 'jev-stub-1.0.0', requests: 2 });
+  assert.deepEqual(res.route, { route: 'jev', model: 'jev-1.16.0', requests: 2 });
   assert.deepEqual(callsLogged(env).map((c) => c.request), ['request.json', 'request-2.json']);
   const first = read(path.join(dir, 'jev/request.json'));
   const second = read(path.join(dir, 'jev/request-2.json'));
@@ -78,10 +78,10 @@ test('a failed second request stops the run, falls back with its cause and write
 
 test('a second answer that names another model stops the run', () => {
   const { root, dir } = gateRepoWith(three);
-  const env = standIn({ model: { 2: 'jev-stub-2.0.0' } });
+  const env = standIn({ model: { 2: 'jev-1.14.0' } });
   const res = gateRun(root, dir, env);
   assert.equal(res.stdout, 'agent\n');
-  assert.equal(res.route.cause, 'Jev answered with jev-stub-2.0.0 after jev-stub-1.0.0; a run uses one model');
+  assert.equal(res.route.cause, 'Jev model mismatch: expected jev-1.16.0, reported jev-1.14.0');
   assert.equal(res.route.requests, 2);
   assert.ok(!fs.existsSync(path.join(dir, 'jev/output.json')));
 });
@@ -130,7 +130,7 @@ test('jev-check over a split prints one line per finding, in order, and writes n
   const res = check(p, ['DH-1', '--for', 'adjudication'], env);
   assert.equal(res.status, 0, res.stderr);
   const [head, ...rows] = res.stdout.trim().split('\n');
-  assert.equal(head, 'Jev jev-stub-1.0.0');
+  assert.equal(head, 'Jev jev-1.16.0');
   const cited = rows.map((l) => /^(\S+)#F1: (\w+) \(selected p=0\.9\) cites (\S+)$/.exec(l));
   assert.deepEqual(cited.map((m) => m?.[2]), ['accepted', 'rejected']);
   assert.deepEqual(cited.map((m) => m[3]), cited.map((m) => `${tip}:${m[1]}`));

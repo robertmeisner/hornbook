@@ -5,12 +5,13 @@
 // are always kept. Run records (Archon's artifacts, logs, runs.jsonl, last-run logs) are never touched, except as hb
 // clean --records archives a finished task's old runs (src/records-archive.mjs, DH-1651); the workflow copies of
 // finished runs go on --yes (src/clean-workflow-copies.mjs, DH-2320).
+import { operatorCli, refusal, toolVersion, workflowArgs } from './archon-cli.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
-import { activeRelease, allRunsJson, archonBin, archonEnv, engineListings, appendRunsLine, engineOf, gone, isOperatorStop, journalLines, operatorStops, runHomeFor, runRoute, settledRunLine } from './archon.mjs';
+import { activeRelease, allRunsJson, archonBin, archonEnv, archonTry, engineListings, appendRunsLine, engineOf, gone, isOperatorStop, journalLines, operatorStops, runHomeFor, runRoute, settledRunLine } from './archon.mjs';
 import { exists, git, run, storeDir, tempOwnerLive } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { withLongPaths } from './git-longpaths.mjs';
@@ -812,10 +813,17 @@ function abandonRun(project, id, dir) {
   // The run is abandoned through the engine home that owns it.
   const found = runHomeFor(project, id);
   const env = withLongPaths(found ? { ...archonEnv(), ARCHON_HOME: found.home } : archonEnv());
-  const r = run(found?.bin ?? archonBin(project), ['workflow', 'abandon', id, '--json'], { env, cwd: project, allowFail: true });
-  if (!r.ok) return r;
+  const bin = found?.bin ?? archonBin(project);
+  const version = found?.version ?? toolVersion(bin);
+  const r = run(bin, workflowArgs(version, ['workflow', 'abandon', id, '--json']), { env, cwd: project, allowFail: true });
+  if (!r.ok) return operatorCli(version) && r.status === 2 ? { ...r, stderr: refusal(r) } : r;
   let out;
   try { out = JSON.parse(r.stdout); } catch { return { ok: false, stderr: `archon workflow abandon ${id} did not print JSON` }; }
+  if (operatorCli(version) && out?.ok === true && Array.isArray(out.runs)) {
+    const row = out.runs.find(item => item.runId === id);
+    const detail = row && archonTry(bin, project, ['workflow', 'get', id, '--json'], 60000, env);
+    out = { ok: detail?.id === id, status: detail?.status, releasedWorktrees: row?.releasedWorktrees };
+  }
   if (out?.ok !== true || out?.status !== 'cancelled') return { ok: false, stderr: `archon workflow abandon ${id} did not cancel the run (status ${out?.status ?? 'unknown'})` };
   try { recordCancel(project, id); } catch (e) { return { ok: false, stderr: `archon workflow abandon cancelled run ${id}, but the move to cancelled was not recorded in the run journal: ${e.message}` }; }
   const released = Array.isArray(out.releasedWorktrees) ? out.releasedWorktrees : [];

@@ -20,7 +20,7 @@ const ITEM = 'coordinator: which interpretation applies?';
 const PREFIX = `Coordinator answer for run ${RUN}: ${ITEM} -> `;
 
 // A paused decision run of DH-1, a task with two criteria, whose one item the PO answered with `answer` (interpret args).
-function pausedRun(answer) {
+function pausedRun(answer, version = '0.16.0') {
   const { project } = setup(1);
   const file = taskPath(project, 'DH-1');
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('- [ ] #1 It works', '- [ ] #1 Part 1 works\n- [ ] #2 Part 2 works'));
@@ -36,7 +36,7 @@ function pausedRun(answer) {
   const builder = { fingerprint: 'builder' };
   fs.writeFileSync(path.join(relDir, 'release.json'), JSON.stringify({
     id: 'test', lockFingerprint: 'lock', builder, content: treeHash(relDir),
-    tools: { archon: { version: '0.16.0', bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } },
+    tools: { archon: { version, bin: { [`${process.platform}-${process.arch}`]: path.basename(process.execPath) } } },
   }));
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test', history: [] }));
   fs.writeFileSync(path.join(art, 'provenance.json'), JSON.stringify({ run: RUN, workflow: 'hornbook-task', release: 'test', lockFingerprint: 'lock', builder, criteriaSnapshot: { id: 'DH-1', version: show.version.slice(0, 12) } }));
@@ -88,4 +88,25 @@ test('a done answer still resumes with exactly one done line', async () => {
   const { result, input } = await answer(pausedRun(['--done', 'Chose three retries.']));
   assert.deepEqual(input, ['an earlier note', `${PREFIX}done: Chose three retries.`]);
   assert.equal(result.answers, 1);
+});
+
+test('0.20 records the decision by reference before resuming the same run', async () => {
+  const run = pausedRun(TWO, '0.20.0');
+  const calls = [];
+  const read = (_, args) => args.includes('--events') ? { events: [] } :
+    calls.length === 2 ? { ...run.detail, status: 'running', metadata: {} } : run.detail;
+  const operator = (bin, args, opts) => {
+    assert.equal(bin, 'fake-archon');
+    assert.equal(opts.env.ARCHON_HOME, run.home);
+    calls.push(args);
+    const response = args[1] === 'answer' ? { ok: true } : { ok: true, runs: [{ runId: RUN }] };
+    return { ok: true, status: 0, stdout: JSON.stringify(response) };
+  };
+  await withArchonHome({ home: run.home, bin: 'fake-archon' }, () => answerRun(run.project, RUN, 'claude:coord', {
+    read, operator, exec: () => assert.fail('0.20 cannot use the legacy detached answer'), sleep: async () => {},
+  }));
+  assert.deepEqual(calls, [
+    ['workflow', 'answer', '--ref', RUN + ':occ-1', '--text', `Coordinator answered 1 item of run ${RUN}: ${LINES.join('; ')}`, '--json'],
+    ['workflow', 'resume', '--run', RUN, '--json'],
+  ]);
 });

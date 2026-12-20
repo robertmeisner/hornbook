@@ -39,8 +39,9 @@ remain visible either way, and doctor never calls a service itself.
 
 ## The recorded requests
 
-Both Jev probes send a request recorded at the claim baseline, never the project's backlog. `jev-latest` is the route,
-and the shared launcher alone holds the key.
+The two recorded requests used `jev-latest` and their answers reported `jev-1.14.0`. The hashes below identify those original requests.
+Fresh probes change only the outgoing copy's model to `jev-1.16.0`. They send no project backlog and the shared launcher alone holds the key.
+If the reported version is missing or differs, check the launcher before relying on a new result.
 
 - `test/fixtures/probe/jev-adjudication.json` replays run 88926e75's adjudication request. SHA-256
   `61b811f99b1ce599a5b40a6bce20a3480b3106b3c54e47d5f1b828c9b4f85165`; questions `d0`, `c0`, `d1`, `c1`.

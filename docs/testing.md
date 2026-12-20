@@ -154,6 +154,26 @@ Without `--files` (a list of test files) the sample is every 20th file of the so
 
 Measured with DH-68, the full suite at ad91471 (167 tests) took 325290 and 414064 ms with the Defender exclusion of `~/.dev-harness` in place, and 423258 and 485842 ms with `HB_TEST_TMP` outside every exclusion. The first run was quiet; the other three ran while another project's tests used the machine. Measured with DH-88 in four quiet runs, the full suite at 67a4808 (219 tests) took 312610 and 318491 ms with the exclusion in place, and 312935 and 324406 ms with `HB_TEST_TMP` outside every exclusion.
 
+## Node compile cache
+
+Local tests leave compilation caching off by default. To try it, run
+`HB_TEST_COMPILE_CACHE=1 npm test -- test/hb-help-light.test.mjs`.
+On supported Node versions, test children share compiled modules in a private
+`compile-cache` folder under the run directory. Node checks source changes
+before reuse. Normal cleanup removes the folder on success or failure.
+The runner replaces any inherited `NODE_COMPILE_CACHE` for its children only.
+The launcher itself may already have used that setting.
+
+Set `NODE_DISABLE_COMPILE_CACHE=1` to override the opt-in. Runner coverage,
+inherited `NODE_V8_COVERAGE`, unsupported Node versions and directory setup
+failures all leave children without a cache destination.
+
+Three alternating cold pairs on Linux with Node 24.24.0 and one worker ran
+all four help tests successfully. Median elapsed time including cleanup was
+9.55 seconds enabled and 10.51 seconds disabled. Caching lost the first pair
+by nearly two seconds and barely won the second under varying load. This
+single file does not establish a repeatable speedup across local checks.
+
 ## Nested test runs
 
 A test that starts `node --test` in a child process builds the child's environment itself and removes `NODE_TEST_CONTEXT` from it. Otherwise the child believes it reports to a parent runner and prints no reporter output (checked on Node 24.19.0).

@@ -70,6 +70,49 @@ if (process.argv.includes('--supervise')) {
   const set = (id, status) => { const s = state(); const r = s.runs.find((x) => x.id === id); if (r) r.status = status; save(s); };
   const out = (o) => fs.writeSync(1, JSON.stringify(o));
   const [sub, id] = process.argv.slice(2);
+  if (has('cli.020')) {
+    const group = path.basename(process.argv[1]);
+    const uuid = ${JSON.stringify(UUID)};
+    const reply = (data, code = 0) => { out(data); process.exit(code); };
+    const refuse = (code) => reply({ ok: false, refusal: { code, message: 'refused' } }, 2);
+    const args = process.argv.slice(3);
+    const flag = (key) => args[args.indexOf(key) + 1];
+    if (group === 'project' && sub === 'list') reply({ ok: true, projects: has('registered') ?
+      [{ id: 'p1', name: 'demo', kind: 'git', key: 'demo', path: process.cwd(), baseBranch: 'main' }] : [] });
+    if (group === 'project' && sub === 'add' && flag('--path') === process.cwd()) {
+      fs.writeFileSync(f('registered'), '');
+      reply({ ok: true, project: { id: 'p1', path: process.cwd() }, registered: true });
+    }
+    fs.appendFileSync(f('operator.jsonl'), JSON.stringify([group, sub, ...args]) + '\\n');
+    if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1' && has('held')) {
+      fs.unlinkSync(f('held'));
+      reply({ receiptId: id, bindings: [{ disposition: null }] });
+    }
+    if (group === 'trigger' && sub === 'inspect' && id === 'receipt-1')
+      reply({ receiptId: id, bindings: [{ disposition: { status: 'admitted', runId: uuid } }] });
+    if (group !== 'workflow') refuse('input_invalid');
+    if (sub === 'run' || sub === 'try') {
+      if (!has('registered') || flag('--project') !== 'p1') refuse('unknown_project');
+      if (id !== '--workflow' || flag('--workflow') !== 'demo' || flag('--message') !== 'hello world' ||
+          !args.includes('--no-queue') || args.includes('--no-wait') || args.includes('--detach')) refuse('input_invalid');
+      if (sub === 'try' && flag('--source') !== 'local') refuse('input_invalid');
+      if (has('refuse')) refuse('not_permitted');
+      if (has('pending')) reply({ ok: true, status: 'pending', workflowName: 'demo', receiptId: 'receipt-1', runId: null });
+      reply({ ok: true, status: 'admitted', workflowName: 'demo', runId: uuid });
+    }
+    if (sub === 'wait' && id === uuid && has('stall')) {
+      fs.unlinkSync(f('stall'));
+      reply({ ok: true, action: 'wait', runId: uuid, result: 'attention', attention: { kind: 'stalled_tool_calls', runId: uuid, status: 'running', calls: [] } });
+    }
+    if (sub === 'wait' && id === uuid) reply({ ok: true, action: 'wait', runId: uuid, result: 'attention', attention: { kind: 'terminal', runId: uuid, status: has('failed') ? 'failed' : 'completed' } });
+    if (['cancel', 'abandon', 'resume'].includes(sub)) {
+      if (id !== '--run' || args[1] !== uuid) refuse('unknown_run');
+      if (has('refuse')) refuse('not_permitted');
+      if (sub !== 'cancel') set(uuid, sub === 'resume' ? 'running' : 'cancelled');
+      reply({ ok: true, runs: [{ runId: uuid, workflowName: 'demo' }] });
+    }
+    if (!['get', 'runs', 'status'].includes(sub)) refuse('input_invalid');
+  }
   if (path.basename(process.argv[1] ?? '') === 'project') { fs.writeSync(1, '{"projects":[]}'); process.exit(0); }
   fs.appendFileSync(f('argv.jsonl'), JSON.stringify(process.argv.slice(2)) + '\\n');
   // home.log asks a case to record the ARCHON_HOME each Archon call saw, so the case can show which store a read used.

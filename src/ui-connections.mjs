@@ -195,7 +195,8 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
 // DH-1310: the controls the script shows; hidden, so a page without scripting is today's page. DH-1481: one toolbar holds
 // the legend and these. DH-2369: a visually hidden polite live region tells a screen reader which task is chosen.
 const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom" data-zoom="in">Zoom in</button>'
-  + '<button type="button" class="conn-zoom" data-zoom="out">Zoom out</button><button type="button" class="conn-zoom" data-zoom="fit">Fit</button></div>'
+  + '<button type="button" class="conn-zoom" data-zoom="out">Zoom out</button><button type="button" class="conn-zoom" data-zoom="fit">Fit</button>'
+  + '<button type="button" class="conn-zoom" data-zoom="read">Read</button></div>'
   + '<p class="conn-chosen sr-only" aria-live="polite"></p>';
 
 // DH-1310: the page's one inline script. A drag (mouse, pen, one finger) pans and the wheel, a pinch and the buttons zoom
@@ -324,7 +325,8 @@ function pan(box, dx, dy, scale) {
   for (const b of bar.querySelectorAll('.conn-zoom')) {
     b.addEventListener('click', () => {
       const v = b.getAttribute('data-zoom'), r = scroll.getBoundingClientRect();
-      if (v === 'fit') {
+      if (v === 'read') read();
+      else if (v === 'fit') {
         set(base); fitSize();
         const all = whole();
         if (chosen) { frame(true); widest = box()[2]; }
@@ -340,11 +342,32 @@ function pan(box, dx, dy, scale) {
     const over = p && p.left > v.left && p.left < v.left + v.width && p.top < v.top + v.height && p.top + p.height > v.top;
     return over ? { left: v.left, top: v.top, width: p.left - v.left, height: v.height } : v;
   };
+  const place = (n) => n.getAttribute('transform').match(/-?[0-9.]+/g).map(Number);
+  const card = (n) => [...place(n), ${W}, n.getAttribute('data-ended') ? ${EH} : ${H}];
+  const read = () => {
+    const v = seen(), r = svg.getBoundingClientRect();
+    let target = chosen && card(chosen);
+    if (!target) {
+      const b = box(), s = scale(b);
+      const { left, top, width, height } = v;
+      const cx = b[0] + b[2] / 2 + (left + width / 2 - r.left - r.width / 2) * s;
+      const cy = b[1] + b[3] / 2 + (top + height / 2 - r.top - r.height / 2) * s;
+      let nearest = Infinity;
+      for (const n of nodes) {
+        if (n.getAttribute('data-ended')) continue;
+        const c = card(n), dx = c[0] + c[2] / 2 - cx, dy = c[1] + c[3] / 2 - cy;
+        if (2 * Math.abs(dx) >= width * s + c[2] || 2 * Math.abs(dy) >= height * s + c[3]) continue;
+        const distance = Math.hypot(dx, dy);
+        if (distance < nearest) { nearest = distance; target = c; }
+      }
+    }
+    if (target) set(fitTo(target, v, r, base, target, 12 / 13));
+  };
   // The view framing the chosen task's lit path, with a margin; a path too big for the box at the floor centres the
   // chosen task and the note says the diagram continues, unless \`all\` (Fit) frames the whole path below the floor,
   // beside the detail pane.
   const frame = (all = false) => {
-    const t = lit(links, chosen.getAttribute('data-id')), place = (n) => n.getAttribute('transform').match(/-?[0-9.]+/g).map(Number);
+    const t = lit(links, chosen.getAttribute('data-id'));
     const at = nodes.filter((n) => t.ids.has(n.getAttribute('data-id'))).map(place), [cx, cy] = place(chosen);
     const x = Math.min(...at.map((p) => p[0])) - 40, y = Math.min(...at.map((p) => p[1])) - 40;
     const view = all ? seen() : scroll.getBoundingClientRect(), b = [x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y];

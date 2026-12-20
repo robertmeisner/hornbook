@@ -137,21 +137,26 @@ function readBookmark(file, size) {
   } catch { return null; }
 }
 
-function writeBookmark(dir, feed, file, bookmark) {
+function writeBookmark(dir, feed, file, bookmark, expected, remaining = () => Infinity) {
   ensure(dir);
   const deadline = performance.now() + 5000;
   for (;;) {
     try {
       return withLock(`${file}.lock`, () => {
         const size = sizeOf(feed);
-        if (bookmark.offset > size || readBookmark(file, size)?.offset > bookmark.offset) return;
+        const offset = readBookmark(file, size)?.offset ?? null;
+        if (bookmark.offset > size || offset > bookmark.offset || remaining() <= 0) return false;
+        if (expected !== undefined && offset !== expected) return false;
         const tmp = `${file}.${process.pid}.tmp`;
         fs.writeFileSync(tmp, JSON.stringify(bookmark));
         fs.renameSync(tmp, file);
+        return true;
       });
     } catch (e) {
-      if (e.code !== 'lock-held' || performance.now() >= deadline) throw e;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      if (e.code !== 'lock-held') throw e;
+      if (remaining() <= 0) return false;
+      if (performance.now() >= deadline) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.min(10, remaining()));
     }
   }
 }
@@ -225,4 +230,29 @@ export async function waitEvents(project, consumer, { maxMinutes = 30, everySeco
   for (const line of lines) await say(line);
   if (found.next.offset !== bookmark.offset) writeBookmark(dir, feed, cursor, found.next);
   return { events: found.events, more: found.more, bookmark: { seq: found.next.seq, offset: found.next.offset }, lines };
+}
+
+// Scan one fixed feed snapshot across page boundaries without collecting event text.
+// Only the waiter that advances from the observed offset owns the signal.
+export async function claimWake(project, consumer, actionable, remaining) {
+  if (typeof consumer !== 'string' || !CONSUMER.test(consumer) || consumer.endsWith('-wake')) throw new Error('--consumer needs a read name (without -wake)');
+  const { dir, feed, cursor } = monitorOf(project, consumer + '-wake');
+  while (remaining() > 0) {
+    const size = sizeOf(feed);
+    const start = readBookmark(cursor, size);
+    if (!start) {
+      if (writeBookmark(dir, feed, cursor, page(feed, null, size, 0).next, null, remaining)) return false;
+      continue;
+    }
+    let found = false, seq = start.seq;
+    const offset = scan(feed, start.offset, size, false, event => {
+      if (remaining() <= 0) return false;
+      seq = seqOf(event, seq);
+      found ||= actionable(event);
+    });
+    if (offset === start.offset) return false;
+    await Promise.resolve();
+    if (writeBookmark(dir, feed, cursor, { seq, offset }, start.offset, remaining)) return found;
+  }
+  return false;
 }

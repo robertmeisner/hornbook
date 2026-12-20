@@ -373,7 +373,7 @@ export default {
     const model = load(opts);
     const dup = improvementDuplicate(model, line, title);
     if (dup) return reply({ filed: false, reason: 'duplicate', task: dup.id });
-    let jevFallback;
+    let fallback;
     if (opts.judge) {
       // Jev is asked once per cause, through judgeCause (lib/jev.mjs): a lease is published before the call and the answer,
       // or a fallback, is published once after it, before the ledger write. A cause whose lease is in flight reports judging
@@ -389,17 +389,18 @@ export default {
         ask: () => {
           holdAt(call.env, 'ask');
           const r = askJev(request);
+          if (r.modelMismatch) return { fallback: true, cause: r.cause };
           const ans = r.ok ? improvementAnswers(r.decisions, request.questions) : null;
           return ans ? { verdict: ans.verdict, task: ans.task } : null;
         },
       });
       if (res.inFlight) return reply({ filed: false, reason: 'judging' });
       const judged = res.judged;
-      if (judged.fallback) jevFallback = 'jev-fallback';
+      if (judged.fallback) fallback = { jevFallback: 'jev-fallback', jevFallbackCause: judged.cause };
       else if (judged.verdict !== 'harness' || judged.task) return reply({ filed: false, reason: 'judged-task', task: judged.task });
     }
     const res = fileIdea(opts, actor, { title, description, cause, sourceTask: opts.sourceTask });
-    reply(res.filed ? { ...res, runs, ...(jevFallback && { jevFallback }) } : res);
+    reply(res.filed ? { ...res, runs, ...fallback } : res);
   },
 
   // Outside events (a source link, a title and a text) filed as IDEA tasks labelled intake, once per source, at most

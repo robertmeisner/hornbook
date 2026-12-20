@@ -8,7 +8,7 @@ import { DETACHED, endTree, runTimed, scriptEnv, whenReady } from './process-tre
 import { spawnGit } from './ledger.mjs';
 import { statePath } from './names.mjs';
 
-export const ALIAS = 'jev-latest';
+export const JEV_MODEL = 'jev-1.16.0';
 // An estimate, not a token count. Jev documents a limit of 32,000 tokens for the shared state plus the longest
 // question. This value assumes three characters per token, which is not measured here. The whole request is
 // measured, which leaves some margin over that state and question, but that is not a token guarantee: dense or
@@ -116,6 +116,12 @@ function answerOf(res, timeout) {
     return { ok: false, cause: `Jev exited ${res.status} without printing an answer` };
   }
   if (response?.error) return { ok: false, cause: `Jev failed: ${response.error}` };
+  const model = response?.model;
+  if (model !== JEV_MODEL) {
+    const safe = typeof model === 'string' && /^jev-(?:latest|\d{1,6}\.\d{1,6}\.\d{1,6})$/.test(model);
+    const reported = safe ? model : model == null || model === '' ? 'missing' : 'invalid';
+    return { ok: false, model: safe ? model : null, modelMismatch: true, cause: `Jev model mismatch: expected ${JEV_MODEL}, reported ${reported}` };
+  }
   if (!response?.decisions || typeof response.decisions !== 'object') return { ok: false, cause: 'Jev answered without decisions' };
   return { ok: true, model: response.model, decisions: response.decisions, response };
 }
@@ -286,7 +292,7 @@ export function adjudicationRequest({ task, findings }) {
       };
     });
   }
-  return { request: { model: ALIAS, state, questions } };
+  return { request: { model: JEV_MODEL, state, questions } };
 }
 
 // criterion evidence ------------------------------------------------------------------------------------------------
@@ -397,7 +403,7 @@ export function acceptanceRequest({ goal, task, summary = '', criteria, verify, 
       criteria: labels,
     };
   });
-  const request = { model: ALIAS, state, questions, ...(imageState.length && { assets }) };
+  const request = { model: JEV_MODEL, state, questions, ...(imageState.length && { assets }) };
   return { request, route: imageState.length ? 'decide-images' : 'decide' };
 }
 
@@ -455,7 +461,6 @@ function* adjudicationSteps({ task, findings, dir, stopOnReview, progress }) {
   }
   fs.mkdirSync(dir, { recursive: true });
   const decisions = {};
-  let model;
   for (const [k, group] of packed.groups.entries()) {
     const suffix = k === 0 ? '' : `-${k + 1}`;
     const indices = group.map((f) => f.index);
@@ -465,15 +470,12 @@ function* adjudicationSteps({ task, findings, dir, stopOnReview, progress }) {
     const res = yield requestFile;
     if (res.started) progress.requests += 1;
     if (!res.ok) return { ok: false, cause: res.cause };
-    if (typeof res.model !== 'string' || !res.model.trim()) return { ok: false, cause: 'Jev answered without naming its model' };
-    if (model !== undefined && res.model !== model) return { ok: false, cause: `Jev answered with ${res.model} after ${model}; a run uses one model` };
-    model = res.model;
     fs.writeFileSync(path.join(dir, `response${suffix}.json`), `${JSON.stringify(res.response, null, 2)}\n`);
     const open = needsReview(res.decisions, indices);
     if (open.length && stopOnReview) return { ok: false, cause: `Jev needs review on ${open.join(', ')}` };
     for (const id of Object.keys(request.questions)) decisions[id] = res.decisions[id];
   }
-  return { ok: true, model, decisions };
+  return { ok: true, model: JEV_MODEL, decisions };
 }
 
 // The steps above with the synchronous call, as the backlog task makes it.
@@ -530,7 +532,7 @@ export function improvementRequest({ idea, open }) {
       criteria: { none: 'no open task covers the idea', ...Object.fromEntries(choices.map((t) => [t.id, t.title || t.id])) },
     };
   }
-  return { request: { model: ALIAS, state, questions } };
+  return { request: { model: JEV_MODEL, state, questions } };
 }
 
 // { verdict: harness|task, task: <id>|null, status, probability }; task is null when the question was not asked or none won.
@@ -591,7 +593,7 @@ function outcomeOf(project, cause) {
 }
 
 // { judged } with { verdict, task } or { fallback: true }, or { inFlight: true } while another attempt is asking Jev.
-// ask(request) returns { verdict, task } or null, and a throw counts as null. now is epoch milliseconds; timeoutMs is the Jev
+// ask(request) returns { verdict, task }, { fallback: true, cause } or null, and a throw counts as null. now is epoch milliseconds; timeoutMs is the Jev
 // timeout this attempt's ask uses, which sets the lease's deadline. beforePublish runs after this attempt has checked that no
 // lease exists and written its lease under a temporary name, just before the lease is linked in: the point where two
 // attempts race, so a test can interleave another attempt there.
@@ -611,6 +613,7 @@ export function judgeCause(project, cause, { request, ask, now = Date.now(), tim
   }
   let answer = null;
   try { answer = ask(request); } catch { answer = null; }
+  if (answer?.fallback) return settle({ fallback: true, cause: answer.cause });
   return settle(answer ? { verdict: answer.verdict, task: answer.task } : { fallback: true });
 }
 

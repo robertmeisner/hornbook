@@ -12,13 +12,14 @@ const root = path.resolve(import.meta.dirname, '..');
 const SCRIPT = path.join(root, 'scripts/sync-legacy-integration.mjs');
 const RETIRED = 'a'.repeat(40);
 
-test('a release runs no step for the retired legacy branch and keeps the tag step', () => {
+test('a release runs no step for the retired legacy branch or tagging', () => {
   const { release } = JSON.parse(fs.readFileSync(path.join(root, 'hornbook.json'), 'utf8'));
+  const after = release.after ?? [];
   // DH-1818: the legacy branch is retired, so a release no longer spends time running the drain helper.
-  assert.ok(!release.after.some((line) => line.includes('scripts/sync-legacy-integration.mjs')), 'no release.after line runs the drain helper');
-  assert.ok(release.after.some((line) => line.includes('refs/tags/')), 'the tag step stays');
+  assert.ok(!after.some((line) => line.includes('scripts/sync-legacy-integration.mjs')), 'no release.after line runs the drain helper');
+  assert.ok(!after.some((line) => line.includes('refs/tags/')), 'no tag step');
   // DH-1333: a release never moves the shared clone; the coordinator moves it every few major releases.
-  assert.ok(!release.after.some((line) => line.includes('tools/hornbook')), 'no release.after line moves the shared clone');
+  assert.ok(!after.some((line) => line.includes('tools/hornbook')), 'no release.after line moves the shared clone');
 });
 
 test('a retired ledger is a note and exit 0 with the flag, and the plain refusal stays', () => {

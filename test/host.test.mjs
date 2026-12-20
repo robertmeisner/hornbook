@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { verifyRun } from '../src/archon.mjs';
+import { archonTry, verifyRun } from '../src/archon.mjs';
 import { hostRelease, importHost, recoveryBinding, verifyHost } from '../src/host.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
 import { releaseContent, writeLock } from './release-fixture.mjs';
@@ -246,14 +246,14 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
   fs.writeFileSync(activeFile, JSON.stringify({ ...JSON.parse(activation), lockFingerprint: forgedLock }));
   const forged = hb('run', '--check', id, '--as', 'test:me');
   assert.equal(forged.status, 1);
-  assert.match(forged.stderr, /recovery requires a verified Archon record contract/);
+  assert.match(forged.stderr, /recovery requires a verified Archon record contract .*0\.19\.0 or 0\.20\.2\)/);
   assert.equal(fs.existsSync(marker), false);
   writeLock(path.dirname(newerFile), newer.tools);
   fs.writeFileSync(newerFile, JSON.stringify(newer));
   fs.writeFileSync(activeFile, activation);
   const unsupported = hb('run', '--check', id, '--as', 'test:me');
   assert.equal(unsupported.status, 1);
-  assert.match(unsupported.stderr, /recovery requires a verified Archon record contract/);
+  assert.match(unsupported.stderr, /recovery requires a verified Archon record contract .*0\.19\.0 or 0\.20\.2\)/);
   // An older correctly completed run is not the recovery case: its recorded host is delegated, and it records nothing here.
   const completed = hb('run', '--check', doneId, '--as', 'test:me');
   assert.equal(completed.status, 0, completed.stderr);
@@ -262,7 +262,7 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
   // A finished historical groom needs a verified recording engine before its gates can be checked.
   const otherWorkflow = hb('run', '--check', groomId, '--as', 'test:me');
   assert.equal(otherWorkflow.status, 1);
-  assert.match(otherWorkflow.stderr, /recovery requires a verified Archon record contract/);
+  assert.match(otherWorkflow.stderr, /recovery requires a verified Archon record contract .*0\.19\.0 or 0\.20\.2\)/);
   assert.equal(fs.existsSync(path.join(groomArtifacts, 'run-record.json')), false);
   const waited = hb('run', '--wait', id, '--as', 'test:me');
   assert.equal(waited.status, 0, waited.stderr);
@@ -336,18 +336,32 @@ test('recovery binding detects a changed activation or engine identity', () => {
     // Its own copy, never a link: this case appends bytes to the stand-in, which through a link would change the Node executable
     // itself. It holds the bytes the release fixture pins (the launcher under Bun, DH-1911).
     fs.writeFileSync(bin, standInBytes(), { mode: 0o755 });
-    const make = (id) => {
+    const make = (id, archon = tool) => {
       const dir = path.join(project, '.harness/releases', id);
       fs.mkdirSync(dir, { recursive: true });
-      const lockFingerprint = writeLock(dir, { archon: tool });
+      const lockFingerprint = writeLock(dir, { archon });
       const content = releaseContent(dir);
-      const release = { id, content, lockFingerprint, tools: { archon: tool } };
+      const release = { id, content, lockFingerprint, tools: { archon } };
       fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify(release));
       return { dir, release };
     };
     const query = make('old'), active = make('new');
     const activation = { release: 'new', content: active.release.content, lockFingerprint: active.release.lockFingerprint };
     fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify(activation));
+    const historical = make('candidate', { ...tool, version: '0.20.2' });
+    const candidate = path.join(home, '.dev-harness/tools/archon/0.20.2', path.basename(bin));
+    fs.mkdirSync(path.dirname(candidate), { recursive: true });
+    placeStandIn(candidate);
+    const reader = recoveryBinding(project, query, active, historical);
+    const record = { id: '12345678-1234-4123-8123-123456789abc', workflow_name: 'probe', status: 'completed' };
+    const args = ['workflow', 'get', record.id, '--verbose', '--json'];
+    const shim = path.join(root, 'read-record.cjs');
+    fs.writeFileSync(shim, `require('node:assert/strict').deepEqual(process.argv.slice(1), ${JSON.stringify(args)});
+      console.log(JSON.stringify(${JSON.stringify(record)})); process.exit(0);`);
+    assert.equal(reader.bin, fs.realpathSync(candidate));
+    assert.deepEqual(archonTry(reader.bin, project, args, 10000, {
+      ...process.env, ARCHON_HOME: reader.home, NODE_OPTIONS: `--require="${shim}"`,
+    }), record);
     const binding = recoveryBinding(project, query, active);
     assert.equal(binding.bin, fs.realpathSync(bin));
     binding.verify();

@@ -76,6 +76,7 @@ async function buildCycle(reply, deferred = false) {
   if (deferred) {
     assert.match(lines.join('\n'), /NEEDS COORDINATOR: .*inspect run run-1/);
     await cycle();
+    assert.equal(outcomes.get('DH-1').possibleRun, 'run-1');
     assert.equal(outcomes.get('DH-1').launchRefused, undefined);
     assert.deepEqual(calls, ['start hornbook-task DH-1'], lines.join('\n'));
   } else assert.deepEqual(calls, ['claim DH-1', 'start hornbook-task DH-1'], lines.join('\n'));

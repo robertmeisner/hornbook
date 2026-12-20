@@ -20,7 +20,7 @@ A launch that exits non-zero is a refusal or a deferral, read as before: an `err
 
 The ten-minute deadline runs until the child closes, including time spent waiting for open output pipes. Once the timer fires, even a zero exit during cleanup counts as a failure. The pump still collects both output streams.
 
-If the JSON reply names a run, the pump returns an error with `possibleRun` and `unreadable: true`. The printed ID is a recovery clue. It does not confirm success, so the result has no `run` field. The pump skips refresh and a second start in that cycle. [Inspect the run](runs.md) with `hb run --check <run-id> --as <actor>` before starting again.
+If the JSON reply names a run, the pump returns an error with `possibleRun` and `unreadable: true`. The printed ID is a recovery clue. It does not confirm success, so the result has no `run` field. The pump reports the ID immediately, even on a retry, and skips refresh and a second start in that cycle. For a deferred build, the journal retains the ID so a restarted pump can ask for inspection instead of repeating the launch. [Inspect the run](runs.md) with `hb run --check <run-id> --as <actor>` before starting again.
 
 ## What a program matches
 

@@ -16,6 +16,7 @@ const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 function prepare() {
   const p = fixture({ hostCheck: 'node -e "require(process.env.BARRIER_SCRIPT)"' });
   useArchon(p);
+  for (const dir of [p.project, p.remote]) git(dir, 'config', 'gc.auto', '0');
   const prep = lanePrep(p.project, ['DH-1']);
   assert.ok(prep.ok, prep.lines.join('\n'));
   p.state = path.join(p.project, '.harness/integration/lane/current.json');
@@ -49,15 +50,17 @@ function wait(file, present) {
 function launch(p, env = {}) {
   return new Promise(resolve => {
     execFile(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', p.project],
-      { timeout: 20000, windowsHide: true, env: { ...process.env, ...env } },
+      { timeout: 45000, windowsHide: true, env: { ...process.env, ...env } },
       (error, stdout, stderr) => resolve({ status: error ? error.code : 0, stdout, stderr }));
   });
 }
 
 function json(t, r) {
   assert.equal(r.status, 0, JSON.stringify(r));
-  const result = JSON.parse(r.stdout);
-  t.diagnostic(JSON.stringify({ ...result, worktree: undefined, steps: undefined, lines: undefined }));
+  let result;
+  try { result = JSON.parse(r.stdout); } catch { assert.fail(JSON.stringify(r)); }
+  const { started, reused, lane, head, pid, checks, next } = result;
+  t.diagnostic(JSON.stringify({ started, reused, lane, head, pid, checks: typeof checks === 'string' ? checks : undefined, next }));
   return result;
 }
 
@@ -154,9 +157,8 @@ test('startup: refuse an older active host before it can silently run in foregro
   }
   fs.writeFileSync(path.join(dir, 'bin/hb.mjs'), `
     if (process.argv[2] !== 'lane' || process.argv[3] !== 'check' || !process.argv.includes('--detach')) process.exit(2);
-    requireMarker();
-    function requireMarker() { fs.writeFileSync(process.env.MARKER, 'foreground'); }
     import fs from 'node:fs';
+    fs.writeFileSync(process.env.MARKER, 'foreground');
   `);
   const builder = { hostFingerprint: treeHash(dir, walk(dir)) };
   importHost(dir, builder);

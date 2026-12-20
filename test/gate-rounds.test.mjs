@@ -5,6 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { archonCommand } from './fixture-archon-command.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 import { parseTask, proposalProblems, setField, taskVersion } from '../components/backlog/lib/format.mjs';
@@ -84,21 +85,9 @@ const roundsOk = (cwd) => gate(cwd, ['rounds-ok', 'art']);
 const approved = (cwd) => gate(cwd, ['approved', 'art']);
 const finding = (id, severity, text) => ({ id, severity, text });
 
-// A stand-in Archon binary in the artifacts folder (git-excluded): it runs this Node source, so the gate's run-state
-// read needs no Archon, model call or network.
-let stubCount = 0;
-function stubArchon(dir, source) {
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `archon-stub-${++stubCount}.mjs`);
-  fs.writeFileSync(file, `#!/usr/bin/env node\n${source}\n`, { mode: 0o755 });
-  return file;
-}
-const runDetail = (nodes) => `process.stdout.write(${JSON.stringify(JSON.stringify({ nodes }))});`;
-
 test('the Archon fixture only answers the requested run under a path with spaces', () => {
   const nodes = [{ nodeId: 'review-r1', state: 'failed' }];
-  const stub = stubArchon(tmp('run detail '), runDetail(nodes));
-  const env = { ...process.env, WORKFLOW_ID: 'run1', HB_ARCHON: stub };
+  const env = { ...process.env, ...archonCommand(TEST_TMP, { nodes }) };
   const read = (id) => spawnSync(env.HB_ARCHON, ['workflow', 'get', id, '--verbose', '--json'],
     { env, encoding: 'utf8', windowsHide: true });
   const result = read('run1');
@@ -117,8 +106,8 @@ function reviewed(cwd, n, verdict = 'changes', findings = []) {
 test('rounds-ok names the failed node of the round and its error through the run binary', () => {
   const cwd = repo();
   capture(cwd, 1);
-  const stub = stubArchon(art(cwd), runDetail([{ nodeId: 'review-r1', state: 'failed', error: "Node 'review-r1' failed: provider reported unknown: API Error: 400 Content Exists Risk" }]));
-  const res = gate(cwd, ['rounds-ok', 'art'], { WORKFLOW_ID: 'run1', HB_ARCHON: stub });
+  const nodes = [{ nodeId: 'review-r1', state: 'failed', error: "Node 'review-r1' failed: provider reported unknown: API Error: 400 Content Exists Risk" }];
+  const res = gate(cwd, ['rounds-ok', 'art'], archonCommand(TEST_TMP, { nodes }));
   assert.equal(res.status, 1);
   assert.equal(res.stdout, '');
   assert.match(res.stderr, /round 1 failed: review-r1 failed:/);
@@ -132,8 +121,8 @@ test('rounds-ok keeps its receipt message when the run states cannot be read', (
   const noBinary = roundsOk(cwd);
   assert.equal(noBinary.status, 1);
   assert.match(noBinary.stderr.trimEnd(), receipt);
-  for (const source of ['process.exit(1);', 'process.stdout.write(JSON.stringify({ status: "completed" }));']) {
-    const res = gate(cwd, ['rounds-ok', 'art'], { WORKFLOW_ID: 'run1', HB_ARCHON: stubArchon(art(cwd), source) });
+  for (const detail of [null, { status: 'completed' }]) {
+    const res = gate(cwd, ['rounds-ok', 'art'], archonCommand(TEST_TMP, detail));
     assert.equal(res.status, 1);
     assert.match(res.stderr.trimEnd(), receipt);
   }

@@ -19,7 +19,7 @@ The implementer claims a READY task and builds it on its own branch. A task name
 - Give the task back: `hb task release <id> --reason "<why>" --as <you>`
 - Record friction: `hb task lesson "<what got in your way>" --task <id> --as <you>`
 
-Write and change tests by the `hb-testing` skill.
+Before writing tests, use `hb-testing` to locate each failure in a function, an interaction or the real entry point. Choose the smallest check that exposes it and runs alone.
 Put a unit's new text, code or data in its own file, as the `hb-project-shape` skill says.
 A task that changes a project's own workflows component runs `hb build --dry-run` before it reports done: it applies every rule of the release build, which otherwise refuses a mistake only after landing, and writes nothing in the project.
 

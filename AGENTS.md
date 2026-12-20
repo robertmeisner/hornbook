@@ -213,6 +213,8 @@ A harness or test-practice fix found in this repository is made in the shipped c
 
 Shipped guidance serves projects of every kind, not only code: writing, research, design, planning and data work kept in git. A rule that holds only for code or tests says so, as the policy's Lean code line, the hb-engineering and hb-testing skills and the Kind-of-work paragraph of the hornbook-task prompts do. `human:robert` set this rule in the Claude Code desktop coordinator session on 2026-12-03. Tracked by DH-1436.
 
+Apply `hb-testing` in Hornbook itself and in the skills we ship. Plan and review tests by the failures they catch. Use measured delays to reduce repeated work as delivery speeds up, preserving coverage and all required integration and full release checks. `human:robert` set this direction in the Hornbook Codex coordination chat on 2026-12-20. Tracked by DH-2485.
+
 ## Diagnosing blockers
 
 For every project blocker, consider the harness, its instructions, policies and orchestration as possible root causes. Check command, session or run evidence before repeating unchanged work or changing criteria. Record the supported cause or uncertainty in the existing task, preserve work, and fix the responsible layer without weakening quality or authority gates.

@@ -37,7 +37,7 @@ In 21 independent reviews of this harness's own changes, 17 found a real defect,
 - **A file people look at** (a picture, mockup, rendered page, PDF or other document, video)
   - [ ] Did you open the file itself and judge it against the task's criteria, not only its diff? Picture or PDF page: the host's file viewer (in Claude Code, Read shows a picture or a PDF page). Video: still frames from hb-frames, the read-guard plugin's command. Page: a browser at the widths and themes the task names.
 - **Tests** (these questions apply to code and tests)
-  - [ ] Would this test fail if the rule it covers were removed? The hb-testing skill has the rest.
+  - [ ] Would this test fail if the rule it covers were removed? Use `hb-testing` to weigh each costly test’s distinct failure against added time and disk writes within project budgets. Separate measurements from estimates.
 
 ## Recording it
 

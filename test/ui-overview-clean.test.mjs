@@ -1,3 +1,6 @@
+import { TEST_TMP } from './temp-root.mjs';
+import { statePath } from '../src/names.mjs';
+import { savePreview } from '../src/clean-preview.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -41,4 +44,20 @@ test('project Overview refresh reads only a valid local saved estimate', async t
   }
   assert.equal(write.mock.callCount(), 0);
   assert.equal(scan.mock.callCount(), 0);
+});
+
+test('saving through a linked parent cannot replace another project’s preview', () => {
+  const owner = fs.mkdtempSync(path.join(TEST_TMP, 'owner-'));
+  const estimates = { successful: { count: 1, bytes: 42 }, failed: { count: 0, bytes: 0 } };
+  savePreview(owner, estimates);
+  const target = statePath(owner, 'retrospective/clean-preview.json');
+  const original = fs.readFileSync(target, 'utf8');
+  for (const parent of ['retrospective', '']) {
+    const other = fs.mkdtempSync(path.join(TEST_TMP, 'other-'));
+    const link = statePath(other, parent);
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(statePath(owner, parent), link, 'junction');
+    assert.throws(() => savePreview(other, estimates), /linked directory/);
+    assert.equal(fs.readFileSync(target, 'utf8'), original);
+  }
 });

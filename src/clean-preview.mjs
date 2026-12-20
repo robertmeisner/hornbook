@@ -14,7 +14,14 @@ const valid = estimates => ['successful', 'failed'].every(name => {
 
 export function savePreview(project, estimates) {
   if (!valid(estimates)) throw new Error('Invalid worktree estimates');
-  writeJsonAtomic(statePath(project, file), { project: identity(project), capturedAt: Date.now(), estimates });
+  const state = statePath(project);
+  const target = path.join(state, file);
+  for (const dir of [state, path.dirname(target)]) {
+    if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error('Cannot save a cleanup preview through a linked directory');
+    }
+  }
+  writeJsonAtomic(target, { project: identity(project), capturedAt: Date.now(), estimates });
 }
 
 export async function readPreview(project, now) {

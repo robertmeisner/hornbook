@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { interrupt, spawnWait } from './interrupt-cli.mjs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { archonTry, verifyRun } from '../src/archon.mjs';
 import { hostRelease, importHost, recoveryBinding, verifyHost } from '../src/host.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
@@ -162,7 +163,12 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
     const source = path.join(root, `${id} source`);
     for (const f of ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json']) {
       fs.mkdirSync(path.dirname(path.join(source, f)), { recursive: true });
-      fs.writeFileSync(path.join(source, f), f === 'bin/hb.mjs' ? `if (process.env.HB_HOST_SIGNAL_TEST) { process.on('SIGINT', () => { console.error('wait interrupted'); process.exit(130); }); console.log('wait ready', process.pid); process.stdin.resume(); } else console.log(${JSON.stringify(`host ${id}`)})` : `${id} ${f}`);
+      fs.writeFileSync(path.join(source, f), f === 'bin/hb.mjs' ? `if (process.env.HB_HOST_SIGNAL_TEST) {
+        process.on('SIGINT', () => { console.error('wait interrupted'); process.exit(130); });
+        if (process.platform === 'win32') process.stdin.once('data', () => process.emit('SIGINT'));
+        else process.stdin.resume();
+        console.log('wait ready', process.pid);
+      } else console.log(${JSON.stringify(`host ${id}`)})` : `${id} ${f}`);
     }
     fs.writeFileSync(path.join(source, 'src/build.mjs'), 'export function checkGateRules() { return []; }\nexport function checkSessionRules() { return {}; }\n');
     fs.writeFileSync(path.join(source, 'src/models.mjs'), 'export function parseNodes() { return { lines: [], nodes: [] }; }\n');
@@ -279,13 +285,13 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
   } finally {
     for (const [key, value] of Object.entries(savedEnv)) value === undefined ? delete process.env[key] : process.env[key] = value;
   }
-  const waiting = spawn(process.execPath, [cli, 'run', '--wait', id, '--as', 'test:me', '--project', project], { env: { ...env, HB_HOST_SIGNAL_TEST: '1' }, windowsHide: true });
+  const waiting = spawnWait([cli, 'run', '--wait', id, '--as', 'test:me', '--project', project], { env: { ...env, HB_HOST_SIGNAL_TEST: '1' } });
   let output = '', errors = '', hostPid;
   waiting.stderr.on('data', (bytes) => { errors += bytes; });
   waiting.stdout.on('data', (bytes) => {
     output += bytes;
-    const ready = output.match(/wait ready (\d+)/);
-    if (ready && !hostPid) { hostPid = Number(ready[1]); waiting.kill('SIGINT'); }
+    const ready = output.match(/wait ready (\d+)\r?\n/);
+    if (ready && !hostPid) { hostPid = Number(ready[1]); interrupt(waiting); }
   });
   waiting.once('exit', (code) => { if (code !== 130 && hostPid) { try { process.kill(hostPid, 'SIGTERM'); } catch { /* already exited */ } } });
   const status = await new Promise((resolve, reject) => { waiting.once('error', reject); waiting.once('close', resolve); });

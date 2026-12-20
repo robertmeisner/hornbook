@@ -7,6 +7,7 @@ import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { interrupt, spawnWait } from './interrupt-cli.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
@@ -580,7 +581,7 @@ beforeEach(() => {
     });
     // A child whose stderr is collected and waited on until a line or its exit, whichever comes first.
     const watched = (args, cwd) => {
-      const child = spawn(process.execPath, [HB, 'run', ...args, '--project', p], { cwd, windowsHide: true });
+      const child = spawnWait([HB, 'run', ...args, '--project', p], { cwd });
       const seen = new EventEmitter();
       const state = { err: '', child };
       child.stderr.on('data', (b) => { state.err += b; seen.emit('data'); });
@@ -663,11 +664,14 @@ beforeEach(() => {
     });
 
     cliTest('SIGINT during the starting phase prints that the run keeps going and exits 130, recording nothing', async () => {
+      const journal = runsLines();
       const { state, exit, line } = watched(['--wait', UUID, '--as', 'claude:wait']);
       try {
         assert.equal(await Promise.race([line(/still starting/), exit.then((code) => `exit ${code}: ${state.err}`)]), 'line', state.err);
-        state.child.kill('SIGINT');
+        interrupt(state.child);
         assert.equal(await exit, 130, state.err);
+        assert.deepEqual(runsLines(), journal);
+        assert.deepEqual(calls('cancel'), []);
         assert.match(state.err, new RegExp(`hb: SIGINT received; run ${UUID} is still starting and keeps going; nothing cancelled; wait again with: hb run --wait ${UUID} --as claude:wait`));
         assert.ok(!fs.existsSync(path.join(artifacts, 'run-record.json')), 'nothing is recorded');
         assert.equal(runsLines().filter((l) => l.run === UUID && l.verdict).length, 0);
@@ -690,12 +694,16 @@ beforeEach(() => {
       fs.mkdirSync(path.dirname(decoy), { recursive: true });
       fs.writeFileSync(decoy, JSON.stringify({ release: 'test', baseline: '0'.repeat(40) }));
       runs([{ id: UUID, workflow_name: 'hornbook-selftest', status: 'running', metadata: {}, transcript_path: undefined, checkout_baseline: { commit: baseline } }]);
+      const journal = runsLines();
       const { state, exit, line } = watched(['--wait', UUID, '--as', 'claude:wait'], cwd);
       try {
         assert.equal(await Promise.race([line(/still starting/), exit.then((code) => `exit ${code}: ${state.err}`)]), 'line', state.err);
         assert.doesNotMatch(state.err, /mismatched baseline/, 'the working-directory-relative decoy is never read');
-        state.child.kill('SIGINT');
+        interrupt(state.child);
         assert.equal(await exit, 130, state.err);
+        assert.deepEqual(runsLines(), journal);
+        assert.deepEqual(calls('cancel'), []);
+        assert.match(state.err, /SIGINT received; .*still starting and keeps going; nothing cancelled/);
       } finally { state.child.kill(); await exit; }
     });
 

@@ -1,13 +1,14 @@
 // The Workflows view of hb ui (DH-1229): the selected project's runs and their step graphs, read-only.
 // Recorded history comes from the project's own run journal (runs.jsonl, either folder name) and the run records its rows
 // name; live status, workflow definitions and events come from the selected loopback Archon console through GETs only:
-// /api/health, /api/codebases, /api/dashboard/runs (scoped to the checkout's codebase) and /api/workflows/runs/<id>, plus
+// /api/health, /api/project/list (formerly /api/codebases), /api/dashboard/runs (scoped to the checkout's codebase) and /api/workflows/runs/<id>, plus
 // /api/workflows?cwd=<codebase path> for the definition. A run is drawn only when its workflow source origin proves it
 // belongs to this checkout (src/report.mjs's rule); every request is bounded and stays on the console's own origin.
 import { completedBinding, runModel, stepName } from './ui-run-model.mjs';
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { operatorCli } from './archon-cli.mjs';
 import { isLegacyEngine } from './archon-home.mjs';
 import { checkoutOf, normPath, runOwner } from './report.mjs';
 import { readRunJournal, runJournalRows, runRecordReader } from './runs.mjs';
@@ -172,15 +173,18 @@ export async function liveRuns(project, ctx, journal) {
   const reader = consoleReader(ctx.consoleUrl, ctx);
   live.reader = reader;
   const fail = (source, e) => { live.unavailable.push({ source, reason: e.message }); return live; };
+  let projectList;
   try {
     const health = await reader.get('/api/health');
+    projectList = operatorCli(health?.version);
     if (isLegacyEngine(health?.version) && health?.version) { live.legacy = true; return live; }
   } catch (e) { return fail('Archon health', e); }
   const checkout = checkoutOf(project.dir);
   try {
-    const all = await reader.get('/api/codebases');
+    const all = projectList ? (await reader.get('/api/project/list'))?.projects : await reader.get('/api/codebases');
     if (!Array.isArray(all)) throw new Error('its codebase list is unreadable');
-    live.codebases = all.filter((c) => isObject(c) && typeof c.id === 'string' && typeof c.default_cwd === 'string' && samePath(c.default_cwd, checkout));
+    const rows = projectList ? all.map(p => ({ id: p?.id, default_cwd: p?.path })) : all;
+    live.codebases = rows.filter((c) => isObject(c) && typeof c.id === 'string' && typeof c.default_cwd === 'string' && samePath(c.default_cwd, checkout));
   } catch (e) { return fail('Archon codebase list', e); }
   if (!live.codebases.length) { live.unavailable.push({ source: 'Archon codebase list', reason: NO_CODEBASE }); return live; }
   for (const codebase of live.codebases.slice(0, 3)) {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 import { registerProviders } from '../src/archon.mjs';
-import { providerGap, providerPlan, toolPath } from '../src/tools.mjs';
+import { providerGap, toolPath } from '../src/tools.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -19,6 +19,7 @@ function receipt(dir, id, protocol) {
 
 test('registration adds missing providers together in the pinned 0.20 home', () => {
   receipt(home, 'pi', 8);
+  receipt(home, 'claude', 6);
   const added = [];
   registerProviders(TEST_TMP, release, version, bin, (file, args, { env }) => {
     assert.equal(file, bin);
@@ -28,7 +29,7 @@ test('registration adds missing providers together in the pinned 0.20 home', () 
   assert.deepEqual(added, ['claude', 'codex']);
 });
 
-test('preflight requires protocol 8 receipts in the selected home and installation repairs stale ones', () => {
+test('preflight requires protocol 8 receipts in the selected home', () => {
   const env = { ...process.env, ARCHON_HOME: path.join(TEST_TMP, 'other') };
   const dir = path.join(env.ARCHON_HOME, 'hornbook-engines', version);
   receipt(dir, 'claude', 8);
@@ -37,6 +38,4 @@ test('preflight requires protocol 8 receipts in the selected home and installati
   assert.deepEqual(providerGap(TEST_TMP, release, env)?.missing, ['codex']);
   receipt(dir, 'codex', 8);
   assert.equal(providerGap(TEST_TMP, release, env), null);
-  receipt(home, 'claude', 6);
-  assert.ok(providerPlan(TEST_TMP, release, version).add.includes('claude'));
 });

@@ -384,7 +384,7 @@ export function liveSessionLines(sessions) {
 // Commands that only read, and the run forms that wait for, check or cancel a run: they run unoriented, after the
 // notice. Every other command writes and refuses, among them a check that confirms a proposal (--digest), settles or
 // closes an integration (--reconcile, --close), and the forms that resume, adopt or recover a run: hb start, which
-// orients the session, is always allowed. hb events counts as a read: it writes only its consumer's own bookmark.
+// orients the session, is always allowed. Except for listener changes, hb events counts as a read: it writes only its consumer's own bookmark.
 // hb monitor status reads too (DH-1610); hb monitor start and stop write.
 const READS = new Set(['brief', 'watch', 'events', 'start', 'report', 'doctor', 'guide', 'help', 'version', 'diff', 'extract', 'validate', 'outdated', 'runs', 'metrics', 'profile', 'ui', 'changes', 'projects', 'suggestions', 'update', 'promote', 'soak', 'cut', 'acceptance']);
 const TASK_READS = new Set(['list', 'show', 'status', 'who', 'history', 'groom', 'brief', 'start', 'next-step', 'help', 'sizes', 'report', 'path-ownership', 'findings', 'integration-check', 'jev-check', 'recheck-target', 'verify', 'reads']);
@@ -393,6 +393,7 @@ export function readsOnly(cmd, args, opts = {}) {
     const [sub, ...rest] = args;
     return !sub || opts.help || TASK_READS.has(sub) || (sub === 'record' && rest.includes('--example')) || (sub === 'next' && rest.includes('--parallel')) || (sub === 'evidence' && !rest.includes('--file')) || rest.includes('--dry-run');
   }
+  if (cmd === 'events' && args[0] === 'listen') return args[1] === 'status' || !!opts.help;
   if (READS.has(cmd) || opts.help || opts.version) return true;
   if (cmd === 'run') return !!opts.preflight || opts.wait !== undefined || opts.cancel !== undefined || (opts.check !== undefined && !opts.digest && !opts.reconcile && !opts.close);
   if (cmd === 'lane') return args[0] === 'status';

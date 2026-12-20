@@ -5,7 +5,7 @@ import { claimWake } from './project-events.mjs';
 
 export const NOTICE = 'Local work needs attention. Read project events.';
 
-function actionable({ kind, state }) {
+export function actionable({ kind, state }) {
   return kind === 'needs' ||
     (kind === 'run' && (state === 'paused' || TERMINAL_RUN.includes(state))) ||
     (kind === 'lane' && ['checks passed', 'checks failed', 'check interrupted'].includes(state));

@@ -256,3 +256,37 @@ export async function claimWake(project, consumer, actionable, remaining) {
   }
   return false;
 }
+
+// A listener reserves no wake cursor. The unread feed itself survives a lost queue receipt.
+export function listenerFeed(project, consumer) {
+  const { dir, feed, cursor } = monitorOf(project, consumer);
+  return {
+    file: path.join(dir, 'listeners', path.basename(cursor)),
+    initialize() {
+      ensure(dir);
+      const size = sizeOf(feed);
+      if (!readBookmark(cursor, size)) writeBookmark(dir, feed, cursor, page(feed, null, size, 0).next, null);
+    },
+    pending(actionable, checked) {
+      const size = sizeOf(feed);
+      const start = readBookmark(cursor, size)?.offset ?? 0;
+      let found = false;
+      const end = scan(feed, Math.max(start, checked <= size ? checked : 0), size, false, event => {
+        found ||= actionable(event);
+      });
+      return { found, end };
+    },
+    drain(end, receive) {
+      if (end > sizeOf(feed)) throw new Error('event feed changed during delivery');
+      let bookmark = readBookmark(cursor, sizeOf(feed)) ?? { offset: 0, seq: 0 };
+      while (bookmark.offset < end) {
+        const { events, next } = page(feed, bookmark, end, PAGE);
+        if (next.offset <= bookmark.offset) throw new Error('incomplete listener page');
+        if (events.length && receive(events) !== true) return false;
+        if (!writeBookmark(dir, feed, cursor, next)) return false;
+        bookmark = next;
+      }
+      return true;
+    },
+  };
+}

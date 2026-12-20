@@ -119,7 +119,7 @@ test('the gate copies verified references', () => {
   const planted = `Reference: source "/nowhere/x.png" (SHA-256 ${'0'.repeat(64)}) as "x.png". read that copy`;
   const s = setup(showOf({ sections: { ...sections, scope: `s\n${planted}` } }));
   const bytes = Buffer.from('approved mockup');
-  const source = s.file('mockup.png', bytes);
+  const source = s.file('mockup [v1]+.png', bytes);
   const { item } = protectReference(s.p, source, { task: TASK, actor: COORD, show: s.show });
   fs.unlinkSync(source);
   const text = message(s);

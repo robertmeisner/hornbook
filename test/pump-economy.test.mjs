@@ -6,10 +6,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { launchingTasks, pumpCycle, pumpStartEnv, reexecPump } from '../src/pump.mjs';
+import { launchingTasks, projectIo, pumpCycle, pumpStartEnv, reexecPump } from '../src/pump.mjs';
 import { reexecContinuous } from '../src/pump-continuous.mjs';
 import { economyOptions, poolWaiting } from '../src/pump-economy.mjs';
 import { statePath } from '../src/names.mjs';
+import { makeReady, refine, setup, task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-14T12:00:00Z');
@@ -190,4 +191,79 @@ test('economy applies only to its own launches and keeps claim and groom markers
   assert.deepEqual(env, { PATH: '/bin' });
   assert.equal(pumpStartEnv('hornbook-task', undefined, env), undefined);
   assert.deepEqual(pumpStartEnv('hornbook-task', undefined, { ...env, HB_AGENT_POOL_ECONOMY: '1' }), env);
+});
+
+const queue = ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6'];
+function readyQueue(fixes, prepare) {
+  const { project } = setup(queue.length);
+  const owner = { as: 'human:robert' };
+  task(project, ['set', 'parallel.max', '12'], owner);
+  task(project, ['set', 'fastLane', '{"enabled":true}'], owner);
+  prepare?.(project);
+  for (const id of queue) {
+    if (!fixes.includes(id)) makeReady(project, id);
+    else {
+      task(project, ['fast-lane', id, '--attest', 'observable'], { as: 'claude:coord' });
+      task(project, ['ready', id, '--channel', 'approved'], owner);
+    }
+  }
+  return projectIo(project, ACTOR, POOL);
+}
+
+for (const fixesFirst of [true, false]) {
+  test(`READY passes five ${fixesFirst ? 'occupied fixes' : 'queued builds'} in one proposal`, async (t) => {
+    const fixes = fixesFirst ? queue.slice(0, 5) : ['DH-6'];
+    const ledger = readyQueue(fixes);
+    const ordinary = ledger.propose(5);
+    assert.deepEqual(ordinary.ids, queue.slice(0, 5));
+    assert.equal(ordinary.free, 12);
+    const runs = fixesFirst ? [run('fix', 'task', 'F')] : [];
+    for (const full of [true, false]) {
+      const requests = [];
+      const p = fake({ runs, fastLane: [...fixes, 'F'], dir: full ? pool('build', 'small-fix') : fixesFirst ? pool() : pool('build'),
+        more: { propose(n, places) {
+          const answer = ledger.propose(n, places);
+          requests.push({ n, ids: answer.ids });
+          return answer;
+        } } });
+      await p.cycle();
+      t.diagnostic(JSON.stringify({ full, requests, actions: p.actions() }));
+      assert.equal(requests.length, 1, p.lines.join('\n'));
+      assert.equal(requests[0].n, 5);
+      assert.deepEqual(p.actions(), full ? [] : ['claim DH-6', 'start hornbook-task DH-6']);
+      assert.deepEqual(requests[0].ids, full ? [] : ['DH-6']);
+    }
+  });
+}
+
+test('a waiter arriving during claim leaves the claim for recovery', async () => {
+  const claimed = [];
+  const p = fake({ ready: ['A'], more: {
+    claim(id) { claimed.push(id); return 'receipt'; },
+    poolWaiting: () => claimed.length ? ['build'] : [],
+  } });
+  await p.cycle();
+  assert.deepEqual(claimed, ['A']);
+  assert.deepEqual(p.actions(), []);
+});
+
+test('READY limits selected roles while preserving holds, dependencies, conflicts and quota', async () => {
+  const ledger = readyQueue(['DH-1', 'DH-2', 'DH-6'], (project) => {
+    refine(project, 'DH-2', 'claude:coord', { path: 'src/dh-3/file' });
+    refine(project, 'DH-4', 'claude:coord', { dependencies: '[DH-5]' });
+    refine(project, 'DH-5', 'claude:coord', { path: 'src/dh-3/other' });
+  });
+  task(ledger.project, ['start-hold', 'DH-6', '--reason', 'wait'], { as: 'claude:coord' });
+  const p = fake({ fastLane: ['DH-1', 'DH-2', 'DH-6'], more: { propose: ledger.propose } });
+  await p.cycle();
+  assert.ok(p.lines.some(l => l.includes('DH-6 is READY and held')), p.lines.join('\n'));
+  assert.ok(p.lines.some(l => l.includes('DH-4 is READY and waits')), p.lines.join('\n'));
+  assert.deepEqual(p.actions(), ['claim DH-5', 'start hornbook-task DH-5', 'claim DH-1', 'start hornbook-task DH-1']);
+  const stopped = fake({ more: { propose: ledger.propose, quota: () => ({
+    readings: [{ account: 'claude', atLimit: true, remainingPercent: 0, reset: '2026-12-15T00:00:00Z' }],
+    workflows: { 'hornbook-task': ['claude'] },
+  }) } });
+  await stopped.cycle();
+  assert.deepEqual(stopped.actions(), []);
+  assert.ok(stopped.lines.some(l => l.startsWith('quota: ')));
 });

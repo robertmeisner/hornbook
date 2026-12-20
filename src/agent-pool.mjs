@@ -12,7 +12,7 @@ import { argsResume, codexAccount, codexSession, continueProblem } from './agent
 
 export const POOL_ROLES = ['build', 'small-fix', 'review', 'refine'];
 export const POOL_ENV = {
-  setting: 'HB_AGENT_POOL', dir: 'HB_AGENT_POOL_DIR', workflow: 'HB_AGENT_POOL_WORKFLOW',
+  economy: 'HB_AGENT_POOL_ECONOMY', setting: 'HB_AGENT_POOL', dir: 'HB_AGENT_POOL_DIR', workflow: 'HB_AGENT_POOL_WORKFLOW',
   fastLane: 'HB_AGENT_POOL_FAST_LANE', artifacts: 'HB_AGENT_POOL_ARTIFACTS', firstOutput: 'HB_AGENT_POOL_FIRST_OUTPUT_MS',
 };
 // Archon's first-output limit for a Claude step, and the largest delay a timer takes (a larger one fires at once).
@@ -237,8 +237,11 @@ export async function agentPoolMain([provider, real, ...args], env = process.env
   // DH-2265: a Codex app-server's session request is read (and, with agentPool.continue.codex, may be rewritten into a
   // fork of another run's idle session); every other agent's start is read from its command line.
   const carry = setting.continue?.codex;
+  // Admission still defaults to build when the task lookup failed. Reuse requires a known lane.
+  const key = { workflow: env[POOL_ENV.workflow] ?? '', step: node, run, account: codexAccount(own),
+    role: role === 'build' && env[POOL_ENV.fastLane] !== '' ? null : role };
   const session = provider === 'codex' && args[0] === 'app-server'
-    ? codexSession({ dir, limits: carry, key: { workflow: env[POOL_ENV.workflow] ?? '', step: node, run, account: codexAccount(own) }, takenAt })
+    ? codexSession({ dir, limits: carry, economy: env[POOL_ENV.economy] === '1', key, takenAt })
     : null;
   const result = await runReal(real, args, own, {
     limit: provider === 'claude' ? (Number.isInteger(limit) && limit > 0 ? Math.min(limit, MAX_TIMER_MS) : 180000) : 0,

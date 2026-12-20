@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { launchingTasks, pumpCycle, reexecPump } from '../src/pump.mjs';
+import { launchingTasks, pumpCycle, pumpStartEnv, reexecPump } from '../src/pump.mjs';
 import { reexecContinuous } from '../src/pump-continuous.mjs';
 import { economyOptions, poolWaiting } from '../src/pump-economy.mjs';
 import { statePath } from '../src/names.mjs';
@@ -179,4 +179,15 @@ test('the economy options', async () => {
     assert.ok(a.includes('--economy') && a.includes('--land'), a.join(' '));
     assert.ok(!a.includes('--builds') && !a.includes('--grooms'), a.join(' '));
   }
+});
+
+test('economy applies only to its own launches and keeps claim and groom markers', () => {
+  const env = { PATH: '/bin' };
+  assert.deepEqual(pumpStartEnv('hornbook-task', 'r1', env, POOL),
+    { PATH: '/bin', HB_PUMP_CLAIM_RECEIPT: 'r1', HB_AGENT_POOL_ECONOMY: '1' });
+  assert.deepEqual(pumpStartEnv('hornbook-groom', undefined, env, POOL),
+    { PATH: '/bin', HB_PUMP_GROOM: '1', HB_AGENT_POOL_ECONOMY: '1' });
+  assert.deepEqual(env, { PATH: '/bin' });
+  assert.equal(pumpStartEnv('hornbook-task', undefined, env), undefined);
+  assert.deepEqual(pumpStartEnv('hornbook-task', undefined, { ...env, HB_AGENT_POOL_ECONOMY: '1' }), env);
 });

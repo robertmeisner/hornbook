@@ -218,10 +218,11 @@ export function agentPoolEnv(project, env, { workflow, fastLane, artifacts, rtk,
   const real = { claude, ...(env.CODEX_BIN_PATH && { codex: env.CODEX_BIN_PATH }) };
   const dir = hbShimDir(env, { rtk, agents: real, ...shimOptions });
   const shim = (provider) => path.join(dir, agentShimName(provider, real[provider]));
+  const lane = typeof fastLane === 'function' ? fastLane() : fastLane;
   return {
     ...env, CLAUDE_BIN_PATH: shim('claude'), ...(real.codex && { CODEX_BIN_PATH: shim('codex') }),
     [POOL_ENV.setting]: JSON.stringify(setting), [POOL_ENV.dir]: path.join(commonDir(project) ?? path.join(project, '.git'), 'hb', 'agent-pool'),
-    [POOL_ENV.workflow]: workflow ?? '', [POOL_ENV.fastLane]: (typeof fastLane === 'function' ? fastLane() : fastLane) ? '1' : '',
+    [POOL_ENV.workflow]: workflow ?? '', [POOL_ENV.fastLane]: lane ? '1' : lane == null && env[POOL_ENV.economy] === '1' ? 'unknown' : '',
     [POOL_ENV.artifacts]: artifacts ?? '', [POOL_ENV.firstOutput]: env[FIRST_OUTPUT] || '180000', [FIRST_OUTPUT]: String(MAX_TIMER_MS),
   };
 }

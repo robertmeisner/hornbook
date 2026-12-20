@@ -383,7 +383,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Which declines count](guide/groom-declines.md#which-declines-count)
   - [What the groom does with them](guide/groom-declines.md#what-the-groom-does-with-them)
   - [What it leaves alone](guide/groom-declines.md#what-it-leaves-alone)
-- [`guide/agent-pool-continue.md`](guide/agent-pool-continue.md): With `agentPool.continue`, a pooled Codex agent can pick up another run's recent, short conversation of the same workflow step, so the earlier text is read at the provider's cached price instead of the full price a fresh start pays.
+- [`guide/agent-pool-continue.md`](guide/agent-pool-continue.md): With `agentPool.continue`, a pooled Codex agent can pick up another run's recent, short conversation of the same workflow step. A fork copies history and does not guarantee a cache hit.
   - [The setting](guide/agent-pool-continue.md#the-setting)
   - [How a conversation is carried](guide/agent-pool-continue.md#how-a-conversation-is-carried)
   - [What the wrapper changes](guide/agent-pool-continue.md#what-the-wrapper-changes)

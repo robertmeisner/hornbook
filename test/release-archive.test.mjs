@@ -34,7 +34,7 @@ test('refuses incomplete npm payloads and reports compiler failures without chec
     fs.writeFileSync(file, 'export {}');
   }
   fails(native, /incomplete.*bin\/hb.mjs/i);
-  fs.writeFileSync(path.join(TEST_TMP, 'bin/hb.mjs'), 'export {}');
+  fs.writeFileSync(path.join(TEST_TMP, 'bin/hb.mjs'), "import './hb-gates.mjs';");
   const stub = path.join(TEST_TMP, 'compiler.cjs');
   fs.writeFileSync(stub, `
     const cp = require('node:child_process');
@@ -47,5 +47,7 @@ test('refuses incomplete npm payloads and reports compiler failures without chec
     };
     require('node:module').syncBuiltinESMExports();
   `);
+  fails(native, /hb-gates\.mjs/, { args: ['--require', stub] });
+  fs.writeFileSync(path.join(TEST_TMP, 'bin/hb-gates.mjs'), 'export {}');
   fails(native, /fixture compiler failed/, { args: ['--require', stub] });
 });

@@ -43,18 +43,34 @@ test('the boundary probe refuses a host without /proc/self/fd', (t) => {
   assert.throws(() => probeBoundary(), /requires \/proc\/self\/fd/);
 });
 
+// Windows reports writable files as 0666 even when the fixture requested 0700.
+function modelTrustedMode(t, trusted) {
+  const stat = fs.statSync;
+  const mock = t.mock.method(fs, 'statSync', (file, options) => {
+    const stats = stat(file, options);
+    if (file === trusted && stats?.isFile() && !options?.bigint) {
+      stats.mode = (stats.mode & ~0o777) | 0o700;
+    }
+    return stats;
+  });
+  t.after(() => mock.mock.restore());
+}
+
 test('Windows fixture permissions apply only to the selected regular executable', (t) => {
-  const trusted = file(bin, 'windows-claude', '#!/bin/sh\n');
+  const trusted = file(scratch('windows'), 'claude', '#!/bin/sh\n');
   // Keep X_OK on POSIX while reproducing the writable bits Windows reports.
   fs.chmodSync(trusted, 0o777);
   const stat = fs.statSync;
   const original = stat(trusted).mode;
   const env = { [CLAUDE_BIN_VAR]: trusted };
   assert.match(admit({ env }).reason, /only its owner can modify/);
+  modelTrustedMode(t, trusted);
   const ready = admit({ env });
   assert.equal(ready.available, true, ready.reason);
   assert.equal(fs.statSync(trusted).mode & 0o777, 0o700);
-  assert.equal(fs.statSync(standIn).mode, stat(standIn).mode);
+  const unrelated = file(bin, 'unrelated', 'fixture');
+  fs.chmodSync(unrelated, 0o777);
+  assert.equal(fs.statSync(unrelated).mode, stat(unrelated).mode);
   assert.equal(fs.statSync(bin).mode, stat(bin).mode);
   assert.throws(() => fs.statSync(path.join(bin, 'absent')), { code: 'ENOENT' });
   assert.match(admit({ env, enforce: () => false }).reason, /namespace and read-only mount checks failed/);
@@ -64,7 +80,8 @@ test('Windows fixture permissions apply only to the selected regular executable'
   });
 });
 
-test('a dedicated key and a trusted executable admit the Claude route; each unsafe setup is refused without key text', () => {
+test('a dedicated key and a trusted executable admit the Claude route; each unsafe setup is refused without key text', (t) => {
+  if (process.platform === 'win32') modelTrustedMode(t, standIn);
   const open = file(bin, 'open-claude', '#!/bin/sh\n'); fs.chmodSync(open, 0o770);
   const refusals = [
     ['a missing key', { env: { [KEY_VAR]: undefined } }, /set HB_STEP_BOUNDARY_ANTHROPIC_API_KEY/],
@@ -412,6 +429,7 @@ function claudeProject() {
 
 test('doctor, preflight and a launch give one reason for a ready setup, a missing key and an invalid executable', (t) => {
   const { project, env } = claudeProject();
+  if (process.platform === 'win32') modelTrustedMode(t, standIn);
   const ready = { ...env, ...baseEnv };
   const seam = { pinned, enforce: () => true, platform: 'linux-x64' };
   const probe = { onPath: () => false, auth: () => ({ claude: false, codex: false }), plugins: () => [], claude: () => ({}), codexTrusted: () => false, jevLauncher: () => null, toolInstalled: () => false, local: () => ({ entries: [], skipped: [] }) };

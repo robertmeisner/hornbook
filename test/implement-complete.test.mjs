@@ -286,7 +286,8 @@ test('the stop check runs the quick tier and then the afterFix tier, never the f
   const scratch = path.join(dir, "implementer's checks");
   fs.mkdirSync(scratch);
   const marks = path.join(scratch, 'tier-marks');
-  const mark = (letter, code = 0) => `node -e "require('fs').appendFileSync('${marks}', '${letter}'); process.exit(${code})"`;
+  const marker = "require('node:fs').appendFileSync(process.argv[1], process.argv[2]); process.exitCode = Number(process.argv[3])";
+  const mark = (letter, code = 0) => `node -e "${marker}" "${marks}" ${letter} ${code}`;
   const setTiers = (afterFix, full = mark('F')) => fs.writeFileSync(tiers, JSON.stringify({ quick: { test: mark('Q') }, full: { test: full }, ...(afterFix && { afterFix: { test: afterFix } }), singleTest: ['node', '{test}'] }));
   const stop = () => {
     clear();

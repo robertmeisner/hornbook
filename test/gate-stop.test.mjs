@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { processStart } from '../components/workflows/.shared/heavy-checks.mjs';
+import { lockDirectory, processStart, slotName } from '../components/workflows/.shared/heavy-checks.mjs';
 import { endTree } from '../components/backlog/lib/process-tree.mjs';
 import { endRecordedPid } from './started-pid.mjs';
 import { gateRepo } from './jev-helpers.mjs';
@@ -71,7 +71,7 @@ function fixture(mode, name) {
   const file = path.join(dir, 'pid');
   const command = `"${process.execPath}" "${check}" ${mode} "${file}"`;
   fs.writeFileSync(path.join(repo, SHARED, 'checks.json'), JSON.stringify({ test: command }));
-  return { repo, out, file, results: path.join(out, 'checks.json') };
+  return { repo, out, file, env: process.env, results: path.join(out, 'checks.json') };
 }
 const startGate = (f, { detached = !WINDOWS, env, cmd = process.execPath, args = [GATE, 'checks', f.out] } = {}) =>
   spawn(cmd, args, { cwd: f.repo, env, stdio: ['pipe', 'ignore', 'ignore'], detached, windowsHide: true });
@@ -231,13 +231,23 @@ setTimeout(() => {}, 120000);
 });
 
 test('with no stop, the gate waits for its check and writes the result', async () => {
+  const interrupted = fixture('tree', 'interrupted');
   const f = fixture('none', 'e');
+  const prior = lockDirectory(interrupted.env);
+  assert.notEqual(prior, lockDirectory(f.env), 'independent gates must not share slots');
+  assert.notEqual(prior, lockDirectory());
+  fs.mkdirSync(prior, { recursive: true });
+  const slot = path.join(prior, slotName(1));
+  const evidence = JSON.stringify({ version: 1, slot: 1, pid: 2147483647, start: null, project: interrupted.repo, run: 'stopped' });
+  fs.writeFileSync(slot, evidence, { flag: 'wx' });
   fs.writeFileSync(path.join(f.repo, SHARED, 'checks.json'), JSON.stringify({ test: `"${process.execPath}" -e "process.exit(0)"` }));
   const gate = startGate(f, { detached: false });
   const { code } = await exited(gate);
   assert.equal(code, 0);
   const [r] = JSON.parse(fs.readFileSync(f.results, 'utf8'));
   assert.equal(r.exitCode, 0);
+  assert.ok(fs.existsSync(lockDirectory(f.env)), 'healthy gate used its own store');
+  assert.equal(fs.readFileSync(slot, 'utf8'), evidence);
 });
 
 describe('check supervisor grace', { skip: !['linux', 'darwin'].includes(process.platform) && 'requires the process-group supervisor' }, () => {

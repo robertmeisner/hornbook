@@ -495,7 +495,13 @@ test('Done, last 24 hours lists the failed attempts under the finished tasks: ta
   const ownRuns = async () => ({ runs: [{ id: runId(9), workflow_name: 'hornbook-task', status: 'running', started_at: iso(-MIN) }] });
   const read = async () => ({ tasks: ['DH-1', 'DH-2', 'DH-3'].map((id) => ({ id, title: `Title ${id}` })) });
   const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0, ownRuns }, projects: [project], read, metrics: noMetrics });
-  assert.match(body.split('<ul class="ov-cards">')[0], /href="#failed-attempts"[^>]*>3 open failed attempts/);
+  const all = await OVERVIEW_VIEW.route({ parts: ['overview'], ctx: { now: T0, ownRuns }, projects: [project], read, metrics: noMetrics });
+  for (const page of [body, all]) {
+    assert.match(page.split('<ul class="ov-cards">')[0], /href="#failed-attempts"[^>]*>3 open failed attempts/);
+    assert.equal(cards(page).length, 1);
+    assert.equal(page.match(/<strong>Open<\/strong>/g)?.length, 3);
+    assert.ok(section(page, 'ov-running').includes(runId(9)));
+  }
   const landed = section(body, 'ov-done');
   assert.match(landed, /<h2>Done, last 24 hours <span class="badge">1<\/span><span class="badge ov-failed-badge">5 failed · 3 open<\/span><\/h2>/, 'the heading counts finished tasks and failed attempts apart');
   assert.deepEqual(rows(landed).map((r) => text(r[0])), ['DH-1'], 'the finished task keeps its own row');

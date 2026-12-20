@@ -24,7 +24,10 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
   const args = [path.basename(process.argv[1]), ...process.argv.slice(2)];
   const key = (x) => (process.platform === 'win32' ? path.resolve(x).toLowerCase() : path.resolve(x));
   const blocks = () => execFileSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8', windowsHide: true }).split(/\\n\\n/).filter(Boolean);
-  if (args[0] === 'workflow' && args[1] === 'runs') { process.stdout.write(fs.readFileSync(path.join(root, 'runs.json'), 'utf8')); process.exit(0); }
+  if (args[0] === 'workflow' && args[1] === 'runs') {
+    require('node:assert/strict').deepEqual(args.slice(2), ['--limit', '100000', '--json']);
+    process.stdout.write(fs.readFileSync(path.join(root, 'runs.json'), 'utf8')); process.exit(0);
+  }
   if (args[0] === 'workflow' && args[1] === 'abandon') {
     fs.appendFileSync(path.join(root, 'calls.jsonl'), JSON.stringify(args) + '\\n');
     if (fs.existsSync(path.join(root, 'abandon-refuses'))) { process.stderr.write('abandon refused by the fake\\n'); process.exit(1); }

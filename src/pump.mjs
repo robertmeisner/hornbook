@@ -1959,10 +1959,17 @@ export function proposalOf(reply) {
 
 // The pump's READY write; --unless-held goes last, so an older task script that lacks it records nothing (DH-2160).
 export const readyArgs = (id, version, channel, actor) => ['ready', id, '--channel', channel, '--expect-version', version, '--as', actor, '--json', '--unless-held'];
-// The environment of a pump start: a build carries its claim receipt, and a groom the marker that has its launch check
-// the task still waits for a groom (DH-2241). Undefined when neither applies, so the start inherits this one's.
-export const pumpStartEnv = (workflow, receipt, env = process.env) => receipt || workflow === 'hornbook-groom'
-  ? { ...env, ...(receipt && { HB_PUMP_CLAIM_RECEIPT: receipt }), ...(workflow === 'hornbook-groom' && { HB_PUMP_GROOM: '1' }) } : undefined;
+// Keep economy local to this launch, including starts without a claim receipt.
+export function pumpStartEnv(workflow, receipt, env = process.env, economy) {
+  const groom = workflow === 'hornbook-groom';
+  if (!receipt && !groom && !economy && !('HB_AGENT_POOL_ECONOMY' in env)) return undefined;
+  const launch = { ...env };
+  if (receipt) launch.HB_PUMP_CLAIM_RECEIPT = receipt;
+  if (groom) launch.HB_PUMP_GROOM = '1';
+  if (economy) launch.HB_AGENT_POOL_ECONOMY = '1';
+  else delete launch.HB_AGENT_POOL_ECONOMY;
+  return launch;
+}
 export const startArgs = (workflow, task, actor, profile, subject) => ['run', workflow, ...(task === undefined ? [] : ['--task', task]), '--as', actor, ...(workflow === 'hornbook-adjudicate' ? ['--subject', subject ?? 'task'] : workflow === 'hornbook-recheck' ? ['--subject', 'code'] : []), ...(profile === undefined ? [] : ['--profile', profile])];
 // The arguments of the pump's start: startArgs and --json, so a launch with nothing to do answers by status (DH-2246).
 export const pumpLaunchArgs = (...a) => [...startArgs(...a), '--json'];
@@ -1989,7 +1996,7 @@ function backlogReader(project) {
   };
 }
 
-export function projectIo(project, actor) {
+export function projectIo(project, actor, economy) {
   const readBacklog = backlogReader(project);
   const show = (id) => ['show', id, '--no-fetch', '--json'];
   // Use effective holders after handover, falling back to file fields for older scripts.
@@ -2097,12 +2104,12 @@ export function projectIo(project, actor) {
     },
     // An explicit profile goes to every fresh run's own hb run; a run that exists keeps the one it started with.
     async start(workflow, task, receipt, profile, subject, onSpawn) {
-      const r = await hb(runAsync, pumpLaunchArgs(workflow, task, actor, profile, subject), 10 * 60000, pumpStartEnv(workflow, receipt), onSpawn);
+      const r = await hb(runAsync, pumpLaunchArgs(workflow, task, actor, profile, subject), 10 * 60000, pumpStartEnv(workflow, receipt, process.env, economy), onSpawn);
       return pumpStartResult(r);
     },
     // The preflight of a start a workflow plugin refusal stopped (DH-2197): the same arguments, profile and claim receipt.
     async probe(workflow, task, receipt, profile, subject) {
-      const r = await hb(runAsync, [...startArgs(workflow, task, actor, profile, subject), '--preflight'], 10 * 60000, pumpStartEnv(workflow, receipt));
+      const r = await hb(runAsync, [...startArgs(workflow, task, actor, profile, subject), '--preflight'], 10 * 60000, pumpStartEnv(workflow, receipt, process.env, economy));
       return pumpProbeResult(r);
     },
     propose(n) {
@@ -2317,7 +2324,7 @@ export function pumpSleep(ms, wake) {
 // cycle after the first it hands over to a new pump, with the cycles left, when the active release, the hb code or an
 // economy pump's agent pool caps changed, and returns without waiting for it.
 export async function pump(project, actor, {
-  builds, grooms = GROOMS, total, economy, cycles = CYCLES, once = false, profile, land = false, lane, intervalMs = 60000, io = projectIo(project, actor), lock = pumpLock, env = process.env,
+  builds, grooms = GROOMS, total, economy, cycles = CYCLES, once = false, profile, land = false, lane, intervalMs = 60000, io = projectIo(project, actor, economy), lock = pumpLock, env = process.env,
   say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = pumpSleep,
   drift = () => hbState(project, { economy }), reexec = (args) => reexecPump(project, args), now = Date.now,
 } = {}) {

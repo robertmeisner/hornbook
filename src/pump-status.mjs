@@ -92,7 +92,7 @@ function tap(fn, self, args, ok, fail = () => {}) {
 export function observePump(project, actor, options = {}) {
   // An explicit --profile judges holds and pacing on that profile's own route and account (DH-1593).
   const env = options.env ?? process.env;
-  const io = options.io ?? profileAdmission(projectIo(project, actor), project, options.profile, { env });
+  const io = options.io ?? profileAdmission(projectIo(project, actor, options.economy), project, options.profile, { env });
   const lock = options.lock ?? pumpLock;
   // An economy pump's reader also reads the agent pool caps, so the hand-over agrees with pump()'s own check (DH-2254).
   const drift = options.drift ?? (() => hbState(project, { economy: options.economy }));

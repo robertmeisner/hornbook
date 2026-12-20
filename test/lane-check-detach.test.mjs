@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -48,10 +48,14 @@ function wait(file, present) {
 }
 
 function launch(p, env = {}) {
-  return new Promise(resolve => {
-    execFile(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', p.project],
-      { timeout: 45000, windowsHide: true, env: { ...process.env, ...env } },
-      (error, stdout, stderr) => resolve({ status: error ? error.code : 0, stdout, stderr }));
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', p.project],
+      { timeout: 45000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
+    let stdout = '', stderr = '';
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    child.once('error', reject);
+    child.once('close', (status, signal) => resolve({ status, signal, stdout, stderr }));
   });
 }
 

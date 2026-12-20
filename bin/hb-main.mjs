@@ -1433,6 +1433,12 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // DH-1595: the project event feed, read from this consumer's own bookmark; writes only that bookmark.
     async events() {
       const [sub, ...rest] = args;
+      if (sub === 'listen') {
+        if (rest.length !== 1 || !opts.as || Object.keys(opts).some(k => !['project', 'as', 'json'].includes(k)))
+          throw new Error(`usage: ${HELP.events}`);
+        const { listenerControl } = await import('../src/event-listener.mjs');
+        return show(await listenerControl(project, opts.as, rest[0]));
+      }
       if (!['read', 'wait', 'wake'].includes(sub) || rest.length) throw new Error(`usage: ${HELP.events}`);
       // The bookmark moves only once stdout has taken the page, so a closed chat or a failed write leaves it unread.
       const out = (text) => new Promise((resolve, reject) => process.stdout.write(text, (e) => (e ? reject(e) : resolve())));

@@ -314,6 +314,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     NEEDS COORDINATOR, and exits 0 when no run is running, pending or paused, or after --max minutes, always
     ending with RESULT: settled|needs-coordinator <ids>|active <ids>|unreadable; only settled means done;
     a run parked with hb run --park prints PARKED, leaves the wait and ends settled <n> parked
+  events listen start|status|stop --as host:name
+    register one agent, check host attachment and recovery, or stop listening without changing the pump
   events read --consumer host:name [--json]
     the project's events this consumer has not seen, oldest first, at most 50 (MORE: <n> unread when more wait);
     a new consumer gets the last 20; moves only this consumer's bookmark

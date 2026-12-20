@@ -5,7 +5,7 @@ import { claimWake } from './project-events.mjs';
 
 export const NOTICE = 'Local work needs attention. Read project events.';
 
-function actionable({ kind, state }) {
+export function actionable({ kind, state }) {
   return kind === 'needs' ||
     (kind === 'run' && (state === 'paused' || TERMINAL_RUN.includes(state))) ||
     (kind === 'lane' && ['checks passed', 'checks failed', 'check interrupted'].includes(state));
@@ -51,21 +51,27 @@ export async function wakeWithHost(request, host) {
     if (!allowed()) return 'unavailable';
     const ms = remaining();
     if (ms <= 0) return 'timed out';
-    const controller = new AbortController();
-    let timer;
-    try {
-      const timeout = new Promise(resolve => {
-        timer = setTimeout(() => { resolve(null); controller.abort(); }, ms);
-      });
-      const result = await Promise.race([host.queue({ project, thread, text: NOTICE }, controller.signal), timeout]);
-      if (controller.signal.aborted || remaining() <= 0) return 'timed out';
-      if (result?.ok === false || !named(result?.receipt)) return 'failed';
-      const { ack, receipt } = result;
-      return ack?.receipt === receipt && ack.project === project && ack.thread === thread ? 'confirmed' : 'queued';
-    } catch {
-      return 'failed';
-    } finally {
-      clearTimeout(timer);
-    }
+    const result = await queueNotice(host, project, thread, ms);
+    if (result === 'timed out' || remaining() <= 0) return 'timed out';
+    if (!result) return 'failed';
+    const { ack, receipt } = result;
+    return ack?.receipt === receipt && ack.project === project && ack.thread === thread ? 'confirmed' : 'queued';
   });
+}
+
+export async function queueNotice(host, project, thread, ms) {
+  const controller = new AbortController();
+  let timer;
+  try {
+    const timeout = new Promise(resolve => {
+      timer = setTimeout(() => { resolve(null); controller.abort(); }, ms);
+    });
+    const result = await Promise.race([host.queue({ project, thread, text: NOTICE }, controller.signal), timeout]);
+    if (controller.signal.aborted) return 'timed out';
+    if (result?.ok !== false && named(result?.receipt)) return result;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }

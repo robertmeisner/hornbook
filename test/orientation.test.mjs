@@ -561,6 +561,11 @@ test('through the CLI: a write refuses with nothing written, hb start orients th
   fs.writeFileSync(path.join(project, '.agents/skills/hb-coordinator/SKILL.md'), '---\nname: hb-coordinator\n---\n# Coordinating\n\nDuty one of the coordinator.\n');
   const env = withAgent();
   const hb = hbIn(project, env);
+  for (const verb of ['start', 'stop']) {
+    const write = hb('events', 'listen', verb, '--as', 'claude:coord');
+    assert.equal(write.status, 1);
+    assert.match(write.stderr, /nothing was written/);
+  }
   const refused = hb('pump', '--as', 'claude:coord', '--once');
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /^hb: this agent session has not read how the harness works at fx-1\.0\.0 .*nothing was written/m);
@@ -854,6 +859,8 @@ test('an hb older than the hb that built a release cannot make it active: refuse
 });
 
 test('monitor status is a read', () => {
+  assert.equal(readsOnly('events', ['listen', 'status']), true);
+  for (const verb of ['read', 'wait', 'wake']) assert.equal(readsOnly('events', [verb]), true);
   // DH-1610: hb monitor status (plain or --json) reads; start and stop write and keep the refusal.
   assert.equal(readsOnly('monitor', ['status'], {}), true);
   assert.equal(readsOnly('monitor', ['status'], { json: true }), true);

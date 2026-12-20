@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { preserveDeliverables } from '../src/deliverables.mjs';
+import { deliverablesHeld, listDeliverables, preserveDeliverables } from '../src/deliverables.mjs';
 
 const RUN = '0a1b2c3d-0000-4000-8000-000000001635';
 const TASK = 'DH-7';
@@ -115,7 +115,7 @@ test('repeat and isolation', () => {
   const again = preserveDeliverables(s.record, { project: s.p });
   assert.deepEqual(again, first);
   assert.deepEqual(fs.readFileSync(path.join(s.dir, 'manifest.json')), manifest, 'the manifest is byte-identical');
-  assert.deepEqual(listAll(path.join(s.dir, 'files')), ['a.png', 'sub', 'sub/b.txt'], 'one copy of each file');
+  assert.deepEqual(listAll(path.join(s.dir, 'files')), ['a.png', 'sub', path.join('sub', 'b.txt')], 'one copy of each file');
   // A run of a second project writes only under that project.
   const before = listAll(s.p);
   const t = setup({ files: ['a.png'] }, { 'a.png': PNG });
@@ -132,4 +132,49 @@ test('repeat and isolation', () => {
   assert.equal(failed.status, 'incomplete');
   assert.equal(failed.items[0].status, 'failed');
   assert.match(failed.items[0].recovery, new RegExp(`hb run --check ${RUN}$`));
+});
+
+test('only preserved selections gain a marker, including on manifest fallback', () => {
+  const files = ['done.png', 'draft.png', 'missing.wav', 'conflict.mp4'];
+  const base = { files, project: ['README.md'] };
+  const s = setup(base, { 'done.png': PNG, 'draft.png': PNG, 'conflict.mp4': 'new' });
+  git(s.p, 'branch', BRANCH);
+  fs.mkdirSync(path.join(s.dir, 'files'), { recursive: true });
+  fs.writeFileSync(path.join(s.dir, 'files/conflict.mp4'), 'old');
+  const options = { project: s.p };
+  const expected = preserveDeliverables(s.record, options);
+  assert.deepEqual(expected.items.map(i => i.status), ['preserved', 'preserved', 'missing', 'conflict', 'in-project']);
+  const listing = listDeliverables(s.p);
+  expected.items[0].preview = true;
+  listing[0].preview = true;
+  fs.writeFileSync(path.join(s.artifacts, 'deliverables.json'), JSON.stringify({ ...base, previews: [files[0], files[2], files[3]] }));
+  assert.deepEqual(preserveDeliverables(s.record, options), expected);
+  assert.deepEqual(manifestOf(s).items, expected.items);
+  assert.deepEqual(listDeliverables(s.p), listing);
+  assert.deepEqual(preserveDeliverables({ ...s.record, artifacts: null }, options), expected);
+});
+
+test('invalid previews leave preservation and last-copy holds unchanged', () => {
+  const done = 'done.png';
+  const refs = ['references/input.png', './references/input.png', './/./References//input.png', '.\\REFERENCES\\input.png'];
+  const base = { files: [done, ...refs, '../unsafe'], project: ['README.md'] };
+  const s = setup(base, { [done]: PNG, [refs[0]]: PNG });
+  fs.writeFileSync(path.join(s.artifacts, 'provenance.json'), JSON.stringify(s.record.provenance));
+  const held = () => deliverablesHeld(s.artifacts, s.p);
+  const before = held();
+  assert.ok(before.some(i => i.path === done));
+  const invalid = [null, done, {}, ...[1, '', '../unsafe', 'absent', './done.png', 'README.md', ...refs].map(p => [done, p])];
+  const declare = previews => fs.writeFileSync(path.join(s.artifacts, 'deliverables.json'), JSON.stringify({ ...base, previews }));
+  for (const previews of invalid) {
+    declare(previews);
+    assert.deepEqual(held(), before, JSON.stringify(previews));
+  }
+  declare();
+  const control = preserveDeliverables(s.record, { project: s.p });
+  assert.deepEqual(held(), []);
+  for (const previews of invalid) {
+    declare(previews);
+    assert.deepEqual(preserveDeliverables(s.record, { project: s.p }), control, JSON.stringify(previews));
+    assert.deepEqual(held(), []);
+  }
 });

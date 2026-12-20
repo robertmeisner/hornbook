@@ -31,12 +31,15 @@ const commandOf = (pid) => { try { return fs.readFileSync(`/proc/${pid}/cmdline`
 // files starts no process.
 export const untilGone = (ms, files) => new Promise((resolve) => {
   const watchers = [];
-  const done = () => { clearTimeout(timer); for (const w of watchers) w.close(); resolve(); };
+  // macOS can miss an unlink immediately after fs.watch starts. Recheck only the file, never Git.
+  const check = () => { if (files.some((f) => !fs.existsSync(f))) done(); };
+  const fallback = process.platform === 'darwin' && files.length ? setInterval(check, 100) : null;
+  const done = () => { clearInterval(fallback); clearTimeout(timer); for (const w of watchers) w.close(); resolve(); };
   const timer = setTimeout(done, ms);
   for (const f of files) {
-    try { watchers.push(fs.watch(f, () => { if (!fs.existsSync(f)) done(); }).on('error', done)); } catch { done(); }
+    try { watchers.push(fs.watch(f, check).on('error', done)); } catch { done(); }
   }
-  if (files.some((f) => !fs.existsSync(f))) done();
+  check();
 });
 
 // Waits until no record ref is held. A ref whose holder on this machine has ended is deleted at once, as the product's own

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const repo = path.resolve(import.meta.dirname, '..');
-const FILES = ['src/util.mjs', 'src/committed-state.mjs', 'src/names.mjs', 'components/backlog/lib/process-tree.mjs', 'components/backlog/lib/run-refs.mjs', 'components/backlog/lib/cache.mjs', 'components/backlog/lib/remotes.mjs', 'components/backlog/lib/names.mjs'];
+const FILES = ['test/ps-stat.mjs', 'src/util.mjs', 'src/committed-state.mjs', 'src/names.mjs', 'components/backlog/lib/process-tree.mjs', 'components/backlog/lib/run-refs.mjs', 'components/backlog/lib/cache.mjs', 'components/backlog/lib/remotes.mjs', 'components/backlog/lib/names.mjs'];
 
 // Copies those modules into a fixture project at the paths the repository uses.
 export function copyRunnerImports(project) {

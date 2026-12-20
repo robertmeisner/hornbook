@@ -59,14 +59,15 @@ export async function wakeWithHost(request, host) {
   });
 }
 
-export async function queueNotice(host, project, thread, ms) {
+export async function queueNotice(host, project, thread, ms, source) {
   const controller = new AbortController();
   let timer;
   try {
     const timeout = new Promise(resolve => {
       timer = setTimeout(() => { resolve(null); controller.abort(); }, ms);
     });
-    const result = await Promise.race([host.queue({ project, thread, text: NOTICE }, controller.signal), timeout]);
+    const text = source === 'command' ? 'Supervised command activity. Check pending commands.' : NOTICE;
+    const result = await Promise.race([host.queue({ project, thread, text }, controller.signal), timeout]);
     if (controller.signal.aborted) return 'timed out';
     if (result?.ok !== false && named(result?.receipt)) return result;
   } catch {

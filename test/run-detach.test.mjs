@@ -679,7 +679,7 @@ test('a run whose supervisor was killed is recorded by hb run --check with no ex
 
 const launchCli = (project, ...args) => {
   const child = spawn(process.execPath, [path.join(host, 'bin/hb.mjs'), ...args, '--project', project], {
-    env: process.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, HB_PROC_ROOT: TEST_TMP, HB_PROC_START: '1' }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '', stderr = '';
   child.stdout.on('data', (chunk) => { stdout += chunk; });

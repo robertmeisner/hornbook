@@ -6,6 +6,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { operatorCli } from './archon-cli.mjs';
 import { compareVersions } from './identity.mjs';
 import { readJson } from './util.mjs';
 
@@ -14,7 +15,7 @@ export const ENGINE_DIR = 'hornbook-engines';
 export const LEGACY_ENGINE = '0.14.0';
 // The providers maintained for this transition. A receipt of one of these, for the selected tag, is reused.
 export const MAINTAINED_PROVIDERS = ['claude', 'codex', 'pi'];
-// Where Archon 0.19.0 records an installed provider receipt inside a home.
+// Where Archon records an installed provider receipt inside a home.
 export const PROVIDER_RECEIPTS = ['plugins', 'installed', 'coleam00', 'Archon', 'plugins'];
 
 const route = new AsyncLocalStorage();
@@ -103,6 +104,9 @@ export function providerReceipts(home) {
   return out;
 }
 
+export const matchesProviderReceipt = (receipt, version) =>
+  receipt?.tag === engineTag(version) && (!operatorCli(version) || receipt.protocol === 8);
+
 const inside = (file, dir) => {
   const rel = path.relative(path.resolve(dir), path.resolve(file));
   return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
@@ -122,12 +126,11 @@ export function planProviderRegistration({ home, version, configured = [], maint
     if (receipt?.executable && !inside(receipt.executable, home)) {
       return { add: [], refuse: `provider ${provider}'s receipt in ${home} names ${receipt.executable}, outside that home; the destination is ambiguous, so hb does not register over it` };
     }
+    if (matchesProviderReceipt(receipt, version)) continue;
     if (receipt && !maintained.includes(provider)) {
       // A community provider already registered for this engine is left as it is; an older one is never replaced here.
-      if (receipt.tag === engineTag(version)) continue;
       return { add: [], refuse: `provider ${provider} in ${home} is not one of the maintained providers (${maintained.join(', ')}); hb leaves a community provider in its own home and does not replace it` };
     }
-    if (receipt?.tag === engineTag(version)) continue;
     add.push(provider);
   }
   const community = receipts.filter((r) => !wanted.includes(r.id)).map((r) => r.id);

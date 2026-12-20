@@ -651,7 +651,7 @@ test('#7 --message-file reads UTF-8, strips only a BOM and trailing line breaks,
   const file = path.join(ROOT, 'message.txt');
   const cliHome = path.join(ROOT, 'cli-home');
   fs.mkdirSync(cliHome, { recursive: true });
-  const run = (...args) => spawnSync(process.execPath, [cli, 'run', ...args, '--project', p], { encoding: 'utf8', windowsHide: true, env: { ...process.env, HOME: cliHome, XDG_CONFIG_HOME: path.join(cliHome, '.config') } });
+  const run = (...args) => spawnSync(process.execPath, [cli, 'run', ...args, '--project', p], { encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_PROC_ROOT: TEST_TMP, HB_PROC_START: '1', HOME: cliHome, XDG_CONFIG_HOME: path.join(cliHome, '.config') } });
   // 24000 characters with a BOM and trailing CRLFs is accepted: both are stripped, and nothing else.
   fs.writeFileSync(file, `﻿${'x'.repeat(24000)}\r\n\r\n`);
   const accepted = run('cmd', '--preflight', '--message-file', file);

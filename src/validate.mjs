@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ARCHON_DISABLED, archonEnv } from './archon.mjs';
-import { PROVIDER_RECEIPTS, engineHome, engineTag, providerReceipts } from './archon-home.mjs';
+import { PROVIDER_RECEIPTS, engineHome, matchesProviderReceipt, providerReceipts } from './archon-home.mjs';
 import { checkGateRules, checkSessionRules } from './build.mjs';
 import { CLAUDE_STRIPPED } from './claude-config.mjs';
 import { providerProfileFacts } from './host.mjs';
@@ -58,7 +58,7 @@ export function seedProviders(release, home, profiles = release.providerProfiles
   const source = engineHome(version);
   const receipts = providerReceipts(source);
   for (const provider of wanted) {
-    const receipt = receipts.find((r) => r.id === provider && r.tag === engineTag(version));
+    const receipt = receipts.find((r) => r.id === provider && matchesProviderReceipt(r, version));
     if (receipt) reuseProvider(receipt, home);
   }
   return wanted;

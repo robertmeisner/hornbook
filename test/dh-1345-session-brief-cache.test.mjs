@@ -20,6 +20,10 @@ fs.mkdirSync(path.join(hookRoot, 'hooks'), { recursive: true });
 fs.copyFileSync(path.join(ROOT, 'components/core/hooks/session-start.mjs'), path.join(hookRoot, 'hooks/session-start.mjs'));
 fs.writeFileSync(path.join(hookRoot, 'policy-core.md'), CORE);
 
+// Tag children of the refresh hook without reading the parent through Linux procfs.
+const preload = path.join(hookRoot, 'refresh.cjs');
+fs.writeFileSync(preload, "if (process.argv.includes('--refresh')) process.env.TEST_REFRESH_PARENT = String(process.pid);");
+
 let count = 0;
 // A project whose task script sleeps `sleep` ms, then prints `lines`. A run whose parent is the hook's --refresh appends to the
 // start marker, so the marker counts background refreshes and never the live reads the hook kills at its timeout.
@@ -30,7 +34,7 @@ const stubProject = ({ sleep = 0, lines }) => {
   fs.mkdirSync(home);
   fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), [
     "import fs from 'node:fs';",
-    `if (fs.readFileSync('/proc/' + process.ppid + '/cmdline', 'utf8').includes('--refresh')) fs.appendFileSync(${JSON.stringify(marker)}, 'start\\n');`,
+    `if (process.env.TEST_REFRESH_PARENT === String(process.ppid)) fs.appendFileSync(${JSON.stringify(marker)}, 'start\\n');`,
     `if (${sleep}) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${sleep});`,
     `process.stdout.write(${JSON.stringify(`${lines.join('\n')}\n`)});`,
   ].join('\n'));
@@ -42,7 +46,7 @@ const stubProject = ({ sleep = 0, lines }) => {
 const runHook = ({ project, home }, env = {}) => {
   const { HB_READONLY: ignored, ...base } = process.env;
   const res = spawnSync(process.execPath, [path.join(hookRoot, 'hooks/session-start.mjs')], {
-    encoding: 'utf8', windowsHide: true, env: { ...base, NODE_TEST_CONTEXT: 'child', CLAUDE_PROJECT_DIR: project, HB_HOME: home, ...env },
+    encoding: 'utf8', windowsHide: true, env: { ...base, NODE_OPTIONS: `${base.NODE_OPTIONS ?? ''} --require=${JSON.stringify(preload)}`, NODE_TEST_CONTEXT: 'child', CLAUDE_PROJECT_DIR: project, HB_HOME: home, ...env },
   });
   assert.equal(res.status, 0, res.stderr);
   return JSON.parse(res.stdout).hookSpecificOutput.additionalContext;

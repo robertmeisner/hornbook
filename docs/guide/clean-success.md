@@ -1,4 +1,4 @@
-# Clean up successful runs
+# Hornbook guide: clean up successful runs
 
 After a batch, compare the space used by successful and failed runs while keeping failed work for diagnosis. Run the preview from the project checkout. It fetches origin and lists what would go.
 

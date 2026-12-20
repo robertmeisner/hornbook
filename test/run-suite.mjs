@@ -226,11 +226,10 @@ export function keepCoverageReadable(tmp, onFix = () => {}) {
   return () => { for (const w of watchers) w.close(); };
 }
 
-// The end: a passed run publishes its summary at destination, or drops an empty one (no coverage event).
+// Even without a coverage event, the empty pending file tells the lane the day was spent.
 export function coverageSettle(coverage, destination, passed) {
   if (!passed || !fs.existsSync(coverage.pending)) return;
   if (fs.statSync(coverage.pending).size) fs.renameSync(coverage.pending, path.resolve(destination));
-  else fs.unlinkSync(coverage.pending);
 }
 
 // Where this run writes the durations of its slow tests (DH-997), or null: beside the HB_TEST_RESULTS file when it is set (the gate

@@ -249,8 +249,9 @@ export function windowsCreation(value) {
   return Number.isFinite(Date.parse(ms)) && new Date(ms).toISOString() === ms;
 }
 
+const runWindowsProbe = (shell, args, options) => spawnSync(shell, args, { ...options, windowsHide: true });
 const selfCreation = new WeakMap();
-export function windowsStart(pid, { systemRoot = process.env.SystemRoot, probe = spawnSync, timeout = 30000 } = {}) {
+export function windowsStart(pid, { systemRoot = process.env.SystemRoot, probe = runWindowsProbe, timeout = 30000 } = {}) {
   if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff || !/^[A-Za-z]:[\\/]/.test(systemRoot)) return null;
   if (pid === process.pid && selfCreation.has(probe)) return selfCreation.get(probe);
   if (!(timeout >= 1)) return null;

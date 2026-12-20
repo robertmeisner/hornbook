@@ -209,4 +209,3 @@ r1  | fix       | 300000  | unknown       | unknown | unknown | unknown | unknow
 ```
 
 `hb profile --since <date or timestamp>` gives the median working, waiting and person-wait time per stage over the tasks whose first DONE falls on or after that time, with each task's stays in a stage added together; an open task is left out. The tasks counted are listed after the table.
-

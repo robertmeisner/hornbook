@@ -6,10 +6,11 @@ description: >-
   Orchestrates the EGM Goldfish Review Protocol. Used as part of the EGM
   process to perform design document reviews. Executes five review phases:
   Initial Zoom Out Review, Comprehension Review, Design Critique, Intermediate
-  Zoom Out Review, and Implementation Readiness.
+  Zoom Out Review, and Implementation Readiness. Use only when the user explicitly invokes /egm-review.
 metadata:
   logo: assets/icon.svg
 ---
+<!-- Modified by Hornbook to clarify when to use this skill. -->
 
 # Review, Validation & Automated Remediation
 

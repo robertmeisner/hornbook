@@ -35,6 +35,7 @@ const linkInto = (dir, name) => {
 linkInto(TOOLS, 'git');
 linkInto(TOOLS, process.platform === 'win32' ? 'where' : 'which');
 
+if (process.platform === 'darwin') assert.deepEqual(fs.readdirSync(TOOLS).sort(), ['git', 'ps', 'which']);
 const ENV = {
   ...process.env,
   PATH: TOOLS,

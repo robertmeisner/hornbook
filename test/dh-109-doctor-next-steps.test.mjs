@@ -22,6 +22,7 @@ const gitOnPath = (process.env.PATH ?? '').split(path.delimiter)
 assert.ok(gitOnPath, 'git is on PATH for this test');
 try { fs.symlinkSync(gitOnPath, path.join(GIT_BIN, path.basename(gitOnPath))); }
 catch { fs.copyFileSync(gitOnPath, path.join(GIT_BIN, path.basename(gitOnPath))); }
+if (process.platform === 'darwin') assert.deepEqual(fs.readdirSync(GIT_BIN).sort(), ['git', 'ps']);
 const ENV = {
   ...process.env,
   PATH: GIT_BIN,

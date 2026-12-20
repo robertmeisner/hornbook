@@ -1075,6 +1075,7 @@ test('new delivery records keep kernel proof separate from the informational tim
   };
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'admission-required');
   for (const record of records) {
+    assert.equal(record.pid, process.pid);
     assert.equal(typeof record.started, 'string');
     if (process.platform === 'linux') {
       assert.equal(record.identityVersion, 2);

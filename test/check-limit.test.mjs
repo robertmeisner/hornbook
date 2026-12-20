@@ -156,18 +156,26 @@ function launch(repo, env, args) {
   let stderr = '';
   child.stdout.on('data', (d) => { stdout += d; });
   child.stderr.on('data', (d) => { stderr += d; });
-  const done = new Promise((resolve) => child.on('exit', (status, signal) => resolve({ status, signal, stdout, stderr })));
+  let failure;
+  const done = new Promise((resolve) => {
+    child.once('error', (error) => { failure = error.message; });
+    child.once('close', (status, signal) => {
+      failure ??= `exit ${signal ?? status}`;
+      resolve({ status, signal, stdout, stderr });
+    });
+  });
   // output() is what the gate has written so far, for a test that acts on a line before the gate ends.
-  return { child, done, output: () => ({ stdout, stderr }) };
+  return { child, done, failure: () => failure, output: () => ({ stdout, stderr }) };
 }
 
 function stop(child) { try { child.kill('SIGKILL'); } catch { /* already gone */ } }
 
-async function waitFor(check, label, ms = 60000) {
+async function waitFor(check, label, ms = 60000, launch) {
   const deadline = Date.now() + ms;
   for (;;) {
     const value = check();
     if (value) return value;
+    if (launch?.failure()) throw new Error(`waiting for ${label}: ${launch.failure()}\n${launch.output().stderr.slice(0, 4096)}`);
     if (Date.now() >= deadline) throw new Error(`timed out waiting for ${label}`);
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
@@ -653,22 +661,20 @@ test('a host integration check waits for a heavy slot and records its duration a
   const host = path.join(b.dir, 'host.mjs');
   fs.writeFileSync(host, [
     `import fs from 'node:fs';`,
-    `import { runHostCheck } from ${JSON.stringify(path.join(root, 'src/integrate.mjs'))};`,
+    `import { runHostCheck } from ${JSON.stringify(pathToFileURL(path.join(root, 'src/integrate.mjs')).href)};`,
     `const [command, cwd, file] = process.argv.slice(2);`,
     `const { exitCode, durationMs, loadAverage, outputSha256 } = runHostCheck(command, { cwd, project: cwd, run: 'run-b', env: process.env });`,
     `fs.writeFileSync(file, JSON.stringify({ exitCode, durationMs, loadAverage, outputSha256 }));`,
   ].join('\n'));
   const ga = startGate(a.repo, a.out, heavyEnv(home, 'run-a'));
-  let child = null;
+  let runner;
   try {
-    await waitFor(() => fs.existsSync(path.join(a.repo, 'a.log')), 'the slot holder to start');
-    child = spawn(process.execPath, [host, command, b.repo, resultFile], { cwd: b.repo, env: heavyEnv(home, 'run-b'), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
-    let stderr = '';
-    child.stderr.on('data', (chunk) => { stderr += chunk; });
-    const hostDone = new Promise((resolve) => child.on('exit', resolve));
-    await waitFor(() => stderr.includes('heavy checks: waiting for a slot'), 'the host check to wait for a slot');
+    await waitFor(() => fs.existsSync(path.join(a.repo, 'a.log')), 'the slot holder to start', undefined, ga);
+    runner = launch(b.repo, heavyEnv(home, 'run-b'), [host, command, b.repo, resultFile]);
+    await waitForHost(runner);
     fs.writeFileSync(waiting, '');
-    const [, ra] = await Promise.all([hostDone, ga.done]);
+    const [{ status, stderr }, ra] = await Promise.all([runner.done, ga.done]);
+    assert.equal(status, 0, stderr);
     assert.equal(ra.status, 0, ra.stderr);
     assert.match(stderr, /heavy checks: waiting for a slot; held by .* \(run run-a\)/);
     const result = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
@@ -681,8 +687,8 @@ test('a host integration check waits for a heavy slot and records its duration a
     assert.deepEqual(fs.readdirSync(lockDir(home)), [], `${ra.stderr}\n---\n${stderr}`);
   } finally {
     fs.writeFileSync(waiting, '');
-    if (child) stop(child);
-    stop(ga.child);
+    if (runner) stop(runner.child);
+    await Promise.all([runner?.done, ga.done]);
   }
 });
 

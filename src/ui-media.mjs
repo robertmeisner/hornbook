@@ -136,19 +136,23 @@ export async function serveMedia(project, readJournal, parts, req, res, defaults
   return send(206, bytes.subarray(start, end + 1));
 }
 
-function card(root, project, item, showRun) {
+function card(root, project, item, origins) {
   const { run, name, mime, id } = item;
   const url = `/p/${encodeURIComponent(project.key)}/media/${run}/${id}`;
   const label = esc(name);
   const kind = mime.split('/')[0];
-  const origin = showRun ? `<a href="${runHref(project, run)}">Run ${run}</a>` : '';
+  let length = 8;
+  while (length < run.length && origins.some(other => other !== run && other.startsWith(run.slice(0, length)))) length++;
+  const origin = origins.length ? `<a href="${runHref(project, run)}" title="${run}" aria-label="Run ${run}">Run ${run.slice(0, length)}</a>` : '';
   let preview;
   try {
     inspect(root, item.location, MEDIA_LIMIT);
-    preview = kind === 'image' ? `<a href="${url}" target="_blank" rel="noopener" aria-label="Open full image of ${label} in a new tab">Open full image ↗</a>`
+    preview = kind === 'image' ? `<details><summary aria-label="Preview image of ${label}">Preview image</summary>
+      <img hidden alt="${label}"><span role="status"></span></details>
+      <a href="${url}" target="_blank" rel="noopener" aria-label="Open full image of ${label} in a new tab">Open full image ↗</a>`
       : `<${kind} controls preload="none" aria-label="${label}" src="${url}"></${kind}>`;
   } catch { preview = '<span class="muted">Unavailable</span>'; }
-  return `<article><span class="muted">${path.extname(name).slice(1).toUpperCase()}</span><strong>${label}</strong>${preview}${origin}</article>`;
+  return `<article><span class="media-type">${kind} · ${path.extname(name).slice(1).toUpperCase()}</span><strong>${label}</strong>${preview}${origin}</article>`;
 }
 
 // Keep players outside data-live regions. A normal refresh only replaces their siblings.
@@ -164,13 +168,30 @@ export function featured(project, journal, task, run) {
     if (items.length === 128) break;
   }
   if (!items.length) return '';
+  const origins = run ? [] : [...new Set(items.map(item => item.run))];
   return `<style>
 #featured-results{min-width:0;overflow-wrap:anywhere}
+#featured-results h2{color:var(--accent);font-size:var(--text-lg)}
+#featured-results .media-type{background:var(--accent-soft);color:var(--accent);padding:3px 9px;border-radius:var(--radius-pill);font-size:var(--text-xs);font-weight:var(--weight-strong);text-transform:capitalize}
+#featured-results summary{cursor:pointer;color:var(--accent);font-weight:var(--weight-strong)}
+#featured-results details{width:100%}
+#featured-results img{max-width:100%;max-height:18rem;margin-top:8px;border-radius:var(--radius-sm)}
 #featured-results .featured-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:12px;margin-top:12px}
 #featured-results article{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0;padding:12px;border:1px solid var(--glass-line);border-radius:var(--radius);background:var(--glass-2)}
 #featured-results article>*{max-width:100%;min-width:0;white-space:normal}
 #featured-results audio,#featured-results video{width:100%;max-height:18rem;border-radius:var(--radius)}
 #featured-results a{font-size:var(--text-sm)}
-</style><section class="panel" id="featured-results" aria-labelledby="featured-title"><h2 id="featured-title">Featured results <span class="muted">(${items.length})</span></h2>
-<div class="featured-grid">${items.map(item => card(root, project, item, !run)).join('')}</div></section>`;
+</style><section class="panel" id="featured-results" aria-labelledby="featured-title"><h2 id="featured-title"><span aria-hidden="true">★ </span>Featured results <span class="muted">(${items.length})</span></h2>
+<div class="featured-grid">${items.map(item => card(root, project, item, origins)).join('')}</div></section>
+<script>
+for (const fold of document.querySelectorAll('#featured-results details')) {
+  fold.addEventListener('toggle', () => {
+    const image = fold.querySelector('img');
+    if (!fold.open || image.src) return;
+    image.onload = () => { image.hidden = false; };
+    image.onerror = () => { fold.querySelector('[role=status]').textContent = 'Unavailable'; };
+    image.src = fold.nextElementSibling.href;
+  });
+}
+</script>`;
 }

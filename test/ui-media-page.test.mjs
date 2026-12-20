@@ -79,21 +79,22 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
         assert.equal(await evaluate(`(() => {
           const panel = document.querySelector('#featured-results');
           window.pictures = panel.querySelectorAll('details');
+          window.loaded = new Promise(resolve => pictures[0].querySelector('img').addEventListener('load', resolve, { once: true }));
           pictures[0].querySelector('summary').focus();
           return !performance.getEntriesByType('resource').some(r => r.name.includes('/media/')) &&
             [...pictures].every(d => !d.open && !d.querySelector('img[src]'));
         })()`), true);
-        for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, sessionId);
+        for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }, sessionId);
         assert.equal(await evaluate(`(async () => {
+          if (!pictures[0].open) throw Error('Space did not open preview: ' + document.activeElement.outerHTML.slice(0,120));
           const img = pictures[0].querySelector('img');
-          if (!img.src) await new Promise(resolve => pictures[0].addEventListener('toggle', resolve, { once: true }));
+          await loaded;
           await img.decode();
           return img.alt === 'still.png' && img.currentSrc === '${a.url(a.items[0]).href}' && img.clientWidth > 0 &&
             img.getBoundingClientRect().right <= innerWidth && !pictures[1].open;
         })()`), true);
         assert.equal(await evaluate(`(async () => {
-          const broken = pictures[1].querySelector('img');
-          const failed = new Promise(resolve => broken.addEventListener('error', resolve, { once: true }));
+          const failed = new Promise(resolve => new MutationObserver(resolve).observe(pictures[1], { childList: true, subtree: true }));
           pictures[1].open = true;
           await failed;
           return pictures[1].innerText.includes('Unavailable') && pictures[0].querySelector('img').naturalWidth > 0;

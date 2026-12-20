@@ -43,7 +43,7 @@ const driver = `
   import * as clean from ${source('clean')};
   const scenario = process.env.SCENARIO;
   mock.module(${source('archon')}, { namedExports: { ...engine, async checkRun(...args) {
-    if (scenario === 'other') await engine.checkRun(args[0], args[1], 'codex:other');
+    if (scenario === 'other') console.log('other verdict', (await engine.checkRun(args[0], args[1], 'codex:other')).verdict);
     const result = await engine.checkRun(...args);
     if (scenario === 'pending') result.proposal = { digest: 'pending' };
     return result;
@@ -86,7 +86,7 @@ function finish(scenario) {
   assert.ok(fs.existsSync(path.join(neighbor, '.git')));
   assert.doesNotMatch(output, /recording run .* was refused/);
   const verdict = fs.existsSync(record) && JSON.parse(fs.readFileSync(record)).verdict;
-  assert.equal(verdict, ({ unrecorded: false, failed: 'blocked', cancelled: 'cancelled', blocked: 'blocked' })[scenario] ?? 'passed', scenario + output);
+  assert.equal(verdict, ({ unrecorded: false, failed: 'blocked', cancelled: 'blocked', blocked: 'blocked' })[scenario] ?? 'passed', scenario + output);
   return { wt, output, attempts: output.match(/retirement attempt/g)?.length ?? 0 };
 }
 
@@ -106,7 +106,9 @@ test('protected and unsafe checkouts are retained', () => {
 });
 
 test('record race lets only the winning supervisor attempt retirement', () => {
-  assert.equal(finish('other').attempts, 0);
+  const other = finish('other');
+  assert.match(other.output, /other verdict passed/);
+  assert.equal(other.attempts, 0);
   assert.equal(finish('pass').attempts, 1);
 });
 

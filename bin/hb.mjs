@@ -251,7 +251,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
     that has not pushed, so the task can be launched again. See
     docs/workflows.md for the recovery
-  lane prep <task>... | check | land --as host:name | status [--json] | drop
+  lane prep <task>... | check [--detach] | land --as host:name | status [--json] | drop
     integrate several VERIFY tasks as one batch: prep merges them in order on a
     temporary worktree (long prose lines word by word), check runs the release's
     checks once on the batch head, land pushes it and records one verify receipt

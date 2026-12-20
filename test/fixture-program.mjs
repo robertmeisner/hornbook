@@ -23,7 +23,13 @@ child.spawnSync = function (file, args, options) {
     const lookup = file === (windows ? 'where' : 'which') && args.length === 1;
     const name = lookup ? args[0] : file;
     if (Object.hasOwn(programs, name)) {
-      const script = programs[name];
+      let script = programs[name];
+      // A pinned step or linked checkout may put its own fixture before the default.
+      if (name === path.basename(script)) {
+        const root = path.dirname(path.dirname(script)) + path.sep;
+        script = env.PATH.split(path.delimiter).map(dir => path.join(dir, name))
+          .find(file => file.startsWith(root) && fs.existsSync(file)) ?? script;
+      }
       if (lookup) {
         return original(runtime.nodeProgram(), ['-e',
           "if (!require('node:fs').existsSync(process.argv[1])) process.exit(1); console.log(process.argv[1])",

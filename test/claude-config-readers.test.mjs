@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fixtureEnv } from './fixture-program.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { preflightReport } from '../src/archon.mjs';
 import { agentAuth, claudeRtk, doctor, doctorProbe, nextSteps, skillWarnings } from '../src/doctor.mjs';
@@ -41,11 +42,8 @@ fs.appendFileSync(${JSON.stringify(LOG)}, dir + '\\n');
 if (process.argv[2] === 'auth') console.log(JSON.stringify({ loggedIn: fs.existsSync(path.join(dir, 'login')) }));
 else console.log(JSON.stringify(fs.existsSync(path.join(dir, 'trusted')) ? [{ id: 'hb-core@skills-dir', enabled: true }] : []));
 `);
-fs.writeFileSync(path.join(FAKE_BIN, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 });
-fs.writeFileSync(path.join(FAKE_BIN, 'claude.cmd'), `@"${process.execPath}" "${FAKE}" %*\r\n`);
-
 const HOOK = { hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'rtk hook claude' }] }] } };
-const BASE_ENV = { ...process.env, PATH: `${FAKE_BIN}${path.delimiter}${process.env.PATH}`, HOME: HOME, USERPROFILE: HOME, HB_HOME: HOME, HB_JEV_LAUNCHER: '', DEEPSEEK_API_KEY: '' };
+const BASE_ENV = { ...fixtureEnv(FAKE_BIN, { claude: FAKE, codex: path.join(FAKE_BIN, 'absent') }), HOME: HOME, USERPROFILE: HOME, HB_HOME: HOME, HB_JEV_LAUNCHER: '', DEEPSEEK_API_KEY: '' };
 delete BASE_ENV.CLAUDE_CONFIG_DIR;
 delete BASE_ENV[HB];
 const env = (extra = {}) => ({ ...BASE_ENV, ...extra });
@@ -115,8 +113,8 @@ test('AC 1 and 2: trust and the RTK hook come from the chosen folder, and their 
   setFolder(WORK, { login: true });
   const named = byId(steps(dir, env({ [HB]: WORK })));
   assert.deepEqual(Object.keys(named).sort(), ['claude-rtk-hook', 'claude-trust']);
-  assert.ok(named['claude-trust'].step.includes(`CLAUDE_CONFIG_DIR=${WORK}`));
-  assert.ok(named['claude-rtk-hook'].step.includes(`CLAUDE_CONFIG_DIR=${WORK}`));
+  assert.ok(named['claude-trust'].step.includes(`CLAUDE_CONFIG_DIR=${shellFolder(WORK)}`));
+  assert.ok(named['claude-rtk-hook'].step.includes(`CLAUDE_CONFIG_DIR=${shellFolder(WORK)}`));
   assert.ok(named['claude-rtk-hook'].step.includes(path.join(WORK, 'settings.json')));
   // A hook that runs another rtk is the version item, and it names the settings file of the folder.
   writeJson(path.join(WORK, 'settings.json'), { hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'rtk hook claude' }] }] } });
@@ -132,8 +130,8 @@ test('AC 2: the login fix names the folder, for an ambient one too, and is uncha
   setFolder(AMBIENT, bare);
   setFolder(DEFAULT, { trusted: true, hook: true });
   const fix = (extra) => byId(steps(dir, env(extra)))['claude-login'].step;
-  assert.equal(fix({ [HB]: WORK }), `CLAUDE_CONFIG_DIR=${WORK} claude auth login`);
-  assert.equal(fix({ CLAUDE_CONFIG_DIR: AMBIENT }), `CLAUDE_CONFIG_DIR=${AMBIENT} claude auth login`);
+  assert.equal(fix({ [HB]: WORK }), `CLAUDE_CONFIG_DIR=${shellFolder(WORK)} claude auth login`);
+  assert.equal(fix({ CLAUDE_CONFIG_DIR: AMBIENT }), `CLAUDE_CONFIG_DIR=${shellFolder(AMBIENT)} claude auth login`);
   assert.equal(fix({}), 'claude auth login');
   const defaults = byId(steps(dir, env()));
   assert.equal(defaults['claude-login'].what, 'Claude Code is not signed in');
@@ -180,7 +178,7 @@ test('AC 3: the preflight judges the login of the effective folder, independent 
   setFolder(WORK, bare);
   const missing = run(env({ [HB]: WORK }));
   assert.ok(missing.lines.includes('step plan: claude/opus; Claude login missing'));
-  assert.ok(missing.lines.includes(`unmet: Claude login is missing; run CLAUDE_CONFIG_DIR=${WORK} claude auth login`));
+  assert.ok(missing.lines.includes(`unmet: Claude login is missing; run CLAUDE_CONFIG_DIR=${shellFolder(WORK)} claude auth login`));
   assert.equal(missing.ok, false);
   assert.deepEqual([...new Set(calls())], [WORK]);
   setFolder(DEFAULT, bare);

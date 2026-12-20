@@ -14,7 +14,7 @@ import { statePath } from '../src/names.mjs';
 import { hashFile, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 
 const ROOT = fs.mkdtempSync(path.join(TEST_TMP, 'profile-report-'));
-const HOME = path.join(ROOT, 'home');
+const HOME = path.join(ROOT, 'home (test) [1]+');
 const BIN = path.join(ROOT, 'bin');
 const LOG = path.join(ROOT, 'calls.log');
 const SECRET = 'synthetic-secret-value-0001';

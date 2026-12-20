@@ -282,7 +282,10 @@ test('a complete report on a dirty worktree starts no configured check', () => {
 // DH-969: after the quick tier the stop check's verify phase runs the project's afterFix tier when its check tiers name one, and the
 // full tier otherwise; a failure names the tier that ran.
 test('the stop check runs the quick tier and then the afterFix tier, never the full tier, and names the tier that failed (DH-969)', () => {
-  const tiers = path.join(shared, 'check-tiers.json'), marks = path.join(dir, 'tier-marks');
+  const tiers = path.join(shared, 'check-tiers.json');
+  const scratch = path.join(dir, "implementer's checks");
+  fs.mkdirSync(scratch);
+  const marks = path.join(scratch, 'tier-marks');
   const mark = (letter, code = 0) => `node -e "require('fs').appendFileSync('${marks}', '${letter}'); process.exit(${code})"`;
   const setTiers = (afterFix, full = mark('F')) => fs.writeFileSync(tiers, JSON.stringify({ quick: { test: mark('Q') }, full: { test: full }, ...(afterFix && { afterFix: { test: afterFix } }), singleTest: ['node', '{test}'] }));
   const stop = () => {
@@ -316,6 +319,7 @@ test('the stop check runs the quick tier and then the afterFix tier, never the f
   } finally {
     fs.rmSync(tiers, { force: true });
     fs.rmSync(marks, { force: true });
+    fs.rmdirSync(scratch);
   }
 });
 

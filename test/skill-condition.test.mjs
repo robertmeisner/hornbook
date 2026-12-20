@@ -123,6 +123,7 @@ test('default release inventories both surfaces, changes only five pinned descri
       const [repo, version, commit] = pins[id];
       assert.deepEqual(c.source, { type: 'git', repo, constraint: version });
       root = snapshotDir(commit);
+      writeFile(path.join(root, 'LICENSE'), id === 'egm' ? 'Apache License' : 'MIT License');
       plugin(root, id, id === 'egm' ? ['egm-bootstrap', 'egm-brainstorm', 'egm-draft', 'egm-drift-report', 'egm-lite', 'egm-resolve', 'egm-review', 'egm-review-loop'] : ['ponytail', 'ponytail-review']);
       writeFile(path.join(root, '.hb-complete'), '');
       lock.components[id] = { source: c.source, version, commit, tag: 'v' + version };

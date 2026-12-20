@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { withPage } from '../src/ui-inspect.mjs';
+import { LIVE_MS } from '../src/ui-live.mjs';
+import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
+import { detailFixture, ID } from './ui-run-detail-helpers.mjs';
+import { page, writeJournal } from './ui-workflow-helpers.mjs';
+import { kept, png, wav } from './ui-media-helpers.mjs';
+
+const task = '/p/shop/task/DH-1?layout=list';
+const run = n => '/p/shop/workflows/run/' + ID(n);
+const panel = html => html.match(/<section [^>]*id="featured-results"[\s\S]*?<\/section>/)?.[0] ?? '';
+
+test('featured results survive cleanup, stay outside live swaps and coexist with text artifacts', async t => {
+  const f = await detailFixture();
+  t.after(f.close);
+  const name = 'long'.repeat(40) + '.wav';
+  const a = kept(f, 1, { 'still.png': png, 'missing.png': png, 'references/secret.png': png, 'private.png': png });
+  a.items[3].preview = false;
+  a.save();
+  fs.unlinkSync(path.join(f.dir, a.items[1].location));
+  const b = kept(f, 2, { [name]: wav, 'movie.mp4': Buffer.from('000000146674797069736f6d000000006d703432', 'hex') });
+  const mixed = await page(f.url, run(1));
+  assert.ok(panel(mixed).includes('still.png'), 'good image beside missing selection');
+  assert.match(panel(mixed), /missing.png[\s\S]*Unavailable/i);
+  assert.doesNotMatch(panel(mixed), /secret|private/);
+  assert.ok(mixed.indexOf('id="featured-results"') < mixed.indexOf('id="artifacts"'));
+  assert.ok(mixed.includes(run(1) + '/artifact/notes/plan.md'));
+  await page(f.url, run(1) + '/artifact/notes/plan.md');
+  fs.renameSync(path.join(f.ws, 'artifacts/runs'), path.join(f.root, 'cleaned'));
+  for (const [n, own, other] of [[1, 'still.png', name], [2, name, 'still.png']]) {
+    const html = panel(await page(f.url, run(n)));
+    assert.ok(html.includes(own) && !html.includes(other));
+  }
+  assert.equal(panel(await page(f.url, run(3))), '');
+  const gallery = panel(await page(f.url, task));
+  for (const text of ['Featured results', 'still.png', name, run(1), run(2), '<video', '<audio', a.url(a.items[0]).pathname, b.url(b.items[0]).pathname]) assert.ok(gallery.includes(text), text);
+  assert.doesNotMatch(gallery, /autoplay|secret|private/i);
+  assert.equal((await fetch(a.url(a.items[0]))).status, 200);
+
+  const { binary, reason } = findBrowser();
+  if (binary) {
+    const browser = await openBrowser(binary);
+    try {
+      for (const width of [390, 1440]) for (const scheme of ['light', 'dark']) {
+        const preload = `const interval = window.setInterval; window.setInterval = (fn, ms) => ms === ${LIVE_MS} ? (window.refreshMediaTest = fn) : interval(fn, ms)`;
+        await withPage(browser, new URL(task, f.url).href, { width, features: [{ name: 'prefers-color-scheme', value: scheme }], preload }, async ({ evaluate, sessionId }) => {
+          assert.equal(await evaluate(`(() => {
+            const panel = document.querySelector('#featured-results');
+            window.player = panel.querySelector('audio');
+            const link = panel.querySelector('a[href*="/media/"]');
+            link.focus();
+            return document.activeElement === link && panel.scrollWidth <= panel.clientWidth && panel.getBoundingClientRect().right <= innerWidth &&
+              [...panel.querySelectorAll('audio,video')].every(el => el.controls && el.preload === 'none' && el.paused && el.getAttribute('aria-label') && el.clientWidth <= panel.clientWidth);
+          })()`), true);
+          await evaluate('player.focus(); window.started = new Promise((ok, fail) => { player.onplaying = () => ok(true); player.onerror = () => fail(Error("WAV failed")); }); true');
+          for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }, sessionId);
+          assert.equal(await evaluate('started'), true);
+          assert.equal(await evaluate(`(async () => {
+            player.currentTime = 3;
+            await refreshMediaTest();
+            return !!document.querySelector('.live-updated') && player.isConnected && !player.paused && player.currentTime >= 3;
+          })()`), true);
+        });
+      }
+    } finally { await browser.close(); }
+  } else t.diagnostic(reason);
+
+  writeJournal(f.dir, f.b, Array.from({ length: 60 }, (_, i) => ({ run: ID(i + 1), task: 'DH-1', verdict: 'passed', record: false })));
+  const stat = t.mock.method(fs, 'lstatSync');
+  const open = t.mock.method(fs, 'openSync');
+  await page(f.url, task);
+  const reads = mock => mock.mock.calls.map(c => String(c.arguments[0])).filter(p => p.includes('hb-deliverables'));
+  const manifests = reads(stat).filter(p => p.endsWith('manifest.json'));
+  assert.ok(manifests.length > 0 && manifests.length <= 16);
+  assert.deepEqual(reads(open).filter(p => !p.endsWith('manifest.json')), []);
+});

@@ -44,7 +44,7 @@ import { agentCliProblem, agentPoolEnv, claudeConfigFiles, stepEnv, stepPath } f
 import { workspaceFolders } from './run-records.mjs';
 import { exists, git, hashFile, readJson, run, storeDir, writeJson, writeJsonAtomic } from './util.mjs';
 import { ANSWERED_MERGES, answerMerges } from './answer-merges.mjs';
-import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, engineTag, isLegacyEngine, keepRunRecords, withArchonHome } from './archon-home.mjs';
+import { ENGINE_DIR, LEGACY_ENGINE, archonBase, boundBin, boundHome, engineHome, engineHomes, isLegacyEngine, keepRunRecords, withArchonHome } from './archon-home.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { showState, STATE_DIRS, statePath, stateRel, currentWorkflow, workflowFile, sharedWorkflowFile, workflowLayout, WORKFLOW_LAYOUT, workflowMigration, manifestName } from './names.mjs';
 import { ACTIVE, RUN_ID, beginTaskAttempt, listedBuild, deferredLaunch, taskLaunchInventory, inspectTaskLaunch, launchTaskId, repositoryOf, spawnGated, spawnTaskArchon, startLowered, taskIdInRun } from './task-launch.mjs';
@@ -551,8 +551,11 @@ export function registerProviders(project, release, version, bin, exec = run, on
   if (plan.add.length) announce(`hb: registering providers ${plan.add.join(', ')} with Archon ${version} in ${home}; a first install can take a few minutes`);
   fs.mkdirSync(home, { recursive: true });
   keepRunRecords(home, version);
+  const add = providers => exec(bin, ['provider', 'add', ...providers], { env: { ...archonEnv(version), ARCHON_HOME: home }, cwd: project });
+  const batch = operatorCli(version);
+  if (batch && plan.add.length) add(plan.add);
   for (const [i, provider] of plan.add.entries()) {
-    exec(bin, ['provider', 'add', provider], { env: { ...archonEnv(version), ARCHON_HOME: home }, cwd: project });
+    if (!batch) add([provider]);
     onProvider(provider);
     announce(`hb: registered provider ${provider} (${i + 1} of ${plan.add.length})`);
   }

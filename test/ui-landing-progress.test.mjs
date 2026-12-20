@@ -69,6 +69,15 @@ test('only a matching live pump with fresh settings can offer conditional landin
   assert.match(await page({ result }), manual);
   assert.match(await show({}), /pump may land .*own cycle/i);
   assert.match(await show({ land: false }), /without --land.*coordinator .*hb lane land/i);
+  const landing = { startedAt: ago(1800), lastCycleAt: ago(1500), phaseAt: ago(1500), landingSince: ago(1500), intervalMs: 60000 };
+  write('active.json', { release: 'test' });
+  const limit = 'releases/test/archon/hornbook/.shared/check-limit.json';
+  write(limit, { seconds: 1800 });
+  assert.match(await show(landing), /pump may land .*own cycle/i);
+  write(limit, { seconds: 600 });
+  const stalled = await show(landing);
+  assert.match(stalled, manual);
+  assert.doesNotMatch(stalled, /pump may land/i);
   for (const change of [{ pid: process.pid + 1 }, { startedAt: ago(86400) }, { land: undefined }, { builds: undefined }, { startedAt: 'bad' }]) {
     const text = await show(change);
     assert.match(text, manual);

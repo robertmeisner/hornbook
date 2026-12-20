@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isMainThread, parentPort, Worker } from 'node:worker_threads';
 
-export function fail(operation) {
+function fail(operation) {
   console.error(`ci-fixture-check failed at ${operation}. Check Git and rerun node scripts/ci-fixture-check.mjs after preparation.`);
   process.exitCode = 1;
 }
@@ -36,9 +36,9 @@ export async function checkFixture(build) {
   }
 }
 
-if (import.meta.main && isMainThread) {
+export function runProbe(entry) {
   // Only the operation label crosses the boundary. Git and cleanup errors can contain private paths.
-  const worker = new Worker(import.meta.filename, { stdout: true, stderr: true });
+  const worker = new Worker(entry, { stdout: true, stderr: true });
   let failure = 'start isolated probe';
   worker.on('message', operation => { failure = operation; });
   worker.on('error', () => { failure ??= 'clean up snapshot'; });
@@ -46,6 +46,9 @@ if (import.meta.main && isMainThread) {
     if (failure || code) fail(failure ?? 'clean up snapshot');
     else console.log('ci-fixture-check passed: read DH-1 through the copied backlog.');
   });
-} else if (import.meta.main) {
-  parentPort.postMessage(await checkFixture());
+}
+
+if (import.meta.main) {
+  if (isMainThread) runProbe(import.meta.filename);
+  else parentPort.postMessage(await checkFixture());
 }

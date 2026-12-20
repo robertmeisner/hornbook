@@ -2232,14 +2232,31 @@ function windowsSetupEnded(pid) {
   const system = path.join(root, 'System32');
   const shell = path.join(system, 'WindowsPowerShell/v1.0/powershell.exe');
   const script = `$ErrorActionPreference = 'Stop'
-    $query = [System.Management.ManagementObjectSearcher]::new("SELECT ProcessId FROM Win32_Process WHERE ParentProcessId=${pid} OR ProcessId=${pid}")
-    if ($query.Get().Count -eq 0) { [Console]::Write('ended') }`;
+    $query = [System.Management.ManagementObjectSearcher]::new("SELECT ProcessId,ParentProcessId,CreationDate FROM Win32_Process")
+    $rows = foreach ($p in $query.Get()) {
+      if ($p.ProcessId -in 0,4) { continue }
+      $time = [System.Management.ManagementDateTimeConverter]::ToDateTime($p.CreationDate).ToUniversalTime()
+      $micros = [long](($time.Ticks - 621355968000000000L) / 10)
+      '[{0},{1},{2}]' -f $p.ProcessId,$p.ParentProcessId,$micros
+    }
+    [Console]::Write('[' + ($rows -join ',') + ']')`;
   const result = spawnHidden(shell, ['-NoProfile', '-NonInteractive', '-Command', script], {
-    cwd: system, env: { SystemRoot: root, PATH: system }, encoding: 'utf8', timeout: 5000, maxBuffer: 4096,
+    cwd: system, env: { SystemRoot: root, PATH: system }, encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024,
   });
-  return result.status === 0 && !result.error && !result.stderr && result.stdout === 'ended';
+  if (result.status !== 0 || result.error || result.stderr) return false;
+  let rows;
+  try { rows = JSON.parse(result.stdout); } catch { return false; }
+  if (!Array.isArray(rows) || !rows.every(row => Array.isArray(row) && row.length === 3
+    && row.every(x => Number.isSafeInteger(x) && x > 0))) return false;
+  const starts = new Map(rows.map(([id, , start]) => [id, start]));
+  const gate = starts.get(process.pid);
+  if (!gate || starts.has(pid) || starts.size !== rows.length
+    || !rows.some(([id, parent, start]) => id === result.pid && parent === process.pid && start > gate)) return false;
+  // Each newer process must trace through strictly older live parents to the gate or an earlier process.
+  // A missing helper or reused parent PID breaks that chain, even if the worker closed both pipes.
+  return rows.every(([id, parent, start]) => id === process.pid || start < gate || starts.get(parent) < start);
 }
-const setupFailureDigest = (attempt, record, log) => sha256(JSON.stringify([attempt, sha256(record), sha256(log)]));
+const setupFailureDigest = (attempt, record, log) => sha256(JSON.stringify(['setup-tree-v2', attempt, sha256(record), sha256(log)]));
 function finishFailedSetup({ file, value, lock, me, exitedSetup }, record, text) {
   if (stopped || !exitedSetup || value.owner.start !== null || value.context.node !== 'save-review-r' + (value.context.n + 1)
     || !sameOwner(lockOwner(lock), me)) return;
@@ -2272,7 +2289,7 @@ function postFixAttempt(outDir, n, replay = false) {
       || (process.env.WORKFLOW_ID && process.env.WORKFLOW_ID !== c.run)) throw new Error('conflicting attempt context');
     const { setupFailure, ...prior } = a;
     if (setupFailure !== undefined && (!repairedSetup || setup.timedOut || !(setup.exitCode > 0)
-      || !Array.isArray(expected.setup) || !expected.setup.length || !expected.setup.every(arg => typeof arg === 'string' && arg.trim())
+      || !Array.isArray(expected.setup) || !expected.setup.length || !expected.setup.every((arg, i) => typeof arg === 'string' && (i > 0 || arg.trim()))
       || c.node !== 'save-review-r' + (n + 1) || a.owner.start !== null || supervised !== (a.supervisor !== null)
       || fs.existsSync(path.join(path.dirname(file), 'checks-not-applicable.json'))
       || ![file, setupFile, setup.log].every(name => fs.lstatSync(name).isFile())

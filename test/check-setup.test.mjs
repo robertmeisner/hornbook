@@ -453,7 +453,7 @@ for (const orphan of [true, false]) test('Windows deferred setup with ' + (orpha
       const rows = [[process.pid, 1, 100], [900001, process.pid, 120]];
       if (${orphan}) rows.push([900002, 900003, 110]);
       fs.writeFileSync('art/probed', 'yes');
-      return { status: 0, stderr: '', stdout: script.includes('WHERE ParentProcessId=') ? 'ended' : JSON.stringify(rows) };
+      return { pid: 900001, status: 0, stderr: '', stdout: script.includes('WHERE ParentProcessId=') ? 'ended' : JSON.stringify(rows) };
     };
     syncBuiltinESMExports();`;
   const r = retryFixture(t, ['--import', 'data:text/javascript,' + encodeURIComponent(preload)]);

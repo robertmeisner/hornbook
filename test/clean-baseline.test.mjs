@@ -36,7 +36,14 @@ fs.mkdirSync(path.join(project, '.harness/releases/test'), { recursive: true });
 fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test' }));
 fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } }));
 const setRuns = (runs) => fs.writeFileSync(RUNS, JSON.stringify({ runs, total: runs.length, scopeFallback: false }));
-const registered = () => registeredPaths(project);
+function physical(dir) {
+  try { return fs.realpathSync.native(dir); } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    // The missing checkout still has a registered parent directory.
+    return path.join(fs.realpathSync.native(path.dirname(dir)), path.basename(dir));
+  }
+}
+const registered = () => registeredPaths(project).map(physical);
 
 // The baseline checkout the gate itself makes for the groom run `run`, left behind as a cancelled groom or a restart
 // of the machine leaves it: the real baseline check is started and killed once its check runs in the checkout. The
@@ -53,17 +60,17 @@ async function leftByGate(run) {
     fs.writeFileSync(file, JSON.stringify(value));
   }
   const before = new Set(registered());
-  const gate = spawn(process.execPath, [GATE, 'groom-baseline', art], { cwd: project, env: { ...process.env, WORKFLOW_ID: run }, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  const gate = spawn(process.execPath, [GATE, 'groom-baseline', art], { cwd: project, env: { ...process.env, HB_HOME: path.join(TEST_TMP, run), WORKFLOW_ID: run }, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
   let stderr = '', exited = false;
   gate.stderr.on('data', (d) => { stderr += d; });
-  const exit = new Promise((resolve) => gate.once('exit', () => { exited = true; resolve(); }));
+  const exit = new Promise((resolve) => gate.once('close', () => { exited = true; resolve(); }));
   for (const end = Date.now() + 60000; !fs.existsSync(started) && !exited && Date.now() < end;) await new Promise((resolve) => setTimeout(resolve, 50));
-  gate.kill('SIGKILL');
+  if (!exited) gate.kill('SIGKILL');
   await exit;
   fs.writeFileSync(release, '');
   const checkout = registered().find((p) => !before.has(p));
+  if (checkout) made.push(path.dirname(checkout));
   assert.ok(fs.existsSync(started) && checkout, `the gate did not reach its baseline check: ${stderr}`);
-  made.push(path.dirname(checkout));
   assert.equal(fs.readFileSync(started, 'utf8'), path.join(TEST_TMP, run), 'each interrupted gate needs its own slot home');
   return checkout;
 }
@@ -71,9 +78,9 @@ async function leftByGate(run) {
 // A checkout in a folder an older release made: <prefix><six characters>, which names no run.
 function olderCheckout(name, root = TEMP) {
   git(project, 'worktree', 'add', '-q', '--detach', path.join(root, name, 'checkout'), 'main');
-  return fs.realpathSync(path.join(root, name, 'checkout'));
+  return physical(path.join(root, name, 'checkout'));
 }
-const baselines = (items, labels) => Object.fromEntries(items.filter((i) => i.kind === 'baseline-checkout').map((i) => [labels.get(i.path) ?? i.path, i.reason]));
+const baselines = (items, labels) => Object.fromEntries(items.filter((i) => i.kind === 'baseline-checkout').map((i) => [labels.get(physical(i.path)) ?? i.path, i.reason]));
 
 test('hb clean removes the baseline checkouts of ended runs and keeps every one a run may still use', async () => {
   const ended = await leftByGate(id(1));
@@ -108,15 +115,16 @@ test('hb clean removes the baseline checkouts of ended runs and keeps every one 
     old: `it records no run, and hornbook-groom run ${id(3)} is running`,
     dirty: 'has uncommitted changes',
   });
-  assert.ok(![...plan.remove, ...plan.keep].some((i) => [foreign, ...outside].includes(i.path)), 'a checkout hb did not make in the temporary folder is not listed');
+  assert.ok(![...plan.remove, ...plan.keep].some((i) => [foreign, ...outside].includes(physical(i.path))), 'a checkout hb did not make in the temporary folder is not listed');
   assert.match(formatClean(plan), /^total: remove 0 worktrees \(0\.0 MB\), 0 branches, 0 origin branches, 3 baseline checkouts \([\d.]+ MB\); keep 4 items$/m);
   assert.equal(registered().length, 9 + outside.length, 'the listing removes nothing');
 
+  const listedEnded = plan.remove.find((i) => physical(i.path) === ended).path;
   const lines = [];
   const result = cleanRemove(project, { print: (line) => lines.push(line) });
   assert.deepEqual(result.failed, []);
   assert.deepEqual(result.removed.map((i) => i.kind), ['baseline-checkout', 'baseline-checkout', 'baseline-checkout']);
-  assert.ok(lines.includes(`removed baseline-checkout ${ended}`), lines.join('\n'));
+  assert.ok(lines.includes(`removed baseline-checkout ${listedEnded}`), lines.join('\n'));
   // The checkouts and their registrations are gone; the kept ones are whole.
   for (const dir of [ended, task, gone]) assert.ok(!fs.existsSync(dir), dir);
   assert.deepEqual(registered().slice(1).sort(), [going, unlisted, old, dirty, foreign, ...outside].sort());
@@ -124,7 +132,7 @@ test('hb clean removes the baseline checkouts of ended runs and keeps every one 
 
   // Once no groom runs, the checkout that names no run goes too; one whose run Archon does not list never does.
   setRuns([{ id: id(3), workflow_name: 'hornbook-groom', status: 'failed' }, { id: id(6), workflow_name: 'hornbook-groom', status: 'cancelled' }]);
-  assert.deepEqual(cleanRemove(project).removed.map((i) => labels.get(i.path)).sort(), ['going', 'old']);
+  assert.deepEqual(cleanRemove(project).removed.map((i) => labels.get(physical(i.path))).sort(), ['going', 'old']);
   assert.deepEqual(registered().slice(1).sort(), [unlisted, dirty, foreign, ...outside].sort());
 });
 

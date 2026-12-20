@@ -18,6 +18,7 @@ import { statePath } from './names.mjs';
 import { readActive } from './project.mjs';
 import { appendEvent } from './project-events.mjs';
 import { sourceCheckout } from './source-release.mjs';
+import { projectSocket } from './local-socket.mjs';
 import { monitorDir, monitorPath, primaryOf, pumpLockAddress } from './pump-status.mjs';
 import { runAsync } from './util.mjs';
 
@@ -125,7 +126,10 @@ function holdsOf(known) {
 // holder sends no pid within timeoutMs), or an Error for any other failure.
 export function probePump(project, { timeoutMs = PROBE_MS } = {}) {
   let at;
-  try { at = pumpLockAddress(project); } catch (e) { return Promise.resolve(e); }
+  try {
+    at = pumpLockAddress(project, { probe: true });
+    if (!at) return Promise.resolve(null);
+  } catch (e) { return Promise.resolve(e); }
   return new Promise((resolve) => {
     let data = '', accepted = false, done = false;
     const socket = net.createConnection(at);
@@ -140,14 +144,16 @@ export function probePump(project, { timeoutMs = PROBE_MS } = {}) {
 }
 
 // The monitor's own socket: the pump lock's rule with the hb-monitor- prefix, so it is keyed on the Git common directory.
-export const monitorAddress = (project) => pumpLockAddress(project).replace('hb-pump-', 'hb-monitor-');
+export const monitorAddress = (project, options) => projectSocket(project, 'monitor', options);
 
 // Asks the project's monitor: null when none listens, { pid, reply } when it answers, { busy: true, error } when it
 // accepted the connection but sent no pid within timeoutMs (DH-2231: alive, busy in a synchronous read), { error } otherwise.
-export function askMonitor(project, { request = '', timeoutMs = PROBE_MS } = {}) {
+export function askMonitor(project, { request = '', timeoutMs = PROBE_MS, socketOptions } = {}) {
   return new Promise((resolve) => {
     let data = '', done = false, accepted = false;
-    const socket = net.createConnection(monitorAddress(project));
+    const at = monitorAddress(project, { ...socketOptions, probe: true });
+    if (!at) return resolve(null);
+    const socket = net.createConnection(at);
     const finish = (value) => { if (done) return; done = true; clearTimeout(timer); socket.destroy(); resolve(value); };
     const timer = setTimeout(() => finish({ ...(accepted && { busy: true }), error: `no answer within ${timeoutMs} ms` }), timeoutMs);
     socket.setEncoding('utf8');
@@ -184,7 +190,7 @@ function monitorLock(project, key, stop) {
       });
     });
     server.once('error', (e) => reject(e.code === 'EADDRINUSE' ? new Error('a monitor already runs for this project') : e));
-    server.listen(monitorAddress(project), () => resolve(() => new Promise((done) => server.close(() => done()))));
+    server.listen(monitorAddress(project, { bind: true }), () => resolve(() => new Promise((done) => server.close(() => done()))));
   });
 }
 

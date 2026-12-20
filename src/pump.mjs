@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import net from 'node:net';
-import os from 'node:os';
+import { pumpLockAddress } from './local-socket.mjs';
 import path from 'node:path';
 import { BRANCH } from '../components/backlog/lib/ledger.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
@@ -101,7 +101,6 @@ const FULL = Symbol('no place under --total');
 const BLOCKED = Symbol('launches blocked');
 const PLUGINS_BLOCK = 'launch-blocked:workflow-plugins';
 
-const norm = (p) => { const s = path.resolve(String(p)).replaceAll('\\', '/'); return process.platform === 'win32' ? s.toLowerCase() : s; };
 
 export { taskIdInRun as taskOf } from './task-launch.mjs';
 
@@ -1823,11 +1822,8 @@ export function syncIntegration(project, branch) {
 // One pump per project: a listening socket named after the repository. The system frees it when the process ends, so
 // a killed pump leaves nothing to clear. Resolves to the release function, or rejects when a pump already runs.
 // shortcut: on macOS the socket is a file a killed pump leaves behind; remove the file the refusal names.
-export function pumpLock(project) {
-  const common = commonDir(project);
-  if (!common) return Promise.reject(new Error('cannot identify the project Git common directory; no pump started'));
-  const key = createHash('sha256').update(norm(fs.realpathSync(common))).digest('hex').slice(0, 24);
-  const at = process.platform === 'win32' ? `\\\\.\\pipe\\hb-pump-${key}` : process.platform === 'linux' ? `\0hb-pump-${key}` : path.join(os.tmpdir(), `hb-pump-${key}.sock`);
+export async function pumpLock(project, options) {
+  const at = pumpLockAddress(project, { ...options, bind: true });
   return new Promise((resolve, reject) => {
     // The holder answers a connection with its process id, so the refusal can name the process to end.
     const server = net.createServer((socket) => { socket.on('error', () => {}); socket.end(String(process.pid)); });

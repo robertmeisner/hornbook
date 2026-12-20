@@ -1016,6 +1016,10 @@ test('in-process metricsReport and formatMetrics match CLI output and handle emp
   assert.equal(report.projects[0].current.tools.length, 0);
   assert.equal(report.projects[0].current.components.length, 0);
   assert.equal(report.projects[0].current.rows.find((r) => r.measureId === 'tools.calls').value, 0);
+  const project = String.raw`C:\work space\app.v1`;
+  const windowsReport = metricsReport([{ ...sources[0], project }], windows);
+  assert.equal(windowsReport.projects[0].project, project);
+  parseSectionLines(formatMetrics(windowsReport), project, 'current', 'Tools');
   const formatted = formatMetrics(report);
   assert.match(formatted, /Tool calls \(tools\.calls\)/);
   assert.match(formatted, /Observed hook firings \(components\.firings\)/);

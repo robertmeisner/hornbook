@@ -87,7 +87,7 @@ test('no page record shows the proposal', async () => {
 });
 
 test('no ui-page.json at all shows the proposal with the bare command', async () => {
-  const dir = fixture('no-file');
+  const dir = fixture('no file (v1.0) [ui]');
   const ui = await uiState(dir);
   assert.deepEqual(ui, { state: 'none', command: command(dir), proposal: `to start the page, run: ${command(dir)}` });
   assert.equal(ui.command, `hb ui --project ${path.resolve(dir)}`, 'the bare command is printed exactly');

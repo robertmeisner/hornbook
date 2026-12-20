@@ -271,7 +271,7 @@ test('the repository marks release payloads generated and still ignores them', (
 });
 
 test('apply names the setup files to stage, with removals and the ignored release payload', async () => {
-  const dir = stagingFixture('staging-paths');
+  const dir = stagingFixture('staging paths');
   const options = { installTools: fakeTools, doctor: fakeDoctor, actor: 'human:test' };
   writeFile(path.join(dir, 'notes.txt'), 'not setup\n');
   writeFile(path.join(dir, 'src/app.mjs'), 'export const x = 2;\n');

@@ -68,7 +68,17 @@ Open a task to read what was delivered and the decisions in its history. The Met
 
 ## Worktree space
 
-Refreshing Overview reads the last saved estimate. To compare eligible worktrees without changing the saved figures, run `hb clean --completed-worktrees-only` in the project terminal. Each worktree counts once, even when several runs share it.
+### What it shows
+
+The panel shows the estimated bytes and number of successful and failed worktrees at the time of the last save.
+
+### The rule
+
+Refreshing Overview reads the saved estimate without scanning the project. Each eligible worktree counts once, even when several runs share it. Every run must have completed in Archon and passed in hb for the worktree to count as successful.
+
+### How to use it
+
+To compare eligible worktrees without changing the saved figures, run `hb clean --completed-worktrees-only` in the project terminal.
 
 - To update the panel, run `hb clean --completed-worktrees-only --save-preview` and refresh Overview.
 - To remove successful worktrees and their run branches, review the preview first, then run `hb clean --completed-worktrees-only --yes`. Hornbook rechecks eligibility and keeps failed work available for diagnosis.

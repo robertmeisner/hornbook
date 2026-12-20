@@ -6,7 +6,7 @@ import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { brief, briefMonitor, briefText } from '../src/brief.mjs';
-import { monitorAddress, monitorStatus, monitorStatusText, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
+import { askMonitor, monitorAddress, monitorStatus, monitorStatusText, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
 import { monitorDir, monitorPath } from '../src/pump-status.mjs';
 import { fixtures } from './backlog-helpers.mjs';
 
@@ -33,6 +33,24 @@ async function standIn(project, onConnection, fn) {
 }
 
 const withKey = (project) => fs.writeFileSync(path.join(monitorDir(project), 'monitor.key'), 'k'.repeat(64));
+
+test('PID first: closing the client before the reply loses the stop decision', async () => {
+  const { project } = fixtures.tasks(0);
+  const request = 'stop ' + 'a'.repeat(64);
+  await standIn(project, (s) => {
+    s.write('4242\n');
+    let data = '';
+    s.on('data', (chunk) => {
+      data += chunk;
+      if (data.endsWith('\n')) s.end(data === request + '\n' ? 'stopping\n' : 'refused\n');
+    });
+    // Model a pipe that cannot send the decision after client shutdown.
+    s.on('end', () => s.destroy());
+  }, async () => {
+    assert.deepEqual(await askMonitor(project, { request: 'stop ' + 'b'.repeat(64) }), { pid: 4242, reply: 'refused' });
+    assert.deepEqual(await askMonitor(project, { request }), { pid: 4242, reply: 'stopping' });
+  });
+});
 
 test('late answer: a monitor that sends its pid 2500 ms after the first connection is stopped on the first try', async () => {
   const { project } = fixtures.tasks(0);

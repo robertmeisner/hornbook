@@ -361,7 +361,7 @@ test('recovery binding detects a changed activation or engine identity', () => {
       console.log(JSON.stringify(${JSON.stringify(record)})); process.exit(0);`);
     assert.equal(reader.bin, fs.realpathSync(candidate));
     assert.deepEqual(archonTry(reader.bin, project, args, 10000, {
-      ...process.env, ARCHON_HOME: reader.home, NODE_OPTIONS: `--require="${shim}"`,
+      ...process.env, ARCHON_HOME: reader.home, NODE_OPTIONS: `--require=${JSON.stringify(shim)}`,
     }), record);
     const binding = recoveryBinding(project, query, active);
     assert.equal(binding.bin, fs.realpathSync(bin));

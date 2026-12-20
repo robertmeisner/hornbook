@@ -4363,9 +4363,9 @@ function refLockFiles(project, ref) {
 }
 // Who holds a run's record lock, read only (DH-2232): { host, pid }, both null when the holder is unreadable, or null when
 // the lock is free or its holder on this machine has gone, as withRecordLock judges a holder.
-export function recordLockHolder(project, runId) {
+export function recordLockHolder(project, runId, { unknown = null } = {}) {
   const held = git(project, 'rev-parse', '-q', '--verify', recordRef(runId));
-  if (!held.ok) return null;
+  if (!held.ok) return held.status === 1 ? null : unknown;
   const holder = holderOf(project, held.stdout.trim());
   if (holder?.host === os.hostname() && gone(holder.pid)) return null;
   return { host: holder?.host ?? null, pid: holder?.pid ?? null };

@@ -185,3 +185,81 @@ test('macOS waits for a live launch and takes its lock after exit without procfs
   assert.ok(take().tookOver);
   assert.equal(fs.readFileSync(file, 'utf8'), body);
 });
+
+const creation = '2026-12-07T12:34:56.1234567Z';
+const windows = { platform: 'win32', state: 'live', identity: creation };
+const winOptions = { platform: 'win32', systemRoot: 'D:\\Windows' };
+
+test('Windows waits for another launch until its owner releases the lock', t => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'launch-win-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'delivery.lock');
+  const probe = () => ({ status: 0, stdout: process.pid + ' ' + creation + '\r\n' });
+  const readProcess = pid => lockProcess(pid, { ...winOptions, probe });
+  const held = lockRecord(file, 'DH-1', 'codex:w1', readProcess, 'launch');
+  const { current, body } = lockRecord(file, 'DH-2', 'codex:w2', readProcess);
+  const take = () => acquireDeliveryLock(file, 'DH-2', 'codex:w2', body, { current, readProcess });
+  fs.writeFileSync(file, held.body);
+  const result = take();
+  assert.equal(result.busy, 'launch', result.blocked.reason);
+  assert.equal(fs.readFileSync(file, 'utf8'), held.body);
+  held.release(file);
+  assert.equal(take().tookOver, null);
+  assert.equal(fs.readFileSync(file, 'utf8'), body);
+});
+
+test('Windows checks PID and full UTC precision, caching successful self reads only', () => {
+  const calls = [];
+  let reply;
+  const probe = (exe, args, options) => {
+    assert.equal(exe, 'D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+    assert.equal(options.windowsHide, true);
+    assert.ok(options.timeout > 0 && options.timeout <= 30000);
+    const pid = Number(args.at(-1).match(/GetProcessById\((\d+)\)/)[1]);
+    calls.push(pid);
+    return reply ?? { status: 0, stdout: pid + ' ' + creation };
+  };
+  const read = pid => lockProcess(pid, { ...winOptions, probe });
+  for (const bad of [{ status: null, error: new Error('timeout') }, { status: 1 },
+    ...['', '0 ' + creation, process.pid + ' ' + creation.slice(0, -2) + 'Z',
+      process.pid + ' ' + creation.replace('12-07', '02-30'), process.pid + ' ' + creation + '\nextra'].map(stdout => ({ status: 0, stdout }))]) {
+    reply = bad;
+    assert.equal(read(process.pid).state, 'unknown');
+  }
+  reply = null;
+  calls.length = 0;
+  for (const pid of [process.pid, process.pid, process.ppid, process.ppid]) assert.equal(read(pid).identity, creation);
+  assert.deepEqual(calls, [process.pid, process.ppid, process.ppid]);
+});
+
+test('Windows preserves uncertain owners and takes over only absence or exact PID reuse', t => {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'launch-win-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'delivery.lock');
+  for (const identity of [null, '', 'bad', creation.replace('Z', '')])
+    assert.ok(lockRecord(file, 'DH-2', 'codex:w2', () => ({ ...windows, identity })).blocked);
+  const { current, body } = lockRecord(file, 'DH-2', 'codex:w2', () => windows);
+  const held = { ...JSON.parse(body), task: 'DH-1', pid: process.ppid, kind: 'launch' };
+  const dead = { platform: 'win32', state: 'dead' };
+  const legacy = { pid: held.pid, host: held.host };
+  const check = (record, live, expected) => {
+    const raw = JSON.stringify(record);
+    fs.writeFileSync(file, raw);
+    const result = acquireDeliveryLock(file, 'DH-2', 'codex:w2', body, { current, readProcess: pid => pid === held.pid && live });
+    assert.equal(result.busy, expected === 'take' ? undefined : expected);
+    if (expected === 'take') assert.deepEqual(result.tookOver, record);
+    else assert.ok(result.blocked);
+    assert.equal(fs.readFileSync(file, 'utf8'), expected === 'take' ? body : raw);
+  };
+  for (const kind of ['launch', 'register', 'admission', 'activation']) check({ ...held, kind }, windows, kind);
+  check({ ...held, task: 'DH-2' }, windows);
+  check({ ...held, kind: undefined }, windows);
+  for (const change of [{ host: 'foreign' }, { pid: -1 }, { identityVersion: 1 }, { platform: 'linux' },
+    { identity: undefined }, { identity: 'bad' }, { pidNamespace: null }, { timeNamespace: 'none' }]) check({ ...held, ...change }, dead);
+  for (const live of [{ ...dead, identity: creation }, { ...dead, platform: 'linux' }, { ...windows, identity: 'bad' },
+    { ...windows, state: 'unknown' }, { ...windows, pid: process.pid }]) check(held, live);
+  check(legacy, windows);
+  check(legacy, dead, 'take');
+  check(held, dead, 'take');
+  check(held, { ...windows, identity: creation.replace('7Z', '8Z') }, 'take');
+});

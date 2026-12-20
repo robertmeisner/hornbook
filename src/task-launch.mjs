@@ -46,14 +46,16 @@ const ownView = () => {
   } catch { return false; }
 };
 const macIdentity = value => typeof value === 'string' && /^darwin:[1-9]\d*$/.test(value);
-export const lockProcess = (pid, { platform = process.platform, ps = spawnSync, details = false } = {}) => {
+const readPs = (command, args) => spawnSync(command, args, {
+  encoding: 'utf8', timeout: 30_000, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }, windowsHide: true,
+});
+export const lockProcess = (pid, { platform = process.platform, ps = readPs, details = false } = {}) => {
   if (!Number.isSafeInteger(pid) || pid <= 0) return { platform, state: 'unknown' };
   const info = { platform, state: liveness(pid) };
   if (platform !== 'linux') {
     if (info.state !== 'live') return info;
     if (platform === 'win32') return { ...info, identity: processStart(pid) };
-    const result = ps('ps', ['-p', String(pid), '-o', 'state=', '-o', 'lstart='],
-      { encoding: 'utf8', timeout: 30_000, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } });
+    const result = ps('ps', ['-p', String(pid), '-o', 'state=', '-o', 'lstart=']);
     const row = result.status === 0 && result.stdout.trim().match(/^([A-Z])\S*\s+([A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \d{4})$/);
     if (!row) return { platform, state: liveness(pid) === 'dead' ? 'dead' : 'unknown' };
     if (row[1] === 'Z') return { platform, state: 'dead' };

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git } from './backlog-helpers.mjs';
-import { hb, inProcess, outcomeFixture, runId, writeRuns } from './clean-fixture.mjs';
-import { cleanRemove, formatClean } from '../src/clean.mjs';
+import { hb, inProcess, outcomeFixture, project, runId, writeRuns } from './clean-fixture.mjs';
+import { cleanRemove } from '../src/clean.mjs';
 
 const narrow = '--completed-worktrees-only';
 test('ordinary estimates count each eligible checkout once and narrow confirmation removes just successes', () => {
@@ -14,7 +14,9 @@ test('ordinary estimates count each eligible checkout once and narrow confirmati
   const bytes = w => preview.out.remove.find(i => i.path === f.wt(w)).bytes;
   const expected = { successful: { count: 1, bytes: bytes('ok') }, failed: { count: 2, bytes: bytes('mixed') + bytes('failure') } };
   assert.deepEqual(preview.out.estimates, expected);
-  for (const [name, group] of Object.entries(expected)) assert.ok(formatClean(preview.out).includes(name + ': ' + group.count + ' worktrees (' + group.bytes + ' bytes)'));
+  const text = hb(f, []);
+  assert.equal(text.status, 0, text.stderr);
+  for (const [name, group] of Object.entries(expected)) assert.ok(text.stdout.includes(name + ': ' + group.count + ' worktrees (' + group.bytes + ' bytes)'));
   for (const confirm of [false, true]) {
     const r = hb(f, [narrow, '--json', ...(confirm ? ['--yes'] : [])]);
     assert.equal(r.status, 0, r.stderr);
@@ -27,6 +29,14 @@ test('ordinary estimates count each eligible checkout once and narrow confirmati
     for (const n of [3, 5, 6, 7, 8, 9, 99]) assert.ok(heads.includes('hb/hornbook-task-' + n));
     for (const [w] of f.rows.slice(2)) assert.ok(fs.existsSync(f.wt(w)));
   }
+});
+
+test('empty narrow preview reports both estimates without removing anything', () => {
+  const r = hb(project(), [narrow, '--json']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.out.estimates, { successful: { count: 0, bytes: 0 }, failed: { count: 0, bytes: 0 } });
+  assert.deepEqual(r.out.removed, []);
+  assert.deepEqual(r.out.remove, []);
 });
 
 test('reject incompatible modes and paths before cleanup', () => {

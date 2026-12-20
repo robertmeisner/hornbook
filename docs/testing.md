@@ -61,9 +61,15 @@ The helper `test/ui-drawn-browser.mjs` drives the browser with the shared driver
 
 Run routine checks locally. Pushes, tags and pull requests never start hosted CI. Only the coordinator may dispatch the workflow. Both boolean inputs default to false, so leaving both off skips the job before runner allocation. Avoid overlapping runs.
 
-For a large batch that needs a real Mac (three distinct private integration lanes successfully pushed to the remote), run `gh workflow run ci.yml --ref main -f macos=true` or select “Run a large macOS batch” in Actions. This selects one advisory `macos-latest` runner.
+For a large batch that needs a real Mac (three distinct private integration lanes successfully pushed to the remote), run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref codex/hornbook-delivery -f macos=true` or select “Run a large macOS batch” in Actions. This selects one advisory `macos-latest` runner.
 
-When the owner requests a final check of a finished batch, the coordinator may run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref main -f full=true` for a batch on main (historically about 430 billed minutes per full run). For a candidate awaiting promotion, use `--ref codex/hornbook-delivery` instead. Address known Mac failures locally on the subscription before dispatch. Under DH-2428, verify the exact candidate commit and successful suite and smoke steps on Linux, Windows and macOS before reporting green or promoting that commit unchanged to main. Resolve failures and recheck any changed candidate. Missing, stale, skipped, cancelled or advisory results cannot authorize promotion.
+### Checking a private release candidate
+
+1. Finish local batch checks and repair known platform failures before spending hosted minutes. An activation on isolated filesystem staging `main` is a development build. The coordinator transfers checked work only to private GitHub `codex/hornbook-delivery`. Record the full 40-character commit IDs of that branch and private GitHub `main` from GitHub.
+2. With separate owner authorization, dispatch once with `gh workflow run ci.yml --repo robertmeisner/hornbook --ref codex/hornbook-delivery -f full=true` (historically about 430 billed minutes). Save the numeric run ID from the Actions run URL.
+3. From the repository root with `gh` authenticated to github.com, substitute the saved values in `node scripts/verify-release.mjs --run <run-id> --delivery <delivery-sha> --main <main-sha>`. This reads GitHub directly, even without a GitHub origin. Require exit zero and record the eligible SHA, main SHA, run and attempt. Only the full matrix supplies successful `npm test` and `smoke` steps on Linux, Windows and macOS in one completed attempt.
+4. Stop on any refusal, moved tip or changed attempt. Missing, stale, skipped, cancelled, failed and advisory results cannot qualify. Investigate and repair locally. A changed candidate needs a fresh authorized full run.
+5. With separate promotion approval, repeat the verifier immediately before the private fast-forward. Require the same output and guard the update against a moved main tip. Advance GitHub `main` only to the verified delivery SHA. Do not merge in other changes, rebuild, tag, publish or update shared installations.
 
 `full=true` takes precedence over `macos`. Each platform runs once. A failure fails the full run while the other platforms finish. In either mode, inspect both `npm test` and smoke. Smoke runs even after suite failure unless cancelled. Neither mode deploys or publishes anything.
 

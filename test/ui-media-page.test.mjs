@@ -79,6 +79,7 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
         assert.equal(await evaluate(`(() => {
           const panel = document.querySelector('#featured-results');
           window.pictures = panel.querySelectorAll('details');
+          window.toggled = new Promise(resolve => pictures[0].addEventListener('toggle', resolve, { once: true }));
           window.loaded = new Promise(resolve => pictures[0].querySelector('img').addEventListener('load', resolve, { once: true }));
           pictures[0].querySelector('summary').focus();
           return !performance.getEntriesByType('resource').some(r => r.name.includes('/media/')) &&
@@ -88,6 +89,8 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
         assert.equal(await evaluate(`(async () => {
           if (!pictures[0].open) throw Error('Space did not open preview: ' + document.activeElement.outerHTML.slice(0,120));
           const img = pictures[0].querySelector('img');
+          await toggled;
+          if (!img.src) throw Error('Preview opened without requesting the picture');
           await loaded;
           await img.decode();
           return img.alt === 'still.png' && img.currentSrc === '${a.url(a.items[0]).href}' && img.clientWidth > 0 &&
@@ -116,6 +119,24 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
           for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, sessionId);
           off();
           assert.deepEqual(opened, [a.url(a.items[0]).href]);
+        });
+        await withPage(browser, new URL('/p/shop/tasks?layout=list', f.url).href, { width, features }, async page => {
+          assert.equal(await page.evaluate(`(async () => {
+            const list = document.querySelector('.task-list');
+            const old = document.querySelector('.task-pane');
+            const swapped = new Promise(resolve => {
+              const observer = new MutationObserver(() => {
+                if (old.isConnected) return;
+                observer.disconnect();
+                resolve();
+              });
+              observer.observe(old.parentNode, { childList: true });
+            });
+            [...list.querySelectorAll('.task-link')].find(link => link.textContent === 'DH-1').click();
+            await swapped;
+            return list.isConnected && !!document.querySelector('.task-pane #featured-results');
+          })()`), true);
+          await preview(page);
         });
         const preload = `const interval = window.setInterval; window.setInterval = (fn, ms) => ms === ${LIVE_MS} ? (window.refreshMediaTest = fn) : interval(fn, ms)`;
         await withPage(browser, new URL(task, f.url).href, { width, features, preload }, async ({ evaluate, sessionId }) => {

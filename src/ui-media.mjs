@@ -155,6 +155,16 @@ function card(root, project, item, origins) {
   return `<article><span class="media-type">${kind} · ${path.extname(name).slice(1).toUpperCase()}</span><strong>${label}</strong>${preview}${origin}</article>`;
 }
 
+// Capture non-bubbling toggles even when the task pane was imported after page load.
+export const PREVIEW_SCRIPT = `document.addEventListener('toggle', ({ target: fold }) => {
+  if (!fold.open || !fold.matches('#featured-results details')) return;
+  const image = fold.querySelector('img');
+  if (image.src) return;
+  image.onload = () => { image.hidden = false; };
+  image.onerror = () => { fold.querySelector('[role=status]').textContent = 'Unavailable'; };
+  image.src = fold.nextElementSibling.href;
+}, true);`;
+
 // Keep players outside data-live regions. A normal refresh only replaces their siblings.
 export function featured(project, journal, task, run) {
   if (!task || !project.dir) return '';
@@ -183,15 +193,5 @@ export function featured(project, journal, task, run) {
 #featured-results a{font-size:var(--text-sm)}
 </style><section class="panel" id="featured-results" aria-labelledby="featured-title"><h2 id="featured-title"><span aria-hidden="true">★ </span>Featured results <span class="muted">(${items.length})</span></h2>
 <div class="featured-grid">${items.map(item => card(root, project, item, origins)).join('')}</div></section>
-<script>
-for (const fold of document.querySelectorAll('#featured-results details')) {
-  fold.addEventListener('toggle', () => {
-    const image = fold.querySelector('img');
-    if (!fold.open || image.src) return;
-    image.onload = () => { image.hidden = false; };
-    image.onerror = () => { fold.querySelector('[role=status]').textContent = 'Unavailable'; };
-    image.src = fold.nextElementSibling.href;
-  });
-}
-</script>`;
+${run ? `<script>${PREVIEW_SCRIPT}</script>` : ''}`;
 }

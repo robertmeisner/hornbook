@@ -83,10 +83,11 @@ export const lockProcess = (pid, { platform = process.platform, ps = readPs, det
   if (!ownView()) return { ...info, identity: null, pidNamespace: null, timeNamespace: null };
   return { ...info, identity, pidNamespace: ownLink('pid'), timeNamespace: ownLink('time') };
 };
-const windowsProof = (info, pid) => info.platform === 'win32' && pid <= 0x7fffffff
+const windowsProcess = (info, pid) => info.platform === 'win32' && pid <= 0x7fffffff
   && (!Object.hasOwn(info, 'pid') || info.pid === pid)
   && !Object.hasOwn(info, 'pidNamespace') && !Object.hasOwn(info, 'timeNamespace')
-  && windowsCreation(info.identity);
+  && (!Object.hasOwn(info, 'identityVersion') || info.identityVersion === LOCK_IDENTITY_VERSION);
+const windowsProof = (info, pid) => windowsProcess(info, pid) && windowsCreation(info.identity);
 
 const inspectLock = (lock, id, actor, why, marker = null) => ({
   outcome: 'blocked', task: id,
@@ -96,7 +97,7 @@ const inspectLock = (lock, id, actor, why, marker = null) => ({
 
 // A taker claims a marker and rechecks the exact bytes before renaming. Only proven replacement/absence reaches that
 // existing path; partial new-format proof never falls back to the weaker legacy same-host ESRCH assumption.
-export function acquireDeliveryLock(lock, id, actor, body, { current, readProcess, beforeTakeover = null }) {
+export function acquireDeliveryLock(lock, id, actor, body, { current, readProcess, beforeTakeover = null, probeBudget }) {
   const manual = (why) => inspectLock(lock, id, actor, why);
   const unreadable = () => path.basename(lock) === 'delivery.lock' ? {
     outcome: 'blocked', task: id,
@@ -140,10 +141,10 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
     if (!legacy && !mac && !win && (current.platform !== 'linux' || held.identityVersion !== LOCK_IDENTITY_VERSION || !linuxIdentity(held.identity) || !pidNamespace(held.pidNamespace) || !timeNamespace(held.timeNamespace))) return { blocked: manual(`the delivery lock ${lock} has missing or invalid Linux identity, PID namespace or time namespace proof`) };
     if (!legacy && !mac && !win && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} was written in another boot, PID namespace or time namespace (a reboot, WSL shutdown, container restart, another container or a process started with its own time namespace), which this process cannot check`) };
     let live;
-    try { live = readProcess(held.pid); } catch { live = null; }
+    try { live = win && probeBudget ? readProcess(held.pid, { timeout: probeBudget() }) : readProcess(held.pid); } catch { live = null; }
     if (!live || !['live', 'dead'].includes(live.state)) return { blocked: manual(`cannot determine whether delivery process ${held.pid} on ${held.host} still exists`) };
-    if (win && (live.platform !== 'win32' || (Object.hasOwn(live, 'pid') && live.pid !== held.pid)
-      || (live.state === 'dead' ? Object.hasOwn(live, 'identity') : !windowsProof(live, held.pid))
+    if (win && (!windowsProcess(live, held.pid)
+      || (live.state === 'dead' ? Object.hasOwn(live, 'identity') : !windowsCreation(live.identity))
       || (held.pid === process.pid && live.identity !== current.identity)))
       return { blocked: manual(`cannot verify the Windows identity of delivery process ${held.pid}`) };
     if (live.state === 'live') {
@@ -243,11 +244,17 @@ const checkRunLine = (run, actor) => `hb run --check ${run} --as ${actor ?? '<yo
 export const deferredLaunch = (reason) => Object.assign(new Error(reason), { launchDeferred: true });
 
 // Repeats acquire while another task's launch holds the lock, up to waitMs, and returns the last result.
-export async function acquireWaiting(acquire, { waitMs, pollMs = 2000, pause }) {
-  let result = acquire();
-  for (let waited = 0; result.busy === 'launch' && waited < waitMs; waited += pollMs) {
-    await pause(Math.min(pollMs, waitMs - waited));
-    result = acquire();
+export async function acquireWaiting(acquire, { waitMs, pollMs = 2000, pause, now = performance.now.bind(performance) }) {
+  const began = now();
+  let waited = 0;
+  const remaining = () => Math.floor(waitMs - Math.max(waited, now() - began));
+  let result = acquire(remaining);
+  while (result.busy === 'launch') {
+    const delay = Math.min(pollMs, remaining());
+    if (delay <= 0) break;
+    await pause(delay);
+    waited += delay;
+    result = acquire(remaining);
   }
   return result;
 }
@@ -257,7 +264,9 @@ export function takeTaskLaunchLock(project, id, actor, kind = null, options) {
   if (!common) throw new Error('cannot identify the project Git common directory; nothing launched');
   const lock = path.join(common, 'hb', 'delivery.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });
-  const record = lockRecord(lock, id, actor, lockProcess, kind);
+  const read = options?.remainingMs && process.platform === 'win32'
+    ? pid => lockProcess(pid, { timeout: options.remainingMs() }) : lockProcess;
+  const record = lockRecord(lock, id, actor, read, kind);
   if (record.blocked) throw deferredLaunch(record.blocked.reason);
   if (kind === 'launch') return reserveStart(project, path.dirname(lock), id, actor, record);
   const acquired = acquireExclusive(project, lock, id, actor, record, options);

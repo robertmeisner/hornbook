@@ -8,7 +8,7 @@ import { admitBuild } from '../src/launch-reservations.mjs';
 import { appendRunsLine, checkBuildCapacity, resolveTaskLaunch } from '../src/archon.mjs';
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
-import { acquireDeliveryLock, lockProcess, lockRecord, beginTaskAttempt, handoffTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
+import { acquireWaiting, acquireDeliveryLock, lockProcess, lockRecord, beginTaskAttempt, handoffTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
 import { fixture } from './launch-fixture.mjs';
 
 test('linked grooms overlap before listing and restore the public ref', async t => {
@@ -262,4 +262,20 @@ test('Windows preserves uncertain owners and takes over only absence or exact PI
   check(legacy, dead, 'take');
   check(held, dead, 'take');
   check(held, { ...windows, identity: creation.replace('7Z', '8Z') }, 'take');
+});
+
+test('Windows holder probes share the launch wait budget', async () => {
+  let elapsed = 0;
+  const timeouts = [];
+  const probe = (exe, args, options) => {
+    timeouts.push(options.timeout);
+    elapsed += 400;
+    return { status: 0, stdout: process.ppid + ' ' + creation };
+  };
+  await acquireWaiting(remaining => {
+    lockProcess(process.ppid, { ...winOptions, probe, timeout: remaining?.() });
+    return { busy: 'launch' };
+  }, { waitMs: 3000, now: () => elapsed, pause: ms => { elapsed += ms; } });
+  assert.deepEqual(timeouts, [3000, 600]);
+  assert.equal(elapsed, 3000);
 });

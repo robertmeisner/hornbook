@@ -18,7 +18,7 @@ import { copyFolder } from './copy-folder.mjs';
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
 import { builderIdentity, builderRoot } from './identity.mjs';
 import { aboutProblems } from './workflow-about.mjs';
-import { skillConditionWarning, skillDescription, statesWhenToUse } from './skill-condition.mjs';
+import { packagedPluginSkill, skillConditionWarning, skillDescription, statesWhenToUse } from './skill-condition.mjs';
 import { checkSourcePayload, ownCheckout, prepareSource, prepareSourceManifest, refuseShared, restoreReleaseFiles, saveReleaseFiles } from './source-release.mjs';
 export { builderIdentity, builderRoot };
 export const builderVersion = () => readJson(path.join(builderRoot, 'package.json')).version;
@@ -932,7 +932,7 @@ export async function buildRelease(dir, options = {}) {
 // built from the settings-file change (2026-11-06) until DH-777 hold it; `legacy` is the older one, which has no core either.
 // replaceUnactivated (hb upgrade): a build or installed folder at this id with other content, of a release no recorded state
 // ever named (neverActivated), is removed and built again, and the result names it as `replaced`; without it the id is refused.
-async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps, profileCaps, replaceUnactivated = false, dryRun = false } = {}, own = false) {
+async function buildReleasePrepared(dir, { outDir, recovery = false, originalPluginSkills = false, legacy = false, noCore = false, noPlan = false, guideSources, stepCaps, profileCaps, replaceUnactivated = false, dryRun = false } = {}, own = false) {
   const resolved = own ? loadManifest(dir) : undefined;
   if (own) {
     const id = releaseId(resolved);
@@ -982,6 +982,18 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, legacy = fa
         const files = content.files.filter((f) => f.startsWith(`skills/${s}/`));
         for (const f of files) copyFile(path.join(content.root, f), path.join(tmp, 'skills', f.slice('skills/'.length)));
         skills[s] = { surfaces: ['codex'], component: cid, reuse: false };
+      }
+      for (const file of content.files) {
+        if (!file.startsWith('skills/') || !file.endsWith('/SKILL.md')) continue;
+        const skill = file.slice('skills/'.length, -'/SKILL.md'.length);
+        const copies = [];
+        if (agents.includes('claude')) copies.push(path.join(tmp, 'claude', `hb-${cid}`, file));
+        if (c.codexSkills?.some(s => file.startsWith(`skills/${s}/`))) copies.push(path.join(tmp, file));
+        if (!copies.length) continue;
+        const text = fs.readFileSync(copies[0], 'utf8');
+        const packaged = recovery && originalPluginSkills ? text : packagedPluginSkill(entry, file, text);
+        if (packaged !== text) for (const copy of copies) writeFile(copy, packaged);
+        if (!recovery && !statesWhenToUse(skillDescription(packaged))) console.error(skillConditionWarning(skill, cid));
       }
       if (c.codexHooks !== undefined && agents.includes('codex')) {
         checkCodexHooks(cid, content, c.codexHooks);
@@ -1294,7 +1306,7 @@ export async function recoverRelease(project) {
     // the policy core, for a release built from 2026-11-06 until DH-777; then the legacy one (no core, and no settings file or marker for
     // every Jev project). A layout helps only a release whose builder output differs from today's by those files alone: builder-owned files
     // such as docs/model-guidance.json are hashed too.
-    const result = (await rebuild({})) ?? (await rebuild({ noPlan: true })) ?? (await rebuild({ noCore: true })) ?? (await rebuild({ legacy: true }));
+    const result = (await rebuild({})) ?? (await rebuild({ originalPluginSkills: true })) ?? (await rebuild({ noPlan: true })) ?? (await rebuild({ noCore: true })) ?? (await rebuild({ legacy: true }));
     if (!result) throw new Error('rebuilt release content or lock mismatch');
     const dest = statePath(project, 'releases', active.release);
     fs.mkdirSync(path.dirname(dest), { recursive: true });

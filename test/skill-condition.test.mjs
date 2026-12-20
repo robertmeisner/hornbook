@@ -161,7 +161,7 @@ test('default release inventories both surfaces, changes only five pinned descri
   const old = await build('old', { recovery: true, originalPluginSkills: true });
   assert.notEqual(content(old), content(first));
   for (const result of [old, first]) {
-    writeJson(path.join(dir, '.hornbook/active.json'), { release: result.id, content: content(result) });
+    writeJson(path.join(dir, '.hornbook/active.json'), { release: result.id, content: content(result), stepCaps: readJson(path.join(result.dir, 'release.json')).stepCaps });
     assert.equal(await recoverRelease(dir), true);
     fs.renameSync(path.join(dir, '.hornbook/releases', result.id), result.dir + '-restored');
   }

@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { executableBin, fixtureEnv } from './fixture-program.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { preflightRun, preflightReport, prepareRun } from '../src/archon.mjs';
 import { stepEnv } from '../src/node-env.mjs';
@@ -36,7 +37,9 @@ function fixture({ list = ['read-guard'], provider = 'claude', nodes } = {}) {
   const response = path.join(root, 'response.json');
   const bin = path.join(root, 'bin');
   fs.mkdirSync(bin);
-  const script = path.join(bin, 'claude.mjs');
+  const windows = process.platform === 'win32';
+  if (!windows) executableBin(bin);
+  const script = path.join(bin, windows ? 'claude.mjs' : 'claude');
   writeFile(script, [
     '#!' + process.execPath,
     "import fs from 'node:fs';",
@@ -47,13 +50,12 @@ function fixture({ list = ['read-guard'], provider = 'claude', nodes } = {}) {
     "if (args[0] === 'plugin' && process.env.ENABLED_FOLDER && process.env.CLAUDE_CONFIG_DIR !== process.env.ENABLED_FOLDER) { console.log('[]'); process.exit(0); }",
     "process.stdout.write(args[0] === 'auth' ? '{\"loggedIn\":true}' : fs.readFileSync(process.env.PLUGIN_RESPONSE, 'utf8'));",
   ].join('\n'));
-  if (process.platform === 'win32') writeFile(path.join(bin, 'claude.cmd'), '@"' + process.execPath + '" "' + script + '" %*\r\n');
-  else { fs.copyFileSync(script, path.join(bin, 'claude')); fs.chmodSync(path.join(bin, 'claude'), 0o755); }
-  writeFile(path.join(bin, 'codex'), '#!/bin/sh\nexit 1\n');
-  fs.chmodSync(path.join(bin, 'codex'), 0o755);
-  if (process.platform === 'win32') writeFile(path.join(bin, 'codex.cmd'), '@exit /b 1\r\n');
+  fs.chmodSync(script, 0o755);
+  const codex = path.join(bin, windows ? 'codex.mjs' : 'codex');
+  writeFile(codex, '#!/usr/bin/env node\nprocess.exit(1);');
+  fs.chmodSync(codex, 0o755);
   writeJson(response, [{ id: 'hb-read-guard@skills-dir', enabled: true }]);
-  const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH, HB_HOME: path.join(root, 'home'), HB_CLAUDE_CONFIG_DIR: config,
+  const env = { ...fixtureEnv(bin, windows && { claude: script, codex }), HB_HOME: path.join(root, 'home'), HB_CLAUDE_CONFIG_DIR: config,
     ANTHROPIC_BASE_URL: 'https://invalid.test', PLUGIN_CALLS: calls, PLUGIN_RESPONSE: response };
   const release = { id: 'fixture', files: {}, archon: { provider, model: 'test', ...(list !== undefined && { workflowPlugins: list }) },
     plugins: [{ id: 'read-guard', name: 'hb-read-guard', dir: 'guard-dir' }] };
@@ -75,7 +77,7 @@ function fixture({ list = ['read-guard'], provider = 'claude', nodes } = {}) {
     git(project, 'commit', '-qm', 'plugin');
     git(project, 'push', '-q', 'origin', 'main');
   };
-  return { root, project, config, bin, script, response, env, release, install, readCalls, push };
+  return { root, project, config, bin, script, codex, response, env, release, install, readCalls, push };
 }
 const cliPreflight = (f, ...args) => spawnSync(process.execPath, [cli, 'run', 'demo', '--preflight', ...args], { cwd: f.project, env: f.env, encoding: 'utf8', windowsHide: true });
 function prepareFixture(f, options) {
@@ -279,7 +281,7 @@ test('the default and an ambient Claude folder leave the run environment as it i
   assert.ok(fix.includes('hb-read-guard@skills-dir') && fix.includes('Commit') && fix.includes('archon.workflowPlugins'));
   assert.ok(!fix.includes('CLAUDE_CONFIG_DIR'), fix);
   // An ambient folder is the person's own: kept as they set it, and named in the fix.
-  assert.ok(message({ ...base, CLAUDE_CONFIG_DIR: ambient }).includes('CLAUDE_CONFIG_DIR=' + ambient));
+  assert.ok(message({ ...base, CLAUDE_CONFIG_DIR: ambient }).includes('CLAUDE_CONFIG_DIR=' + shellFolder(ambient)));
   const [first, second] = f.readCalls();
   assert.deepEqual([first.hasConfig, first.config, first.routing], [false, undefined, 'https://invalid.test']);
   assert.deepEqual([second.hasConfig, second.config, second.routing], [true, ambient, 'https://invalid.test']);
@@ -401,11 +403,12 @@ test('the plugin list call ends after a fixed limit and a timeout alone is repor
 test('a list unreadable for another reason keeps the trust and commit advice of before', () => {
   const f = fixture();
   f.push();
+  const checkout = git(f.project, 'rev-parse', '--show-toplevel');
   const notTrusted = () => ({ ok: false, status: 1, stdout: '', stderr: 'workspace not trusted' });
   const message = workflowPluginsProblem(f.project, f.release, f.release.plugins, { base: 'main', env: f.env, list: notTrusted }).message;
   assert.equal(message, 'Workflow plugins are not ready: claude plugin list --json is unreadable: workspace not trusted; '
     + 'read-guard (hb-read-guard@skills-dir) is missing, disabled or reports errors. Claude config folder: ' + f.config + '. '
-    + 'Accept Claude Code workspace trust once in the main checkout ' + JSON.stringify(f.project) + ' under this folder: start '
+    + 'Accept Claude Code workspace trust once in the main checkout ' + JSON.stringify(checkout) + ' under this folder: start '
     + 'CLAUDE_CONFIG_DIR=' + shellFolder(f.config) + ' claude there and accept its trust dialog. '
     + 'Commit and push .claude/skills/guard-dir/ to the run base branch "main". '
     + 'Or opt out with archon.workflowPlugins: []. Nothing launched.');
@@ -438,8 +441,9 @@ for (const [name, provider, installed, enabled] of [
   writeFile(file, codex ? text : text.replace('prompt: plan', 'prompt: plan\n    plugins: [hb-read-guard@skills-dir]'));
   if (codex) {
     writeJson(path.join(folder, 'auth.json'), { tokens: { account_id: 'fixture', access_token: 'synthetic' } });
-    writeFile(path.join(f.bin, 'codex'), '#!/bin/sh\n[ "$*" = "login status" ] || exit 1\necho "Logged in using ChatGPT"\n');
-    if (process.platform === 'win32') writeFile(path.join(f.bin, 'codex.cmd'), '@if not "%*"=="login status" exit /b 1\r\n@echo Logged in using ChatGPT\r\n');
+    writeFile(f.codex, `#!/usr/bin/env node
+if (process.argv.slice(2).join(' ') !== 'login status') process.exit(1);
+console.log('Logged in using ChatGPT');`);
   } else writeJson(path.join(folder, '.claude.json'), { oauthAccount: { accountUuid: 'fixture' } });
   if (enabled) f.env.ENABLED_FOLDER = folder;
   else writeJson(f.response, []);

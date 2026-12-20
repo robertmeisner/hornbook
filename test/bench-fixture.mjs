@@ -10,18 +10,11 @@ import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
-import runtimeFakes from './runtime-fakes.cjs';
+import { executableBin, fixtureEnv } from './fixture-program.mjs';
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 export const CLI = path.join(ROOT, 'bin/hb.mjs');
 export const TMP = fs.mkdtempSync(path.join(TEST_TMP, 'bench-'));
-const DELIM = path.delimiter;
-// The fixture tools start with `#!/usr/bin/env node`; under Bun process.execPath is Bun, whose folder holds no node.
-const NODE_DIR = path.dirname(runtimeFakes.nodeProgram());
-// The smallest PATH bench's pre-model checks need: a node for the fixtures and which itself, and nothing that could
-// supply a real claude, python3 or docker first.
-const BASE_PATH = process.platform === 'win32' ? `${NODE_DIR}${DELIM}${process.env.SystemRoot}\\System32` : `${NODE_DIR}${DELIM}/usr/bin${DELIM}/bin`;
-
 // One upstream repository with two commits; an instance's base commit is one of them.
 export const upstream = path.join(TMP, 'upstream');
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
@@ -48,13 +41,15 @@ writeJson(DATASET, ORDER.map((id) => ({ instance_id: id, repo: upstream, base_co
 
 // The fixture programs all read the call log bench hands through the environment.
 const LOG_LINE = "if (process.env.HB_BENCH_FIXTURE_LOG) require('node:fs').appendFileSync(process.env.HB_BENCH_FIXTURE_LOG, JSON.stringify({ prog: TOOL, cwd: process.cwd(), argv: process.argv.slice(2), archonHome: process.env.ARCHON_HOME ?? null, baseUrl: process.env.ANTHROPIC_BASE_URL ?? null, authToken: Boolean(process.env.ANTHROPIC_AUTH_TOKEN) }) + '\\n');";
-const script = (tool, body) => `#!/usr/bin/env node\n'use strict';\nconst fs = require('node:fs');\nconst os = require('node:os');\nconst path = require('node:path');\nconst { createHash } = require('node:crypto');\nconst { execFileSync } = require('node:child_process');\nconst TOOL = ${JSON.stringify(tool)};\n${LOG_LINE}\n${body}\n`;
+const script = (tool, body) => `'use strict';\nconst fs = require('node:fs');\nconst os = require('node:os');\nconst path = require('node:path');\nconst { createHash } = require('node:crypto');\nconst { execFileSync } = require('node:child_process');\nconst TOOL = ${JSON.stringify(tool)};\n${LOG_LINE}\n${body}\n`;
+const windows = process.platform === 'win32';
 const makeBin = (name, files) => {
   const dir = path.join(TMP, `bin-${name}`);
   fs.mkdirSync(dir, { recursive: true });
+  if (!windows) executableBin(dir);
   for (const [file, body] of Object.entries(files)) {
-    fs.writeFileSync(path.join(dir, file), script(file, body));
-    fs.chmodSync(path.join(dir, file), 0o755);
+    if (windows) fs.writeFileSync(path.join(dir, file + '.cjs'), script(file, body));
+    else fs.writeFileSync(path.join(dir, file), '#!/usr/bin/env node\n' + script(file, body), { mode: 0o755 });
   }
   return dir;
 };
@@ -289,11 +284,7 @@ process.exit(1);
 export const BIN = makeBin('main', { claude: CLAUDE, python3: PYTHON, docker: DOCKER, hb: HB });
 export const NO_SWEBENCH = makeBin('noswebench', { claude: CLAUDE, python3: 'process.exit(1);', docker: DOCKER, hb: HB });
 export const NO_DOCKER = makeBin('nodocker', { claude: CLAUDE, python3: PYTHON, docker: "process.stderr.write('Cannot connect to the Docker daemon\\n'); process.exit(1);", hb: HB });
-// The host may hold a real claude outside /usr/bin; the fixture which answers the PATH lookup so absence is testable.
-export const NO_CLAUDE = makeBin('noclau', {
-  python3: PYTHON, docker: DOCKER, hb: HB,
-  ...(process.platform === 'win32' ? {} : { which: "const { spawnSync } = require('node:child_process');\nif (process.argv[2] === 'claude') process.exit(1);\nconst res = spawnSync('/usr/bin/which', process.argv.slice(2), { stdio: 'inherit', windowsHide: true });\nprocess.exit(res.status ?? 1);" }),
-});
+export const NO_CLAUDE = makeBin('noclau', { python3: PYTHON, docker: DOCKER, hb: HB });
 export const FIXTURE_HB = path.join(BIN, 'hb');
 
 // A harness project that holds an installed release built by this very checkout: its release supplies the shared
@@ -340,7 +331,13 @@ fs.mkdirSync(CLAUDE_DIR, { recursive: true });
 const { CLAUDE_CONFIG_DIR: _ambient, ...BENCH_ENV } = process.env;
 export const cli = (args, { cwd = ROOT, pathPrefix = BIN, log, env = {} } = {}) => spawnSync(process.execPath, [CLI, ...args], {
   cwd, encoding: 'utf8', windowsHide: true,
-  env: { ...BENCH_ENV, HB_CLAUDE_CONFIG_DIR: CLAUDE_DIR, PATH: `${pathPrefix}${DELIM}${BASE_PATH}`, ...(log ? { HB_BENCH_FIXTURE_LOG: log } : {}), ...env },
+  env: fixtureEnv(pathPrefix, windows && {
+    claude: path.join(pathPrefix, 'claude.cjs'),
+    python3: path.join(pathPrefix, 'python3.cjs'),
+    docker: path.join(pathPrefix, 'docker.cjs'),
+    hb: path.join(pathPrefix, 'hb.cjs'),
+    [FIXTURE_HB]: FIXTURE_HB + '.cjs',
+  }, { ...BENCH_ENV, HB_CLAUDE_CONFIG_DIR: CLAUDE_DIR, ...(log ? { HB_BENCH_FIXTURE_LOG: log } : {}), ...env }),
 });
 export const argOf = (argv, name) => argv[argv.indexOf(name) + 1];
 

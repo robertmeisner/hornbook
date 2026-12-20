@@ -61,7 +61,11 @@ Steps, Log and Artifacts use only the selected run's own records. These are the 
 
 ## Featured results
 
-Open a run to see its selected results above Steps, even after cleanup removes the temporary artifacts. The task pane brings recent selections together and links each one to its run. Open a full image in a new tab or use the native player to play and seek. Playback waits for you and continues through routine updates. Reload the page to pick up new selections.
+Open a run to see its selected results above Steps, even after cleanup removes the temporary artifacts. The task pane brings recent selections together. Each short run link leads to the originating run. Hover over the link for the full run ID.
+
+Choose **Preview image** to load a picture in its card. With the keyboard, tab to the control and press Space to show or hide the picture. **Open full image** opens a separate tab. Close that tab to return to the same page.
+
+Use the native audio and video controls to play and seek. Playback waits for you and continues through routine updates. Reload the page to pick up new selections.
 
 The panel uses the launch recorded in the selected project's journal and the main checkout's `hb-deliverables/<task>/<run>/manifest.json`. Only preserved artifacts marked `preview: true` qualify. Project files, input references, links and unmarked items stay out of the viewer. The separate Artifacts fold still uses the original run folder.
 

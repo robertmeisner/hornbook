@@ -21,7 +21,7 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
   t.after(f.close);
   const name = 'long'.repeat(40) + '.wav';
   const a = kept(f, 1, { 'still.png': png, 'missing.png': png, 'references/secret.png': png, 'private.png': png,
-    'ReFeReNcEs/secret-case.png': png, 'REFERENCES\\secret-separator.png': png });
+    'broken.png': Buffer.from('invalid'), 'ReFeReNcEs/secret-case.png': png, 'REFERENCES\\secret-separator.png': png });
   a.items[3].preview = false;
   a.save();
   fs.unlinkSync(path.join(f.dir, a.items[1].location));
@@ -62,17 +62,66 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
   }
   const gallery = panel(await page(f.url, task));
   for (const text of ['Featured results', 'still.png', name, run(1), run(2), '<video', '<audio', a.url(a.items[0]).pathname, b.url(b.items[0]).pathname]) assert.ok(gallery.includes(text), text);
-  assert.match(gallery, /Featured results[^()]*\(4\)/);
+  assert.match(gallery, /Featured results[^()]*\(5\)/);
   assert.doesNotMatch(gallery, /autoplay|secret|private|draft.png/i);
+  for (const html of [gallery, panel(mixed)]) {
+    assert.ok(html.includes('<summary'), 'keyboard disclosure for selected picture');
+    assert.doesNotMatch(html, /<img[^>]* src=/);
+  }
+  for (const n of [1, 2]) assert.ok(gallery.includes(`href="${run(n)}" title="${ID(n)}" aria-label="Run ${ID(n)}">Run ${ID(n).slice(0, 8)}<`));
   assert.equal((await fetch(a.url(a.items[0]))).status, 200);
 
   const { binary, reason } = findBrowser();
   if (binary) {
     const browser = await openBrowser(binary);
     try {
+      const preview = async ({ evaluate, sessionId }) => {
+        assert.equal(await evaluate(`(() => {
+          const panel = document.querySelector('#featured-results');
+          window.pictures = panel.querySelectorAll('details');
+          if (!pictures.length) throw Error('Missing keyboard picture preview');
+          window.toggleDone = () => new Promise(resolve => pictures[0].addEventListener('toggle', resolve, { once: true }));
+          window.toggled = toggleDone();
+          window.loaded = new Promise(resolve => pictures[0].querySelector('img').addEventListener('load', resolve, { once: true }));
+          pictures[0].querySelector('summary').focus();
+          return [...panel.querySelectorAll('audio,video')].every(el => el.paused && !el.autoplay) &&
+            !performance.getEntriesByType('resource').some(r => r.name.includes('/media/')) &&
+            [...pictures].every(d => !d.open && !d.querySelector('img[src]'));
+        })()`), true);
+        for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }, sessionId);
+        assert.equal(await evaluate(`(async () => {
+          if (!pictures[0].open) throw Error('Space did not open preview: ' + document.activeElement.outerHTML.slice(0,120));
+          const img = pictures[0].querySelector('img');
+          await toggled;
+          if (!img.src) throw Error('Preview opened without requesting the picture');
+          await loaded;
+          await img.decode();
+          return img.alt === 'still.png' && img.currentSrc === '${a.url(a.items[0]).href}' && img.clientWidth > 0 &&
+            img.getBoundingClientRect().right <= innerWidth && !pictures[1].open;
+        })()`), true);
+        for (const open of [false, true, false]) {
+          await evaluate('window.toggled = toggleDone(); true');
+          for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32 }, sessionId);
+          assert.equal(await evaluate(`(async () => {
+            if (pictures[0].open !== ${open}) return false;
+            await toggled;
+            return performance.getEntriesByName(pictures[0].querySelector('img').src).length === 1;
+          })()`), true);
+        }
+        assert.equal(await evaluate(`(async () => {
+          const failed = new Promise(resolve => new MutationObserver(resolve).observe(pictures[1], { childList: true, subtree: true }));
+          pictures[1].open = true;
+          await failed;
+          return pictures[1].innerText.includes('Unavailable') && pictures[0].querySelector('img').naturalWidth > 0;
+        })()`), true);
+      };
       for (const width of [390, 1440]) for (const scheme of ['light', 'dark']) {
         const features = [{ name: 'prefers-color-scheme', value: scheme }];
+        for (const suffix of ['', '?layout=links']) {
+          await withPage(browser, new URL('/p/shop/task/DH-1' + suffix, f.url).href, { width, features }, preview);
+        }
         await withPage(browser, new URL(run(1), f.url).href, { width, features }, async ({ evaluate, sessionId }) => {
+          await preview({ evaluate, sessionId });
           assert.equal(await evaluate(`(() => {
             const link = document.querySelector('#featured-results a[href*="/media/"]');
             link.focus();
@@ -86,10 +135,37 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
           off();
           assert.deepEqual(opened, [a.url(a.items[0]).href]);
         });
+        for (const layout of ['list', 'board']) await withPage(browser, new URL('/p/shop/tasks?layout=' + layout, f.url).href, { width, features }, async page => {
+          assert.equal(await page.evaluate(`(async () => {
+            const list = document.querySelector('.task-list, .stage-board');
+            const swapped = new Promise(resolve => {
+              const observer = new MutationObserver(() => {
+                if (!document.querySelector('.task-pane #featured-results')) return;
+                observer.disconnect();
+                resolve();
+              });
+              observer.observe(document.body, { childList: true, subtree: true });
+            });
+            [...list.querySelectorAll('.task-link')].find(link => link.textContent === 'DH-1').click();
+            await swapped;
+            return list.isConnected && !!document.querySelector('.task-pane #featured-results');
+          })()`), true);
+          await preview(page);
+        });
         const preload = `const interval = window.setInterval; window.setInterval = (fn, ms) => ms === ${LIVE_MS} ? (window.refreshMediaTest = fn) : interval(fn, ms)`;
         await withPage(browser, new URL(task, f.url).href, { width, features, preload }, async ({ evaluate, sessionId }) => {
+          await preview({ evaluate, sessionId });
           assert.equal(await evaluate(`(() => {
             const panel = document.querySelector('#featured-results');
+            const heading = panel.querySelector('h2');
+            const links = [...panel.querySelectorAll('a[href*="/workflows/run/"]')];
+            const origins = new Set(links.map(a => a.textContent));
+            if (origins.size !== 2 || !links.every(a => a.pathname.endsWith('/' + a.title) &&
+              a.textContent.length < a.title.length && a.getBoundingClientRect().right <= innerWidth)) return false;
+            if (getComputedStyle(heading).color === getComputedStyle(panel).color ||
+              ![...panel.querySelectorAll('article')].every(card =>
+                getComputedStyle(card.querySelector('.media-type')).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+                card.scrollWidth <= card.clientWidth)) return false;
             window.player = panel.querySelector('audio');
             const link = panel.querySelector('a[href*="/media/"]');
             link.focus();

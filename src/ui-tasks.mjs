@@ -9,7 +9,7 @@
 // reads the newer one (DH-1399). DH-1442: the Links layout draws the tasks with their links (src/ui-connections.mjs) in
 // place of the board, from the kept `list --all` read and the Workflows run states; it is the page's default (DH-2344),
 // and `?links=1` still draws it.
-import { featured } from './ui-media.mjs';
+import { featured, PREVIEW_SCRIPT } from './ui-media.mjs';
 import { BOARD_STYLE, LOADING_WAITING, PICK_SCRIPT, allDoneLink, boardView, byOrdinalDesc, liveLine, readCreated, runningNow, stageCount, runsByTask } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { MONTHS, badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, tabs, unwrap } from './ui-components.mjs';
@@ -430,6 +430,7 @@ export function tasksBoard(project, { read, selected, ctx, dates, allDone = fals
 // pane's Copy link copies the full stable address and reads Copied (Copy failed when refused). It uses only single-class
 // selectors.
 export const PANE_SCRIPT = `(() => {
+  ${PREVIEW_SCRIPT}
   const here = () => location.pathname + location.search;
   let shown = here(), asked = 0;
   const items = (d) => [...d.querySelectorAll('.stage-card'), ...d.querySelectorAll('.task-row')];
@@ -586,7 +587,7 @@ export const TASKS_VIEW = {
     }
     const options = { read: memory, selected: id, ctx, find, allDone, href, runs, dates: () => readCreated(project), loading, live, lane: links || loading ? null : openLane(project) };
     const bar = `<div class="tasks-bar">${layoutSwitch(href, layout)}${findForm(project.key, text, at)}</div>\n${found && !exact ? findResults(text, found, href, page) : ''}`;
-    const render = (more) => `${loading ? RELOAD : ''}${bar}${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}${links ? '' : `<script id="tasks-pane">${PANE_SCRIPT}</script>`}${list ? '' : `<script id="pane-esc">${ESC_SCRIPT}</script>`}${list || links ? '' : `<script id="stage-pick">${PICK_SCRIPT}</script>`}`;
+    const render = (more) => `${loading ? RELOAD : ''}${bar}${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}${links ? '' : `<script id="tasks-pane">${PANE_SCRIPT}</script>`}${list ? '' : `<script id="pane-esc">${links ? PREVIEW_SCRIPT : ''}${ESC_SCRIPT}</script>`}${list || links ? '' : `<script id="stage-pick">${PICK_SCRIPT}</script>`}`;
     try {
       return render();
     } catch (e) {

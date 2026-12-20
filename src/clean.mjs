@@ -910,9 +910,13 @@ function recordCancel(project, id) {
 // the active engine. A non-zero complete stays the item's failure.
 function completeWorktree(project, item) {
   const engine = engineOf(project, item.path);
-  if (!engine) return run(archonBin(project), ['complete', item.branch], { env: withLongPaths(archonEnv(activeRelease(project))), cwd: project, allowFail: true });
+  const release = engine ? null : activeRelease(project);
+  const args = operatorCli(engine ? engine.version : release.tools.archon.version)
+    ? ['isolation', 'complete', '--branch', item.branch]
+    : ['complete', item.branch];
+  if (!engine) return run(archonBin(project), args, { env: withLongPaths(archonEnv(release)), cwd: project, allowFail: true });
   if (engine.bin) {
-    const r = run(engine.bin, ['complete', item.branch], { env: withLongPaths({ ...archonEnv(engine.version), ARCHON_HOME: engine.home }), cwd: project, allowFail: true });
+    const r = run(engine.bin, args, { env: withLongPaths({ ...archonEnv(engine.version), ARCHON_HOME: engine.home }), cwd: project, allowFail: true });
     if (!r.ok || !exists(item.path)) return r;
   }
   const removed = removeWorktree(project, item.path);

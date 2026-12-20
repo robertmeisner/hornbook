@@ -18,7 +18,8 @@ const source = path.join(authoring, 'hb-archon');
 const ARCHON_ENTRY = { surfaces: ['claude', 'codex'], component: 'authoring', reuse: false };
 
 function outsideCheckout(paths, root, dir) {
-  return paths.relative(root, dir).startsWith('..');
+  const relative = paths.relative(root, dir);
+  return paths.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + paths.sep);
 }
 
 test('Archon scratch may cross Windows drives and shares but must stay outside the checkout', () => {

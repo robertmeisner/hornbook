@@ -179,7 +179,7 @@ export function launchOutcomes(project) {
 //   free; optional, and without it no run is waited for (DH-2232)
 //   check(runId) -> the summary of hb run --check    start(workflow, task, receipt?, profile?, subject?) -> { run } |
 //   { noWork, status: 'no-work' } | { error, unreadable: true } for an exit-0 reply it cannot read | refusal (DH-2246)
-//   propose(n) -> { ids, free, waits }: up to n READY tasks hb task next would claim, the ledger's free places, and the
+//   propose(n, places?) -> { ids, free, waits }: up to n READY tasks hb task next would claim, the ledger's free places, and the
 //   READY tasks it passed over for a dependency as [{ id, list }] (proposalOf; waits may be missing from a fake), and
 //   holds?: those held back by a claimed task's overlapping paths as [{ id, other, paths }], and held?: those under a start
 //   hold as [{ id, reason, until }]
@@ -310,10 +310,12 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     read.set(id, roles);
     return [roles?.coordinator, roles?.po, ...(roles?.coordinators ?? []), ...(roles?.leads ?? [])].includes(actor);
   };
+  const roleNotice = (id, what, roles) => {
+    need(`roles:${id}:${roles?.coordinator ?? ''}:${roles?.po ?? ''}`, `${id} has coordinator ${roles?.coordinator || 'none'} and PO ${roles?.po || 'none'}; ${actor} is neither, so this pump leaves ${what} to them`);
+  };
   const mine = (id, what) => {
     if (holdsRole(id)) return true;
-    const roles = read.get(id);
-    need(`roles:${id}:${roles?.coordinator ?? ''}:${roles?.po ?? ''}`, `${id} has coordinator ${roles?.coordinator || 'none'} and PO ${roles?.po || 'none'}; ${actor} is neither, so this pump leaves ${what} to them`);
+    roleNotice(id, what, read.get(id));
     return false;
   };
   let runs;
@@ -371,19 +373,31 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     if (!lanes.has(task)) { let s = null; try { s = io.status(task); } catch { /* unread: both build roles */ } lanes.set(task, s ? !!s.fastLane?.selected : null); }
     return lanes.get(task);
   };
-  const roleFull = (role, kind) => {
+  const poolSnapshot = () => {
     let holders, waiting, why = null;
     try {
       holders = economyHolders({ runs, launching: io.launches(now - LAUNCH_HOLD_MS, endedIn(runs)) ?? {}, starting: [...starts.jobs()], fastLane,
         answers: [...heldAnswers].map(([task, a]) => ({ task, ...a })) });
     } catch (e) { why = `the pending launches could not be read (${String(e.message).slice(0, 200)})`; }
     try { waiting = io.poolWaiting(); } catch (e) { waiting = null; why ??= `the agent pool folder could not be read (${String(e.message).slice(0, 200)})`; }
+    return { holders, waiting, why };
+  };
+  const rolePlaces = (role, kind, { holders, waiting, why } = poolSnapshot()) => {
     const out = why ? { full: true } : economyFull(economy, role, holders, waiting);
     const said = (memo.economyFull ??= new Map());
-    if (!out.full) { said.delete(role); return false; }
+    if (!out.full) { said.delete(role); return (out.cap ?? economy.total) - out.held.length; }
     const text = why ?? `${out.cap ? `${role} ${out.cap}` : `total ${economy.total}`}, held by ${out.held.join(', ') || 'nothing'}${out.queued ? `, and a ${role} step waits in the pool` : ''}`;
     if (said.get(role) !== text) { said.set(role, text); say(`no ${role} place is free in the agent pool (${text}); this pump starts no ${kind} now`); }
-    return true;
+    return 0;
+  };
+  const roleFull = (role, kind) => rolePlaces(role, kind) === 0;
+  const proposalPlaces = () => {
+    const snapshot = poolSnapshot();
+    return {
+      build: rolePlaces('build', 'build', snapshot),
+      'small-fix': rolePlaces('small-fix', 'small fix', snapshot),
+      uncapped: ['build', 'small-fix'].filter(role => !economy.roles[role]),
+    };
   };
   // Whether a build of the task may start now: under economy its role (by its fast lane) has a free place.
   const buildFree = (task) => (economy ? !buildRoles(fastLane(task)).some((r) => roleFull(r, r === 'build' ? 'build' : 'small fix')) : live('hornbook-task').length < builds);
@@ -1161,7 +1175,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       } else {
         let proposed = { ids: [], free: 0 }, read = false;
         // Under economy up to agentPool.total proposals, so a full role's task is skipped and the next one of a free role is taken.
-        try { proposed = io.propose(economy ? economy.total : builds - nb); read = true; } catch (e) { need(`next:${e.message}`, `the next READY tasks could not be read: ${e.message.slice(0, 300)}`); }
+        try { proposed = economy ? io.propose(economy.total, proposalPlaces()) : io.propose(builds - nb); read = true; } catch (e) { need(`next:${e.message}`, `the next READY tasks could not be read: ${e.message.slice(0, 300)}`); }
         noneReady = proposed.ids.length < Math.min(builds - nb, proposed.free);
         // A READY task passed over for a dependency is said once per wait (DH-1898); a dependency held from grooming or
         // paused cannot move, so that one asks the coordinator to order the tasks. A wait changes no claim or start.
@@ -1195,6 +1209,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
             memo.pathHolds.add(key);
           }
         }
+        for (const other of proposed.outside ?? []) roleNotice(other.id, 'its build', other);
         readyIds = proposed.ids;
         for (const id of readyIds) {
           if (starts.full()) await starts.drain();
@@ -1208,6 +1223,7 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
           if (held(id, 'build')) continue;
           const attempt = { receipt, fromReady: true, mayRefresh: true };
           if (placeTaken()) { await startBuild(id, attempt); break; }
+          if (economy && !buildFree(id)) continue;
           starts.add('hornbook-task', id, async answer => {
             if (await startBuild(id, attempt, false, { answer }) === true) nb++;
           });
@@ -1936,6 +1952,7 @@ export function decisionOf(detail, id, interpretations = []) {
 // <held> (<other>)[; ...]`, joined by `; also `); absent when there is none (DH-1966).
 export function proposalOf(reply) {
   const skipped = reply.skipped ?? [];
+  const outside = skipped.filter(s => s.reason === 'outside pump authority');
   const waits = skipped.filter((s) => s.reason?.startsWith(`${s.id}: dependency `))
     .map((s) => ({ id: s.id, list: s.reason.slice(s.id.length + 2).split('; ') }));
   const holds = skipped.filter((s) => s.reason?.startsWith(`${s.id} paths overlap `)).flatMap((s) =>
@@ -1950,7 +1967,7 @@ export function proposalOf(reply) {
     const m = text.match(/^([\s\S]*) \(until (\S+) is DONE\)$/);
     return { id: s.id, reason: m ? m[1] : text, until: m ? m[2] : null };
   });
-  return { ids: reply.tasks.map((t) => t.id), free: reply.free, waits, ...(holds.length && { holds }), ...(held.length && { held }) };
+  return { ids: reply.tasks.map((t) => t.id), free: reply.free, waits, ...(outside.length && { outside }), ...(holds.length && { holds }), ...(held.length && { held }) };
 }
 
 // The pump's READY write; --unless-held goes last, so an older task script that lacks it records nothing (DH-2160).
@@ -2109,8 +2126,9 @@ export function projectIo(project, actor, economy) {
       const r = await hb(runAsync, [...startArgs(workflow, task, actor, profile, subject), '--preflight'], 10 * 60000, launchEnv(workflow, receipt));
       return pumpProbeResult(r);
     },
-    propose(n) {
-      const p = taskScript(project, ['next', '--parallel', String(n), '--as', actor, '--no-fetch', '--json']);
+    propose(n, places) {
+      const limits = places ? ['--economy-places', JSON.stringify(places)] : [];
+      const p = taskScript(project, ['next', '--parallel', String(n), ...limits, '--as', actor, '--no-fetch', '--json']);
       return proposalOf(p);
     },
     claim(id) {

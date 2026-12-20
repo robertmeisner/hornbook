@@ -9,7 +9,7 @@ import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.join(TEST_TMP, 'builder');
 const file = (name) => path.join(root, name);
-const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
 const code = ['bin/hb.mjs', 'package.json', 'src/identity.mjs', 'src/util.mjs', 'src/names.mjs', 'src/committed-state.mjs'];
 const libs = ['cache', 'names', 'process-tree', 'remotes', 'run-refs'].map(name => `components/backlog/lib/${name}.mjs`);
 const hash = data => createHash('sha256').update(data).digest('hex');

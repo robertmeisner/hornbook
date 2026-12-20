@@ -420,7 +420,8 @@ test('doctor, preflight and a launch give one reason for a ready setup, a missin
   assert.equal(ok.doctor, 'step boundary: available for a fresh Claude code recheck');
   assert.equal(ok.preflight, ok.doctor);
 
-  // Admission fails before any pinned input is read for these two, so the launch (which has no seam) answers the same.
+  // The real launch checks the host platform before credentials. Only the reports simulate Linux x64.
+  const native = process.platform === 'linux' && process.arch === 'x64';
   for (const [name, bad, reason] of [['a missing key', { ...ready, [KEY_VAR]: undefined }, /set HB_STEP_BOUNDARY_ANTHROPIC_API_KEY/],
     ['an invalid executable', { ...ready, [CLAUDE_BIN_VAR]: 'claude' }, /absolute Claude executable/]]) {
     const refused = lines(bad);
@@ -428,7 +429,8 @@ test('doctor, preflight and a launch give one reason for a ready setup, a missin
     assert.match(refused.report.reason, reason, name);
     assert.equal(refused.doctor, `step boundary: unavailable (${refused.report.reason})`, name);
     assert.equal(refused.preflight, refused.doctor, name);
-    assert.equal(launch(Object.fromEntries(Object.entries(bad).filter(([, v]) => v !== undefined))), refused.doctor, name);
+    assert.equal(launch(Object.fromEntries(Object.entries(bad).filter(([, v]) => v !== undefined))),
+      native ? refused.doctor : 'step boundary: unavailable (only Linux x64 is supported)', name);
     assert.ok(!JSON.stringify(refused).includes(KEY), name);
   }
 });

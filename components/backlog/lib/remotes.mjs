@@ -83,7 +83,7 @@ function directoryKey(dir) {
   return null;
 }
 
-function sameDirectory(left, right) {
+export function sameDirectory(left, right) {
   const key = directoryKey(left);
   return Boolean(key) && key === directoryKey(right);
 }

@@ -34,6 +34,7 @@ function fixture(name, onBranch) {
     git('add', '-f', '.hornbook/ledger.json', `.hornbook/releases/${ID}`);
   };
   git('init', '-q', '-b', 'main');
+  git('config', 'core.filemode', 'false'); // Exercise a checkout that cannot infer executable bits.
   write('.hornbook/.gitignore', 'releases/\n');
   git('add', '.hornbook/.gitignore');
   activate('task\n');
@@ -55,6 +56,8 @@ const staged = (git) => git('diff', '--cached', '--name-only');
 
 test('a run whose release folder another checkout\'s activation removed is restored from origin/main and passes, with nothing staged', () => {
   const { project, git, folder, baseline } = fixture('restore');
+  assert.equal(git('ls-tree', '--format=%(objectmode) %(path)', `${baseline}:.hornbook/releases/${ID}/bin`),
+    '100755 run.sh\n100644 task.mjs');
   const r = runRelease(project, { release: ID }, baseline);
   assert.deepEqual(r.problems, []);
   assert.equal(r.id, ID);

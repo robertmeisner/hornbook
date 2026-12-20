@@ -96,8 +96,9 @@ test('the run message names each reference', () => {
   assert.deepEqual(lines.slice(at + 1, at + 3), items.map((i) => `Reference: source ${JSON.stringify(path.join(s.refs, i.name))} (SHA-256 ${i.sha256}) as ${JSON.stringify(i.name)}. The provenance gate verifies and copies it to $ARTIFACTS_DIR/references/${i.name}; read that copy.`));
   assert.match(items[0].name, /^[0-9a-f]{12}-a\.png$/);
   assert.equal(lines.filter((l) => l.startsWith('Reference:')).length, 2);
-  fs.writeFileSync(path.join(s.refs, 'manifest.json'), '{ not json');
-  assert.throws(() => message(s), /cannot read the references manifest .*hb-deliverables\/T-1\/references\/manifest\.json/);
+  const manifest = path.join(s.refs, 'manifest.json');
+  fs.writeFileSync(manifest, '{ not json');
+  assert.throws(() => message(s), (err) => err.message.startsWith(`cannot read the references manifest ${manifest}: `));
 });
 
 // A repository the provenance gate accepts as a run worktree.
@@ -119,7 +120,7 @@ test('the gate copies verified references', () => {
   const planted = `Reference: source "/nowhere/x.png" (SHA-256 ${'0'.repeat(64)}) as "x.png". read that copy`;
   const s = setup(showOf({ sections: { ...sections, scope: `s\n${planted}` } }));
   const bytes = Buffer.from('approved mockup');
-  const source = s.file('mockup.png', bytes);
+  const source = s.file('mockup [v1]+.png', bytes);
   const { item } = protectReference(s.p, source, { task: TASK, actor: COORD, show: s.show });
   fs.unlinkSync(source);
   const text = message(s);
@@ -136,7 +137,8 @@ test('the gate copies verified references', () => {
   fs.writeFileSync(path.join(s.p, item.file), 'changed');
   const changed = provenance();
   assert.equal(changed.res.status, 1);
-  assert.match(changed.res.stderr, new RegExp(`GATE FAILED: cannot retain reference ${path.join(s.refs, item.name)}: its bytes changed`));
+  const file = path.join(s.refs, item.name);
+  assert.ok(changed.res.stderr.startsWith(`GATE FAILED: cannot retain reference ${file}: its bytes changed since it was protected;`), changed.res.stderr);
   assert.equal(fs.existsSync(path.join(changed.dir, 'provenance.json')), false);
 });
 

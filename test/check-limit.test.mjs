@@ -314,18 +314,21 @@ test('a live holder keeps its slot, a reused PID is reclaimed, and an incomplete
   p.write('checks.json', { ok: withNode('ok.mjs') });
   const ran = path.join(p.repo, 'ran.log');
   fs.writeFileSync(path.join(p.repo, 'ok.mjs'), `import fs from 'node:fs';\nfs.writeFileSync(${JSON.stringify(ran)}, '');\n`);
-  const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+  const helper = launch(p.repo, heavyEnv(home, 'helper'), ['-e', "console.log('ready'); setInterval(() => {}, 1000)"]);
   try {
-    const start = await waitFor(() => processStart(helper.pid), 'the helper process to appear');
+    await waitFor(() => helper.output().stdout.includes('ready'), 'helper readiness', undefined, helper);
+    const start = process.platform === 'win32' ? processStart(helper.child.pid)
+      : await waitFor(() => processStart(helper.child.pid), 'the helper process to appear', undefined, helper);
+    if (process.platform === 'win32') assert.equal(start, null);
     const lockFile = path.join(lockDir(home), slotName(1));
     fs.mkdirSync(path.dirname(lockFile), { recursive: true });
-    const held = { version: 1, slot: 1, pid: helper.pid, start, project: '/work/other', run: 'other-run', at: new Date().toISOString() };
+    const held = { version: 1, slot: 1, pid: helper.child.pid, start, project: '/work/other', run: 'other-run', at: new Date().toISOString() };
     fs.writeFileSync(lockFile, JSON.stringify(held));
     // A live holder is waited for: the waiter reports again at each interval and never runs without a slot (DH-1241); its
     // check starts only once the holder releases the slot.
     const waiter = startGate(p.repo, p.out, heavyEnv(home, 'run-gate', { HB_TEST_HEAVY_CHECK_WAIT_MS: '400' }));
     try {
-      await waitFor(() => (waiter.output().stderr.match(/still waiting after \d+ ms; held by \/work\/other \(run other-run\); waiting until a slot is free/g) ?? []).length >= 2, 'two waiting reports');
+      await waitFor(() => (waiter.output().stderr.match(/still waiting after \d+ ms; held by \/work\/other \(run other-run\); waiting until a slot is free/g) ?? []).length >= 2, 'two waiting reports', undefined, waiter);
       assert.match(waiter.output().stderr, /heavy checks: waiting for a slot; held by \/work\/other \(run other-run\); waiting until a slot is free/);
       assert.match(waiter.output().stderr, /still waiting after 400 ms; held by .*; waiting until a slot is free/);
       assert.match(waiter.output().stderr, /still waiting after 800 ms/);
@@ -337,7 +340,7 @@ test('a live holder keeps its slot, a reused PID is reclaimed, and an incomplete
       assert.equal(done.status, 0, done.stderr);
       assert.ok(fs.existsSync(ran), 'the check ran once the holder released the slot');
       assert.match(done.stderr, /heavy checks: slot 1 admitted after/);
-    } finally { stop(waiter.child); }
+    } finally { stop(waiter.child); await waiter.done; }
     let res;
     if (process.platform === 'linux' || process.platform === 'darwin') {
       // The same PID with another start time is a different process: the original holder is gone.
@@ -366,7 +369,7 @@ test('a live holder keeps its slot, a reused PID is reclaimed, and an incomplete
     assert.equal(res.status, 0, res.stderr);
     assert.match(res.stderr, /held by slot 1 \(unverifiable: no start time to distinguish PID reuse\)/);
     assert.deepEqual(JSON.parse(fs.readFileSync(lockFile, 'utf8')), gone);
-  } finally { helper.kill('SIGKILL'); }
+  } finally { stop(helper.child); await helper.done; }
 });
 
 test('two contenders reclaiming one stale slot never remove each other\'s lock', async () => {
@@ -408,7 +411,63 @@ test('two contenders reclaiming one stale slot never remove each other\'s lock',
   } finally { fs.writeFileSync(release, ''); stop(ga.child); stop(gb.child); }
 });
 
+// Windows launches the check without a supervisor. Give it its own exit path even if the gate dies.
+async function withWindowsCheck(inspect) {
+  const home = heavyHome('windows');
+  const p = gateProject('windows');
+  const marker = path.join(p.repo, 'pid');
+  const release = () => fs.writeFileSync(path.join(p.repo, 'release'), '');
+  fs.writeFileSync(path.join(p.repo, 'hold.mjs'), `
+    import fs from 'node:fs';
+    import { setTimeout } from 'node:timers/promises';
+    fs.writeFileSync('pid', process.pid + '\\n');
+    const deadline = performance.now() + 15000;
+    while (!fs.existsSync('release')) {
+      if (performance.now() >= deadline) process.exit(1);
+      await setTimeout(25);
+    }
+    fs.writeFileSync('finished', '');
+  `);
+  p.write('checks.json', { hold: withNode('hold.mjs') });
+  const gate = startGate(p.repo, p.out, heavyEnv(home, 'run-a'));
+  const lock = path.join(lockDir(home), slotName(1));
+  let pid, held;
+  try {
+    pid = await waitFor(() => fs.existsSync(marker) && Number(/^(\d+)\n$/.exec(fs.readFileSync(marker, 'utf8'))?.[1]),
+      'the Windows check PID', undefined, gate);
+    held = fs.readFileSync(lock, 'utf8');
+    const record = JSON.parse(held);
+    assert.deepEqual([record.pid, record.start, record.run], [gate.child.pid, null, 'run-a']);
+    assert.ok(alive(pid));
+    await inspect({ gate, home, pid, lock, held, release });
+  } finally {
+    release();
+    await gate.done;
+    if (pid) await waitFor(() => !alive(pid), 'the owned check to exit');
+  }
+  assert.ok(fs.existsSync(path.join(p.repo, 'finished')));
+  return { lock, held };
+}
+
 test('a gate killed abruptly leaves a slot that is reclaimed only after its check tree stopped', async () => {
+  if (process.platform === 'win32') {
+    const result = await withWindowsCheck(async ({ gate, home, pid, lock, held }) => {
+      gate.child.kill('SIGKILL');
+      await gate.done;
+      assert.ok(!alive(gate.child.pid));
+      assert.ok(alive(pid), 'the check outlives its gate');
+      const b = gateProject('abrupt-b');
+      b.write('checks.json', { ok: withNode('--version') });
+      const contender = runGate(b.repo, b.out, heavyEnv(home, 'run-b', { HB_TEST_HEAVY_CHECK_WAIT_MS: '300' }));
+      assert.equal(contender.status, 0, contender.stderr);
+      assert.match(contender.stderr, /no start time to distinguish PID reuse.*running without a slot/);
+      assert.doesNotMatch(contender.stderr, /reclaimed slot/);
+      assert.ok(alive(pid));
+      assert.equal(fs.readFileSync(lock, 'utf8'), held);
+    });
+    assert.equal(fs.readFileSync(result.lock, 'utf8'), result.held);
+    return;
+  }
   const home = heavyHome('abrupt');
   const a = gateProject('abrupt-a');
   const b = gateProject('abrupt-b');
@@ -418,15 +477,15 @@ test('a gate killed abruptly leaves a slot that is reclaimed only after its chec
   const lockFile = path.join(lockDir(home), slotName(1));
   const ga = startGate(a.repo, a.out, heavyEnv(home, 'run-a'));
   try {
-    await waitFor(() => fs.existsSync(marker) && /^started \d+$/m.test(fs.readFileSync(marker, 'utf8')), 'the check to start');
-    await waitFor(() => { try { return JSON.parse(fs.readFileSync(lockFile, 'utf8')).supervisor?.pid > 0; } catch { return false; } }, 'the supervisor to be recorded');
+    await waitFor(() => fs.existsSync(marker) && /^started \d+$/m.test(fs.readFileSync(marker, 'utf8')), 'the check to start', undefined, ga);
+    await waitFor(() => { try { return JSON.parse(fs.readFileSync(lockFile, 'utf8')).supervisor?.pid > 0; } catch { return false; } }, 'the supervisor to be recorded', undefined, ga);
     // The wait ends when this gate reclaims the killed gate's slot, which needs the old check tree confirmed stopped; a busy
     // machine can take longer than the 20 s default for that, so the limit is far above it, as in the other reclaim tests.
     const gb = startGate(b.repo, b.out, heavyEnv(home, 'run-b', { HB_TEST_HEAVY_CHECK_WAIT_MS: '60000' }));
     let waiting = '';
     gb.child.stderr.on('data', (chunk) => { waiting += chunk; });
     try {
-      await waitFor(() => waiting.includes('heavy checks: waiting for a slot'), 'the second gate to wait');
+      await waitFor(() => waiting.includes('heavy checks: waiting for a slot'), 'the second gate to wait', undefined, gb);
       ga.child.kill('SIGKILL');
       const ra = await ga.done;
       assert.equal(ra.signal, 'SIGKILL');
@@ -445,6 +504,22 @@ test('a gate killed abruptly leaves a slot that is reclaimed only after its chec
 });
 
 test('SIGTERM ends the running check, releases the slot after its tree stopped, and exits 143', async () => {
+  if (process.platform === 'win32') {
+    let owned;
+    const failure = new Error('injected after check startup');
+    await assert.rejects(withWindowsCheck(async ({ gate, pid }) => {
+      owned = [gate.child.pid, pid];
+      throw failure;
+    }), (error) => error === failure);
+    assert.deepEqual(owned.map(alive), [false, false]);
+    const { lock } = await withWindowsCheck(async ({ gate, release }) => {
+      release();
+      const result = await gate.done;
+      assert.equal(result.status, 0, result.stderr);
+    });
+    assert.equal(fs.existsSync(lock), false);
+    return;
+  }
   const home = heavyHome('sigterm');
   const p = gateProject('sigterm');
   const marker = path.join(p.repo, 'check.log');
@@ -452,8 +527,8 @@ test('SIGTERM ends the running check, releases the slot after its tree stopped, 
   const lockFile = path.join(lockDir(home), slotName(1));
   const gate = startGate(p.repo, p.out, heavyEnv(home, 'run-a'));
   try {
-    await waitFor(() => fs.existsSync(marker) && /^started \d+$/m.test(fs.readFileSync(marker, 'utf8')), 'the check to start');
-    await waitFor(() => { try { return JSON.parse(fs.readFileSync(lockFile, 'utf8')).supervisor?.pid > 0; } catch { return false; } }, 'the supervisor to be recorded');
+    await waitFor(() => fs.existsSync(marker) && /^started \d+$/m.test(fs.readFileSync(marker, 'utf8')), 'the check to start', undefined, gate);
+    await waitFor(() => { try { return JSON.parse(fs.readFileSync(lockFile, 'utf8')).supervisor?.pid > 0; } catch { return false; } }, 'the supervisor to be recorded', undefined, gate);
     gate.child.kill('SIGTERM');
     const r = await gate.done;
     assert.equal(r.status, 143, r.stderr);

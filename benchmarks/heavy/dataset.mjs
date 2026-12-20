@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { sha256 } from '../../src/util.mjs';
 
@@ -54,7 +54,8 @@ export function validateStagedInputs(config, plan, { initializePreview = false }
   const selected = new Map();
   for (const id of ids) {
     const root = join(dataset.path, id);
-    if (readdirSync(root, { recursive: true }).sort().join('\0') !== exportEntries.join('\0') ||
+    const entries = readdirSync(root, { recursive: true }).map(name => name.replaceAll(sep, '/'));
+    if (entries.sort().join('\0') !== exportEntries.join('\0') ||
         Object.keys(snapshot.instances[id] ?? {}).sort().join('\0') !== exportFiles.join('\0')) {
       throw new Error(`Staged export files do not match the snapshot for ${id}`);
     }

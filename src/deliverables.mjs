@@ -28,14 +28,21 @@ function mainCheckout(project) {
   return common.ok ? path.dirname(common.stdout.trim()) : path.resolve(project);
 }
 
-// [{ path, source }], or null when the declaration is malformed.
+const previewPath = (p) => typeof p === 'string' && relative(p)
+  && path.posix.normalize(p.replaceAll('\\', '/')).split('/')[0].toLowerCase() !== REFERENCES;
+
+// [{ path, source, preview? }], or null when the declaration is malformed.
 function entriesOf(text) {
   let d;
   try { d = JSON.parse(text); } catch { return null; }
-  if (!d || typeof d !== 'object' || Array.isArray(d) || Object.keys(d).some((k) => k !== 'files' && k !== 'project')) return null;
+  if (!d || typeof d !== 'object' || Array.isArray(d) || Object.keys(d).some((k) => k !== 'files' && k !== 'project' && k !== 'previews')) return null;
   const list = (key) => (key in d ? d[key] : []);
   if (![list('files'), list('project')].every((l) => Array.isArray(l) && l.every((e) => typeof e === 'string'))) return null;
-  const entries = [...list('files').map((p) => ({ path: p, source: 'artifact' })), ...list('project').map((p) => ({ path: p, source: 'project' }))];
+  const files = list('files');
+  const previews = Array.isArray(d.previews) && d.previews.every(p => previewPath(p) && files.includes(p))
+    ? new Set(d.previews) : new Set();
+  const entries = files.map(p => ({ path: p, source: 'artifact', preview: previews.has(p) }));
+  for (const p of list('project')) entries.push({ path: p, source: 'project' });
   return entries.length ? entries : null;
 }
 
@@ -90,6 +97,7 @@ function itemOf(entry, ctx) {
   const base = { path: entry.path, source: entry.source };
   const out = (status, location = null, sum = null, error) => {
     const item = { ...base, status, location, sha256: sum, ...(error && { error }) };
+    if (status === 'preserved' && entry.preview) item.preview = true;
     return KEPT.includes(status) ? item : { ...item, recovery: RECOVERY[status]({ location, run: ctx.run, error }) };
   };
   try {
@@ -223,7 +231,7 @@ export function referenceLines(project, task) {
   return referenceItems(checkout, task).map((i) => `Reference: source ${JSON.stringify(path.join(dir, i.name))} (SHA-256 ${i.sha256}) as ${JSON.stringify(i.name)}. The provenance gate verifies and copies it to $ARTIFACTS_DIR/references/${i.name}; read that copy.`);
 }
 
-// Protected references and preserved outputs, one task or all: { kind, path, sha256, task, run?, status? }.
+// Protected references and preserved outputs, one task or all: { kind, path, sha256, task, run?, status?, preview? }.
 export function listDeliverables(project, { task } = {}) {
   const checkout = mainCheckout(project);
   const root = path.join(checkout, FOLDER);
@@ -239,7 +247,11 @@ export function listDeliverables(project, { task } = {}) {
       if (!exists(file)) continue;
       let m;
       try { m = readJson(file); } catch (e) { throw new Error(`cannot read ${file}: ${String(e.message).split('\n')[0]}`); }
-      for (const i of Array.isArray(m?.items) ? m.items : []) out.push({ kind: 'output', path: i.location ?? null, sha256: i.sha256 ?? null, task: t, run: r, status: i.status });
+      for (const i of Array.isArray(m?.items) ? m.items : []) {
+        const item = { kind: 'output', path: i.location ?? null, sha256: i.sha256 ?? null, task: t, run: r, status: i.status };
+        if (i.preview === true && i.source === 'artifact' && i.status === 'preserved' && previewPath(i.path)) item.preview = true;
+        out.push(item);
+      }
     }
   }
   return out;

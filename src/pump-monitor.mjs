@@ -18,6 +18,7 @@ import { statePath } from './names.mjs';
 import { readActive } from './project.mjs';
 import { appendEvent } from './project-events.mjs';
 import { sourceCheckout } from './source-release.mjs';
+import { projectSocket } from './local-socket.mjs';
 import { monitorDir, monitorPath, primaryOf, pumpLockAddress } from './pump-status.mjs';
 import { runAsync } from './util.mjs';
 
@@ -123,9 +124,12 @@ function holdsOf(known) {
 
 // Connect-only probe of the pump lock: it never listens or binds. null when no pump listens, { pid } (null when the
 // holder sends no pid within timeoutMs), or an Error for any other failure.
-export function probePump(project, { timeoutMs = PROBE_MS } = {}) {
+export function probePump(project, { timeoutMs = PROBE_MS, socketOptions } = {}) {
   let at;
-  try { at = pumpLockAddress(project); } catch (e) { return Promise.resolve(e); }
+  try {
+    at = pumpLockAddress(project, { ...socketOptions, probe: true });
+    if (!at) return Promise.resolve(null);
+  } catch (e) { return Promise.resolve(e); }
   return new Promise((resolve) => {
     let data = '', accepted = false, done = false;
     const socket = net.createConnection(at);
@@ -140,14 +144,16 @@ export function probePump(project, { timeoutMs = PROBE_MS } = {}) {
 }
 
 // The monitor's own socket: the pump lock's rule with the hb-monitor- prefix, so it is keyed on the Git common directory.
-export const monitorAddress = (project) => pumpLockAddress(project).replace('hb-pump-', 'hb-monitor-');
+export const monitorAddress = (project, options) => projectSocket(project, 'monitor', options);
 
 // Asks the project's monitor: null when none listens, { pid, reply } when it answers, { busy: true, error } when it
 // accepted the connection but sent no pid within timeoutMs (DH-2231: alive, busy in a synchronous read), { error } otherwise.
-export function askMonitor(project, { request = '', timeoutMs = PROBE_MS } = {}) {
+export function askMonitor(project, { request = '', timeoutMs = PROBE_MS, socketOptions } = {}) {
   return new Promise((resolve) => {
     let data = '', done = false, accepted = false;
-    const socket = net.createConnection(monitorAddress(project));
+    const at = monitorAddress(project, { ...socketOptions, probe: true });
+    if (!at) return resolve(null);
+    const socket = net.createConnection(at);
     const finish = (value) => { if (done) return; done = true; clearTimeout(timer); socket.destroy(); resolve(value); };
     const timer = setTimeout(() => finish({ ...(accepted && { busy: true }), error: `no answer within ${timeoutMs} ms` }), timeoutMs);
     socket.setEncoding('utf8');
@@ -165,7 +171,7 @@ export function askMonitor(project, { request = '', timeoutMs = PROBE_MS } = {})
 // `stop <key>` with the key only this monitor's monitor.key holds (owner-only), by calling stop. Resolves to the release
 // function, or rejects when a monitor already listens.
 // shortcut: on macOS the socket is a file a killed monitor leaves behind, as for the pump lock; remove that file.
-function monitorLock(project, key, stop) {
+export function monitorLock(project, key, stop, socketOptions) {
   // Only a key of the exact form is compared, so the two buffers always have the same length.
   const same = (asked) => KEY.test(asked) && timingSafeEqual(Buffer.from(asked), Buffer.from(key));
   return new Promise((resolve, reject) => {
@@ -184,7 +190,7 @@ function monitorLock(project, key, stop) {
       });
     });
     server.once('error', (e) => reject(e.code === 'EADDRINUSE' ? new Error('a monitor already runs for this project') : e));
-    server.listen(monitorAddress(project), () => resolve(() => new Promise((done) => server.close(() => done()))));
+    server.listen(monitorAddress(project, { ...socketOptions, bind: true }), () => resolve(() => new Promise((done) => server.close(() => done()))));
   });
 }
 

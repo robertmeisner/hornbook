@@ -18,7 +18,18 @@ const hb = (s, ...args) => spawnSync(process.execPath, [HB, 'run', ...args, '--a
 });
 const read = (...f) => fs.readFileSync(path.join(...f));
 // .git is left out: hb's own release check may add a git object, which is not a record of the run.
-const list = (dir) => fs.readdirSync(dir, { recursive: true }).filter((f) => !/^\.git(\/|$)/.test(f)).sort();
+const list = (dir) => fs.readdirSync(dir, { recursive: true }).filter((f) => !/^\.git([\\/]|$)/.test(f)).sort();
+
+test('run comparisons exclude only root Git metadata with either separator', (t) => {
+  const keep = ['.gitignore', 'run.json', 'nested/.git/config', 'nested\\.git\\HEAD'];
+  t.mock.method(fs, 'readdirSync', (dir, options) => {
+    assert.equal(dir, 'run');
+    assert.deepEqual(options, { recursive: true });
+    return ['.git', '.git/HEAD', '.git\\objects\\ab\\cd', ...keep];
+  });
+  assert.deepEqual(list('run'), keep.sort());
+});
+
 // A passed run whose worktree hb gave back: recorded by wait, then the folder removed as retire does.
 function retired(options = {}) {
   const s = stage({ workflow: 'hornbook-selftest', improvement: { retrospective: 'off' }, seed: false, ...options });

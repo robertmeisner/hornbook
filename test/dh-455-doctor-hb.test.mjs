@@ -19,7 +19,7 @@ const POLICY = fileURLToPath(new URL('../components/policy', import.meta.url));
 const PROJECT = path.join(TEST_TMP, 'project');
 fs.mkdirSync(PROJECT, { recursive: true });
 
-// A PATH holding only git and the resolver: no provider CLI, no hb, and nothing else doctor would start.
+// Keep provider tools off PATH. Darwin launch ownership also needs the system ps.
 const TOOLS = path.join(TEST_TMP, 'tools');
 fs.mkdirSync(TOOLS, { recursive: true });
 const findOnPath = (name) => {
@@ -35,6 +35,10 @@ const linkInto = (dir, name) => {
 linkInto(TOOLS, 'git');
 linkInto(TOOLS, process.platform === 'win32' ? 'where' : 'which');
 
+if (process.platform === 'darwin') {
+  fs.symlinkSync('/bin/ps', path.join(TOOLS, 'ps'));
+  assert.deepEqual(fs.readdirSync(TOOLS).sort(), ['git', 'ps', 'which']);
+}
 const ENV = {
   ...process.env,
   PATH: TOOLS,

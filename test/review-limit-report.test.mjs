@@ -33,7 +33,7 @@ test('an exhausted review cycle after a passing last fix is not reported as miss
 test('an exhausted review cycle names its rounds, the unreviewed head, its records and the recheck command', () => {
   const { root, list } = exhausted();
   assert.equal(reviewLimitProblem('hornbook-task', list, root, 'DH-9'),
-    `review rounds exhausted after round 3: no approving review covers head ${H}; last findings ${root}/reviews/03.json, last fix ${root}/fixes/03.json; recheck that exact head: hb run hornbook-recheck --task DH-9 --subject code --head ${H} --as <reviewer>`);
+    `review rounds exhausted after round 3: no approving review covers head ${H}; last findings ${path.join(root, 'reviews', '03.json')}, last fix ${path.join(root, 'fixes', '03.json')}; recheck that exact head: hb run hornbook-recheck --task DH-9 --subject code --head ${H} --as <reviewer>`);
   assert.match(reviewLimitProblem('hornbook-task', list, root, null), /--task <task id> --subject code/);
   assert.equal(reviewLimitProblem('hornbook-selftest', list, root, 'DH-9'), null);
   assert.equal(reviewLimitProblem('hornbook-task', [...list, { nodeId: 'review-r4', state: 'failed' }], root, 'DH-9'), null);

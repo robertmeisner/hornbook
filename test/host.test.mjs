@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { interrupt, spawnWait } from './interrupt-cli.mjs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { archonTry, verifyRun } from '../src/archon.mjs';
 import { hostRelease, importHost, recoveryBinding, verifyHost } from '../src/host.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
@@ -162,7 +163,12 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
     const source = path.join(root, `${id} source`);
     for (const f of ['bin/hb.mjs', 'src/archon.mjs', 'src/util.mjs', 'components/backlog/lib/process-tree.mjs', 'package.json']) {
       fs.mkdirSync(path.dirname(path.join(source, f)), { recursive: true });
-      fs.writeFileSync(path.join(source, f), f === 'bin/hb.mjs' ? `if (process.env.HB_HOST_SIGNAL_TEST) { process.on('SIGINT', () => { console.error('wait interrupted'); process.exit(130); }); console.log('wait ready', process.pid); process.stdin.resume(); } else console.log(${JSON.stringify(`host ${id}`)})` : `${id} ${f}`);
+      fs.writeFileSync(path.join(source, f), f === 'bin/hb.mjs' ? `if (process.env.HB_HOST_SIGNAL_TEST) {
+        process.on('SIGINT', () => { console.error('wait interrupted'); process.exit(130); });
+        if (process.platform === 'win32') process.stdin.once('data', () => process.emit('SIGINT'));
+        else process.stdin.resume();
+        console.log('wait ready', process.pid);
+      } else console.log(${JSON.stringify(`host ${id}`)})` : `${id} ${f}`);
     }
     fs.writeFileSync(path.join(source, 'src/build.mjs'), 'export function checkGateRules() { return []; }\nexport function checkSessionRules() { return {}; }\n');
     fs.writeFileSync(path.join(source, 'src/models.mjs'), 'export function parseNodes() { return { lines: [], nodes: [] }; }\n');
@@ -279,13 +285,13 @@ test('unsupported checks refuse and waits use the historical host, preserving pr
   } finally {
     for (const [key, value] of Object.entries(savedEnv)) value === undefined ? delete process.env[key] : process.env[key] = value;
   }
-  const waiting = spawn(process.execPath, [cli, 'run', '--wait', id, '--as', 'test:me', '--project', project], { env: { ...env, HB_HOST_SIGNAL_TEST: '1' }, windowsHide: true });
+  const waiting = spawnWait([cli, 'run', '--wait', id, '--as', 'test:me', '--project', project], { env: { ...env, HB_HOST_SIGNAL_TEST: '1' } });
   let output = '', errors = '', hostPid;
   waiting.stderr.on('data', (bytes) => { errors += bytes; });
   waiting.stdout.on('data', (bytes) => {
     output += bytes;
-    const ready = output.match(/wait ready (\d+)/);
-    if (ready && !hostPid) { hostPid = Number(ready[1]); waiting.kill('SIGINT'); }
+    const ready = output.match(/wait ready (\d+)\r?\n/);
+    if (ready && !hostPid) { hostPid = Number(ready[1]); interrupt(waiting); }
   });
   waiting.once('exit', (code) => { if (code !== 130 && hostPid) { try { process.kill(hostPid, 'SIGTERM'); } catch { /* already exited */ } } });
   const status = await new Promise((resolve, reject) => { waiting.once('error', reject); waiting.once('close', resolve); });
@@ -355,12 +361,13 @@ test('recovery binding detects a changed activation or engine identity', () => {
     const reader = recoveryBinding(project, query, active, historical);
     const record = { id: '12345678-1234-4123-8123-123456789abc', workflow_name: 'probe', status: 'completed' };
     const args = ['workflow', 'get', record.id, '--verbose', '--json'];
-    const shim = path.join(root, 'read-record.cjs');
+    // Exercise NODE_OPTIONS escaping even on POSIX, where a backslash is a filename character.
+    const shim = path.join(home, process.platform === 'win32' ? 'read-record.cjs' : 'read\\record.cjs');
     fs.writeFileSync(shim, `require('node:assert/strict').deepEqual([require('node:path').basename(process.argv[1]), ...process.argv.slice(2)], ${JSON.stringify(args)});
       console.log(JSON.stringify(${JSON.stringify(record)})); process.exit(0);`);
     assert.equal(reader.bin, fs.realpathSync(candidate));
     assert.deepEqual(archonTry(reader.bin, project, args, 10000, {
-      ...process.env, ARCHON_HOME: reader.home, NODE_OPTIONS: `--require="${shim}"`,
+      ...process.env, ARCHON_HOME: reader.home, NODE_OPTIONS: `--require=${JSON.stringify(shim)}`,
     }), record);
     const binding = recoveryBinding(project, query, active);
     assert.equal(binding.bin, fs.realpathSync(bin));

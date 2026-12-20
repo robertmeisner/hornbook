@@ -8,6 +8,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { STAND_INS, standInKey } from './test-root.mjs';
 
+export const requireShim = (shim) => `--require=${JSON.stringify(shim)}`;
+
 const LAUNCH = path.join(import.meta.dirname, 'stand-in-launch.cjs');
 
 // The launcher of a Bun stand-in: Bun runs it as a script with its own path as argv[1], and stand-in-launch.cjs does the

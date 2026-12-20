@@ -680,6 +680,14 @@ export function singleTestOf(project, release) {
   } catch { return null; }
 }
 
+// Pin absence too, so deleting both files cannot turn a planned quick check into a lint.
+export function coverageDigest(results) {
+  try {
+    const digest = file => fs.existsSync(file) ? sha256(fs.readFileSync(file)) : null;
+    return sha256(JSON.stringify([digest(results), digest(results + '.expected')]));
+  } catch { return null; }
+}
+
 // One host check run in `cwd` and kept: its raw output and its record are written under host-checks/<run>. `settle`, when
 // given, sees the record of a check that did not exit 0 and returns the final one (DH-1000); the record file is written once.
 // It runs under the slot the check held, with the environment that names its own runs admitted (DH-1666).
@@ -687,10 +695,11 @@ export function singleTestOf(project, release) {
 // of a lane suite) with the record. It is diagnostic, except that keptPass reads `tier` and `wholeSuite` of a lane's quick
 // or afterFix record (DH-1455, DH-2341).
 // DH-1797: `slot` and `wait` pass through to runHostCheck, for checks run under a slot their caller holds.
-export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle, source = 'integration', release = null, tier = 'full', results = null, slot = null, watch, wait = true }) {
+export function keptHostCheck(project, run, { name, command, cwd, candidate, execution, setup, env, settle, source = 'integration', release = null, tier = 'full', results = null, bindResults = false, slot = null, watch, wait = true }) {
   return runHostCheck(command, { cwd, project, run, env, slot, watch, wait, then: ({ progress, exitCode, durationMs, loadAverage, wait, outputSha256, outputBytes }, admitted) => {
     const { folder, id, output } = keepOutput(project, run, outputBytes);
     const timing = { id: randomBytes(16).toString('hex'), at: now(), source, release, tier, ...(wait && { wait }), ...(results && { results: path.basename(results) }) };
+    if (bindResults) timing.coverageDigest = coverageDigest(results);
     let record = hostCheckRecord({ name, command, candidate, execution, exitCode, durationMs, loadAverage, outputSha256, output, setup, timing });
     if (exitCode !== 0 && settle) record = settle(record, admitted, progress);
     fs.writeFileSync(path.join(folder, `${id}.json`), `${JSON.stringify(record, null, 2)}\n`, { flag: 'wx' });
@@ -709,12 +718,16 @@ export function keptPass(project, run, records, { checks, candidate, release, ex
   if (JSON.stringify(checksOf(project, release)) !== JSON.stringify(checks)) return false;
   const command = setupOf(project, release);
   if (!validSetup(command)) return false;
-  return records.every((c, i) => {
-    if (!keptSetup(project, run, c?.setup, { command, candidate, execution })) return false;
-    if (c?.name !== list[i][0] || (c.command !== list[i][1] && !(['quick', 'afterFix'].includes(c.timing?.tier) && c.timing.wholeSuite === true)) || c.candidate !== candidate || c.exitCode !== 0 || JSON.stringify(c.execution) !== JSON.stringify(execution)) return false;
-    if (typeof c.output !== 'string' || !hostLog(project, run).test(c.output)) return false;
-    try { return sha256(fs.readFileSync(path.join(project, c.output))) === c.outputSha256; } catch { return false; }
-  });
+  return records.every((c, i) => c?.name === list[i][0]
+    && (c.command === list[i][1] || (['quick', 'afterFix'].includes(c.timing?.tier) && c.timing.wholeSuite === true))
+    && keptRecord(project, run, c, { command, candidate, execution }));
+}
+
+export function keptRecord(project, run, c, { command, candidate, execution }) {
+  if (!keptSetup(project, run, c.setup, { command, candidate, execution })) return false;
+  if (c.candidate !== candidate || c.exitCode !== 0 || JSON.stringify(c.execution) !== JSON.stringify(execution)) return false;
+  if (typeof c.output !== 'string' || !hostLog(project, run).test(c.output)) return false;
+  try { return sha256(fs.readFileSync(path.join(project, c.output))) === c.outputSha256; } catch { return false; }
 }
 
 // The release's checks, run by the host in a fresh detached worktree at the candidate.

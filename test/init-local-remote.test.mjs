@@ -9,7 +9,7 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { hasUnmanagedOriginPushTarget, localRemotePath } from '../src/edit.mjs';
+import { hasUnmanagedOriginPushTarget, initProject, localRemotePath } from '../src/edit.mjs';
 import { manifestPath } from '../src/names.mjs';
 import { readJson, writeJson } from '../src/util.mjs';
 
@@ -43,6 +43,38 @@ const setup = (dir, ...args) => spawnSync(process.execPath, [HB, ...args, '--pro
 const allowEntry = (actor) => ({ allow: [{ target: 'main', actors: [actor] }] });
 const publicOrigin = /^warn: origin could be public[.].*hb\/backlog.*hb\/task\/\*.*Check access.*before hb apply or ledger setup[.]$/m;
 const hosted = 'https://fixture-user:fixture-password@example.invalid/project.git';
+
+test('Windows setup accepts a verified root alias and refuses a nested folder or missing identity', (t) => {
+  const dir = project();
+  sh(dir, 'init', '-q', '-b', 'main');
+  identify(dir);
+  commit(dir);
+  const alias = path.join(path.dirname(dir), 'alias');
+  fs.symlinkSync(dir, alias, 'junction');
+  const nested = path.join(dir, 'nested');
+  fs.mkdirSync(nested);
+  const options = { localRemote: true, as: 'codex:dh-coordinator', probe: () => ({}) };
+  t.mock.property(process, 'platform', 'win32');
+  // Windows can retain the caller's spelling even after realpath.
+  const real = fs.realpathSync;
+  t.mock.method(fs, 'realpathSync', (file, ...args) => file === alias ? alias : real(file, ...args));
+  assert.throws(() => initProject(nested, options), /not its root/);
+  const stat = fs.statSync;
+  const missing = t.mock.method(fs, 'statSync', (file, opts) => {
+    if (file === alias && opts?.bigint) throw new Error('identity unavailable');
+    return stat(file, opts);
+  });
+  assert.throws(() => initProject(alias, options), /not its root/);
+  missing.mock.restore();
+  assert.equal(sh(dir, 'remote'), '');
+  assert.equal(fs.existsSync(manifestPath(dir)), false);
+  initProject(alias, options);
+  assert.deepEqual(readJson(manifestPath(dir)).integration, allowEntry(options.as));
+  const remote = sh(dir, 'remote', 'get-url', 'origin');
+  assert.equal(remote, localRemotePath(alias));
+  assert.equal(sh(remote, 'rev-parse', '--is-bare-repository'), 'true');
+  assert.equal(sh(remote, 'rev-parse', 'main'), sh(dir, 'rev-parse', 'HEAD'));
+});
 
 test('AC 1: a lone non-main branch becomes main, is published to a bare origin with main as its default, and --as records integration.allow', () => {
   const dir = project();

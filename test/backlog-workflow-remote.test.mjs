@@ -788,6 +788,19 @@ test('a linked worktree with a symlinked Git directory still uses the primary ma
   fs.renameSync(pointer, path.join(linked, 'original-git-pointer'));
   fs.symlinkSync(admin, pointer, 'junction');
   writeJsonFile(linked, 'hornbook.json', { ...manifest, workflowRemote: 'origin' });
+  // Some Git for Windows versions reject a junction in place of a gitfile.
+  const probe = spawnSync('git', ['rev-parse', '--show-toplevel', '--absolute-git-dir'],
+    { cwd: linked, encoding: 'utf8', windowsHide: true });
+  if (probe.status !== 0) {
+    assert.equal(probe.status, 128, probe.stderr);
+    const refsBefore = [publicRepo, privateRepo].map((repo) => git(repo, 'for-each-ref'));
+    const result = run(linked, ['init', '--prefix', 'DH'], COORD);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /checkout root could not be identified/);
+    assert.deepEqual([publicRepo, privateRepo].map((repo) => git(repo, 'for-each-ref')), refsBefore);
+    fs.unlinkSync(pointer);
+    fs.renameSync(path.join(linked, 'original-git-pointer'), pointer);
+  }
   const { ledger } = init(linked);
   absent(publicRepo, LEDGER);
   assert.equal(ledgerTip(privateRepo), ledger);

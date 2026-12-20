@@ -51,9 +51,17 @@ test('QUICK names the project-wide rules a build breaks', () => {
 
 test('hornbook.json sets the check tiers, package.json the quick and changed scripts, and validate accepts them', () => {
   const m = read('hornbook.json');
-  assert.deepEqual(m.checkTiers, { quick: { test: 'npm run test:quick' }, full: { test: 'npm test' }, afterFix: { test: 'npm run test:changed' }, singleTest: ['npm', 'test', '--', '{test}'] });
+  assert.deepEqual(m.checkTiers, {
+    reportOnly: { directory: 'docs/investigations', checks: { guide: 'npm test -- test/guide-links.test.mjs', bun: 'npm test -- test/bun-files.test.mjs' } },
+    quick: { test: 'npm run test:quick' }, full: { test: 'npm test' }, afterFix: { test: 'npm run test:changed' }, singleTest: ['npm', 'test', '--', '{test}'] });
   // The file extends hb:default, so validate sees the resolved manifest, as a build does.
-  assert.doesNotThrow(() => validate(loadManifest(repo, { offline: true })));
+  const manifest = loadManifest(repo, { offline: true });
+  assert.doesNotThrow(() => validate(manifest));
+  const { directory, checks } = m.checkTiers.reportOnly;
+  for (const reportOnly of [null, { directory }, { directory, checks: {} }, { directory, checks: { guide: ' ' } },
+    ...['', '/docs', '../docs', 'docs/**', 'docs//reports'].map(directory => ({ directory, checks }))]) {
+    assert.throws(() => validate({ ...manifest, checkTiers: { ...m.checkTiers, reportOnly } }), /reportOnly/);
+  }
   assert.equal(read('package.json').scripts['test:quick'], 'node test/run-suite.mjs --quick');
   assert.equal(read('package.json').scripts['test:changed'], 'node test/run-suite.mjs --changed');
 });

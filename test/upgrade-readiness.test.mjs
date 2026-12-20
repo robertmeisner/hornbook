@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
+import { runSetupCommands } from './setup-shell.mjs';
 import { applyProject, printApply } from '../src/apply.mjs';
 import { localRemotePath } from '../src/edit.mjs';
 import { manifestName, manifestPath, statePath } from '../src/names.mjs';
@@ -51,7 +52,7 @@ function fixture({ origin = 'local', integration } = {}) {
 
 // The person's part: the commands hb prints, then one commit.
 const saveSetup = (dir, setup) => {
-  for (const command of setup.commands) execFileSync('/bin/sh', ['-c', command], { cwd: dir, stdio: 'pipe', windowsHide: true });
+  runSetupCommands(dir, setup.commands);
   git(dir, 'add', '-A');
   git(dir, 'commit', '-qm', 'setup');
 };
@@ -242,6 +243,7 @@ const STAND_IN = `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath))
   try { runs = JSON.parse(fs.readFileSync(path.join(process.env.ARCHON_HOME, 'runs.json'), 'utf8')); } catch {}
   // node takes "workflow" as its script, so argv[1] is that path and argv[2] the subcommand.
   const id = process.argv[3];
+  if (id === 'a1' && runs[id]) fs.writeFileSync(path.join(process.env.ARCHON_HOME, 'a1-engine'), path.basename(process.execPath));
   if (path.basename(process.argv[1] ?? '') === 'workflow' && process.argv[2] === 'get' && runs[id]) { fs.writeSync(1, JSON.stringify(runs[id])); process.exit(0); }
   process.exit(1);
 }
@@ -252,7 +254,7 @@ async function sweepOnce() {
   saveSetup(dir, (await upgrade(dir, pass)).setup);
   const base = process.env.ARCHON_HOME;
   const other = path.join(base, 'hornbook-engines', '0.17.2');
-  for (const version of ['0.14.0', '0.17.2']) placeStandIn(path.join(storeDir(), 'tools/archon', version, 'archon-stand-in'), { source: nodeProgram() });
+  for (const version of ['0.14.0', '0.17.2']) placeStandIn(path.join(storeDir(), 'tools/archon', version, 'archon-stand-in.exe'), { source: nodeProgram() });
   writeJson(path.join(base, 'runs.json'), {});
   const run = (id, status) => ({ id, status, workflow_name: 'hornbook-integrate' });
   writeJson(path.join(other, 'runs.json'), { a1: run('a1', 'completed'), l1: run('l1', 'completed'), l2: run('l2', 'running'), l4: run('l4', 'completed'), l5: run('l5', 'completed') });
@@ -279,7 +281,7 @@ process.stdout.write(JSON.stringify(tasks[id]));
   process.env.NODE_OPTIONS = `--require="${shim.replaceAll('\\', '/')}"`;
   try {
     const result = await upgrade(dir, pass);
-    return { dir, jdir, before, text: formatUpgrade(result) };
+    return { dir, jdir, before, other, text: formatUpgrade(result) };
   } finally {
     if (saved === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = saved;
   }
@@ -288,6 +290,7 @@ process.stdout.write(JSON.stringify(tasks[id]));
 test('DH-1344 AC 1: an upgrade closes a pre-intent journal of a DONE task whose run has ended in its owning home', async () => {
   swept ??= await sweepOnce();
   const { jdir, text } = swept;
+  assert.match(fs.readFileSync(path.join(swept.other, 'a1-engine'), 'utf8'), /\.exe$/i);
   const j = readJson(path.join(jdir, 'a1.json'));
   assert.deepEqual([j.phase, j.refusal?.code, j.refusal?.from], ['refused', 'closed', 'running'], text);
   assert.equal(j.refusal.message, 'abandoned by hb upgrade: task DH-1 is DONE and run a1 is completed');

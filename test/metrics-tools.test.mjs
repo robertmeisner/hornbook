@@ -119,7 +119,7 @@ function snapshotTree(dirs) {
 // Parse pipe-delimited tables out of `formatMetrics` text to verify exact text/JSON parity.
 function parseSectionLines(text, project, period, sectionTitle) {
   const lines = text.split('\n');
-  const pIdx = lines.indexOf(project);
+  const pIdx = lines.indexOf(project.replaceAll('\\', '\\u{5c}'));
   assert.ok(pIdx >= 0, `project header ${project} present in text`);
   const periodPrefix = `${period} [`;
   let idx = lines.findIndex((l, i) => i > pIdx && l.startsWith(periodPrefix));
@@ -1016,6 +1016,10 @@ test('in-process metricsReport and formatMetrics match CLI output and handle emp
   assert.equal(report.projects[0].current.tools.length, 0);
   assert.equal(report.projects[0].current.components.length, 0);
   assert.equal(report.projects[0].current.rows.find((r) => r.measureId === 'tools.calls').value, 0);
+  const project = String.raw`C:\work space\app.v1`;
+  const windowsReport = metricsReport([{ ...sources[0], project }], windows);
+  assert.equal(windowsReport.projects[0].project, project);
+  parseSectionLines(formatMetrics(windowsReport), project, 'current', 'Tools');
   const formatted = formatMetrics(report);
   assert.match(formatted, /Tool calls \(tools\.calls\)/);
   assert.match(formatted, /Observed hook firings \(components\.firings\)/);

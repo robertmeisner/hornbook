@@ -8,6 +8,7 @@ import { operatorCli } from './archon-cli.mjs';
 import { spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import net from 'node:net';
+import { localSocket } from './local-socket.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -37,7 +38,6 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // How long a launch may take to be confirmed. It only guesses how fast Archon names a run: on a busy machine Archon's own
 // store has waited over 40 seconds, so the limit is generous; a supervisor that exits ends the wait at once (DH-695).
 const CONFIRM_MS = 300000;
-const endpoint = (token) => process.platform === 'win32' ? `\\\\.\\pipe\\hb-${token}` : process.platform === 'linux' ? `\0hb-${token}` : path.join(os.tmpdir(), `hb-${token}.sock`);
 const proof = (token, challenge, status) => createHmac('sha256', token).update(`${challenge}:${status}`).digest('hex');
 // The mark that the cancel itself stopped the run has a proof of its own, so the status-only proof above stays exactly as
 // an older caller checks it (DH-2165).
@@ -76,9 +76,11 @@ export async function cancelDetached(project, run, { actor = '<you>' } = {}) {
   const line = lines.at(-1);
   if (!line || line.host !== os.hostname() || !/^[a-f0-9]{24}$/.test(line.token)) return unsupervised(noSupervisor(project, run, actor, `supervisor ownership is missing, ambiguous or remote${retire}`));
   const { token } = line;
+  const at = localSocket(token, { probe: true });
+  if (!at) return unsupervised(noSupervisor(project, run, actor, 'cannot confirm supervisor cancellation: no listener'));
   const challenge = randomBytes(24).toString('hex');
   return new Promise((resolve, reject) => {
-    const socket = net.createConnection(endpoint(token));
+    const socket = net.createConnection(at);
     let response = '';
     const timer = setTimeout(() => socket.destroy(new Error('supervisor acknowledgement timed out')), 120000);
     socket.on('connect', () => socket.write(JSON.stringify({ run, challenge, actor }) + '\n'));
@@ -759,7 +761,7 @@ export async function supervise() {
       } catch { socket.destroy(); }
     });
   });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(endpoint(token), resolve); });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(localSocket(token, { bind: true }), resolve); });
   const beat = () => {
     out(`heartbeat ${token} ${new Date().toISOString()}\n`);
     if (view?.lock && !view.restored) restoreBaseView(project, view, args?.[1]);
@@ -962,7 +964,6 @@ export async function supervise() {
       await quota.done();
     }
     server.close();
-    if (!['win32', 'linux'].includes(process.platform)) { try { fs.unlinkSync(endpoint(token)); } catch {} }
     // Answer a cancel caller before a recording that may take minutes.
     await Promise.race([
       Promise.all(clients.map(({ socket, challenge }) => new Promise((resolve) => socket.end(JSON.stringify({ status, cleanup, text, proof: proof(token, challenge, status),

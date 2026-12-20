@@ -36,8 +36,11 @@ test('protected admission checks both protocol 8 providers against the staged Ar
   skip: process.platform !== 'linux' || process.arch !== 'x64' ? 'protected rechecks require Linux x64' : false,
 }, () => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'protected-pin-'));
+  const executable = path.join(root, 'provider');
+  fs.writeFileSync(executable, '#!/bin/sh\nexit 0\n');
+  fs.chmodSync(executable, 0o700);
   const env = { HB_HOME: root, ARCHON_HOME: root, HB_STEP_BOUNDARY_CODEX_HOME: root,
-    HB_STEP_BOUNDARY_CODEX_BIN: process.execPath, HB_STEP_BOUNDARY_CLAUDE_BIN: process.execPath,
+    HB_STEP_BOUNDARY_CODEX_BIN: executable, HB_STEP_BOUNDARY_CLAUDE_BIN: executable,
     HB_STEP_BOUNDARY_ANTHROPIC_API_KEY: `sk-ant-${'k'.repeat(40)}` };
   writeJsonFile(root, 'auth.json', { OPENAI_API_KEY: 'synthetic-dedicated' });
   const gate = sharedWorkflowFile(root, 'gate.mjs');
@@ -60,6 +63,13 @@ test('protected admission checks both protocol 8 providers against the staged Ar
       steps: [{ node: 'review', provider }], env, enforce: () => true });
     const ready = admit();
     assert.equal(ready.available, true, ready.reason);
+    if (provider === 'claude') {
+      fs.chmodSync(executable, 0o720);
+      const unsafe = admit();
+      assert.equal(unsafe.available, false);
+      assert.match(unsafe.reason, /HB_STEP_BOUNDARY_CLAUDE_BIN must name a readable executable file that only its owner can modify/);
+      fs.chmodSync(executable, 0o700);
+    }
     receipt.descriptor.protocol = 6;
     writeJsonFile(dir, 'receipt.json', receipt);
     assert.match(admit().reason, /provider is required/);

@@ -73,6 +73,21 @@ function* parents(dir) {
   }
 }
 
+// Windows realpath can preserve the caller's drive and directory casing.
+function directoryKey(dir) {
+  if (!dir || process.platform !== 'win32') return dir;
+  try {
+    const stat = fs.statSync(dir, { bigint: true });
+    if (stat.isDirectory() && stat.ino > 0n) return `${stat.dev}:${stat.ino}`;
+  } catch { /* An unresolved directory cannot prove ownership. */ }
+  return null;
+}
+
+export function sameDirectory(left, right) {
+  const key = directoryKey(left);
+  return Boolean(key) && key === directoryKey(right);
+}
+
 function checkoutGitDir(candidate, git, options) {
   const marker = path.join(candidate, '.git');
   if (!fs.existsSync(marker)) return null;
@@ -83,7 +98,7 @@ function checkoutGitDir(candidate, git, options) {
 function primaryCheckout(dir, ancestors, shared, git, options) {
   const unidentified = () => refuse('the primary checkout could not be identified; run from the primary checkout');
 
-  const pointsToPrimary = (candidate) => checkoutGitDir(candidate, git, options) === shared;
+  const pointsToPrimary = (candidate) => sameDirectory(checkoutGitDir(candidate, git, options), shared);
 
   // Use the invocation's repository even if core.worktree points Git's reported root at another clone.
   const worktrees = git(dir, ['worktree', 'list', '--porcelain', '-z'], options);
@@ -94,16 +109,16 @@ function primaryCheckout(dir, ancestors, shared, git, options) {
     const [entry, head] = listing.out.split('\n');
     const candidate = entry.startsWith('worktree ') && !hasReplacement(entry) && real(entry.slice(9));
     // Git reports a bare main explicitly: there is no primary checkout and so no hidden manifest.
-    if (listing.ok && head === 'bare' && candidate === shared) return null;
+    if (listing.ok && head === 'bare' && sameDirectory(candidate, shared)) return null;
     if (!listing.ok || !candidate || !/^HEAD [0-9a-f]{40,64}$/.test(head)) throw unidentified();
-    if (path.join(candidate, '.git') === shared) return candidate;
-    if (candidate !== shared) throw unidentified();
+    if (sameDirectory(path.join(candidate, '.git'), shared)) return candidate;
+    if (!sameDirectory(candidate, shared)) throw unidentified();
   } else {
     const first = worktrees.out.split('\0');
     const root = first[0]?.startsWith('worktree ') && first[0].slice(9);
-    if (worktrees.ok && first[1] === 'bare' && real(root) === shared) return null;
+    if (worktrees.ok && first[1] === 'bare' && sameDirectory(real(root), shared)) return null;
     if (!worktrees.ok || !root || first[1] === 'bare') throw unidentified();
-    if (real(root) !== shared) {
+    if (!sameDirectory(real(root), shared)) {
       if (!pointsToPrimary(root)) throw unidentified();
       return root;
     }
@@ -126,12 +141,17 @@ function primaryCheckout(dir, ancestors, shared, git, options) {
     if (path.basename(tree) !== 'backlog' || !fields.some((field) => /^branch refs\/heads\/hb\/(?:backlog|ledger\/[a-f0-9]{64})$/.test(field))) return [];
     return [path.dirname(tree)];
   });
-  const candidates = [...new Set([...ancestors, ...parents(shared), ...ledgerParents].map(real))]
-    .filter((candidate) => candidate && pointsToPrimary(candidate));
-  if (candidates.length !== 1) {
+  const candidates = new Map();
+  for (const candidate of new Set([...ancestors, ...parents(shared), ...ledgerParents].map(real))) {
+    if (!candidate || !pointsToPrimary(candidate)) continue;
+    const key = directoryKey(candidate);
+    if (!key) throw unidentified();
+    candidates.set(key, candidate);
+  }
+  if (candidates.size !== 1) {
     throw refuse('the primary checkout could not be identified from this linked worktree of a --separate-git-dir repository.\nRun hb from the primary checkout.');
   }
-  return candidates[0];
+  return candidates.values().next().value;
 }
 
 function manifestRoute(dir) {
@@ -171,8 +191,8 @@ export function workflowConfig(project, run) {
     checkout = real(top);
     const gitDir = real(admin);
     if (!paths.ok || !checkout || !gitDir || end !== '' || extra.length) throw refuse('the checkout root could not be identified');
-    worktree = real(path.join(nearestGit, '.git')) === gitDir ? nearestGit
-      : ancestors.find((candidate) => checkoutGitDir(candidate, git, options) === gitDir);
+    worktree = sameDirectory(real(path.join(nearestGit, '.git')), gitDir) ? nearestGit
+      : ancestors.find((candidate) => sameDirectory(checkoutGitDir(candidate, git, options), gitDir));
     if (!worktree) throw refuse('the worktree could not be identified');
     // A linked .git symlink can look like a directory even though Git uses a separate administrative directory.
     if (fs.existsSync(path.join(gitDir, 'commondir'))) {
@@ -188,10 +208,10 @@ export function workflowConfig(project, run) {
   }
   // The host can use a manifest below the worktree root. It cannot safely stage a separately routed project there.
   let nestedError;
-  if (worktree && dir !== worktree) {
+  if (worktree && !sameDirectory(dir, worktree)) {
     const primaryDir = path.join(primary, path.relative(worktree, dir));
     const nested = manifestRoute(dir);
-    const primaryNested = primaryDir === dir ? nested : manifestRoute(primaryDir);
+    const primaryNested = sameDirectory(primaryDir, dir) ? nested : manifestRoute(primaryDir);
     if (nested.alias !== 'origin' || primaryNested.alias !== 'origin') {
       throw refuse('a nested project configures a private route; set workflowRemote in the primary checkout root');
     }
@@ -209,9 +229,9 @@ export function workflowConfig(project, run) {
     const checkoutCommon = nearestGit && gitCommonDir(checkout);
     const locations = `invocation: ${JSON.stringify(invokedCommon || dir)}, checkout: ${JSON.stringify(checkoutCommon || checkout)}`;
     if (!invokedCommon || !checkoutCommon) throw refuse(`the common Git directory could not be identified (${locations})`);
-    if (invokedCommon !== checkoutCommon) throw refuse(`the checkout root belongs to a different Git repository (${locations})`);
+    if (!sameDirectory(invokedCommon, checkoutCommon)) throw refuse(`the checkout root belongs to a different Git repository (${locations})`);
   }
-  const mismatch = worktree && worktree !== primary && !manifestError && !nestedError ? routeMismatch(worktree, primary, alias) : null;
+  const mismatch = worktree && !sameDirectory(worktree, primary) && !manifestError && !nestedError ? routeMismatch(worktree, primary, alias) : null;
   if (mismatch) return { primary, checkout, alias, manifestError: mismatch, routeMismatch: true };
   return { primary, checkout, alias, manifestError: manifestError ?? nestedError };
 }

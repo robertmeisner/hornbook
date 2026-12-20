@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
+import { pushWorkflowRefs, sameDirectory } from '../components/backlog/lib/remotes.mjs';
 import { agentAuth } from './doctor.mjs';
 import { assertStoreSeparate, manifestName, manifestPath, statePath } from './names.mjs';
 import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
@@ -142,7 +142,7 @@ function addLocalRemote(dir) {
   if (!workTree.ok || workTree.stdout.trim() !== 'true') throw new Error('not a git work tree; run git init, then hb init --local-remote');
   // A new folder inside another repository would give that repository a private remote; git init makes this folder its own.
   const top = git(dir, 'rev-parse', '--show-toplevel').stdout.trim();
-  if (fs.realpathSync(top) !== fs.realpathSync(dir)) throw new Error(`${dir} is inside the git work tree ${top}, not its root; run git init in ${dir} to make it its own repository, then hb init --local-remote (no remote was added to ${top})`);
+  if (!sameDirectory(fs.realpathSync(top), fs.realpathSync(dir))) throw new Error(`${dir} is inside the git work tree ${top}, not its root; run git init in ${dir} to make it its own repository, then hb init --local-remote (no remote was added to ${top})`);
   if (git(dir, 'remote', 'get-url', 'origin').ok) return null;
   // A detached HEAD has no branch to publish: refused before the store folder is made (DH-1050).
   const current = git(dir, 'symbolic-ref', '--quiet', '--short', 'HEAD');

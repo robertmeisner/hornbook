@@ -10,7 +10,7 @@ import { buildRelease } from '../src/build.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { readJson, run, writeJson } from '../src/util.mjs';
 import { validateRelease } from '../src/validate.mjs';
-import { placeStandIn } from './stand-in-binary.mjs';
+import { placeStandIn, requireShim } from './stand-in-binary.mjs';
 
 const PLATFORM = `${process.platform}-${process.arch}`;
 const EXE = path.basename(process.execPath);
@@ -173,7 +173,7 @@ test('validation seeds the provider a step mapping names, not only the default p
   const evidence = path.join(base, 'seeded.jsonl');
   const saved = Object.fromEntries(['ARCHON_HOME', 'NODE_OPTIONS', 'VALIDATE_PROVIDERS', 'VALIDATE_EVIDENCE'].map((k) => [k, process.env[k]]));
   Object.assign(process.env, {
-    ARCHON_HOME: base, NODE_OPTIONS: `--require="${shim}"`, VALIDATE_PROVIDERS: 'codex,claude', VALIDATE_EVIDENCE: evidence,
+    ARCHON_HOME: base, NODE_OPTIONS: requireShim(shim), VALIDATE_PROVIDERS: 'codex,claude', VALIDATE_EVIDENCE: evidence,
   });
   let result;
   try {

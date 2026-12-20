@@ -93,7 +93,7 @@ async function onMonitor(json, fn) {
   const file = path.join(monitorDir(briefProject), 'monitor.json');
   fs.writeFileSync(file, JSON.stringify({ pid: 4242, startedAt: NOW, lastPollAt: NOW, ...json }));
   const server = net.createServer((s) => { s.on('error', () => {}); s.end('4242\n'); });
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(monitorAddress(briefProject), resolve); });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(monitorAddress(briefProject, { bind: true }), resolve); });
   try { return await fn(); } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(file, { force: true });

@@ -8,6 +8,13 @@
   "afterFix": {
     "test": "npm run test:changed"
   },
+  "reportOnly": {
+    "directory": "docs/investigations",
+    "checks": {
+      "guide": "npm test -- test/guide-links.test.mjs",
+      "bun": "npm test -- test/bun-files.test.mjs"
+    }
+  },
   "singleTest": [
     "npm",
     "test",

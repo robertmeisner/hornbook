@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.699",
+  "version": "0.12.700",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -14,6 +14,13 @@
     },
     "afterFix": {
       "test": "npm run test:changed"
+    },
+    "reportOnly": {
+      "directory": "docs/investigations",
+      "checks": {
+        "guide": "npm test -- test/guide-links.test.mjs",
+        "bun": "npm test -- test/bun-files.test.mjs"
+      }
     },
     "singleTest": [
       "npm",

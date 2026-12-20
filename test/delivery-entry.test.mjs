@@ -10,6 +10,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { deliveryLines, writeDeliveryLine } from '../src/archon.mjs';
 import * as sourceApi from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
+import { lockProcess } from '../src/task-launch.mjs';
 import { processStart } from '../src/retrospect.mjs';
 import { ON_BRANCH } from '../src/limits.mjs';
 import { builderIdentity } from '../src/build.mjs';
@@ -1074,13 +1075,20 @@ test('new delivery records keep kernel proof separate from the informational tim
     return original(...args);
   };
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'admission-required');
+  const macIdentity = process.platform === 'darwin' && lockProcess(process.pid).identity;
   for (const record of records) {
+    assert.equal(record.pid, process.pid);
     assert.equal(typeof record.started, 'string');
     if (process.platform === 'linux') {
       assert.equal(record.identityVersion, 2);
       assert.equal(record.identity, processStart(process.pid));
       assert.equal(record.pidNamespace, fs.readlinkSync('/proc/self/ns/pid'));
       assert.equal(record.timeNamespace, realLink('time'));
+      assert.notEqual(record.started, record.identity);
+    } else if (process.platform === 'darwin') {
+      assert.equal(record.identityVersion, 2);
+      assert.match(record.identity, /^darwin:[1-9]\d*$/);
+      assert.equal(record.identity, macIdentity);
       assert.notEqual(record.started, record.identity);
     } else assert.equal(record.identityVersion, undefined);
   }

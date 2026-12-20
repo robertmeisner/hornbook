@@ -42,22 +42,22 @@ async function fixture(consumer) {
     now: () => time,
   };
   const control = verb => listenerControl(project, consumer, verb, host.now);
-  control('start');
+  await control('start');
   return { host, trace, seen, control, attach: () => attachListener(request, host),
     ack: () => ({ project, thread, receipt: String(trace.length) }), advance: ms => { time += ms; } };
 }
 
 test('cycles rearm after acknowledgment and stay silent while idle', async () => {
   const { attach, host, trace, ack, advance, control } = await fixture('chat:cycles');
-  const listener = attach();
+  const listener = await attach();
   let tick = 0;
   host.sleep = async ms => {
     advance(ms);
     tick++;
     if (tick === 1) appendEvent(project, { kind: 'listener', state: 'started' });
     if (tick === 2 || tick === 4) appendEvent(project, needs);
-    if (tick === 3 || tick === 5) assert.equal(listener.acknowledge(ack()), true);
-    if (tick === 6) control('stop');
+    if (tick === 3 || tick === 5) assert.equal(await listener.acknowledge(ack()), true);
+    if (tick === 6) await control('stop');
     assert.ok(tick <= 6);
   };
   await listener.run();
@@ -75,43 +75,43 @@ test('health reflects attachment, stale hosts and recovery', async () => {
   const current = host.current;
   for (const [state, action] of [['connected', /listen/], ['active-turn-only', /open/], ['unsupported', /read/]]) {
     host.current = () => ({ ...current(), state });
-    attach();
+    await attach();
     check(state, action);
   }
   host.current = current;
-  const listener = attach();
+  const listener = await attach();
   appendEvent(project, needs);
   host.current = () => ({ ...current(), thread: 'wrong' });
   assert.equal(await listener.poll(), 'disconnected');
   check('disconnected', /attach/);
   host.current = current;
-  attach();
+  await attach();
   advance(60000);
   check('disconnected', /attach/);
-  control('stop');
+  await control('stop');
   check('stopped', /start/);
 });
 
 test('recovery fences competing restarts before and after queue receipt', async () => {
   for (const queued of [true, false]) {
     const { attach, trace, seen, ack, host } = await fixture('chat:recover-' + queued);
-    const first = attach();
+    const first = await attach();
     const expected = Array.from({ length: 55 }, () => appendEvent(project, needs).seq);
     const queue = host.queue;
     if (!queued) host.queue = () => { throw Error('offline'); };
     assert.equal(await first.poll(), queued ? 'queued' : 'failed');
     const old = ack();
     host.queue = queue;
-    const stale = attach(), live = attach();
-    assert.equal(first.acknowledge(old), false);
+    const stale = await attach(), live = await attach();
+    assert.equal(await first.acknowledge(old), false);
     await Promise.all([stale.poll(), live.poll()]);
     assert.equal(trace.length, queued ? 2 : 1);
-    assert.equal(live.acknowledge(old), false);
+    assert.equal(await live.acknowledge(old), false);
     assert.equal(await live.poll(), 'queued');
     assert.deepEqual(seen, []);
-    assert.equal(live.acknowledge(ack()), true);
-    assert.equal(live.acknowledge(ack()), false);
+    assert.equal(await live.acknowledge(ack()), true);
+    assert.equal(await live.acknowledge(ack()), false);
     assert.deepEqual(seen, expected);
-    assert.equal(await attach().poll(), 'idle');
+    assert.equal(await (await attach()).poll(), 'idle');
   }
 });

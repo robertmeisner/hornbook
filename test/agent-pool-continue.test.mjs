@@ -320,3 +320,12 @@ test('economy wrapper delivers the notice in the existing turn only on carry', p
     assert.deepEqual(requests[2], turn(session));
   }
 });
+
+test('economy cannot borrow a build when the fast-lane lookup fails', posixOnly, async () => {
+  const dir = project({ total: 2, continue: { codex: LIMITS } });
+  const env = { ...poolEnv(dir), HB_AGENT_POOL_ECONOMY: '1' };
+  await once(env, 'implement', startReq('/a'));
+  const unknown = agentPoolEnv(dir, { ...env, CODEX_BIN_PATH: CODEX, CLAUDE_BIN_PATH: CODEX },
+    { workflow: 'hornbook-task', fastLane: () => null, artifacts: ARTIFACTS });
+  assert.equal((await once(unknown, 'implement', startReq('/b'))).line.start, 'fresh');
+});

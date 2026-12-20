@@ -3611,7 +3611,10 @@ function continuedEnv(project, release, env, route, integration, bin, pool) {
 // that home yet (its first run there) gets none, so that run writes no agent-pool.jsonl lines; upgrade if it matters.
 function taskFastLane(project, task) {
   if (!task) return false;
-  try { return !!taskScript(project, ['show', task, '--no-fetch', '--json'])?.derived?.fastLane?.selected; } catch { return false; }
+  try {
+    const derived = taskScript(project, ['show', task, '--no-fetch', '--json'])?.derived;
+    return derived ? !!derived.fastLane?.selected : null;
+  } catch { return null; }
 }
 const poolArtifacts = (project, home) => {
   const [folder] = home ? workspaceFolders(project, [{ home }]) : [];

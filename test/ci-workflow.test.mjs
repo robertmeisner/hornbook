@@ -16,30 +16,24 @@ const matrix = jobs.match(/^        os: \$\{\{ fromJSON\(inputs\.full && '([^']+
 
 test('absent or false options skip the only job before runner allocation', () => {
   assert.deepEqual(jobs.match(/^ {2}\S.*$/gm), ['  test:']);
-  assert.match(jobs, /^    if: inputs\.macos(?: \|\| inputs\.full)?$/m);
+  assert.match(jobs, /^    if: inputs\.macos \|\| inputs\.full$/m);
   assert.match(block('on'), /^  workflow_dispatch:\n    inputs:\n      macos:\n(?:        .*\n)*?        type: boolean\n        default: false\n/m);
 });
 
 test('macos=true alone selects one advisory Mac with full history', () => {
   assert.match(jobs, /fetch-depth: 0$/m);
   assert.match(jobs, /node-version: 24$/m);
-  if (!matrix) {
-    assert.match(jobs, /^    runs-on: macos-latest$/m);
-    assert.doesNotMatch(jobs, /strategy:|matrix:|sysctl/);
-    assert.match(jobs, /^    continue-on-error: true$/m);
-    return;
-  }
+  assert.ok(matrix);
   assert.deepEqual(JSON.parse(matrix[2]), ['macos-latest']);
   assert.match(jobs, /^    continue-on-error: \$\{\{ !inputs\.full \}\}$/m);
 });
 
 test('full=true selects exactly three runners regardless of macos', () => {
   assert.match(block('on'), /^      full:\n(?:        .*\n)*?        type: boolean\n        default: false$/m);
-  assert.match(jobs, /^    if: inputs\.macos \|\| inputs\.full$/m);
   assert.deepEqual(jobs.match(/^    runs-on: .*$/gm), ['    runs-on: ${{ matrix.os }}']);
   assert.ok(matrix);
   assert.deepEqual(JSON.parse(matrix[1]), ['ubuntu-latest', 'windows-latest', 'macos-latest']);
-  assert.deepEqual(jobs.split('      matrix:\n')[1].match(/^        \S.*$/gm), [matrix[0]]);
+  assert.equal(jobs.match(/^      matrix:\n((?:        .*\n)+)/m)?.[1], matrix[0] + '\n');
 });
 
 test('full runs finish all legs and propagate every failure', () => {

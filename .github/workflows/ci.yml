@@ -1,4 +1,4 @@
-# Only the coordinator requests a large macOS batch (DH-2440).
+# Coordinator dispatch only. A full request takes precedence over Mac-only.
 name: ci
 on:
   workflow_dispatch:
@@ -7,11 +7,19 @@ on:
         description: Run a large macOS batch
         type: boolean
         default: false
+      full:
+        description: Run Linux, Windows and macOS with all three required
+        type: boolean
+        default: false
 jobs:
   test:
-    if: inputs.macos
-    runs-on: macos-latest
-    continue-on-error: true
+    if: inputs.macos || inputs.full
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ !inputs.full }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.full && '["ubuntu-latest","windows-latest","macos-latest"]' || '["macos-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -22,6 +30,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      - name: allow the drawn-page browser's sandbox
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: prepare
         run: node scripts/ci-prepare.mjs
       - name: npm test

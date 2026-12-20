@@ -27,9 +27,12 @@ test('a normal build with the repository Archon pin records its exact locked com
     assert.equal(built.tools.archon.commit, pin.commit);
     assert.equal(built.tools.archon.version, pin.version);
     // The real pinned-input check reads the built record: it gets past the Archon version and commit test, to the installed files.
+    const client = path.join(dir, 'claude.exe');
+    fs.writeFileSync(client, '');
+    fs.chmodSync(client, 0o555);
     const decision = boundaryAdmission({
       release: built, releaseDir: release.dir, steps: [{ node: 'review', provider: 'claude' }],
-      env: { HB_STEP_BOUNDARY_ANTHROPIC_API_KEY: `sk-ant-${'k'.repeat(40)}`, HB_STEP_BOUNDARY_CLAUDE_BIN: process.execPath, ARCHON_HOME: path.join(dir, 'no-archon'), HB_HOME: path.join(dir, 'no-hb') },
+      env: { HB_STEP_BOUNDARY_ANTHROPIC_API_KEY: `sk-ant-${'k'.repeat(40)}`, HB_STEP_BOUNDARY_CLAUDE_BIN: client, ARCHON_HOME: path.join(dir, 'no-archon'), HB_HOME: path.join(dir, 'no-hb') },
       platform: 'linux-x64', enforce: () => true,
     });
     assert.equal(decision.available, false);

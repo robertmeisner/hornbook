@@ -21,7 +21,7 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
   t.after(f.close);
   const name = 'long'.repeat(40) + '.wav';
   const a = kept(f, 1, { 'still.png': png, 'missing.png': png, 'references/secret.png': png, 'private.png': png,
-    'ReFeReNcEs/secret-case.png': png, 'REFERENCES\\secret-separator.png': png });
+    'broken.png': Buffer.from('invalid'), 'ReFeReNcEs/secret-case.png': png, 'REFERENCES\\secret-separator.png': png });
   a.items[3].preview = false;
   a.save();
   fs.unlinkSync(path.join(f.dir, a.items[1].location));
@@ -62,17 +62,47 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
   }
   const gallery = panel(await page(f.url, task));
   for (const text of ['Featured results', 'still.png', name, run(1), run(2), '<video', '<audio', a.url(a.items[0]).pathname, b.url(b.items[0]).pathname]) assert.ok(gallery.includes(text), text);
-  assert.match(gallery, /Featured results[^()]*\(4\)/);
+  assert.match(gallery, /Featured results[^()]*\(5\)/);
   assert.doesNotMatch(gallery, /autoplay|secret|private|draft.png/i);
+  for (const html of [gallery, panel(mixed)]) {
+    assert.ok(html.includes('<summary'), 'keyboard disclosure for selected picture');
+    assert.doesNotMatch(html, /<img[^>]* src=/);
+  }
+  for (const n of [1, 2]) assert.ok(gallery.includes(`href="${run(n)}" title="${ID(n)}" aria-label="Run ${ID(n)}">Run ${ID(n).slice(0, 8)}<`));
   assert.equal((await fetch(a.url(a.items[0]))).status, 200);
 
   const { binary, reason } = findBrowser();
   if (binary) {
     const browser = await openBrowser(binary);
     try {
+      const preview = async ({ evaluate, sessionId }) => {
+        assert.equal(await evaluate(`(() => {
+          const panel = document.querySelector('#featured-results');
+          window.pictures = panel.querySelectorAll('details');
+          pictures[0].querySelector('summary').focus();
+          return !performance.getEntriesByType('resource').some(r => r.name.includes('/media/')) &&
+            [...pictures].every(d => !d.open && !d.querySelector('img[src]'));
+        })()`), true);
+        for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }, sessionId);
+        assert.equal(await evaluate(`(async () => {
+          const img = pictures[0].querySelector('img');
+          if (!img.src) await new Promise(resolve => pictures[0].addEventListener('toggle', resolve, { once: true }));
+          await img.decode();
+          return img.alt === 'still.png' && img.currentSrc === '${a.url(a.items[0]).href}' && img.clientWidth > 0 &&
+            img.getBoundingClientRect().right <= innerWidth && !pictures[1].open;
+        })()`), true);
+        assert.equal(await evaluate(`(async () => {
+          const broken = pictures[1].querySelector('img');
+          const failed = new Promise(resolve => broken.addEventListener('error', resolve, { once: true }));
+          pictures[1].open = true;
+          await failed;
+          return pictures[1].innerText.includes('Unavailable') && pictures[0].querySelector('img').naturalWidth > 0;
+        })()`), true);
+      };
       for (const width of [390, 1440]) for (const scheme of ['light', 'dark']) {
         const features = [{ name: 'prefers-color-scheme', value: scheme }];
         await withPage(browser, new URL(run(1), f.url).href, { width, features }, async ({ evaluate, sessionId }) => {
+          await preview({ evaluate, sessionId });
           assert.equal(await evaluate(`(() => {
             const link = document.querySelector('#featured-results a[href*="/media/"]');
             link.focus();
@@ -88,6 +118,7 @@ test('featured results survive cleanup, stay outside live swaps and coexist with
         });
         const preload = `const interval = window.setInterval; window.setInterval = (fn, ms) => ms === ${LIVE_MS} ? (window.refreshMediaTest = fn) : interval(fn, ms)`;
         await withPage(browser, new URL(task, f.url).href, { width, features, preload }, async ({ evaluate, sessionId }) => {
+          await preview({ evaluate, sessionId });
           assert.equal(await evaluate(`(() => {
             const panel = document.querySelector('#featured-results');
             window.player = panel.querySelector('audio');

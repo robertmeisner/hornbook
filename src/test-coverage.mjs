@@ -52,12 +52,46 @@ export function coverageGiveBack(project, coverage) {
   return true;
 }
 
+const lineShare = (f) => f.lines ? f.coveredLines / f.lines : 1;
+
+// Node can report several loads of one path. Counts alone cannot tell which hits overlap.
+export function moduleCoverage(rows, savedTotals) {
+  const groups = Map.groupBy(rows, row => row.path);
+  if (savedTotals && groups.size === rows.length) return { files: rows, totals: savedTotals };
+  const totals = { lines: 0, coveredLines: 0, branches: 0, coveredBranches: 0 };
+  const files = [];
+  for (const [path, loads] of groups) {
+    const file = { path };
+    for (const key of Object.keys(totals)) file[key] = Math.max(...loads.map(load => load[key]));
+    if (loads.length > 1) {
+      const hits = new Set();
+      let ignored = 0;
+      for (const load of loads) {
+        if (!load.details?.length) continue;
+        let reported = 0;
+        for (const { line, count } of load.details) if (count > 0) {
+          hits.add(line);
+          reported++;
+        }
+        // Node omits ignored lines from the details but includes them in coveredLines.
+        if (reported + load.lines - load.details.length === load.coveredLines) ignored = Math.max(ignored, load.lines - load.details.length);
+      }
+      file.coveredLines = Math.max(file.coveredLines, Math.min(file.lines, hits.size + ignored));
+    }
+    for (const key of Object.keys(totals)) totals[key] += file[key];
+    files.push(file);
+  }
+  files.sort((a, b) => lineShare(a) - lineShare(b) || a.path.localeCompare(b.path));
+  return { files, totals };
+}
+
 // The brief's `coverage` part, or null when no summary is saved; an unreadable summary throws for the brief to name.
 export function coveragePart(project) {
   const file = summaryFile(project);
   if (!fs.existsSync(file)) return null;
-  const { at, totals, files } = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (!totals || !Array.isArray(files)) throw new Error(`${path.relative(project, file)} holds no coverage summary`);
+  const { at, totals: savedTotals, files: rows } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!savedTotals || !Array.isArray(rows)) throw new Error(`${path.relative(project, file)} holds no coverage summary`);
+  const { files, totals } = moduleCoverage(rows, savedTotals);
   return { at, totals, modules: files.length, least: files.slice(0, SHOWN), path: path.relative(project, file) };
 }
 

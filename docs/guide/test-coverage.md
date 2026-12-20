@@ -21,6 +21,8 @@ Each test file collects its child processes’ coverage separately. When the tes
 
 **Where the summary is.** `.hornbook/integration/coverage/latest.json` (in the state folder, which Git ignores). The runner writes it when the run passed. When the suite failed but the lane's reruns of the failed files alone pass the check, the lane publishes the pending summary. A failed check or a run without a coverage event keeps the previous summary and leaves `latest.json.pending` beside it. An empty pending file still counts as the day’s attempt. It holds `at`, `totals` (`lines`, `coveredLines`, `branches`, `coveredBranches`) and `files`, one entry per module with the same counts and its path relative to the checked worktree, least covered lines first.
 
+**Repeated loads.** Each relative path counts once. When Node reports several loads, a line counts as covered if any load reached it. Node also counts ignored lines as covered. For branches, and for lines in older summaries without line numbers, hb uses the largest observed total and the largest covered count separately for each path. This can undercount distinct hits across loads, but avoids counting the same hit twice. The brief combines repeated paths and recalculates totals and rankings without changing the saved file.
+
 **Reading the brief section.** It comes after the profiles, for example:
 
 ```

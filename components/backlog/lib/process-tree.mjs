@@ -14,7 +14,7 @@ export const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', ...(WINDOWS ? ['SIGB
 // Keep ps outside the supervisor's group so the scan never counts itself.
 export function readPs(args) {
   const result = spawnSync('/bin/ps', args, {
-    encoding: 'utf8', detached: true, timeout: 2000, maxBuffer: 8 * 1024 * 1024,
+    encoding: 'utf8', windowsHide: true, detached: true, timeout: 2000, maxBuffer: 8 * 1024 * 1024,
     env: { LC_ALL: 'C', TZ: 'UTC' },
   });
   return result.status === 0 ? result.stdout : null;

@@ -276,7 +276,14 @@ function relocate(name, from, to) {
         if (path.basename(old) === '.git' && fs.lstatSync(pointer, { throwIfNoEntry: false })?.isFile()
             && fs.readFileSync(pointer, 'utf8').trim() === `gitdir: ${previous}`) {
           fs.writeFileSync(gitdir, pointer.replaceAll('\\', '/') + '\n');
-          fs.writeFileSync(pointer, `gitdir: ${entry.replaceAll('\\', '/')}\n`);
+          // Windows rejects create and truncate flags on hidden pointers.
+          const fd = fs.openSync(pointer, 'r+');
+          try {
+            fs.ftruncateSync(fd, 0);
+            fs.writeFileSync(fd, `gitdir: ${entry.replaceAll('\\', '/')}\n`);
+          } finally {
+            fs.closeSync(fd);
+          }
           continue;
         }
         // Piped: git prints "repair: gitdir incorrect" on stderr for every moved worktree.

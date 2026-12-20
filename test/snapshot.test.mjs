@@ -47,6 +47,36 @@ describe('fixture snapshots', () => {
     assert.ok(inside(git(path.join(built.project, 'backlog'), 'rev-parse', '--absolute-git-dir'), built.root));
   });
 
+  test('a hidden worktree pointer is shortened without creating or truncating on open', (t) => {
+    const source = copy();
+    const pointer = (repo) => path.join(repo.project, 'backlog', '.git');
+    const fd = fs.openSync(pointer(source), fs.constants.O_WRONLY | fs.constants.O_APPEND);
+    try {
+      fs.writeFileSync(fd, ' '.repeat(64));
+    } finally {
+      fs.closeSync(fd);
+    }
+    const before = fs.readFileSync(pointer(source), 'utf8');
+    // Windows refuses both create and truncate opens on hidden pointers.
+    const opens = t.mock.method(fs, 'openSync');
+    const writes = t.mock.method(fs, 'writeFileSync');
+    const target = snapshot('hidden pointer', () => source);
+    const onPointer = (call) => call.arguments[0] === pointer(target);
+    const flags = [
+      ...opens.mock.calls.filter(onPointer).map((call) => call.arguments[1]),
+      ...writes.mock.calls.filter(onPointer).map((call) => call.arguments[2]?.flag ?? 'w'),
+    ];
+    assert.ok(flags.length);
+    for (const flag of flags) {
+      const unsafe = fs.constants.O_CREAT | fs.constants.O_TRUNC;
+      assert.ok(typeof flag === 'number' ? !(flag & unsafe) : ['r', 'r+'].includes(flag), `unsafe pointer open: ${flag}`);
+    }
+    const expected = `gitdir: ${path.join(target.project, '.git/worktrees/backlog').replaceAll('\\', '/')}\n`;
+    assert.ok(expected.length < before.length);
+    assert.equal(fs.readFileSync(pointer(target), 'utf8'), expected);
+    assert.equal(fs.readFileSync(pointer(source), 'utf8'), before);
+  });
+
   test('a copy leaves the original snapshot usable', () => {
     const original = setup(1);
     const copied = snapshot('original usable', () => original);

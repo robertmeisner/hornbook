@@ -60,6 +60,13 @@ function selections(root, task, run) {
   return results;
 }
 
+export function featuredRuns(project, journal, rows) {
+  const runs = new Set(rows.filter(r => !r.landing).map(r => r.run));
+  if (!project.dir || !runs.size) return new Set();
+  const root = checkoutOf(project.dir);
+  return new Set([...runs].filter(id => selections(root, journal.launches.get(id)?.task, id).length));
+}
+
 function signature(b, mime) {
   const tag = (start, size) => b.toString('latin1', start, start + size);
   switch (mime) {

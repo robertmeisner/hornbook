@@ -57,7 +57,7 @@ test('preview, preservation and completion on diverged private ledgers', () => {
   assert.equal(git(p.remote, 'show', '-s', '--format=%P', after), before);
   assert.equal(git(p.remote, 'diff', '--name-only', before, after, '--', 'optimisation.jsonl', 'receipts/DH-2', 'versions'), '');
   assert.equal(git(p.remote, 'diff', '--diff-filter=MD', '--name-only', before, after, '--', 'receipts'), '');
-  assert.equal(git(p.remote, 'diff', '--name-only', source, after, '--', 'receipts/DH-1'), '');
+  assert.equal(git(p.project, 'diff', '--name-only', source, after, '--', 'receipts/DH-1'), '');
   assert.equal(task(p.project, ['verify', '--json'], { cli: true }).ok, true);
   const card = task(p.project, ['show', 'DH-1', '--json']);
   assert.equal(card.derived.stage, 'DONE');

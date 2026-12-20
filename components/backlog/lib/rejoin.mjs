@@ -1,0 +1,85 @@
+import { decisionOf } from './acceptance.mjs';
+import { stamp } from './format.mjs';
+import { git } from './ledger.mjs';
+import { countedReceipts, snapshotFile } from './state.mjs';
+
+const delivery = new Set(['claim', 'heartbeat', 'run', 'review', 'recheck', 'adjudication', 'verify', 'owner-decision', 'release', 'fast-lane-diff']);
+const requireThat = (ok, reason) => { if (!ok) throw new Error(reason); };
+
+// Compare exact before/after blob IDs, modes and paths, including binary and whitespace changes.
+function accepted(model, id, branch) {
+  const decision = decisionOf(model, id);
+  const verify = decision && countedReceipts(model, id).valid.find(r => r.file === decision.verify);
+  requireThat(verify?.type === 'verify' && verify.integration === branch && verify.checks?.length,
+    'invalid or incomplete counted verification and acceptance');
+  const { base, head } = verify.range;
+  const delta = git(model.root, ['diff', '--raw', '--no-abbrev', '--no-renames', '-z', base, head, '--'], { bytes: true }).out;
+  requireThat(delta.length, 'unprovable empty accepted change');
+  return { decision, verify, delta };
+}
+
+export function compare(base, source, shared, files, report, coordinator) {
+  const changes = new Map(), expected = new Map();
+  const { branch, blocked, omitted, retained, transfer } = report;
+  const incoming = new Map();
+  for (const [file, text] of source.files) {
+    if (base.files.get(file) === text) continue;
+    if (file.startsWith('receipts/') && !file.startsWith('receipts/_global/')) {
+      const id = file.split('/')[1];
+      if (!incoming.has(id)) incoming.set(id, []);
+      incoming.get(id).push(file);
+    } else if (!file.startsWith('tasks/') && !file.startsWith('versions/')) omitted.push(`${file}: shared copy kept`);
+  }
+  for (const [id, paths] of incoming) {
+    const t = shared.tasks.get(id), s = source.tasks.get(id);
+    try {
+      requireThat(s, 'missing source task');
+      const receipts = source.receipts.get(id) ?? [];
+      const added = receipts.filter(r => paths.includes(r.file));
+      requireThat(added.length === paths.length, 'invalid receipt or task identity');
+      if (!added.some(r => r.type === 'owner-decision' && r.outcome === 'accept') && s.meta.status !== 'DONE') {
+        omitted.push(`${id}: ${source.derived(id).claim ? 'live claim' : 'unfinished work'}`);
+        continue;
+      }
+      requireThat(t && base.tasks.has(id), 'no common task');
+      requireThat(coordinator(t), 'shared coordinator required');
+      requireThat(t.version === s.version && t.version === base.tasks.get(id).version, 'conflicting task versions');
+      requireThat(!shared.children.has(id) && !source.children.has(id), 'parent acceptance is outside rejoin');
+      const [version, snapshot] = snapshotFile(s);
+      requireThat(source.files.get(version) === snapshot && (!files.has(version) || files.get(version) === snapshot), 'missing or conflicting version snapshot');
+      const result = accepted(source, id, branch);
+      const prior = decisionOf(shared, id);
+      if (prior) {
+        requireThat(accepted(shared, id, branch).delta.equals(result.delta), 'conflicting accepted changes');
+        retained.push(id);
+        continue;
+      }
+      requireThat(shared.derived(id).stage === 'READY', 'shared task is no longer READY');
+      requireThat(shared.ask.isAncestor(result.verify.integrated, report.integration), 'missing integrated code on shared branch');
+      requireThat(!(shared.receipts.get(id) ?? []).some(r => !base.files.has(r.file) && !source.files.has(r.file)),
+        'conflicting shared receipts');
+      const valid = new Set(countedReceipts(source, id).valid.map(r => r.file));
+      const pending = new Map();
+      for (const r of added) {
+        requireThat(delivery.has(r.type) && valid.has(r.file), `unsupported or invalid ${r.type} evidence`);
+        requireThat(r.file === `receipts/${id}/${stamp(r.at)}-${r.type}-${r.hash.slice(0, 8)}.json`, 'invalid receipt name or content');
+        const text = source.files.get(r.file);
+        requireThat(!files.has(r.file) || files.get(r.file) === text, 'conflicting receipt contents');
+        if (!files.has(r.file)) pending.set(r.file, text);
+      }
+      if (!files.has(version)) pending.set(version, snapshot);
+      for (const [file, text] of pending) changes.set(file, text);
+      expected.set(id, result.decision.file);
+      transfer.push(id);
+    } catch (e) { blocked.push(`${id}: ${e.message}`); }
+  }
+  const check = after => {
+    requireThat(!after.errors.length, 'invalid combined ledger');
+    for (const [id, file] of expected) {
+      const valid = new Set(countedReceipts(after, id).valid.map(r => r.file));
+      requireThat(decisionOf(after, id)?.file === file && incoming.get(id).every(p => valid.has(p)),
+        `${id}: evidence does not count under shared authority or shared branch history`);
+    }
+  };
+  return { changes, check };
+}

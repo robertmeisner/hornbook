@@ -244,3 +244,35 @@ test('a completed collection without a coverage event still spends the day', () 
   assert.equal(fs.existsSync(env.HB_TEST_COVERAGE), false);
   assert.equal(fs.existsSync(run.pending), true, 'the lane needs the pending marker');
 });
+
+test('the reporter counts overlapping and complementary line hits once per module', async () => {
+  const instance = (hits, branches) => ({
+    ...file('src/shared.mjs', 4, 2, 3, branches),
+    lines: [1, 2, 3, 4].map(line => ({ line, count: Number(hits.includes(line)) })),
+  });
+  const files = [instance([1, 2], 2), instance([2, 3], 1), file('src/gap.mjs', 2, 1, 1, 0)];
+  const totals = file('', 10, 5, 7, 3);
+  const [chunk] = await Array.fromAsync(testCoverage([{ type: 'test:coverage', data: { summary: { workingDirectory: '/w', files, totals } } }]));
+  const result = JSON.parse(chunk);
+  assert.deepEqual(result.files, [
+    { path: 'src/gap.mjs', lines: 2, coveredLines: 1, branches: 1, coveredBranches: 0 },
+    { path: 'src/shared.mjs', lines: 4, coveredLines: 3, branches: 3, coveredBranches: 2 },
+  ]);
+  assert.deepEqual(result.totals, { lines: 6, coveredLines: 4, branches: 4, coveredBranches: 2 });
+});
+
+test('brief recomputes totals and five distinct gaps without rewriting an older summary', () => {
+  const { project } = makeProject();
+  const latest = coverageEnv(project, { now: 0 }).HB_TEST_COVERAGE;
+  const gaps = Array.from({ length: 5 }, (_, i) => ({ path: `src/gap${i}.mjs`, lines: 10, coveredLines: i + 1, branches: 2, coveredBranches: 1 }));
+  const partial = { path: 'src/shared.mjs', lines: 10, coveredLines: 0, branches: 2, coveredBranches: 1 };
+  const files = [partial, partial, ...gaps, { ...partial, coveredLines: 9, coveredBranches: 0 }];
+  const saved = JSON.stringify({ at: '2026-12-20', totals: { lines: 80, coveredLines: 24, branches: 16, coveredBranches: 7 }, files });
+  fs.writeFileSync(latest, saved);
+  const result = brief(project, { fetch: false, archon });
+  assert.equal(result.coverage.modules, 6);
+  assert.deepEqual(result.coverage.least, gaps);
+  assert.deepEqual(result.coverage.totals, { lines: 60, coveredLines: 24, branches: 12, coveredBranches: 6 });
+  assert.match(briefText(result), /lines 40.0%, branches 50.0% of 6 modules/);
+  assert.equal(fs.readFileSync(latest, 'utf8'), saved);
+});

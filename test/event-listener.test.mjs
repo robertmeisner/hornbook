@@ -115,3 +115,43 @@ test('recovery fences competing restarts before and after queue receipt', async 
     assert.equal(await (await attach()).poll(), 'idle');
   }
 });
+
+test('recovery rejects a late queue result and revoked permission between pages', async () => {
+  const { host, attach, seen, ack, trace, control } = await fixture('chat:late');
+  const first = await attach();
+  const expected = Array.from({ length: 51 }, () => appendEvent(project, needs).seq);
+  const queue = host.queue;
+  const late = Promise.withResolvers();
+  host.queue = message => {
+    queue(message);
+    return late.promise;
+  };
+  const inflight = first.poll();
+  const old = ack();
+  host.queue = queue;
+  const [stale, live] = await Promise.all([attach(), attach()]);
+  late.resolve({ receipt: old.receipt, ack: old });
+  assert.equal(await inflight, 'stopped');
+  assert.equal(await stale.poll(), 'stopped');
+  assert.deepEqual(seen, []);
+  const current = host.current;
+  let write = true;
+  host.current = () => ({ ...current(), write });
+  const receive = host.receive;
+  host.receive = events => { receive(events); write = false; };
+  assert.equal(await live.poll(), 'queued');
+  assert.equal(trace.length, 2);
+  assert.equal(await live.acknowledge(ack()), false);
+  assert.deepEqual(seen, expected.slice(0, 50));
+  write = true;
+  host.receive = receive;
+  const replacement = await attach();
+  assert.equal(await replacement.poll(), 'queued');
+  assert.equal(await replacement.acknowledge(ack()), true);
+  assert.deepEqual(seen, expected);
+  appendEvent(project, needs);
+  await control('stop');
+  await control('start');
+  assert.equal(await replacement.poll(), 'stopped');
+  assert.equal(trace.length, 3);
+});

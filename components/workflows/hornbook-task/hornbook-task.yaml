@@ -54,7 +54,7 @@ nodes:
 
         If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision. For code and tests only, even small fixes, always keep one current secret-free example there with any evidence. Name a file or helper, the simpler option taken or rejected and why. Update in place.
 
-        Declare a file the project keeps after the run (a mockup, a report) in `$ARTIFACTS_DIR/deliverables.json`: `{"files": [<path under $ARTIFACTS_DIR>], "project": [<path committed here>]}`; hb copies it to `hb-deliverables/`. Highlight only finished media intended for the operator, such as an image, audio sample or video. Leave private drafts, reference inputs and recordings without consent unmarked. For example, use `{"files":["final.png","draft.png"],"previews":["final.png"]}`. Match `files` paths exactly in `previews`.
+        In `$ARTIFACTS_DIR/deliverables.json` list relative artifact paths to keep, e.g. `{"files":["final.png","draft.png"],"previews":["final.png"]}`. Use `project` for committed paths. Preview only finished media for the operator. Exclude private drafts, reference inputs and recordings without consent.
 
         Previous iteration: $LOOP_PREV_OUTPUT
 
@@ -399,7 +399,7 @@ nodes:
 
             If a criterion or Definition of Done item asks for a record in Implementation Notes, write it all, no secret, to `$ARTIFACTS_DIR/task-record.md`; hb notes it as the builder's statement, never a decision. For code and tests only, even small fixes, always keep one current secret-free example there with any evidence. Name a file or helper, the simpler option taken or rejected and why. Update in place.
 
-            Declare a file the project keeps after the run (a mockup, a report) in `$ARTIFACTS_DIR/deliverables.json`: `{"files": [<path under $ARTIFACTS_DIR>], "project": [<path committed here>]}`; hb copies it to `hb-deliverables/`. Highlight only finished media intended for the operator, such as an image, audio sample or video. Leave private drafts, reference inputs and recordings without consent unmarked. For example, use `{"files":["final.png","draft.png"],"previews":["final.png"]}`. Match `files` paths exactly in `previews`.
+            In `$ARTIFACTS_DIR/deliverables.json` list relative artifact paths to keep, e.g. `{"files":["final.png","draft.png"],"previews":["final.png"]}`. Use `project` for committed paths. Preview only finished media for the operator. Exclude private drafts, reference inputs and recordings without consent.
 
             Time rule: a time or speed finding never justifies removing or weakening an assertion or a case; make the test faster instead, for example by building its fixture once and sharing it across its cases. Before you change a test, read the latest file in `$ARTIFACTS_DIR/reviews/`.
 

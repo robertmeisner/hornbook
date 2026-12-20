@@ -47,7 +47,7 @@ test('selected media survive repeated checks and artifact cleanup in the JSON li
   assert.equal(again.verdict, verdict);
   assert.deepEqual(again.deliverables, deliverables);
   fs.rmSync(s.artifacts, { recursive: true });
-  const listed = JSON.parse(execFileSync(process.execPath, [HB, 'deliverables', 'list', '--json', '--project', s.p], { cwd: s.p }));
+  const listed = JSON.parse(execFileSync(process.execPath, [HB, 'deliverables', 'list', '--json', '--project', s.p], { cwd: s.p, windowsHide: true }));
   assert.deepEqual(listed, files.map((file, index) => ({
     kind: 'output', path: `hb-deliverables/DH-1/${RUN}/files/${file}`, sha256: manifest.items[index].sha256,
     task: 'DH-1', run: RUN, status: 'preserved', ...(previews.includes(file) && { preview: true }),

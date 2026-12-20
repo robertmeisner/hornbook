@@ -142,8 +142,8 @@ require('node:module').syncBuiltinESMExports();
 `);
 const cli = (w, args, env = {}) => spawnSync(process.execPath, [CLI, 'run', ...args, '--project', w.project], {
   cwd: TEST_TMP, encoding: 'utf8', windowsHide: true, env: {
-    // A pump that runs this suite passes its own claim receipt; the fixture's launches must not see it.
-    ...process.env, HB_PUMP_CLAIM_RECEIPT: undefined, HB_HOME: w.home, ...env,
+    // The fixture has neither the parent run's claim nor its integration branch.
+    ...process.env, HB_PUMP_CLAIM_RECEIPT: undefined, HB_INTEGRATION_BRANCH: undefined, HB_HOME: w.home, ...env,
     NODE_OPTIONS: [env.NODE_OPTIONS ?? process.env.NODE_OPTIONS, `--require="${authStub.replaceAll('\\', '/')}"`].filter(Boolean).join(' '),
   },
 });
@@ -338,7 +338,7 @@ test('AC 9: the command exits 0 when the needed key is present and non-zero when
   assert.ok(lines(missing).includes('unmet: DEEPSEEK_API_KEY is missing; set DEEPSEEK_API_KEY in the environment, not in a file'));
   assert.equal(missing.stderr, '');
   const present = cli(w, ['demo', '--preflight'], { DEEPSEEK_API_KEY: 'test-key' });
-  assert.equal(present.status, 0, present.stderr);
+  assert.equal(present.status, 0, present.stdout + present.stderr);
   assert.ok(lines(present).includes('step think: claude/deepseek-flash; DEEPSEEK_API_KEY present'));
   assert.ok(lines(present).includes('launch checks: Archon run-state checks unknown without an Archon process'));
   assert.equal(present.stderr, '');
@@ -347,7 +347,7 @@ test('AC 9: the command exits 0 when the needed key is present and non-zero when
 test('AC 11: the command names --no-worktree when it is requested', () => {
   const w = world({ yaml: NO_AI });
   const result = cli(w, ['demo', '--preflight', '--no-worktree']);
-  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.ok(lines(result).includes('worktree: --no-worktree was requested; the run works in the current checkout, which it may change'));
 });
 

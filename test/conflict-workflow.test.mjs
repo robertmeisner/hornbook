@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
@@ -708,7 +709,7 @@ const listFiles = (dir, prefix = '') => fs.readdirSync(dir, { withFileTypes: tru
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 function buildReleases(mainRelease) {
-  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-release-'));
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb rel-'));
   const seed = path.join(dir, 'seed');
   fs.mkdirSync(seed);
   const write = (f, t) => { fs.mkdirSync(path.dirname(path.join(seed, f)), { recursive: true }); fs.writeFileSync(path.join(seed, f), t); };
@@ -743,7 +744,7 @@ function buildReleases(mainRelease) {
 }
 
 // A node's bash block as the build renders it for release rel-B with `digest`, run in `repo` as Archon runs it.
-function node(id, repo, out, digest) {
+function node(id, repo, out, digest, prelude = '') {
   const yaml = fs.readFileSync(YAML, 'utf8');
   const block = yaml.slice(yaml.indexOf(`- id: ${id}`)).split(/\n  - id: /)[0];
   const lines = block.slice(block.indexOf('bash: |\n') + 'bash: |\n'.length).split('\n');
@@ -751,7 +752,7 @@ function node(id, repo, out, digest) {
     .replaceAll('{{releaseId}}', 'rel-B').replaceAll('{{coreDigest}}', digest);
   const env = { ...process.env, ARTIFACTS_DIR: out, WORKFLOW_ID: 'run', ARGUMENTS: 'DH-6', HB_INTEGRATION_BRANCH: 'main', HB_HEAVY_CHECKS: '0' };
   delete env.HB_WORKFLOW_REFS;
-  return spawnSync('bash', ['-c', script], { cwd: repo, encoding: 'utf8', env, windowsHide: true });
+  return spawnSync('bash', ['-c', prelude + script], { cwd: repo, encoding: 'utf8', env, windowsHide: true });
 }
 
 function behindRun(mainRelease) {
@@ -761,12 +762,28 @@ function behindRun(mainRelease) {
   gitIn(repo, 'checkout', '-q', '-b', 'hb/hornbook-conflict-1', 'origin/hb/task/DH-6');
   const out = path.join(fixture.dir, 'artifacts');
   fs.mkdirSync(out);
-  return { ...fixture, repo, out, head: gitIn(repo, 'rev-parse', 'HEAD'), run: (id) => node(id, repo, out, fixture.digest) };
+  return { ...fixture, repo, out, head: gitIn(repo, 'rev-parse', 'HEAD'), run: (id, prelude) => node(id, repo, out, fixture.digest, prelude) };
 }
 
 test('provenance on a branch one release behind checks and records the release origin/main holds, not the worktree\'s', () => {
   const r = behindRun('rel-B');
-  const res = r.run('provenance');
+  const status = () => gitIn(r.repo, 'status', '--porcelain');
+  const before = status();
+  const failed = r.run('provenance', 'tar() { return 42; }\n');
+  assert.equal(failed.status, 42, failed.stderr);
+  assert.equal(fs.existsSync(path.join(r.out, 'provenance.json')), false);
+  assert.equal(gitIn(r.repo, 'rev-parse', 'HEAD'), r.head);
+  assert.equal(status(), before);
+
+  // Reproduce Git Bash tar rejecting a native destination on WSL. Native runs use real tar directly.
+  const probe = /microsoft/i.test(os.release()) ? `
+tar() {
+  [[ $# == 1 && $1 == -x ]] || { echo "unexpected tar destination: $*" >&2; return 2; }
+  [[ "$PWD" == "$ARTIFACTS_DIR/release-gate" ]] || { echo "wrong extraction directory" >&2; return 2; }
+  command tar "$@"
+}
+` : '';
+  const res = r.run('provenance', probe);
   assert.equal(res.status, 0, res.stderr + res.stdout);
   const record = JSON.parse(fs.readFileSync(path.join(r.out, 'provenance.json'), 'utf8'));
   assert.equal(record.release, 'rel-B');
@@ -779,6 +796,7 @@ test('provenance on a branch one release behind refuses when origin/main holds a
   const r = behindRun('rel-C');
   const res = r.run('provenance');
   assert.notEqual(res.status, 0, res.stdout);
+  assert.match(res.stderr, /holds rel-C, workflow expects rel-B/);
   assert.equal(fs.existsSync(path.join(r.out, 'provenance.json')), false);
 });
 

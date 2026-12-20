@@ -43,6 +43,27 @@ test('the boundary probe refuses a host without /proc/self/fd', (t) => {
   assert.throws(() => probeBoundary(), /requires \/proc\/self\/fd/);
 });
 
+test('Windows fixture permissions apply only to the selected regular executable', (t) => {
+  const trusted = file(bin, 'windows-claude', '#!/bin/sh\n');
+  // Keep X_OK on POSIX while reproducing the writable bits Windows reports.
+  fs.chmodSync(trusted, 0o777);
+  const stat = fs.statSync;
+  const original = stat(trusted).mode;
+  const env = { [CLAUDE_BIN_VAR]: trusted };
+  assert.match(admit({ env }).reason, /only its owner can modify/);
+  const ready = admit({ env });
+  assert.equal(ready.available, true, ready.reason);
+  assert.equal(fs.statSync(trusted).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(standIn).mode, stat(standIn).mode);
+  assert.equal(fs.statSync(bin).mode, stat(bin).mode);
+  assert.throws(() => fs.statSync(path.join(bin, 'absent')), { code: 'ENOENT' });
+  assert.match(admit({ env, enforce: () => false }).reason, /namespace and read-only mount checks failed/);
+  t.after(() => {
+    assert.equal(fs.statSync, stat);
+    assert.equal(fs.statSync(trusted).mode, original);
+  });
+});
+
 test('a dedicated key and a trusted executable admit the Claude route; each unsafe setup is refused without key text', () => {
   const open = file(bin, 'open-claude', '#!/bin/sh\n'); fs.chmodSync(open, 0o770);
   const refusals = [

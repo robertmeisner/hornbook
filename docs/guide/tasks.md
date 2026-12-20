@@ -1,6 +1,8 @@
 # Hornbook guide: tasks
 
 This page covers the fields of a task, its stages from idea to done, and closing and splitting tasks.
+[Bring completed work back from a separate private checkout](rejoin.md) after integrating the code.
+
 
 ## Everyday use
 

@@ -193,7 +193,7 @@ function rewrites() {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : [];
 }
 
-export function verifyHistory(model) {
+export function verifyHistory(model, { current = false, foreign = false } = {}) {
   const commit = model.commit;
   const problems = [...model.errors];
   const warnings = [...(model.newer ?? [])];
@@ -229,7 +229,24 @@ export function verifyHistory(model) {
     const date = r.commit && dates.get(r.commit);
     if (date && Math.abs(Date.parse(r.at) - Date.parse(date)) > 10 * 60000) warnings.push(`${r.file}: at ${r.at} is more than 10 minutes from its commit time ${date}`);
   }
-  return { problems, warnings };
+  if (foreign) return { problems, warnings, notes: [] };
+  // A rewrite a redaction receipt on this head records, of a tip at or behind its replaced head, is a note (DH-2192).
+  const notes = [];
+  const redaction = (old) => redactionOf(call.project, commit, old);
+  for (const line of rewrites()) {
+    const r = redaction(line.match(/ (\S+) replaced by /)?.[1]);
+    if (r) notes.push(`ledger history was rewritten by the redaction ${r.file}: ${line}`);
+    else problems.push(`ledger history was rewritten: ${line}`);
+  }
+  if (current) {
+    const seen = checkLastSeen(call.project, commit, call.route);
+    const r = !seen.ok && redaction(seen.seen);
+    if (r) {
+      notes.push(`last seen ${seen.seen.slice(0, 12)} was replaced by the redaction ${r.file}`);
+      fs.writeFileSync(ledgerPath(call.project, 'ledger-tip', call.route), `${commit}\n`);
+    } else if (!seen.ok) problems.push(`ledger was force-pushed: last seen ${seen.seen.slice(0, 12)} is not an ancestor of ${commit.slice(0, 12)}`);
+  }
+  return { problems, warnings, notes };
 }
 
 export default {
@@ -589,23 +606,7 @@ export default {
   verify(opts) {
     const model = load(opts);
     const commit = model.commit;
-    const { problems, warnings } = verifyHistory(model);
-    // A rewrite a redaction receipt on this head records, of a tip at or behind its replaced head, is a note (DH-2192).
-    const notes = [];
-    const redaction = (old) => redactionOf(call.project, commit, old);
-    for (const line of rewrites()) {
-      const r = redaction(line.match(/ (\S+) replaced by /)?.[1]);
-      if (r) notes.push(`ledger history was rewritten by the redaction ${r.file}: ${line}`);
-      else problems.push(`ledger history was rewritten: ${line}`);
-    }
-    if (!opts.ref) {
-      const seen = checkLastSeen(call.project, commit, call.route);
-      const r = !seen.ok && redaction(seen.seen);
-      if (r) {
-        notes.push(`last seen ${seen.seen.slice(0, 12)} was replaced by the redaction ${r.file}`);
-        fs.writeFileSync(ledgerPath(call.project, 'ledger-tip', call.route), `${commit}\n`);
-      } else if (!seen.ok) problems.push(`ledger was force-pushed: last seen ${seen.seen.slice(0, 12)} is not an ancestor of ${commit.slice(0, 12)}`);
-    }
+    const { problems, warnings, notes } = verifyHistory(model, { current: !opts.ref });
     for (const id of [...model.tasks.keys()].sort()) {
       const t = model.tasks.get(id), d = model.derived(id);
       if (t.meta.status !== d.stage) warnings.push(`${id}: status says ${t.meta.status}, receipts derive ${d.stage}`);

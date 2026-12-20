@@ -18,7 +18,7 @@ function local(alias, push = false) {
 function pins(opts, fetch = false) {
   const { trustedSource, trustedDestination, integration: branch } = opts;
   const from = local(trustedSource), to = local(trustedDestination);
-  if (from === to || trustedDestination !== call.route.alias || local(trustedDestination, true) !== to)
+  if (from === to || (call.route.key && trustedSource === 'origin') || trustedDestination !== call.route.alias || local(trustedDestination, true) !== to)
     throw new Error('use distinct private copies and the configured shared workflow destination');
   const read = dir => {
     const refs = [BRANCH, branch, 'hb/task/*'].map(b => `refs/heads/${b}`);
@@ -59,13 +59,16 @@ export default {
     source.refs = new Map(pinned.sourceTasks.map(([ref, sha]) => [routeRef(ref.slice(11)), sha]));
     source.refs.set(routeRef(pinned.branch), pinned.sourceIntegration);
     const { sourceTasks, sharedTasks, ...heads } = pinned;
-    const report = { ...heads, taskHeadsDigest: sha256(JSON.stringify([sourceTasks, sharedTasks])), ancestor: ancestor.out, actor: actor.id, transfer: [], retained: [], omitted: [], blocked: [] };
+    const report = {
+      ...heads, taskHeadsDigest: sha256(JSON.stringify([sourceTasks, sharedTasks])), ancestor: ancestor.out,
+      actor: actor.id, transfer: [], retained: [], omitted: [], blocked: [],
+    };
     const preview = opts.confirm === undefined;
     const result = write({ ...opts, dryRun: preview }, actor, (shared, files) => {
       if (shared.commit !== pinned.destination || shared.refs.get(routeRef(pinned.branch)) !== pinned.integration)
         throw new Error('destination heads changed, preview again');
       for (const model of [source, shared]) {
-        const { problems } = verifyHistory(model);
+        const { problems } = verifyHistory(model, { current: model === shared, foreign: model === source });
         if (problems.length || model.newer.length) {
           const side = model === source ? 'source' : 'destination';
           throw new Error(`invalid ledger evidence on ${side}, run hb task verify there before rejoining`);

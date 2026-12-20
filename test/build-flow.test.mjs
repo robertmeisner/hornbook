@@ -18,7 +18,7 @@ const SHARED = '.archon/workflows/hornbook/.shared';
 const ID = ['-c', 'user.name=t', '-c', 'user.email=t@t'];
 
 // A git repository with the gate's shared files, and a run artifacts folder outside it.
-function mkRepo(name) {
+function mkRepo(name, runGate = spawnSync) {
   const repo = fs.mkdtempSync(path.join(TEST_TMP, `${name}-repo-`));
   const out = fs.mkdtempSync(path.join(TEST_TMP, `${name}-out-`));
   const git = (...a) => {
@@ -31,13 +31,26 @@ function mkRepo(name) {
     fs.mkdirSync(path.dirname(f), { recursive: true });
     fs.writeFileSync(f, typeof data === 'string' ? data : JSON.stringify(data));
   };
-  const gate = (args, { env = {}, input } = {}) => spawnSync(process.execPath, [GATE, ...args], { cwd: repo, encoding: 'utf8', windowsHide: true, input, env: { ...process.env, ...env } });
+  const gate = (args, { env = {}, input } = {}) => runGate(process.execPath, [GATE, ...args], { cwd: repo, encoding: 'utf8', windowsHide: true, input, env: { ...process.env, ...env } });
   git('init', '-q', '-b', 'main');
   fs.appendFileSync(path.join(repo, '.git/info/exclude'), '\n.archon/\n.harness/\n');
   git(...ID, 'commit', '-q', '--allow-empty', '-m', 'init');
   write(`${SHARED}/identity.json`, { release: 'r1' });
   return { repo, out, git, write, gate, json: (f) => JSON.parse(fs.readFileSync(path.join(out, f), 'utf8')) };
 }
+
+test('a silent gate stops at its deadline and names the operation', () => {
+  let now = 0;
+  const r = mkRepo('silent', (exe, args, options) => {
+    assert.equal(exe, process.execPath);
+    assert.deepEqual(args, [GATE, 'implement-complete', r.out]);
+    // Advance to the native spawn deadline, or the outer runner limit if unbounded.
+    now += options.timeout ?? 1800000;
+    return { status: null, error: Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
+  });
+  assert.throws(() => r.gate(['implement-complete', r.out]), /gate implement-complete.*60000 ms/);
+  assert.equal(now, 60000);
+});
 
 // Gives the repository an origin with a ledger branch and a stand-in for the task script's
 // `show DH-1 --ref origin/hb/backlog --json`. Returns a function that sets what the ledger holds for DH-1.

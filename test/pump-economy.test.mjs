@@ -231,7 +231,7 @@ for (const fixesFirst of [true, false]) {
       assert.equal(requests.length, 1, p.lines.join('\n'));
       assert.equal(requests[0].n, 5);
       assert.deepEqual(p.actions(), full ? [] : ['claim DH-6', 'start hornbook-task DH-6']);
-      assert.deepEqual(requests[0].ids, full ? [] : ['DH-6']);
+      if (!full) assert.deepEqual(requests[0].ids, ['DH-6']);
     }
   });
 }

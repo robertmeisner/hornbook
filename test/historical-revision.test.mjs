@@ -11,7 +11,7 @@ const timestamp = 1700000000;
 function history(name) {
   const cwd = path.join(TEST_TMP, name);
   fs.mkdirSync(cwd);
-  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
   git('init', '-q');
   git('config', 'user.name', 'Fixture');
   git('config', 'user.email', 'fixture@example.invalid');

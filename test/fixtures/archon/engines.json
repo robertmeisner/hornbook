@@ -11,5 +11,18 @@
       "darwin-arm64": { "name": "archon-darwin-arm64", "sha256": "784cc0fc070edb046f410d1d5de6b30a925fb40ecf1f70a2de23731048c6d3a4" }
     },
     "license": "MIT"
+  },
+  "candidate": {
+    "kind": "tool",
+    "source": { "type": "github-release", "repo": "coleam00/Archon", "constraint": "0.20.2" },
+    "version": "0.20.2",
+    "tag": "v0.20.2",
+    "commit": "ab9e3062a45bc5dc77533fbad55538b1cc0ed251",
+    "assets": {
+      "win32-x64": { "name": "archon-windows-x64.exe", "sha256": "8c07691db765d6306c47d96aa20651b2c6dd210e2a70e729775ff806a71dfac1" },
+      "linux-x64": { "name": "archon-linux-x64", "sha256": "9e30715822c5368a8e4dd190d9521e39e66514ba8ae5d0c013bf5e9660cb6cee" },
+      "darwin-arm64": { "name": "archon-darwin-arm64", "sha256": "4f9a8b0792989dfbf4b01dc30a397d0eb3cda3b1ebc4588014295b0c1d98e4fd" }
+    },
+    "license": "MIT"
   }
 }

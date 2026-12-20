@@ -36,7 +36,7 @@ export const HELP = {
   component: 'hb component add|remove|enable|disable|set ...',
   recover: 'hb recover delivery-lock --as host:name [--expect-lock <preview-token> --confirm-inactive-everywhere] | hb recover run-journal --as host:name [--expect-journal <token> --confirm-reconciled --confirm-inactive-everywhere]',
   deliver: 'hb deliver <task> --as host:name [--admission text] [--digest sha256] [--profile <id>] [--override-quota] | hb deliver --batch <task> <task>... --as host:name [--admission text] [--profile <id>] [--override-quota]',
-  lane: 'hb lane prep <task>... [--by-pump] | hb lane prep <task> --bootstrap-merge-suffix <text> | hb lane check | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name [--profile <id>]',
+  lane: 'hb lane prep <task>... [--by-pump] | hb lane prep <task> --bootstrap-merge-suffix <text> | hb lane check [--detach] | hb lane land --as host:name | hb lane status [--json] | hb lane drop [--give-up <task> --as host:name] | hb lane split [<task>...] | hb lane refresh | hb lane recheck --as host:name [--profile <id>]',
   promote: 'hb promote <task>... --to <branch>',
   soak: 'hb soak [<release-id>] [--work-fault <run-id>[,<run-id>...]]',
   cut: 'hb cut <commit> [--release <release-id>] [--since <commit-or-tag>] [--work-fault <run-id>[,<run-id>...]] [--urgent "<reason>"]',

@@ -23,7 +23,7 @@ import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { checkProgress, phaseTimes } from './lane-progress.mjs';
 import { liveOwner, processStart } from './retrospect.mjs';
-import { exists, git, markTempOwner, readJson, run, runAsync, writeJsonAtomic } from './util.mjs';
+import { exists, git, markTempOwner, readJson, run, runAsync, sha256, writeJsonAtomic } from './util.mjs';
 import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../components/backlog/lib/ledger.mjs';
 import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
 import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
@@ -578,8 +578,8 @@ export const checkLine = (name, r, tier) => {
 // alone first (DH-1895), then the release's quick commands (DH-1819),
 // then its afterFix commands (the tests of the changed files, from the lane's first merge base); when one still fails,
 // the later tiers do not run and its record is the lane result (DH-1357).
-export function laneCheck(project) {
-  return locked(project, () => attempted(project, load(project), (lane) => {
+export function laneCheck(project, request = null) {
+  return locked(project, () => attempted(project, load(project), request, (lane) => {
     const lines = [];
     return keepLines(lines, () => {
       if (!holdsTask(lane)) throw new Error('the lane holds no task');
@@ -587,6 +587,9 @@ export function laneCheck(project) {
       // needed, so a pushed lane can be checked again after its worktree is gone. Origin unreadable: the lane head.
       const tip = originTip(project, lane);
       const k = tip ? heldOf(project, lane, tip) : 0;
+      if (request && (!tip || tip !== lane.base || k || lane.pushed || lane.partial || lane.recorded)) {
+        throw new Error('detached checks require an unpushed lane at the current integration tip');
+      }
       if (tip) note(project, lane, tip, k, lines);
       if (!k) {
         requireLaneHead(project, lane);
@@ -622,7 +625,9 @@ export function laneCheck(project) {
       // The attempt is recorded before the setup and the checks run, so hb lane status shows it as checking (DH-1546).
       const timing = { setupAt: now() };
       lane.checking = { head: candidate, pid: process.pid, identity: processStart(process.pid), at: timing.setupAt, timing };
+      if (request) delete lane.result;
       save(project, lane);
+      request?.started();
       sweepLaneCheckTemps();
       const dir = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-'))), wt = path.join(dir, 'wt');
       const records = [];
@@ -884,9 +889,22 @@ function linked(project, s, file, text, kept) {
     || (text.includes(f) && !kept.some((k) => k.includes(f))));
 }
 
-// A lane check's attempt record goes when the check ends, however it ends. One the check found was left by a check that
-// died, since the lane lock is held (DH-1546).
-function attempted(project, lane, fn) {
+const checkGeneration = lane => sha256(JSON.stringify([lane.checking, lane.result]));
+
+export function laneCheckRequest(project) {
+  const lane = load(project);
+  if (attemptOf(lane) === 'live') throw new Error('a lane check is already running. Check hb lane status');
+  return { lane: lane.id, head: head(lane), generation: checkGeneration(lane) };
+}
+
+// Preserve an unfinished detached attempt so status can show interruption after the worker exits.
+function attempted(project, lane, request, fn) {
+  if (request) {
+    if (request.lane !== lane.id || request.head !== head(lane)) throw new Error('the lane changed before takeover');
+    if (attemptOf(lane) === 'live') throw new Error('a lane check is already running');
+    if (request.generation !== checkGeneration(lane)) throw new Error('the lane check changed before takeover');
+    return fn(lane);
+  }
   try {
     return fn(lane);
   } finally {

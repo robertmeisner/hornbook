@@ -268,7 +268,7 @@ export function hostRelease(project, { baseline = 'HEAD', provenance, query = fa
 // The Archon record contracts this reader can prove. A run is read with the engine and home its own release pinned
 // (DH-1152), while the query and the active release are each verified against their own recorded identity, so a
 // rollback to another engine leaves the historical record readable.
-export const RECOVERY_ENGINES = ['0.14.0', '0.17.1', '0.17.2', '0.18.0', '0.19.0'];
+export const RECOVERY_ENGINES = ['0.14.0', '0.17.1', '0.17.2', '0.18.0', '0.19.0', '0.20.2'];
 
 export function recoveryBinding(project, query, active, historical = query) {
   const identity = (bound) => {

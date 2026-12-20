@@ -1002,7 +1002,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // A batch of reviewed tasks: merged in order, checked once, landed together (src/lane.mjs).
     async lane(host = null) {
       const [sub, ...tasks] = args;
-      if (!['prep', 'check', 'land', 'status', 'drop', 'split', 'refresh', 'recheck'].includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop') || (opts['bootstrap-merge-suffix'] !== undefined && sub !== 'prep') || (opts['by-pump'] !== undefined && sub !== 'prep')) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
+      if ((opts.detach && sub !== 'check') || !['prep', 'check', 'land', 'status', 'drop', 'split', 'refresh', 'recheck'].includes(sub) || (!['prep', 'split'].includes(sub) && tasks.length) || (opts['give-up'] !== undefined && sub !== 'drop') || (opts['bootstrap-merge-suffix'] !== undefined && sub !== 'prep') || (opts['by-pump'] !== undefined && sub !== 'prep')) throw Object.assign(new Error(`usage: ${HELP.lane}`), { exitCode: 2 });
       // A recheck changes no lane state, so it needs no release recovery: it only starts hb run hornbook-recheck.
       if (!['status', 'recheck'].includes(sub)) {
         await (host ? host.recoverRelease : recoverRelease)(project);
@@ -1010,7 +1010,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
       }
       if (host) await host.revalidate();
-      const r = sub === 'recheck' ? await laneRecheck(project, { actor: opts.as ?? process.env.HB_ACTOR, profile: opts.profile }) : sub === 'prep' ? lanePrep(project, tasks, { bootstrapSuffix: opts['bootstrap-merge-suffix'] ?? null, byPump: opts['by-pump'] === true }) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project, { giveUp: opts['give-up'] ?? null, actor: opts.as ?? process.env.HB_ACTOR })
+      const r = opts.detach ? await (await import('../src/lane-check-detach.mjs')).startLaneCheck(project)
+        : sub === 'recheck' ? await laneRecheck(project, { actor: opts.as ?? process.env.HB_ACTOR, profile: opts.profile }) : sub === 'prep' ? lanePrep(project, tasks, { bootstrapSuffix: opts['bootstrap-merge-suffix'] ?? null, byPump: opts['by-pump'] === true }) : sub === 'check' ? laneCheck(project) : sub === 'status' ? laneStatus(project) : sub === 'drop' ? laneDrop(project, { giveUp: opts['give-up'] ?? null, actor: opts.as ?? process.env.HB_ACTOR })
         : sub === 'split' ? laneSplit(project, tasks) : sub === 'refresh' ? laneRefresh(project) : (host ? host.laneLand : laneLand)(project, { actor: opts.as ?? process.env.HB_ACTOR });
       // The JSON keeps the lines, so hb pump --land can show what a lane command said.
       if (opts.json) show(r); else for (const line of r.lines) console.log(line);
@@ -1714,6 +1715,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         else if (fs.realpathSync(builderRoot) !== fs.realpathSync(snapshot)) {
           // A release built before hb lane existed has a host without it; that host would only print the usage text.
           if (cmd === 'lane' && !exists(path.join(snapshot, 'src/lane.mjs'))) throw new Error('the active release was built by a builder without hb lane; build and activate a release with a current builder (hb upgrade), then run hb lane again');
+          if (cmd === 'lane' && opts.detach && !exists(path.join(snapshot, 'src/lane-check-detach.mjs'))) throw new Error('the active host lacks hb lane check --detach. Build and activate a current release with hb upgrade');
           if (retainedDetail) await runRetainedCheck(snapshot, retainedDetail);
           else {
             if (cmd === 'deliver' && opts.profile !== undefined && !hostForwardsProfile(snapshot)) throw new Error('the active release host cannot forward --profile to its deliveries; build and activate a release with a current builder (hb upgrade), or run hb deliver without --profile. Nothing was claimed or launched');

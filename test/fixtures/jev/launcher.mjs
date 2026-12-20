@@ -37,7 +37,7 @@ try {
     decisions[id] = { status: unselected ? 'needs_review' : 'selected', value, probability: 0.9, margin: 0.5 };
   }
   const answerFile = path.join(path.dirname(log), `answer-${call}.json`);
-  fs.writeFileSync(answerFile, JSON.stringify({ mode: 'live', transport: 'stub', model: plan.model?.[call] ?? 'jev-stub-1.0.0', jev_called: true, decisions }));
+  fs.writeFileSync(answerFile, JSON.stringify({ mode: 'live', transport: 'stub', model: plan.model?.[call] ?? 'jev-1.16.0', jev_called: true, decisions }));
   env.HB_JEV_STUB_ANSWER = plan.fail === call ? 'exit1' : answerFile;
   env.HB_JEV_STUB_EXIT = plan.review === call ? '2' : '0';
 } catch {

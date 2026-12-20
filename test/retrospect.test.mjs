@@ -272,9 +272,12 @@ test('a cause seen in two runs is filed once; a third run reports it already ope
 
 test('without jev the call has no --judge; a Jev fallback is recorded and later runs still report the idea open', () => {
   const p = project();
-  const task = runner(() => ({ filed: true, task: 'DH-7', jevFallback: 'jev-fallback' }));
+  const jevFallbackCause = 'Jev model mismatch: expected jev-1.16.0, reported jev-1.14.0';
+  const task = runner(() => ({ filed: true, task: 'DH-7', jevFallback: 'jev-fallback', jevFallbackCause }));
   afterRun(p, { record: gateFailed(p, 'a'), runTask: task });
-  afterRun(p, { record: gateFailed(p, 'b'), runTask: task });
+  const second = afterRun(p, { record: gateFailed(p, 'b'), runTask: task });
+  assert.equal(second.filed[0].jevFallbackCause, jevFallbackCause);
+  assert.ok(second.line.includes(jevFallbackCause));
   assert.ok(!task.calls[0].includes('--judge'));
   const judged = lines(p, 'friction.jsonl').filter((e) => e.kind === 'judged');
   assert.deepEqual(judged.map((e) => e.detail), ['jev-fallback:retrospective']);

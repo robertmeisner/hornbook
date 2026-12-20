@@ -388,20 +388,35 @@ const jevEnv = (over = {}) => ({
 });
 const jevContext = (dir, env, lines = []) => createContext(dir, { env: jevEnv(env), now: fixedNow, print: (l) => lines.push(l) });
 
+test('historical Jev replies identify the stale launcher on either fresh probe', async () => {
+  const dir = project('jev-stale');
+  for (const id of ['jev-adjudication', 'jev-acceptance']) {
+    const { record } = await runProbe(probeOf(id), jevContext(dir, {
+      HB_JEV_STUB_ANSWER: path.join(fixtureDir, `${id}-answer.json`),
+    }));
+    assert.equal(record.result, 'error');
+    assert.equal(record.version, 'jev-1.14.0');
+    assert.match(record.detail, /expected jev-1\.16\.0, reported jev-1\.14\.0/);
+    assert.equal(record.requests, 1);
+  }
+});
+
 test('both Jev probes re-check the recorded requests through the launcher, offline', async () => {
   const dir = project('jev-pass');
+  const file = path.join(dir, 'acceptance.json');
+  fs.writeFileSync(file, JSON.stringify({ ...readJson(path.join(fixtureDir, 'jev-acceptance-answer.json')), model: 'jev-1.16.0' }));
   const adjudication = await runProbe(probeOf('jev-adjudication'), jevContext(dir, {
-    HB_JEV_STUB_ANSWER: path.join(fixtureDir, 'jev-adjudication-answer.json'), HB_JEV_STUB_EXIT: '2',
+    HB_JEV_STUB_ANSWER: jevCitations(dir, 'adjudication', {}, {}), HB_JEV_STUB_EXIT: '2',
   }));
   assert.equal(adjudication.record.result, 'unchanged');
-  assert.equal(adjudication.record.version, 'jev-1.14.0');
+  assert.equal(adjudication.record.version, 'jev-1.16.0');
   assert.equal(adjudication.record.requests, 1);
   assert.deepEqual(adjudication.checks.filter((c) => !c.ok), []);
   const acceptance = await runProbe(probeOf('jev-acceptance'), jevContext(dir, {
-    HB_JEV_STUB_ANSWER: path.join(fixtureDir, 'jev-acceptance-answer.json'),
+    HB_JEV_STUB_ANSWER: file,
   }));
   assert.equal(acceptance.record.result, 'unchanged');
-  assert.equal(acceptance.record.version, 'jev-1.14.0');
+  assert.equal(acceptance.record.version, 'jev-1.16.0');
   assert.deepEqual(acceptance.checks.filter((c) => !c.ok), []);
   assert.deepEqual(readHistory(dir).map((r) => r.probe), ['jev-adjudication', 'jev-acceptance']);
 });
@@ -409,6 +424,7 @@ test('both Jev probes re-check the recorded requests through the launcher, offli
 // DH-2311: the recorded answer with c0 and c1 replaced, written under TEST_TMP for the stub to return.
 const jevCitations = (dir, name, c0, c1) => {
   const answer = readJson(path.join(fixtureDir, 'jev-adjudication-answer.json'));
+  answer.model = 'jev-1.16.0';
   Object.assign(answer.decisions.c0, c0);
   Object.assign(answer.decisions.c1, c1);
   const file = path.join(dir, `${name}.json`);
@@ -442,7 +458,7 @@ test('the stub launcher covers selected, needs_review, exit 1, exit 2, no JSON, 
   };
   const selected = await run({});
   assert.equal(selected.result, 'unchanged', 'every answer selected, citations true at 0.9: what the findings expect (DH-2311)');
-  assert.equal(selected.version, 'jev-stub-1.0.0');
+  assert.equal(selected.version, 'jev-1.16.0');
   const needsReview = await run({ HB_JEV_STUB_ANSWER: 'needs-review' });
   assert.equal(needsReview.result, 'changed', 'exit 2 is an answer, not a failure');
   assert.match(needsReview.detail, /F-JEV-1: /);

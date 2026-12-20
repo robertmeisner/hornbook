@@ -66,7 +66,7 @@ function body(text = 'The final gate failed twice. It is filed for triage.\n\nEv
 }
 const answer = (decisions) => {
   const file = path.join(tmp(), 'answer.json');
-  fs.writeFileSync(file, JSON.stringify({ model: 'jev-stub-1.0.0', decisions }));
+  fs.writeFileSync(file, JSON.stringify({ model: 'jev-1.16.0', decisions }));
   return file;
 };
 const pick = (value) => ({ status: 'selected', value, probability: 0.9, margin: 0.5 });
@@ -186,6 +186,10 @@ test('improvement files one IDEA with its evidence scrubbed, files unclassified 
   assert.deepEqual(improvement(project, { cause: 'c3', title: 'T3', noFetch: true, env: jev(answer({ kind: pick('harness'), task: pick('DH-1') })) }),
     { filed: false, reason: 'judged-task', task: 'DH-1' });
   assert.equal(taskFiles(project), before + 2);
+  const stale = improvement(project, { cause: 'stale', title: 'Stale', env: { ...jev(), HB_JEV_STUB_MODEL: 'jev-1.14.0' } });
+  assert.equal(stale.filed, true);
+  assert.equal(stale.jevFallback, 'jev-fallback');
+  assert.equal(stale.jevFallbackCause, 'Jev model mismatch: expected jev-1.16.0, reported jev-1.14.0');
   assert.match(improvement(project, { cause: 'c4', title: 'T4', as: null, fail: true }), /--as/);
 });
 test('the request asks the task question only with open tasks; an answer counts only when every asked question settled among its choices', () => {
@@ -193,7 +197,7 @@ test('the request asks the task question only with open tasks; an answer counts 
   const { request: lone } = improvementRequest({ idea, open: [] });
   assert.deepEqual(Object.keys(lone.questions), ['kind']);
   assert.deepEqual(Object.keys(lone.questions.kind.criteria), ['harness', 'task']);
-  assert.equal(lone.model, 'jev-latest');
+  assert.equal(lone.model, 'jev-1.16.0');
   assert.deepEqual(improvementAnswers({ kind: pick('harness') }, lone.questions), { verdict: 'harness', task: null, status: 'selected', probability: 0.9 });
   const { request } = improvementRequest({ idea, open: Array.from({ length: 45 }, (_, i) => ({ id: `DH-${i}`, title: `T${i}` })) });
   assert.equal(Object.keys(request.questions.task.criteria).length, 41);
@@ -286,7 +290,7 @@ test('two direct improvement calls race at the lease link: the call that links f
   const { project } = base();
   const dir = tmp();
   const asked = path.join(dir, 'asked.txt');
-  const reply = JSON.stringify({ model: 'jev-stub-1.0.0', decisions: { kind: pick('harness'), task: pick('none') } });
+  const reply = JSON.stringify({ model: 'jev-1.16.0', decisions: { kind: pick('harness'), task: pick('none') } });
   const launcher = path.join(dir, 'counting-launcher.cjs');
   fs.writeFileSync(launcher, [
     "require('node:fs').appendFileSync(process.env.RACE_ASKED, 'asked\\n');",

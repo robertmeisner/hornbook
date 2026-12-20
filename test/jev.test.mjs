@@ -33,16 +33,27 @@ const taskFinding = (head = null, index = 0) => ({
 function answerFile(fields) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'jev-answer-'));
   const file = path.join(dir, 'answer.json');
-  fs.writeFileSync(file, JSON.stringify({ model: 'jev-stub-1.0.0', ...fields }));
+  fs.writeFileSync(file, JSON.stringify({ model: 'jev-1.16.0', ...fields }));
   return file;
 }
+
+test('the first answer must identify the requested model without leaking invalid input', () => {
+  const { request } = adjudicationRequest({ task: { ref: 'a:t', text: 't' }, findings: [taskFinding()] });
+  const file = answerFile(request);
+  for (const [model, label] of [['jev-1.14.0', 'jev-1.14.0'], ['jev-latest', 'jev-latest'], [undefined, 'missing'], ['unexpected\ntext', 'invalid']]) {
+    const reply = answerFile({ model, decisions: { d0: { value: 'accepted', status: 'selected' } } });
+    const result = callJev('decide', file, { HB_JEV_LAUNCHER: STUB, HB_JEV_STUB_ANSWER: reply });
+    assert.equal(result.ok, false);
+    assert.equal(result.cause, `Jev model mismatch: expected jev-1.16.0, reported ${label}`);
+  }
+});
 
 test('the adjudication request asks one disposition and one yes/no citation per candidate', () => {
   const { request } = adjudicationRequest({
     task: { ref: 'abc1234:tasks/DH-1.md', text: 'the task' },
     findings: [taskFinding('deadbee')],
   });
-  assert.equal(request.model, 'jev-latest');
+  assert.equal(request.model, 'jev-1.16.0');
   assert.equal(request.state.goal, 'Propose one disposition (accepted, rejected or deferred) for every open finding, citing the evidence that settles it.');
   assert.equal(request.state.task.text, 'the task');
   assert.deepEqual(request.state.evidence, [
@@ -228,13 +239,13 @@ test('the gate turns a clean Jev answer into a proposal the agent checks accept'
   const keep = path.join(root, 'kept.json');
   const res = gateRun(root, dir, { HB_JEV_STUB_KEEP: keep });
   assert.equal(res.stdout, 'jev\n');
-  assert.deepEqual(res.route, { route: 'jev', model: 'jev-stub-1.0.0', requests: 1 });
+  assert.deepEqual(res.route, { route: 'jev', model: 'jev-1.16.0', requests: 1 });
   const argv = JSON.parse(fs.readFileSync(`${keep}.argv.json`, 'utf8'));
   assert.equal(argv.route, 'decide');
   assert.deepEqual(argv.args.slice(1), [path.resolve(dir, 'jev/request.json'), '--live']);
   assert.deepEqual(JSON.parse(fs.readFileSync(keep, 'utf8')), JSON.parse(fs.readFileSync(path.join(dir, 'jev/request.json'), 'utf8')));
   const request = JSON.parse(fs.readFileSync(path.join(dir, 'jev/request.json'), 'utf8'));
-  assert.equal(request.model, 'jev-latest');
+  assert.equal(request.model, 'jev-1.16.0');
   assert.equal(request.state.task.text, 'Task DH-1\n');
   assert.equal(request.state.evidence.find((e) => e.ref === 'evidence/receipts/DH-1/g.json').text.includes('"F1"'), true);
   const proposal = JSON.parse(fs.readFileSync(path.join(dir, 'jev/output.json'), 'utf8'));
@@ -242,7 +253,7 @@ test('the gate turns a clean Jev answer into a proposal the agent checks accept'
   assert.equal(proposal.task, 'DH-1');
   assert.equal(proposal.subject, 'task');
   assert.deepEqual(proposal.findings.map((f) => [f.finding, f.disposition, f.evidence]), [['F1', 'accepted', ['evidence/task.txt', 'evidence/receipts/DH-1/g.json']]]);
-  assert.match(proposal.findings[0].reason, /^Jev jev-stub-1\.0\.0 answered accepted over the handed evidence \(p=0\.9, margin=0\.5\)$/);
+  assert.match(proposal.findings[0].reason, /^Jev jev-1\.16\.0 answered accepted over the handed evidence \(p=0\.9, margin=0\.5\)$/);
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dir, 'jev/response.json'), 'utf8'))), ['mode', 'transport', 'model', 'jev_called', 'decisions']);
 });
 
@@ -393,9 +404,9 @@ test('the request limit is 96,000 characters, named as an estimate and not a tok
 });
 
 test('the stub refuses requests the installed launcher would refuse, one rule per case', async (t) => {
-  const base = () => ({ model: 'jev-latest', state: { goal: 'g' }, questions: { q: { type: 'choice', instructions: 'pick one', criteria: { a: 'a', b: 'b' } } } });
+  const base = () => ({ model: 'jev-1.16.0', state: { goal: 'g' }, questions: { q: { type: 'choice', instructions: 'pick one', criteria: { a: 'a', b: 'b' } } } });
   const png = fs.readFileSync(IMAGE).toString('base64');
-  const image = (over = {}) => ({ model: 'jev-latest', state: { goal: 'image-1 shows it' }, questions: { q: { type: 'noul', instructions: 'met?' } }, assets: { 'image-1': { type: 'image', format: 'png', data_base64: png, ...over } } });
+  const image = (over = {}) => ({ model: 'jev-1.16.0', state: { goal: 'image-1 shows it' }, questions: { q: { type: 'noul', instructions: 'met?' } }, assets: { 'image-1': { type: 'image', format: 'png', data_base64: png, ...over } } });
   const runStub = (request, { route = 'decide', args = [] } = {}) => {
     const dir = fs.mkdtempSync(path.join(TEST_TMP, 'jev-stub-'));
     const file = path.join(dir, 'request.json');
@@ -416,7 +427,7 @@ test('the stub refuses requests the installed launcher would refuse, one rule pe
   });
   await refused('an unknown route', base(), { route: 'compare' });
   await refused('a missing model', tweak((r) => { delete r.model; }));
-  await refused('a model other than the alias', tweak((r) => { r.model = 'jev-1.13.0'; }));
+  await refused('a model other than the requested version', tweak((r) => { r.model = 'jev-1.13.0'; }));
   await refused('an array for state', tweak((r) => { r.state = []; }));
   await refused('no questions', tweak((r) => { r.questions = {}; }));
   await refused('an unknown question type', tweak((r) => { r.questions.q.type = 'rank'; }));
@@ -426,7 +437,7 @@ test('the stub refuses requests the installed launcher would refuse, one rule pe
   await refused('an empty choice description', tweak((r) => { r.questions.q.criteria.b = ''; }));
   await refused('a noul criterion that is not a boolean', tweak((r) => { r.questions.q = { type: 'noul', instructions: 'met?', criteria: 'yes' }; }));
   await refused('assets on the decide route', image(), { route: 'decide' });
-  await refused('decide-images without assets', { model: 'jev-latest', state: { goal: 'g' }, questions: { q: { type: 'noul', instructions: 'met?' } } }, { route: 'decide-images' });
+  await refused('decide-images without assets', { model: 'jev-1.16.0', state: { goal: 'g' }, questions: { q: { type: 'noul', instructions: 'met?' } } }, { route: 'decide-images' });
   await refused('an asset id missing from state', { ...image(), state: { goal: 'nothing named' } }, { route: 'decide-images' });
   await refused('an unsupported image format', image({ format: 'gif' }), { route: 'decide-images' });
   await refused('non-canonical base64', image({ data_base64: '!!!!' }), { route: 'decide-images' });
@@ -457,7 +468,7 @@ test('jev-check prints one line per open finding and writes nothing', () => {
   const tip = git(p.remote, 'rev-parse', 'refs/heads/hb/backlog');
   const res = check(p, ['DH-1', '--for', 'adjudication']);
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, new RegExp(`^Jev jev-stub-1\\.0\\.0\\n${receipt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}#F1: accepted \\(selected p=0\\.9\\) cites [0-9a-f]+:${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, [0-9a-f]+:${receipt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n$`));
+  assert.match(res.stdout, new RegExp(`^Jev jev-1\\.16\\.0\\n${receipt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}#F1: accepted \\(selected p=0\\.9\\) cites [0-9a-f]+:${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, [0-9a-f]+:${receipt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n$`));
   assert.equal(git(p.remote, 'rev-parse', 'refs/heads/hb/backlog'), tip);
   const json = check(p, ['DH-1', '--for', 'adjudication', '--json']);
   assert.equal(json.status, 0);
@@ -501,7 +512,7 @@ test('jev-check acceptance judges the criteria over the receipts, and sends scre
   const keep = path.join(TEST_TMP, `kept-${process.pid}-acceptance.json`);
   const res = check(p, ['DH-1', '--for', 'acceptance'], { HB_JEV_STUB_KEEP: keep });
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, new RegExp(`^Jev jev-stub-1\\.0\\.0\\n#1: met \\(selected p=0\\.9\\) cites [0-9a-f]+:${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n$`));
+  assert.match(res.stdout, new RegExp(`^Jev jev-1\\.16\\.0\\n#1: met \\(selected p=0\\.9\\) cites [0-9a-f]+:${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n$`));
   const request = JSON.parse(fs.readFileSync(keep, 'utf8'));
   assert.equal(request.questions.m0.type, 'noul');
   assert.deepEqual(request.state.criteria.map((c) => c.text), [task(p.project, ['show', 'DH-1', '--json']).sections.acceptance[0].text]);
@@ -622,10 +633,10 @@ test('inspectProposal reports the route without touching the proposal bytes', ()
   assert.equal(proposalRouteLine(fallback.by), 'proposed by: agent (Jev launcher not found)');
 });
 
-test('the module pins only the jev-latest alias and writes no key', () => {
+test('the module pins only the jev-1.16.0 version and writes no key', () => {
   const source = fs.readFileSync(path.join(repoRoot, 'components/backlog/lib/jev.mjs'), 'utf8');
   const models = (source.match(/['"]jev-[a-z0-9.-]+['"]/g) ?? []).map((s) => s.slice(1, -1));
-  assert.deepEqual([...new Set(models)], ['jev-latest']);
+  assert.deepEqual([...new Set(models)], ['jev-1.16.0']);
   const request = adjudicationRequest({ task: { ref: 'a:t', text: 't' }, findings: [taskFinding()] }).request;
   assert.ok(!/key|token|secret|authorization/i.test(JSON.stringify(request)));
 });

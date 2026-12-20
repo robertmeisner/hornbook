@@ -3,6 +3,7 @@
 // hb's list of projects last, and names what stays. One --all --yes run over the fixture also checks the results of DH-885
 // and DH-886 (no .harness/ folder, no hb/ branch on the remote, no remote folder). The stand-in Archon is a copy of node
 // whose --require shim answers `workflow runs` and `project list` from files of the fixture.
+import { esc } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -40,7 +41,6 @@ const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const EXE = path.basename(process.execPath);
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
 const clean = (s) => s.replace(/\r/g, '');
-const esc = (s) => s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 const RUN = '00000000-0000-4000-8000-000000000001';
 const PAUSED = '00000000-0000-4000-8000-000000000002';
 

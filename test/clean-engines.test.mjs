@@ -1,6 +1,7 @@
 // DH-2321: hb clean names each Archon engine home and program no listed project pins, with its size and run count, says
 // why one is still in use, and removes none of them.
 import { test } from 'node:test';
+import { esc } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -99,12 +100,12 @@ test('AC1: an engine home no project pins is named with its size, run count and 
   assert.ok(old.program.bytes > 0);
   assert.deepEqual(plan.engines.programs, [], 'a program whose home exists is never reported alone');
   const text = formatClean(plan);
-  assert.match(text, new RegExp(`^engine home ${f.home(OLD)} \\(Archon ${OLD}\\): no project uses it; [\\d.]+ MB, 2 runs; its program ${path.join(f.tools, OLD)} [\\d.]+ MB$`, 'm'), text);
+  assert.match(text, new RegExp(`^engine home ${esc(f.home(OLD))} \\(Archon ${esc(OLD)}\\): no project uses it; [\\d.]+ MB, 2 runs; its program ${esc(path.join(f.tools, OLD))} [\\d.]+ MB$`, 'm'), text);
   assert.match(text, /^engines: 1 unused engine homes with their programs \([\d.]+ MB\), 0 unused engine programs \(0\.0 MB\); hb clean removes none of them: deleting an engine home deletes its run records, so that is a person's decision$/m, text);
   const lines = [];
   const r = cleanRemove(f.project, { print: (s) => lines.push(s) });
   assert.equal(homeOf(r, f, OLD).use, null);
-  assert.match(lines.join('\n'), new RegExp(`^engine home ${f.home(OLD)} `, 'm'));
+  assert.match(lines.join('\n'), new RegExp(`^engine home ${esc(f.home(OLD))} `, 'm'));
   assert.ok(present(f.home(OLD)) && present(path.join(f.home(OLD), 'data.db')) && present(path.join(f.tools, OLD, EXE)));
 });
 
@@ -118,8 +119,8 @@ test('AC2: a home whose listing names a paused run, and a home with no engine pr
   assert.equal(bare.program, null);
   assert.equal(bare.runs, null);
   const text = formatClean(plan);
-  assert.match(text, new RegExp(`^engine home ${f.home(OLD)} \\(Archon ${OLD}\\): in use: Archon lists run ${id(1)} as paused; `, 'm'), text);
-  assert.match(text, new RegExp(`^engine home ${f.home(BARE)} \\(Archon ${BARE}\\): in use: it has no engine program .*; [\\d.]+ MB, unknown runs; no program$`, 'm'), text);
+  assert.match(text, new RegExp(`^engine home ${esc(f.home(OLD))} \\(Archon ${esc(OLD)}\\): in use: Archon lists run ${esc(id(1))} as paused; `, 'm'), text);
+  assert.match(text, new RegExp(`^engine home ${esc(f.home(BARE))} \\(Archon ${esc(BARE)}\\): in use: ${esc(bare.use)}; [\\d.]+ MB, unknown runs; no program$`, 'm'), text);
   assert.match(text, /^engines: 0 unused engine homes/m, text);
 });
 
@@ -139,8 +140,8 @@ test('AC3: a program with no home and no pin is unused; the legacy base and its 
   assert.ok(lone.bytes > 0);
   assert.equal(programOf(plan, f, LEGACY).use, `the legacy Archon home ${f.home(LEGACY)} holds 1 runs this program reads`);
   const text = formatClean(plan);
-  assert.match(text, new RegExp(`^engine program ${path.join(f.tools, LONE)} \\(Archon ${LONE}\\): no project uses it; [\\d.]+ MB$`, 'm'), text);
-  assert.match(text, new RegExp(`^engine program ${path.join(f.tools, LEGACY)} \\(Archon ${LEGACY}\\): in use: `, 'm'), text);
+  assert.match(text, new RegExp(`^engine program ${esc(path.join(f.tools, LONE))} \\(Archon ${esc(LONE)}\\): no project uses it; [\\d.]+ MB$`, 'm'), text);
+  assert.match(text, new RegExp(`^engine program ${esc(path.join(f.tools, LEGACY))} \\(Archon ${esc(LEGACY)}\\): in use: ${esc(programOf(plan, f, LEGACY).use)}; `, 'm'), text);
   assert.match(text, /, 1 unused engine programs \([\d.]+ MB\);/, text);
 });
 
@@ -156,7 +157,7 @@ test('AC4: when a listed project\'s active release cannot be read, it is named a
   // The OTHER home has a reason of its own (this project has no run there); the others would be unused but for it.
   for (const i of [homeOf(plan, f, OLD), programOf(plan, f, LONE)]) assert.equal(i.use, `hb cannot read the active release of ${f.others[1]}, so it cannot tell which engines are in use`);
   const text = formatClean(plan);
-  assert.match(text, new RegExp(`^engines: cannot read the active release of project ${f.others[1]} \\(.+\\), so no engine is reported unused$`, 'm'), text);
+  assert.match(text, new RegExp(`^engines: cannot read the active release of project ${esc(f.others[1])} \\(.+\\), so no engine is reported unused$`, 'm'), text);
   assert.match(text, /^engines: 0 unused engine homes with their programs \(0\.0 MB\), 0 unused engine programs \(0\.0 MB\);/m, text);
 });
 

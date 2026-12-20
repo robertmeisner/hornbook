@@ -1,6 +1,7 @@
 // hb clean lists and removes the baseline checkouts ended runs left in the temporary folder, keeps one a run may
 // still use, and hb deliver shows what is left before it admits a new run (DH-688).
 import { after, test } from 'node:test';
+import { registeredPaths } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -35,7 +36,7 @@ fs.mkdirSync(path.join(project, '.harness/releases/test'), { recursive: true });
 fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test' }));
 fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } }));
 const setRuns = (runs) => fs.writeFileSync(RUNS, JSON.stringify({ runs, total: runs.length, scopeFallback: false }));
-const registered = () => git(project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9));
+const registered = () => registeredPaths(project);
 
 // The baseline checkout the gate itself makes for the groom run `run`, left behind as a cancelled groom or a restart
 // of the machine leaves it: the real baseline check is started and killed once its check runs in the checkout. The

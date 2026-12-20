@@ -1,6 +1,7 @@
 // DH-2404: a run's worktree whose folder is already gone is reported as gone, not kept with the empty reason
 // 'git status failed:'; a git status that fails with no output still names its exit code or error.
 import { test } from 'node:test';
+import { registeredPaths } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,7 +32,7 @@ test('gone: a passed run whose worktree folder was deleted is reported as gone a
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'test' }));
   fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', tools: { archon: { version: 'test', bin: { [`${process.platform}-${process.arch}`]: EXE } } } }));
   git(project, 'worktree', 'add', '-q', '-b', 'hb/hornbook-task-1', path.join(TEST_TMP, 'run-1'), 'main');
-  const wt = git(project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).at(-1).slice(9);
+  const wt = registeredPaths(project).at(-1);
   fs.writeFileSync(RUNS, JSON.stringify({ runs: [{ id: id(1), workflow_name: 'hornbook-task', status: 'completed', working_path: wt }], total: 1, scopeFallback: false }));
   fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: id(1), verdict: 'passed', at: '2026-12-19T10:00:00Z' })}\n`);
   fs.rmSync(wt, { recursive: true, force: true });

@@ -2,6 +2,7 @@
 // binary-safe diff of every uncommitted change) in <state>/archive/<date>/ and then removes the worktree, leaving its
 // branch; plain hb clean keeps it, and it lists a worktree under an Archon home that no run names.
 import { test } from 'node:test';
+import { registeredPaths } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -43,7 +44,7 @@ const archiveDir = (now) => statePath(project, 'archive', now.toISOString().slic
 function worktree(branch, dir = path.join(TEST_TMP, 'wt', branch.replaceAll('/', '-'))) {
   git(project, 'worktree', 'add', '-q', '-b', branch, dir, 'main');
   const real = fs.realpathSync(dir);
-  return git(project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).find((l) => fs.realpathSync(l) === real);
+  return registeredPaths(project).find((l) => fs.realpathSync(l) === real);
 }
 // Archon's run list and hb's verdicts: [{ n, dir, status, verdict, message }].
 function setRuns(runs) {

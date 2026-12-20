@@ -2,6 +2,7 @@
 // ledger facts the move can change, keeps the items whose answer changed with a reason ending "since the listing",
 // removes the rest under the lock, and gives up after 3 lock attempts on a ledger that keeps moving.
 import { test } from 'node:test';
+import { registeredPaths } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -58,7 +59,7 @@ test('under --archive, a DONE task\'s worktree is kept with the task\'s new stag
   const dir = path.join(TEST_TMP, 'wt', 'done');
   git(project, 'worktree', 'add', '-q', '-b', 'hb/hornbook-task-4101', dir, 'main');
   git(dir, 'commit', '-q', '--allow-empty', '-m', 'stray work');
-  const listed = git(project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).find((l) => fs.realpathSync(l) === fs.realpathSync(dir));
+  const listed = registeredPaths(project).find((l) => fs.realpathSync(l) === fs.realpathSync(dir));
   fs.writeFileSync(RUNS, JSON.stringify({ runs: [{ id: id(1), workflow_name: 'hornbook-task', status: 'completed', working_path: listed, user_message: 'Backlog task DH-1 (version 0a147b3a180d): a task' }], total: 1, scopeFallback: false }));
   fs.writeFileSync(statePath(project, 'runs.jsonl'), `${JSON.stringify({ run: id(1), verdict: 'passed' })}\n`);
   git(project, 'branch', 'hb/hornbook-task-4102', 'main');

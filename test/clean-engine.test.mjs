@@ -1,6 +1,7 @@
 // DH-1934: hb clean --yes completes a finished run's worktree through the Archon engine whose home holds it, and removes
 // it with git, never forced, when that engine has no record of it or is not installed here; a refusal stays visible.
 import { test } from 'node:test';
+import { registeredPaths } from './clean-paths.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -70,7 +71,7 @@ function fixture(t, { active = ACTIVE, engine = OLD, listedIn = engine ?? active
   fs.writeFileSync(path.join(project, '.harness/releases/test/release.json'), JSON.stringify({ id: 'test', tools: { archon: { version: active, bin: { [`${process.platform}-${process.arch}`]: EXE } } } }));
   const branch = `hb/hornbook-task-${n}`;
   git(project, 'worktree', 'add', '-q', '-b', branch, path.join(engine ? home(engine) : base + '-outside', 'workspaces/o/r/worktrees', `task-${n}`), 'main');
-  const wt = git(project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).at(-1).slice(9);
+  const wt = registeredPaths(project).at(-1);
   fs.writeFileSync(path.join(home(listedIn), 'runs.json'), JSON.stringify({ runs: [{ id: id(n), workflow_name: 'hornbook-task', status: 'completed', working_path: wt }], total: 1 }));
   fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), `${JSON.stringify({ run: id(n), verdict: 'passed', at: '2026-12-11T10:00:00Z' })}\n`);
   const lines = [];
@@ -79,7 +80,7 @@ function fixture(t, { active = ACTIVE, engine = OLD, listedIn = engine ?? active
     clean: () => cleanRemove(project, { print: (text) => lines.push(...text.split('\n')) }),
     calls: () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []),
     hasBranch: () => git(project, 'branch', '--list', branch) !== '',
-    registered: () => git(project, 'worktree', 'list', '--porcelain').split('\n').includes(`worktree ${wt}`),
+    registered: () => registeredPaths(project).includes(wt),
   };
 }
 

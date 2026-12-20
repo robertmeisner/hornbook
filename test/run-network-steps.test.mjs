@@ -12,6 +12,7 @@ import { archonTry, fetchBranch } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { stillWorking, thresholdMs, withProgress } from '../src/progress.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
+import { archonCommand } from './fixture-archon-command.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../bin/hb.mjs');
@@ -158,10 +159,9 @@ test('an entry inside another keeps the outer clock and list, and hands over onl
 
 // DH-1611 AC2: each Archon command-line read is a named step, `archon` and its first two arguments.
 test('an Archon call inside an entry names itself as a step before Archon starts', () => {
-  const stub = path.join(ROOT, 'archon-stub');
-  fs.writeFileSync(stub, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const env = { ...process.env, ...archonCommand(ROOT) };
   const said = [];
-  const answer = withProgress(() => archonTry(stub, project, ['workflow', 'status'], 30000, process.env), { say: (line) => said.push(line), env: { HB_STILL_WORKING_MS: '0' } });
+  const answer = withProgress(() => archonTry(env.HB_ARCHON, project, ['workflow', 'status'], 30000, env), { say: (line) => said.push(line), env: { HB_STILL_WORKING_MS: '0' } });
   assert.equal(answer, true, 'the stub answers');
   assert.ok(said[0]?.startsWith('hb: still working: archon workflow status'), said.join('\n'));
 });

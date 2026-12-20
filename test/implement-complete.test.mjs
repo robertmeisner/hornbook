@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { archonCommand } from './fixture-archon-command.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { readRunInput, runInputLine } from '../src/archon.mjs';
 import { buildRelease } from '../src/build.mjs';
@@ -40,12 +41,6 @@ const run = (...args) => spawnSync(process.execPath, [gate, 'implement-complete'
 const gateRun = (command, ...args) => spawnSync(process.execPath, [gate, command, dir, ...args], { cwd: repo, env: { ...process.env, HB_INTEGRATION_BRANCH: 'main' }, encoding: 'utf8', windowsHide: true });
 const write = (value) => fs.writeFileSync(path.join(dir, 'implement-status.json'), value);
 const clear = () => { for (const f of ['implement-diagnostic.json', 'implement-progress.json']) fs.rmSync(path.join(dir, f), { force: true }); };
-// A stand-in Archon binary: the final mode reads the run's node states with it, so the test needs no Archon.
-const stubArchon = (nodes) => {
-  const file = path.join(TEST_TMP, 'implement-archon-stub.mjs');
-  fs.writeFileSync(file, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify({ nodes }))});\n`, { mode: 0o755 });
-  return file;
-};
 
 test('completion validates and consumes each fresh report', () => {
   for (const [input, diagnostic] of [
@@ -86,9 +81,9 @@ test('completion validates and consumes each fresh report', () => {
 test('the final gate names a failed implement node and its error instead of the missing-status verdict', () => {
   clear();
   fs.rmSync(path.join(dir, 'implement-status.json'), { force: true });
-  const bin = stubArchon([{ nodeId: 'implement', state: 'failed', error: "Loop iteration 1 failed: Loop 'implement' iteration 1 failed: provider reported unknown: API Error: 400 Content Exists Risk" }]);
+  const nodes = [{ nodeId: 'implement', state: 'failed', error: "Loop iteration 1 failed: Loop 'implement' iteration 1 failed: provider reported unknown: API Error: 400 Content Exists Risk" }];
   const result = spawnSync(process.execPath, [gate, 'implement-complete', dir, 'final', '5'],
-    { cwd: repo, env: { ...process.env, HB_INTEGRATION_BRANCH: 'main', WORKFLOW_ID: 'run1', HB_ARCHON: bin }, encoding: 'utf8', windowsHide: true });
+    { cwd: repo, env: { ...process.env, HB_INTEGRATION_BRANCH: 'main', ...archonCommand(TEST_TMP, { nodes }) }, encoding: 'utf8', windowsHide: true });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /implement failed:/);
   assert.match(result.stderr, /Content Exists Risk/);

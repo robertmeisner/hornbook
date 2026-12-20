@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { archonCommand } from './fixture-archon-command.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { endRecordedPid } from './started-pid.mjs';
 import { expandRounds } from '../src/build.mjs';
@@ -126,11 +127,7 @@ function taskScenario(scenario) {
   writeJson(path.join(shared, 'identity.json'), { release: 'r1' });
   // A scenario may give the run a node detail for the gates' run-state read; the stub answers without Archon.
   let gateEnv = scenario.gateEnv ?? {};
-  if (scenario.runDetail) {
-    const stub = path.join(art, 'archon-stub.mjs');
-    fs.writeFileSync(stub, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(scenario.runDetail))});\n`, { mode: 0o755 });
-    gateEnv = { ...gateEnv, WORKFLOW_ID: 'run1', HB_ARCHON: stub };
-  }
+  if (scenario.runDetail) gateEnv = { ...gateEnv, ...archonCommand(art, scenario.runDetail) };
   const childPid = path.join(art, 'child.pid');
   const fixture = path.join(art, 'check-fixture.mjs');
   if (scenario.infrastructure) {

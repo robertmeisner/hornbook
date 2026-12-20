@@ -61,7 +61,7 @@ describe('hb run --park', () => {
   fs.writeFileSync(path.join(STATE, 'home.log'), '');
   const shim = path.join(root, 'shim.cjs');
   fs.writeFileSync(shim, standInSource({ STATE, PIPE: path.join(root, 'ipc'), UUID: A, HELLO_GRANDCHILD: '' }));
-  const env = { ...process.env, HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
+  const env = { ...process.env, HB_PROC_ROOT: TEST_TMP, HB_PROC_START: '1', HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
   delete env.HB_ACTOR;
   const park = (id, as) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'run', '--park', id, '--reason', 'wait for owner', '--as', as, '--project', p],
     { encoding: 'utf8', windowsHide: true, env });

@@ -83,8 +83,8 @@ test('no session at the top of the tree or at an unlisted program: a background 
 test('the test seams count only under the test runner', () => {
   const env = { HB_PROC_ROOT: agentTree(), HB_PROC_START: '300' };
   assert.deepEqual(agentSession({ env: { ...env, NODE_TEST_CONTEXT: 'child' }, isTty: () => false }), { pid: 200, start: '777' });
-  // Outside it the real tree is walked: this test's parent is node, so no agent.
-  assert.equal(agentSession({ env, isTty: () => false }), null);
+  // Outside the runner the real parent is Node, or unknown on hosts without procfs.
+  assert.deepEqual(agentSession({ env, isTty: () => false }), fs.existsSync('/proc/self') ? null : { unknown: true });
 });
 
 test('an unoriented session: a read gets the notice, a write refuses; hb start silences both until hb or the release changes', () => {

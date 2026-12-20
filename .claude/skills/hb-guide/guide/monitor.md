@@ -73,3 +73,31 @@ At chat start, first read once with the wake name and ignore what it prints: tha
 A wait that ends after the chat closed is lost harmlessly: its events are still unread under the read name. Nothing is pushed into a closed chat, and no host is assumed to wake one. On reopening, the chat does as at chat start: one read with the wake name, then reads with its read name until no `MORE:` line, which prints everything it has not seen, then starts the wait again.
 
 `hb brief` names the monitor in one line, so a new chat sees at once whether one runs: `monitor: running (process <pid>), pump <state> (<reason>), last cycle <time>, last output <kind> <ref> at <time>` (`none` where there is none yet), `monitor: not running; start it with hb monitor start --as <you>`, `monitor: busy (no answer within 2000 ms)` when a monitor holds its socket but is too busy in a run read to answer within 2 seconds (it is running and needs no restart), or `monitor: unavailable (<reason>)` when the read fails or the socket closes or fails without a process id. A running monitor on another release than the primary checkout's active one gets `; it runs release <running>, not the active <active>: restart it with hb monitor stop --as <you>, then hb monitor start --as <you>` at the end of its line, and otherwise one on older hb code than is installed where it runs from gets `; it runs hb <running>, not the installed <installed>: restart it with hb monitor stop --as <you>, then hb monitor start --as <you>`; `hb monitor status` gives the reason when its own restart failed. It is the read `hb monitor status` makes, using the brief's own run list, and `hb brief --json` carries it as `monitor`. The brief never starts the monitor; start it with `hb monitor start --as <host>:<name>` when the line says it is not running.
+
+## Optional foreground wake
+
+Keep the background wait above for all changes. For one local signal about work needing attention, use the following sequence instead. Start the monitor if needed, including after a WSL restart. The offline example works without a monitor.
+
+```bash
+hb events wake --simulate
+hb monitor status
+hb monitor start --as codex:coordinator
+hb events read --consumer codex:desk-wake
+hb events read --consumer codex:desk
+hb events wake --consumer codex:desk --max 30 --every 10
+hb events read --consumer codex:desk
+```
+
+Simulation prints the fixed notice with a `SIMULATED:` prefix and touches neither bookmark. For a real wait, prime the wake name first as above and repeat each read on the read name until there is no `MORE:`. Pass the **read name** to wake. It adds `-wake` itself and starts at the feed end if that bookmark is new. Use only one waiting method per wake name.
+
+Wake checks every 10 seconds for up to 30 minutes by default. It prints `RESULT: none` on idle timeout or one `LOCAL:` notice for new decisions (`needs`), paused, completed, failed or cancelled runs, or lane checks that passed, failed or were interrupted. One burst covers all complete events through the feed end observed at that poll, even across pages. Overlapping wakes share one claim. Later events wait for another invocation. Only recorded monitor changes count. Arbitrary command output and exits cannot trigger it.
+
+Ctrl+C ends the foreground command. Closing a terminal or stopping WSL can interrupt it, even after the wake bookmark advanced. After any exit, interruption or delivery failure, read with the independent read name through every `MORE:` page and check `hb brief` before waiting again. No automatic retry occurs. Neither CLI mode sends messages, resumes chats or grants approvals.
+
+### Optional host delivery
+
+A trusted embedder can import `wakeWithHost(request, host)` from `src/event-wake.mjs`. Each call needs explicit permission for that project and the selected current conversation. Supply the absolute checkout path as `project`, the selected `thread` identifier, the read name as `consumer`, and `optIn: true`. Optional `maxMinutes` and `everySeconds` have the CLI defaults. The deadline includes queue time.
+
+- The host supplies a synchronous `current()` returning its independently verified `{ project, thread, write: true }` for this invocation. Both bindings must match before waiting and immediately before queueing. Without authority or a permitted queue tool the result is `unavailable`. On a desktop requiring its own tools, only those tools may be used. Never infer a target, open another session or fall back to a CLI.
+- The host must enforce the same binding when it handles `queue({ project, thread, text }, abortSignal)`, honor cancellation and send only “Local work needs attention. Read project events.” No event fields enter the text. Return a unique nonempty string in `receipt` on success. A receipt, even with a warning, means `queued` and unconfirmed. Only a host-verified acknowledgment from that chat returned as `ack: { project, thread, receipt }` matching all three values gives `confirmed`. Neither result proves the chat resumed.
+- An idle wait returns `none`. A queue error or missing receipt gives `failed`, and an expired dispatch gives `timed out`. Delivery can be uncertain. Recover with the read name as above.

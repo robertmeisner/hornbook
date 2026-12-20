@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
+import { closeServer } from './ui-server-cleanup.mjs';
 import path from 'node:path';
 import test, { after, before, describe } from 'node:test';
 import { makeReady, refine, setup, snapshot, task } from './backlog-helpers.mjs';
@@ -186,7 +187,7 @@ describe('every view, drawn', { skip }, () => {
   <div id="narrow" style="width:90px;overflow-wrap:anywhere">IMPLEMENTING</div></body></html>`;
     const server = http.createServer((req, res) => { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(planted); });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    t.after(() => new Promise((resolve) => server.close(resolve)));
+    t.after(() => closeServer(server));
     const found = await draw('planted', `http://127.0.0.1:${server.address().port}/`);
     for (const width of WIDTHS) for (const scheme of SCHEMES) {
       const at = (rule, element) => found.filter((d) => d.line.startsWith(`planted ${width} ${scheme} ${rule}: `) && d.selector.endsWith(element));

@@ -51,7 +51,9 @@ export function verify(args, execute = execFileSync) {
   }
 
   tips();
-  const comparison = read(`compare/${main}...${delivery}?per_page=1`);
+  // The first page includes file patches even with per_page=1. Filter before buffering.
+  const comparison = read(`compare/${main}...${delivery}?per_page=1`,
+    '--jq', '{status: .status, merge_base_commit: {sha: .merge_base_commit.sha}}');
   if (comparison?.status !== 'ahead' || comparison.merge_base_commit?.sha !== main) {
     throw Error('main must be an ancestor of a newer delivery commit');
   }

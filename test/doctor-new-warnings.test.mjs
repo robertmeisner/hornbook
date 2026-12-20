@@ -134,7 +134,16 @@ test('plain doctor in a linked worktree', async (t) => {
       const seed = JSON.stringify({ at: T, warnings: ['A'] });
       fs.writeFileSync(recordFile(dir), seed);
       if (scenario === 'tracked record') git(dir, 'add', '-f', '.hornbook/doctor-warnings.json');
-      else fs.writeFileSync(path.join(dir, '.git'), 'gitdir: missing\n');
+      else {
+        // Windows rejects create and truncate flags on hidden Git pointers.
+        const fd = fs.openSync(path.join(dir, '.git'), 'r+');
+        try {
+          fs.ftruncateSync(fd, 0);
+          fs.writeFileSync(fd, 'gitdir: missing\n');
+        } finally {
+          fs.closeSync(fd);
+        }
+      }
       const r = report(['B']);
       plain(r);
       assert.deepEqual(r.warningsSince, { at: T, new: ['B'], gone: 1, reason: null });

@@ -19,7 +19,7 @@ const SHARED = '.archon/workflows/hornbook/.shared';
 const ID = ['-c', 'user.name=t', '-c', 'user.email=t@t'];
 
 // A git repository with the gate's shared files, and a run artifacts folder outside it.
-function mkRepo(name, runGate = spawnSync) {
+function mkRepo(name, runGate = (exe, args, options) => spawnSync(exe, args, { ...options, windowsHide: true })) {
   const repo = fs.mkdtempSync(path.join(TEST_TMP, `${name}-repo-`));
   const out = fs.mkdtempSync(path.join(TEST_TMP, `${name}-out-`));
   const git = (...a) => {
@@ -37,7 +37,7 @@ function mkRepo(name, runGate = spawnSync) {
   const gate = (args, { env = {}, input } = {}) => {
     const timeout = 60000;
     const result = runGate(process.execPath, [GATE, ...args], {
-      cwd: repo, encoding: 'utf8', windowsHide: true, input, env: gateEnv(env), timeout, killSignal: 'SIGKILL',
+      cwd: repo, encoding: 'utf8', input, env: gateEnv(env), timeout, killSignal: 'SIGKILL',
     });
     if (result.error?.code === 'ETIMEDOUT') assert.fail(`${name}: gate ${args[0]} timed out after ${timeout} ms: ${result.stderr ?? ''}`);
     if (result.error) throw result.error;

@@ -23,7 +23,7 @@ import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
 import { checkProgress, phaseTimes } from './lane-progress.mjs';
 import { liveOwner, processStart } from './retrospect.mjs';
-import { exists, git, markTempOwner, readJson, run, runAsync, writeJsonAtomic } from './util.mjs';
+import { exists, git, markTempOwner, readJson, run, runAsync, sha256, writeJsonAtomic } from './util.mjs';
 import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../components/backlog/lib/ledger.mjs';
 import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
 import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
@@ -889,11 +889,20 @@ function linked(project, s, file, text, kept) {
     || (text.includes(f) && !kept.some((k) => k.includes(f))));
 }
 
+const checkGeneration = lane => sha256(JSON.stringify([lane.checking, lane.result]));
+
+export function laneCheckRequest(project) {
+  const lane = load(project);
+  if (attemptOf(lane) === 'live') throw new Error('a lane check is already running. Check hb lane status');
+  return { lane: lane.id, head: head(lane), generation: checkGeneration(lane) };
+}
+
 // Preserve an unfinished detached attempt so status can show interruption after the worker exits.
 function attempted(project, lane, request, fn) {
   if (request) {
     if (request.lane !== lane.id || request.head !== head(lane)) throw new Error('the lane changed before takeover');
     if (attemptOf(lane) === 'live') throw new Error('a lane check is already running');
+    if (request.generation !== checkGeneration(lane)) throw new Error('the lane check changed before takeover');
     return fn(lane);
   }
   try {

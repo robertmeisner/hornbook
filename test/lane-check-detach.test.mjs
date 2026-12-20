@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { fixture, hb, originMain, ROOT, useArchon } from './integrate-helpers.mjs';
 import { git } from './backlog-helpers.mjs';
 import { laneCheck, lanePrep } from '../src/lane.mjs';
@@ -94,14 +95,40 @@ test('disconnect and custody: racing launchers close before one check finishes, 
   assert.equal(originMain(p), before);
 });
 
-test('failure: status gives the normal failed check advice', async t => {
+test('failure and custody: only a fresh request can retry after a competing check fails', async t => {
   const p = prepare();
   fs.writeFileSync(p.release, '');
-  assert.equal(json(t, await launch(p, { FAKE_CHECK_FAIL: '1' })).started, true);
-  await wait(p.lock, false);
+  const gate = path.join(p.root, 'gate.mjs'), ready = gate + '.ready', resume = gate + '.resume';
+  fs.writeFileSync(gate, `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    ${wait}
+    if (process.argv[1]?.endsWith('lane-check-detach.mjs')) {
+      fs.writeFileSync(import.meta.filename + '.ready', '');
+      await wait(import.meta.filename + '.resume', true);
+    }
+  `);
+  const delayed = launch(p, { NODE_OPTIONS: process.env.NODE_OPTIONS + ' --import=' + pathToFileURL(gate) });
+  let late;
+  try {
+    await wait(ready, true);
+    assert.equal(json(t, await launch(p, { FAKE_CHECK_FAIL: '1' })).started, true);
+    await wait(p.lock, false);
+  } finally {
+    fs.writeFileSync(resume, '');
+    late = await delayed;
+    await wait(p.lock, false);
+  }
+  assert.equal(late.status, 1, JSON.stringify(late));
+  assert.match(late.stderr, /check changed/);
+  assert.equal(fs.readFileSync(p.count, 'utf8'), 'x');
   const end = status(t, p);
   assert.equal(end.checks, 'failed');
   assert.match(end.next, /hb lane check/);
+  assert.equal(json(t, await launch(p)).started, true);
+  await wait(p.lock, false);
+  assert.equal(fs.readFileSync(p.count, 'utf8'), 'xx');
+  assert.equal(read(p.state).result.records[0].exitCode, 0);
 });
 
 // Change only the worker process, before it takes the lock.

@@ -35,7 +35,7 @@ const fixture = `
       for (const value of ['one', 'one', 'two']) {
         if (observations.length !== 1) fs.writeFileSync('probe.mjs', 'console.log("' + value + '")');
         const r = spawnSync(process.execPath, ['probe.mjs'], {
-          encoding: 'utf8', env: { ...process.env, NODE_DEBUG_NATIVE: 'COMPILE_CACHE' },
+          windowsHide: true, encoding: 'utf8', env: { ...process.env, NODE_DEBUG_NATIVE: 'COMPILE_CACHE' },
         });
         if (r.status !== 0) throw Error(r.status + r.stdout + r.stderr);
         observations.push({ value: r.stdout.trim(), hit: /probe[.]mjs was accepted/.test(r.stderr) });
@@ -63,7 +63,7 @@ function run(mode, fail = false) {
     HB_HEAVY_WORKERS: '1', HB_HEAVY_CHECKS: '0', HB_TEST_TMP: cwd,
   };
   const r = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload),
-    path.join(import.meta.dirname, 'run-suite.mjs'), ...coverage ? [] : files], { cwd, env, encoding: 'utf8' });
+    path.join(import.meta.dirname, 'run-suite.mjs'), ...coverage ? [] : files], { cwd, env, windowsHide: true, encoding: 'utf8' });
   assert.equal(r.status, fail ? 1 : 0, r.stdout + r.stderr);
   if (fail) assert.match(r.stdout + r.stderr, /deliberate failure/);
   const read = name => JSON.parse(fs.readFileSync(file(name)));

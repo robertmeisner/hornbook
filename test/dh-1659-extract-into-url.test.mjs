@@ -22,7 +22,8 @@ const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const fileUrl = (p) => `file://${p.split(path.sep).join('/').replace(/^(?!\/)/, '/')}`;
 
 const sh = (dir, script) => {
-  const r = spawnSync('sh', ['-e', '-c', script], { cwd: dir, encoding: 'utf8', env, windowsHide: true });
+  // Git Bash can collapse JSON backslashes in sh -c arguments. Feed the printed step verbatim.
+  const r = spawnSync('sh', ['-e'], { input: script + '\n', cwd: dir, encoding: 'utf8', env, windowsHide: true });
   assert.equal(r.status, 0, `${script}\n${r.stderr}`);
   return r.stdout;
 };
@@ -83,7 +84,6 @@ function steps(text) {
 }
 const commands = (lines) => lines.filter((l) => !l.startsWith('#'));
 
-let main;
 before(() => {
   const shim = path.join(TEST_TMP, 'shim');
   write(path.join(shim, 'hb'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(HB)} "$@"\n`);
@@ -102,11 +102,10 @@ before(() => {
   git(work, 'commit', '-q', '-m', 'base');
   git(work, 'tag', 'v1.2.0');
   git(work, 'push', '-q', 'origin', 'HEAD:main', 'v1.2.0');
-  main = fixture('main');
 });
 
 test('route: a project extending a published URL gets the nine steps, step 8 pushes, and nothing is written', () => {
-  const { dir, clone } = main;
+  const { dir, clone } = fixture('route');
   const status = () => [git(dir, 'status', '--porcelain', '--ignored'), git(clone, 'status', '--porcelain', '--ignored')];
   const before = status();
   const r = extract(dir, '--into', clone, ...SELECTION);
@@ -114,14 +113,15 @@ test('route: a project extending a published URL gets the nine steps, step 8 pus
   assert.equal(r.stderr, '');
   const route = steps(r.stdout);
   assert.deepEqual(Object.keys(route).map(Number), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
-  assert.equal(route[8].at(-1), `git -C '${clone}' push --atomic origin main v0.1.1`);
+  const display = path.resolve(clone).split(path.sep).join('/').replaceAll("'", "'\\''");
+  assert.equal(route[8].at(-1), `git -C '${display}' push --atomic origin main v0.1.1`);
   assert.match(route[8][0], /publish/);
   assert.match(route[8][0], /never a deleted tag/);
   assert.deepEqual(status(), before);
 });
 
 test('publish: running the route pushes v0.1.1 to the published domain and the project takes it unchanged', () => {
-  const { dir, bare, url, clone } = main;
+  const { dir, bare, url, clone } = fixture('publish');
   const r = extract(dir, '--into', clone, ...SELECTION);
   assert.equal(r.status, 0, r.stderr);
   const route = steps(r.stdout);

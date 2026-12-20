@@ -41,7 +41,8 @@ function publish(bare, version, line) {
 }
 
 const sh = (dir, script) => {
-  const r = spawnSync('sh', ['-e', '-c', script], { cwd: dir, encoding: 'utf8', env, windowsHide: true });
+  // Git Bash can collapse JSON backslashes in sh -c arguments. Feed the printed step verbatim.
+  const r = spawnSync('sh', ['-e'], { input: script + '\n', cwd: dir, encoding: 'utf8', env, windowsHide: true });
   assert.equal(r.status, 0, `${script}\n${r.stderr}`);
   return r.stdout;
 };
@@ -106,7 +107,6 @@ function steps(text) {
 }
 const commands = (lines) => lines.filter((l) => !l.startsWith('#'));
 
-let main;
 before(() => {
   const shim = path.join(TEST_TMP, 'shim');
   write(path.join(shim, 'hb'), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(HB)} "$@"\n`);
@@ -115,11 +115,10 @@ before(() => {
   base = path.join(TEST_TMP, 'base.git');
   git(TEST_TMP, 'init', '-q', '--bare', '-b', 'main', base);
   publish(base, '1.2.0', 'Base line one.');
-  main = fixture('main');
 });
 
 test('route: hb extract --into prints numbered steps and writes nothing', () => {
-  const { dir, domain } = main;
+  const { dir, domain } = fixture('route');
   const status = () => [git(dir, 'status', '--porcelain', '--ignored'), git(domain, 'status', '--porcelain', '--ignored')];
   const before = status();
   const r = extract(dir, '--into', domain, ...SELECTION);
@@ -129,11 +128,8 @@ test('route: hb extract --into prints numbered steps and writes nothing', () => 
   assert.deepEqual(status(), before);
 });
 
-// Steps 2 to 5 and step 7's git rm, run once and shared by the digest and tag cases.
-let moved;
-function runMoved() {
-  if (moved) return moved;
-  const { dir, domain } = main;
+function runMoved(tag) {
+  const { dir, domain } = fixture(tag);
   const r = extract(dir, '--into', domain, ...SELECTION);
   assert.equal(r.status, 0, r.stderr);
   const route = steps(r.stdout);
@@ -142,12 +138,11 @@ function runMoved() {
   sh(dir, route[4].join('\n'));
   const second = JSON.parse(sh(dir, route[5].join('\n')));
   sh(dir, commands(route[7]).find((l) => l.startsWith('git rm ')));
-  moved = { dir, domain, route, first, second };
-  return moved;
+  return { dir, domain, route, first, second };
 }
 
 test('digest: the build after the move prints the by-path baseline unchanged, and only the selection moved', () => {
-  const { dir, domain, first, second } = runMoved();
+  const { dir, domain, first, second } = runMoved('digest');
   assert.equal(first.unchanged, false);
   assert.equal(second.release, first.release);
   assert.equal(second.unchanged, true);
@@ -170,7 +165,7 @@ test('digest: the build after the move prints the by-path baseline unchanged, an
 });
 
 test('tag: the domain tag v0.1.1 is taken, the base keeps its pin and hb diff shows no change', () => {
-  const { dir, domain, route, second } = runMoved();
+  const { dir, domain, route, second } = runMoved('tag');
   publish(base, '1.2.5', 'Base line two.');
   sh(dir, route[8].join('\n'));
   assert.equal(git(domain, 'status', '--porcelain').trim(), '');

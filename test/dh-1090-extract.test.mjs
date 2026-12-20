@@ -72,7 +72,10 @@ function project({ manifest = ownManifest(), file = 'hornbook.json' } = {}) {
 
 const extract = (dir, folder, extra = {}) => spawnSync(process.execPath, [HB, 'extract', folder], { cwd: dir, encoding: 'utf8', env: { ...env, ...extra }, windowsHide: true });
 const sh = (dir, script) => {
-  const r = spawnSync('sh', ['-e', '-c', script], { cwd: dir, encoding: 'utf8', env, windowsHide: true });
+  // Git for Windows sh collapses doubled backslashes in argv. Model only that boundary on POSIX.
+  const args = ['-e'];
+  const argv = process.platform === 'win32' ? args : args.map((arg) => arg.replaceAll('\\\\', '\\'));
+  const r = spawnSync('sh', argv, { input: script + '\n', cwd: dir, encoding: 'utf8', env, windowsHide: true });
   assert.equal(r.status, 0, `${script}\n${r.stderr}`);
   return r.stdout;
 };
@@ -113,12 +116,27 @@ test('route: hb extract prints the nine steps and writes nothing', () => {
   assert.equal(fs.existsSync(folder), false);
 });
 
-// Steps 2 to 5 and step 7's git rm, run once and shared by the digest and git tag cases.
-let extracted;
-function runExtracted() {
-  if (extracted) return extracted;
+test('printed rewrites preserve Windows separators and shell punctuation through the final pin', () => {
+  const drive = String.raw`D:\Acme's $team & (QA)\Shared`;
+  const ref = `git:${drive}@1.2`;
+  const dir = project({ manifest: ownManifest({ extends: ref }) });
+  const folder = process.platform === 'win32' ? path.join(TEST_TMP, drive.slice(3)) : path.join(TEST_TMP, drive);
+  const r = extract(dir, folder);
+  assert.equal(r.status, 0, r.stderr);
+  const route = steps(r.stdout);
+  sh(dir, route[3].join('\n'));
+  const values = [4, 9].map((step) => {
+    const command = commands(route[step]).find((line) => line.startsWith('node -e '));
+    sh(dir, command);
+    return JSON.parse(fs.readFileSync(path.join(dir, 'hornbook.json'), 'utf8')).extends;
+  });
+  assert.deepEqual(values, [folder, `git:${folder}@0.1`]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(folder, 'hornbook.json'), 'utf8')).extends, ref);
+});
+
+function runExtracted(name) {
   const dir = project();
-  const folder = path.join(TEST_TMP, 'Acme Domain');
+  const folder = path.join(TEST_TMP, name);
   const r = extract(dir, folder);
   assert.equal(r.status, 0, r.stderr);
   const route = steps(r.stdout);
@@ -127,12 +145,11 @@ function runExtracted() {
   sh(dir, route[4].join('\n'));
   const second = releaseOf(sh(dir, route[5].join('\n')));
   sh(dir, commands(route[7]).find((l) => l.startsWith('git rm ')));
-  extracted = { dir, folder, route, first, second };
-  return extracted;
+  return { dir, folder, route, first, second };
 }
 
 test('digest: after the switch to the folder the baseline release is unchanged', () => {
-  const { dir, folder, route, first, second } = runExtracted();
+  const { dir, folder, route, first, second } = runExtracted('Acme Domain');
   assert.equal(first.unchanged, false);
   assert.equal(second.release, first.release);
   assert.equal(second.unchanged, true);
@@ -156,7 +173,7 @@ test('digest: after the switch to the folder the baseline release is unchanged',
 });
 
 test('git tag: extending the folder by its tag pins v0.1.0 and hb diff shows no change', () => {
-  const { dir, folder, route, first } = runExtracted();
+  const { dir, folder, route, first } = runExtracted('Tag Domain');
   publish(base, '1.2.5', 'Base line two.');
   sh(dir, route[8].join('\n'));
   const step9 = commands(route[9]);

@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { verify } from '../scripts/verify-release.mjs';
 import test from 'node:test';
 
-const script = new URL('../scripts/verify-release.mjs', import.meta.url);
-const verify = existsSync(script) && (await import(script)).verify;
 const main = 'a'.repeat(40), delivery = 'b'.repeat(40);
 const args = ['--run', '42', '--delivery', delivery, '--main', main];
 const branch = 'codex/hornbook-delivery';

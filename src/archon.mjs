@@ -4436,7 +4436,9 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
       const row = deferred.row;
       if (!row) return;
       const duplicate = !reverify && !deferred.unfinishedBefore && journalLines(project).some((r) => r?.run === row.run && (Number(r.attempt) || 0) === (Number(row.attempt) || 0) && r.verdict === row.verdict);
-      if (!duplicate) appendRunsLine(project, row);
+      if (duplicate) return;
+      appendRunsLine(project, row);
+      return row;
     };
     if (record.operatorStop) { writeVerdict(); return { result: record, record, retro: false }; }
     if (kind === ADJUDICATE || kind === RECHECK) {
@@ -4464,12 +4466,12 @@ async function recordPieces(project, runId, workflow, { actor, trustedId, messag
     if (custody) recorded = { held: custody, custody: true, delivery: { outcome: 'pending', reason: custody } };
     else try { recorded = !records || record.status === 'paused' ? null : lap(timing, 'receipt', () => recordRun(project, record, actor, trustedId, message, recovery)); } catch (e) { if (e.recoveryBinding) throw e; unfinished('receipts not recorded'); throw e; }
     // A held run is not settled: its verdict line waits for the recording that preserves its work.
-    if (!custody) writeVerdict();
+    const appended = custody ? null : writeVerdict();
     if (recorded?.delivery?.outcome === 'refused' || recorded?.refused) unfinished('delivery or receipts refused');
     recovery?.verify();
     const stepsError = lap(timing, 'filing', () => stepRows(project, record));
     recovery?.verify();
-    return { result: { ...record, recorded }, record, retro: true, stepsError,
+    return { appended, result: { ...record, recorded }, record, retro: true, stepsError,
         suggestions: finalRun(record) ? lap(timing, 'filing', () => fileSuggestions(project, record, { runTask: filer(project, filingExec) })) : null,
         taskRecord: finalRun(record) ? lap(timing, 'filing', () => noteTaskRecord(record, { runTask: filer(project, filingExec) })) : null,
         deliverables: finalRun(record) ? preserveDeliverables(record, { project }) : null };
@@ -4596,7 +4598,7 @@ export function storedRunVerdict(detail, runId, { reverify, digest, reconcile, c
     ? { ...stored, recorded: null, readOnly: true } : null;
 }
 
-async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery, timing } = {}) {
+async function checkRunBody(project, runId, actor, { digest, reconcile, close, reverify, lock, filingExec, recovery, timing, onVerdict } = {}) {
   const protectedRun = protectedLaunchOf(project, runId);
   if (protectedRun) {
     if (recovery || reconcile || close) throw new Error('protected rechecks cannot use recovery, reconciliation or closing');
@@ -4662,6 +4664,7 @@ async function checkRunBody(project, runId, actor, { digest, reconcile, close, r
       : String(detail.user_message ?? '').trim().match(/^Backlog task (\S+) /)?.[1] ?? null;
     return { pieces: await recordPieces(project, runId, detail.workflow_name, { actor, trustedId, message: detail.user_message, digest, lock, filingExec, recovery, reverify, detail, timing }) };
   }, lock);
+  if (settled.pieces?.appended) onVerdict?.(settled.pieces.appended);
   return settled.pieces ? finishRecord(project, settled.pieces, filingExec, recovery, timing) : settled.result;
 }
 

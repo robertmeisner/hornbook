@@ -1,22 +1,17 @@
-# Runs only by hand or on a version tag because hosted minutes can cost money.
-# Linux gates; Windows and macOS are reported but do not gate (known Windows failures and load-sensitive tests are not fixed here).
-# The Linux leg first allows unprivileged user namespaces (Ubuntu 24.04 restricts them), which the drawn-page browser's sandbox needs.
-# The prepare step (scripts/ci-prepare.mjs, every leg, no condition) installs what a fresh runner lacks: the pinned tools through hb tools and the Archon providers the suite validates with.
-# The smoke step runs after a failed `npm test` (not after a cancel, so a cancelled paid run stops) so the non-gating legs still report it; a failed `npm test` still fails the Linux job.
+# Only the coordinator requests a large macOS batch (DH-2440).
 name: ci
 on:
   workflow_dispatch:
-  push:
-    tags: ['v*']
+    inputs:
+      macos:
+        description: Run a large macOS batch
+        type: boolean
+        default: false
 jobs:
   test:
-    name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os != 'ubuntu-latest' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+    if: inputs.macos
+    runs-on: macos-latest
+    continue-on-error: true
     defaults:
       run:
         shell: bash
@@ -27,9 +22,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: allow the drawn-page browser's sandbox
-        if: runner.os == 'Linux'
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: prepare
         run: node scripts/ci-prepare.mjs
       - name: npm test

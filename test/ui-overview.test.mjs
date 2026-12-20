@@ -300,6 +300,7 @@ test('Done, last 24 hours shows its first 8 rows and folds the other 4 behind a 
   const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done, dir: path.join(TEST_TMP, 'ui-overview-none') };
   const read = async () => ({ tasks: done.map((d) => ({ id: d.id, title: `Title ${d.id}` })) });
   const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 }, projects: [project], read, metrics: noMetrics });
+  assert.doesNotMatch(body, /href="#failed-attempts"/);
   const landed = section(body, 'ov-done');
   assert.match(landed, /<h2>Done, last 24 hours <span class="badge">12<\/span><\/h2>/, 'the badge counts all 12');
   const [shownRows, hiddenRows] = landed.split('<tbody class="run-rest">');
@@ -494,6 +495,13 @@ test('Done, last 24 hours lists the failed attempts under the finished tasks: ta
   const ownRuns = async () => ({ runs: [{ id: runId(9), workflow_name: 'hornbook-task', status: 'running', started_at: iso(-MIN) }] });
   const read = async () => ({ tasks: ['DH-1', 'DH-2', 'DH-3'].map((id) => ({ id, title: `Title ${id}` })) });
   const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0, ownRuns }, projects: [project], read, metrics: noMetrics });
+  const all = await OVERVIEW_VIEW.route({ parts: ['overview'], ctx: { now: T0, ownRuns }, projects: [project], read, metrics: noMetrics });
+  for (const page of [body, all]) {
+    assert.match(page.split('<ul class="ov-cards">')[0], /href="#failed-attempts"[^>]*>3 open failed attempts/);
+    assert.equal(cards(page).length, 1);
+    assert.equal(page.match(/<strong>Open<\/strong>/g)?.length, 3);
+    assert.ok(section(page, 'ov-running').includes(runId(9)));
+  }
   const landed = section(body, 'ov-done');
   assert.match(landed, /<h2>Done, last 24 hours <span class="badge">1<\/span><span class="badge ov-failed-badge">5 failed · 3 open<\/span><\/h2>/, 'the heading counts finished tasks and failed attempts apart');
   assert.deepEqual(rows(landed).map((r) => text(r[0])), ['DH-1'], 'the finished task keeps its own row');
@@ -741,11 +749,46 @@ test('a summary row per project (waiting, running, paused, done) linking its vie
   assert.deepEqual(qualityOf(all)[1], ['lab', ['/p/lab/metrics', '50%'], ['/p/lab/metrics', '$1.00']], "lab's own rate and cost");
 });
 
+test('the first screen links only open attempts in this scope and identifies partial counts', async () => {
+  const shop = { key: 'shop', name: 'shop', dir: box('shop').root, needsYou: [], done: [] };
+  const cafe = { ...shop, key: 'cafe', name: 'cafe', dir: box('cafe').root };
+  const journal = box('attempts');
+  const fail = n => ({ run: String(n).padStart(8, '0') + '-0000-4000-8000-000000000001', task: 'T-' + n, verdict: 'failed', at: iso(-MIN) });
+  writeJournal(shop.dir, journal, [fail(1), fail(2)]);
+  writeJournal(cafe.dir, journal, [fail(3)]);
+  const page = (all, projects, ownRuns = noRuns) => OVERVIEW_VIEW.route({
+    project: shop, projects, parts: all ? ['overview'] : ['p', 'shop', 'overview'], ctx: { now: T0, ownRuns },
+    read: async () => ({ tasks: [{ id: 'T-2', stage: 'DONE' }] }), metrics: noMetrics,
+  });
+  for (const all of [false, true]) {
+    const body = await page(all, [shop, cafe]);
+    assert.doesNotMatch(body, /available rows only/);
+    const n = all ? 2 : 1;
+    assert.equal(body.match(/<strong>Open<\/strong>/g)?.length, n);
+    assert.ok(body.split('class="stage-strip"')[0].includes('href="#failed-attempts"'));
+    assert.ok(body.includes(n + ' open failed attempt' + (all ? 's' : '')));
+    assert.match(body, /id="failed-attempts"[^>]*><h3>Failed attempts<\/h3>/);
+    const partial = await page(all, [shop, { ...cafe, error: 'offline' }], async () => ({ error: 'missing runs' }));
+    assert.match(partial, /1 open failed attempt[^<]*available/);
+    assert.match(partial, /missing runs/);
+    if (all) assert.match(partial, /cafe cannot be read/);
+  }
+  const broken = { ...cafe, dir: box('broken-journal').root };
+  fs.mkdirSync(statePath(broken.dir, 'runs.jsonl'), { recursive: true });
+  assert.match(await page(true, [shop, broken]), /1 open failed attempt[^<]*available rows only/);
+  fs.appendFileSync(statePath(shop.dir, 'runs.jsonl'), '{invalid}\n');
+  assert.match(await page(false, [shop]), /1 open failed attempt[^<]*available rows only/);
+  assert.match(await page(true, [shop, cafe]), /2 open failed attempts[^<]*available rows only/);
+  writeJournal(shop.dir, journal, [fail(2)]);
+  for (const all of [false, true]) assert.doesNotMatch(await page(all, [shop]), /href="#failed-attempts"/);
+});
+
 // DH-1887: a quiet Overview says so in one line in Needs you's place, holding both anchors the top bar's counters link.
 test('with nothing waiting and nothing running, one line says so as the first panel and no Running now panel is drawn', async () => {
   const shop = inProcess('shop');
   for (const all of [false, true]) {
     const body = await settleView(() => shop.render(all), () => true);
+    assert.doesNotMatch(body, /href="#failed-attempts"/);
     // DH-1846: no lead, so the first section follows the title and its "?".
     const first = /<h1>Overview<\/h1><a class="how-link"[^>]*>\?<\/a>\s*(<section[^>]*>[\s\S]*?<\/section>)/.exec(body)?.[1];
     assert.equal(first, '<section class="panel ov-needs" id="needs-you"><div class="ov-line" id="running-now"><h2>Nothing needs you and nothing is running.</h2><a class="how-link" href="/p/shop/manual/overview#needs-you" aria-label="How this works" title="How this works">?</a></div></section>', `${all ? 'All projects' : 'the project page'}: the one line first after the title`);

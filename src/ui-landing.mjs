@@ -5,6 +5,7 @@
 // (laneState), the closed lanes' records (closedLanes), the project's settings and its activation history. The page alone
 // reads each differing patch's history and code findings through the page's warmed `read`.
 import { dateText, dash, escapeHtml as esc, howLink, panel, signIcon, taskLink } from './ui-components.mjs';
+import { phaseTimes } from './lane-progress.mjs';
 import { duration } from './ui-numbers.mjs';
 import { runCells, workflowLink } from './ui-run-row.mjs';
 import { closedLanes, laneState } from './lane.mjs';
@@ -49,7 +50,7 @@ export function recheckState(project, step, read) {
 
 // Each lane stage: its label, the step it is at (0 Merge, 1 Full check, 2 Land) and that step's sign.
 const STAGES = {
-  empty: ['No task joined', 0, 'waiting'], prepared: ['Waiting for checks', 1, 'waiting'], checking: ['Checks running', 1, 'running'],
+  empty: ['No task joined', 0, 'waiting'], prepared: ['Waiting for checks', 1, 'waiting'], checking: ['Check phase unknown', 1, 'running'],
   'checks passed': ['Checks passed', 1, 'passed'], 'checks failed': ['Checks failed', 1, 'failed'], 'check interrupted': ['Checks stopped without a result', 1, 'interrupted'],
   pushed: ['Changes pushed', 2, 'running'], 'landed in part': ['Landing partly recorded', 2, 'blocked'], landed: ['Landing recorded', 2, 'passed'],
 };
@@ -65,17 +66,24 @@ function shownStage({ stage, since, checks, checking }) {
 // The open lane's current step for its rows: { name, label, sign }.
 export function landingStep(state) {
   const [label, at, mark] = STAGES[shownStage(state).stage] ?? [state.stage, 0, 'waiting'];
-  return { name: STEPS[at], label, sign: mark };
+  const phase = { setup: 'Preparing checks', queued: 'Waiting for a shared slot', running: 'Checks running' }[state.progress?.phase];
+  return { name: STEPS[at], label: phase ?? label, sign: mark };
 }
 
-export function landingFacts(state, now) {
+function passAction(pump) {
+  if (pump === 'enabled') return ['The pump may land work during its own cycle. It may leave this lane for the coordinator. A pass grants no approval.'];
+  const reason = { stopped: 'Pump stopped.', disabled: 'The pump started without --land.' }[pump] ?? 'Automatic landing is unconfirmed.';
+  return [`${reason} The coordinator checks approval before landing.`];
+}
+
+export function landingFacts(state, now, pump) {
   const { stage, since } = shownStage(state), { next, conflicts } = state;
   const split = next.startsWith('hb lane split');
   // Keep the primary command without the CLI's process details or alternative recovery paths.
   const primary = next.split(/ \(| once /, 1)[0];
   const [action, command = primary] = {
     checking: ['Nothing to do.', ''],
-    'checks passed': ['The coordinator lands the tasks.'],
+    'checks passed': passAction(pump),
     'checks failed': [split ? 'The coordinator splits the lane to isolate the failure.' : 'The coordinator fixes the problem and reruns the checks.', split ? primary : 'hb lane check'],
     'check interrupted': ['The coordinator reruns the checks.', 'hb lane check'],
     prepared: ['The coordinator starts the checks.'],
@@ -84,17 +92,24 @@ export function landingFacts(state, now) {
     'landed in part': ['The coordinator resolves outstanding issues and finishes recording the landing.'],
     landed: ['The coordinator cleans up the lane.'],
   }[stage];
-  const start = Date.parse(since);
-  const elapsed = Number.isFinite(start)
-    ? `<time class="ticking" datetime="${new Date(start).toISOString()}" title="${dateText(since)} UTC">${duration(Math.max(0, now - start))}</time>`
-    : 'time unknown';
-  return `<dl class="ld-facts"><dt>In this step</dt><dd>${elapsed}</dd><dt>What to do</dt><dd>${action}${command ? `<br><code>${esc(command)}</code>` : ''}</dd></dl>`;
+  const clock = at => {
+    const start = Date.parse(at);
+    return Number.isFinite(start)
+      ? `<time class="ticking" datetime="${new Date(start).toISOString()}" title="${dateText(at)} UTC">${duration(Math.max(0, now - start))}</time>`
+      : 'time unknown';
+  };
+  const p = state.progress;
+  const times = p ? phaseTimes(p) : [];
+  const timeline = times.map(([name, ms], i) =>
+    `<dt>${name}</dt><dd>${p.since && i === times.length - 1 ? clock(p.since) : duration(ms)}</dd>`).join('');
+  const age = stage === 'checking' ? (timeline ? '' : 'Attempt age') : stage === 'check interrupted' ? 'Since attempt started' : 'In this step';
+  return `<dl class="ld-facts">${timeline}${age ? `<dt>${age}</dt><dd>${clock(since)}</dd>` : ''}<dt>What to do</dt><dd>${action}${command ? `<br><code>${esc(command)}</code>` : ''}</dd></dl>`;
 }
 
 // The open lane's state with its start time `at`, or { lane: null, problem } when it cannot be read.
-export function openLane(project) {
+export function openLane(project, now) {
   try {
-    const state = laneState(project.dir);
+    const state = laneState(project.dir, now);
     if (!state.lane) return state;
     const lane = readJson(statePath(project.dir, 'integration/lane/current.json'), null), own = lane?.id === state.lane ? lane : null;
     state.at = own?.at ?? null;
@@ -135,8 +150,8 @@ function stepsOf(record) {
 }
 
 // The landing record of the open lane: { record } (none without an open lane) or { problem }.
-export function openLanding(project) {
-  const state = openLane(project);
+export function openLanding(project, now) {
+  const state = openLane(project, now);
   if (state.problem) return { problem: state.problem };
   if (!state.lane) return {};
   const started = Date.parse(state.at), step = landingStep(state);
@@ -194,13 +209,13 @@ ${off.length ? `<ul class="ld-tasks ld-offs" aria-label="Tasks the lane left out
 export const landingReads = (project, record) => (record?.lane.steps ?? []).flatMap((s) => (s.samePatch ? [] : recheckArgs(project, s.task)));
 
 // The landing record of `id`, open or closed, or null.
-export function findLanding(project, id) {
-  const open = openLanding(project).record;
+export function findLanding(project, id, now) {
+  const open = openLanding(project, now).record;
   return open?.landing === id ? open : closedLandings(project).find((r) => r.landing === id) ?? null;
 }
 
 // What /p/<project>/workflows/landing/<id> shows.
-export function landingView(project, record, { read, now }) {
+export function landingView(project, record, { read, now, pump }) {
   const { lane, open } = record;
   const steps = stepsOf(record).map((s) => `<li class="ld-step${s.current ? ' ld-current' : ''}"${s.current ? ' aria-current="step"' : ''}>${signIcon(s.sign, s.text)}<span class="ld-name">${esc(s.name)}</span><span class="ld-state">${esc(s.text)}</span></li>`);
   // The outcome and the release stand on their steps; the facts add only when the lane closed.
@@ -208,7 +223,7 @@ export function landingView(project, record, { read, now }) {
   return `<p class="crumb"><a href="/p/${encodeURIComponent(project.key)}/workflows">Workflows</a> / Landing ${esc(record.landing)}</p>
 <h1>Landing</h1>${howLink(project.key, 'workflows', 'the-landing-page')}
 <p class="ld-sub">Lands on ${lane.integration ? `<code>${esc(lane.integration)}</code>` : 'an integration branch not recorded'}</p>
-${panel('Steps', `<ol class="ld-steps" aria-label="Steps of the landing">${steps.join('')}</ol>${open ? landingFacts(lane, now) : closedFacts()}`, 'ld-panel')}
+${panel('Steps', `<ol class="ld-steps" aria-label="Steps of the landing">${steps.join('')}</ol>${open ? landingFacts(lane, now, pump) : closedFacts()}`, 'ld-panel')}
 ${tasksPanel(project, lane, read)}`;
 }
 

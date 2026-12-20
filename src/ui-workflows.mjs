@@ -24,6 +24,7 @@ import { archonLogFile } from './metrics-tools.mjs';
 import { nowNext } from './ui-run-now.mjs';
 import { parseDefinition, readDefinition, readDefinitions } from './workflow-definitions.mjs';
 import { closedLanes } from './lane.mjs';
+import { landingPump } from './ui-pump.mjs';
 import { LANDING_STYLE, closedLandings, findLanding, landingCells, landingHref, landingMatches, landingReads, landingView, openLanding } from './ui-landing.mjs';
 import { fromMemory } from './ui-reads.mjs';
 import { landedPrefix } from './metrics-landings.mjs';
@@ -794,7 +795,7 @@ function reconcileRun(row, { run, events, summary }) {
 async function workflowsView(project, ctx, query) {
   let list;
   // DH-2275: the open landing heads the active runs; closed landings are recorded runs.
-  const { record: open, problem } = openLanding(project), landings = closedLandings(project);
+  const { record: open, problem } = openLanding(project, ctx?.now), landings = closedLandings(project);
   const visible = (run, journal) => matches(list.f, { task: runTask(run, journal), workflow: run.workflow_name, verdict: run.status });
   const data = await readRuns(project, ctx, j => (list = listPage(j, query, limits(ctx).recent, landings, open)).shown,
     (run, journal) => list.f.page === 1 && visible(run, journal));
@@ -1150,9 +1151,11 @@ export const WORKFLOWS_VIEW = {
     if (project.error) return errorView(project, project.error);
     if (landing) {
       // DH-2275: the reads the page needs are warmed first, so the page reads nothing itself.
-      const record = findLanding(project, parts[4]);
+      const now = ctx?.now ?? Date.now();
+      const record = findLanding(project, parts[4], now);
       if (!record) throw new Error('No such landing.');
-      return landingView(project, record, { read: await fromMemory(project, read, landingReads(project, record)), now: ctx?.now ?? Date.now() });
+      const pump = record.state?.stage === 'checks passed' ? await landingPump(project.dir, now) : null;
+      return landingView(project, record, { read: await fromMemory(project, read, landingReads(project, record)), now, pump });
     }
     if (def) {
       const body = definitionView(project, ctx, parts[4]);

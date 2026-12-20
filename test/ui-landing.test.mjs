@@ -70,7 +70,7 @@ test('an open lane is one Landing row in Workflows', async (t) => {
   const a = row.indexOf('href="/p/shop/task/DH-1"'), b = row.indexOf('href="/p/shop/task/DH-2"');
   assert.ok(a >= 0 && a < b, 'it names its tasks in lane order');
   assert.ok(!row.includes('task/DH-3"'), 'not the task the lane left out');
-  assert.match(text(row), /landing \S Running Full check · Checks running/, 'the Landing, its state and its current step');
+  assert.match(text(row), /landing \S Running Full check · Check phase unknown/, 'the Landing, its state and its current step');
   assert.match(row, /<a class="run-link" href="\/p\/shop\/workflows\/landing\/lane-1"[^>]*>landing<\/a>/, 'linked to its landing page');
   assert.match(row, /<a class="run-pick" href="\/p\/shop\/workflows\/landing\/lane-1"[^>]*>Inspect<\/a>/, 'Inspect opens the landing page');
   assert.ok(row.includes(`<time class="ticking" datetime="${ago(3)}">3 h 00 min</time>`), 'a clock counting from the lane\'s start');
@@ -97,10 +97,10 @@ test('the landing page', async (t) => {
   assert.deepEqual(items.map((li) => /<span class="ld-name">([^<]+)<\/span>/.exec(li)[1]), ['Merge', 'Full check', 'Land'], 'the steps in order, no Release here');
   assert.deepEqual(items.map((li) => li.includes('aria-current="step"')), [false, true, false], 'Full check is the current step');
   assert.match(text(items[0]), /Merge done/);
-  assert.match(text(items[1]), /Full check Checks running/);
+  assert.match(text(items[1]), /Full check Check phase unknown/);
   assert.match(text(items[2]), /Land not yet/);
-  assert.match(text(body), /In this step 1 h 00 min What to do Nothing to do\./, 'the clock and its What to do line');
-  assert.equal(count(text(body), 'Checks running'), 1, 'the state once, on its step');
+  assert.match(text(body), /Attempt age 1 h 00 min What to do Nothing to do\./, 'the clock and its What to do line');
+  assert.equal(count(text(body), 'Check phase unknown'), 1, 'the state once, on its step');
   const task = (id) => text(body.match(/<li class="ld-task[^"]*">[\s\S]*?<\/li>/g).find((li) => li.includes(`/p/shop/task/${id}"`)) ?? '');
   assert.match(task('DH-1'), /DH-1 merged cleanly/);
   assert.match(task('DH-2'), /DH-2 patch differs, land needs its recheck/);

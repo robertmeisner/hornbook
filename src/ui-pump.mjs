@@ -1,6 +1,8 @@
 // DH-2182: the pump line of a project's Overview, from the same read as `hb monitor status` and the brief's pump line,
 // without the Archon run read (the line names only running, stopped or unknown, so it needs no runs in flight).
-import { monitorStatus, probePump, readStatusFile } from './pump-monitor.mjs';
+import { readJson } from './util.mjs';
+import { statePath } from './names.mjs';
+import { classifyPump, monitorStatus, probePump, pumpLimits, readStatusFile } from './pump-monitor.mjs';
 import { economyStartWords } from './pump-economy.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
@@ -22,4 +24,21 @@ export async function readPump({ dir, io = {} } = {}) {
   try {
     return pumpLine(await monitorStatus(dir, { io: { readStatus: readStatusFile, probe: (p) => probePump(p), ...io, readInFlight: NOT_READ } }));
   } catch (e) { return pumpLine({ unavailable: firstLine(e.message) }); }
+}
+
+// readStatusFile resolves the primary through Git. A landing read can only use this checkout's own evidence.
+export async function landingPump(dir, now) {
+  try {
+    const status = readJson(statePath(dir, 'monitor', 'pump-status.json'), null);
+    const holder = await probePump(dir);
+    const { state } = classifyPump(status, holder, null, pumpLimits(dir), now);
+    if (state === 'stopped') return 'stopped';
+    if (!['working', 'idle', 'quota-held'].includes(state) || !Number.isSafeInteger(holder?.pid) || holder.pid <= 0
+      || holder.pid !== status?.pid || !['starting', 'cycle', 'sleeping'].includes(status.phase)
+      || !('builds' in status) || typeof status.land !== 'boolean') return 'unknown';
+    for (const at of [status.startedAt, status.lastCycleAt ?? status.startedAt, status.landingSince ?? status.startedAt]) {
+      if (typeof at !== 'string' || !(Date.parse(at) <= now)) return 'unknown';
+    }
+    return status.land ? 'enabled' : 'disabled';
+  } catch { return 'unknown'; }
 }

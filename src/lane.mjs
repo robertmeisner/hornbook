@@ -21,6 +21,7 @@ import { sweepLaneCheckTemps } from './clean.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
+import { checkProgress, phaseTimes } from './lane-progress.mjs';
 import { liveOwner, processStart } from './retrospect.mjs';
 import { exists, git, markTempOwner, readJson, run, runAsync, writeJsonAtomic } from './util.mjs';
 import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../components/backlog/lib/ledger.mjs';
@@ -619,7 +620,8 @@ export function laneCheck(project) {
         return { ok: true, head: candidate, checks: lane.result.records, reused: true, lines: [...lines, ...(reusedSensitive.length ? [loadSensitiveLine(reusedSensitive)] : []), `the checks already passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`] };
       }
       // The attempt is recorded before the setup and the checks run, so hb lane status shows it as checking (DH-1546).
-      lane.checking = { head: candidate, pid: process.pid, identity: processStart(process.pid), at: now() };
+      const timing = { setupAt: now() };
+      lane.checking = { head: candidate, pid: process.pid, identity: processStart(process.pid), at: timing.setupAt, timing };
       save(project, lane);
       sweepLaneCheckTemps();
       const dir = markTempOwner(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-lane-check-'))), wt = path.join(dir, 'wt');
@@ -750,7 +752,13 @@ export function laneCheck(project) {
         // whole quick record also spares its afterFix twin (DH-2341).
         const changed = [], quickWhole = new Map();
         // One slot from the first check command through the last (DH-1797); none is taken when the setup failed.
-        if (failure === null) slot = acquireHeavyCheckSync({ project, run: lane.id, env, kind: 'lane' });
+        if (failure === null) {
+          timing.queuedAt = now();
+          save(project, lane);
+          slot = acquireHeavyCheckSync({ project, run: lane.id, env, kind: 'lane' });
+          timing.runningAt = now();
+          save(project, lane);
+        }
         // DH-1895: each test file a lane task's own merged patch added or changed runs once alone, under the held slot. A
         // file its own results list marks failed ends the check; a pass or an unknown verdict is printed only.
         const own = failure === null && singleTest ? ownTestFiles(project, steps, wt) : [];
@@ -804,6 +812,7 @@ export function laneCheck(project) {
           lines.push(`${c.name}: the changed tier passed ${n} of the ${all.length} tests the whole suite ran${n === all.length ? '; it already ran the whole suite, so the afterFix command should write HB_CHANGED_WHOLE_SUITE and the whole suite will not run twice (docs/guide/checks.md)' : ''}`);
         }
       } finally {
+        timing.finishedAt = now();
         if (slot && !slot.kept) slot.releaseSync();
         const removed = added && cleanupConfirmed ? git(project, 'worktree', 'remove', '--force', wt) : { ok: !added };
         if (removed.ok) fs.rmSync(dir, { recursive: true, force: true });
@@ -812,7 +821,7 @@ export function laneCheck(project) {
       }
       // onOrigin: the checked commit is on origin, so a failure there cannot be split away (laneStatus reads it without a fetch).
       delete lane.checking;
-      lane.result = { head: candidate, release, checks, checkSetup, setup, records, at: now(), onOrigin: k > 0 };
+      lane.result = { head: candidate, release, checks, checkSetup, setup, records, timing, at: now(), onOrigin: k > 0 };
       save(project, lane);
       const ok = records.length === list.length && records.every((r) => r.exitCode === 0);
       const sensitive = loadSensitiveOf(records);
@@ -1151,7 +1160,7 @@ function recheckLine(project, lane, s) {
 
 // What the lane holds, the next step and the stage hb brief names, since when: laneStatus's object without its lines.
 // It reads the state only and starts no process.
-function stateOf(lane) {
+function stateOf(lane, clock = Date.now()) {
   const H = head(lane), r = lane.result;
   // The checks ran on the lane head, or on the last lane commit origin held when they ran (a pushed prefix).
   // A lane of contained tasks only is checked at its start commit, its head (DH-2199).
@@ -1164,7 +1173,7 @@ function stateOf(lane) {
     : lane.partial ? `hb lane land --as <coordinator> once what it named for ${lane.partial.left.map((l) => l.task).join(' ')} is settled, or hb lane drop --give-up <task> --as <coordinator> for each`
       : lane.pushed ? 'hb lane land --as <coordinator> (the head is pushed; the receipts are owed; with a stale pass, hb lane check first), or hb lane drop --give-up <task> --as <coordinator>'
         : !holdsTask(lane) ? (conflicts.length ? `nothing lands, as no task joined the lane: hb lane drop (it keeps each hand-off in the lane's record), then against the unchanged ${on(lane)}: ${conflicts.map((c) => `hb run hornbook-conflict --task ${c.task} --as <actor> (hand-off ${c.record})`).join('; ')}` : 'hb lane prep <task>...')
-          : checks === 'checking' ? `wait for the lane check pid ${c.pid} on ${short(c.head)}, running since ${c.at}; it records its result itself (hb lane status shows it)`
+          : checks === 'checking' ? `wait for the lane check pid ${c.pid} on ${short(c.head)}, started ${c.at}; it records its result itself (hb lane status shows it)`
           : checks === 'interrupted' ? `hb lane check (the check pid ${c.pid} on ${short(c.head)}, started ${c.at}, stopped without a result)`
           : checks === 'passed' ? 'hb lane land --as <coordinator>'
           : checks === 'failed' && !lane.steps.length ? `${on(lane)} itself fails its checks at the lane start ${short(lane.base)}, as the lane holds contained tasks only: hb lane drop, and a repair task for ${lane.integration}`
@@ -1175,15 +1184,16 @@ function stateOf(lane) {
       : checks === 'passed' ? ['checks passed', r.at] : checks === 'failed' ? ['checks failed', r.at] : ['prepared', lane.at];
   return {
     lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, contained: containedOf(lane), conflicts, checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, mergeSuffix: lane.mergeSuffix ?? null, preparedBy: lane.preparedBy ?? null, next,
+    progress: checkProgress(checks, c || (ran ? r : null), clock),
     stage, since: since ?? null,
   };
 }
 
 // DH-1775: read only, without a fetch and starting no process: everything laneStatus returns except its lines, with the
 // stage laneWaiting names and since when; { lane: null } with no open lane. hb ui's landing page draws it.
-export function laneState(project) {
+export function laneState(project, clock) {
   const lane = readJson(stateFile(project), null);
-  return lane ? stateOf(lane) : { lane: null };
+  return lane ? stateOf(lane, clock) : { lane: null };
 }
 
 // The lines a lane's last check stored (DH-2222), under one heading naming its head and time; none for an older record.
@@ -1218,6 +1228,7 @@ export function laneStatus(project) {
       ...(lane.partial ? lane.partial.left.map((l) => `  ${l.task}: no verify receipt: ${l.why}`) : []),
       ...(lane.givenUp ?? []).map((g) => `  ${g.task}: its receipt was given up by ${g.by}`),
       `checks: ${checks}${c ? ` by pid ${c.pid} on ${short(c.head)} since ${c.at}${checks === 'checking' ? '' : '; its process is gone and recorded no result'}` : prefix ? ` on ${short(r.head)}, the last lane commit ${on(lane)} held when they ran` : ''}`,
+      ...(state.progress ? [[`check phase: ${state.progress.phase}`, ...phaseTimes(state.progress).map(([name, ms]) => `${name} ${ms} ms`)].join(', ')] : []),
       ...checkBlock(r),
       ...(loadSensitive.length ? [loadSensitiveLine(loadSensitive)] : []),
       ...(lane.privacy?.ok === false && lane.privacy.head === H ? [`privacy check refused the lane on ${short(H)}:`, ...lane.privacy.lines.map((l) => `  ${l}`)] : []),

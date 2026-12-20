@@ -85,15 +85,31 @@ before(async () => {
 });
 
 // Runs the guard over drafts with a fresh artifacts folder; returns its result and the folder.
-function run(proposals, evidence = {}) {
+function run(proposals, evidence = {}, options) {
   const artifacts = fs.mkdtempSync(path.join(fx.root, 'artifacts-'));
   fs.writeFileSync(path.join(artifacts, 'draft-proposals.json'), JSON.stringify({ proposals }));
   fs.writeFileSync(path.join(artifacts, 'evidence.json'), JSON.stringify({ roots: { project: fx.project, archonWorkspace: fx.archon }, ...evidence }));
-  return { ...guard(artifacts), artifacts };
+  return { ...guard(artifacts, options), artifacts };
 }
 const pathDraft = (target, kind = 'checkTemp') => ({ kind, target, apply: `rm -rf ${target}`, reason: 'old' });
 const dropOf = (result, target) => result.dropped.find((d) => d.target === target);
 const keptOf = (result, target) => result.kept.find((k) => k.target === target);
+
+test('missing process data or an unreadable process means the folder is in use', async (t) => {
+  const target = fx.dir(fx.p.busy);
+  const child = await startIn(t, target);
+  const procFolder = path.join(fx.root, 'missing-proc');
+  const refusal = () => {
+    const result = run([pathDraft(target)], {}, { procFolder });
+    assert.deepEqual(result.kept, []);
+    const drop = dropOf(result, target);
+    assert.equal(drop.reason, 'idle');
+    return drop.detail;
+  };
+  assert.match(refusal(), /in use.*missing-proc/);
+  fs.mkdirSync(path.join(procFolder, String(child.pid)), { recursive: true });
+  assert.match(refusal(), new RegExp(`in use.*${child.pid}`));
+});
 
 test('activity and protection: a recent file, a .hb-keep and a live working folder each stop a proposal', async (t) => {
   if (PROC) await startIn(t, fx.dir(fx.p.busy));

@@ -36,6 +36,12 @@ const pinned = () => ({ bin: file(bin, 'archon', 'archon'), pluginBin: file(bin,
 const baseEnv = { [KEY_VAR]: KEY, [CLAUDE_BIN_VAR]: standIn };
 const admit = (over = {}) => boundaryAdmission({ release, releaseDir: '/unused', steps, platform: 'linux-x64', enforce: () => true, pinned, ...over, env: { ...baseEnv, ...over.env } });
 
+test('the boundary probe refuses a host without /proc/self/fd', (t) => {
+  const exists = fs.existsSync;
+  t.mock.method(fs, 'existsSync', (file) => file !== '/proc/self/fd' && exists(file));
+  assert.throws(() => probeBoundary(), /requires \/proc\/self\/fd/);
+});
+
 test('a dedicated key and a trusted executable admit the Claude route; each unsafe setup is refused without key text', () => {
   const open = file(bin, 'open-claude', '#!/bin/sh\n'); fs.chmodSync(open, 0o770);
   const refusals = [

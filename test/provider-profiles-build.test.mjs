@@ -18,7 +18,7 @@ import { statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { readJson, run, writeJson } from '../src/util.mjs';
 import { validateRelease } from '../src/validate.mjs';
-import { placeStandIn } from './stand-in-binary.mjs';
+import { placeStandIn, requireShim } from './stand-in-binary.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/models');
@@ -212,7 +212,7 @@ function engineRig() {
   const shim = path.join(base, 'engine-shim.cjs');
   fs.writeFileSync(shim, ENGINE);
   const evidence = path.join(base, 'seeded.jsonl');
-  return { tool, evidence, run: (wanted, fn) => withEnv({ ARCHON_HOME: base, NODE_OPTIONS: `--require="${shim}"`, VALIDATE_PROVIDERS: wanted, VALIDATE_EVIDENCE: evidence }, fn) };
+  return { tool, evidence, run: (wanted, fn) => withEnv({ ARCHON_HOME: base, NODE_OPTIONS: requireShim(shim), VALIDATE_PROVIDERS: wanted, VALIDATE_EVIDENCE: evidence }, fn) };
 }
 async function withEnv(values, fn) {
   const saved = Object.fromEntries(Object.keys(values).map((k) => [k, process.env[k]]));

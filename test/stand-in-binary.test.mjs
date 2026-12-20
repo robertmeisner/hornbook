@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { bunLauncher, placeStandIn } from './stand-in-binary.mjs';
+import { bunLauncher, placeStandIn, requireShim } from './stand-in-binary.mjs';
 import { standInKey } from './test-root.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -97,4 +97,9 @@ test('DH-1911: a launcher stand-in runs the NODE_OPTIONS shim as the stand-in, a
     const run = spawnSync(dest, [script, 'a', 'b'], { env: { ...env, NODE_OPTIONS }, encoding: 'utf8', windowsHide: true });
     assert.equal(run.stdout, 'a b', `NODE_OPTIONS=${NODE_OPTIONS}: ${run.stderr}`);
   }
+});
+
+test('NODE_OPTIONS preserves shim paths with spaces on Windows and POSIX', () => {
+  assert.equal(requireShim(String.raw`C:\local tools\engine-shim.cjs`), String.raw`--require="C:\\local tools\\engine-shim.cjs"`);
+  assert.equal(requireShim('/local tools/shim.cjs'), '--require="/local tools/shim.cjs"');
 });

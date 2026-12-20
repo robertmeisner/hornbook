@@ -15,7 +15,7 @@ import { report } from '../src/report.mjs';
 import { processStart } from '../src/retrospect.mjs';
 import { statePath } from '../src/names.mjs';
 
-import { hb, fixture as integrateFixture } from './integrate-helpers.mjs';
+import { hb, fixture as integrateFixture, useArchon } from './integrate-helpers.mjs';
 import { acquireHeavyCheckSync, ADMITTED_ENV, CUSTODY_ENV, lockDirectory } from '../components/backlog/lib/heavy-checks.mjs';
 
 // Only the isolated CLI fixture takes a slot.
@@ -65,16 +65,17 @@ function startCheck(cli = false) {
 const r = laneCheck(process.env.LANE_PROJECT);
 console.log(r.lines.join('\\n'));
 process.exit(r.ok ? 0 : 1);`;
+  if (cli) useArchon(p);
   const env = { ...process.env, LANE_PROJECT: p.project, LANE_BARRIER: dir };
   const setup = path.join(dir, 'setup');
   let slot;
   if (cli) {
     fs.mkdirSync(setup);
     env.BARRIER_SCRIPT = path.join(p.root, 'barrier.cjs');
-    Object.assign(env, { HB_HOME: p.root, HB_HEAVY_CHECKS: '1', HB_TEST_PROC_ROOT: path.join(p.root, 'empty-proc') });
+    Object.assign(env, { HB_HEAVY_CHECKS: '1', HB_TEST_PROC_ROOT: path.join(p.root, 'empty-proc') });
     fs.mkdirSync(env.HB_TEST_PROC_ROOT);
-    delete env[ADMITTED_ENV];
-    delete env[CUSTODY_ENV];
+    env[ADMITTED_ENV] = undefined;
+    env[CUSTODY_ENV] = undefined;
     slot = acquireHeavyCheckSync({ project: p.project, run: 'holder', env, log: () => {} });
   }
   const args = cli ? [path.resolve('bin/hb.mjs'), 'lane', 'check', '--project', p.project] : ['--input-type=module', '-e', code];

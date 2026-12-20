@@ -38,6 +38,7 @@ const steps = [
   ['hb run hornbook-selftest', ...hb('run', 'hornbook-selftest', 'ci smoke')],
   // hb run detaches and prints a JSON summary with the run id; waiting records the verdict and exits non-zero unless it passed.
   ['hb run --wait', ...hb('run', '--wait', '<run id>', '--as', 'ci:smoke')],
+  ['archive smoke', process.execPath, [path.join(import.meta.dirname, 'ci-archive-smoke.mjs')]],
 ];
 
 // Engine snapshots seal directories. Unlinking their contents only needs writable parents.

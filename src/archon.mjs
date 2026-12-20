@@ -1,3 +1,4 @@
+import { operatorCli, refusal, runSelector, toolVersion, workflowArgs } from './archon-cli.mjs';
 import { piCatalog } from './pi-catalog.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import { appendJournal } from './run-journal-append.mjs';
@@ -561,7 +562,10 @@ export function registerProviders(project, release, version, bin, exec = run, on
 // a spawn error or invalid JSON. SIGKILL on timeout, so a call that ignores SIGTERM still ends.
 export function archonTry(bin, project, args, timeout, env = archonEnv()) {
   stillWorking(`archon ${args.slice(0, 2).join(' ')}`);
-  return tryAnswer(run(bin, args, { env, cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' }), args);
+  const argv = workflowArgs(toolVersion(bin), args);
+  const result = run(bin, argv, { env, cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' });
+  if (argv !== args && result.status === 2) return { refused: refusal(result) };
+  return tryAnswer(result, argv);
 }
 function tryAnswer(r, args) {
   if (!r.ok) return null;
@@ -674,7 +678,7 @@ function stopMessage({ signal, id, status, reason }, bin, log) {
   if (!id) return `hb: ${reason ?? `${signal} received before Archon named the run`}; nothing cancelled; see ${log}`;
   const after = reason ?? signal;
   if (status === null) return `hb: run ${id} was asked to cancel after ${after}, but Archon did not report its status; check it with: "${bin}" workflow get ${id}`;
-  if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${after}; release it with: "${bin}" workflow abandon ${id}`;
+  if (ACTIVE.includes(status)) return `hb: run ${id} is still ${status} after ${after}; release it with: "${bin}" workflow abandon ${runSelector(toolVersion(bin), id).join(' ')}`;
   if (status !== 'cancelled') return `hb: cancellation requested after ${after}; Archon reports run ${id} ${status}; nothing recorded`;
   return `hb: run ${id} cancelled after ${after}; Archon reports it ${status}; nothing recorded`;
 }
@@ -733,10 +737,13 @@ export function archonProjects(project, { timeout = 60000 } = {}) {
   const release = activeRelease(project);
   const r = run(archonBinFor(release), ['project', 'list', '--json'], { env: archonEnv(release), cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' });
   if (r.status === null) throw new Error('no exit status (timed out, was killed or did not start)');
+  if (operatorCli(release.tools.archon.version) && r.status === 2) throw new Error(refusal(r));
   if (!r.ok) throw new Error(`exited ${r.status}: ${r.stderr.trim().split(/\r?\n/)[0] || 'no error output'}`);
   let data;
   try { data = JSON.parse(r.stdout); } catch { throw new Error('invalid JSON'); }
   if (!Array.isArray(data?.projects)) throw new Error('no projects array');
+  if (operatorCli(release.tools.archon.version))
+    return data.projects.map(row => ({ ...row, default_cwd: row.path, default_branch: row.baseBranch }));
   return data.projects;
 }
 
@@ -1673,14 +1680,16 @@ export function operatorStopResult(project, hold, actor, detail) {
   const where = hold.noWorktree ? 'the caller checkout' : workingPath;
   const inspect = `Inspect the step's effects for run ${id} in ${where ?? 'its recorded checkout'}`;
   let archon = '<pinned Archon>';
+  let selector = id;
   try {
     const bin = archonBinFor(readJson(path.join(releasePath(project, hold.release), 'release.json')));
+    selector = runSelector(toolVersion(bin), id).join(' ');
     archon = process.platform === 'win32' ? `"${bin}"` : shellArg(bin);
   } catch { /* The hold is still readable if its Archon binary is unavailable. */ }
-  const abandon = `${archon} workflow abandon ${id}`;
+  const abandon = `${archon} workflow abandon ${selector}`;
   const resume = currentWorkflow(workflow) === 'hornbook-task'
     ? `hb run --resume ${id} --as ${as}`
-    : `${archon} workflow resume ${id}`;
+    : `${archon} workflow resume ${selector}`;
   const nextAction = adopter
     ? `${inspect}. Run ${adopter} adopted the checkout. Inspect its custody with hb run --check ${adopter} --as ${as}.`
     : !detail
@@ -3464,6 +3473,7 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       named(result.row.id);
     }
   };
+  let refused;
   try {
     code = await new Promise((resolve, reject) => {
       const child = spawnTaskArchon(attempt, bin, ['workflow', 'run', workflow, ...where, prep.message],
@@ -3475,6 +3485,9 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
         // This process's own run id, so concurrent runs of one workflow are never confused. The carry finds an id split across chunks.
         const text = carry[name] + d.toString();
         carry[name] = text.slice(-120);
+        // An accepted receipt can outlive the naming bound while its host holds it.
+        if (operatorCli(prep.engine) && name === 'stdout' && /^hb archon pending$/m.test(text)) clearTimeout(namingBound);
+        if (operatorCli(prep.engine)) refused = text.match(/Archon refused: [\w-]+/)?.[0] ?? refused;
         const id = runId ? null : text.match(RUN_ID)?.[1];
         if (id) { nameRun(id); confirmVisibility(); }
         for (const line of d.toString().split('\n')) if (/^\[[\w-]+\] (Started|Completed|Failed|Skipped)/.test(line)) console.log(line);
@@ -3574,6 +3587,11 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
   }
   // Archon has exited: its fetch is over, so origin's tracking ref goes back whether or not the worktree was cut.
   restoreBaseView(project, prep.view, null, true);
+  if (operatorCli(prep.engine) && !runId && code === 2) {
+    if (launch) launch.started = false;
+    dropBranch();
+    throw new Error(refused ?? 'Archon refused the start');
+  }
   const candidates = archonJson(project, ['workflow', 'runs']).runs.filter((r) => !before.has(r.id) && r.workflow_name === workflow && (!(launch || prep.deliveryLaunch) || String(r.user_message ?? '').trim() === message));
   const id = runId ?? (candidates.length === 1 ? candidates[0].id : null);
   if (!runId && id) { writeFoundRunLine(id); if (!attempt) named(id); }
@@ -3868,7 +3886,8 @@ function retirePending(project, run, id, by, why, now) {
     const files = dirty.stdout.split('\0').filter(Boolean).map((l) => l.slice(3));
     if (files.length) throw new Error(`run ${id}'s working folder ${wt} holds ${files.length} uncommitted file${files.length === 1 ? '' : 's'} (${files.slice(0, 20).join(', ')}${files.length > 20 ? ', …' : ''}), which workflow abandon would delete; copy them out first; nothing abandoned, nothing recorded`);
   }
-  archonTry(bin, project, ['workflow', 'abandon', id], STATUS_READ_MS, env);
+  const stop = archonTry(bin, project, ['workflow', 'abandon', id], STATUS_READ_MS, env);
+  if (stop?.refused) throw new Error(stop.refused);
   const status = archonTry(bin, project, ['workflow', 'get', id, '--json'], STATUS_READ_MS, env)?.status ?? null;
   if (!TERMINAL_RUN.includes(status)) throw new Error(`run ${id} was asked to abandon, but Archon reports it ${status ?? 'unreadably'}, not settled; nothing recorded; run hb run --retire again once Archon reports it cancelled`);
   const line = { run: id, workflow: run.workflow_name ?? run.workflow ?? detail.workflow_name ?? null, retired: true, reason: why, by, retiredAt: new Date().toISOString(), archonStatus: status };
@@ -3917,7 +3936,8 @@ export function clearOldPausedRun(project, id, { task, actor } = {}) {
   if (files.length) return refuse(`run ${id}'s worktree ${wt} holds ${files.length} uncommitted file${files.length === 1 ? '' : 's'} (${files.slice(0, 20).join(', ')}), which workflow abandon would delete`);
   const left = git(project, 'rev-list', head, '--not', route.ref(`hb/task/${task}`));
   if (!left.ok || left.stdout.trim()) return refuse(left.ok ? `run ${id}'s branch ${branch} keeps commits hb/task/${task} lacks` : `run ${id}'s branch ${branch} cannot be compared with hb/task/${task}`);
-  archonTry(bin, project, ['workflow', 'abandon', id], STATUS_READ_MS, env);
+  const stop = archonTry(bin, project, ['workflow', 'abandon', id], STATUS_READ_MS, env);
+  if (stop?.refused) return refuse(stop.refused);
   const after = archonTry(bin, project, ['workflow', 'get', id, '--json'], STATUS_READ_MS, env)?.status ?? null;
   if (!TERMINAL_RUN.includes(after)) return refuse(`run ${id} was asked to abandon, but Archon reports it ${after ?? 'unreadably'}, not settled`);
   const line = { run: id, workflow: detail.workflow_name, retired: true, reason: SUPERSEDED, by, retiredAt: new Date().toISOString(), archonStatus: after };
@@ -4036,7 +4056,8 @@ export const appendAdvice = (message, text) => (text ? `${message}. ${text}` : m
 // engine's home is abandoned there and not in the legacy store (DH-1152).
 function releaseCommand(bin, id, env) {
   const home = env?.ARCHON_HOME;
-  return home && path.resolve(home) !== path.resolve(archonBase()) ? `ARCHON_HOME="${home}" "${bin}" workflow abandon ${id}` : `"${bin}" workflow abandon ${id}`;
+  const command = `"${bin}" workflow abandon ${runSelector(toolVersion(bin), id).join(' ')}`;
+  return home && path.resolve(home) !== path.resolve(archonBase()) ? `ARCHON_HOME="${home}" ${command}` : command;
 }
 
 // The text of abandonAdvice: the lead sentences, the uncommitted files (the first 20 and a count of the rest, cut to fit),
@@ -4190,9 +4211,10 @@ export function cancelRun(bin, project, id, env, timeout, { explicit = false } =
       : before;
     if (managed) note = deliverBeforeAbandon(project, id, detail, task, undefined, timeout).delivery;
   } catch { /* a cancel never waits on the delivery */ }
-  archonTry(bin, project, ['workflow', 'cancel', id], timeout, env);
+  const cancel = archonTry(bin, project, ['workflow', 'cancel', id], timeout, env);
   const read = () => archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
   let status = read();
+  if (cancel?.refused) return { status, text: appendAdvice(cancel.refused, note) };
   let text = '';
   const unresolved = (state) => ACTIVE.includes(state) || (explicit && state === 'paused');
   if (unresolved(status)) {
@@ -4200,7 +4222,8 @@ export function cancelRun(bin, project, id, env, timeout, { explicit = false } =
     text = advice.text;
     if (advice.delivery) note = advice.delivery;
     if (advice.safe) {
-      archonTry(bin, project, ['workflow', 'abandon', id], timeout, env);
+      const stop = archonTry(bin, project, ['workflow', 'abandon', id], timeout, env);
+      if (stop?.refused) return { status, text: appendAdvice(stop.refused, text) };
       status = read();
     }
   }
@@ -4228,7 +4251,8 @@ export async function releaseStaleRun(project, runId, actor, { timeout = STATUS_
       if (owner?.host !== os.hostname() || !gone(owner.pid)) return { released: false, text: `run ${runId} is no longer shown with a gone owner process on this machine, so hb released nothing.` };
       const advice = abandonAdvice(bin, project, runId, env, timeout);
       if (!advice.safe) return { released: false, text: advice.text };
-      archonTry(bin, project, ['workflow', 'abandon', runId], timeout, env);
+      const stop = archonTry(bin, project, ['workflow', 'abandon', runId], timeout, env);
+      if (stop?.refused) return { released: false, text: stop.refused };
       const detail = get();
       if (!TERMINAL_RUN.includes(detail?.status)) return { released: false, text: `hb asked Archon to abandon run ${runId}, but Archon reports it ${detail?.status ?? 'unreadably'}, not settled, so nothing was recorded. ${advice.text}` };
       recordInterrupted(project, runId, detail, actor, { cause: 'its owner process on this machine is gone' });
@@ -5157,7 +5181,7 @@ export async function answerRun(project, runId, actor, options) {
   return withRunHome(project, runId, () => answerRunInHome(project, runId, actor, options));
 }
 async function answerRunInHome(project, runId, actor, {
-  read = archonJson, exec = startAnswerProcess, bin, now = () => new Date().toISOString(),
+  read = archonJson, exec = startAnswerProcess, operator = run, bin, now = () => new Date().toISOString(),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)), answerMs = 5 * 60 * 1000, pollMs = 500,
 } = {}) {
   { const held = quotaCustodyRefusal(project, runId); if (held) throw new Error(`${held}; nothing recorded`); }
@@ -5251,14 +5275,28 @@ async function answerRunInHome(project, runId, actor, {
   const occurrence = wait.pauseId;
   if (typeof occurrence !== 'string' || !occurrence) throw new Error(`run ${runId} has no wait occurrence in Archon's record; nothing recorded`);
   const summary = `Coordinator answered ${items.length} item${items.length === 1 ? '' : 's'} of run ${runId}: ${appended.join('; ')}`.slice(0, 4000);
-  const child = exec(bin ?? archonBin(project), ['workflow', 'answer', runId, '--occurrence', occurrence, '--text', summary],
-    { cwd: project, env, detached: true, stdio: 'ignore', windowsHide: true });
-  await new Promise((resolve, reject) => {
-    let settled = false;
-    child.once('error', (e) => { if (!settled) { settled = true; reject(new Error(`cannot start Archon's workflow answer: ${e.message}`)); } });
-    child.once('spawn', () => { if (!settled) { settled = true; resolve(); } });
-  });
-  child.unref();
+  const binary = bin ?? archonBin(project);
+  const version = current.tools?.archon?.version ?? toolVersion(binary);
+  const args = workflowArgs(version, ['workflow', 'answer', runId, '--occurrence', occurrence, '--text', summary]);
+  if (operatorCli(version)) {
+    // An answer only records the decision on 0.20. Resume after Archon acknowledges it.
+    for (const command of [args, workflowArgs(version, ['workflow', 'resume', runId])]) {
+      const result = operator(binary, command, { cwd: project, env, allowFail: true, timeout: STATUS_READ_MS });
+      if (!result.ok) throw new Error(refusal(result) ?? `Archon workflow ${command[1]} exited ${result.status}`);
+      const reply = JSON.parse(result.stdout);
+      if (!reply.ok || (command[1] === 'resume' && !reply.runs?.some(row => row.runId === runId)))
+        throw new Error(`Archon did not confirm workflow ${command[1]} for run ${runId}`);
+    }
+  } else {
+    const child = exec(binary, args,
+      { cwd: project, env, detached: true, stdio: 'ignore', windowsHide: true });
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      child.once('error', (e) => { if (!settled) { settled = true; reject(new Error(`cannot start Archon's workflow answer: ${e.message}`)); } });
+      child.once('spawn', () => { if (!settled) { settled = true; resolve(); } });
+    });
+    child.unref();
+  }
   // The answer is taken when the run leaves the pause; a wait that stays open means Archon did not accept the answer.
   let after = detail;
   let delay = pollMs;

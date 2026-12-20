@@ -4,6 +4,7 @@
 // goes, and enforces the spend limits. When the run ends it records the result through the verified check, with the
 // launch's actor when one was given; the verdict line is written only once the receipts are in, so a run whose supervisor
 // died partway is still unrecorded and a later hb run --check or hb pump finishes it.
+import { operatorCli } from './archon-cli.mjs';
 import { spawn } from 'node:child_process';
 import { createHmac, randomBytes } from 'node:crypto';
 import net from 'node:net';
@@ -131,6 +132,14 @@ function namesTask(detail, task) {
 // The supervisor's own pid, from the line it writes as soon as it starts; null before that line.
 function supervisorPidIn(log) {
   try { return Number(fs.readFileSync(log, 'utf8').match(/supervisor-pid (\d+)/)?.[1]) || null; } catch { return null; }
+}
+
+function launchRefusal(engine, log) {
+  if (!operatorCli(engine)) return null;
+  try {
+    const text = fs.readFileSync(log, 'utf8');
+    return /^archon exited 2$/m.test(text) && text.match(/^Archon refused: [\w-]+/m)?.[0];
+  } catch { return null; }
 }
 
 // Whether the supervisor has written the line that Archon exited. The supervisor may stay alive after that to record
@@ -372,6 +381,14 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
         if (!cleared.refused) return { clearedHolder: cleared };
         return { error: heldMessage(held.run, held.status, opts.task, opts.actor, cleared.refused), supervisorPid: supervisorPidIn(log) };
       }
+      const refused = launchRefusal(prep.engine, log);
+      if (refused) {
+        if (prep.launch) {
+          try { settleLaunch(project, prep.launch, null, 0, true); }
+          catch (error) { if (error.code !== 'no-run') return fail(refused + '. ' + error.message); }
+        }
+        return { error: refused, supervisorPid: supervisorPidIn(log) };
+      }
       return fail('Archon exited before naming a run');
     }
     if (state === 'failed' || performance.now() >= deadline) {
@@ -565,7 +582,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
           return { started: { run: line.run, workflow, status: detail.status, mode: 'adopt', attempt, sourceRun: prep.runId, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${line.run} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
         }
       }
-      if (state === 'exited') return fail(`the adoption was not confirmed: Archon exited (${endedNow()})`);
+      if (state === 'exited') return fail(launchRefusal(prep.engine, log) || `the adoption was not confirmed: Archon exited (${endedNow()})`);
       if (state === 'failed') return fail('the supervisor did not start');
       if (performance.now() >= deadline) return fail('no adopted run was confirmed within 5 minutes');
       await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
@@ -589,7 +606,7 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
       appendRunsLine(project, { ...row, state: 'started', at: new Date().toISOString() });
       return { started: { run: prep.runId, workflow, status: detail.status, mode: 'resume', attempt, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${prep.runId} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
     }
-    if (state === 'exited') return fail(`the resume of run ${prep.runId} was not accepted: Archon exited (${endedNow()})`);
+    if (state === 'exited') return fail(launchRefusal(prep.engine, log) || `the resume of run ${prep.runId} was not accepted: Archon exited (${endedNow()})`);
     if (state === 'failed') return fail('the supervisor did not start');
     if (performance.now() >= deadline) return fail(`run ${prep.runId} did not report a resumed state within 5 minutes; it may still be starting`);
     await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
@@ -854,6 +871,11 @@ export async function supervise() {
     clearInterval(beatTimer);
     clearInterval(spendTimer);
     for (const c of reads) endTree(c, { graceMs: 0 });
+    // A refused resume leaves the previous attempt untouched, including its verdict.
+    if (!boundary && operatorCli(spec.engine) && code === 2 && !ending) {
+      server.close();
+      process.exit(2);
+    }
     // The run is cancelled once the Archon process tree has ended, so Archon never sees a live process of this run's.
     await ending;
     let status = null;
@@ -942,7 +964,7 @@ export async function supervise() {
     } catch { return false; }
   };
   child.on('error', (e) => { out(`hb: cannot start Archon: ${e.message}\n`); finish(1); });
-  child.on(boundary ? 'close' : 'exit', (code) => setTimeout(async () => { await findRun().catch(() => {}); finish(code); }, 200));
+  child.on(boundary || operatorCli(spec.engine) ? 'close' : 'exit', (code) => setTimeout(async () => { await findRun().catch(() => {}); finish(code); }, 200));
 }
 
 if (process.argv[2] === '--supervise' && path.resolve(process.argv[1] ?? '') === HERE) {

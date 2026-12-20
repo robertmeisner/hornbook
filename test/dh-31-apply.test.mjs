@@ -261,6 +261,12 @@ function applyLines(result) {
 
 // The printed quote: POSIX single quotes, and double quotes on Windows (DH-2225); a literal, so Linux reads as before.
 const q = process.platform === 'win32' ? '"' : "'";
+function pathspecFile(dir, name) {
+  const file = path.join(fs.realpathSync(dir), '.git', name);
+  if (process.platform === 'win32') return `"${file}"`;
+  return /^[A-Za-z0-9_./@+=,:-]+$/.test(file) ? file : `'${file.replaceAll("'", "'\\''")}'`;
+}
+
 const stage = (dir, commands) => { for (const command of commands) execFileSync('/bin/sh', ['-c', command], { cwd: dir, stdio: 'pipe', windowsHide: true }); };
 
 test('the repository marks release payloads generated and still ignores them', () => {
@@ -290,7 +296,7 @@ test('apply names the setup files to stage, with removals and the ignored releas
   assert.ok(first.setup.untracked.every((rel) => first.setup.paths.includes(rel)));
   for (const unrelated of ['notes.txt', 'src/app.mjs', 'harness.json']) assert.ok(!first.setup.untracked.includes(unrelated), unrelated);
   // Short commands any shell or wrapper passes: the paths are in a file in the git folder, one literal pathspec each.
-  assert.match(first.setup.commands[0], /^git add -A --pathspec-from-file=\S*hb-setup-paths --pathspec-file-nul$/);
+  assert.equal(first.setup.commands[0], `git add -A --pathspec-from-file=${pathspecFile(dir, 'hb-setup-paths')} --pathspec-file-nul`);
   assert.equal(first.setup.commands[1], `git add -f -- ${q}:(literal).hornbook/releases/${id}${q}`);
   const listed = fs.readFileSync(path.join(dir, '.git/hb-setup-paths'), 'utf8').split('\0');
   assert.ok(listed.includes(':(literal).agents/skills/spa ce $x/SKILL.md') && listed.includes(':(literal).agents/skills/-dash/SKILL.md'));
@@ -385,7 +391,7 @@ test('an activation takes the older release folders out of Git and keeps their f
   assert.ok(next.setup.commands.includes(`git add -f -- ${q}:(literal).hornbook/releases/${next.id}${q}`), next.setup.commands.join('\n'));
   const removal = next.setup.commands.filter((command) => command.startsWith('git rm'));
   assert.deepEqual(removal, [next.setup.commands.at(-1)]);
-  assert.match(removal[0], /^git rm -r --cached --pathspec-from-file=\S*hb-setup-removals --pathspec-file-nul$/);
+  assert.equal(removal[0], `git rm -r --cached --pathspec-from-file=${pathspecFile(dir, 'hb-setup-removals')} --pathspec-file-nul`);
   assert.deepEqual(fs.readFileSync(path.join(dir, '.git', 'hb-setup-removals'), 'utf8').split('\0'), [`:(literal)${older}`]);
   const text = applyLines(next);
   assert.match(text, /and 1 older release folder\(s\) to remove from Git \(their files stay on disk\)/);
@@ -445,7 +451,7 @@ test('apply force-adds activation-owned files a project .gitignore hides', async
     assert.ok(!listed('hb-setup-paths').includes(`:(literal)${rel}`), rel);
     assert.ok(listed('hb-setup-paths-forced').includes(`:(literal)${rel}`), rel);
   }
-  assert.match(first.setup.commands[1], /^git add -f --pathspec-from-file=\S*hb-setup-paths-forced --pathspec-file-nul$/);
+  assert.equal(first.setup.commands[1], `git add -f --pathspec-from-file=${pathspecFile(dir, 'hb-setup-paths-forced')} --pathspec-file-nul`);
   assert.ok(listed('hb-setup-paths-forced').includes(`:(literal).hornbook/releases/${first.id}`));
   assert.match(applyLines(first), new RegExp(`, ${first.setup.ignored.length} the project's \\.gitignore hides \\(forced\\)`));
 

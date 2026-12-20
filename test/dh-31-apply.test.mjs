@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -267,7 +267,7 @@ function pathspecFile(dir, name) {
   return /^[A-Za-z0-9_./@+=,:-]+$/.test(file) ? file : `'${file.replaceAll("'", "'\\''")}'`;
 }
 
-const stage = (dir, commands) => { for (const command of commands) execFileSync('/bin/sh', ['-c', command], { cwd: dir, stdio: 'pipe', windowsHide: true }); };
+const stage = (dir, commands) => { for (const command of commands) execSync(command, { cwd: dir, stdio: 'pipe', windowsHide: true }); };
 
 test('the repository marks release payloads generated and still ignores them', () => {
   assert.match(fs.readFileSync(path.join(root, '.gitattributes'), 'utf8'), /^\.hornbook\/releases\/\*\* linguist-generated=true -diff$/m);
@@ -309,17 +309,14 @@ test('apply names the setup files to stage, with removals and the ignored releas
   assert.ok(firstText.includes(`git add -f -- ${q}:(literal).hornbook/releases/${id}${q}`));
 
   // The printed commands stage only the setup paths; spaces, `$`, parentheses and a leading dash survive the shell.
-  if (process.platform !== 'win32') {
-    stage(dir, first.setup.commands);
-    const staged = git(dir, 'diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
-    assert.ok(staged.includes('.agents/skills/spa ce $x/SKILL.md'));
-    assert.ok(staged.includes('.agents/skills/-dash/SKILL.md'));
-    assert.ok(staged.includes(`.hornbook/releases/${id}/release.json`));
-    for (const unrelated of ['notes.txt', 'src/app.mjs', '.hornbook/local.json']) assert.ok(!staged.includes(unrelated), unrelated);
-    git(dir, 'commit', '-qm', 'setup');
-  } else {
-    git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.hornbook', 'releases', id)); git(dir, 'commit', '-qm', 'setup');
-  }
+  stage(dir, first.setup.commands);
+  const staged = git(dir, 'diff', '--cached', '--name-only', '-z').split('\0').filter(Boolean);
+  assert.ok(staged.includes('.agents/skills/spa ce $x/SKILL.md'));
+  assert.ok(staged.includes('.agents/skills/-dash/SKILL.md'));
+  assert.ok(staged.includes(`.hornbook/releases/${id}/release.json`));
+  for (const unrelated of ['notes.txt', 'src/app.mjs', '.hornbook/local.json']) assert.ok(!staged.includes(unrelated), unrelated);
+  git(dir, 'commit', '-qm', 'setup');
+
 
   const clean = await applyProject(dir, options);
   assert.equal(clean.noop, true);
@@ -353,9 +350,11 @@ test('apply names the setup files to stage, with removals and the ignored releas
   assert.ok(again.setup.removals.includes('.agents/skills/sample/SKILL.md'));
   assert.match(applyLines(again), /of them removals/);
 
-  if (process.platform !== 'win32') stage(dir, again.setup.commands);
-  else { git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.hornbook', 'releases', 'staging-1.0.1')); }
+  stage(dir, again.setup.commands);
+  const restaged = git(dir, 'diff', '--cached', '--name-only', '-z').split('\0');
+  for (const unrelated of ['notes.txt', 'src/app.mjs', '.hornbook/local.json']) assert.ok(!restaged.includes(unrelated), unrelated);
   git(dir, 'commit', '-qm', 'staged removal');
+  assert.ok(fs.existsSync(path.join(dir, first.setup.release, 'release.json')));
   const after = await applyProject(dir, options);
   assert.deepEqual(after.setup.paths, []);
   assert.equal(after.setup.release, null);
@@ -378,8 +377,7 @@ test('an activation takes the older release folders out of Git and keeps their f
   assert.deepEqual(first.setup.olderReleases, []);
   assert.ok(first.setup.commands.every((command) => !command.startsWith('git rm')), first.setup.commands.join('\n'));
   assert.ok(first.setup.commands.includes(`git add -f -- ${q}:(literal)${older}${q}`), first.setup.commands.join('\n'));
-  if (process.platform !== 'win32') stage(dir, first.setup.commands);
-  else { git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.hornbook', 'releases', first.id)); }
+  stage(dir, first.setup.commands);
   git(dir, 'commit', '-qm', 'first setup');
   const oldFiles = git(dir, 'ls-files', '-z', '--', older).split('\0').filter(Boolean);
   assert.ok(oldFiles.length > 1, oldFiles.join('\n'));
@@ -398,8 +396,7 @@ test('an activation takes the older release folders out of Git and keeps their f
   assert.ok(text.includes(removal[0]));
 
   // The printed commands are the whole setup: after running them and committing, only the active folder is tracked.
-  if (process.platform !== 'win32') stage(dir, next.setup.commands);
-  else { git(dir, 'add', '-A'); git(dir, 'add', '-f', path.join('.hornbook', 'releases', next.id)); git(dir, 'rm', '-r', '--cached', '--', older); }
+  stage(dir, next.setup.commands);
   git(dir, 'commit', '-qm', 'only the active release in Git');
   const tracked = git(dir, 'ls-files', '-z', '.hornbook/releases').split('\0').filter(Boolean);
   assert.ok(tracked.length > 0);

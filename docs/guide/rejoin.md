@@ -1,4 +1,4 @@
-# Bring completed work back from a separate checkout
+# Hornbook guide: bring completed work back from a separate checkout
 
 Use `hb task rejoin` from the shared checkout after integrating code from an isolated copy. The coordinator can return accepted work in one ledger commit while keeping shared decisions. The command leaves the isolated copy alone.
 

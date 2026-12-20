@@ -127,7 +127,7 @@ test('closed lanes are recorded Landings', async (t) => {
   assert.deepEqual(await shown('verdict=blocked'), ['lane-b']);
   assert.deepEqual(await shown('verdict=failed'), ['lane-c']);
   assert.deepEqual(await shown('task=DH-12'), ['lane-a']);
-  assert.match(body, /<b>1 run<\/b> today/, 'the today strip counts the journal only');
+  assert.match(body, /<b>1 delivery run<\/b> today UTC/, 'the today strip counts the journal only');
   // Paging counts the landings: a page of 2 holds the newest landing and the run.
   const paged = await WORKFLOWS_VIEW.route({ project, parts: ['p', 'shop', 'workflows'], query: new URLSearchParams('page=2'), ctx: { ...ctx(), limits: { ...LIMITS, recent: 2 } } });
   assert.deepEqual(rows(paged).map((r) => /data-(?:run|landing)="([^"]+)"/.exec(r)[1]), ['lane-b', 'lane-c']);

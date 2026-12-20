@@ -23,19 +23,17 @@ export function stageStrip(projectKey, list, pile = null) {
   return `<ol class="stage-strip" aria-label="Tasks per stage">${tiles.join('')}</ol>`;
 }
 
-// The strip's light trail (DH-1857): glass tiles, one hairline through the in-flight stages (each bar's track reaches half
-// the gap past its tile, 12 px padding + 1 px border + 4 px, so neighbours meet), chroma bars and the warning colour on the
-// pile-up, its reason wrapping inside the tile rather than widening it; each name is led by its stage-colour dot and each count is in the link colour. A tile is never narrower than its
-// name, a name never breaks, and tiles wrap.
+// Keep each track inside its tile and let long pile-up reasons wrap without widening the column.
 export const STAGE_STRIP_STYLE = `
-.stage-strip{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+.stage-strip{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:var(--space-2)}
+@media(max-width:760px){.stage-strip{row-gap:var(--space-1)}}
 .stage-strip>li{display:flex;flex:1 1 0;min-width:max-content;border-radius:var(--radius)}
 .strip-tile{position:relative;flex:1;display:flex;flex-direction:column;gap:4px;padding:10px 12px 12px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);color:inherit;text-decoration:none;transition:border-color .25s,box-shadow .25s}
 .strip-tile:hover{border-color:color-mix(in srgb,var(--dot) 55%,transparent);box-shadow:var(--glow)}
 .strip-name{display:flex;align-items:center;gap:5px;font-size:var(--text-xs);font-weight:var(--weight-strong);letter-spacing:.06em;color:var(--muted);white-space:nowrap;overflow-wrap:normal}
 .strip-name::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--dot)}
 .strip-count{color:var(--accent);font-family:var(--font-title);font-size:var(--text-xl);font-weight:var(--weight-title);line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.strip-bar{display:block;height:4px;margin:2px -17px 0;padding:0 17px;background:linear-gradient(var(--glass-line),var(--glass-line)) 0 50%/100% 2px no-repeat}
+.strip-bar{display:block;height:4px;margin-top:2px;background:linear-gradient(var(--glass-line),var(--glass-line)) 0 50%/100% 2px no-repeat}
 .strip-bar>span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,transparent,var(--chroma-1) 35%,var(--chroma-2) 70%,var(--chroma-3));box-shadow:0 0 10px color-mix(in srgb,var(--chroma-3) 70%,transparent)}
 .strip-pile{border-color:var(--warn);box-shadow:inset 0 -3px 0 var(--warn),0 10px 28px -14px var(--warn)}
 .strip-pile .strip-bar>span{background:linear-gradient(90deg,transparent,var(--warn) 60%);box-shadow:0 0 10px color-mix(in srgb,var(--warn) 70%,transparent)}

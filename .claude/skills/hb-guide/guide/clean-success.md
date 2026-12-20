@@ -6,6 +6,8 @@ After a batch, compare the space used by successful and failed runs while keepin
 hb clean --completed-worktrees-only
 ```
 
+Cleanup previews and retirement messages show worktree paths with native separators. On Windows, Git may list a checkout as `work/run` while hb shows `work\run`. Branch names keep their forward slashes.
+
 Both this preview and ordinary `hb clean` show counts and estimated bytes. Add `--json` for `estimates.successful` and `estimates.failed`, each with `count` and `bytes`. Each eligible worktree counts once. File sizes exclude the top-level Git metadata and may differ from the disk space actually freed.
 
 - **Successful** means every run using the checkout completed in Archon and passed in hb, with ordinary completion available.

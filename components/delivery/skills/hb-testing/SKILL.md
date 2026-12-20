@@ -10,7 +10,7 @@ Pick the smallest independent check for each risk. Call a function for logic, ex
 - Markdown report or other text or data: inspect each outcome, e.g. compare rendered totals with sources. Keep structural checks like link validation.
 - Wrong target: first see a failing reproduction in the selector or, if launch drops the argument, run the command on two temporary records and assert only the requested one changes.
 
-When two process tests exercise the same branch, ask which failure only each catches. Keep distinct launch coverage and test other inputs in process. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
+When two process tests exercise the same branch, ask what each alone catches. Keep distinct launch coverage and test other inputs in process. Compare measured extra time and writes with project budgets. Label estimates separately. Respect check permissions and all integration and full release gates.
 
 For code and tests:
 
@@ -26,7 +26,7 @@ For code and tests:
 - Wait on an event instead of polling with new processes. Wait for reused locks and name the holder. Count uncleared items as pending. Fail at the deadline naming the missing event. On child output parse errors show status, stdout and stderr.
 - A test's local socket keeps its address short or uses a name without a path, and its listen fails at once with the reason when it cannot open.
 - Size parallel test workers by `HB_HEAVY_WORKERS` where it is set, so checks sharing a machine do not overload it.
-- Split files by concern without shared state. Run whole-tree guards in separate fast files on every build. Register guards reading all files of a kind as readers so any such change selects them in the changed tier.
+- Split files by concern without shared state. Run whole-tree guards in separate fast files on every build. A guard test that reads every file of a kind runs in the changed tier whenever a file of that kind changes. Register it as a reader of that kind.
 - A guard that caps a count per file fails only on growth the change makes: it allows the larger of a recorded allowance and the file's count at the merge base with the integration branch, never the exact count at its own baseline, which goes stale as other work lands. A test of a shared list checks a lower bound, not an exact number.
 - Name each test file the way the project's own test command expects. Give fixtures and helpers a name that command does not run.
 - No network, sleeps or wall-clock time. Inject clocks and fakes. Show load-sensitivity with an injected clock, a stubbed timer or a lowered limit, never with CPU busy loops, stress tools or many parallel suites, and start no more processes than the checks need: real load on a shared machine fails other work.

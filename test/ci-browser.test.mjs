@@ -44,7 +44,7 @@ if (process.platform === 'linux') {
       });
     `;
     const result = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(preload), 'scripts/ci-prepare.mjs'], {
-      env: { ...env, HOME: TEST_TMP, FIXTURE_CHROME: binary, HB_TEST_UI_BROWSER: decoy }, encoding: 'utf8',
+      env: { ...env, HOME: TEST_TMP, FIXTURE_CHROME: binary, HB_TEST_UI_BROWSER: decoy }, encoding: 'utf8', windowsHide: true,
     });
     assert.equal(result.status, 0, result.error?.message ?? result.stderr);
     const values = Object.fromEntries(fs.readFileSync(file, 'utf8').trim().split('\n').map(line => line.split('=')));

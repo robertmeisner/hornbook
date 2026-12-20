@@ -265,8 +265,8 @@ test('a shared hb names its source checkout\'s own command and writes nothing', 
   const before = snap(p, bare);
   const cli = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), 'release', '--bump', 'patch', '--no-push', '--as', ACTOR, '--project', p], { cwd: tmp, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(tmp, 'home') } });
   assert.equal(cli.status, 1);
-  assert.match(cli.stderr, /source checkout must use its own hb; nothing written\. Run: node .*bin\/hb\.mjs.* release --project .*--bump=patch/);
-  assert.ok(cli.stderr.includes(path.join(p, 'bin/hb.mjs')));
+  const own = path.join(p, 'bin/hb.mjs');
+  assert.equal(cli.stderr.trimEnd(), `hb: source checkout must use its own hb; nothing written. Run: node '${own}' release --project '${p}' '--bump=patch' '--no-push' '--as=${ACTOR}'`);
   assert.deepEqual(snap(p, bare), before);
 });
 

@@ -44,8 +44,8 @@ let n = 0;
 // `homes` (null is the legacy base, always there) and programs for `programs`; each home holds a 5000-byte file.
 function fixture(t, { homes = [ACTIVE, OTHER, OLD], programs = [ACTIVE, OTHER, OLD] } = {}) {
   n += 1;
-  const base = path.join(TEST_TMP, `base-${n}`);
-  const hbHome = path.join(TEST_TMP, `hb-home-${n}`);
+  const base = path.join(TEST_TMP, `base [1]+-${n}`);
+  const hbHome = path.join(TEST_TMP, `hb home [1]+-${n}`);
   const home = (v) => (v === LEGACY ? base : path.join(base, 'hornbook-engines', v));
   const tools = path.join(hbHome, '.dev-harness/tools/archon');
   for (const v of homes) {
@@ -60,7 +60,7 @@ function fixture(t, { homes = [ACTIVE, OTHER, OLD], programs = [ACTIVE, OTHER, O
   const { project } = makeProject();
   pin(project, ACTIVE);
   const others = [ACTIVE, OTHER].map((v, i) => {
-    const dir = path.join(TEST_TMP, `other-${n}-${i}`);
+    const dir = path.join(TEST_TMP, `other [1]+-${n}-${i}`);
     pin(dir, v);
     return dir;
   });

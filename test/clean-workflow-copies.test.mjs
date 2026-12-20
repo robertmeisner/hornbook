@@ -36,7 +36,7 @@ let n = 0;
 // A project on the active engine, an Archon base under the test folder (the legacy home) and two versioned homes.
 function fixture(t) {
   n += 1;
-  const base = path.join(TEST_TMP, `base-${n}`);
+  const base = path.join(TEST_TMP, `base [1]+-${n}`);
   const home = (v) => (v ? path.join(base, 'hornbook-engines', v) : base);
   for (const v of [ACTIVE, OLD]) fs.mkdirSync(home(v), { recursive: true });
   setEnv(t, 'ARCHON_HOME', base);

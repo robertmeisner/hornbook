@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { git, importCommits, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { cleanPlan, cleanRemove, formatClean } from '../src/clean.mjs';
+import { cleanPlan, cleanRemove, formatClean, worktrees } from '../src/clean.mjs';
 import { hashFile, walk } from '../src/util.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -17,6 +17,14 @@ const key = (p) => { const r = path.resolve(p); return process.platform === 'win
 // Creates or moves local branches in one git process: [[name, commit or revision], ...].
 const setBranches = (dir, list) => execFileSync('git', ['update-ref', '--stdin'], { cwd: dir, input: list.map(([b, c]) => `update refs/heads/${b} ${c}
 `).join(''), windowsHide: true });
+
+test('Git worktrees use native Windows separators and keep branch slashes', () => {
+  const f = project();
+  const dir = f.wt('run [1]+');
+  git(f.project, 'worktree', 'add', '-q', '-b', 'hb/task/DH-1', dir, 'main');
+  const listed = worktrees(f.project, 'win32');
+  assert.deepEqual(listed.slice(1).map(w => [w.path, w.branch]), [[path.win32.normalize(dir), 'hb/task/DH-1']]);
+});
 
 // Scope 9a: run and task branches in every state.
 function branchesFixture() {

@@ -33,7 +33,7 @@ test('reject incompatible modes and paths before cleanup', () => {
   const f = outcomeFixture();
   for (const args of [[narrow, '--archive'], [narrow, '--records', '--older-than', '1'], [narrow, 'path'], [narrow, '--worktree', 'path'], ['--save-preview'], [narrow, '--save-preview', '--yes']]) {
     const r = hb(f, args);
-    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /usage: hb clean/);
   }
 });

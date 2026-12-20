@@ -870,8 +870,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       }
       // Phase lines go to stderr; per-item remove lines only under --json, as plain --yes prints each item on stdout.
       const progress = (s, item) => { if (!item || opts.json) process.stderr.write(`${s}\n`); };
-      const r = opts.yes ? cleanRemove(project, { archive: opts.archive, progress, print: opts.json ? undefined : (s) => console.log(s) })
-        : { ...cleanPlan(project, { archive: opts.archive, progress }), removed: [], failed: [] };
+      const options = { archive: opts.archive, completedWorktreesOnly: opts['completed-worktrees-only'], progress };
+      const r = opts.yes ? cleanRemove(project, { ...options, print: opts.json ? undefined : (s) => console.log(s) })
+        : { ...cleanPlan(project, options), removed: [], failed: [] };
       if (opts.json) show(r);
       else if (!opts.yes) console.log(formatClean(r));
       if (r.failed.length) process.exitCode = 1;

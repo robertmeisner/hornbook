@@ -31,6 +31,7 @@ function pack(stage) {
   for (const file of files) {
     if (fs.statSync(path.join(pkg, file.path)).size !== file.size) throw Error('incomplete file ' + file.path);
   }
+  execFileSync(process.execPath, ['bin/hb.mjs', '--help'], { cwd: pkg, windowsHide: true });
   return version;
 }
 

@@ -111,7 +111,7 @@ test('completed abandoned attempts free capacity and previous engines count only
   fs.writeFileSync(f('abandoned'), 'logs/' + completed.id + '.jsonl\n');
   const attempt = beginTaskAttempt(p, 'DH-99', completed.workflow_name, completed.user_message, [], f('abandoned'));
   fs.mkdirSync(f('archon/hornbook-engines/previous'), { recursive: true });
-  placeStandIn(f('home/.dev-harness/tools/archon/previous/archon-test'));
+  placeStandIn(f('home/.dev-harness/tools/archon/previous/archon-test.exe'));
   const previous = Array.from({ length: 8 }, (_, i) => row(i + 10));
   const other = row(1);
   const listWith = last => fs.writeFileSync(f('previous'), JSON.stringify([...previous, last]));

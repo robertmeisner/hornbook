@@ -11,7 +11,7 @@ import { workflowLayout } from './names.mjs';
 import { PROVIDER_CLI } from './provider-cli.mjs';
 import { install, verify } from './project.mjs';
 import { releaseProviders, toolInstalled, toolPath } from './tools.mjs';
-import { git, readJson, runAsync, sha256 } from './util.mjs';
+import { git, hashFile, readJson, runAsync, sha256 } from './util.mjs';
 
 // The checks validation runs at once: each is a separate CLI process, and more would only crowd a busy machine.
 const PARALLEL = 4;
@@ -122,7 +122,6 @@ export async function validateRelease(releaseDir, runCommand = runAsync) {
   // the live home and the other engine's store are never opened by the candidate.
   const archonDir = fs.mkdtempSync(path.join(tmp, 'hb-validate-archon-'));
   const archonEnvironment = { ...archonEnv(release), ARCHON_HOME: archonDir };
-  const copies = [];
   const results = [];
   const result = (name, ok, detail = '', cause) => ({ name, ok, detail: String(detail).trim().slice(-600), ...(cause && { cause }) });
   const step = (...args) => results.push(result(...args));
@@ -161,27 +160,32 @@ export async function validateRelease(releaseDir, runCommand = runAsync) {
       else if (toolInstalled('archon', release.tools.archon)) {
         seedProviders(release, archonDir, profiles);
         const bin = toolPath('archon', release.tools.archon);
-        const validateWorkflow = (name, label, cwd = dir) => checks.push(async () => {
+        const validateWorkflow = async (name, label, cwd) => {
           const res = await runCommand(bin, ['validate', 'workflows', name, '--cwd', cwd], { allowFail: true, env: archonEnvironment });
           const clean = res.ok && !/\bWARN(ING)?\b/.test(res.stdout + res.stderr);
           return result(`archon validate ${label}`, clean, clean ? '' : res.stdout + res.stderr);
-        });
-        for (const workflow of Object.keys(release.gates)) validateWorkflow(workflow, workflow);
-        // Each variant is validated with the pinned engine in its own copy of the disposable project, under its own
-        // profile name, so a render that fails the engine's check names the profile rather than the conventional
-        // workflow, and no other check sees its file. The copies are made before any check starts.
+        };
+        for (const workflow of Object.keys(release.gates)) checks.push(() => validateWorkflow(workflow, workflow, dir));
+        // A worker owns the entire copy until its command settles. Queued variants hold only metadata.
         for (const profile of profiles?.profiles ?? []) {
-          for (const workflow of Object.keys(profile.variants ?? {})) {
+          for (const [workflow, hash] of Object.entries(profile.variants ?? {})) {
             const label = `${profile.id}/${workflow}`;
-            try {
-              const copy = fs.mkdtempSync(path.join(tmp, 'hb-validate-variant-'));
-              copies.push(copy);
-              fs.cpSync(dir, copy, { recursive: true });
-              const target = path.join(copy, workflowLayout(copy).installed, workflow, `${workflow}.yaml`);
-              fs.accessSync(target);
-              fs.copyFileSync(path.join(releaseDir, 'provider-profiles', profile.id, `${workflow}.yaml`), target);
-              validateWorkflow(workflow, label, copy);
-            } catch (err) { fixed(`archon validate ${label}`, false, err.message); }
+            checks.push(async () => {
+              let copy;
+              try {
+                copy = fs.mkdtempSync(path.join(tmp, 'hb-validate-variant-'));
+                fs.cpSync(dir, copy, { recursive: true });
+                const target = path.join(copy, workflowLayout(copy).installed, workflow, `${workflow}.yaml`);
+                fs.accessSync(target);
+                fs.copyFileSync(path.join(releaseDir, 'provider-profiles', profile.id, `${workflow}.yaml`), target);
+                if (hashFile(target) !== hash) throw new Error('variant differs from its recorded bytes');
+                return await validateWorkflow(workflow, label, copy);
+              } catch (err) {
+                return result(`archon validate ${label}`, false, err.message);
+              } finally {
+                if (copy) fs.rmSync(copy, { recursive: true, force: true });
+              }
+            });
           }
         }
       } else fixed('archon validate', false, release.components?.archon?.enabled === false ? ARCHON_DISABLED : 'Archon is not installed; run hb tools');
@@ -198,7 +202,6 @@ export async function validateRelease(releaseDir, runCommand = runAsync) {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(archonDir, { recursive: true, force: true });
-    for (const copy of copies) fs.rmSync(copy, { recursive: true, force: true });
   }
   return { release: release.id, ok: results.every((r) => r.ok), results };
 }

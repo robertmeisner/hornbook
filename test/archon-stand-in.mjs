@@ -256,7 +256,7 @@ if (process.argv.includes('--supervise')) {
       const sock = require('net').connect(${JSON.stringify(PIPE)});
       if (!has('run.nohello')) sock.write(JSON.stringify({ role: 'run', ...record }) + '\\n');
       if (has('run.exits')) sock.end(() => process.exit(0));
-      else sock.on('data', () => { if (has('complete.on.signal')) { set(runId, 'completed'); sock.end(() => process.exit(0)); } else fs.writeSync(1, split ? line.slice(20) : 'run log ' + line); });
+      else sock.on('data', () => { if (has('complete.on.signal')) { if (has('complete.refused')) fs.renameSync = () => { throw new Error('EPERM: injected refusal of the completion rename'); }; set(runId, 'completed'); sock.end(() => process.exit(0)); } else fs.writeSync(1, split ? line.slice(20) : 'run log ' + line); });
     });
     // The arguments name no script: Node is kept from loading one, and the open connection keeps the run alive.
     require('module').runMain = () => {};

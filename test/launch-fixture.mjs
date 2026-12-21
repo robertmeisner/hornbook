@@ -9,7 +9,7 @@ import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflow
 import { placeStandIn } from './stand-in-binary.mjs';
 
 export function launchMarkers(name) {
-  const file = String(name);
+  const file = String(name).replaceAll('\\', '/');
   return {
     binary: file.includes('/tools/archon/'),
     lock: file.endsWith('/delivery.lock'),
@@ -150,7 +150,8 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
     fs.cpSync(dir, f('side/.harness/releases/test'), { recursive: true });
     return f('side');
   };
-  const shim = f('engine.cjs');
+  const shim = f('launch engine.cjs');
+  const nodeOptions = '--require=' + JSON.stringify(shim);
   fs.writeFileSync(shim, launchMarkers.toString() + '\n(' + engine.toString() + ')(' + JSON.stringify(root) + ')');
   const mark = name => fs.writeFileSync(f(name), '');
   const wait = (name, signal) => new Promise((resolve, reject) => {
@@ -166,7 +167,7 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
     const id = 'DH-' + i;
     const args = ['run', build ? 'hornbook-task' : 'hornbook-groom', ...(positional ? [id] : ['--task', id]), '--as', 'codex:w1', '--detach'];
     const child = spawn(process.execPath, [path.join(cli, 'bin/hb.mjs'), ...args], { cwd, windowsHide: true,
-      env: { ...process.env, HB_HOME: home, ARCHON_HOME: f('archon'), TEST_TASK: id, NODE_OPTIONS: '--require=' + shim, ...env } });
+      env: { ...process.env, HB_HOME: home, ARCHON_HOME: f('archon'), TEST_TASK: id, NODE_OPTIONS: nodeOptions, ...env } });
     let out = '', stdout = '';
     child.stdout.on('data', d => { stdout += d; });
     for (const stream of [child.stdout, child.stderr]) stream.on('data', d => { out += d; });
@@ -194,5 +195,5 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
     for (const name of fs.readdirSync(root).filter(n => /^(row|pending)-/.test(n))) await wait('done-' + name.split('-').slice(1).join('-'));
     fs.rmSync(root, { recursive: true, force: true });
   });
-  return { p, f, host: () => host, start, wait, publish, linked, activate, commit, mark };
+  return { p, f, shim, nodeOptions, host: () => host, start, wait, publish, linked, activate, commit, mark };
 }

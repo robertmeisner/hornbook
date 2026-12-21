@@ -68,10 +68,10 @@ function engine(real, guess, print) {
 }
 
 async function exercise(t, print) {
-  const { f, p, mark, wait } = fixture(t, 0);
+  const { f, p, mark, wait, shim, nodeOptions } = fixture(t, 0);
   const real = randomUUID(), guess = randomUUID();
-  fs.writeFileSync(f('engine.cjs'), `(${engine})('${real}', '${guess}', ${print})`);
-  const env = { HB_HOME: f('home'), ARCHON_HOME: f('archon'), NODE_OPTIONS: '--require=' + f('engine.cjs') };
+  fs.writeFileSync(shim, `(${engine})('${real}', '${guess}', ${print})`);
+  const env = { HB_HOME: f('home'), ARCHON_HOME: f('archon'), NODE_OPTIONS: nodeOptions };
   const old = { ...process.env };
   Object.assign(process.env, env);
   try {

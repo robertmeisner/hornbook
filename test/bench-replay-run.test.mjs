@@ -25,7 +25,7 @@ const MUL_TEST = check("import { mul } from '../src/mul.mjs';\nassert.equal(mul(
 // The held-back files: one the accepted change adds, one it changes.
 const HELD = ['test/add.test.mjs', 'test/mul.test.mjs'];
 
-const BIN = standInBin();
+import { placeStandIn } from './stand-in-binary.mjs';
 
 function commit(project, files) {
   for (const [f, text] of Object.entries(files)) {
@@ -59,12 +59,15 @@ const fixture = () => shared ??= (() => {
 })();
 
 // The stand-ins start with `#!/usr/bin/env node`; under Bun process.execPath is Bun, whose folder holds no node.
-const PATH = [BIN, path.dirname(runtimeFakes.nodeProgram()), '/usr/bin', '/bin'].join(path.delimiter);
-function hb(args, { out = tmp(), fix = { harness: { 'src/add.mjs': ADD_FIX } } } = {}) {
+function replayEnv(parent = process.env, claude = true) {
+  const PATH = [standInBin(claude), path.dirname(runtimeFakes.nodeProgram()), '/usr/bin', '/bin'].join(path.delimiter);
+  return { ...parent, PATH, HOME: tmp(), HB_CLAUDE_CONFIG_DIR: tmp(), HB_FETCH_WINDOW: '0' };
+}
+function hb(args, { out = tmp(), env = replayEnv(), fix = { harness: { 'src/add.mjs': ADD_FIX } } } = {}) {
   const res = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'bench-replay', 'run', '--project', fixture().project, ...args], {
     encoding: 'utf8', windowsHide: true,
     env: {
-      ...process.env, PATH, HOME: tmp(), HB_CLAUDE_CONFIG_DIR: tmp(), HB_FETCH_WINDOW: '0',
+      ...env,
       HB_REPLAY_FIXTURE_OUT: out, HB_REPLAY_FIXTURE_FIX: JSON.stringify(fix), HB_REPLAY_FIXTURE_HELD: JSON.stringify(HELD),
     },
   });
@@ -162,4 +165,31 @@ test('resume and approval: a finished instance is not started again; more than 2
   assert.ok(resumed.calls.length > 0);
   assert.ok(resumed.calls.every((c) => c.cwd.includes(`${path.sep}DH-2${path.sep}`)), JSON.stringify(resumed.calls.map((c) => c.cwd)));
   assert.deepEqual(fs.readdirSync(path.join(work, 'cards')).sort(), ['DH-1-direct.json', 'DH-1-harness.json', 'DH-2-direct.json', 'DH-2-harness.json']);
+});
+
+test('missing private claude leaves the direct arm unresolved without reaching a parent decoy', () => {
+  const decoy = tmp();
+  const log = path.join(decoy, 'called');
+  if (process.platform === 'win32') placeStandIn(path.join(decoy, 'claude.exe'));
+  else fs.symlinkSync(runtimeFakes.nodeProgram(), path.join(decoy, 'claude'));
+  const parent = { PATH: decoy, Path: decoy, SystemRoot: process.env.SystemRoot };
+  const probe = (env, cwd, file) => spawnSync('claude', ['-e', "require('node:fs').writeFileSync(process.argv[1], 'called')", file],
+    { env, cwd, encoding: 'utf8', windowsHide: true });
+  const proof = path.join(decoy, 'proof');
+  const found = probe(parent, tmp(), proof);
+  assert.equal(found.status, 0, found.error?.message ?? found.stderr);
+  assert.equal(fs.readFileSync(proof, 'utf8'), 'called');
+
+  const work = workDir();
+  const env = replayEnv(parent, false);
+  const out = tmp();
+  const res = hb(['--set', fixture().two, '--work', work, '--model', 'claude/replay-model', '--batch', '1'], { env, out });
+  assert.equal(res.status, 0, res.stderr + res.stdout);
+  const cwd = path.join(work, 'DH-1', 'direct');
+  assert.ok(fs.statSync(cwd).isDirectory());
+  const missing = probe({ ...env, HB_REPLAY_FIXTURE_OUT: out, HB_REPLAY_FIXTURE_HELD: '[]' }, cwd, log);
+  assert.equal(missing.error?.code, 'ENOENT', missing.stderr);
+  assert.match(res.stdout + res.stderr, /DH-1: direct arm unresolved/);
+  assert.equal(card(work, 'DH-1', 'direct').solved, false);
+  assert.equal(fs.existsSync(log), false);
 });

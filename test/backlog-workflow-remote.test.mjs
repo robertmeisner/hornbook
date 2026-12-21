@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { clone, git, ledgerTip, makeProject, makeReady, refine, run, task, writeJsonFile } from './backlog-helpers.mjs';
+import { clone, git, ledgerTip, makeProject, makeReady, refine, run, snapshot, task, writeJsonFile } from './backlog-helpers.mjs';
 import { clearRefs, fetchLedger, git as ledgerGit, refs, setGitSpawn } from '../components/backlog/lib/ledger.mjs';
 import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { thisHb } from '../src/changes.mjs';
@@ -20,16 +20,17 @@ const manifest = { name: 'routing-fixture', version: '1.0.0', checks: 'none', wo
 const hb = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
 const absent = (dir, ref) => assert.equal(git(dir, 'for-each-ref', '--format=%(refname)', ref), '');
 
-function fixture() {
+const fixture = () => snapshot('workflow remotes', () => {
   const { root, project, remote: publicRepo } = makeProject();
   const privateRepo = path.join(root, 'private.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', privateRepo);
   git(privateRepo, 'config', 'receive.autoGc', 'false');
-  git(project, 'remote', 'add', REMOTE, privateRepo);
+  // Keep the URL unquoted in Git config so snapshot can relocate it on Windows.
+  git(project, 'remote', 'add', REMOTE, privateRepo.split(path.sep).join('/'));
   git(project, 'push', '-q', REMOTE, 'main');
   writeJsonFile(project, 'hornbook.json', manifest);
   return { root, project, publicRepo, privateRepo };
-}
+});
 
 const init = (project) => task(project, ['init', '--prefix', 'DH', '--json'], COORD);
 const addTask = (project) => task(project, ['new', 'Private task', '--json'], COORD);
@@ -43,6 +44,28 @@ function trace(root, name) {
       .filter((line) => /run_command:.*git-(?:receive|upload)-pack/.test(line)),
   };
 }
+
+test('workflow copies fetch and push only inside their own roots', () => {
+  const first = fixture();
+  const second = fixture();
+  assert.notEqual(first.root, second.root);
+  for (const { root, project, publicRepo, privateRepo } of [first, second]) {
+    assert.equal(path.dirname(project), root);
+    assert.notEqual(publicRepo, privateRepo);
+    for (const [name, repo] of [['origin', publicRepo], [REMOTE, privateRepo]]) {
+      assert.equal(path.dirname(repo), root);
+      assert.equal(path.normalize(git(project, 'remote', 'get-url', '--all', name)), repo);
+      assert.equal(path.normalize(git(project, 'remote', 'get-url', '--push', '--all', name)), repo);
+    }
+  }
+
+  const probe = 'refs/heads/copy-probe';
+  git(first.project, 'push', '-q', REMOTE, `main:${probe}`);
+  assert.equal(git(first.privateRepo, 'rev-parse', probe), git(first.project, 'rev-parse', 'main'));
+  absent(first.publicRepo, probe);
+  absent(second.privateRepo, probe);
+  absent(second.publicRepo, probe);
+});
 
 test('a private fetch with an effective public push destination refuses before any endpoint contact', () => {
   const { root, project, privateRepo, publicRepo } = fixture();

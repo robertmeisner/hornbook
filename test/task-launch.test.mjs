@@ -9,7 +9,26 @@ import { appendRunsLine, checkBuildCapacity, resolveTaskLaunch } from '../src/ar
 import path from 'node:path';
 import { TEST_TMP } from './temp-root.mjs';
 import { acquireWaiting, acquireDeliveryLock, lockProcess, lockRecord, beginTaskAttempt, handoffTaskAttempt, takeTaskLaunchLock } from '../src/task-launch.mjs';
-import { fixture } from './launch-fixture.mjs';
+import { fixture, removeLaunchRoot } from './launch-fixture.mjs';
+
+test('launch cleanup retries handle locks only and surfaces persistent errors', async () => {
+  let waits = 0;
+  const pause = ms => { assert.equal(ms, 50); waits++; };
+  const remove = (root, options) => {
+    assert.equal(root, 'fixture');
+    assert.deepEqual(options, { recursive: true, force: true });
+    const code = ['EBUSY', 'EPERM', 'ENOTEMPTY'][waits];
+    if (code) throw Object.assign(new Error(code), { code });
+  };
+  await removeLaunchRoot('fixture', remove, pause);
+  assert.equal(waits, 3);
+  for (const code of ['EIO', 'EBUSY']) {
+    waits = 0;
+    const failure = Object.assign(new Error(code), { code });
+    await assert.rejects(removeLaunchRoot('fixture', () => { throw failure; }, pause), error => error === failure);
+    assert.equal(waits, code === 'EIO' ? 0 : 10);
+  }
+});
 
 test('linked grooms overlap before listing and restore the public ref', async t => {
   const { p, f, start, linked, mark, publish } = fixture(t, 2, { privateRoute: true });

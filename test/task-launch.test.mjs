@@ -57,7 +57,7 @@ test('linked grooms overlap before listing and restore the public ref', async t 
 
 const deferral = /^hb: launch deferred: parallel\.max 10 reached \(10 builds active or starting\); retry when a place opens$/m;
 
-// Eight settled builds are active rows and one real starter stays pending, so only four CLI clients wait at once.
+// Eight settled builds are active rows and one real starter stays pending: four CLI clients wait at once, not twelve (DH-2607).
 test('last place admits one of three contenders beside a pending launch and active builds', async t => {
   const { p, f, start, publish } = fixture(t, 4);
   for (let i = 5; i <= 12; i++) {

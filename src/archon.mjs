@@ -531,7 +531,7 @@ export function runDetailAt(project, runId, home) {
   return withArchonHome({ home, bin: engineBinFor(project, version) }, () => archonJson(project, ['workflow', 'get', runId, '--verbose']));
 }
 
-export async function installTools(project, { exec = run, onProvider = () => {}, announce = (line) => console.error(line), size = toolSize } = {}) {
+export async function installTools(project, { validationOnly = false, exec = run, onProvider = () => {}, announce = (line) => console.error(line), size = toolSize } = {}) {
   const release = activeRelease(project);
   // Say what a first run will download, and where, before the first byte is fetched: a new project should not look
   // like a hang. Installed tools say nothing, and the announcements go to stderr so stdout stays machine-readable.
@@ -539,7 +539,7 @@ export async function installTools(project, { exec = run, onProvider = () => {},
   await announceDownloads(tools, announce, size);
   const done = {};
   for (const [name, tool] of tools) done[name] = await installTool(name, tool);
-  if (done.archon) registerProviders(project, release, release.tools.archon.version, done.archon, exec, onProvider, announce);
+  if (done.archon && !validationOnly) registerProviders(project, release, release.tools.archon.version, done.archon, exec, onProvider, announce);
   return done;
 }
 

@@ -31,7 +31,7 @@ export const HELP = {
   'bench-replay': 'hb bench-replay select [--source tests|landed] [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json] | hb bench-replay validate --set <replay-set.json> [--task <id>] [--json] | hb bench-replay grade --set <replay-set.json> --task <id> --worktree <dir> [--json] | hb bench-replay run --set <replay-set.json> --work <dir> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--cross-class] [--batch <k>] [--resume] [--approved <text>] [--json] | hb bench-replay run --plan --set <replay-set.json> [--arms <arms.json>] [--model <provider>/<model>] [--effort <level>] [--cross-class] [--json] (size, setups and estimated cost; starts nothing) | hb bench-replay report --work <dir> [--json]',
   report: 'hb report [--since <iso>] [--now <iso>] [--json] | hb report --flow [--per-task] [--since <iso>] [--now <iso>] [--json]',
   clean: 'hb clean [--archive] [--yes] [--json] | hb clean --completed-worktrees-only [--save-preview | --yes] [--json] | hb clean --records --older-than <days> [--yes] [--json]',
-  tools: 'hb tools [--ref <ref>]',
+  tools: 'hb tools [--ref <ref> | --validation-only]',
   sync: 'hb sync',
   component: 'hb component add|remove|enable|disable|set ...',
   recover: 'hb recover delivery-lock --as host:name [--expect-lock <preview-token> --confirm-inactive-everywhere] | hb recover run-journal --as host:name [--expect-journal <token> --confirm-reconciled --confirm-inactive-everywhere]',

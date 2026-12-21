@@ -881,6 +881,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     },
     async tools() {
       await recoverRelease(project);
+      if (opts['validation-only']) {
+        const tools = await installTools(project, { validationOnly: true });
+        return show({ mode: 'validation-only', providers: 'skipped', tools });
+      }
       // --ref: the tool versions a ref's lock pins, for a pin upgrade that waits for its download (DH-1901); activates nothing.
       show(opts.ref === undefined ? await installTools(project) : await installRefTools(project, opts.ref, { release: activeRelease(project) }));
     },

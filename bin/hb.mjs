@@ -137,7 +137,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     list each run of a DONE or CLOSED task whose passed, blocked or interrupted verdict is that old, with its size;
     --yes packs each into .hornbook/records-archive/<run-id>.tar.gz with a line in index.jsonl, then removes its
     Archon artifacts, Archon log and launch log; tar -xzf restores them
-  tools [--ref <ref>]                   install pinned tools for the active release, or the versions <ref>'s lock pins
+  tools [--ref <ref> | --validation-only]  install active or ref pins. For isolated active-release checks, --validation-only skips provider registration. Run plain hb tools before runs
   sync                                  tools plus machine-local entries, for a fresh clone
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
   component remove|enable|disable <id>
@@ -375,7 +375,7 @@ try {
   const options = {
     'expect-journal': { type: 'string' }, 'confirm-reconciled': { type: 'boolean' },
     'expect-lock': { type: 'string' }, 'confirm-inactive-everywhere': { type: 'boolean' },
-    version: { type: 'boolean' },
+    version: { type: 'boolean' }, 'validation-only': { type: 'boolean' },
     days: { type: 'string' }, end: { type: 'string' }, until: { type: 'string' }, by: { type: 'string' }, change: { type: 'string' }, 'window-days': { type: 'string' }, view: { type: 'string' }, step: { type: 'string' }, class: { type: 'string' }, project: { type: 'string', multiple: true }, bump: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
     locked: { type: 'boolean' }, 'no-activate': { type: 'boolean' }, 'no-push': { type: 'boolean' }, 'accept-release-commands': { type: 'boolean' }, 'accept-replay': { type: 'string' }, 'no-fetch': { type: 'boolean' }, to: { type: 'string' }, branch: { type: 'string' }, 'no-worktree': { type: 'boolean' }, claimed: { type: 'boolean' },
     detach: { type: 'boolean' }, cancel: { type: 'string' }, wait: { type: 'string' }, resume: { type: 'string' }, adopt: { type: 'string' }, answer: { type: 'string' }, 'recover-launch': { type: 'string' }, retire: { type: 'string' }, park: { type: 'string' }, reason: { type: 'string' }, since: { type: 'string' }, now: { type: 'string' }, ref: { type: 'string' },
@@ -415,6 +415,8 @@ try {
   if (opts.urgent !== undefined && positionals[0] !== 'cut') throw new Error("unknown option '--urgent'");
   if (opts.tap !== undefined && (positionals[0] !== 'ui' || positionals[1] !== 'inspect')) throw new Error("unknown option '--tap'");
   if (opts.source !== undefined && positionals[0] !== 'bench-replay') throw new Error("unknown option '--source'");
+  if (opts['validation-only'] && positionals[0] !== 'tools') throw new Error("unknown option '--validation-only'");
+  if (opts['validation-only'] && opts.ref !== undefined) throw new Error('--validation-only cannot be combined with --ref');
   if (opts.domain && positionals[0] !== 'validate') throw new Error("unknown option '--domain'");
   if (opts['dry-run'] && positionals[0] !== 'build') throw new Error("unknown option '--dry-run'");
   if (opts['dry-run'] && opts.bump !== undefined) throw new Error('--dry-run takes no --bump: a dry run never changes the version');

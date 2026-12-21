@@ -36,7 +36,12 @@ export function localOrientationGate(projectDir, name, rest, flags, called, pers
   try { active = metricProject ? metricProject.active : readActive(projectDir); } catch { return; }
   if (!active?.release) return;
   // Version and help only read the identity cache (DH-2260); startup never writes it either.
-  const me = probeIdentity ? probeIdentity() : metricProject ? metricProject.identity() : thisHb({ writeCache: !['startup', 'version', 'help'].includes(name) && !flags.help });
+  const finish = me => checkOrientation(projectDir, name, rest, flags, session, active, metricProject, me);
+  if (probeIdentity) return probeIdentity().then(me => withLocalGit(() => finish(me)));
+  return finish(metricProject ? metricProject.identity() : thisHb({ writeCache: !['startup', 'version', 'help'].includes(name) && !flags.help }));
+}
+
+function checkOrientation(projectDir, name, rest, flags, session, active, metricProject, me) {
   if (!metricProject && name !== 'startup') {
     const listError = touchProject(projectDir, { me });
     if (listError) console.error(`hb: ${listError}; the command goes on`);

@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { git, hashFile, readJson, sha256, storeDir, treeHash, walk, writeJsonAtomic } from './util.mjs';
+import { git, hashBytes, hashFile, readJson, sha256, storeDir, treeHash, walk, writeJsonAtomic } from './util.mjs';
 
 // In a Bun-compiled hb (scripts/build-hb-binary.mjs) every module's import.meta.url is the binary's entry under /$bunfs
 // (B:/~BUN on Windows, where the URL carries the tilde encoded as file:///B:/%7EBUN/), so hb's own files, the scripts it
@@ -71,7 +71,27 @@ function compute({ writeCache, files }) {
   const clean = head.ok && git(builderRoot, ...statusCommand, '--porcelain', '--', ...CODE).stdout.trim() === '';
   // Only the SOURCE paths this checkout holds: a builder without docs/guide/ has no HEAD:docs/guide id to ask for.
   const ids = tracked ? git(builderRoot, 'rev-parse', ...SOURCE.filter((p) => fs.existsSync(path.join(builderRoot, p))).map((p) => `HEAD:${p}`)) : null;
+  // Finish Git synchronously inside the caller's local Git context. Only the probe awaits file I/O.
+  const revision = clean ? head.stdout.trim() : null;
+  const source = ids?.ok ? `git:${sha256(ids.stdout)}` : null;
+  if (files && !writeCache) return probeDigests(files).then(digests => assemble(files, revision, source, digests));
+  return assemble(files, revision, source, new Map());
+}
+
+async function probeDigests(files) {
   const digests = new Map();
+  const pending = files.values();
+  async function readNext() {
+    for (const relative of pending) {
+      const file = path.join(builderRoot, relative);
+      digests.set(file, hashBytes(await fs.promises.readFile(file)));
+    }
+  }
+  await Promise.all(Array.from({ length: 4 }, readNext));
+  return digests;
+}
+
+function assemble(files, revision, source, digests) {
   const digest = file => {
     if (!digests.has(file)) digests.set(file, hashFile(file));
     return digests.get(file);
@@ -84,9 +104,9 @@ function compute({ writeCache, files }) {
   const sourceContent = treeHash(builderRoot, files ?? listed(SOURCE), digest);
   return {
     version, fingerprint, hostFingerprint,
-    revision: clean ? head.stdout.trim() : null,
+    revision,
     sourceContent,
-    source: ids?.ok ? `git:${sha256(ids.stdout)}` : `files:${sourceContent}`,
+    source: source ?? `files:${sourceContent}`,
   };
 }
 
@@ -109,9 +129,11 @@ export function builderIdentity({ writeCache = true, probe = false } = {}) {
   try { cache = readJson(file, {}); } catch { cache = {}; }
   const hit = cache[builderRoot];
   // A one-shot, read-only worker with no cache entry has nothing to compare a stamp with.
-  if (probe && !writeCache && !hit) return compute({ writeCache, files });
-  stamp ??= stampOf();
-  const identity = hit?.stamp === stamp && hit.identity?.version && hit.identity.source && hit.identity.sourceContent ? hit.identity : compute({ writeCache, files: probe ? files : undefined });
+  const readOnlyProbe = probe && !writeCache;
+  if (!readOnlyProbe || hit) stamp ??= stampOf();
+  const valid = hit && hit.stamp === stamp && hit.identity?.version && hit.identity.source && hit.identity.sourceContent;
+  if (readOnlyProbe && !valid) return compute({ writeCache, files });
+  const identity = valid ? hit.identity : compute({ writeCache, files: probe ? files : undefined });
   if (writeCache && identity !== hit?.identity) {
     try { fs.mkdirSync(path.dirname(file), { recursive: true }); writeJsonAtomic(file, { ...cache, [builderRoot]: { stamp, identity } }); } catch { /* the next process computes it again */ }
   }

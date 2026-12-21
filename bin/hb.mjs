@@ -473,7 +473,7 @@ const asked = opts.help || cmd === 'help';
 // A plain Windows version probe needs one fresh identity for both orientation and output.
 const versionProbe = process.env.HB_VERSION_PROBE === '1' && process.argv.length === 3 && cmd === 'version';
 let probeBuilder;
-const probeIdentity = () => probeBuilder ??= builderIdentity({ writeCache: false, probe: true });
+const probeIdentity = async () => probeBuilder ??= builderIdentity({ writeCache: false, probe: true });
 const main = cmd && !asked && !versionProbe ? await import('./hb-main.mjs') : null;
 if (main && opts.startup !== undefined) {
   try {
@@ -494,6 +494,7 @@ if (!metricsRead) {
     const staged = !globalCommand && !opts.help;
     if (staged) guardStagedGitContext();
     invocationGate = orientationGate(project, cmd, args, opts, process.argv.slice(2), noHarnessProject(project), versionProbe ? probeIdentity : undefined);
+    if (versionProbe) await invocationGate;
     if (staged) {
       const projects = cmd === 'ui' && namedProjects.length ? namedProjects.map((dir) => path.resolve(dir)) : [project];
       const writesRefs = cmd === 'deliver' || (cmd === 'lane' && args[0] === 'land') || (cmd === 'clean' && opts.yes) || (cmd === 'uninstall' && opts.all && opts.yes);
@@ -510,7 +511,7 @@ if (!main) {
       if (opts['ignore-unreadable-runs']) throw new Error('--ignore-unreadable-runs applies only to hb apply, upgrade, install, activate and rollback');
       if (versionProbe) {
         const activeHarness = readJson(statePath(project, 'active.json'), { release: null }).release;
-        console.log(JSON.stringify({ builder: probeIdentity(), activeHarness }, null, 2));
+        console.log(JSON.stringify({ builder: await probeIdentity(), activeHarness }, null, 2));
       } else printVersion();
     } catch (err) {
       console.error(`hb: ${err.message}`);

@@ -49,7 +49,7 @@ const fixture = () => shared ??= (() => {
   });
   const setOf = (ids) => {
     const file = path.join(tmp(), 'set.json');
-    fs.writeFileSync(file, JSON.stringify({ tasks: ids.map((id) => ({ id, title: `Task ${id}`, baseline, accepted, tests: HELD, size: 'M', kind: 'code' })) }));
+    fs.writeFileSync(file, JSON.stringify({ tasks: ids.map((id) => ({ id, title: `Task "${id}" & %PATH%`, baseline, accepted, tests: HELD, size: 'M', kind: 'code' })) }));
     return file;
   };
   return { project, baseline, two: setOf(['DH-1', 'DH-2']), three: setOf(['DH-1', 'DH-2', 'DH-3']) };
@@ -94,6 +94,8 @@ test('start state: each arm starts at the baseline without the held-back changes
   const prompt = fs.readFileSync(path.join(out, 'claude-prompt.txt'), 'utf8');
   const description = /<!-- SECTION:DESCRIPTION:BEGIN -->\n([\s\S]*?)\n<!-- SECTION:DESCRIPTION:END -->/.exec(fs.readFileSync(path.join(out, 'hb-task.md'), 'utf8'))[1];
   assert.equal(description, prompt);
+  const created = calls.find(c => c.prog === 'hb' && c.argv[0] === 'task' && c.argv[1] === 'new');
+  assert.equal(created.argv[2], 'DH-1: Task "DH-1" & %PATH%');
   assert.equal(calls.find(c => c.prog === 'claude').argv.at(-1), prompt);
   const shown = task(project, ['show', 'DH-1', '--json']);
   const { replayText } = await import('../src/bench-replay-run.mjs');
@@ -175,11 +177,31 @@ test('missing private claude leaves the direct arm unresolved without reaching a
 
   const work = workDir();
   const env = replayEnv(parent, false);
+  assert.deepEqual(Object.keys(env).filter(key => key.toLowerCase() === 'path'), ['PATH']);
+  // Observe the actual direct launch too. A Node decoy can reject Claude flags before evaluating any script.
+  const observer = path.join(tmp(), 'observe.mjs');
+  const launch = path.join(decoy, 'launch.json');
+  fs.writeFileSync(observer, `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const child = process.getBuiltinModule('node:child_process');
+    const spawn = child.spawnSync;
+    child.spawnSync = (file, args, options) => {
+      const result = spawn(file, args, options);
+      if (file === 'claude') fs.writeFileSync(${JSON.stringify(launch)}, JSON.stringify({
+        cwd: options.cwd, code: result.error?.code, path: options.env.PATH
+      }));
+      return result;
+    };
+    syncBuiltinESMExports();
+  `);
+  Object.assign(env, runtimeFakes.preloadEnv(observer, env));
   const out = tmp();
   const res = hb(['--set', fixture().two, '--work', work, '--model', 'claude/replay-model', '--batch', '1'], { env, out });
   assert.equal(res.status, 0, res.stderr + res.stdout);
   const cwd = path.join(work, 'DH-1', 'direct');
   assert.ok(fs.statSync(cwd).isDirectory());
+  assert.deepEqual(JSON.parse(fs.readFileSync(launch, 'utf8')), { cwd, code: 'ENOENT', path: env.PATH });
   const missing = probe({ ...env, HB_REPLAY_FIXTURE_OUT: out, HB_REPLAY_FIXTURE_HELD: '[]' }, cwd, log);
   assert.equal(missing.error?.code, 'ENOENT', missing.stderr);
   assert.match(res.stdout + res.stderr, /DH-1: direct arm unresolved/);

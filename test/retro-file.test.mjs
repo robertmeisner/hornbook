@@ -86,7 +86,9 @@ test('bug: --file files one idea task labelled hb-bug with the whole draft, and 
   const bin = tmp(), log = path.join(bin, 'gh.log');
   fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\necho "$@" >> "${log}"\nexit 1\n`, { mode: 0o755 });
   const PATH = `${bin}${path.delimiter}${process.env.PATH}`;
-  assert.equal(spawnSync('gh', ['probe'], { env: { ...process.env, PATH }, windowsHide: true }).status, 1);
+  const probe = { ...process.env, PATH };
+  assert.ok(probe.PATH === bin, 'the gh probe must search only the fixture directory');
+  assert.equal(spawnSync('gh', ['probe'], { env: probe, cwd: bin, windowsHide: true }).status, 1);
   assert.equal(fs.readFileSync(log, 'utf8'), 'probe\n');
   fs.rmSync(log);
   const saved = process.env.PATH;

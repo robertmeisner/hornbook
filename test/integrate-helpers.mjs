@@ -9,6 +9,8 @@ import { advance, commitOnTaskBranch, fixedFile, git, makeReady, setup, sharedSn
 import { checkRun, runWorkflow } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { hashFile } from '../src/util.mjs';
+import './archon-stand-in.mjs'; // Under Bun, makes hb's supervisor load the shim below (DH-1911).
+import { startTimeOf } from './started-pid.mjs';
 import { installWorkflows, ledgerFiles, legacyWorkflow, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
@@ -28,7 +30,16 @@ const archon = path.join(home, '.dev-harness/tools/archon/test', path.basename(p
 fs.mkdirSync(path.dirname(archon), { recursive: true });
 placeStandIn(archon);
 const shim = path.join(home, 'shim.cjs');
-fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) require(${JSON.stringify(path.join(ROOT, 'test/fixtures/integrate/fake-archon.cjs'))});\n`);
+// hb's detached supervisor loads the shim too: it records itself before it runs, and a hold file keeps it at its exit
+// (DH-2610). Windows starts it as the test's own child, so no start time is read there (that costs a PowerShell start).
+fs.writeFileSync(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) require(${JSON.stringify(path.join(ROOT, 'test/fixtures/integrate/fake-archon.cjs'))});
+else if (process.argv.includes('--supervise')) {
+  const fs = require('fs'), path = require('path'), state = process.env.FAKE_ARCHON_STATE, hold = path.join(state, 'supervisor.hold');
+  const startTime = process.platform === 'win32' ? null : require(${JSON.stringify(path.join(ROOT, 'test/started-pid.mjs'))}).startTimeOf(process.pid);
+  fs.writeFileSync(path.join(state, 'supervisor-' + process.pid + '.json'), JSON.stringify({ pid: process.pid, startTime }));
+  process.on('exit', () => { for (let i = 0; i < 1200 && fs.existsSync(hold); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); });
+}
+`);
 
 // The traits of the DH-2 batch, not its content: a task branch with several commits, a merge of a sibling task branch
 // (DH-2 merged its sibling branches four times) and an activation-style change to a root file (its release commits).
@@ -119,6 +130,8 @@ process.exit(!fs.existsSync(${JSON.stringify(delivery ? 'docs/change.md' : lines
 const KEY_SOURCES = () => [import.meta.filename, path.join(ROOT, 'test/release-fixture.mjs'), path.join(ROOT, 'test/fixtures/legacy-review-workflow.yaml'), { text: JSON.stringify(builderIdentity()) }];
 export const fixture = (opts = {}) => sharedSnapshot(`integrate ${createHash('sha256').update(JSON.stringify(opts)).digest('hex').slice(0, 12)}`, () => build(opts), KEY_SOURCES());
 
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+
 // Each test gets its own Archon state; the environment points hb at the stand-in Archon.
 export function useArchon(p, mode = 'merge') {
   const state = fs.mkdtempSync(path.join(TEST_TMP, 'archon-'));
@@ -126,8 +139,14 @@ export function useArchon(p, mode = 'merge') {
   Object.assign(process.env, { HB_HOME: home, FAKE_ARCHON_STATE: state, FAKE_CHECK_COUNTER: path.join(state, 'checks.count'), NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
   delete process.env.FAKE_CHECK_FAIL;
   const lines = (f) => (fs.existsSync(path.join(state, f)) ? fs.readFileSync(path.join(state, f), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const supervisors = () => fs.readdirSync(state).filter((f) => /^supervisor-\d+\.json$/.test(f)).map((f) => JSON.parse(fs.readFileSync(path.join(state, f), 'utf8')));
   return {
     state,
+    supervisors,
+    // The recorded supervisors still running, proven by start time where they recorded one. It only reads.
+    running: () => supervisors().filter(({ pid, startTime }) => (startTime ? startTimeOf(pid) === startTime : alive(pid))),
+    hold: () => fs.writeFileSync(path.join(state, 'supervisor.hold'), ''),
+    release: () => fs.rmSync(path.join(state, 'supervisor.hold'), { force: true }),
     mode: (m) => fs.writeFileSync(path.join(state, 'mode.json'), JSON.stringify(m)),
     argv: () => lines('argv.jsonl'),
     seen: () => lines('seen.jsonl'),

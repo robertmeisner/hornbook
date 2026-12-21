@@ -115,11 +115,15 @@ test('the real deliver stops at VERIFY', async () => {
   const archon = useArchon(p);
   process.env.ARCHON_HOME = path.join(archon.state, 'archon-home');
   importHost(ROOT, builderIdentity(), { HB_HOME: process.env.HB_HOME });
+  archon.hold();
   const result = await delivery.deliver(p.project, 'DH-1', COORD, { buildOnly: true, admission: 'isolated test capacity', saySource: () => {}, sayAdmission: () => {} });
+  assert.equal(archon.running().length, 1, 'the result arrives while the supervisor of its build still runs');
+  archon.release();
   assert.equal(result.outcome, 'built', result.reason);
   assert.equal(result.status.stage, 'VERIFY');
   assert.equal(result.source.verdict, 'passed');
   assert.deepEqual(archon.argv().filter((a) => a[0] === 'run').map((a) => a[1]), ['hornbook-task']);
+  assert.deepEqual(archon.running(), [], 'no supervisor outlives the delivery');
 });
 
 test('the CLI', () => {

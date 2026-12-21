@@ -1159,7 +1159,7 @@ function touchedBy(id, { diff, files }) {
 // step's own folder under the run, so a later step or fix round never overwrites the evidence a recovered record names.
 // A check whose every named failing test passed at the claim baseline and passes alone counts as passed (DH-1240): the record
 // keeps the suite's exit in suiteExitCode and the tests in loadSensitive. A failure whose fingerprint the project's record holds
-// (DH-1245) is `known` when the change touches neither the test, its imports nor a file they name: it runs nowhere, and it counts like a suite-only one.
+// (DH-1245) is `known` when the change touches neither the test, its imports nor a file they name: load-sensitive matches also require a fresh isolated pass.
 async function classify(root, tiers, results, seconds, env, baselineFor, { folder = 'required-check', owesSuite = false } = {}) {
   const dir = path.resolve(root, 'classification');
   const own = path.join(dir, folder);
@@ -1205,41 +1205,54 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
     touch ??= touchContext(claim);
     if (touchedBy(x.id, touch) === false) stored.set(x, entry);
   }
-  // Only the identities that get a rerun at the head are run at the baseline, and none when no test is named or all are paths outside the checkout.
-  const rerun = failures.filter((x) => !stored.has(x));
-  const asked = rerun.slice(0, 20).filter((x) => !outsideCheckout(x.id));
-  const baseline = asked.length ? await baselineFor(asked) : { reason: null, identities: [] };
+  const rerun = failures.filter(x => stored.get(x)?.classification !== 'baseline');
+  const bounded = rerun.slice(0, 20);
+  // Keep one baseline batch. When a match needs verification, run the bounded head list first in its usual order.
+  const verifyMatches = bounded.some(x => stored.has(x));
+  const needsBaseline = x => !stored.has(x) || (x.finished && x.isolated.exitCode !== 0);
+  const getBaseline = () => {
+    const asked = bounded.filter(x => !outsideCheckout(x.id) && needsBaseline(x));
+    return asked.length ? baselineFor(asked) : { reason: null, identities: [] };
+  };
+  let baseline;
+  if (!verifyMatches) baseline = await getBaseline();
+  for (const [i, x] of bounded.entries()) {
+    const { id, check } = x;
+    const log = path.join(own, `${i}.log`), file = path.join(own, `${i}.json`);
+    fs.rmSync(file, { force: true }); fs.rmSync(log, { force: true });
+    const slot = await admitHeavyCheck(root, true, 'rerun');
+    const { res, durationMs } = await runRecorded(`isolated-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: file }, seconds, log, { slot });
+    const executionId = randomUUID();
+    x.isolated = { exitCode: res.status, timedOut: res.timedOut, log, results: file, durationMs, executionId };
+    retainTiming(root, { id: executionId, kind: 'rerun', source: 'head', check: check.name, durationMs, outcome: res.timedOut ? 'timed-out' : res.status === 0 ? 'passed' : 'failed' });
+    x.finished = res.status !== null && !res.timedOut;
+    x.passed = x.finished && res.status === 0 && testResults(file)?.find(y => y.id === id)?.status === 'passed';
+  }
+  if (verifyMatches) baseline = await getBaseline();
   if (baseline.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
   const items = [...unblamed];
   const now = new Date().toISOString();
   const written = [];
   for (const x of failures) {
     const { check, id } = x;
-    if (stored.has(x)) {
-      const entry = stored.get(x);
+    const entry = stored.get(x);
+    if (entry && (entry.classification === 'baseline' || x.passed)) {
       Object.assign(entry, { lastSeen: now, hits: (entry.hits ?? 0) + 1 });
       const item = { check: check.name, id, classification: 'known', stored: entry.classification, fingerprint: x.fingerprint, record: 'known',
-        guidance: `Already classified as ${entry.classification} by a recorded fingerprint, so it was not run at the baseline or alone. Do not repair it unless the task covers it; when no task files this test's fix yet, report a coordinator: item that names the test.` };
+        ...(x.isolated && { isolated: x.isolated }),
+        guidance: x.isolated ? 'The load-sensitive recorded fingerprint matched and the test passed alone at head. See the isolated log and results. No baseline rerun was needed.'
+          : `Already classified as ${entry.classification} by a recorded fingerprint, so it was not run at the baseline or alone. Do not repair it unless the task covers it; when no task files this test's fix yet, report a coordinator: item that names the test.` };
       evidence.push(item); items.push(item);
       continue;
     }
-    const i = rerun.indexOf(x);
-    const item = { check: check.name, id, classification: 'unknown', baseline: null, isolated: null };
-    item.baseline = baseline.identities.find((y) => y.check === check.name && y.id === id)?.status ?? null;
-    if (i < 20) {
-      const log = path.join(own, `${i}.log`), file = path.join(own, `${i}.json`);
-      fs.rmSync(file, { force: true }); fs.rmSync(log, { force: true });
-      const slot = await admitHeavyCheck(root, true, 'rerun');
-      const { res, durationMs } = await runRecorded(`isolated-${i}`, singleTestCommand(tiers, id), { ...env, HB_TEST_RESULTS: file }, seconds, log, { slot });
-      const executionId = randomUUID();
-      item.isolated = { exitCode: res.status, timedOut: res.timedOut, log, results: file, durationMs, executionId };
-      retainTiming(root, { id: executionId, kind: 'rerun', source: 'head', check: check.name, durationMs, outcome: res.timedOut ? 'timed-out' : res.status === 0 ? 'passed' : 'failed' });
+    const item = { check: check.name, id, classification: 'unknown', baseline: null, isolated: x.isolated ?? null };
+    if (needsBaseline(x)) item.baseline = baseline.identities.find((y) => y.check === check.name && y.id === id)?.status ?? null;
+    if (item.isolated) {
       if (outsideCheckout(id)) item.reason = 'the identity is a path outside the baseline checkout, so it is not run at the baseline';
-      if (res.status !== null && !res.timedOut) {
+      if (x.finished) {
         if (item.baseline === 'failed') item.classification = 'baseline';
-        else if (item.baseline === 'passed' && res.status === 0) {
-          // Its own passing result is the evidence: an exit 0 without it proves nothing, as in the lane.
-          if (testResults(file)?.find((y) => y.id === id)?.status === 'passed') item.classification = 'suite-only';
+        else if ((entry || item.baseline === 'passed') && item.isolated.exitCode === 0) {
+          if (x.passed) item.classification = 'suite-only';
           else item.reason = 'the isolated run exited 0 but its own results file has no passed entry for the test';
         } else if (item.baseline === 'passed') {
           touch ??= touchContext(claim);
@@ -1290,7 +1303,11 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
     check.suiteExitCode = check.exitCode;
     check.exitCode = 0;
     if (owesSuite) check.wholeSuiteOwed = true;
-    check.loadSensitive = mine.map((x) => x.classification === 'known' ? { id: x.id, known: true, classification: x.stored, fingerprint: x.fingerprint } : { id: x.id, log: x.isolated.log, results: x.isolated.results, durationMs: x.isolated.durationMs });
+    check.loadSensitive = mine.map(x => ({
+      id: x.id,
+      ...(x.classification === 'known' && { known: true, classification: x.stored, fingerprint: x.fingerprint }),
+      ...(x.isolated && { log: x.isolated.log, results: x.isolated.results, durationMs: x.isolated.durationMs }),
+    }));
     console.log(`recovered ${check.name}: ${mine.length} failing test${mine.length === 1 ? '' : 's'} passed before this change and pass alone or are known, so the check counts as passed (suite exit ${check.suiteExitCode}); file them as flaky tests: ${mine.slice(0, 5).map((x) => oneLine(x.id)).join(', ')}${mine.length > 5 ? ` and ${mine.length - 5} more` : ''}`);
   }
 }

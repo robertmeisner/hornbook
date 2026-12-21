@@ -457,7 +457,7 @@ const fpFiles = {
     fs.appendFileSync(process.env.SINGLES+'-suite','s');
     console.log(process.env.REPORT);
     const ids=process.env.ID.split(',');
-    if(process.env.SCAN) require('./scan.cjs')();
+    if(process.env.SCAN && !require('./scan.cjs')()) process.exit(0);
     fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify(ids.map(id=>({id,status:'failed'}))));
     process.exit(1)`,
   'one.cjs': `const fs=require('fs'),id=process.argv[2],head=fs.existsSync('head');

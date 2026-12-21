@@ -71,7 +71,10 @@ const DIFFERENT = identityJson({ version: '0.0.1', revision: 'a'.repeat(40), fin
 const NO_REVISION = identityJson({ version: '0.0.2', revision: null, fingerprint: 'c'.repeat(64) });
 const UNREADABLE = `console.log('not a builder identity');`;
 const REFUSED = `process.exit(3);`;
-const HANG = `setTimeout(() => process.exit(3), 15000);`;
+const HANG = `
+  import fs from 'node:fs';
+  setTimeout(() => { fs.writeFileSync(new URL('./expired', import.meta.url), '1'); process.exit(3); }, 15000);
+`;
 
 const cliWarnings = (r) => r.warnings.filter((w) => w.startsWith('the hb on PATH'));
 const captured = (fn) => {
@@ -166,9 +169,10 @@ test('AC 5: an unreadable identity gives one warning with unknown version and re
 });
 
 test('AC 5: a stalled stand-in is ended by the bound and still warns', () => {
-  const { env } = hbOnPath(HANG);
+  const { dir, env } = hbOnPath(HANG);
   const began = performance.now();
   const { cli, r } = report(env, 300);
+  assert.equal(fs.existsSync(path.join(dir, 'expired')), false, 'worker reached its safety limit');
   assert.equal(cli.state, 'unverified');
   assert.match(cliWarnings(r)[0], /version unknown revision unknown/);
   assert.ok(performance.now() - began < 60000, 'the probe returns within its bound');

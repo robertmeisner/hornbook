@@ -168,3 +168,20 @@ test('DH-2556: a cold Windows version worker reads the source tree once and retu
     assert.deepEqual(run.stderr.match(/walk-src|stamp-file/g), ['walk-src']);
   }
 });
+
+test('DH-2603: Windows reports absent when the absolute resolver cannot launch', () => {
+  const env = { PATH: 'D:\\tools' };
+  const calls = [];
+  const result = cliIdentity(env, 300, {
+    platform: 'win32', systemRoot: 'ProbeOS',
+    runCommand(file, args, options) {
+      calls.push({ file, args, options });
+      const error = Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' });
+      return { ok: false, status: null, stdout: '', stderr: '', error };
+    },
+  });
+  assert.deepEqual(result, { state: 'absent' });
+  assert.deepEqual(calls, [
+    { file: 'D:\\ProbeOS\\System32\\where.exe', args: ['$PATH:hb'], options: { allowFail: true, env } },
+  ]);
+});

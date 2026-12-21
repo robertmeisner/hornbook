@@ -12,6 +12,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { loadManifest, validate } from '../src/manifest.mjs';
 import { wayOut } from '../src/session.mjs';
 
+const nativeEnv = process.env;
 const root = path.resolve(import.meta.dirname, '..');
 const ACTOR = 'claude:test-coordinator';
 let tmp, template, step, hang, count = 0;
@@ -123,6 +124,7 @@ for (const success of [true, false]) {
     delete process.env.HB_HEAVY_ADMITTED;
     delete process.env.HB_HEAVY_CUSTODY;
     t.after(() => { process.env = previous; });
+    assert.ok(process.env === nativeEnv, 'release fixture must keep native process.env');
     const dir = lockDirectory();
     const held = [...['one', 'two'].map((run) => acquireHeavyCheckSync({ project: p, run })), acquireHeavyCheckSync({ project: p, run: 'three', short: true })];
     assert.equal(takenSlots(dir), 3);

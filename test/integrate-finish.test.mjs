@@ -13,7 +13,7 @@ test('a repeat finish reuses its kept pass; once a retained log is gone it runs 
   const p = fixture();
   const st = useArchon(p);
   const counter = path.join(st.state, 'output-count');
-  const preload = path.join(st.state, 'count-check.cjs');
+  const preload = path.join(st.state, process.platform === 'win32' ? 'count check.cjs' : 'count \\check.cjs');
   fs.writeFileSync(preload, `if (process.argv[1]?.endsWith('check.cjs')) { const fs = require('node:fs'); const f = ${JSON.stringify(counter)}; const n = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) + 1 : 1; fs.writeFileSync(f, String(n)); process.stdout.write(Buffer.from([255, n])); if (process.env.FAKE_CHECK_FAIL) process.stderr.write('first diagnostic\\n'); }`);
   const options = process.env.NODE_OPTIONS;
   process.env.NODE_OPTIONS += ` --require="${preload}"`;

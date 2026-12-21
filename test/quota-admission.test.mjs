@@ -8,6 +8,7 @@ import { deliver } from '../src/deliver.mjs';
 import { writeFile } from '../src/util.mjs';
 import { project, standIn, variant } from './profile-run-fixture.mjs';
 
+const nativeEnv = process.env;
 function stopped(t, workflow) {
   const saved = process.env;
   process.env = { ...saved };
@@ -27,6 +28,7 @@ function advice(text) {
 
 test('preview and fresh launch use the implicit subscription folder, not an API key or unrelated folder', (t) => {
   const { p, root } = stopped(t);
+  assert.ok(process.env === nativeEnv, 'quota fixture must keep native process.env');
   standIn(root);
   const preview = (options) => preflightReport(p, 'demo', { noWorktree: true, auth: () => ({ claude: true }), ...options });
   const refused = preview();

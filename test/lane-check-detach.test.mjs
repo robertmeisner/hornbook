@@ -133,7 +133,7 @@ test('failure and custody: only a fresh request can retry after a competing chec
 
 // Change only the worker process, before it takes the lock.
 function worker(p, code) {
-  const file = path.join(p.root, 'worker.cjs');
+  const file = path.join(p.root, process.platform === 'win32' ? 'worker fake.cjs' : 'worker \\fake.cjs');
   fs.writeFileSync(file, `if (process.argv[1]?.endsWith('lane-check-detach.mjs')) {
     const fs = require('fs'), file = process.env.LANE_STATE;
     ${code}

@@ -8,7 +8,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { builderIdentity, versionLine } from '../src/build.mjs';
-import { cliInvocation, cliTarget } from '../src/doctor.mjs';
+import { cliIdentity, cliInvocation, cliTarget } from '../src/doctor.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(ROOT, 'bin/hb.mjs');
@@ -86,4 +86,28 @@ test('AC 5: the Windows resolution picks the .cmd shim and quotes an absolute pa
     env: { ComSpec: 'C:\\Windows\\system32\\cmd.exe', HB_CLI: 'C:\\Program Files\\nodejs\\hb.cmd' },
   });
   assert.deepEqual(cliInvocation('/usr/local/bin/hb', { platform: 'linux' }), { file: '/usr/local/bin/hb', args: ['version'] });
+});
+
+test('DH-2556: Windows bounds the owned version job including shutdown, with no later PID cleanup', () => {
+  const command = 'C:\\tools %TEMP%\\hb.cmd';
+  const env = { PATH: path.win32.dirname(command) };
+  const calls = [];
+  const result = cliIdentity(env, 300, {
+    platform: 'win32', systemRoot: 'C:\\Windows', now: () => 1000,
+    runCommand(file, args, options) {
+      calls.push({ file, args, options });
+      if (file.endsWith('where.exe')) return { ok: true, stdout: command };
+      return { ok: false, status: null, error: Object.assign(new Error(), { code: 'ETIMEDOUT' }), stdout: '' };
+    },
+  });
+  assert.deepEqual(result, { state: 'unverified', command });
+  assert.deepEqual(calls.map(c => path.win32.basename(c.file)), ['where.exe', 'powershell.exe'],
+    'timeout must close the owned job instead of killing cmd alone');
+  const { args, options } = calls[1];
+  assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-EncodedCommand']);
+  assert.equal(options.timeout, 300);
+  assert.equal(options.env.HB_CLI, command);
+  assert.deepEqual(JSON.parse(options.input), { command: '"%HB_CLI%" version', deadline: 1300 });
+  const script = Buffer.from(args[3], 'base64').toString('utf16le');
+  assert.match(script, /0x2000[\s\S]*AssignProcessToJobObject\(job, child.process\)[\s\S]*ResumeThread\(child.thread\)[\s\S]*TerminateJobObject\(job, 1\)/);
 });

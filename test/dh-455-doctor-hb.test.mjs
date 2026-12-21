@@ -54,7 +54,7 @@ const EXTERNAL = { spend: () => ({}), projects: () => [] };
 let n = 0;
 // A folder whose `hb` runs node with target (this checkout's CLI when target is null), plus the env that puts it first.
 function hbOnPath(target = null) {
-  const dir = path.join(TEST_TMP, `path-${++n}`);
+  const dir = path.join(TEST_TMP, `path ${++n}`);
   fs.mkdirSync(dir, { recursive: true });
   const file = target === null ? CLI : path.join(dir, 'stand-in.mjs');
   if (target !== null) fs.writeFileSync(file, target);
@@ -71,7 +71,7 @@ const DIFFERENT = identityJson({ version: '0.0.1', revision: 'a'.repeat(40), fin
 const NO_REVISION = identityJson({ version: '0.0.2', revision: null, fingerprint: 'c'.repeat(64) });
 const UNREADABLE = `console.log('not a builder identity');`;
 const REFUSED = `process.exit(3);`;
-const HANG = `setInterval(() => {}, 1000);`;
+const HANG = `setTimeout(() => process.exit(3), 15000);`;
 
 const cliWarnings = (r) => r.warnings.filter((w) => w.startsWith('the hb on PATH'));
 const captured = (fn) => {
@@ -165,13 +165,35 @@ test('AC 5: an unreadable identity gives one warning with unknown version and re
   assert.equal(r.nextSteps[0].id, 'hb-cli');
 });
 
-test('AC 5: a stand-in that never exits is ended by the bound and still warns', () => {
+test('AC 5: a stalled stand-in is ended by the bound and still warns', () => {
   const { env } = hbOnPath(HANG);
   const began = performance.now();
   const { cli, r } = report(env, 300);
   assert.equal(cli.state, 'unverified');
   assert.match(cliWarnings(r)[0], /version unknown revision unknown/);
   assert.ok(performance.now() - began < 60000, 'the probe returns within its bound');
+});
+
+if (process.platform === 'win32') test('DH-2556: doctor returns with the ready worker and its shell gone', () => {
+  const ready = path.join(TEST_TMP, 'worker-ready');
+  const { env } = hbOnPath(`
+    import fs from 'node:fs';
+    const file = process.env.HB_TEST_READY_FILE;
+    fs.writeFileSync(file + '.tmp', JSON.stringify([process.pid, process.ppid]));
+    fs.renameSync(file + '.tmp', file);
+    setTimeout(() => { fs.writeFileSync(file + '.expired', '1'); process.exit(3); }, 15000);
+  `);
+  const probe = doctorProbe(PROJECT, { ...env, HB_TEST_READY_FILE: ready });
+  const cli = probe.cli();
+  assert.ok(fs.existsSync(ready), 'worker did not start before the outer deadline');
+  const [worker, shell] = JSON.parse(fs.readFileSync(ready, 'utf8'));
+  for (const [name, pid] of Object.entries({ worker, shell })) {
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, name + ' still alive at probe return');
+  }
+  assert.equal(fs.existsSync(ready + '.expired'), false, 'worker reached its safety limit');
+  assert.equal(cli.state, 'unverified');
+  const r = doctor(PROJECT, { probe, env, external: EXTERNAL });
+  assert.match(cliWarnings(r)[0], /version unknown revision unknown/);
 });
 
 test('AC 5: an hb that cannot be run gives one warning and returns normally', { skip: process.platform === 'win32' ? 'a missing shebang interpreter is a POSIX failure' : false }, () => {

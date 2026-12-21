@@ -3,6 +3,7 @@ import { hash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkoutOf } from './report.mjs';
+import { mediaIcons } from './ui-media-icons.mjs';
 import { runHref } from './ui-run-row.mjs';
 import { escapeHtml as esc } from './ui-components.mjs';
 
@@ -94,6 +95,13 @@ export function runMedia(project, journal, rows) {
   const root = checkoutOf(project.dir);
   for (const id of runs) media.set(id, summary(root, journal.launches.get(id)?.task, [id]));
   return media;
+}
+
+export function runResults(project, run, media) {
+  const shortcut = media?.items.length
+    ? ` <a class="run-results" href="${runHref(project, run)}#featured-results" title="Preview selected results" aria-label="Results preview for run ${esc(run)}"><span aria-hidden="true">★</span> Results</a>`
+    : '';
+  return shortcut + mediaIcons(media?.kinds);
 }
 
 function signature(b, mime) {

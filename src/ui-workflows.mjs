@@ -1,11 +1,10 @@
-import { mediaIcons } from './ui-media-icons.mjs';
 // The Workflows view of hb ui (DH-1229): the selected project's runs and their step graphs, read-only.
 // Recorded history comes from the project's own run journal (runs.jsonl, either folder name) and the run records its rows
 // name; live status, workflow definitions and events come from the selected loopback Archon console through GETs only:
 // /api/health, /api/project/list (formerly /api/codebases), /api/dashboard/runs (scoped to the checkout's codebase) and /api/workflows/runs/<id>, plus
 // /api/workflows?cwd=<codebase path> for the definition. A run is drawn only when its workflow source origin proves it
 // belongs to this checkout (src/report.mjs's rule); every request is bounded and stays on the console's own origin.
-import { featured, runMedia } from './ui-media.mjs';
+import { featured, runMedia, runResults } from './ui-media.mjs';
 import { completedBinding, runModel, stepName } from './ui-run-model.mjs';
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
@@ -461,12 +460,9 @@ function runsTable(project, journal, rows, selected, now) {
 <td class="num">${dash('a landing records no tokens')}</td><td class="num">${dash('a landing records no cost')}</td>
 <td><a class="run-pick" href="${landingHref(project, r.landing)}" aria-label="Inspect landing ${esc(r.landing)}">Inspect</a></td></tr>`;
   const results = runMedia(project, journal, rows.slice(0, FOLD_AT));
-  const shortcut = (r, index) => index < FOLD_AT && results.get(r.run)?.items.length
-    ? ` <a class="run-results" href="${runHref(project, r.run)}#featured-results" title="Preview selected results" aria-label="Results preview for run ${esc(r.run)}"><span aria-hidden="true">★</span> Results</a>`
-    : '';
   const tr = (r, index) => r.landing ? landing(r) : `<tr data-run="${esc(r.run)}" data-key="${esc(rowKey(r))}"${r === selected ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, r, now).join('')}
 <td class="num">${cell(r.tokens, r, 'no token count was recorded', tokenCount)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', (v) => esc(money(v)))}</td>
-<td><button type="button" class="run-pick" aria-pressed="${r === selected}" aria-label="Inspect run ${esc(r.run)}${r.attempt ? ` attempt ${esc(r.attempt)}` : ''}">Inspect</button>${shortcut(r, index)}${index < FOLD_AT ? mediaIcons(results.get(r.run)?.kinds) : ''}</td></tr>`;
+<td><button type="button" class="run-pick" aria-pressed="${r === selected}" aria-label="Inspect run ${esc(r.run)}${r.attempt ? ` attempt ${esc(r.attempt)}` : ''}">Inspect</button>${index < FOLD_AT ? runResults(project, r.run, results.get(r.run)) : ''}</td></tr>`;
   // DH-1372: the table scrolls sideways in its own box on a wide window; on a phone its rows are two lines (DH-1837).
   return runList('runs', headers, rows.map(tr), { box: 'runs-scroll', key: 'fold:runs', open: rows.indexOf(selected) >= FOLD_AT });
 }

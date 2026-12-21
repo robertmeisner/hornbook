@@ -3,6 +3,7 @@ import { hash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkoutOf } from './report.mjs';
+import { mediaIcons } from './ui-media-icons.mjs';
 import { runHref } from './ui-run-row.mjs';
 import { escapeHtml as esc } from './ui-components.mjs';
 
@@ -40,7 +41,7 @@ function manifest(root, file) {
 
 const protectedName = name => /^(references|refere~[0-9]+)$/i.test(name);
 
-function selections(root, task, run) {
+function selections(root, task, run, kinds) {
   if (typeof task !== 'string' || !/^[a-z0-9][a-z0-9._-]*$/i.test(task) || !segment(task) || protectedName(run) || !/^[a-z0-9][a-z0-9-]{7,63}$/i.test(run)) return [];
   const base = `hb-deliverables/${task}/${run}`;
   let m;
@@ -48,23 +49,59 @@ function selections(root, task, run) {
   if (m?.task !== task || m.run !== run || !Array.isArray(m.items) || m.items.length > 128) return [];
   const results = [];
   for (const item of m.items) {
-    if (item?.preview !== true || item.source !== 'artifact' || item.status !== 'preserved') continue;
+    if (item?.source !== 'artifact' || item.status !== 'preserved' || (item.preview !== undefined && typeof item.preview !== 'boolean')) continue;
     const { path: name, location, sha256 } = item;
     if (typeof name !== 'string' || name.length > 1024 || location !== base + '/files/' + name ||
         typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256)) continue;
     const parts = name.split('/');
     if (parts.length > 12 || !parts.every(segment) || protectedName(parts[0])) continue;
     const mime = formats.get(path.extname(name).slice(1).toLowerCase());
-    if (mime) results.push({ run, name, location, sha256, mime, id: hash('sha256', name + '\0' + sha256) });
+    if (!mime) continue;
+    kinds?.add(mime.split('/')[0]);
+    if (item.preview === true) results.push({ run, name, location, sha256, mime, id: hash('sha256', name + '\0' + sha256) });
   }
   return results;
 }
 
-export function featuredRuns(project, journal, rows) {
+function summary(root, task, runs) {
+  const kinds = new Set(), items = [];
+  for (const id of runs) {
+    items.push(...selections(root, task, id, kinds).slice(0, 128 - items.length));
+  }
+  return { kinds, items };
+}
+
+export function taskMedia(project, journal) {
+  const groups = new Map(), media = new Map();
+  if (!project.dir) return media;
+  for (const { run } of journal.verdicts.slice(0, 100)) {
+    const task = journal.launches.get(run)?.task;
+    if (!task) continue;
+    if (!groups.has(task)) groups.set(task, new Set());
+    const runs = groups.get(task);
+    if (runs.size < 16) runs.add(run);
+  }
+  if (groups.size) {
+    const root = checkoutOf(project.dir);
+    for (const [task, runs] of groups) media.set(task, summary(root, task, runs));
+  }
+  return media;
+}
+
+export function runMedia(project, journal, rows) {
+  const media = new Map();
   const runs = new Set(rows.filter(r => !r.landing).map(r => r.run));
-  if (!project.dir || !runs.size) return new Set();
+  if (!project.dir || !runs.size) return media;
   const root = checkoutOf(project.dir);
-  return new Set([...runs].filter(id => selections(root, journal.launches.get(id)?.task, id).length));
+  for (const id of runs) media.set(id, summary(root, journal.launches.get(id)?.task, [id]));
+  return media;
+}
+
+export function runResults(project, run, media) {
+  const shortcut = media?.items.length
+    ? ` <a class="run-results" href="${runHref(project, run)}#featured-results" title="Preview selected results" aria-label="Results preview for run ${esc(run)}"><span aria-hidden="true">★</span> Results</a>`
+    : '';
+  return shortcut + mediaIcons(media?.kinds);
 }
 
 function signature(b, mime) {
@@ -173,18 +210,11 @@ export const PREVIEW_SCRIPT = `document.addEventListener('toggle', ({ target: fo
 }, true);`;
 
 // Keep players outside data-live regions. A normal refresh only replaces their siblings.
-export function featured(project, journal, task, run) {
+export function featured(project, journal, task, run, media) {
   if (!task || !project.dir) return '';
-  const runs = run ? [run] : [...new Set(journal.verdicts.slice(0, 100).map(v => v.run)
-    .filter(id => journal.launches.get(id)?.task === task))].slice(0, 16);
-  if (!runs.length) return '';
   const root = checkoutOf(project.dir);
-  const items = [];
-  for (const id of runs) {
-    items.push(...selections(root, task, id).slice(0, 128 - items.length));
-    if (items.length === 128) break;
-  }
-  if (!items.length) return '';
+  const items = run ? selections(root, task, run) : (media ?? taskMedia(project, journal)).get(task)?.items;
+  if (!items?.length) return '';
   const origins = run ? [] : [...new Set(items.map(item => item.run))];
   return `<style>
 #featured-results{min-width:0;overflow-wrap:anywhere}

@@ -4,7 +4,7 @@
 // /api/health, /api/project/list (formerly /api/codebases), /api/dashboard/runs (scoped to the checkout's codebase) and /api/workflows/runs/<id>, plus
 // /api/workflows?cwd=<codebase path> for the definition. A run is drawn only when its workflow source origin proves it
 // belongs to this checkout (src/report.mjs's rule); every request is bounded and stays on the console's own origin.
-import { featured, featuredRuns } from './ui-media.mjs';
+import { featured, runMedia, runResults } from './ui-media.mjs';
 import { completedBinding, runModel, stepName } from './ui-run-model.mjs';
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
@@ -412,11 +412,10 @@ const runTask = (run, journal) => journal.launches.get(run.id)?.task ?? /^Backlo
 // DH-1234: each task's newest active run as `running`, or `waiting` when Archon has paused it at its decision wait.
 // DH-2371: from hb's own run list (`own`, the ctx.ownRuns answer the board, Workflows and the top bar read, or null while
 // the page's start report runs), so no console is needed. `unavailable` names that list when it cannot be read.
-export async function taskRunStates(project, own) {
+export async function taskRunStates(project, own, journal = readJournal(project.dir)) {
   const answer = (await own) ?? { runs: [] };
   const states = new Map();
   if (answer.error) return { states, unavailable: [{ source: "Archon's run list", reason: answer.error }] };
-  const journal = readJournal(project.dir);
   const active = (answer.runs ?? []).filter((x) => ACTIVE.has(x.status)).sort((a, b) => (stamp(b.started_at) ?? 0) - (stamp(a.started_at) ?? 0));
   for (const run of active) {
     const task = runTask(run, journal);
@@ -460,13 +459,10 @@ function runsTable(project, journal, rows, selected, now) {
   const landing = (r) => `<tr data-landing="${esc(r.landing)}" data-key="${esc(rowKey(r))}">${landingCells(project, r, now).join('')}
 <td class="num">${dash('a landing records no tokens')}</td><td class="num">${dash('a landing records no cost')}</td>
 <td><a class="run-pick" href="${landingHref(project, r.landing)}" aria-label="Inspect landing ${esc(r.landing)}">Inspect</a></td></tr>`;
-  const results = featuredRuns(project, journal, rows.slice(0, FOLD_AT));
-  const shortcut = (r, index) => index < FOLD_AT && results.has(r.run)
-    ? ` <a class="run-results" href="${runHref(project, r.run)}#featured-results" aria-label="Results for run ${esc(r.run)}"><span aria-hidden="true">★</span> Results</a>`
-    : '';
+  const results = runMedia(project, journal, rows.slice(0, FOLD_AT));
   const tr = (r, index) => r.landing ? landing(r) : `<tr data-run="${esc(r.run)}" data-key="${esc(rowKey(r))}"${r === selected ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, r, now).join('')}
 <td class="num">${cell(r.tokens, r, 'no token count was recorded', tokenCount)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', (v) => esc(money(v)))}</td>
-<td><button type="button" class="run-pick" aria-pressed="${r === selected}" aria-label="Inspect run ${esc(r.run)}${r.attempt ? ` attempt ${esc(r.attempt)}` : ''}">Inspect</button>${shortcut(r, index)}</td></tr>`;
+<td><button type="button" class="run-pick" aria-pressed="${r === selected}" aria-label="Inspect run ${esc(r.run)}${r.attempt ? ` attempt ${esc(r.attempt)}` : ''}">Inspect</button>${index < FOLD_AT ? runResults(project, r.run, results.get(r.run)) : ''}</td></tr>`;
   // DH-1372: the table scrolls sideways in its own box on a wide window; on a phone its rows are two lines (DH-1837).
   return runList('runs', headers, rows.map(tr), { box: 'runs-scroll', key: 'fold:runs', open: rows.indexOf(selected) >= FOLD_AT });
 }

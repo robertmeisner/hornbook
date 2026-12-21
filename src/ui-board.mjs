@@ -1,3 +1,4 @@
+import { mediaIcons } from './ui-media-icons.mjs';
 // DH-1261: the stage board of hb ui, which the Tasks view shows as its default layout (DH-1440). Every task of the
 // selected project is a compact card in a column for its stage, after a first "Needs you" column (one muted line when it
 // is empty, DH-1840), a "Running now" column (one muted line when nothing runs, DH-1982) and a "With agents" column (DH-1318), all in one row that scrolls sideways in its own bordered box
@@ -48,7 +49,7 @@ export const BOARD_STYLE = `
 .stage-cards{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .stage-card{display:flex;flex-direction:column;gap:2px;padding:8px 10px;background:var(--glass-2);border:1px solid var(--glass-line);border-radius:var(--radius);font-size:var(--text-sm);line-height:1.35;transition:border-color .2s,box-shadow .2s}
 .stage-card:hover{border-color:color-mix(in srgb,var(--dot) 55%,transparent);box-shadow:0 6px 18px -8px color-mix(in srgb,var(--dot) 70%,transparent)}
-.stage-card-head{display:flex;align-items:center;gap:6px}
+.stage-card-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .stage-card-head .task-link{text-decoration:none}
 .stage-card .age{margin-left:auto;color:var(--muted);font-size:var(--text-xs)}
 .stage-card .card-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
@@ -172,8 +173,8 @@ export const allDoneLink = (href, total) => `<li class="stage-more"><a class="st
 // the Needs you and With agents columns (DH-1578); live: each task's run in progress (runsByTask), shown on its cards;
 // lane: the open landing (laneState), whose tasks join live's in the Running now column (DH-1982) and whose steps carry
 // no landing mark on their VERIFY cards (DH-2276).
-export function boardView(project, { read, now, dates, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false, live = new Map(), lane = null }) {
-  const link = (id) => (href ? `<a class="task-link" href="${esc(href(id))}">${esc(id)}</a>` : taskLink(project.key, id));
+export function boardView(project, { read, now, dates, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false, live = new Map(), lane = null, media }) {
+  const link = (id) => (href ? `<a class="task-link" href="${esc(href(id))}">${esc(id)}</a>` : taskLink(project.key, id)) + mediaIcons(media?.get(id)?.kinds);
   const tasks = read(listArgs(project)).tasks ?? [];
   let created = new Map();
   let problem = '';

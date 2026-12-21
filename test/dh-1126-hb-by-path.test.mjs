@@ -90,10 +90,11 @@ test('the Windows PATH probe does not let a shim find node in the working direct
   skip: process.platform !== 'win32' && 'requires Windows command resolution',
 }, () => {
   const project = tmp('shim-cwd');
-  const bin = noHbPath(path.join(project, 'tools'));
+  const bin = path.join(project, 'tools');
+  const tools = noHbPath(bin);
   fs.writeFileSync(path.join(bin, 'hb.cmd'), '@echo off\r\nnode "%~dp0node_modules\\hornbook\\bin\\hb.mjs" %*\r\n');
   fs.writeFileSync(path.join(project, 'node.cmd'), '@echo ran>node-ran\r\n');
-  const env = { ...process.env, HB_HOME: path.join(project, '.home'), PATH: bin, PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+  const env = { ...process.env, HB_HOME: path.join(project, '.home'), PATH: tools, PATHEXT: '.COM;.EXE;.BAT;.CMD' };
   delete env.NoDefaultCurrentDirectoryInExePath;
   const result = spawnSync(process.execPath, [CLI, '--version', '--project', project], { cwd: project, encoding: 'utf8', env, windowsHide: true });
   assert.equal(result.status, 0, result.stderr);

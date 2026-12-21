@@ -137,7 +137,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     list each run of a DONE or CLOSED task whose passed, blocked or interrupted verdict is that old, with its size;
     --yes packs each into .hornbook/records-archive/<run-id>.tar.gz with a line in index.jsonl, then removes its
     Archon artifacts, Archon log and launch log; tar -xzf restores them
-  tools [--ref <ref>]                   install pinned tools for the active release, or the versions <ref>'s lock pins
+  tools [--ref <ref> | --validation-only]  install active or ref pins. For isolated active-release checks, --validation-only skips provider registration. Run plain hb tools before runs
   sync                                  tools plus machine-local entries, for a fresh clone
   component add <id> <kind> (--git owner/repo | --local path) [--path sub]
   component remove|enable|disable <id>

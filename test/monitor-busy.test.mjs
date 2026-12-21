@@ -106,7 +106,7 @@ test('Windows status keeps an empty pipe open through the complete PID line', as
   const { project } = fixtures.tasks(0);
   const socketOptions = { platform: 'win32' };
   const connect = net.createConnection;
-  let peer;
+  let peer, suffix = '42\n';
   t.mock.method(net, 'createConnection', (address) => {
     assert.equal(address, monitorAddress(project, socketOptions));
     const client = connect(monitorAddress(project));
@@ -114,7 +114,8 @@ test('Windows status keeps an empty pipe open through the complete PID line', as
       // A Windows pipe cannot deliver the rest after the client ends its write side.
       if (client.writableEnded) return peer.destroy();
       assert.equal(client.bytesWritten, 0);
-      peer.write('42\n');
+      if (suffix === '') peer.end();
+      else peer.write(suffix);
     });
     return client;
   });
@@ -123,6 +124,9 @@ test('Windows status keeps an empty pipe open through the complete PID line', as
     socket.write('42');
   }, async () => {
     assert.deepEqual(await askMonitor(project, { socketOptions }), { pid: 4242, reply: '' });
+    for (suffix of ['x\n', '']) {
+      assert.deepEqual(await askMonitor(project, { socketOptions }), { error: 'no answer' });
+    }
   });
 });
 

@@ -154,3 +154,27 @@ test('ambiguous and unsafe bindings fail before any report read', () => {
     assert.deepEqual(reads, ['manifest.json']);
   }
 });
+
+test('WSL rejects two spellings of one mounted Windows snapshot', () => {
+  const manifest = path.resolve('/mnt/c/local-snapshots/sources.json');
+  const render = runSources(manifest, file => {
+    if (file === manifest) return [studio, { ...sources[2], file: 'ONE.JSON' }];
+    if (file.toLowerCase() === path.join(path.dirname(manifest), studio.file).toLowerCase()) return report;
+    throw Error();
+  });
+  const html = render(new URLSearchParams(), instant);
+  assert.match(html, /Source list unavailable/);
+  assert.doesNotMatch(html, /<td>running</);
+});
+
+test('different names for one local file cannot bind it to two machines', () => {
+  const { root } = boxFor('aliases');
+  const manifest = path.join(root, 'sources.json');
+  fs.writeFileSync(manifest, JSON.stringify([studio, sources[2]]));
+  const first = path.join(root, studio.file);
+  fs.writeFileSync(first, JSON.stringify(report));
+  fs.linkSync(first, path.join(root, sources[2].file));
+  const html = runSources(manifest)(new URLSearchParams(), instant);
+  assert.match(html, /Source list unavailable/);
+  assert.doesNotMatch(html, /<td>running</);
+});

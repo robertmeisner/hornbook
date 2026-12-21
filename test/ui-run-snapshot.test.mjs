@@ -69,7 +69,7 @@ function invoke(system, key, extra = {}, args = []) {
   fs.writeFileSync(trace, '');
   const before = tree();
   const result = spawnSync(process.execPath, [cli, 'ui', ...args], {
-    cwd: path.join(root, system), encoding: 'utf8', timeout: 15000,
+    cwd: path.join(root, system), encoding: 'utf8', windowsHide: true, timeout: 15000,
     env: { ...process.env, NODE_OPTIONS: requireShim(shim), SYSTEM: system, TRACE: trace, HB_UI_SNAPSHOT_ID: key, ...extra },
   });
   assert.deepEqual(tree(), before);

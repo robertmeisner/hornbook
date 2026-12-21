@@ -8,6 +8,15 @@ import { git, setup, makeReady, task, writeJsonFile } from './backlog-helpers.mj
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
+export function launchMarkers(name) {
+  const file = String(name);
+  return {
+    binary: file.includes('/tools/archon/'),
+    lock: file.endsWith('/delivery.lock'),
+    snapshot: file.includes('/hb/view-'),
+  };
+}
+
 // Each engine invocation owns one row. The test publishes it by rename, independently of naming.
 function engine(root) {
   const fs = require('fs'), path = require('path');
@@ -17,7 +26,7 @@ function engine(root) {
   if (process.argv[2] === 'run') {
     const read = fs.readFileSync;
     fs.readFileSync = function (name, ...args) {
-      if (String(name).endsWith('/delivery.lock')) mark('selected-' + task);
+      if (launchMarkers(name).lock) mark('selected-' + task);
       return read.call(this, name, ...args);
     };
   }
@@ -28,11 +37,11 @@ function engine(root) {
   if (process.argv.includes('--supervise')) {
     const open = fs.openSync;
     fs.openSync = function (name, ...args) {
-      if (String(name).includes('/hb/view-')) mark('snapshot-' + task);
+      if (launchMarkers(name).snapshot) mark('snapshot-' + task);
       return open.call(this, name, ...args);
     };
   }
-  if (!process.execPath.includes('/tools/archon/')) return;
+  if (!launchMarkers(process.execPath).binary) return;
   require('module').runMain = () => {};
   const [cmd, arg] = process.argv.slice(2);
   const rows = path.basename(process.env.ARCHON_HOME) === 'previous' ? JSON.parse(fs.readFileSync(file('previous'))) : fs.readdirSync(root).filter(n => n.startsWith('row-')).map(n => JSON.parse(fs.readFileSync(file(n))));
@@ -142,7 +151,7 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
     return f('side');
   };
   const shim = f('engine.cjs');
-  fs.writeFileSync(shim, '(' + engine.toString() + ')(' + JSON.stringify(root) + ')');
+  fs.writeFileSync(shim, launchMarkers.toString() + '\n(' + engine.toString() + ')(' + JSON.stringify(root) + ')');
   const mark = name => fs.writeFileSync(f(name), '');
   const wait = (name, signal) => new Promise((resolve, reject) => {
     const watcher = fs.watch(root, { signal }, check);

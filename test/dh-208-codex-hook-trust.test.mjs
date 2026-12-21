@@ -106,7 +106,7 @@ test('Windows override cannot use approval for a different effective command', (
 });
 
 test('approval is bound to the hook path, command, and Codex home', () => {
-  const project = path.join(TEST_TMP, 'project "quoted"');
+  const project = path.join(TEST_TMP, process.platform === 'win32' ? "project [owner's copy]" : 'project "quoted"');
   const codexHome = path.join(TEST_TMP, 'codex-home');
   const file = path.join(project, '.codex/hooks.json');
   const command = 'rtk hook codex';
@@ -130,6 +130,14 @@ test('approval is bound to the hook path, command, and Codex home', () => {
     finally { if (oldPath === undefined) delete process.env.PATH; else process.env.PATH = oldPath; }
   }
   assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)');
+  const other = path.join(TEST_TMP, 'other project');
+  fs.mkdirSync(path.join(other, '.codex'), { recursive: true });
+  fs.copyFileSync(file, path.join(other, '.codex/hooks.json'));
+  assert.equal(codexHookStatus(other, entries, env), 'project hook (needs /hooks trust)');
+  // A double quote is legal in a TOML key even where it cannot name a directory.
+  write('project "quoted":pre_tool_use:0:0', hash);
+  assert.equal(codexHookStatus(project, entries, env), 'project hook (needs /hooks trust)');
+  write(key, hash);
   for (const field of ['timeout', 'statusMessage', 'additionalContextLimit', 'commandWindows', 'command_windows']) {
     fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, [field]: null }] }] } }));
     assert.equal(codexHookStatus(project, entries, env), 'project hook (trusted)', field);

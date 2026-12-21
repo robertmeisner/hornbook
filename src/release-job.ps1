@@ -44,7 +44,7 @@ public static class ReleaseJob {
 
     // This single-use supervisor owns the handles until exit. Closing the job also
     // stops its members if the outer watchdog has to end the supervisor.
-    public static string Run(string command, int limit) {
+    public static string Run(string command, int limit, long deadline, string ready) {
         IntPtr job = CreateJobObject(IntPtr.Zero, null);
         if (job == IntPtr.Zero) throw new Win32Exception();
         // JOBOBJECT_EXTENDED_LIMIT_INFORMATION.BasicLimitInformation.LimitFlags
@@ -55,7 +55,17 @@ public static class ReleaseJob {
         Startup start = new Startup { size = Marshal.SizeOf(typeof(Startup)), flags = 0x100,
             input = GetStdHandle(-10), output = GetStdHandle(-11), error = GetStdHandle(-12) };
         string shell = Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe";
-        var line = new StringBuilder("\"" + shell + "\" /d /s /c \"" + command + "\"");
+        string args = deadline == 0 ? "/d /s /c \"" + command + "\"" : command;
+        var line = new StringBuilder("\"" + shell + "\" " + args);
+        // Leave time inside the probe watchdog for job termination and exit accounting.
+        if (deadline != 0) {
+            // Cover the gap between creating the suspended shell and assigning it to the inner job.
+            IntPtr guard = CreateJobObject(IntPtr.Zero, null);
+            if (guard == IntPtr.Zero || !SetInformationJobObject(guard, 9, limits, limits.Length)
+                || !AssignProcessToJobObject(guard, Process.GetCurrentProcess().Handle)) throw new Win32Exception();
+            limit = (int)(deadline - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - 250);
+            if (limit <= 0) return "timeout";
+        }
         Child child;
         // CREATE_SUSPENDED prevents even the first descendant from escaping assignment.
         if (!CreateProcess(null, line, IntPtr.Zero, IntPtr.Zero, true, 0x08000004,
@@ -66,12 +76,21 @@ public static class ReleaseJob {
             throw error;
         }
         if (ResumeThread(child.thread) == uint.MaxValue) throw new Win32Exception();
+        // The isolated doctor fixture signals when the real worker is ready to time out.
+        if (deadline != 0 && !String.IsNullOrEmpty(ready)) {
+            var startup = Stopwatch.StartNew();
+            while (startup.ElapsedMilliseconds < limit && !System.IO.File.Exists(ready)) {
+                if (WaitForSingleObject(child.process, 10) != 258) return "unknown";
+            }
+            limit = 0;
+        }
         uint wait = WaitForSingleObject(child.process, limit);
         string result;
         if (wait == 0) {
             int code;
             if (!GetExitCodeProcess(child.process, out code)) return "unknown";
             if (code == 0) {
+                if (deadline != 0) return "0";
                 // A successful launcher may leave a detached worker for the next command.
                 Array.Clear(limits, 0, limits.Length);
                 if (!SetInformationJobObject(job, 9, limits, limits.Length)) throw new Win32Exception();
@@ -93,5 +112,10 @@ public static class ReleaseJob {
     }
 }
 '@
-$result = [ReleaseJob]::Run($request.command, $request.limit)
+if ($request.deadline) {
+    $result = [ReleaseJob]::Run(($request.args -join ' '), 0, $request.deadline, $request.ready)
+    if ($result -eq '0') { exit 0 }
+    exit 1
+}
+$result = [ReleaseJob]::Run($request.command, $request.limit, 0, $null)
 [IO.File]::WriteAllText($request.result, $result)

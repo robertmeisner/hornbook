@@ -107,7 +107,7 @@ test('DH-2556: Windows bounds the owned version job including shutdown, with no 
   assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-EncodedCommand']);
   assert.equal(options.timeout, 300);
   assert.equal(options.env.HB_CLI, command);
-  assert.deepEqual(JSON.parse(options.input), { command: '"%HB_CLI%" version', deadline: 1300 });
+  assert.deepEqual(JSON.parse(options.input), { args: ['/d', '/s', '/c', '""%HB_CLI%" version"'], deadline: 1300 });
   const script = Buffer.from(args[3], 'base64').toString('utf16le');
   assert.match(script, /0x2000[\s\S]*AssignProcessToJobObject\(job, child.process\)[\s\S]*ResumeThread\(child.thread\)[\s\S]*TerminateJobObject\(job, 1\)/);
 });

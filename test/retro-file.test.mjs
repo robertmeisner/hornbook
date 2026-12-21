@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { ledgerTip, makeProject, snapshot, task, tmp } from './backlog-helpers.mjs';
 import { statePath } from '../src/names.mjs';
+import { fixtureEnv } from './fixture-program.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
@@ -82,17 +83,42 @@ test('task: --file files one idea task, and a second --file names it', async () 
 test('bug: --file files one idea task labelled hb-bug with the whole draft, and gh never runs', async () => {
   const { project } = base();
   const { retroFile } = await retro();
-  // A gh stub first on PATH that logs each start and fails; the probe shows a start would be seen.
+  // Keep the Unix PATH trap for shell calls too. Windows needs a launcher for shell-free spawnSync.
   const bin = tmp(), log = path.join(bin, 'gh.log');
-  fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\necho "$@" >> "${log}"\nexit 1\n`, { mode: 0o755 });
-  const PATH = `${bin}${path.delimiter}${process.env.PATH}`;
-  assert.equal(spawnSync('gh', ['probe'], { env: { ...process.env, PATH }, windowsHide: true }).status, 1);
+  const before = ids(project);
+  let env;
+  if (process.platform === 'win32') {
+    const script = path.join(bin, 'gh.cjs');
+    fs.writeFileSync(script, `
+      require('node:fs').appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join('\\0') + '\\n');
+      process.exit(1);
+    `);
+    env = fixtureEnv(bin, { gh: script }, {});
+  } else {
+    fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
+printf '%s\\n' "$@" >> "\${0%/*}/gh.log"
+exit 1
+`, { mode: 0o755 });
+    env = { PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  }
+  const probe = { ...env, PATH: bin };
+  assert.ok(probe.PATH === bin, 'the gh probe must search only the fixture directory');
+  assert.equal(spawnSync('gh', ['probe'], { env: probe, cwd: bin, windowsHide: true }).status, 1);
   assert.equal(fs.readFileSync(log, 'utf8'), 'probe\n');
   fs.rmSync(log);
-  const saved = process.env.PATH;
-  process.env.PATH = PATH;
+  const keys = Object.keys(env);
+  const saved = keys.map(key => [key, process.env[key]]);
   let r;
-  try { r = retroFile(project, RUN, '3', { actor: AS, task: runner, env: { PATH } }); } finally { process.env.PATH = saved; }
+  try {
+    for (const key of keys) process.env[key] = env[key];
+    r = retroFile(project, RUN, '3', { actor: AS, task: runner, env });
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  assert.deepEqual(ids(project), [...before, r.task]);
   assert.equal(fs.existsSync(log), false, 'gh ran');
   const t = show(project, r.task);
   const bug = PROPOSALS[2];

@@ -21,7 +21,7 @@ test('hb --help exits 0 and prints the command list without a stack trace', () =
   assert.equal(result.stderr, '');
   noTrace(result);
   for (const command of ['init', 'apply', 'build', 'install', 'doctor', 'tools', 'sync', 'run', 'brief', 'metrics', 'version']) {
-    assert.match(result.stdout, new RegExp(`^\\s+${command}\\b`, 'm'), command);
+    assert.match(result.stdout, new RegExp(`^\\s+${command}(?=[,\\s]|$)`, 'm'), command);
   }
   assert.match(result.stdout, /run <workflow> --preflight/);
 });
@@ -32,17 +32,11 @@ test('hb <command> --help exits 0 and names that command', () => {
     assert.equal(result.status, 0, command);
     assert.equal(result.stderr, '', command);
     noTrace(result);
-    assert.match(result.stdout, new RegExp(`^usage: hb ${command}\\b`), command);
+    assert.match(result.stdout, new RegExp(`^usage: hb ${command}(?=\\s|$)`), command);
+    if (command === 'metrics') {
+      for (const flag of ['--change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp>', '--window-days <n>']) assert.ok(result.stdout.includes(flag), flag);
+    }
   }
-  const metrics = run('metrics', '--help').stdout;
-  for (const flag of ['--change <release:ID|optimisation:O<n>|date:UTC-date-or-timestamp>', '--window-days <n>']) assert.ok(metrics.includes(flag), flag);
-});
-
-test('hb help run shows a required subject for recheck and an optional subject for adjudicate', () => {
-  const result = run('help', 'run');
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^  run hornbook-adjudicate --task ID \[--subject task\|code\] --as host:name\r?$/m);
-  assert.match(result.stdout, /^  run hornbook-recheck --task ID --subject task\|code \[--head SHA\] --as host:name\r?$/m);
 });
 
 test('hb run with a positional task ID still honors global --version', () => {

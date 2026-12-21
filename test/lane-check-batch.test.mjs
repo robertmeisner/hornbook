@@ -96,11 +96,11 @@ test('legacy scripts receive ordered singles, invalid batch replies refuse even 
   const original = cp.spawnSync;
   const calls = [];
   let reply, observed;
-  cp.spawnSync = (cmd, args, opts) => {
-    if (cmd !== process.execPath || args[0] !== script) return original(cmd, args, opts);
+  cp.spawnSync = function spawnSync(cmd, args, opts) {
+    if (cmd !== process.execPath || args[0] !== script) return original.call(this, cmd, args, opts);
     calls.push(args.slice(1));
     if (reply) return reply;
-    const result = original(cmd, args, opts);
+    const result = original.call(this, cmd, args, opts);
     if (args.includes('--batch') && result.status === 0) observed = JSON.parse(result.stdout).ledger;
     return result;
   };

@@ -298,7 +298,9 @@ export function namedArtifacts(detail, sources) {
   const prefixes = [...new Set([sources.dir, sources.recorded].map(slashes))].map((p) => `${p}/`).concat(['$ARTIFACTS_DIR/', '${ARTIFACTS_DIR}/']);
   const named = new Map();
   const scan = (step, value, encoded = false) => {
-    const text = slashes(encoded ? value.replaceAll('\\\\', '\\') : value);
+    // Tool input may be clipped mid-JSON, so decode complete escapes individually.
+    const decoded = encoded ? value.replace(/\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})/g, escape => JSON.parse(`"${escape}"`)) : value;
+    const text = slashes(decoded);
     for (const prefix of prefixes) {
       let at = text.indexOf(prefix);
       while (at >= 0) {

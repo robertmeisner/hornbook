@@ -126,6 +126,17 @@ test('components: hooks with their outcome, skills and plugins in the tool list 
   assert.ok(log.includes('hook rtk hook codex: succeeded, exit 0 <span class="muted">(block reason and rewrite unavailable in the Archon log)</span>'));
 });
 
+test('JSON command escapes delimit artifact names without adding path segments', () => {
+  const command = 'cat $ARTIFACTS_DIR/check.log\ncat $ARTIFACTS_DIR/next.log';
+  const entries = [
+    { kind: 'tool', step: 'check', command, input: JSON.stringify({ command }) },
+    { kind: 'tool', step: 'read', input: JSON.stringify({ command: 'cat "C:\\Runs\\A\\notes\\quoted.md"' }) },
+  ];
+  assert.deepEqual(namedArtifacts({ entries, reported: {} }, { dir: 'C:\\Runs\\A', recorded: '/runs/A' }), new Map([
+    ['check.log', 'check'], ['next.log', 'check'], ['notes/quoted.md', 'read'],
+  ]));
+});
+
 test('Windows artifact references retain relative names and the first naming step', () => {
   const dir = 'C:\\Runs\\A';
   const recorded = 'D:\\Recorded Runs\\A';

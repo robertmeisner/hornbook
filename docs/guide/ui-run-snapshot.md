@@ -1,4 +1,6 @@
-# Share a local run snapshot
+# Hornbook guide: Share a local run snapshot
+
+Export recent runs from one Windows or WSL project as JSON without starting the dashboard. Refresh the file locally while keeping logs, paths and credentials on the owning system.
 
 Run `hb ui` in the project root on its owning system, with
 `HB_UI_SNAPSHOT_ID` set for that invocation only. Alternatively, pass one

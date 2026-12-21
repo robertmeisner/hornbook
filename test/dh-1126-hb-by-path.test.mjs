@@ -44,8 +44,9 @@ function shimInvocation(env, native = process.env) {
   for (const key of Object.keys(child)) {
     if (key.toUpperCase() === 'COMSPEC') delete child[key];
   }
-  child.COMSPEC = native.ComSpec;
-  return { command: child.ComSpec ?? 'cmd.exe', env: child };
+  const command = native.ComSpec ?? path.win32.join(native.SystemRoot, 'System32', 'cmd.exe');
+  assert.ok(path.win32.isAbsolute(command));
+  return { command, env: { ...child, COMSPEC: command } };
 }
 
 test('npm shim uses the absolute interpreter with uppercase COMSPEC and isolated PATH', () => {
@@ -53,6 +54,7 @@ test('npm shim uses the absolute interpreter with uppercase COMSPEC and isolated
   const invocation = shimInvocation({ PATH: 'tools;git', ComSpec: cmd }, { ComSpec: cmd });
   assert.deepEqual(invocation.env, { PATH: 'tools;git', COMSPEC: cmd });
   assert.equal(invocation.command, cmd);
+  assert.equal(shimInvocation(invocation.env, { SystemRoot: 'C:\\Windows' }).command, cmd);
 });
 
 test("--version through npm's link to this builder, first on the PATH, stays shared with the central choice", () => {

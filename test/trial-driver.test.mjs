@@ -9,12 +9,15 @@ import { TEST_TMP } from './temp-root.mjs';
 import { OFFLINE_COMPONENTS } from './offline-components.mjs';
 import { parseOptions, trialInvocation, reconcileStream, redactEvidence, simulateTree, retainStream, reconcileInventory, captureSnapshot, retainSnapshot, runOfflineTrial, runSandboxedOfflineTrial } from '../src/trial.mjs';
 
-function withIsolatedEnvironment(fn) {
+function withIsolatedEnvironment(fn, { git = false } = {}) {
+  const toolPath = process.env.PATH;
   const saved = { ...process.env };
   try {
     for (const key of Object.keys(process.env)) delete process.env[key];
+    if (git && toolPath !== undefined) process.env.PATH = toolPath;
     return fn();
   } finally {
+    for (const key of Object.keys(process.env)) delete process.env[key];
     Object.assign(process.env, saved);
   }
 }
@@ -621,6 +624,22 @@ test('removing a setup file after the sandbox baseline makes evidence incomplete
   assert.ok(row.reasons.includes('untracked sandbox content removed'));
 }));
 
+test('Git isolation keeps only PATH and restores the caller even on failure', () => withIsolatedEnvironment(() => {
+  process.env.PATH = 'fixture-tools';
+  process.env.TRIAL_TEST_TOKEN = 'synthetic';
+  const caller = { ...process.env };
+  const check = fail => withIsolatedEnvironment(() => {
+    assert.deepEqual({ ...process.env }, { PATH: 'fixture-tools' });
+    process.env.EXTRA = 'temporary';
+    if (fail) throw new Error('fixture failed');
+  }, { git: true });
+  check(false);
+  assert.deepEqual({ ...process.env }, caller);
+  assert.throws(() => check(true), /fixture failed/);
+  assert.deepEqual({ ...process.env }, caller);
+  withIsolatedEnvironment(() => assert.deepEqual({ ...process.env }, {}));
+}));
+
 test('a tracked parent edit remains proven when its free-form diff is omitted', () => withIsolatedEnvironment(() => {
   const project = path.join(TEST_TMP, 'parent-edit');
   fs.mkdirSync(project);
@@ -645,7 +664,7 @@ test('a tracked parent edit remains proven when its free-form diff is omitted', 
   const retained = JSON.parse(fs.readFileSync(path.join(output, row.snapshots.parent_after)));
   assert.notEqual(retained.changes.files[0].before.hash, retained.changes.files[0].after.hash);
   assert.ok(!JSON.stringify(retained).includes('private after'));
-}));
+}, { git: true }));
 
 test('an Archon-only row cannot substitute for the selected provider and its accounting', () => withIsolatedEnvironment(() => {
   const snapshot = { files: [], branches: [], ledger: [], index: '', diff: '' };

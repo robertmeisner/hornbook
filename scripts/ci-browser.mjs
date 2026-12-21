@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// Run the test helper in its own process because importing it isolates the caller's home.
+// The worker already has a private TMPDIR. Use the driver without nesting another test home.
 async function probe(binary) {
-  const { openBrowser } = await import('../test/ui-drawn-browser.mjs');
+  const { openBrowser } = await import('../src/ui-inspect.mjs');
   // The driver hides the exit status during cleanup. Observe its only child directly.
   let exit;
   subscribe('child_process', ({ process: child }) => {
@@ -35,7 +35,7 @@ export async function prepareBrowser(env, binary = '/opt/google/chrome/chrome', 
     fs.accessSync(binary, fs.constants.X_OK);
     stage = 'isolation';
     reason = 'cannot create temporary folders';
-    const root = fs.mkdtempSync(path.join(env.TMPDIR || os.tmpdir(), 'hb-browser-'));
+    const root = fs.mkdtempSync(path.join(env.TMPDIR || os.tmpdir(), 'p-'));
     try {
       stage = 'Browser.getVersion';
       reason = 'launch or pipe failure';

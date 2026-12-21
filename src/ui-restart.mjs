@@ -16,8 +16,10 @@ export const restartCommand = ({ named, port, legacyConsole }) => [
   'hb ui', ...named.map((dir) => `--project ${arg(dir)}`), ...(port !== 3090 ? [`--port ${port}`] : []), ...(legacyConsole ? ['--legacy-console'] : []),
 ].join(' ');
 
-// An owned restart path: the hb command passed its restart facts and this Node has process.execve.
-export const ownsRestart = (facts) => typeof facts?.execve === 'function' && typeof facts.execPath === 'string' && typeof facts.entry === 'string' && Array.isArray(facts.execArgv);
+// Node exposes execve on Windows but throws when called. Keep injected replacements usable.
+export const ownsRestart = (facts) => typeof facts?.execve === 'function'
+  && ((facts.platform ?? process.platform) !== 'win32' || facts.execve !== process.execve)
+  && typeof facts.execPath === 'string' && typeof facts.entry === 'string' && Array.isArray(facts.execArgv);
 
 // execve's argument list; args[0] is the executable, as the new image reads it as its argv[0].
 export const restartArgs = ({ execPath, execArgv, entry }, { named, port, legacyConsole }) => [

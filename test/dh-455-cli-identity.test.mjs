@@ -107,6 +107,7 @@ test('DH-2556: Windows bounds the owned version job including shutdown, with no 
   const { args, options } = calls[1];
   assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-EncodedCommand']);
   assert.equal(options.timeout, 300);
+  assert.equal(options.env.HB_VERSION_PROBE, '1');
   assert.equal(options.env.HB_CLI, command);
   assert.deepEqual(JSON.parse(options.input), { args: ['/d', '/s', '/c', '""%HB_CLI%" version"'], deadline: 1300 });
   const script = Buffer.from(args[3], 'base64').toString('utf16le');
@@ -154,10 +155,16 @@ test('DH-2556: a cold Windows version worker reads the source tree once and retu
       };
     }
   `;
-  const run = spawnSync(NODE, ['--import', 'data:text/javascript,' + encodeURIComponent(trace), CLI, 'version'], {
-    cwd, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: cwd, HB_VERSION_PROBE: '1' },
-  });
-  assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(JSON.parse(run.stdout), { builder: builderIdentity(), activeHarness: null });
-  assert.deepEqual(run.stderr.match(/walk-src|stamp-file/g), ['walk-src']);
+  for (const activeHarness of [null, 'hornbook-0.0.1']) {
+    if (activeHarness) {
+      fs.mkdirSync(path.join(cwd, '.hornbook'));
+      fs.writeFileSync(path.join(cwd, '.hornbook/active.json'), JSON.stringify({ release: activeHarness }));
+    }
+    const run = spawnSync(NODE, ['--import', 'data:text/javascript,' + encodeURIComponent(trace), CLI, 'version'], {
+      cwd, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: path.join(TEST_TMP, 'probe-home'), HB_VERSION_PROBE: '1' },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(JSON.parse(run.stdout), { builder: builderIdentity(), activeHarness });
+    assert.deepEqual(run.stderr.match(/walk-src|stamp-file/g), ['walk-src']);
+  }
 });

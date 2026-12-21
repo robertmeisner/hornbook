@@ -157,19 +157,25 @@ export function askMonitor(project, { request = '', timeoutMs = PROBE_MS, socket
     const finish = (value) => { if (done) return; done = true; clearTimeout(timer); socket.destroy(); resolve(value); };
     const timer = setTimeout(() => finish({ ...(accepted && { busy: true }), error: `no answer within ${timeoutMs} ms` }), timeoutMs);
     socket.setEncoding('utf8');
+    const windows = (socketOptions?.platform ?? process.platform) === 'win32';
     // Windows pipes can lose the reply if the client ends its write side first.
     socket.on('connect', () => {
       accepted = true;
       if (request) socket.write(request + '\n');
       // Older POSIX monitors wait for EOF. Status probes always send zero bytes.
-      if (!request || (socketOptions?.platform ?? process.platform) !== 'win32') socket.end();
+      if (!windows) socket.end();
     });
-    socket.on('data', (d) => { data += d; });
+    socket.on('data', (d) => {
+      data += d;
+      // The listener waits for a command or EOF. Only status is complete at the PID line.
+      if (windows && !request && d.includes('\n')) answer();
+    });
     socket.on('error', (e) => finish(NO_LISTENER.has(e.code) ? null : { error: e.code ?? e.message }));
-    socket.on('close', () => {
+    socket.on('close', answer);
+    function answer() {
       const [pid, reply = ''] = data.split('\n');
       finish(/^\d+$/.test(pid) ? { pid: Number(pid), reply } : { error: 'no answer' });
-    });
+    }
   });
 }
 

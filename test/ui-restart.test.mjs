@@ -154,6 +154,21 @@ test('restart failure: an execve that throws prints the reason and the exact com
   assert.ok(page.out.noted.includes(`hb: ui: restart failed: exec format error; run: hb ui --project ${dir} --port ${page.port}`), page.out.noted.join('\n'));
 });
 
+test('Windows native execve is unavailable before shutdown and the same dashboard keeps serving', async (t) => {
+  const native = t.mock.method(process, 'execve', () => { throw new Error('unsupported on Windows'); });
+  const dir = install(shop());
+  const page = await start(t, dir, { restart: { ...FACTS, platform: 'win32', execve: native } });
+  const boot = async () => JSON.parse((await request(page.url, { path: '/hb-ui/release' })).body).boot;
+  const before = await boot();
+  const found = await banner(page, dir);
+  const res = await restartPost(page.url, tokenOf(found));
+  assert.equal(res.status, 409);
+  assert.doesNotMatch(found, /Restart dashboard/);
+  assert.equal(native.mock.callCount(), 0);
+  assert.equal(await boot(), before);
+  assert.equal((await request(page.url, { path: '/p/shop/help' })).status, 200);
+});
+
 test('no owned path: no button, the banner names the exact command with its port, and a valid POST answers 409', async (t) => {
   const dir = install(shop(), { release: 'rel-1' });
   const page = await start(t, dir);

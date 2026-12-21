@@ -7,6 +7,7 @@ import test from 'node:test';
 import path from 'node:path';
 import vm from 'node:vm';
 import { setup, snapshot } from './backlog-helpers.mjs';
+import { namedArtifacts } from '../src/ui-run-detail.mjs';
 import { openUi } from '../src/ui.mjs';
 import { ID, KEY_LINE, LONG_CALL, detailFixture } from './ui-run-detail-helpers.mjs';
 import { EventEmitter, MIN, T0, box, get, install, iso, optionsFor, output, page, pageUrl, runObject, writeJournal } from './ui-workflow-helpers.mjs';
@@ -125,6 +126,33 @@ test('components: hooks with their outcome, skills and plugins in the tool list 
   assert.ok(log.includes('hook rtk hook codex: succeeded, exit 0 <span class="muted">(block reason and rewrite unavailable in the Archon log)</span>'));
 });
 
+test('JSON command escapes delimit artifact names without adding path segments', () => {
+  const command = 'cat $ARTIFACTS_DIR/check.log\ncat $ARTIFACTS_DIR/next.log';
+  const entries = [
+    { kind: 'tool', step: 'check', command, input: JSON.stringify({ command }) },
+    { kind: 'tool', step: 'read', input: JSON.stringify({ command: 'cat "C:\\Runs\\A\\notes\\quoted.md"' }) },
+  ];
+  assert.deepEqual(namedArtifacts({ entries, reported: {} }, { dir: 'C:\\Runs\\A', recorded: '/runs/A' }), new Map([
+    ['check.log', 'check'], ['next.log', 'check'], ['notes/quoted.md', 'read'],
+  ]));
+});
+
+test('Windows artifact references retain relative names and the first naming step', () => {
+  const dir = 'C:\\Runs\\A';
+  const recorded = 'D:\\Recorded Runs\\A';
+  const entries = [
+    { kind: 'tool', step: 'review', command: `cat ${dir}\\notes\\plan.md $ARTIFACTS_DIR/check.log` },
+    { kind: 'tool', step: 'implement', input: JSON.stringify({
+      file_path: `${recorded}\\nested\\Report.md`, previous: `${dir}/notes/plan.md`,
+      traversal: `${dir}\\..\\secret`, drive: `${dir}\\D:other`, foreign: `X:\\other\\${dir}\\wrong`,
+    }) },
+  ];
+  const reported = { verify: { output: '${ARTIFACTS_DIR}\\result.json' } };
+  assert.deepEqual(namedArtifacts({ entries, reported }, { dir, recorded }), new Map([
+    ['notes/plan.md', 'review'], ['check.log', 'review'], ['nested/Report.md', 'implement'], ['result.json', 'verify'],
+  ]));
+});
+
 test('artifacts: listed with size and time, attached to the naming step, opened in their forms and escaped; a missing file is named', async () => {
   const list = section(f.detail, 'artifacts');
   const row = (rel) => list.match(new RegExp(`<tr data-file="${rel}"[^>]*>([\\s\\S]*?)</tr>`))?.[1] ?? '';
@@ -132,6 +160,7 @@ test('artifacts: listed with size and time, attached to the naming step, opened 
   assert.ok(row('notes/plan.md').includes('<a href="#step-review">review</a>'), 'attached to the step whose command names it');
   assert.ok(row('stray.txt').includes('unattached'));
   assert.ok(row('missing-report.md').includes('missing') && row('missing-report.md').includes('#step-implement'), 'a named missing file');
+  assert.ok(section(f.detail, 'log').includes('\\\\missing-report.md'), 'log retains JSON escaping');
   assert.ok(row('link.txt').includes('a link, not opened'));
   assert.ok(stepDetail(f.detail, 'review').includes('Artifacts: <a href="/p/shop/workflows/run/' + ID(1) + '/artifact/notes/plan.md">notes/plan.md</a>'));
   const base = `/p/shop/workflows/run/${ID(1)}/artifact`;

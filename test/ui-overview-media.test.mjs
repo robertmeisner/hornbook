@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import { normPath } from '../src/report.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { kept, png } from './ui-media-helpers.mjs';
 import { ID } from './ui-run-detail-helpers.mjs';
@@ -85,7 +86,8 @@ test('manifest reads once per launch within each project and list budget', async
   for (let pass = 0; pass < 2; pass++) {
     const html = await render(projects, true);
     const files = open.mock.calls.map(c => String(c.arguments[0])).filter(f => f.endsWith('manifest.json'));
-    assert.deepEqual(files.sort(), expected.sort());
+    const paths = list => (process.platform === 'win32' ? list.map(normPath) : list).sort();
+    assert.deepEqual(paths(files), paths(expected));
     open.mock.resetCalls();
     assert.doesNotMatch(html, /data-key="need:b:/);
     for (const { key } of projects) {

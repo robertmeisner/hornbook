@@ -292,21 +292,30 @@ export function listArtifacts(dir) {
 }
 
 // The artifact paths each step's tool calls (inputs and command lines) or step record name, first step wins.
-function namedArtifacts(detail, sources) {
-  const prefixes = [...new Set([sources.dir, sources.recorded])].map((p) => `${p}/`).concat(['$ARTIFACTS_DIR/', '${ARTIFACTS_DIR}/']);
+export function namedArtifacts(detail, sources) {
+  // Scan native and JSON-escaped separators without changing the displayed tool input.
+  const slashes = (text) => text.replaceAll('\\', '/');
+  const prefixes = [...new Set([sources.dir, sources.recorded].map(slashes))].map((p) => `${p}/`).concat(['$ARTIFACTS_DIR/', '${ARTIFACTS_DIR}/']);
   const named = new Map();
-  const scan = (step, text) => {
+  const scan = (step, value, encoded = false) => {
+    // Tool input may be clipped mid-JSON, so decode complete escapes individually.
+    const decoded = encoded ? value.replace(/\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4})/g, escape => JSON.parse(`"${escape}"`)) : value;
+    const text = slashes(decoded);
     for (const prefix of prefixes) {
       let at = text.indexOf(prefix);
       while (at >= 0) {
         const rel = text.slice(at + prefix.length).match(/^[^\s'"`;|&<>(){}\\,]+/)?.[0]?.replace(/[.:]+$/, '');
-        if (rel && rel.split('/').every(bareFileName) && !named.has(rel)) named.set(rel, step);
+        const boundary = !at || /[\s'"`=;|&<>(){},]/.test(text[at - 1]);
+        if (boundary && rel && rel.split('/').every(bareFileName) && !named.has(rel)) named.set(rel, step);
         at = text.indexOf(prefix, at + prefix.length);
       }
     }
   };
-  for (const e of detail.entries) if (e.kind === 'tool') scan(e.step, `${e.command ?? ''}\n${e.input ?? ''}`);
-  for (const [step, s] of Object.entries(detail.reported)) scan(step, json(s));
+  for (const e of detail.entries) if (e.kind === 'tool') {
+    if (e.command) scan(e.step, e.command);
+    if (e.input) scan(e.step, e.input, true);
+  }
+  for (const [step, s] of Object.entries(detail.reported)) scan(step, json(s), true);
   return named;
 }
 

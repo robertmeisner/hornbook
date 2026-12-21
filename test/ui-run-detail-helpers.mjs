@@ -74,7 +74,7 @@ function mainRun(f) {
     hook('h0', 1, sid, { hookEvent: 'SessionStart', command: 'node .claude/skills/hb-core/hooks/session-start.mjs', stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'policy' } }) }),
     assistant('a1', 10, [{ type: 'text', text: 'Implement-Message-Marker starting work' }], sid),
     assistant('a2', 35, [
-      { type: 'tool_use', id: 't-read', name: 'Read', input: { file_path: `${art}/missing-report.md` } },
+      { type: 'tool_use', id: 't-read', name: 'Read', input: { file_path: path.win32.join(art, 'missing-report.md') } },
       { type: 'tool_use', id: 't-rtk', name: 'Bash', input: { command: 'git status' } },
       { type: 'tool_use', id: 't-npm', name: 'Bash', input: { command: 'npm test' } },
       { type: 'tool_use', id: 't-skill', name: 'Skill', input: { skill: 'hb-delivery:hb-delivery' } },

@@ -45,6 +45,28 @@ function trace(root, name) {
   };
 }
 
+test('workflow copies fetch and push only inside their own roots', () => {
+  const first = fixture();
+  const second = fixture();
+  assert.notEqual(first.root, second.root);
+  for (const { root, project, publicRepo, privateRepo } of [first, second]) {
+    assert.equal(path.dirname(project), root);
+    assert.notEqual(publicRepo, privateRepo);
+    for (const [name, repo] of [['origin', publicRepo], [REMOTE, privateRepo]]) {
+      assert.equal(path.dirname(repo), root);
+      assert.equal(path.normalize(git(project, 'remote', 'get-url', '--all', name)), repo);
+      assert.equal(path.normalize(git(project, 'remote', 'get-url', '--push', '--all', name)), repo);
+    }
+  }
+
+  const probe = 'refs/heads/copy-probe';
+  git(first.project, 'push', '-q', REMOTE, `main:${probe}`);
+  assert.equal(git(first.privateRepo, 'rev-parse', probe), git(first.project, 'rev-parse', 'main'));
+  absent(first.publicRepo, probe);
+  absent(second.privateRepo, probe);
+  absent(second.publicRepo, probe);
+});
+
 test('a private fetch with an effective public push destination refuses before any endpoint contact', () => {
   const { root, project, privateRepo, publicRepo } = fixture();
   // The old origin-only writer would fetch the private ledger and push it to public origin.

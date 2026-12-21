@@ -27,8 +27,14 @@ test('installed Archon follows a custom HB_HOME', () => {
 
 for (const engine of CASE) {
   const { version } = engine;
-  test(`real Archon ${version} failed task is recorded after a newer activation`, async () => {
-    const root = fs.mkdtempSync(path.join(TEST_TMP, 'genuine-recovery-'));
+  test(`real Archon ${version} failed task is recorded after a newer activation`, async (t) => {
+    const { HB_HOME, ARCHON_HOME } = process.env;
+    const root = fs.mkdtempSync(path.join(path.dirname(TEST_TMP), 'r-'));
+    t.after(() => {
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+      assert.equal(process.env.HB_HOME, HB_HOME);
+      assert.equal(process.env.ARCHON_HOME, ARCHON_HOME);
+    });
     const { project, base, target, install, old, launch, restore } = await failedTaskRun(engine, HOST, root);
     try {
       const runHome = engineHome(version, { ARCHON_HOME: base });
@@ -74,7 +80,6 @@ for (const engine of CASE) {
       assert.doesNotMatch(fs.readFileSync(path.join(project, 'docs/costs.md'), 'utf8'), /\nold\n/);
     } finally {
       restore();
-      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 }

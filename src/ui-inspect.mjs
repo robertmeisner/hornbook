@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const NAMES = ['chrome-headless-shell', 'chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable'];
 const EXE = process.platform === 'win32' ? '.exe' : '';
@@ -49,11 +50,11 @@ export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'h
   const listeners = new Set();
   let exited = null;
   const failAll = (e) => { for (const { reject } of pending.values()) reject(e); pending.clear(); };
-  const exit = new Promise((resolve) => child.on('exit', (code, signal) => {
+  const closed = new Promise(resolve => child.once('close', resolve));
+  child.on('exit', (code, signal) => {
     exited = new Error(`the browser exited (${signal ?? code}) ${stderr.trim().split('\n').at(-1) ?? ''}`.trim());
     failAll(exited);
-    resolve();
-  }));
+  });
   child.on('error', (e) => { exited = e; failAll(e); });
   // A crash of this process still ends the browser it started.
   const onExit = () => { if (!exited) try { process.kill(child.pid, 'SIGKILL'); } catch {} };
@@ -84,14 +85,32 @@ export async function openBrowser(binary, { profileIn = os.tmpdir(), prefix = 'h
   });
   const on = (listen) => { listeners.add(listen); return () => listeners.delete(listen); };
   const close = async () => {
-    process.off('exit', onExit);
-    if (!exited) {
-      try { process.kill(child.pid, 'SIGTERM'); } catch {}
-      const late = setTimeout(() => { try { process.kill(child.pid, 'SIGKILL'); } catch {} }, 5000);
-      await exit;
-      clearTimeout(late);
+    // Chrome helpers can still hold the pipes after the main process exits.
+    if (!exited) send('Browser.close').catch(() => { if (!exited) child.kill(); });
+    const kill = setTimeout(() => child.kill('SIGKILL'), 5000);
+    let deadline;
+    try {
+      await Promise.race([closed, new Promise((_, reject) => {
+        deadline = setTimeout(() => {
+          const error = new Error('browser shutdown timed out');
+          failAll(error);
+          for (const pipe of child.stdio) pipe?.destroy();
+          child.unref();
+          reject(error);
+        }, 6000);
+      })]);
+    } finally {
+      clearTimeout(kill);
+      clearTimeout(deadline);
+      process.off('exit', onExit);
+      // rm retries busy entries, but cannot detect a late write after success.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10 });
+        await delay(100);
+        if (!fs.lstatSync(profile, { throwIfNoEntry: false })) break;
+        if (attempt === 2) throw new Error('browser profile reappeared after cleanup');
+      }
     }
-    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10 });
   };
   try { await send('Browser.getVersion'); } catch (e) { await close(); throw e; }
   return { pid: child.pid, profile, send, on, close, commandMs };

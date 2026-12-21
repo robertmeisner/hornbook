@@ -4,6 +4,7 @@
 // the Overview over a fixture project with an installed definition and a fake run list; no network, console or Archon.
 // Without a browser the drawn case is skipped with the lookup's reason.
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -37,26 +38,43 @@ async function overviewFile() {
 // Runs in the drawn page: sets the theme, opens the last step's bubble, scrolls it to the window's middle and returns
 // whether it reaches below its panel, each point of it that another element covers, and whether the top bar stays over
 // that panel when it is scrolled under the bar.
-function lastBubble(theme) {
+async function lastBubble(theme) {
   const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   document.documentElement.dataset.theme = theme;
   const tips = [...document.querySelectorAll('.ov-tip')];
   const tip = tips.at(-1), box = tip.querySelector('.ov-tip-box');
+  // Give both the bubble and the sticky bar check room to scroll on mobile.
+  document.querySelector('.main').append(Object.assign(document.createElement('div'), { style: 'height:200vh' }));
   tip.open = true;
-  return frame().then(() => { box.scrollIntoView({ block: 'center' }); return frame(); }).then(() => {
-    const r = box.getBoundingClientRect(), panel = tip.closest('.panel').getBoundingClientRect();
-    const covered = [];
+  await frame();
+  let r, points;
+  for (let attempt = 1; ; attempt++) {
+    const before = box.getBoundingClientRect();
+    scrollBy({ top: (before.top + before.bottom - document.documentElement.clientHeight) / 2, behavior: 'instant' });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    r = box.getBoundingClientRect();
+    points = [];
     for (let y = r.top + 4; y < r.bottom - 2; y += 8) for (const x of [r.left + 6, (r.left + r.right) / 2, r.right - 6]) {
-      const at = document.elementFromPoint(x, y);
-      if (!box.contains(at)) covered.push(`${Math.round(x)},${Math.round(y)} under ${at?.localName}.${[...(at?.classList ?? [])].join('.')} in ${at?.closest('.panel')?.className ?? 'no panel'}`);
+      points.push([x, y]);
     }
-    const seen = { steps: tips.length, open: tip.open, below: Math.round(r.bottom - panel.bottom), covered };
-    // The open bubble's panel scrolled under the sticky top bar stays under it; a spacer lets the page scroll that far.
-    const bar = document.querySelector('.topbar'), b = bar.getBoundingClientRect();
-    document.querySelector('.main').append(Object.assign(document.createElement('div'), { style: 'height:200vh' }));
-    scrollBy(0, tip.closest('.panel').getBoundingClientRect().top + 40 - b.bottom);
-    return frame().then(() => ({ ...seen, barOnTop: bar.contains(document.elementFromPoint(b.left + 8, (b.top + b.bottom) / 2)) }));
-  });
+    const { clientWidth: w, clientHeight: h } = document.documentElement;
+    // Mobile Chrome can hit layout coordinates beyond the visible screen.
+    const { offsetLeft: left, offsetTop: top, width, height } = visualViewport;
+    const outside = points.find(([x, y]) => x < left || x >= Math.min(w, left + width) || y < top || y >= Math.min(h, top + height));
+    if (points.length && !outside) break;
+    if (attempt === 30) throw new Error(`${theme} bubble ${outside ? 'offscreen at ' + outside : 'has no samples'} in ${w}x${h} after 30 frames`);
+  }
+  const panel = tip.closest('.panel').getBoundingClientRect();
+  const covered = [];
+  for (const [x, y] of points) {
+    const at = document.elementFromPoint(x, y);
+    if (!box.contains(at)) covered.push(`${Math.round(x)},${Math.round(y)} under ${at?.localName}.${[...(at?.classList ?? [])].join('.')} in ${at?.closest('.panel')?.className ?? 'no panel'}`);
+  }
+  const seen = { steps: tips.length, open: tip.open, below: Math.round(r.bottom - panel.bottom), covered };
+  // The open bubble's panel scrolled under the sticky top bar stays under it.
+  const bar = document.querySelector('.topbar'), b = bar.getBoundingClientRect();
+  scrollBy(0, tip.closest('.panel').getBoundingClientRect().top + 40 - b.bottom);
+  return frame().then(() => ({ ...seen, barOnTop: bar.contains(document.elementFromPoint(b.left + 8, (b.top + b.bottom) / 2)) }));
 }
 
 // DH-1983: the page's short timers (under a second) are held until the test fires them, so the rest before a pointed
@@ -88,6 +106,42 @@ function tipState() {
   });
 }
 
+test('wait for delayed bubble geometry and fail before sampling permanent offscreen points', async () => {
+  const probe = async (settles) => {
+    let frames = 0, hits = 0;
+    const box = {
+      getBoundingClientRect() {
+        const top = frames >= 6 && settles ? 352 : 952;
+        return { left: 33, right: 333, top, bottom: top + 112 };
+      },
+      contains: (at) => at === box,
+    };
+    const tip = { querySelector: () => box, closest: () => box };
+    const document = {
+      documentElement: { dataset: {}, clientWidth: 390, clientHeight: 844 },
+      querySelectorAll: () => [tip],
+      querySelector: (selector) => selector === '.topbar' ? box : { append() {} },
+      createElement: () => ({}),
+      elementFromPoint(x, y) {
+        assert.ok(x >= 0 && x < 390 && y >= 0 && y < 844, `premature hit at ${x},${y}`);
+        hits++;
+        return box;
+      },
+    };
+    await vm.runInNewContext(`(${lastBubble})('light')`, {
+      document, scrollBy() {},
+      visualViewport: { offsetLeft: 0, offsetTop: 0, width: 390, height: 844 },
+      requestAnimationFrame(callback) {
+        assert.ok(++frames <= 60, 'position wait exceeded 60 frames');
+        queueMicrotask(() => callback(frames * 16));
+      },
+    });
+    assert.equal(hits, 42 + 1); // Full grid and sticky bar.
+  };
+  await probe(true);
+  await assert.rejects(probe(false), /offscreen.*39,956.*390x844/);
+});
+
 let lookup;
 try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
 let browser = null;
@@ -110,6 +164,19 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
       if (seen.covered.length) failures.push(`${width} ${theme}: ${seen.covered.length} points covered, first ${seen.covered[0]}`);
     }
     assert.deepEqual(failures, [], 'no later panel paints over an open bubble');
+  });
+
+  test('a real overlay obstructs the bubble', async () => {
+    if (lookup.error) throw lookup.error;
+    const url = await overviewFile();
+    const blocked = await withPage(browser, url, { width: 390 }, ({ evaluate }) => evaluate(`(() => {
+      const cover = document.createElement('div');
+      cover.className = 'obstruction';
+      cover.style = 'position:fixed;inset:0;z-index:2147483647;background:black';
+      document.body.append(cover);
+      return (${lastBubble})('light');
+    })()`));
+    assert.match(blocked.covered[0], /under div\.obstruction/);
   });
 
   test('resting the mouse on a step shows its bubble, leaving hides it, and after a click it stays open', async () => {

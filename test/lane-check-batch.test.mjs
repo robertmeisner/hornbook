@@ -6,7 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { task, writeJsonFile } from './backlog-helpers.mjs';
 import { COORD, fixture } from './lane-fixture.mjs';
-import { hb } from './integrate-helpers.mjs';
+import { pathToFileURL } from 'node:url';
+import { fixture as installed, hb } from './integrate-helpers.mjs';
 import { laneCheck, laneCheckRequest, lanePrep } from '../src/lane.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
@@ -14,11 +15,10 @@ const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const batch = ranges => ['integration-check', '--batch', JSON.stringify(ranges), '--json'];
 const single = ({ id, base, head }) => ['integration-check', id, '--base', base, '--head', head, '--json'];
 
-function prepare(count) {
-  const p = fixture();
+function prepare(count, p = fixture(), tasks = ['DH-1', 'DH-2']) {
   const ids = task(p.project, ['new', '--batch', writeJsonFile(p.root, 'tasks.json',
     Array.from({ length: count }, (_, i) => ({ title: 'Contained example ' + i }))), '--json'], { as: COORD }).ids;
-  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  const prep = lanePrep(p.project, tasks);
   assert.ok(prep.ok, prep.lines.join('\n'));
   const state = path.join(p.project, '.harness/integration/lane/current.json');
   const lane = read(state);
@@ -30,14 +30,23 @@ function prepare(count) {
 }
 
 test('17 tasks start one detached range reader with one fresh ledger load', async t => {
-  const p = prepare(15);
+  const p = prepare(16, installed({ hostCheck: 'node -e "process.exit(0)"' }), ['DH-1']);
   const log = path.join(p.root, 'git.log'), loads = path.join(p.root, 'loads');
-  const source = fs.readFileSync(p.script, 'utf8');
-  fs.writeFileSync(p.script, source.replace('export function load(opts) {', `$&
-    if (call.cmd === 'integration-check') fs.appendFileSync(process.env.LOADS, process.pid + '\\n');`));
+  const trace = path.join(p.root, 'trace.mjs');
+  fs.writeFileSync(trace, `
+    import { registerHooks } from 'node:module';
+    if (process.argv[2] === 'integration-check') registerHooks({
+      load(url, context, next) {
+        const module = next(url, context);
+        if (url.endsWith('/task.mjs')) module.source = String(module.source).replace('export function load(opts) {',
+          '$& fs.appendFileSync(process.env.LOADS, process.pid + "," );');
+        return module;
+      }
+    });
+  `);
   const start = performance.now();
   const r = hb(p, ['lane', 'check', '--detach', '--json'], {
-    NODE_OPTIONS: '--import ' + new URL('./count-git.mjs', import.meta.url).href, HB_TEST_GIT_LOG: log, LOADS: loads,
+    NODE_OPTIONS: '--import ' + new URL('./count-git.mjs', import.meta.url).href + ' --import ' + pathToFileURL(trace).href, HB_TEST_GIT_LOG: log, LOADS: loads,
   });
   const startup = Math.round(performance.now() - start);
   assert.equal(r.status, 0, JSON.stringify(r));
@@ -52,16 +61,16 @@ test('17 tasks start one detached range reader with one fresh ledger load', asyn
     check();
   });
   const { result } = read(p.state);
-  const readers = fs.readFileSync(loads, 'utf8').trim().split('\n').map(Number);
+  const readers = fs.readFileSync(loads, 'utf8').split(',').filter(Boolean).map(Number);
   const fetches = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse)
     .filter(({ pid, args }) => readers.includes(pid) && args[0] === 'fetch' && args.some(a => a.includes('refs/heads/hb/')));
   const counts = { processes: new Set(readers).size, loads: readers.length, fetches: fetches.length };
   t.diagnostic(JSON.stringify({ ack, startup, counts, timing: result?.timing }));
   assert.equal(ack.started, true);
-  assert.equal(ack.head, p.ranges[1].head);
+  assert.equal(ack.head, p.ranges[0].head);
   assert.equal(result.head, ack.head);
   assert.ok(result.records.every(c => c.exitCode === 0));
-  assert.equal(result.lines.filter(l => l.includes('cannot land yet')).length, 15);
+  assert.equal(result.lines.filter(l => l.includes('cannot land yet')).length, 16);
   assert.deepEqual(counts, { processes: 1, loads: 1, fetches: 1 });
 });
 

@@ -40,9 +40,12 @@ function inspect(what) {
     for (let y = box.top + 2; !target && y < box.bottom; y += 4) for (let x = box.left + 2; !target && x < box.right; x += 4) if (hits(x, y, null)) target = { x, y };
   } else if (what.includes('>')) {
     const g = [...chart.querySelectorAll('g.edge')].find((e) => key(e) === what), line = g.querySelector('.hit'), m = line.getScreenCTM();
-    for (let at = 0; !target && at <= line.getTotalLength(); at += 0.05) {
-      const p = line.getPointAtLength(at), x = m.a * p.x + m.c * p.y + m.e, y = m.b * p.x + m.d * p.y + m.f;
-      if (hits(x, y, g)) target = { x, y };
+    // Stay on the visible centreline, clear of the steps where the path starts and ends.
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(m);
+    const { x, y } = p;
+    if (hits(x, y, g)) {
+      const interior = [-3, 0, 3].every(dx => [-3, 0, 3].every(dy => hits(x + dx, y + dy, g)));
+      target = { x, y, interior };
     }
   } else {
     const bar = chart.querySelector(`.flow-bar[data-node="${what}"]`), b = bar.getBoundingClientRect();
@@ -62,10 +65,17 @@ function drawnAt(browser, width, use) {
     };
     const settle = () => evaluate('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
     const point = async ({ x, y }) => { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await settle(); };
-    const tap = async ({ x, y }) => {
+    const tap = async ({ x, y }, expected) => {
+      await evaluate(`window.tapTarget = null;
+        document.addEventListener('click', event => {
+          const el = event.target.closest('g.edge,.flow-bar');
+          window.tapTarget = el ? el.dataset.node ?? el.dataset.from + '>' + el.dataset.to
+            : event.target.closest('.flow-chart') ? 'empty' : 'outside graph';
+        }, { capture: true, once: true })`);
       await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
       await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await settle();
+      assert.equal(await evaluate('window.tapTarget'), expected, `tap at (${x}, ${y}) should reach ${expected}`);
     };
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     return use({ look, point, tap, evaluate, settle });
@@ -112,14 +122,19 @@ describe('a run graph lights the lines a person points at or taps', { skip: look
   // The graph is drawn above 760 px (a tablet); a phone at 390 px lists the steps without lines.
   test('a tap lights a line and keeps it through a live update; a tap on empty graph space clears it', () => drawnAt(browser, 820, async ({ look, tap, evaluate, settle }) => {
     const { target } = await look('note>finish');
-    await tap(target);
+    assert.ok(target.interior, 'tablet line tap needs clearance from adjacent steps and other lines');
+    await tap(target, 'note>finish');
     assert.deepEqual(litOf(await look()), { chart: true, lit: ['note>finish'], ends: ['finish', 'note'] }, 'the tapped line is lit');
     // The live update replaces the graph with a fresh copy of the same markup.
     await evaluate(`(() => { const b = document.querySelector('.graph-body'); b.replaceChildren(...[...b.cloneNode(true).childNodes].map((n) => { n.querySelectorAll?.('.flow-lit,.lit,.lit-end').forEach((x) => x.classList.remove('flow-lit', 'lit', 'lit-end')); return n; })); })()`);
     await settle();
     const swapped = await look('empty');
     assert.deepEqual(litOf(swapped), { chart: true, lit: ['note>finish'], ends: ['finish', 'note'] }, 'the tapped line stays lit after the graph is swapped');
-    await tap(swapped.target);
-    assert.deepEqual(litOf(await look()), none, 'a tap on empty graph space clears it');
+    await tap(swapped.target, 'empty');
+    const cleared = await look('note');
+    assert.deepEqual(litOf(cleared), none, 'a tap on empty graph space clears it');
+    await tap(cleared.target, 'note');
+    assert.deepEqual(litOf(await look()), { chart: true, lit: ['note>finish', 'prepare>note'], ends: ['finish', 'note', 'prepare'] },
+      'tapping the adjacent step lights both incident lines and all three steps');
   }));
 });

@@ -9,7 +9,7 @@ import http from 'node:http';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { findBrowser } from './ui-drawn-browser.mjs';
+import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const HB = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
@@ -98,6 +98,33 @@ test('six shots: one run saves six screenshots, each in the theme it names', { s
   }
   const profiles = fs.readdirSync(r.cwd).filter((name) => name.startsWith('hb-ui-inspect-profile-'));
   assert.deepEqual(profiles, [], 'the command ended its browser and removed its profile folder');
+});
+
+test('close removes a profile recreated by a late write and preserves its neighbour', { skip }, async (t) => {
+  const neighbour = fs.mkdtempSync(path.join(TEST_TMP, 'ui-drawn-profile-'));
+  const marker = path.join(neighbour, 'keep');
+  fs.writeFileSync(marker, 'unrelated');
+  const browser = await openBrowser(browserEnv().HB_UI_BROWSER);
+  const remove = fs.rmSync;
+  let recreated = false;
+  t.mock.method(fs, 'rmSync', (file, options) => {
+    remove(file, options);
+    if (file === browser.profile && !recreated) {
+      recreated = true;
+      queueMicrotask(() => fs.mkdirSync(file, { recursive: true }));
+    }
+  });
+  await browser.close();
+  assert.ok(recreated);
+  assert.equal(fs.existsSync(browser.profile), false, 'late profile survived shutdown');
+  assert.equal(fs.readFileSync(marker, 'utf8'), 'unrelated');
+});
+
+test('failed drawing leaves no inspection profile', { skip }, async () => {
+  const r = await inspect(`${base}/clean`, { env: browserEnv(), args: ['--tap', '#missing'] });
+  assert.equal(r.code, 1, r.stderr);
+  assert.match(r.stderr, /no element matches --tap #missing/);
+  assert.deepEqual(fs.readdirSync(r.cwd).filter(name => name.startsWith('hb-ui-inspect-profile-')), []);
 });
 
 test('defects: a planted page gets one finding per rule, naming its element, and the command exits 1', { skip }, async () => {

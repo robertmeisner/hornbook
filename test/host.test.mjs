@@ -60,7 +60,7 @@ test('retains the complete host from a locally recorded legacy revision', (t) =>
   const env = { HB_HOME: path.join(root, 'legacy home') };
   const snapshot = importHost(source, builder, env);
   const length = path.join(hostPath(builder, env), '.git').length;
-  const longHome = path.join(env.HB_HOME, 'x'.repeat(120), 'y'.repeat(Math.max(1, 350 - length - 120)));
+  const longHome = path.join(env.HB_HOME, 'x'.repeat(120), 'y'.repeat(Math.max(1, 438 - length - 120)));
 
   const calls = [];
   const originalSpawnSync = cp.spawnSync;
@@ -81,6 +81,9 @@ test('retains the complete host from a locally recorded legacy revision', (t) =>
   const longSnapshot = importHost(path.relative(process.cwd(), source), builder, { HB_HOME: longHome });
   const installed = fs.realpathSync(path.join(longSnapshot, '.git'));
   assert.ok(installed.length >= 350);
+  const init = calls.find(({ args }) => args.includes('init'));
+  assert.ok(init.target.length < 224, 'Git init resolves the physical directory before writing');
+  assert.equal(fs.existsSync(init.target), false, 'remove the short import store');
   const reopened = calls.length;
   assert.equal(verifyHost(longSnapshot, builder), longSnapshot);
   for (const { repo } of calls) {

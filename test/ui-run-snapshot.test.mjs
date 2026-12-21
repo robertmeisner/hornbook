@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { TEST_TMP } from './temp-root.mjs';
+import { placeStandIn, requireShim } from './stand-in-binary.mjs';
+import { storeDir, writeFile } from '../src/util.mjs';
+
+const cli = path.resolve('bin/hb.mjs');
+const shim = path.join(TEST_TMP, 'probe.cjs');
+const at = '2026-10-01T10:00:00.000Z';
+const root = path.join(TEST_TMP, 'projects');
+const home = process.env.ARCHON_HOME;
+process.env.HB_HOME = path.join(TEST_TMP, 'store');
+const binary = process.platform === 'win32' ? 'archon.exe' : 'archon';
+for (const version of ['0.14.0', '0.20.2']) {
+  placeStandIn(path.join(storeDir(), 'tools', 'archon', version, binary));
+}
+fs.mkdirSync(path.join(home, 'hornbook-engines', '0.20.2'), { recursive: true });
+writeFile(shim, `
+const { SYSTEM, TRACE, ARCHON_HOME } = process.env;
+const fs = require('node:fs');
+const path = require('node:path');
+if (process.argv[1] === 'workflow') {
+  require('node:assert/strict').deepEqual(process.argv.slice(1), ['workflow','runs','--limit','1000','--json']);
+  fs.appendFileSync(TRACE, path.basename(ARCHON_HOME)+'\\n');
+  const origin = process.cwd();
+  const live = (id, dir) => ({ id, status: 'running', metadata: { workflow_source: { origin: dir } } });
+  const runs = ARCHON_HOME.endsWith('0.20.2') ? [live('live', origin), live('other', origin+'-private')] : [];
+  console.log(JSON.stringify({ runs, total: runs.length }));
+  process.exit(0);
+}
+require('node:net').Server.prototype.listen = () => process.exit(88);
+require('node:os').platform = () => SYSTEM === 'windows' ? 'win32' : 'linux';
+require('node:os').release = () => '5.15-microsoft-standard-WSL2';
+Date.now = () => Date.parse('${at}');
+const read = fs.readFileSync;
+fs.readFileSync = function(file, ...args) {
+  if (typeof file === 'string' && file.startsWith(path.dirname(process.cwd())+path.sep))
+    fs.appendFileSync(TRACE, path.relative(process.cwd(), file)+'\\n');
+  return read(file, ...args);
+};
+require('node:module').syncBuiltinESMExports();
+`);
+
+const tree = () => fs.readdirSync(root, { recursive: true }).sort().map(name => {
+  const file = path.join(root, name);
+  return [name, fs.statSync(file).isFile() && fs.readFileSync(file, 'utf8')];
+});
+function invoke(system, key, extra = {}, args = []) {
+  const trace = path.join(TEST_TMP, 'trace');
+  fs.writeFileSync(trace, '');
+  const before = tree();
+  const result = spawnSync(process.execPath, [cli, 'ui', ...args], {
+    cwd: path.join(root, system), encoding: 'utf8', timeout: 15000,
+    env: { ...process.env, NODE_OPTIONS: requireShim(shim), SYSTEM: system, TRACE: trace, HB_UI_SNAPSHOT_ID: key, ...extra },
+  });
+  assert.deepEqual(tree(), before);
+  return { ...result, trace: fs.readFileSync(trace, 'utf8') };
+}
+for (const system of ['windows', 'wsl']) {
+  const row = (run, fields) => JSON.stringify({ run, at, command: 'private', log: 'private', ...fields });
+  writeFile(path.join(root, system, '.hornbook', 'runs.jsonl'), [
+    row(system, { verdict: 'blocked' }), 'broken private', row(system, { verdict: 'passed' }),
+    row(system, { launch: 'private', recovery: 'resume', attempt: 1 }),
+    row('live', { launch: 'private' }), row('other', { launch: 'private' }),
+    row('../private', { verdict: 'private', attempt: 'private' }),
+    row('private', { verdict: 'private', task: '../private', workflow: 'private' }),
+  ].join('\n'));
+  test(system + ' exports only selected history and fresh owner activity', () => {
+    const key = system + '-1';
+    const { status, stdout, stderr, trace } = invoke(system, key);
+    assert.equal(status, 0, stderr);
+    assert.equal(stderr, '');
+    assert.doesNotMatch(stdout, /private|broken/);
+    const report = JSON.parse(stdout);
+    assert.deepEqual({ ...report, runs: undefined }, {
+      version: 1, system, project: key, observedAt: at, warnings: ['journal-damage'], runs: undefined,
+    });
+    assert.deepEqual(report.runs.map(r => [r.status, r.at]), ['passed','unknown','running','unknown','unknown'].map(s => [s, at]));
+    for (const r of report.runs) {
+      assert.match(r.run, /^[a-f0-9]{64}$/);
+      assert.match(r.attempt, /^[a-f0-9]{64}$/);
+    }
+    assert.equal(report.runs[0].run, report.runs[1].run);
+    assert.notEqual(report.runs[0].attempt, report.runs[1].attempt);
+    assert.deepEqual(trace.trim().split('\n').sort(), [path.join('.hornbook','runs.jsonl'), path.basename(home), '0.20.2'].sort());
+  });
+}
+
+test('invalid selectors fail before project reads', () => {
+  for (const result of [invoke('wsl', '../private'), invoke('wsl', 'one', { HB_UI_SOURCES: 'private' }),
+    invoke('wsl', 'one', {}, ['--project', 'private', '--project', '.'])]) {
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr, 'hb: cannot export run snapshot\n');
+    assert.equal(result.stdout + result.trace, '');
+  }
+});

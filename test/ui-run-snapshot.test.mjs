@@ -19,20 +19,20 @@ const binary = process.platform === 'win32' ? 'archon.exe' : 'archon';
 for (const version of ['0.14.0', '0.20.2']) {
   placeStandIn(path.join(storeDir(), 'tools', 'archon', version, binary));
 }
-fs.mkdirSync(path.join(home, 'hornbook-engines', '0.20.2'), { recursive: true });
+const owner = path.join(home, 'hornbook-engines', '0.20.2');
+fs.mkdirSync(owner, { recursive: true });
+const database = path.join(owner, 'archon.db');
+const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+const db = new DatabaseSync(database);
+db.exec('CREATE TABLE remote_agent_workflow_runs (id TEXT PRIMARY KEY, status TEXT, metadata TEXT)');
+const add = db.prepare('INSERT INTO remote_agent_workflow_runs VALUES (?, ?, ?)');
 writeFile(shim, `
-const { SYSTEM, TRACE, ARCHON_HOME } = process.env;
+const { SYSTEM, TRACE } = process.env;
 const fs = require('node:fs');
 const path = require('node:path');
 if (path.basename(process.argv[1]) === 'workflow') {
-  require('node:assert/strict').deepEqual(process.argv.slice(2), ['runs','--limit','1000','--json']);
-  fs.appendFileSync(TRACE, path.basename(ARCHON_HOME)+'\\n');
-  if (process.env.FAIL_LIST) { console.error('private'); process.exit(1); }
-  const origin = fs.realpathSync(process.cwd());
-  const live = (id, dir) => ({ id, status: 'running', metadata: { workflow_source: { origin: dir } } });
-  const runs = ARCHON_HOME.endsWith('0.20.2') ? [live('live', origin), live('other', origin+'-private'), live(SYSTEM, origin)] : [];
-  console.log(JSON.stringify({ runs, total: runs.length }));
-  process.exit(0);
+  fs.appendFileSync(TRACE, 'engine-started\\n');
+  process.exit(1);
 }
 require('node:net').Server.prototype.listen = () => process.exit(88);
 require('node:os').platform = () => SYSTEM === 'windows' ? 'win32' : 'linux';
@@ -45,6 +45,7 @@ for (const name of ['openSync', 'statSync', 'lstatSync', 'existsSync', 'readdirS
   fs[name] = function(file, ...args) {
     if (typeof file === 'string') {
       const absolute = path.resolve(file);
+      if (name === 'openSync' && args[0] === 'w') fs.appendFileSync(TRACE, 'output-file\\n');
       if (absolute.startsWith(projects) && absolute !== checkout && !absolute.startsWith(checkout + path.sep))
         fs.appendFileSync(TRACE, 'unselected\\n');
     }
@@ -79,12 +80,21 @@ for (const system of ['windows', 'wsl']) {
   writeFile(path.join(root, system, 'hornbook.json'), JSON.stringify({name: system, version: '1.0.0'}));
   writeFile(path.join(root, system, '.hornbook', 'active.json'), JSON.stringify({ release: 'rel-1' }));
   writeFile(path.join(root, system, '.hornbook', 'releases', 'rel-1', 'release.json'), JSON.stringify({ id: 'rel-1' }));
+  const origin = fs.realpathSync(path.join(root, system));
+  for (const id of ['live', 'other', 'answered', 'legacy', '']) {
+    const source = id === 'other' ? origin + '-private' : origin;
+    add.run(system + id, 'running', JSON.stringify({ workflow_source: { origin: source }, message: 'private' }));
+  }
   const row = (run, fields) => JSON.stringify({ run, at, command: 'private', log: 'private', ...fields });
   writeFile(path.join(root, system, '.hornbook', 'runs.jsonl'), [
-    row(system, { launch: 'initial', archonHome: 'private' }),
-    row(system, { verdict: 'blocked' }), 'broken private', row(system, { verdict: 'passed', task: 'DH-1', workflow: 'hornbook-task' }),
+    row(system, { launch: 'initial', task: 'DH-1', archonHome: 'private' }),
+    row(system, { verdict: 'blocked' }), 'broken private', row(system, { verdict: 'passed', workflow: 'hornbook-task' }),
     row(system, { launch: 'private', recovery: 'resume', attempt: 1 }),
-    row('live', { launch: 'private', archonHome: path.join(home, 'hornbook-engines', '0.20.2') }), row('other', { launch: 'private' }),
+    row(system + 'live', { launch: 'private', archonHome: owner }),
+    row(system + 'other', { launch: 'private', archonHome: owner }),
+    row(system + 'legacy', { launch: 'private', archonHome: home }),
+    row(system + 'answered', { launch: 'private', archonHome: owner }),
+    row(system + 'answered', { verdict: 'paused' }),
     row('../private', { verdict: 'private', attempt: 'private' }),
     row('private', { verdict: 'private', task: '../private', workflow: 'private' }),
   ].join('\n'));
@@ -98,7 +108,7 @@ for (const system of ['windows', 'wsl']) {
     assert.deepEqual({ ...report, runs: undefined }, {
       version: 1, system, project: key, observedAt: at, warnings: ['journal-damage'], runs: undefined,
     });
-    assert.deepEqual(report.runs.map(r => [r.status, r.at]), ['passed','unknown','running','unknown','unknown'].map(s => [s, at]));
+    assert.deepEqual(report.runs.map(r => [r.status, r.at]), ['passed','unknown','running','unknown','unknown','running','unknown'].map(s => [s, at]));
     for (const r of report.runs) {
       assert.match(r.run, /^[a-f0-9]{64}$/);
       assert.match(r.attempt, /^[a-f0-9]{64}$/);
@@ -108,17 +118,20 @@ for (const system of ['windows', 'wsl']) {
     assert.equal(report.runs[0].workflow, 'hornbook-task');
     assert.equal(report.runs[0].run, report.runs[1].run);
     assert.notEqual(report.runs[0].attempt, report.runs[1].attempt);
-    assert.deepEqual(trace.trim().split('\n').sort(), [path.join('.hornbook','runs.jsonl'), path.basename(home), '0.20.2'].sort());
+    assert.deepEqual(trace.trim().split('\n').sort(), [path.join('.hornbook','runs.jsonl')]);
   });
 }
 
+db.close();
+
 test('failed fresh reads preserve history and never load cached activity', () => {
   writeFile(path.join(root, 'wsl', '.hornbook', 'engine-listings.json'), '{"private":true}');
-  const { stdout, status, stderr, trace } = invoke('wsl', 'one', { FAIL_LIST: '1' }, ['--project', '.']);
+  fs.renameSync(database, database + '.offline');
+  const { stdout, status, stderr, trace } = invoke('wsl', 'one', {}, ['--project', '.']);
   assert.equal(status, 0, stderr);
   assert.equal(stderr, '');
-  assert.doesNotMatch(stdout + trace, /private|engine-listings/);
-  assert.deepEqual(JSON.parse(stdout).runs.map(r => r.status), ['passed', 'unknown', 'unknown', 'unknown', 'unknown']);
+  assert.doesNotMatch(stdout + trace, /private|engine-listings|engine-started|output-file/);
+  assert.deepEqual(JSON.parse(stdout).runs.map(r => r.status), ['passed', 'unknown', 'unknown', 'unknown', 'unknown', 'paused', 'unknown']);
 });
 
 test('invalid selectors fail before project reads', () => {

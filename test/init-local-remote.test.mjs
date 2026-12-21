@@ -54,6 +54,8 @@ test('Windows setup accepts a verified root alias and refuses a nested folder or
   const nested = path.join(dir, 'nested');
   fs.mkdirSync(nested);
   const options = { localRemote: true, as: 'codex:dh-coordinator', probe: () => ({}) };
+  // Simulate an Apple Silicon host even when the suite runs on x64.
+  t.mock.property(process, 'arch', 'arm64');
   t.mock.property(process, 'platform', 'win32');
   // Windows can retain the caller's spelling even after realpath.
   const real = fs.realpathSync;

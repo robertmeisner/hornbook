@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { archonEnv, archonTry, installedEngineBin } from './archon.mjs';
 import { engineHomes } from './archon-home.mjs';
 import { assertStoreSeparate, manifestPath, statePath, within } from './names.mjs';
 import { checkoutOf, runOwner } from './report.mjs';
@@ -13,21 +12,33 @@ const verdicts = new Set(['passed', 'blocked', 'failed', 'cancelled', 'continued
 const workflows = new Set(['hornbook-task', 'hornbook-groom', 'hornbook-integrate', 'hornbook-recheck',
   'hornbook-judge', 'hornbook-maintain', 'hornbook-conflict', 'hornbook-adjudicate', 'hornbook-retro', 'hornbook-selftest']);
 
-// Only local installations supply executable and home paths. Never follow a journal pointer.
+// The CLI can start an idle server. Query only the owning home's recorded IDs in memory.
 function confirmActivity(dir, latest) {
   const checkout = checkoutOf(dir);
   const launched = new Set(latest.keys());
-  for (const { home, version } of engineHomes()) {
-    if (!/^\d+\.\d+\.\d+$/.test(version) || !fs.existsSync(home)) continue;
-    const bin = installedEngineBin(version);
-    if (!bin || within(fs.realpathSync(home), dir) || within(fs.realpathSync(bin), dir)) continue;
-    const listing = archonTry(bin, dir, ['workflow', 'runs', '--limit', '1000', '--json'], 5000, archonEnv(version));
-    if (!Array.isArray(listing?.runs)) continue;
-    for (const run of listing.runs) {
-      const item = latest.get(run?.id);
-      if (item && (!item.archonHome || item.archonHome === home) && ACTIVE.has(run.status)
-          && runOwner(run, checkout, launched) === 'own') item.status = run.status;
-    }
+  const owners = new Set([...latest.values()].map(item => item.archonHome));
+  for (const { home } of engineHomes()) {
+    if (!owners.has(home)) continue;
+    let db;
+    try {
+      if (within(fs.realpathSync(home), dir)) continue;
+      const file = path.join(home, 'archon.db');
+      if (!fs.lstatSync(file).isFile()) continue;
+      if (['-wal', '-shm', '-journal'].some(suffix =>
+        fs.lstatSync(file + suffix, { throwIfNoEntry: false })?.isFile() === false)) continue;
+      const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+      db = new DatabaseSync(file, { readOnly: true });
+      const lookup = db.prepare(`SELECT status, json_extract(metadata, '$.workflow_source.origin') AS origin
+        FROM remote_agent_workflow_runs WHERE id = ?`);
+      for (const [id, item] of latest) {
+        if (item.archonHome !== home) continue;
+        const row = lookup.get(id);
+        if (!ACTIVE.has(row?.status)) continue;
+        const run = { id, metadata: { workflow_source: { origin: row.origin } } };
+        if (runOwner(run, checkout, launched) === 'own') item.status = row.status;
+      }
+    } catch { /* Missing or incompatible local state leaves the journal result intact. */ }
+    finally { db?.close(); }
   }
 }
 
@@ -59,14 +70,14 @@ export function runSnapshot(args, opts) {
         || !Number.isFinite(Date.parse(row.at))) { damaged = true; continue; }
     const key = row.run + '#' + attempt;
     if (!row.verdict && attempts.has(key)) continue;
-    const { run, task, workflow, verdict } = row;
+    const { run, task = attempts.get(key)?.task, workflow, verdict } = row;
     const item = { run, task, workflow, verdict, attempt, at: new Date(row.at).toISOString(),
       status: verdicts.has(verdict) ? verdict : 'unknown' };
     attempts.set(key, item);
     if ((latest.get(row.run)?.attempt ?? -1) <= attempt) latest.set(row.run, item);
   }
   for (const [id, item] of latest) {
-    if (item.verdict) latest.delete(id);
+    if (item.verdict && item.verdict !== 'paused') latest.delete(id);
     else item.archonHome = homes.get(id);
   }
   if (latest.size) {

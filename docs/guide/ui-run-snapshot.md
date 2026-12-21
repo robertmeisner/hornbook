@@ -85,7 +85,13 @@ may appear as `task` and `workflow`. No titles, commands or logs are included.
 The last recorded verdict for each attempt wins. Recognized verdicts are
 `passed`, `blocked`, `failed`, `cancelled`, `continued`, `interrupted`,
 `launch-failed` and `paused`. For the latest launch without a verdict,
-only a fresh local engine listing matching the run and checkout can report
+only a fresh owner database record matching the run and checkout can report
 `running`, `pending`, `queued` or `paused`. Its event time remains the launch
-time. Missing evidence, including a failed listing, and unrecognized
-verdicts give `unknown`. A new observation does not imply progress.
+time. A recorded pause also yields to fresh evidence of running, pending or
+queued work after an answer. Otherwise it stays paused.
+
+The exporter reads status and workflow origin from the owning engine's
+local SQLite database in read-only mode. It never starts Archon. A launch
+without a verdict stays `unknown` if its home is unconfirmed, SQLite is
+unavailable or the database cannot be read. Unrecognized verdicts also
+give `unknown`. A new observation does not imply progress.

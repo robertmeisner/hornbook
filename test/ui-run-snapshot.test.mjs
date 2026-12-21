@@ -124,9 +124,10 @@ for (const system of ['windows', 'wsl']) {
 
 db.close();
 
-test('failed fresh reads preserve history and never load cached activity', () => {
+test('failed fresh reads preserve history and never load cached activity', t => {
   writeFile(path.join(root, 'wsl', '.hornbook', 'engine-listings.json'), '{"private":true}');
   fs.renameSync(database, database + '.offline');
+  t.after(() => fs.renameSync(database + '.offline', database));
   const { stdout, status, stderr, trace } = invoke('wsl', 'one', {}, ['--project', '.']);
   assert.equal(status, 0, stderr);
   assert.equal(stderr, '');

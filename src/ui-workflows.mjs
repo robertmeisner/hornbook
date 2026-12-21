@@ -462,7 +462,7 @@ function runsTable(project, journal, rows, selected, now) {
 <td><a class="run-pick" href="${landingHref(project, r.landing)}" aria-label="Inspect landing ${esc(r.landing)}">Inspect</a></td></tr>`;
   const results = runMedia(project, journal, rows.slice(0, FOLD_AT));
   const shortcut = (r, index) => index < FOLD_AT && results.get(r.run)?.items.length
-    ? ` <a class="run-results" href="${runHref(project, r.run)}#featured-results" title="Preview selected results" aria-label="Preview selected results for run ${esc(r.run)}"><span aria-hidden="true">★</span> Results</a>`
+    ? ` <a class="run-results" href="${runHref(project, r.run)}#featured-results" title="Preview selected results" aria-label="Results preview for run ${esc(r.run)}"><span aria-hidden="true">★</span> Results</a>`
     : '';
   const tr = (r, index) => r.landing ? landing(r) : `<tr data-run="${esc(r.run)}" data-key="${esc(rowKey(r))}"${r === selected ? ' class="selected" aria-selected="true"' : ''}>${runCells(project, r, now).join('')}
 <td class="num">${cell(r.tokens, r, 'no token count was recorded', tokenCount)}</td><td class="num">${cell(r.usd, r, 'no cost was recorded', (v) => esc(money(v)))}</td>

@@ -82,12 +82,12 @@ export function connections(tasks, { show = null, focus = null, finished = false
   };
 }
 
-// One node: an anchor to the task's stable address whose accessible name is the id and full title. DH-1842: its column
-// names its stage, so the card does not; the run state sits at the right end of the id line.
 function recorded(kinds) {
   return kinds?.size ? ', Recorded ' + [...kinds].join(', ') : '';
 }
 
+// One node: an anchor to the task's stable address whose accessible name is the id and full title. DH-1842: its column
+// names its stage, so the card does not; the run state sits at the right end of the id line.
 function node(link, t, run, x, y, kinds) {
   const name = `${t.id}: ${t.title ?? ''}${recorded(kinds)}`;
   const condition = [t.condition ? String(t.condition).toLowerCase() : '', t.claimant ? `claimed by ${t.claimant}` : ''].filter(Boolean).join(' · ');

@@ -204,9 +204,9 @@ export const PREVIEW_SCRIPT = `document.addEventListener('toggle', ({ target: fo
 // Keep players outside data-live regions. A normal refresh only replaces their siblings.
 export function featured(project, journal, task, run, media) {
   if (!task || !project.dir) return '';
-  const items = run ? selections(checkoutOf(project.dir), task, run) : media.get(task)?.items;
-  if (!items?.length) return '';
   const root = checkoutOf(project.dir);
+  const items = run ? selections(root, task, run) : (media ?? taskMedia(project, journal)).get(task)?.items;
+  if (!items?.length) return '';
   const origins = run ? [] : [...new Set(items.map(item => item.run))];
   return `<style>
 #featured-results{min-width:0;overflow-wrap:anywhere}

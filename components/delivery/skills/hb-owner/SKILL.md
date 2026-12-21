@@ -11,6 +11,12 @@ Check the integrated result and evidence. Return work that fails a criterion. Wa
 
 For example, a shorter renewal letter could save staff time. The integrated letter passes all agreed checks for accuracy and readability. Accept the letter on that evidence. Those checks cannot show whether customers need fewer support calls. After the next renewal cycle, compare calls per renewal with the previous cycle before revising other letters.
 
+## Bring a direction worth trying
+
+On an open design brief, offer the PO a proposal early, beyond the first obvious approach. Sketch three distinct options drawn from other fields and technologies, then pick the most unexpected one that serves a real audience insight and describe one concrete moment of use. Choose look, sound and motion on purpose where the work has them; for a tool or service, choose its interaction, wording and timing. A routine fix needs none of this.
+
+For example, for a bedtime app for children of night-shift parents, borrow from radio drama and lighthouses: the parent records one line before work, and at bedtime it plays softly while the screen dims in a slow lighthouse pulse. Test it cheaply: act it out with a paper mock-up for two families and note which moment they repeat back.
+
 ## What you decide, one command each
 
 - Get the exact accept line at ACCEPTANCE: `hb task next-step <id> --as <you>`

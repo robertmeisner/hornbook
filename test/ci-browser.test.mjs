@@ -88,6 +88,9 @@ pipe.on('data', data => {
     if (mode !== 'missing') {
       const { pid, profile, home, tmp, xdg } = JSON.parse(fs.readFileSync(record));
       await expectBrowserGone(pid);
+      // Linux sockaddr_un needs room for Chrome’s socket name and the terminating NUL.
+      const socket = path.join(tmp, ".com.google.Chrome.for.Testing.XXXXXX", "SingletonSocket");
+      assert.ok(Buffer.byteLength(socket) < 108, `Chrome socket exceeds Linux limit: ${socket}`);
       for (const dir of [profile, home, tmp, xdg]) {
         assert.ok(dir.startsWith(path.join(TEST_TMP, 'hb-browser-')));
         assert.equal(fs.existsSync(dir), false);

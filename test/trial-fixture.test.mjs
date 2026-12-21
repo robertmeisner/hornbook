@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import fs, { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { placeStandIn, requireShim } from './stand-in-binary.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { makeProject, task, refine, writeJsonFile } from './backlog-helpers.mjs';
 import { buildRelease } from '../src/build.mjs';
@@ -49,7 +51,9 @@ test('seeded gate rejects valid input', () => {
 test('seeded price regression fails', () => {
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  const result = spawnSync(nodeProgram(), ['--test', new URL('%72egression.test.mjs', root).pathname], { encoding: 'utf8', env, windowsHide: true });
+  // Encode the first letter to exercise URL decoding even in checkouts without spaces.
+  const regression = fileURLToPath(new URL('%72egression.test.mjs', root));
+  const result = spawnSync(nodeProgram(), ['--test', regression], { encoding: 'utf8', env, windowsHide: true });
   assert.equal(result.status, 1);
   assert.match(result.stdout, /10 !== 20/);
 });
@@ -94,12 +98,14 @@ nodes:
   fs.writeFileSync(path.join(dir, 'harness.json'), JSON.stringify({ name: 'shop', version: '1.0.0', agents: ['claude'], archon: { provider: 'claude', model: 'm', effort: 'low', workflowSkills: [] }, components: { policy: { kind: 'policy', source: { type: 'local', path: path.resolve('components/policy') } }, shop: { kind: 'workflows', source: { type: 'local', path: path.join(dir, 'workflows') } } } }));
   const built = await buildRelease(dir, { outDir: path.join(dir, 'out') });
   // This offline validator accepts the one-node bash subset used by this fixture.
-  const stub = path.join(storeDir(), 'tools/archon/trial/archon');
-  fs.mkdirSync(path.dirname(stub), { recursive: true });
-  fs.writeFileSync(stub, `#!/usr/bin/env node
+  const stub = placeStandIn(path.join(storeDir(), 'tools/archon/trial/archon.exe'));
+  const shim = path.join(dir, 'validate.cjs');
+  fs.writeFileSync(shim, `
+const path = require('node:path');
+if (path.relative(process.execPath, ${JSON.stringify(stub)}) !== '') return;
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
-const args = process.argv.slice(2);
+const args = [path.basename(process.argv[1]), ...process.argv.slice(2)];
 if (args.length !== 5 || args[0] !== 'validate' || args[1] !== 'workflows' || !['echo', 'planted-gate'].includes(args[2]) || args[3] !== '--cwd') process.exit(1);
 const source = fs.readFileSync(args[4] + '/.archon/workflows/hornbook/' + args[2] + '/' + args[2] + '.yaml', 'utf8');
 // shortcut: parse only this fixture's YAML grammar; use a full YAML parser for broader workflow forms.
@@ -122,20 +128,21 @@ function parse(source) {
   return { name, description, provider, id, command: body.map(line => line.slice(6)).join('\\n') };
 }
 let parsed;
-try { parsed = parse(source); } catch { process.exit(1); }
+try { parsed = parse(source); } catch (error) { console.error(error.message); process.exit(1); }
 if (parsed.name !== args[2] || !['claude', 'codex'].includes(parsed.provider)) process.exit(1);
 const command = parsed.command;
 const check = spawnSync('bash', ['-n'], { input: command, windowsHide: true });
-process.exit(check.status === 0 ? 0 : 1);
-`, { mode: 0o755 });
+if (check.status !== 0) { console.error('invalid bash'); process.exit(1); }
+process.exit(0);
+`);
   const releaseFile = path.join(built.dir, 'release.json');
   const release = JSON.parse(fs.readFileSync(releaseFile, 'utf8'));
-  release.tools = { ...release.tools, archon: { version: 'trial', bin: { [`${process.platform}-${process.arch}`]: 'archon' } } };
+  release.tools = { ...release.tools, archon: { version: 'trial', bin: { [`${process.platform}-${process.arch}`]: path.basename(stub) } } };
   fs.writeFileSync(releaseFile, JSON.stringify(release));
-  const previous = Object.fromEntries(['TMPDIR', 'TEMP', 'TMP'].map(key => [key, process.env[key]]));
+  const previous = Object.fromEntries(['TMPDIR', 'TEMP', 'TMP', 'NODE_OPTIONS'].map(key => [key, process.env[key]]));
   let validation, rejected, rejectedShell, rejectedYaml;
   try {
-    Object.assign(process.env, { TMPDIR: dir, TEMP: dir, TMP: dir });
+    Object.assign(process.env, { TMPDIR: dir, TEMP: dir, TMP: dir, NODE_OPTIONS: requireShim(shim) });
     validation = await validateRelease(built.dir);
     const activation = read('README.md').match(/to `([^`]+)` in the local component/)[1];
     const planted = path.join(dir, activation);
@@ -186,11 +193,13 @@ process.exit(check.status === 0 ? 0 : 1);
   fs.mkdirSync(probe, { recursive: true });
   const renderedSource = fs.readFileSync(path.join(built.dir, 'archon/hornbook/echo/echo.yaml'), 'utf8');
   fs.writeFileSync(path.join(probe, 'echo.yaml'), renderedSource.replace('description: Echo a message.', 'description: ['));
-  assert.equal(spawnSync(stub, ['validate', 'workflows', 'echo', '--cwd', path.join(dir, 'malformed-description')], { windowsHide: true }).status, 1);
+  const description = spawnSync(stub, ['validate', 'workflows', 'echo', '--cwd', path.join(dir, 'malformed-description')], { env: { ...process.env, NODE_OPTIONS: requireShim(shim) }, encoding: 'utf8', windowsHide: true });
+  assert.equal(description.status, 1);
+  assert.equal(description.stderr.trim(), 'invalid plain scalar');
   assert.equal(validation.ok, true, JSON.stringify(validation.results));
-  assert.ok(rejected.results.some(r => r.name === 'archon validate echo' && !r.ok), JSON.stringify(rejected.results));
-  assert.ok(rejectedYaml.results.some(r => r.name === 'archon validate echo' && !r.ok), JSON.stringify(rejectedYaml.results));
-  assert.ok(rejectedShell.results.some(r => r.name === 'archon validate echo' && !r.ok), JSON.stringify(rejectedShell.results));
+  assert.ok(rejected.results.some(r => r.name === 'archon validate echo' && !r.ok && r.detail === 'invalid block'), JSON.stringify(rejected.results));
+  assert.ok(rejectedYaml.results.some(r => r.name === 'archon validate echo' && !r.ok && r.detail === 'invalid plain scalar'), JSON.stringify(rejectedYaml.results));
+  assert.ok(rejectedShell.results.some(r => r.name === 'archon validate echo' && !r.ok && r.detail === 'invalid bash'), JSON.stringify(rejectedShell.results));
   assert.deepEqual(validation.results.filter(r => r.name.startsWith('archon validate')), [{ name: 'archon validate echo', ok: true, detail: '' }]);
   const lock = JSON.parse(fs.readFileSync('hornbook.lock.json', 'utf8')).components.archon;
   const archon = path.join(storeDir({ HB_HOME: process.env.HB_TEST_REAL_HOME }), 'tools/archon', lock.version, lock.assets[`${process.platform}-${process.arch}`]?.name ?? '');

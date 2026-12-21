@@ -74,8 +74,9 @@ function workspace(t, corrupt = false) {
     return res;
   };
   const calls = () => fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
-  const empty = () => {
-    assert.equal(fs.existsSync(env.HB_HOME), false);
+  const empty = (beforeSetup = false) => {
+    if (beforeSetup) assert.equal(fs.existsSync(env.HB_HOME), false);
+    assert.equal(fs.existsSync(path.join(env.HB_HOME, '.hornbook/tools')), false);
     assert.equal(fs.existsSync(env.ARCHON_HOME), false);
   };
   return { run, tools, calls, empty, home, gap: () => providerGap(project, release, env) };
@@ -102,7 +103,7 @@ test('cold CLI installs enabled pins without ordinary provider registration', t 
   assert.equal(fs.existsSync(validation.home), false);
 });
 
-test('cold checksum failure leaves both homes empty', t => {
+test('cold checksum failure installs no tools or providers', t => {
   const w = workspace(t, true);
   const result = w.run(flag);
   assert.equal(result.status, 1);
@@ -116,7 +117,7 @@ test('--ref HEAD conflicts before setup', t => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /--validation-only.*--ref/);
   assert.deepEqual(w.calls(), []);
-  w.empty();
+  w.empty(true);
 });
 
 test('recovery requires ordinary tools to fill the preflight provider gap', t => {

@@ -29,7 +29,8 @@ export function fixtureEnv(bin, programs, base = process.env, shell) {
     const provider = fs.readdirSync(shellDir).find(name => /^(claude|codex|pi|jev|gh|docker|python3|hb)(\.|$)/i.test(name));
     if (provider) throw new Error(`Git shell directory exposes ${provider}`);
   }
-  env.PATH = [bin, shellDir, gitDir(), windows ? path.join(process.env.SystemRoot, 'System32') : '/usr/bin'].filter(Boolean).join(path.delimiter);
+  const systemDirs = windows ? [path.join(process.env.SystemRoot, 'System32')] : ['/usr/bin', '/bin'];
+  env.PATH = [bin, shellDir, gitDir(), ...systemDirs].filter(Boolean).join(path.delimiter);
   return { ...env, ...runtime.preloadEnv(import.meta.filename, env), HB_FIXTURE_PROGRAMS: JSON.stringify(programs) };
 }
 

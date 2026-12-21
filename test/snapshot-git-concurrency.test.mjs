@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import cp from 'node:child_process';
 import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
@@ -56,28 +55,28 @@ function competing(commit, text, interrupt = false) {
 
 function duringCheckout(t, action) {
   let reached = false;
-  const spawn = cp.spawnSync;
-  const hook = t.mock.method(cp, 'spawnSync', (command, args, options) => {
-    const result = spawn(command, args, options);
-    if (command === 'git' && args.includes('checkout') && result.status === 0) {
+  let failure;
+  const stat = fs.lstatSync;
+  const hook = t.mock.method(fs, 'lstatSync', (file, ...args) => {
+    if (path.basename(file) === 'selected') {
       hook.mock.restore();
-      syncBuiltinESMExports();
       reached = true;
-      action(options.cwd);
+      // snapshotGaps catches stat errors, so surface barrier failures outside its try block.
+      try { action(path.dirname(file)); } catch (error) { failure = error; }
     }
-    return result;
+    return stat(file, ...args);
   });
-  syncBuiltinESMExports();
-  t.after(() => { hook.mock.restore(); syncBuiltinESMExports(); });
   check(snapshotGit({ url }, first), first, 'first');
+  if (failure) throw failure;
   assert.ok(reached, 'missing Git checkout barrier');
 }
 
 test('two cold callers get the selected commit while a distinct commit finishes independently', (t) => {
   process.env.HB_HOME = path.join(TEST_TMP, 'cold');
-  duringCheckout(t, () => {
+  duringCheckout(t, (live) => {
     competing(second, 'second');
     competing(first, 'first');
+    assert.ok(fs.existsSync(path.join(live, '.git')), 'competitor removed live Git metadata');
   });
 });
 

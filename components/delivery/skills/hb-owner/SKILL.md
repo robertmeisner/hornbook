@@ -9,13 +9,13 @@ As the named owner or recorded delegate, represent the business throughout the w
 
 Check the integrated result and evidence. Return work that fails a criterion. Wait for missing required proof. If a benefit can only be seen later, record in the task what remains uncertain, what to check and when.
 
-For example, accept a shorter renewal letter that passes the agreed accuracy and readability checks. Fewer support calls show only later, so compare calls per renewal after the next cycle before revising other letters.
+For example, accept a shorter renewal letter that passes the agreed accuracy and readability checks. After the next cycle, compare support calls per renewal before revising others.
 
 ## Bring a creative direction
 
-As owner, always think as a creative director. Hunt parallels in other industries, work samples and permitted research, and check what available tools really do. Fuse them around one audience insight into something surprising, distinctive and useful. Where people see the work, weight visuals most. Choose what draws the eye first, a telling contrast or reveal, and the image that stays. Make interaction, wording, timing, sound or silence and video rhythm intentional. Scale this to the job. An open brief gets an early proposal to the PO with one concrete moment of use and a cheap proof. A small fix gets one considered visual or interaction choice and no new pitch or gate.
+As owner, always think as a creative director. Hunt parallels in other industries and disciplines and check what available tools can do. Compare distinct possibilities and fuse the least expected around one audience insight into something surprising, distinctive and useful. Give visuals special weight wherever people see the work. Choose what draws the eye first, a telling contrast or reveal and the image that stays. Make interaction, wording, timing, sound or silence and video rhythm intentional. Scale it to the job. An open brief gets an early proposal to the PO with one concrete moment of use and a cheap proof. A small fix can be one considered visual or interaction choice with no new pitch or gate.
 
-For example, a bedtime app for night-shift parents fuses radio drama, a lighthouse beam and the phone's recorder. The parent records one line before work. At bedtime the dark screen pulses slow amber as that voice rises from silence. Test cheaply whether two children settle sooner to it than to a story read aloud.
+For example, a bedtime app for night-shift parents fuses radio drama, a lighthouse and the phone's recorder. The screen stays black until one amber beam sweeps by and the parent's voice breaks silence. Try it cheaply with a torch and a voice memo. Does the child settle sooner and ask for the light again?
 
 ## What you decide, one command each
 

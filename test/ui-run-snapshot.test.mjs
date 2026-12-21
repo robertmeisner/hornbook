@@ -61,6 +61,8 @@ function invoke(system, key, extra = {}, args = []) {
 }
 for (const system of ['windows', 'wsl']) {
   writeFile(path.join(root, system, 'hornbook.json'), JSON.stringify({name: system, version: '1.0.0'}));
+  writeFile(path.join(root, system, '.hornbook', 'active.json'), JSON.stringify({ release: 'rel-1' }));
+  writeFile(path.join(root, system, '.hornbook', 'releases', 'rel-1', 'release.json'), JSON.stringify({ id: 'rel-1' }));
   const row = (run, fields) => JSON.stringify({ run, at, command: 'private', log: 'private', ...fields });
   writeFile(path.join(root, system, '.hornbook', 'runs.jsonl'), [
     row(system, { verdict: 'blocked' }), 'broken private', row(system, { verdict: 'passed' }),

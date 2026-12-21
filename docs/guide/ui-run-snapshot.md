@@ -41,7 +41,7 @@ Run this block from the Windows project with the same refresh interval.
 ```powershell
 & {
   $ErrorActionPreference = 'Stop'
-  $dest = 'C:\local-snapshots\shop-win.json'
+  $dest = Join-Path $env:SystemDrive 'local-snapshots\shop-win.json'
   $tmp = "$dest.$([guid]::NewGuid()).tmp"
   $old = $env:HB_UI_SNAPSHOT_ID
   try {

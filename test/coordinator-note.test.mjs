@@ -1,6 +1,6 @@
 // DH-2614: the coordinator's one short local note, saved and cleared with hb note and shown by hb start and hb brief.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -45,13 +45,17 @@ function releasedProject() {
   return project;
 }
 
-const hb = (project, env, ...args) => spawnSync(process.execPath, [HB, ...args, '--project', project], { cwd: project, encoding: 'utf8', env, windowsHide: true, timeout: 60000 });
-function ok(...call) {
-  const r = hb(...call);
+const hb = (project, env, ...args) => new Promise((resolve) => {
+  execFile(process.execPath, [HB, ...args, '--project', project], { cwd: project, encoding: 'utf8', env, windowsHide: true, timeout: 60000 },
+    (err, stdout, stderr) => resolve({ status: err ? err.code : 0, stdout, stderr }));
+});
+async function ok(...call) {
+  const r = await hb(...call);
   assert.equal(r.status, 0, `${call.slice(2).join(' ')}: ${r.stderr}`);
   return r.stdout;
 }
-const screens = (project, env) => [ok(project, env, 'start', '--as', COORD, '--no-fetch'), ok(project, env, 'brief', '--no-fetch')];
+// Both screens of each folder, read side by side: [start, brief, start, brief, ...].
+const screens = (env, ...projects) => Promise.all(projects.flatMap((p) => [ok(p, env, 'start', '--as', COORD, '--no-fetch'), ok(p, env, 'brief', '--no-fetch')]));
 
 // An empty repository is enough for the rules checked in process; `roles` stands in for the ledger's answer.
 function repo() {
@@ -67,48 +71,50 @@ const put = (project, content) => {
   fs.writeFileSync(noteFile(project), content);
 };
 
-test('handoff: the latest note shows with its author and time in every worktree until it is cleared', () => {
+test('handoff: the latest note shows with its author and time in every worktree until it is cleared', async () => {
   const project = releasedProject();
   const env = chatEnv();
   const linked = path.join(tmp('linked'), 'wt');
   git(project, 'worktree', 'add', '-q', '--detach', linked);
   fs.cpSync(path.join(project, '.harness'), path.join(linked, '.harness'), { recursive: true });
-  ok(project, env, 'start', '--as', COORD, '--no-fetch');
+  await ok(project, env, 'start', '--as', COORD, '--no-fetch');
 
-  ok(project, env, 'note', 'save', 'Goal: first plan.', '--as', COORD);
-  ok(project, env, 'note', 'save', 'Goal: ship the export. Next: DH-1.', '--as', COORD);
+  await ok(project, env, 'note', 'save', 'Goal: first plan.', '--as', COORD);
+  await ok(project, env, 'note', 'save', 'Goal: ship the export. Next: DH-1.', '--as', COORD);
   const { at } = JSON.parse(fs.readFileSync(noteFile(project), 'utf8'));
-  for (const out of [...screens(project, env), ...screens(linked, env)]) {
+  const shown = await screens(env, project, linked);
+  for (const out of shown) {
     assert.match(out, /Goal: ship the export\. Next: DH-1\./);
     assert.doesNotMatch(out, /first plan/);
     assert.match(out, /not an instruction, evidence or approval/);
     assert.ok(out.includes(`${COORD} at ${at}`), out);
   }
-  const [start, brief] = screens(linked, env);
+  const [start, brief] = shown.slice(2);
   assert.doesNotMatch(start.split('\n')[0], HEADING, 'the first line still says which hb ran');
   assert.ok(start.indexOf('coordinator note') > start.indexOf('you are'), 'the note follows the start screen');
   assert.match(brief.trimEnd().split('\n').at(-1), /ship the export/, 'the note follows the live state');
-  assert.match(ok(project, env, 'start', '--no-fetch'), /ship the export/, 'no actor is needed to see it');
-  for (const args of [['start', '--as', COORD], ['brief']]) {
-    const json = hb(project, env, ...args, '--no-fetch', '--json');
-    assert.ok(JSON.parse(json.stdout));
-    assert.doesNotMatch(json.stdout + json.stderr, /ship the export|coordinator note/, `${args[0]} --json`);
+  const [anyone, ...json] = await Promise.all([ok(project, env, 'start', '--no-fetch'),
+    ...[['start', '--as', COORD], ['brief']].map((args) => hb(project, env, ...args, '--no-fetch', '--json'))]);
+  assert.match(anyone, /ship the export/, 'no actor is needed to see it');
+  for (const r of json) {
+    assert.ok(JSON.parse(r.stdout));
+    assert.doesNotMatch(r.stdout + r.stderr, /ship the export|coordinator note/, '--json never carries it');
   }
 
-  ok(linked, env, 'note', 'clear', '--as', COORD);
+  await ok(linked, env, 'note', 'clear', '--as', COORD);
   assert.equal(fs.existsSync(noteFile(project)), false);
-  for (const out of [...screens(project, env), ...screens(linked, env)]) assert.doesNotMatch(out, /ship the export|coordinator note/);
+  for (const out of await screens(env, project, linked)) assert.doesNotMatch(out, /ship the export|coordinator note/);
 });
 
-test('refusals: every writer and text rule is refused with its reason and leaves the note as it was', () => {
+test('refusals: every writer and text rule is refused with its reason and leaves the note as it was', async () => {
   const project = releasedProject();
   const env = chatEnv();
-  ok(project, env, 'start', '--as', COORD, '--no-fetch');
+  await ok(project, env, 'start', '--as', COORD, '--no-fetch');
   saveNote(project, 'Goal: keep me.', as(COORD));
   const before = fs.readFileSync(noteFile(project));
   const unchanged = (what) => assert.deepEqual(fs.readFileSync(noteFile(project)), before, what);
 
-  for (const [what, args, extra, reason] of [
+  await Promise.all([
     ['no actor', ['save', 'x'], {}, /name the actor with --as/],
     ['save by another actor', ['save', 'x', '--as', OTHER], {}, /claude:other is not a coordinator/],
     ['clear by another actor', ['clear', '--as', OTHER], {}, /claude:other is not a coordinator/],
@@ -116,12 +122,12 @@ test('refusals: every writer and text rule is refused with its reason and leaves
     ['clear in a workflow run', ['clear', '--as', COORD], { HB_READONLY: 'elsewhere' }, /HB_READONLY is set/],
     ['blank text', ['save', '  ', '--as', COORD], {}, /the note is empty/],
     ['no text', ['save', '--as', COORD], {}, /usage: hb note/],
-  ]) {
-    const r = hb(project, { ...env, ...extra }, 'note', ...args);
+  ].map(async ([what, args, extra, reason]) => {
+    const r = await hb(project, { ...env, ...extra }, 'note', ...args);
     assert.equal(r.status, 1, `${what}: ${r.stderr}`);
     assert.match(r.stderr, reason, what);
     unchanged(what);
-  }
+  }));
 
   for (const [what, text, reason] of [
     ['a line break', 'one\ntwo', /line break, tab or other control/],
@@ -190,7 +196,7 @@ test('storage: the note stays out of git, is private to the user and never follo
   assert.doesNotMatch(noteLines(other).join('\n'), /planted/);
 });
 
-test('damaged: hb start and hb brief run on and show one fixed line instead of the content', () => {
+test('damaged: hb start and hb brief run on and show one fixed line instead of the content', async () => {
   const project = releasedProject();
   const env = chatEnv();
   const good = { text: 'SECRETMARK', actor: COORD, at: '2026-12-21T10:00:00.000Z' };
@@ -209,7 +215,7 @@ test('damaged: hb start and hb brief run on and show one fixed line instead of t
   };
   for (const [what, content] of Object.entries(cases)) {
     put(project, content);
-    for (const out of screens(project, env)) {
+    for (const out of await screens(env, project)) {
       assert.ok(out.includes(fixed[0]), `${what}: ${out}`);
       assert.doesNotMatch(out, /SECRETMARK|\u001b\[2J/, what);
     }

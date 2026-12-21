@@ -31,6 +31,7 @@ import { watch, watchAll } from '../src/waiting.mjs';
 import { readEvents, waitEvents } from '../src/project-events.mjs';
 import { monitorStatus, monitorStatusText, probePump, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
 import { makeActor } from '../components/backlog/lib/state.mjs';
+import { clearNote, noteLines, saveNote } from '../src/coordinator-note.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
 import { agentSession, coordinatorOf, integrationBranch, integrationRelease, lastMark, liveSessionLines, liveSessions, markOriented, readSession, releaseGate } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
@@ -1441,7 +1442,20 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (result.issues) result.issues = await result.issues;
       if (!result.issues) delete result.issues;
       if (opts.json) show(result);
-      else console.log(briefText(result, now));
+      else {
+        console.log(briefText(result, now));
+        if (harness) for (const line of noteLines(project)) console.log(line);
+      }
+    },
+    // The coordinator's one local note (DH-2614); hb start and hb brief show it, so there is no command to print it.
+    note() {
+      const [sub, ...rest] = args;
+      if (!(sub === 'save' ? rest.length === 1 : sub === 'clear' && !rest.length) || Object.keys(opts).some((k) => !['project', 'as'].includes(k))) throw new Error(`usage: ${HELP.note}`);
+      const by = { as: opts.as, roles: (id) => taskScript(project, ['start', '--as', id, '--json', '--no-fetch']).roles };
+      if (sub === 'save') {
+        saveNote(project, rest[0], by);
+        console.log('coordinator note saved on this computer; hb start and hb brief show it in every worktree of this repository');
+      } else console.log(clearNote(project, by) ? 'coordinator note cleared' : 'there is no coordinator note to clear');
     },
     // Read only: waits for the next thing that needs the coordinator and exits, so a host waking on a finished command wakes it.
     async watch() {
@@ -1536,6 +1550,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (!opts.json) console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${count ? `; ${count}` : ''}${origin.warning ? `\nwarning: ${origin.warning}` : ''}`);
       else if (count) toStderr(count);
       process.stdout.write(res.stdout ?? '');
+      if (!opts.json && res.status === 0) for (const line of noteLines(project)) console.log(line);
       // A script older than this hb does not check which role skills its release installed: say so, with the update.
       // Since DH-2298 the start command sits in commands/reading.mjs, which the script imports.
       const source = fs.readFileSync(script, 'utf8'), reading = path.join(path.dirname(script), 'commands', 'reading.mjs');

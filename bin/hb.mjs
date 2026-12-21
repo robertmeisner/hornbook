@@ -309,6 +309,13 @@ const USAGE = `hb <command> [--project dir] [--help]
   task <command> ...                    backlog commands; hb task help lists them
   brief [--json] [--no-fetch] [--now <iso>] [--as host:name]
     the current state and next steps, and with --as your role here; read only
+  note save "<text>" --as host:name
+    keeps one short line for whoever resumes this coordinator's work, in place of the one before; hb start and hb brief
+    show it as background. It stays on this computer, in the Git common directory (hb/coordinator-note.json), shared by
+    the repository's worktrees and never committed; at most 600 characters, no secrets, private quotes or personal data;
+    save it after a new plan, decision, blocker or milestone and before a pause or a switch of chat or model
+  note clear --as host:name
+    removes the note when the work is finished; the coordinator or the note's author may clear it
   watch --as host:name [--all] [--max <minutes>] [--every <seconds>]
     waits until something new needs the coordinator (an ended run, a decision wait, a lane stage, a refused landing),
     prints it as NEEDS COORDINATOR lines and exits 0; after --max minutes (30) with nothing new it exits 0; read only.

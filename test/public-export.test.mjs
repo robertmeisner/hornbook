@@ -8,11 +8,6 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { exportCandidate, verifyCandidate } from '../scripts/export-public-candidate.mjs';
 
-const root = fs.mkdtempSync(path.join(TEST_TMP, 'public-export-'));
-test.after(() => fs.rmSync(root, { recursive: true, force: true }));
-if (process.platform === 'win32') assert.equal(root, undefined, 'Skipped export tests must not create a fixture');
-const base = path.join(root, 'base');
-fs.mkdirSync(base);
 const git = (repo, ...args) => execFileSync('git', [
   '-c', 'user.name=Export fixture', '-c', 'user.email=export@example.invalid', ...args,
 ], { cwd: repo, encoding: 'utf8', windowsHide: true });
@@ -20,7 +15,6 @@ const put = (repo, name, value) => {
   fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
   fs.writeFileSync(path.join(repo, name), value);
 };
-git(base, 'init', '-q', '-b', 'main');
 const files = {
   'visible.txt': 'committed fixture\n',
   '.gitattributes': 'visible.txt export-ignore\n',
@@ -32,11 +26,24 @@ const files = {
   'space ü\tline\n.txt': 'unusual name\n',
   'binary.bin': Buffer.from([0, 255, 1, 128, 10]),
 };
-for (const [name, body] of Object.entries(files)) put(base, name, body);
-git(base, 'add', '-A');
-git(base, 'update-index', '--chmod=+x', '--', 'run.sh');
-git(base, 'commit', '-qm', 'Fixture source');
-const commit = git(base, 'rev-parse', 'HEAD').trim();
+let root, base, commit;
+test.beforeEach(() => {
+  if (root) return;
+  root = fs.mkdtempSync(path.join(TEST_TMP, 'public-export-'));
+  base = path.join(root, 'base');
+  fs.mkdirSync(base);
+  git(base, 'init', '-q', '-b', 'main');
+  for (const [name, body] of Object.entries(files)) put(base, name, body);
+  git(base, 'add', '-A');
+  git(base, 'update-index', '--chmod=+x', '--', 'run.sh');
+  git(base, 'commit', '-qm', 'Fixture source');
+  commit = git(base, 'rev-parse', 'HEAD').trim();
+});
+test.after(() => {
+  if (root) fs.rmSync(root, { recursive: true, force: true });
+  if (process.platform === 'win32') assert.equal(root, undefined, 'Skipped export tests must not create a fixture');
+});
+
 let sequence = 0;
 const freshRepo = () => {
   const repo = path.join(root, 'repo-' + ++sequence);

@@ -42,7 +42,10 @@ function inspect(what) {
     const g = [...chart.querySelectorAll('g.edge')].find((e) => key(e) === what), line = g.querySelector('.hit'), m = line.getScreenCTM();
     for (let at = 0; !target && at <= line.getTotalLength(); at += 0.05) {
       const p = line.getPointAtLength(at), x = m.a * p.x + m.c * p.y + m.e, y = m.b * p.x + m.d * p.y + m.f;
-      if (hits(x, y, g)) target = { x, y };
+      if (hits(x, y, g)) {
+        const interior = [-3, 3].every(dx => [-3, 3].every(dy => hits(x + dx, y + dy, g)));
+        target = { x, y, interior };
+      }
     }
   } else {
     const bar = chart.querySelector(`.flow-bar[data-node="${what}"]`), b = bar.getBoundingClientRect();
@@ -119,6 +122,7 @@ describe('a run graph lights the lines a person points at or taps', { skip: look
   // The graph is drawn above 760 px (a tablet); a phone at 390 px lists the steps without lines.
   test('a tap lights a line and keeps it through a live update; a tap on empty graph space clears it', () => drawnAt(browser, 820, async ({ look, tap, evaluate, settle }) => {
     const { target } = await look('note>finish');
+    assert.ok(target.interior, 'tablet line tap needs clearance from adjacent steps and other lines');
     await tap(target, 'note>finish');
     assert.deepEqual(litOf(await look()), { chart: true, lit: ['note>finish'], ends: ['finish', 'note'] }, 'the tapped line is lit');
     // The live update replaces the graph with a fresh copy of the same markup.

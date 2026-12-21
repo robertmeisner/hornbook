@@ -14,9 +14,19 @@ test('CONTRIBUTING.md says how to run the checks and propose a change, and links
   const body = read('CONTRIBUTING.md');
   assert.match(body, /`npm test`/);
   assert.match(body, /\bissue\b/i);
-  assert.match(body, /\bpull request\b/i);
+  assert.doesNotMatch(body, /go straight to a pull request|^\s*(?:\d+\.\s*)?\**open a pull request/im);
+  assert.match(body, /\bprivate(?:ly)?\b[^.]*\]\((?:\.\/)?SECURITY\.md\)/i);
   assert.match(body, /\]\((?:\.\/)?SECURITY\.md\)/);
 });
+
+for (const file of ['CONTRIBUTING.md', 'docs/guide/maintainers.md', 'AGENTS.md']) {
+  test(file + ' routes typos through issues and limits pull requests to collaborators', () => {
+    const body = read(file);
+    assert.match(body, /\bissues?\b[^.]*\btypos?\b/i);
+    assert.match(body, /\bonly (?:repository )?collaborators (?:may|can) (?:open|create) (?:a )?pull requests?\b/i);
+    assert.doesNotMatch(body, /issue or pull request/i);
+  });
+}
 
 test('CHANGELOG.md has an Unreleased section and a version section, and names no task id', () => {
   const body = read('CHANGELOG.md');

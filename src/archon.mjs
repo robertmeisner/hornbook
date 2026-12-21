@@ -169,7 +169,7 @@ export function archonBin(project) {
 
 // The binary installed for a pinned engine in the tool store, or null. A release pins its asset name, but the selected
 // engine of another release may not be active; the version folder holds that engine's one executable.
-function installedEngineBin(version) {
+export function installedEngineBin(version) {
   const dir = path.join(storeDir(), 'tools', 'archon', String(version));
   let entries;
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return null; }

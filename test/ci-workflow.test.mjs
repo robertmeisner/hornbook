@@ -41,6 +41,12 @@ test('full runs finish all legs and propagate every failure', () => {
   assert.deepEqual(jobs.match(/^ +continue-on-error: .*$/gm), ['    continue-on-error: ${{ !inputs.full }}']);
 });
 
+test('only the Windows npm test step requests three workers', () => {
+  const suite = jobs.split(/^ {6}- /m).find(step => /^        run: npm test$/m.test(step));
+  assert.equal(yml.match(/HB_HEAVY_WORKERS/g)?.length, 1);
+  assert.match(suite, /^        env:\n          HB_HEAVY_WORKERS: \$\{\{ matrix\.os == 'windows-latest' && '3' \|\| '' \}\}$/m);
+});
+
 test('smoke follows the suite even on failure unless cancelled', () => {
   const steps = block('jobs').split(/^ {6}- /m).slice(1);
   assert.deepEqual(steps.join('').match(/^        run: (?:npm test|node scripts\/ci-smoke\.mjs)$/gm),

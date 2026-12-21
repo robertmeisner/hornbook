@@ -65,6 +65,10 @@ The helper `test/ui-drawn-browser.mjs` drives the browser with the shared driver
 
 Run routine checks locally. Pushes, tags and pull requests never start hosted CI. Only the coordinator may dispatch the workflow. Both boolean inputs default to false, so leaving both off skips the job before runner allocation. Avoid overlapping runs.
 
+Only the Windows `npm test` step requests `HB_HEAVY_WORKERS=3`. The previous four-core runner ran one suite with two test files at once. A third worker tests whether that dedicated runner can finish sooner. Linux and macOS receive an empty value and keep the default calculation.
+
+In the Windows suite log, look for `# hb-test-concurrency` and check for `"value":3`, `"runningSuites":1` and `"cores":4`. Compare test counts, failures and elapsed suite time with the two-worker log on the same runner size and workload. More workers can increase contention, so a speedup is uncertain.
+
 **Before migration only.** For a large batch that needs a real Mac (three distinct private integration lanes successfully pushed to the remote), run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref codex/hornbook-delivery -f macos=true` or select “Run a large macOS batch” in Actions. This selects one advisory `macos-latest` runner.
 
 ### Checking a private release candidate

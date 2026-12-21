@@ -68,6 +68,9 @@ for (const engine of CASE) {
       assert.ok(fs.readFileSync(path.join(project, '.harness/runs.jsonl'), 'utf8').includes(launch.run));
       assert.ok(fs.readFileSync(path.join(project, '.harness/steps.jsonl'), 'utf8').includes(launch.run));
       assert.equal(JSON.parse(fs.readFileSync(path.join(art, 'suggestions.json')))['harness|Improve fixture guidance'].status, 'kept');
+      // A 67-character Windows scratch root leaves 21 characters to reach the proven 88-character base.
+      assert.ok(base.length - process.env.HB_TEST_TMP.length <= 21, `engine base adds ${base.length - process.env.HB_TEST_TMP.length} characters`);
+      assert.equal(path.dirname(root), process.env.HB_TEST_TMP);
       assert.doesNotMatch(fs.readFileSync(path.join(project, 'docs/costs.md'), 'utf8'), /\nold\n/);
     } finally {
       restore();

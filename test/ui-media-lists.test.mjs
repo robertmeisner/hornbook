@@ -14,7 +14,7 @@ test('lists share bounded reads with the pane and reveal only kinds for private 
   const now = Date.parse('2026-12-10T12:00Z');
   const ids = [1, 1, ...Array.from({ length: 14 }, (_, i) => i + 2), ...Array(83).fill(15), 16, 17];
   writeJournal(dir, { root: dir }, ids.map((n, i) => ({
-    run: ID(n), task: 'DH-1', verdict: 'passed', at: new Date(now - i * 1000).toISOString(), record: false,
+    attempt: i + 1, run: ID(n), task: 'DH-1', verdict: 'passed', at: new Date(now - i * 1000).toISOString(), record: false,
   })));
   for (let n = 1; n <= 17; n++) {
     const m = kept(project, n, { [n === 1 ? 'selected.png' : n === 16 ? 'private.mp4' : 'private.wav']: png });

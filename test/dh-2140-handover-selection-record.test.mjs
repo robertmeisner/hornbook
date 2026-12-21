@@ -77,7 +77,8 @@ test('AC2: the first handover stores its list once and every receipt names it', 
 
 test('AC4: the previous release reads the new receipts and counts them', () => {
   const { p } = first();
-  const dir = tmp();
+  const dir = path.join(tmp(), 'release $1');
+  fs.mkdirSync(dir);
   execFileSync('sh', ['-c', `git -C "${REPO}" archive ${PREVIOUS} components/backlog | tar -x -C "${dir}"`], { windowsHide: true });
   const script = path.join(dir, 'components/backlog/task.mjs');
   const env = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_PROJECT: p.project };

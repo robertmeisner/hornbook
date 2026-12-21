@@ -29,6 +29,7 @@ import { assignKeys, ledgerTip, pinProject, refreshProject, resolveProjects, sta
 import { answerOpen, openTarget } from './ui-open.mjs';
 import { ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
 import { LIST_MS, ownRunsReader, runningCount } from './ui-own-runs.mjs';
+import { runSources } from './ui-run-sources.mjs';
 import { runStateReader } from './ui-run-state.mjs';
 import { boardTarget } from './ui-open-board.mjs';
 import { endReaders, pageReader, runScript, spawnScript } from './ui-reads.mjs';
@@ -252,6 +253,7 @@ async function notFound(state, res, method, project, parts, what, counting = nul
 // No request path is read from disk: a photo is answered from the files read at start (src/ui-photos.mjs).
 function handler(state) {
   const { projects, byKey } = state;
+  const combined = process.env.HB_UI_SOURCES === undefined ? null : runSources(process.env.HB_UI_SOURCES);
   return async (req, res) => {
     state.requests += 1;
     // The catch names a missing page by the address and project read here.
@@ -282,7 +284,13 @@ function handler(state) {
       parts = url.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
       const redirect = (to) => { res.writeHead(302, { ...HEADERS, location: to, 'content-length': 0 }); res.end(); };
       if (!parts.length) return redirect(projects.length > 1 ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`);
+      if (combined && url.pathname === '/combined-runs') {
+        const body = combined(url.searchParams, state.now().getTime());
+        return send(res, 200, shell(projects, projects[0], 'Combined runs', body,
+          { views: state.views, pagePort: port, running: null, all: true }), method);
+      }
       const all = parts.length === 1 && parts[0] === 'overview';
+      const link = all && combined ? '<p><a href="/combined-runs">Combined runs</a></p>' : '';
       if (!all && (parts[0] !== 'p' || parts.length < 2)) return notFound(state, res, method, null, parts, 'this page');
       project = all ? projects[0] : byKey.get(parts[1]);
       if (parts[2] === 'media') return await serveMedia(project, readJournal, parts, req, res, HEADERS);
@@ -315,7 +323,7 @@ function handler(state) {
         const one = loading.length === 1;
         const body = `<meta http-equiv="refresh" content="5"><h1>Reading your project${one ? '' : 's'}</h1><p class="muted start-loading">hb ui is still reading ${names}. This page reloads itself and shows the page once ${one ? 'it is' : 'they are'} read.</p>`;
         const running = await runningCount(all ? state.projects : [project], state.ownRuns).catch(() => null);
-        return send(res, 200, shell(projects, project, all ? 'overview' : parts[2], body, frameOf(state, running, all, project)), method);
+        return send(res, 200, shell(projects, project, all ? 'overview' : parts[2], link + body, frameOf(state, running, all, project)), method);
       }
       // The running counter (src/ui-own-runs.mjs, bounded by `countMs` and reused for 15 seconds) needs no console;
       // it counts the page's project, or every named one on All projects (DH-1604).
@@ -326,7 +334,7 @@ function handler(state) {
         res.writeHead(200, { ...HEADERS, 'content-type': found.body.type, 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'content-length': found.body.bytes.length });
         return res.end(method === 'HEAD' ? undefined : found.body.bytes);
       }
-      if (found) return send(res, 200, shell(projects, project, found.view.id, found.body, frameOf(state, await running, all, project)), method);
+      if (found) return send(res, 200, shell(projects, project, found.view.id, link + found.body, frameOf(state, await running, all, project)), method);
       return notFound(state, res, method, project, parts, missing(parts), running);
     } catch (e) {
       const message = String(e.message);

@@ -8,8 +8,8 @@ import { readRunJournal, runJournalRows } from './runs.mjs';
 import { ACTIVE } from './ui-workflows.mjs';
 import { sha256, userHome } from './util.mjs';
 
-const verdicts = new Set(['passed', 'blocked', 'failed', 'cancelled', 'continued', 'interrupted', 'paused', 'launch-failed']);
-const workflows = new Set(['hornbook-task', 'hornbook-groom', 'hornbook-integrate', 'hornbook-recheck',
+export const verdicts = new Set(['passed', 'blocked', 'failed', 'cancelled', 'continued', 'interrupted', 'paused', 'launch-failed']);
+export const workflows = new Set(['hornbook-task', 'hornbook-groom', 'hornbook-integrate', 'hornbook-recheck',
   'hornbook-judge', 'hornbook-maintain', 'hornbook-conflict', 'hornbook-adjudicate', 'hornbook-retro', 'hornbook-selftest']);
 
 // The CLI can start an idle server. Query only the owning home's recorded IDs in memory.

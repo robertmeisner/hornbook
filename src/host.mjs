@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -22,6 +23,18 @@ const same = (a, b) => JSON.stringify(stable(a ?? {})) === JSON.stringify(stable
 const fullHash = (builder) => /^[a-f0-9]{64}$/.test(builder?.hostFingerprint ?? '');
 const revision = (builder) => /^[a-f0-9]{40}$/.test(builder?.revision ?? '') && /^[a-f0-9]{64}$/.test(builder?.fingerprint ?? '');
 const normal = (bytes) => bytes.toString('latin1').replace(/\r\n/g, '\n');
+
+// Windows limits both the child cwd and Git's loose object paths, even with --git-dir .
+function withRepository(repo, run) {
+  if (process.platform !== 'win32') return run(repo);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-'));
+  const link = path.join(dir, 'r');
+  try {
+    fs.symlinkSync(path.resolve(repo), link, 'junction');
+    try { return run(link); }
+    finally { fs.unlinkSync(link); }
+  } finally { fs.rmdirSync(dir); }
+}
 
 function gitBytes(cwd, ...args) {
   const r = spawnSync('git', ['--git-dir', '.', ...args], { cwd, env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 256 * 1024 * 1024, windowsHide: true });
@@ -54,12 +67,13 @@ export function verifyHost(root, builder) {
     if (fullHash(builder)) {
       if (treeHash(root, files) !== builder.hostFingerprint) throw new Error('host fingerprint differs');
     } else {
-      const repo = path.join(root, '.git');
-      const entries = revisionFiles(repo, builder);
-      if (JSON.stringify(entries.map((e) => e.file).sort()) !== JSON.stringify(files)) throw new Error('recorded revision host files differ');
-      for (const { hash, file } of entries) {
-        if (normal(gitBytes(repo, 'cat-file', 'blob', hash)) !== normal(fs.readFileSync(path.join(root, file)))) throw new Error(`recorded revision differs: ${file}`);
-      }
+      withRepository(path.join(root, '.git'), (repo) => {
+        const entries = revisionFiles(repo, builder);
+        if (JSON.stringify(entries.map((e) => e.file).sort()) !== JSON.stringify(files)) throw new Error('recorded revision host files differ');
+        for (const { hash, file } of entries) {
+          if (normal(gitBytes(repo, 'cat-file', 'blob', hash)) !== normal(fs.readFileSync(path.join(root, file)))) throw new Error(`recorded revision differs: ${file}`);
+        }
+      });
       if (treeHash(root, files.filter((f) => /^(bin|src)\/|^package\.json$/.test(f))) !== builder.fingerprint) throw new Error('builder fingerprint differs');
     }
   } catch (e) { throw new Error(`host ${root} is unavailable or changed (${e.message}); ${recovery}`); }
@@ -85,17 +99,19 @@ export function importHost(source, builder, env = process.env) {
       for (const file of hostFiles(source)) copyFile(path.join(source, file), path.join(temp, file));
     } else {
       if (!revision(builder)) throw new Error(`matching host source is unavailable in ${source}; ${recovery}`);
-      const repo = path.join(temp, '.git');
-      fs.mkdirSync(repo);
-      gitBytes(repo, 'init', '--bare', '--quiet');
-      try { gitBytes(repo, '-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--depth=1', '--no-tags', '--no-write-fetch-head', path.resolve(source), builder.revision); }
-      catch { throw new Error(`recorded revision ${builder.revision} is unavailable in ${source}; ${recovery}`); }
-      gitBytes(repo, 'update-ref', 'refs/hb/host', builder.revision);
-      for (const { hash, file } of revisionFiles(repo, builder)) {
-        const target = path.join(temp, file);
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, gitBytes(repo, 'cat-file', 'blob', hash));
-      }
+      const store = path.join(temp, '.git');
+      fs.mkdirSync(store);
+      withRepository(store, (repo) => {
+        gitBytes(repo, 'init', '--bare', '--quiet');
+        try { gitBytes(repo, '-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--depth=1', '--no-tags', '--no-write-fetch-head', path.resolve(source), builder.revision); }
+        catch { throw new Error(`recorded revision ${builder.revision} is unavailable in ${source}; ${recovery}`); }
+        gitBytes(repo, 'update-ref', 'refs/hb/host', builder.revision);
+        for (const { hash, file } of revisionFiles(repo, builder)) {
+          const target = path.join(temp, file);
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.writeFileSync(target, gitBytes(repo, 'cat-file', 'blob', hash));
+        }
+      });
     }
     verifyHost(temp, builder);
     try { fs.renameSync(temp, dest); } catch (e) { if (!fs.existsSync(dest)) throw e; }

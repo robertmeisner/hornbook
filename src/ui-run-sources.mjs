@@ -16,15 +16,17 @@ function localFile(dir, file) {
   return path.resolve(dir, file);
 }
 
-function readJson(file) {
+function readJson(file, identify) {
   if (!fs.lstatSync(file).isFile()) throw Error();
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
   try {
-    const stat = fs.fstatSync(fd);
+    const stat = fs.fstatSync(fd, { bigint: true });
     if (!stat.isFile() || stat.size > 128 * 1024) throw Error();
-    const bytes = Buffer.alloc(stat.size + 1);
-    if (fs.readSync(fd, bytes) !== stat.size) throw Error();
-    return JSON.parse(bytes.toString('utf8', 0, stat.size));
+    identify?.(stat.dev, stat.ino);
+    const size = Number(stat.size);
+    const bytes = Buffer.alloc(size + 1);
+    if (fs.readSync(fd, bytes) !== size) throw Error();
+    return JSON.parse(bytes.toString('utf8', 0, size));
   } finally { fs.closeSync(fd); }
 }
 
@@ -39,7 +41,8 @@ function bindings(manifest, read) {
         || machine.includes('  ') || !['windows', 'wsl'].includes(system)
         || !matches(project, /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/)) throw Error();
     const source = localFile(path.dirname(file), name);
-    const location = process.platform === 'win32' ? source.toLowerCase() : source;
+    const windows = process.platform === 'win32' || /^\/mnt\/[a-z]\//i.test(source);
+    const location = windows ? source.toLowerCase() : source;
     const key = JSON.stringify([machine, system, project]);
     if (files.has(location) || keys.has(key)) throw Error();
     files.add(location);
@@ -48,8 +51,8 @@ function bindings(manifest, read) {
   });
 }
 
-function refresh(source, read, now) {
-  const { version, system, project, observedAt, warnings, runs } = read(source.file);
+function refresh(source, report, now) {
+  const { version, system, project, observedAt, warnings, runs } = report;
   if (version !== 1 || system !== source.system || project !== source.project || !timestamp(observedAt)
       || Date.parse(observedAt) > now || (source.latest && observedAt < source.latest)
       || !Array.isArray(warnings) || warnings.length > 1 || warnings.some(w => w !== 'journal-damage')
@@ -70,10 +73,24 @@ function refresh(source, read, now) {
 }
 
 export function runSources(manifest, read = readJson) {
+  const unavailable = '<h1>Combined runs</h1><a href="/overview">All projects</a><p>Source list unavailable. Check HB_UI_SOURCES.</p>';
   let sources;
   try { sources = bindings(manifest, read); }
-  catch { return () => '<h1>Combined runs</h1><a href="/overview">All projects</a><p>Source list unavailable. Check HB_UI_SOURCES.</p>'; }
+  catch { return () => unavailable; }
   return (query, now) => {
+    // Check the opened files again after atomic replacements, before changing any history.
+    const identities = new Set();
+    let duplicate = false;
+    const reports = sources.map(source => {
+      try {
+        return read(source.file, (dev, ino) => {
+          const key = dev + ':' + ino;
+          if (identities.has(key)) duplicate = true;
+          identities.add(key);
+        });
+      } catch { return null; }
+    });
+    if (duplicate) return unavailable;
     const filters = dimensions.map(field => {
       const options = [...new Set(sources.map(s => s[field]))].map(value =>
         `<option${query.get(field) === value ? ' selected' : ''}>${escape(value)}</option>`);
@@ -81,7 +98,7 @@ export function runSources(manifest, read = readJson) {
     });
     const notices = [], rows = [];
     for (const source of sources) {
-      try { refresh(source, read, now); } catch { source.failed = true; }
+      try { refresh(source, reports[source.index], now); } catch { source.failed = true; }
       if (!dimensions.every(field => !query.get(field) || query.get(field) === source[field])) continue;
       const labels = dimensions.map(field => escape(source[field]));
       if (source.failed || source.warning) notices.push(`<p>${labels.join(' · ')} — ${source.failed ? 'unavailable' : 'journal-damage (some entries skipped)'}</p>`);

@@ -392,6 +392,8 @@ function runCheck(name, command, env, seconds, options = {}) {
       await requireEnd();
       if (running === child) { running = null; runningEnd = null; }
       await drained([child.stdout, child.stderr], DRAIN_MS);
+      if (activePostFixAttempt && name === 'check-setup' && status > 0 && !timedOut && !capped && !error
+        && child.stdout.readableEnded && child.stderr.readableEnded) activePostFixAttempt.exitedSetup = child.pid;
       child.stdout.destroy();
       child.stderr.destroy();
       let stderr = Buffer.concat(parts.stderr).toString('utf8');
@@ -1543,10 +1545,12 @@ async function checks(outDir, step = null, flag) {
     const log = path.join(outDir, 'check-setup.log');
     const text = `${res.stdout ?? ''}${res.stderr ?? ''}`;
     fs.writeFileSync(log, text);
-    fs.writeFileSync(path.join(outDir, 'check-setup.json'), JSON.stringify({ command: checkSetup, exitCode: res.status, timedOut: res.timedOut, durationMs: Math.round(performance.now() - t), log, lfs: res.status === 0 ? workspaceLfs(process.cwd()) : null }, null, 2));
+    const record = JSON.stringify({ command: checkSetup, exitCode: res.status, timedOut: res.timedOut, durationMs: Math.round(performance.now() - t), log, lfs: res.status === 0 ? workspaceLfs(process.cwd()) : null }, null, 2);
+    fs.writeFileSync(path.join(outDir, 'check-setup.json'), record);
     if (res.status !== 0) {
       console.log(`FAIL setup (${checkSetup.join(' ')})\n${text.slice(-2000)}`);
       stopHandlers();
+      if (activePostFixAttempt) finishFailedSetup(activePostFixAttempt, record, text);
       process.exit(1);
     }
     if (!res.timedOut) setupProof = { command: checkSetup, exitCode: 0, timedOut: false, log, outputSha256: sha256(fs.readFileSync(log)) };
@@ -2221,6 +2225,47 @@ function postFixSupervisor(supervisor) {
   value.supervisor = supervisor;
   savePostFixAttempt(file, value); // Before the supervisor is told to start its check.
 }
+// A normal Windows exit can still leave children with closed pipes. Query only on a failed deferred setup.
+function windowsSetupEnded(pid) {
+  const root = process.env.SystemRoot;
+  if (process.platform !== 'win32' || !/^[a-z]:\\/i.test(root) || !Number.isSafeInteger(pid) || pid <= 0) return false;
+  const system = path.join(root, 'System32');
+  const shell = path.join(system, 'WindowsPowerShell/v1.0/powershell.exe');
+  const script = `$ErrorActionPreference = 'Stop'
+    $query = [System.Management.ManagementObjectSearcher]::new("SELECT ProcessId,ParentProcessId,CreationDate FROM Win32_Process")
+    $rows = foreach ($p in $query.Get()) {
+      if ($p.ProcessId -in 0,4) { continue }
+      $time = [System.Management.ManagementDateTimeConverter]::ToDateTime($p.CreationDate).ToUniversalTime()
+      $micros = [long](($time.Ticks - 621355968000000000L) / 10)
+      '[{0},{1},{2}]' -f $p.ProcessId,$p.ParentProcessId,$micros
+    }
+    [Console]::Write('[' + ($rows -join ',') + ']')`;
+  const result = spawnHidden(shell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+    cwd: system, env: { SystemRoot: root, PATH: system }, encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024,
+  });
+  if (result.status !== 0 || result.error || result.stderr) return false;
+  let rows;
+  try { rows = JSON.parse(result.stdout); } catch { return false; }
+  if (!Array.isArray(rows) || !rows.every(row => Array.isArray(row) && row.length === 3
+    && row.every(x => Number.isSafeInteger(x) && x > 0))) return false;
+  const starts = new Map(rows.map(([id, , start]) => [id, start]));
+  const gate = starts.get(process.pid);
+  if (!gate || starts.has(pid) || starts.size !== rows.length
+    || !rows.some(([id, parent, start]) => id === result.pid && parent === process.pid && start > gate)) return false;
+  // Each newer process must trace through strictly older live parents to the gate or an earlier process.
+  // A missing helper or reused parent PID breaks that chain, even if the worker closed both pipes.
+  return rows.every(([id, parent, start]) => id === process.pid || start < gate || starts.get(parent) < start);
+}
+const setupFailureDigest = (attempt, record, log) => sha256(JSON.stringify(['setup-tree-v2', attempt, sha256(record), sha256(log)]));
+function finishFailedSetup({ file, value, lock, me, exitedSetup }, record, text) {
+  if (stopped || !exitedSetup || value.owner.start !== null || value.context.node !== 'save-review-r' + (value.context.n + 1)
+    || !sameOwner(lockOwner(lock), me)) return;
+  if (supervised ? !knownIdentity(value.supervisor) || !identityGone(value.supervisor) || !groupGone(value.supervisor.pid)
+    : !windowsSetupEnded(exitedSetup)) return;
+  // Publish under the lock. A crash before release leaves the unknown lock in place and prevents admission.
+  savePostFixAttempt(file, { ...value, setupFailure: setupFailureDigest(value, record, text) });
+  releaseLock(lock, me);
+}
 function postFixAttempt(outDir, n, replay = false) {
   const file = postFixAttemptFile(outDir, n);
   if (!fs.existsSync(file)) return null;
@@ -2242,8 +2287,15 @@ function postFixAttempt(outDir, n, replay = false) {
       || !['fix-check-r' + n, 'save-review-r' + (n + 1)].includes(c.node)
       || (JSON.stringify(c) !== JSON.stringify(expected) && !repairedSetup)
       || (process.env.WORKFLOW_ID && process.env.WORKFLOW_ID !== c.run)) throw new Error('conflicting attempt context');
+    const { setupFailure, ...prior } = a;
+    if (setupFailure !== undefined && (!repairedSetup || setup.timedOut || !(setup.exitCode > 0)
+      || !Array.isArray(expected.setup) || !expected.setup.length || !expected.setup.every((arg, i) => typeof arg === 'string' && (i > 0 || arg.trim()))
+      || c.node !== 'save-review-r' + (n + 1) || a.owner.start !== null || supervised !== (a.supervisor !== null)
+      || fs.existsSync(path.join(path.dirname(file), 'checks-not-applicable.json'))
+      || ![file, setupFile, setup.log].every(name => fs.lstatSync(name).isFile())
+      || setupFailure !== setupFailureDigest(prior, fs.readFileSync(setupFile), fs.readFileSync(setup.log)))) throw new Error('invalid setup failure proof');
     if (replay || a.state === 'running') {
-      if (!knownIdentity(a.owner) || !identityGone(a.owner)
+      if ((!setupFailure && (!knownIdentity(a.owner) || !identityGone(a.owner)))
         || (a.supervisor !== null && (!knownIdentity(a.supervisor) || !identityGone(a.supervisor) || !groupGone(a.supervisor.pid)))) throw new Error('attempt owner or check tree is live or unknown');
     }
     if (replay) {
@@ -2388,7 +2440,7 @@ async function runPostFix(outDir, n) {
     if (attempt?.state === 'running') fs.renameSync(dir, dir + '.interrupted-' + randomUUID());
     fs.mkdirSync(dir, { recursive: true });
     const value = { version: 1, state: 'running', context, owner: processIdentity(process.pid), supervisor: null };
-    activePostFixAttempt = { file: postFixAttemptFile(outDir, n), value };
+    activePostFixAttempt = { file: postFixAttemptFile(outDir, n), value, lock, me };
     savePostFixAttempt(activePostFixAttempt.file, value);
     await checks(dir, 'post-fix');
     value.state = 'complete';

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { registerHint } from './brief.mjs';
 import { currentWorkflow } from './names.mjs';
-import { processStart } from './retrospect.mjs';
+import { processStart, windowsCreation, windowsStart } from './retrospect.mjs';
 import { sha256, writeJsonAtomic } from './util.mjs';
 
 export const ACTIVE = ['running', 'pending', 'queued'];
@@ -17,10 +17,10 @@ export const RUN_ID = /(?:logs[\\/]|hb archon run )([0-9a-f]{8}-[0-9a-f]{4}-[0-9
 
 // True only when this process cannot check the holder. A valid pid is live on success or EPERM and gone on ESRCH;
 // any other answer stays a refusal, so an unknown holder is never removed.
-const liveness = (pid) => {
+const liveness = (pid, platform) => {
   try { process.kill(pid, 0); return 'live'; } catch (e) {
     if (e.code === 'ESRCH') return 'dead';
-    return e.code === 'EPERM' ? 'live' : 'unknown';
+    return e.code === 'EPERM' && platform !== 'win32' ? 'live' : 'unknown';
   }
 };
 
@@ -49,12 +49,15 @@ const macIdentity = value => typeof value === 'string' && /^darwin:[1-9]\d*$/.te
 const readPs = (command, args) => spawnSync(command, args, {
   encoding: 'utf8', timeout: 30_000, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }, windowsHide: true,
 });
-export const lockProcess = (pid, { platform = process.platform, ps = readPs, details = false } = {}) => {
+export const lockProcess = (pid, { platform = process.platform, ps = readPs, details = false, ...options } = {}) => {
   if (!Number.isSafeInteger(pid) || pid <= 0) return { platform, state: 'unknown' };
-  const info = { platform, state: liveness(pid) };
+  const info = { platform, state: liveness(pid, platform) };
   if (platform !== 'linux') {
     if (info.state !== 'live') return info;
-    if (platform === 'win32') return { ...info, identity: processStart(pid) };
+    if (platform === 'win32') {
+      const identity = windowsStart(pid, options);
+      return identity ? { ...info, identity } : { platform, state: 'unknown' };
+    }
     const result = ps('ps', ['-p', String(pid), '-o', 'state=', '-o', 'lstart=']);
     const row = result.status === 0 && result.stdout.trim().match(/^([A-Z])\S*\s+([A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \d{4})$/);
     if (!row) return { platform, state: liveness(pid) === 'dead' ? 'dead' : 'unknown' };
@@ -80,6 +83,12 @@ export const lockProcess = (pid, { platform = process.platform, ps = readPs, det
   if (!ownView()) return { ...info, identity: null, pidNamespace: null, timeNamespace: null };
   return { ...info, identity, pidNamespace: ownLink('pid'), timeNamespace: ownLink('time') };
 };
+const windowsProcess = (info, pid) => info.platform === 'win32' && pid <= 0x7fffffff
+  && (!Object.hasOwn(info, 'pid') || info.pid === pid)
+  && !Object.hasOwn(info, 'pidNamespace') && !Object.hasOwn(info, 'timeNamespace')
+  && (!Object.hasOwn(info, 'identityVersion') || info.identityVersion === LOCK_IDENTITY_VERSION);
+const windowsProof = (info, pid) => windowsProcess(info, pid) && windowsCreation(info.identity);
+
 const inspectLock = (lock, id, actor, why, marker = null) => ({
   outcome: 'blocked', task: id,
   reason: `${why}; preserve ${lock} and any takeover marker`,
@@ -88,7 +97,7 @@ const inspectLock = (lock, id, actor, why, marker = null) => ({
 
 // A taker claims a marker and rechecks the exact bytes before renaming. Only proven replacement/absence reaches that
 // existing path; partial new-format proof never falls back to the weaker legacy same-host ESRCH assumption.
-export function acquireDeliveryLock(lock, id, actor, body, { current, readProcess, beforeTakeover = null }) {
+export function acquireDeliveryLock(lock, id, actor, body, { current, readProcess, beforeTakeover = null, probeBudget }) {
   const manual = (why) => inspectLock(lock, id, actor, why);
   const unreadable = () => path.basename(lock) === 'delivery.lock' ? {
     outcome: 'blocked', task: id,
@@ -121,17 +130,26 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
       ? `the delivery lock ${lock} belongs to host ${held.host} (process ${held.pid ?? 'unknown'}, task ${held.task ?? 'unknown'}), which this process cannot check`
       : `the delivery lock ${lock} records no host name (the older format), so this process cannot check its holder`) };
     if (!Number.isInteger(held.pid) || held.pid <= 0) return { blocked: manual(`the delivery lock ${lock} records no readable process id`) };
-    const legacy = !['identityVersion', 'identity', 'pidNamespace', 'timeNamespace'].some((key) => Object.hasOwn(held, key));
+    const legacy = !['platform', 'identityVersion', 'identity', 'pidNamespace', 'timeNamespace'].some((key) => Object.hasOwn(held, key));
+    const win = current.platform === 'win32';
+    if (win && (held.pid > 0x7fffffff || !legacy && (held.identityVersion !== LOCK_IDENTITY_VERSION || !windowsProof(held, held.pid))))
+      return { blocked: manual('missing or invalid Windows process identity') };
+    if (!win && Object.hasOwn(held, 'platform') && held.platform !== current.platform)
+      return { blocked: manual('the delivery lock belongs to another platform') };
     const mac = current.platform === 'darwin' && held.identityVersion === LOCK_IDENTITY_VERSION && macIdentity(held.identity)
       && !Object.hasOwn(held, 'pidNamespace') && !Object.hasOwn(held, 'timeNamespace');
-    if (!legacy && !mac && (current.platform !== 'linux' || held.identityVersion !== LOCK_IDENTITY_VERSION || !linuxIdentity(held.identity) || !pidNamespace(held.pidNamespace) || !timeNamespace(held.timeNamespace))) return { blocked: manual(`the delivery lock ${lock} has missing or invalid Linux identity, PID namespace or time namespace proof`) };
-    if (!legacy && !mac && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} was written in another boot, PID namespace or time namespace (a reboot, WSL shutdown, container restart, another container or a process started with its own time namespace), which this process cannot check`) };
+    if (!legacy && !mac && !win && (current.platform !== 'linux' || held.identityVersion !== LOCK_IDENTITY_VERSION || !linuxIdentity(held.identity) || !pidNamespace(held.pidNamespace) || !timeNamespace(held.timeNamespace))) return { blocked: manual(`the delivery lock ${lock} has missing or invalid Linux identity, PID namespace or time namespace proof`) };
+    if (!legacy && !mac && !win && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} was written in another boot, PID namespace or time namespace (a reboot, WSL shutdown, container restart, another container or a process started with its own time namespace), which this process cannot check`) };
     let live;
-    try { live = readProcess(held.pid); } catch { live = null; }
+    try { live = win && probeBudget ? readProcess(held.pid, { timeout: probeBudget() }) : readProcess(held.pid); } catch { live = null; }
     if (!live || !['live', 'dead'].includes(live.state)) return { blocked: manual(`cannot determine whether delivery process ${held.pid} on ${held.host} still exists`) };
+    if (win && (!windowsProcess(live, held.pid)
+      || (live.state === 'dead' ? Object.hasOwn(live, 'identity') : !windowsCreation(live.identity))
+      || (held.pid === process.pid && live.identity !== current.identity)))
+      return { blocked: manual(`cannot verify the Windows identity of delivery process ${held.pid}`) };
     if (live.state === 'live') {
       if (mac && (live.platform !== 'darwin' || !macIdentity(live.identity))) return { blocked: manual(`cannot verify the macOS identity of delivery process ${held.pid}`) };
-      if (!legacy && !mac && (live.platform !== 'linux' || !linuxIdentity(live.identity) || bootOf(live.identity) !== bootOf(current.identity))) return { blocked: manual(`cannot verify the Linux identity of delivery process ${held.pid}`) };
+      if (!legacy && !mac && !win && (live.platform !== 'linux' || !linuxIdentity(live.identity) || bootOf(live.identity) !== bootOf(current.identity))) return { blocked: manual(`cannot verify the Linux identity of delivery process ${held.pid}`) };
       const status = `hb task status ${/^[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*$/.test(held.task ?? '') ? held.task : id} --json`;
       const run = knownAttemptRun(path.dirname(lock), held.task);
       const prefix = `delivery lock held by process ${held.pid} on ${held.host} for task ${held.task ?? 'unknown'}; `;
@@ -141,9 +159,12 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
       const reason = prefix + (live.identity === held.identity && held.kind === 'launch' ? `the holder is a launch of that task, not a delivery; ${inspect}` : inspect);
       // A matching identity is the delivery itself, still running: wait for it rather than escalate.
       // A launch of another task holds the lock only until Archon names its run (DH-938), so hb deliver may wait for it (DH-1419).
+      const unchanged = win ? () => {
+        try { return fs.readFileSync(lock, 'utf8') === raw; } catch { return false; }
+      } : undefined;
       if (live.identity === held.identity && ['register', 'admission', 'activation'].includes(held.kind))
-        return { busy: held.kind, holder: held.task, blocked: { outcome: 'blocked', task: id, reason, nextAction: 'Retry after the holder finishes.' } };
-      if (live.identity === held.identity && held.kind === 'launch' && held.task !== id) return { busy: 'launch', project: held.project, log: held.log, blocked: { outcome: 'blocked', task: id, reason, nextAction: `a launch of task ${held.task ?? 'unknown'} is being admitted or named; wait for Archon to name its run, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
+        return { busy: held.kind, unchanged, holder: held.task, blocked: { outcome: 'blocked', task: id, reason, nextAction: 'Retry after the holder finishes.' } };
+      if (live.identity === held.identity && held.kind === 'launch' && held.task !== id) return { busy: 'launch', unchanged, project: held.project, log: held.log, blocked: { outcome: 'blocked', task: id, reason, nextAction: `a launch of task ${held.task ?? 'unknown'} is being admitted or named; wait for Archon to name its run, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
       if (live.identity === held.identity) return { blocked: { outcome: 'blocked', task: id, reason, nextAction: `wait for that delivery to finish, or inspect it with ${status}; then run hb deliver ${id} --as ${actor} again` } };
     }
     // The holder is gone, but another delivery may finish its own takeover before this process renames it. The claim lets
@@ -180,9 +201,11 @@ export function lockRecord(lock, task, actor, readProcess = lockProcess, kind = 
   let current;
   try { current = readProcess(process.pid); } catch { current = null; }
   if (!current || typeof current.platform !== 'string' || current.state !== 'live' || current.platform === 'darwin' && !macIdentity(current.identity)
+    || current.platform === 'win32' && !windowsProof(current, process.pid)
     || current.platform === 'linux' && (!linuxIdentity(current.identity) || !pidNamespace(current.pidNamespace) || !timeNamespace(current.timeNamespace)))
     return { blocked: inspectLock(lock, task, actor, 'this delivery cannot establish its own process identity and namespaces') };
   const body = JSON.stringify({ host: os.hostname(), pid: process.pid, started: new Date(Date.now() - process.uptime() * 1000).toISOString(), task, token: randomUUID(), ...(kind ? { kind } : {}), ...(project && { project, log }),
+    ...(current.platform === 'win32' ? { platform: 'win32', identityVersion: LOCK_IDENTITY_VERSION, identity: current.identity } : {}),
     ...(current.platform === 'darwin' ? { identityVersion: LOCK_IDENTITY_VERSION, identity: current.identity } : {}),
     ...(current.platform === 'linux' ? { identityVersion: LOCK_IDENTITY_VERSION, identity: current.identity, pidNamespace: current.pidNamespace, timeNamespace: current.timeNamespace } : {}) });
   const release = (file) => {
@@ -224,11 +247,19 @@ const checkRunLine = (run, actor) => `hb run --check ${run} --as ${actor ?? '<yo
 export const deferredLaunch = (reason) => Object.assign(new Error(reason), { launchDeferred: true });
 
 // Repeats acquire while another task's launch holds the lock, up to waitMs, and returns the last result.
-export async function acquireWaiting(acquire, { waitMs, pollMs = 2000, pause }) {
-  let result = acquire();
-  for (let waited = 0; result.busy === 'launch' && waited < waitMs; waited += pollMs) {
-    await pause(Math.min(pollMs, waitMs - waited));
-    result = acquire();
+export async function acquireWaiting(acquire, { waitMs, pollMs = 2000, pause, now = performance.now.bind(performance) }) {
+  const began = now();
+  let waited = 0;
+  const remaining = () => Math.floor(waitMs - Math.max(waited, now() - began));
+  let result = acquire(remaining);
+  while (result.busy === 'launch') {
+    const delay = Math.min(pollMs, remaining());
+    if (delay <= 0) break;
+    await pause(delay);
+    waited += delay;
+    // At expiry only the same reservation can retain its verified refusal without a fresh probe.
+    if (remaining() <= 0 && result.unchanged?.()) break;
+    result = acquire(remaining);
   }
   return result;
 }
@@ -238,7 +269,9 @@ export function takeTaskLaunchLock(project, id, actor, kind = null, options) {
   if (!common) throw new Error('cannot identify the project Git common directory; nothing launched');
   const lock = path.join(common, 'hb', 'delivery.lock');
   fs.mkdirSync(path.dirname(lock), { recursive: true });
-  const record = lockRecord(lock, id, actor, lockProcess, kind);
+  const read = options?.remainingMs && process.platform === 'win32'
+    ? pid => lockProcess(pid, { timeout: options.remainingMs() }) : lockProcess;
+  const record = lockRecord(lock, id, actor, read, kind);
   if (record.blocked) throw deferredLaunch(record.blocked.reason);
   if (kind === 'launch') return reserveStart(project, path.dirname(lock), id, actor, record);
   const acquired = acquireExclusive(project, lock, id, actor, record, options);
@@ -380,6 +413,7 @@ function registrationState(owner) {
   if (holder.state === 'dead') return 'gone';
   if (holder.state !== 'live' || !owner.identity || !holder.identity) return 'unknown';
   if (process.platform === 'darwin' && !macIdentity(owner.identity)) return 'unknown';
+  if (process.platform === 'win32' && !windowsCreation(owner.identity)) return 'unknown';
   if (holder.identity !== owner.identity) return 'gone';
   if (process.platform !== 'linux') return 'live';
   if (!holder.status) return 'unknown';

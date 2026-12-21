@@ -7,6 +7,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { buildRelease } from '../src/build.mjs';
+import { statePath, workflowLayout } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { readJson, run, writeJson } from '../src/util.mjs';
 import { validateRelease } from '../src/validate.mjs';
@@ -237,4 +238,105 @@ test('plugin and workflow validations overlap, at most 4 at a time, with the seq
   assert.ok(most <= 4, `at most 4 calls in flight, saw ${most}`);
   assert.deepEqual(concurrent, sequential);
   assert.equal(sequential.ok, false);
+});
+
+test('profile validation keeps only active installations and reports each variant', async (t) => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'profiles-'));
+  fs.cpSync(FIXTURE, dir, { recursive: true, filter: (src) => path.resolve(src) !== GOLDEN });
+  const manifest = path.join(dir, 'harness.json');
+  const allowed = ['one', 'two', 'three'];
+  const profiles = Object.fromEntries(allowed.map((id) => [id, {
+    mapping: { default: `claude/${id} high` }, accounts: { claude: { claudeConfigDir: path.join(dir, id) } },
+  }]));
+  writeJson(manifest, { ...readJson(manifest), providerProfiles: { profiles, allowed } });
+  const rel = (await buildRelease(dir, { outDir: path.join(dir, 'out') })).dir;
+  const tool = { version: 'dh-2535', bin: { [PLATFORM]: EXE } };
+  const bin = toolPath('archon', tool);
+  fs.mkdirSync(path.dirname(bin), { recursive: true });
+  fs.writeFileSync(bin, 'stand-in');
+  const file = path.join(rel, 'release.json');
+  const release = readJson(file);
+  writeJson(file, { ...release, tools: { archon: tool } });
+  const base = Object.keys(release.gates);
+  const variants = release.providerProfiles.profiles.flatMap(({ id, variants }) =>
+    Object.keys(variants).map((name) => `${id}/${name}`));
+  const schedule = [...base, ...variants];
+  const names = ['install and verify', ...schedule.map((label) => `archon validate ${label}`)];
+  const pass = { ok: true, status: 0, stdout: '', stderr: '' };
+  const isCopy = (dir) => path.basename(dir).startsWith('hb-validate-variant-');
+
+  await t.test('out-of-order handoffs preserve private bytes and submission order', async (t) => {
+    const held = [], samples = [], calls = [];
+    let source, original;
+    const run = validate(rel, async (cmd, args, opts) => {
+      const [, , name, , cwd] = args;
+      const label = schedule[calls.length];
+      calls.push(name);
+      assert.equal(cmd, bin);
+      assert.deepEqual(args, ['validate', 'workflows', path.basename(label), '--cwd', cwd]);
+      assert.equal(opts.allowFail, true);
+      assert.equal(path.dirname(opts.env.ARCHON_HOME), os.tmpdir());
+      if (!isCopy(cwd)) {
+        source = statePath(cwd, 'ledger.json');
+        original = fs.readFileSync(source);
+        return pass;
+      }
+      const target = path.join(cwd, workflowLayout(cwd).installed, name, name + '.yaml');
+      assert.deepEqual(fs.readFileSync(target), fs.readFileSync(path.join(rel, 'provider-profiles', label + '.yaml')));
+      assert.deepEqual(fs.readFileSync(statePath(cwd, 'ledger.json')), original);
+      if (label === variants[0]) fs.writeFileSync(statePath(cwd, 'ledger.json'), 'private');
+      await new Promise((resolve) => held.push({ cwd, resolve }));
+      assert.deepEqual(fs.readFileSync(source), original);
+      return pass;
+    });
+    try {
+      // Let workers fill every free slot, then finish the newest call first.
+      for (let i = 0; i < variants.length; i++) {
+        await new Promise((resolve) => setImmediate(resolve));
+        if (!held.length) break;
+        const live = fs.readdirSync(os.tmpdir()).filter(isCopy);
+        samples.push({ live, active: held.map(({ cwd }) => path.basename(cwd)).sort() });
+        held.pop().resolve();
+      }
+    } finally {
+      for (const call of held) call.resolve();
+    }
+    const { ok, results } = await run;
+    const peak = Math.max(...samples.map(({ live }) => live.length));
+    t.diagnostic(`peak folders ${peak}, calls ${calls.length}, variants ${variants.length}`);
+    assert.equal(ok, true, JSON.stringify(results));
+    assert.deepEqual(calls, schedule.map((label) => path.basename(label)));
+    assert.deepEqual(results.map((r) => r.name), names);
+    assert.deepEqual(samples.map(({ active }) => active.length), variants.map((_, i) => Math.min(4, variants.length - i)));
+    assert.equal(peak, 4);
+    for (const { live, active } of samples) assert.deepEqual(live.sort(), active);
+  });
+
+  for (const failure of ['partial copy', 'exit', 'throw']) {
+    await t.test(failure, async (t) => {
+      let failed = false;
+      const copy = fs.cpSync;
+      if (failure === 'partial copy') t.mock.method(fs, 'cpSync', (src, dest, options) => {
+        if (!failed && isCopy(dest)) {
+          failed = true;
+          fs.copyFileSync(path.join(src, 'package.json'), path.join(dest, 'package.json'));
+          throw new Error(failure);
+        }
+        return copy(src, dest, options);
+      });
+      const { ok, results } = await validate(rel, (cmd, args) => {
+        assert.equal(cmd, bin);
+        assert.deepEqual(args.slice(0, 2), ['validate', 'workflows']);
+        if (!failed && isCopy(args[4])) {
+          failed = true;
+          if (failure === 'throw') throw new Error(failure);
+          return { ok: false, status: 1, stdout: '', stderr: failure };
+        }
+        return pass;
+      });
+      assert.equal(ok, false);
+      assert.deepEqual(results.map((r) => r.name), names);
+      assert.deepEqual(results.filter((r) => !r.ok), [{ name: `archon validate ${variants[0]}`, ok: false, detail: failure }]);
+    });
+  }
 });

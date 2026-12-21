@@ -1027,7 +1027,7 @@ for (const kind of ['project', 'task']) {
     const f = fixture();
     const { file, text } = lockAt(f, provenHolder(), kind);
     const result = await deliver(f.project, 'DH-1', 'codex:worker', {
-      ...f.deps, readLockProcess: (pid) => ({ platform: 'win32', state: pid === process.pid ? 'live' : 'dead' }),
+      ...f.deps, readLockProcess: (pid) => pid === process.pid ? { platform: 'win32', state: 'live', identity: '2026-12-07T12:34:56.1234567Z' } : { platform: 'win32', state: 'dead' },
     });
     assert.equal(result.outcome, 'blocked');
     safeAdvice(result);
@@ -1090,6 +1090,10 @@ test('new delivery records keep kernel proof separate from the informational tim
       assert.match(record.identity, /^darwin:[1-9]\d*$/);
       assert.equal(record.identity, macIdentity);
       assert.notEqual(record.started, record.identity);
+    } else if (process.platform === 'win32') {
+      assert.equal(record.identityVersion, 2);
+      assert.equal(record.platform, 'win32');
+      assert.equal(record.identity, processStart(process.pid));
     } else assert.equal(record.identityVersion, undefined);
   }
 });

@@ -13,7 +13,7 @@ const startFile = (dir, id) => path.join(dir, 'start-' + id.replace(/[^\w.-]/g, 
 function acquire(file, id, actor, record, options, ordinary = false) {
   const end = performance.now() + 300000;
   for (;;) {
-    const result = acquireDeliveryLock(file, id, actor, record.body, { current: record.current, readProcess: lockProcess, ...options });
+    const result = acquireDeliveryLock(file, id, actor, record.body, { current: record.current, readProcess: lockProcess, probeBudget: () => end - performance.now(), ...options });
     if (result.busy !== 'register' && result.busy !== 'admission' && !(ordinary && result.busy === 'activation')) return result;
     if (performance.now() >= end) return result;
     pause(result.busy === 'activation' ? 100 : 10);
@@ -46,7 +46,8 @@ export function reserveStart(project, dir, id, actor, record) {
 // Hold the gate while probing the exact owner of every reservation. A dead
 // launcher may already have handed off, so scan attempts after the locks.
 export function acquireExclusive(project, lock, id, actor, record, options = {}) {
-  const result = acquireDeliveryLock(lock, id, actor, record.body, { current: record.current, readProcess: lockProcess, ...options });
+  const ownership = { current: record.current, readProcess: options.readProcess ?? lockProcess, probeBudget: options.probeBudget ?? options.remainingMs };
+  const result = acquireDeliveryLock(lock, id, actor, record.body, { ...ownership, beforeTakeover: options.beforeTakeover });
   if (result.busy === 'register' && result.holder !== id) result.busy = 'launch';
   if (result.blocked) return result;
   const dir = path.dirname(lock);
@@ -58,7 +59,7 @@ export function acquireExclusive(project, lock, id, actor, record, options = {})
       for (const name of starts) {
         const file = path.join(dir, name);
         if (options.ownStart && file === startFile(dir, id) && fs.readFileSync(file, 'utf8') === options.ownStart) continue;
-        const probe = acquireDeliveryLock(file, id, actor, record.body, { current: record.current, readProcess: options.readProcess ?? lockProcess });
+        const probe = acquireDeliveryLock(file, id, actor, record.body, ownership);
         if (!probe.blocked) record.release(file);
         else if (probe.busy === 'launch') waiting ??= probe;
         else return probe;

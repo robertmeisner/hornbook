@@ -161,7 +161,8 @@ export function askMonitor(project, { request = '', timeoutMs = PROBE_MS, socket
     socket.on('connect', () => {
       accepted = true;
       if (request) socket.write(request + '\n');
-      else socket.end(); // PID-only listeners may never read request bytes.
+      // Older POSIX monitors wait for EOF. Status probes always send zero bytes.
+      if (!request || (socketOptions?.platform ?? process.platform) !== 'win32') socket.end();
     });
     socket.on('data', (d) => { data += d; });
     socket.on('error', (e) => finish(NO_LISTENER.has(e.code) ? null : { error: e.code ?? e.message }));

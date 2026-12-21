@@ -39,6 +39,22 @@ test('Windows tools PATH keeps Git in place and fake commands in scratch', () =>
   }
 });
 
+function shimInvocation(env, native = process.env) {
+  const child = { ...env };
+  for (const key of Object.keys(child)) {
+    if (key.toUpperCase() === 'COMSPEC') delete child[key];
+  }
+  child.COMSPEC = native.ComSpec;
+  return { command: child.ComSpec ?? 'cmd.exe', env: child };
+}
+
+test('npm shim uses the absolute interpreter with uppercase COMSPEC and isolated PATH', () => {
+  const cmd = 'C:\\Windows\\System32\\cmd.exe';
+  const invocation = shimInvocation({ PATH: 'tools;git', ComSpec: cmd }, { ComSpec: cmd });
+  assert.deepEqual(invocation.env, { PATH: 'tools;git', COMSPEC: cmd });
+  assert.equal(invocation.command, cmd);
+});
+
 test("--version through npm's link to this builder, first on the PATH, stays shared with the central choice", () => {
   const dir = tmp('link');
   const project = path.join(dir, 'project');
@@ -54,7 +70,8 @@ test("--version through npm's link to this builder, first on the PATH, stays sha
     // npm's hb.cmd on Windows runs node with the builder's bin/hb.mjs.
     const shim = path.join(bin, 'hb.cmd');
     fs.writeFileSync(shim, `@echo off\r\n"${process.execPath}" "${CLI}" %*\r\n`);
-    version = spawnSync(env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `""${shim}" --version --project "${project}""`], { encoding: 'utf8', env, windowsHide: true, windowsVerbatimArguments: true });
+    const invocation = shimInvocation(env);
+    version = spawnSync(invocation.command, ['/d', '/s', '/c', `""${shim}" --version --project "${project}""`], { encoding: 'utf8', env: invocation.env, windowsHide: true, windowsVerbatimArguments: true });
   } else {
     fs.symlinkSync(CLI, path.join(bin, 'hb'));
     fs.symlinkSync(process.execPath, path.join(bin, 'node'));

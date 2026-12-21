@@ -12,6 +12,8 @@ const shim = path.join(TEST_TMP, 'probe.cjs');
 const at = '2026-10-01T10:00:00.000Z';
 const root = path.join(TEST_TMP, 'projects');
 const home = process.env.ARCHON_HOME;
+writeFile(path.join(root, 'decoy', 'hornbook.json'), '{}');
+writeFile(path.join(root, 'decoy', '.hornbook', 'runs.jsonl'), '{"run":"private","verdict":"passed"}');
 process.env.HB_HOME = path.join(TEST_TMP, 'store');
 const binary = process.platform === 'win32' ? 'archon.exe' : 'archon';
 for (const version of ['0.14.0', '0.20.2']) {
@@ -36,10 +38,23 @@ require('node:net').Server.prototype.listen = () => process.exit(88);
 require('node:os').platform = () => SYSTEM === 'windows' ? 'win32' : 'linux';
 require('node:os').release = () => '5.15-microsoft-standard-WSL2';
 Date.now = () => Date.parse('${at}');
+const checkout = process.cwd();
+const projects = path.dirname(checkout) + path.sep;
+for (const name of ['openSync', 'statSync', 'lstatSync', 'existsSync', 'readdirSync']) {
+  const original = fs[name];
+  fs[name] = function(file, ...args) {
+    if (typeof file === 'string') {
+      const absolute = path.resolve(file);
+      if (absolute.startsWith(projects) && absolute !== checkout && !absolute.startsWith(checkout + path.sep))
+        fs.appendFileSync(TRACE, 'unselected\\n');
+    }
+    return original(file, ...args);
+  };
+}
 const read = fs.readFileSync;
 fs.readFileSync = function(file, ...args) {
-  if (typeof file === 'string' && file.startsWith(path.dirname(process.cwd())+path.sep))
-    fs.appendFileSync(TRACE, path.relative(process.cwd(), file)+'\\n');
+  if (typeof file === 'string' && path.resolve(file).startsWith(projects))
+    fs.appendFileSync(TRACE, path.relative(checkout, file)+'\\n');
   return read(file, ...args);
 };
 require('node:module').syncBuiltinESMExports();

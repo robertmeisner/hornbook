@@ -44,7 +44,7 @@ before(() => {
   tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-release-after-'));
   process.env.HB_HOME = path.join(tmp, 'home');
   // The command scripts live outside every checkout. probe appends what a post-release command sees, and what origin holds
-  // at that moment, to a file; it exits with the code it is given. hang never ends.
+  // at that moment, to a file; it exits with the code it is given. hang outlasts the limit.
   probe = path.join(tmp, 'probe.mjs');
   hang = path.join(tmp, 'hang.mjs');
   put(tmp, 'probe.mjs', `import { execFileSync } from 'node:child_process';
@@ -56,7 +56,7 @@ fs.appendFileSync(file, \`\${JSON.stringify({ label, origin, cwd: process.cwd(),
 console.log(\`ran \${label}\`);
 process.exit(Number(code));
 `);
-  put(tmp, 'hang.mjs', 'setInterval(() => {}, 1000);\n');
+  put(tmp, 'hang.mjs', 'setTimeout(() => {}, 8000);\n');
   const work = path.join(tmp, 'template-work');
   fs.mkdirSync(work);
   for (const name of ['bin', 'src', 'components', 'profiles', 'model-sets', 'package.json']) fs.cpSync(path.join(root, name), path.join(work, name), { recursive: true });

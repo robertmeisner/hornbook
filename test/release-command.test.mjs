@@ -27,11 +27,11 @@ const passes = async () => ({ ok: true, output: '' });
 before(async () => {
   tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-release-command-'));
   process.env.HB_HOME = path.join(tmp, 'home');
-  // The check scripts live outside every checkout: step appends a line to a file and exits with a code, hang never ends.
+  // The check scripts live outside every checkout: step appends a line to a file and exits with a code, hang outlasts the limit.
   step = path.join(tmp, 'step.mjs');
   hang = path.join(tmp, 'hang.mjs');
   put(tmp, 'step.mjs', "import fs from 'node:fs';\nconst [file, line, code = '0'] = process.argv.slice(2);\nfs.appendFileSync(file, `${line}\\n`);\nconsole.log(`ran ${line}`);\nprocess.exit(Number(code));\n");
-  put(tmp, 'hang.mjs', 'setInterval(() => {}, 1000);\n');
+  put(tmp, 'hang.mjs', 'setTimeout(() => {}, 8000);\n');
   const work = path.join(tmp, 'template-work');
   fs.mkdirSync(work);
   for (const name of ['bin', 'src', 'components', 'profiles', 'model-sets', 'docs', 'package.json', 'LICENSE']) fs.cpSync(path.join(root, name), path.join(work, name), { recursive: true });

@@ -1,11 +1,14 @@
 // hb release (DH-988): one command from a clean integration branch to a pushed activation, in a Hornbook source checkout
 // run with its own hb or in a downstream project (DH-1710).
 // Five steps, each reported as { step, status, detail }: preflight (writes nothing), the locked activating upgrade, the
-// project's release.checks, one commit, one push. A failure before the commit puts the previous release back; after the
+// project's release.checks, one commit, one push. A failure before the commit with shutdown confirmed puts the previous release back; after the
 // commit nothing is undone, and the report names the commands that finish it. After the push (DH-989) the project's
 // release.after commands run, then hb task refresh for each claimed task with no live or paused run, one more line for each.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { readPs, runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { ADMITTED_ENV, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
@@ -32,10 +35,61 @@ function ledgerIntegration(project) {
 }
 
 // A check or a post-release command runs through the shell in the checkout and is ended, with its process tree, at the limit.
-function runCheck(command, { cwd, seconds, env }) {
-  // spawnSync takes a whole number of milliseconds up to 2^31 - 1.
-  const r = run(command, [], { cwd, env: { ...process.env, ...env }, shell: true, timeout: Math.max(1, Math.min(0x7fffffff, Math.ceil(seconds * 1000))), allowFail: true });
-  return { ok: r.ok, exitCode: r.status, timedOut: r.error?.code === 'ETIMEDOUT', output: `${r.stdout}${r.stderr}` };
+async function runCheck(command, { cwd, seconds, env }) {
+  const timeout = Math.max(1, Math.min(0x7fffffff, Math.ceil(seconds * 1000)));
+  const options = { cwd, env: { ...process.env, ...env }, timeout, allowFail: true };
+  if (process.platform === 'win32') return windowsCheck(command, options);
+
+  // runTimed sends SIGKILL to the detached group before collecting output.
+  const r = runTimed(command, [], { ...options, shell: true, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const timedOut = r.error?.code === 'ETIMEDOUT';
+  const shutdownUnresolved = r.status !== 0 && !(await groupStopped(r.pid));
+  return { ok: r.status === 0, exitCode: r.status, timedOut, shutdownUnresolved, output: `${r.stdout}${r.stderr}` };
+}
+
+async function groupStopped(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  // Reserve the last two seconds for readPs's own timeout.
+  const deadline = performance.now() + 1000;
+  do {
+    try { process.kill(-pid, 0); } catch (e) { return e.code === 'ESRCH'; }
+    // A zombie can keep the group present, but can no longer touch release files.
+    const rows = readPs(['-A', '-o', 'pgid=', '-o', 'state=']);
+    if (!rows) return false;
+    const groups = rows.trim().split('\n').map(line => line.trim().split(/\s+/));
+    if (groups.every(([group, state]) => /^\d+$/.test(group) && state && (+group !== pid || /^[ZX]/.test(state)))) return true;
+    await delay(50);
+  } while (performance.now() < deadline);
+  return false;
+}
+
+function windowsCheck(command, options) {
+  const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const script = Buffer.from(fs.readFileSync(new URL('./release-job.ps1', import.meta.url), 'utf8'), 'utf16le').toString('base64');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-release-'));
+  const result = path.join(dir, 'status');
+  try {
+    // The job enforces the command limit. The outer watchdog bounds supervisor setup and cleanup.
+    const input = JSON.stringify({ command, limit: options.timeout, result });
+    const r = run(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', script], {
+      ...options, input, timeout: options.timeout + 10000,
+    });
+    const status = fs.existsSync(result) ? fs.readFileSync(result, 'utf8') : '';
+    return jobResult(status, r);
+  } catch (error) {
+    return { ok: false, shutdownUnresolved: true, output: error.message };
+  } finally {
+    try { fs.rmSync(result, { force: true }); fs.rmdirSync(dir); } catch { /* preserve the shutdown report */ }
+  }
+}
+
+// A successful supervisor exit alone says nothing about the shell or its descendants.
+export function jobResult(status, r) {
+  const timedOut = ['timeout', 'unresolved'].includes(status) || r.error?.code === 'ETIMEDOUT';
+  const exit = r.ok && /^(-?\d+)(:unresolved)?$/.exec(status);
+  const exitCode = exit ? Number(exit[1]) : null;
+  const shutdownUnresolved = timedOut ? status !== 'timeout' : !exit || !!exit[2];
+  return { ok: exitCode === 0 && !timedOut && !shutdownUnresolved, exitCode, timedOut, shutdownUnresolved, output: `${r.stdout}${r.stderr}` };
 }
 
 // An unfinished integration or an open lane for the branch pins origin's head, so no push goes while one is open.
@@ -173,7 +227,7 @@ async function runAfter(project, { x, p, env, step }) {
     const seconds = ((performance.now() - t) / 1000).toFixed(1);
     if (r.ok) { step('after', 'ok', `${command} (${seconds} s)`); continue; }
     const rest = p.after.slice(i + 1);
-    step('after', 'failed', `${command} ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s; end of its output:\n${tail(r.output)}\nnot run: ${rest.length ? rest.join('; ') : 'no later command'}, and no claimed task branch was refreshed; the pushed release stays`);
+    step('after', 'failed', `${command} ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s;${r.shutdownUnresolved ? ' shutdown unresolved;' : ''} end of its output:\n${tail(r.output)}\nnot run: ${rest.length ? rest.join('; ') : 'no later command'}, and no claimed task branch was refreshed; the pushed release stays`);
     return false;
   }
   return true;
@@ -266,8 +320,9 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
 
   // The failed step, then the previous release back, then the saved files. The files are restored only after a successful
   // rollback: restored over a candidate that stays active, they would name the previous release while its files are on disk.
-  const abandon = (name, detail) => {
+  const abandon = (name, detail, shutdownUnresolved) => {
     step(name, 'failed', detail);
+    if (shutdownUnresolved) return step('rollback', 'failed', `rollback blocked: shutdown unresolved. The candidate stays active with its records and nothing was restored. Only after verifying shutdown of the command and its children, run hb rollback --to ${p.previous} by hand, then check git status and git diff`);
     const id = readActive(project).release;
     if (id === p.previous) return; // never switched: the upgrade restored its own records
     try { x.rollback(project, { to: p.previous }); } catch (e) {
@@ -299,7 +354,7 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
       let r;
       try { r = await x.check(command, { cwd: project, seconds: p.limit, env }); } catch (e) { r = { ok: false, output: e.message }; }
       const seconds = ((performance.now() - t) / 1000).toFixed(1);
-      if (!r.ok) { abandon('checks', `${name} (${command}) ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s; end of its output:\n${tail(r.output)}`); return steps; }
+      if (!r.ok) { abandon('checks', `${name} (${command}) ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s;${r.shutdownUnresolved ? ' shutdown unresolved;' : ''} end of its output:\n${tail(r.output)}`, r.shutdownUnresolved); return steps; }
       timings.push(`${name} ${seconds} s`);
     }
   }

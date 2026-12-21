@@ -26,7 +26,7 @@ test('run --check announces setup and both checks before execution, keeping proj
   t.after(() => fs.closeSync(fd));
   const args = ['run', '--check', run, '--as', COORD];
   const r = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', p.project],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', fd], env: { ...process.env, HB_STILL_WORKING_MS: '999999' } });
+    { windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', fd], env: { ...process.env, HB_STILL_WORKING_MS: '999999' } });
   const lines = fs.readFileSync(file, 'utf8');
   assert.equal(r.status, 0, lines + r.stdout);
   assert.equal(JSON.parse(r.stdout).verdict, 'passed');

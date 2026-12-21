@@ -42,6 +42,24 @@ test('competing Path and PATH cannot supply a missing program or intercept unrel
   assert.equal(launch(process.execPath, ['-p', '6 * 7'], env).stdout.trim(), '42');
 });
 
+if (process.platform !== 'win32') test('restricted PATH finds sh in /bin with Git elsewhere', () => {
+  const gitBin = fs.mkdtempSync(path.join(TEST_TMP, 'git-'));
+  fs.writeFileSync(path.join(gitBin, 'git'), '');
+  const previous = process.env.PATH;
+  try {
+    process.env.PATH = gitBin;
+    const env = fixtureEnv(bin, {});
+    const dirs = env.PATH.split(path.delimiter);
+    assert.ok(dirs.includes(gitBin));
+    // Hide the /usr/bin alias for /bin on merged Linux systems.
+    env.PATH = dirs.filter(dir => dir !== '/usr/bin').join(path.delimiter);
+    const result = launch('sh', ['-c', 'printf ready'], env);
+    assert.equal(result.stdout, 'ready', result.error?.message ?? result.stderr);
+  } finally {
+    process.env.PATH = previous;
+  }
+});
+
 test('restricted PATH gives Git its shell without exposing provider executables', () => {
   const shellBin = fs.mkdtempSync(path.join(TEST_TMP, 'Git bin '));
   const shell = path.join(shellBin, 'sh.exe');

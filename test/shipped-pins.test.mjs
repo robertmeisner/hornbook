@@ -571,6 +571,7 @@ test('locked upgrade reuses a cached pin and refuses missing or changed pins and
   const released = await upgrade(dir, { locked: true, bump: 'patch' });
   assert.equal(released.activated, true);
   assert.notEqual(released.release, result.release);
+  assert.ok(fs.existsSync(path.join(tmp, 'answered')), 'cached executable answered the activation query');
 });
 
 test('locked resolution reuses tool checksums and refuses changed asset names', async () => {

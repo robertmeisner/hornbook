@@ -283,6 +283,8 @@ test('quick passes never satisfy a full gate even when commands are identical', 
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { t: 'node check.cjs' }, full: { t: 'command-that-does-not-exist-dh850' }, singleTest: ['node', '{test}'] }));
   const cannotStart = run(process.execPath, [gateFile, 'checks', blocked, 'verify']);
   assert.equal(cannotStart.status, 1); assert.match(cannotStart.stderr, /checks cannot start/);
+  const [entry] = JSON.parse(fs.readFileSync(path.join(blocked, 'checks.json')));
+  assert.deepEqual([entry.name, entry.exitCode, entry.cannotStart], ['t', null, 'the check process did not start (ENOENT)']);
   assert.equal(fs.existsSync(path.join(blocked, 'baseline')), false);
   assert.equal(fs.existsSync(path.join(blocked, 'classification')), false);
 });

@@ -1,0 +1,92 @@
+// hb start names the planned provider profile and the model and effort of each role, from the active release alone
+// (DH-2608). The projects are synthetic: no provider, network or real account is used.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { hashFile, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
+import { fixtures } from './backlog-helpers.mjs';
+import { variant } from './profile-run-fixture.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
+const GUIDE = path.resolve(import.meta.dirname, '../docs/agent-guide.md');
+const ASTRA = { provider: 'codex', model: 'gpt-6.3-astra', effort: 'low' };
+const OPUS = { provider: 'claude', model: 'opus', effort: 'high' };
+const FOLDER = path.join(TEST_TMP, 'private-claude-folder');
+// The generic manifest values, which the plan must never show in place of a step's own.
+const STALE = { provider: 'codex', model: 'stale-generic', effort: 'xhigh' };
+
+// The `ready` project with one active release, hashed as a build records it. `change` damages the release afterwards.
+function released({ profiles, runtime = 'profile-selection', models, change } = {}) {
+  const { project } = fixtures.ready();
+  const dir = path.join(project, '.harness/releases/fx-1.0.0');
+  fs.mkdirSync(dir, { recursive: true });
+  let roster;
+  if (profiles) {
+    roster = { runtime, failover: false, profiles: Object.entries(profiles).map(([id, own]) => ({
+      id, models: own, accounts: { claude: { claudeConfigDir: FOLDER, apiKeyEnv: { anthropic: 'PRIVATE_KEY_NAME' } } }, variants: {},
+    })) };
+    // One rendered variant, so the roster is verified against its bytes as a real one is.
+    const file = path.join(dir, 'provider-profiles', roster.profiles[0].id, 'demo.yaml');
+    writeFile(file, variant(OPUS));
+    roster.profiles[0].variants.demo = hashFile(file);
+    roster.profiles[0].models.demo = { plan: OPUS };
+    writeJson(path.join(dir, 'provider-profiles.json'), roster);
+  }
+  const release = { id: 'fx-1.0.0', archon: { ...STALE, ...(models && { models }) }, ...(roster && { providerProfiles: roster }) };
+  writeJson(path.join(dir, 'release.json'), { ...release, content: treeHash(dir, walk(dir)) });
+  writeJson(path.join(project, '.harness/active.json'), { release: 'fx-1.0.0' });
+  change?.(dir);
+  return project;
+}
+
+function start(project, ...args) {
+  const env = { ...process.env, HB_HOME: fs.mkdtempSync(path.join(TEST_TMP, 'start-models-home-')) };
+  for (const name of ['HB_ACTOR', 'HB_READONLY', 'HB_PROJECT']) delete env[name];
+  const res = spawnSync(process.execPath, [HB, 'start', '--no-fetch', ...args, '--project', project], { encoding: 'utf8', env, windowsHide: true, timeout: 60000 });
+  assert.equal(res.status, 0, res.stderr);
+  return res;
+}
+// The plan's lines on the screen: its headline and the indented lines under it.
+function plan(stdout) {
+  const lines = stdout.trimEnd().split('\n');
+  const at = lines.findIndex((l) => l.startsWith('model plan'));
+  assert.ok(at > 0, `hb start names no model plan:\n${stdout}`);
+  return lines.slice(at);
+}
+
+const MIXED = {
+  'hornbook-task': { implement: ASTRA, 'implement-continue': ASTRA, fix: ASTRA, review: OPUS },
+  'hornbook-recheck': { review: OPUS },
+  'hornbook-groom': { draft: OPUS, 'grill-structure': OPUS, synthesize: { ...OPUS, effort: 'medium' } },
+};
+
+test('hb start shows the default profile with the model and effort of build, review and groom, and no account', () => {
+  const project = released({ profiles: { mixed: MIXED, other: { 'hornbook-task': { implement: OPUS, review: OPUS } } }, models: { 'hornbook-task': { implement: STALE, review: STALE } } });
+  const { stdout } = start(project);
+  assert.deepEqual(plan(stdout).slice(0, 4), [
+    'model plan (release fx-1.0.0; the default, not confirmed by a run): profile mixed; --profile selects another',
+    '  build, fix: codex gpt-6.3-astra, low effort',
+    '  review, recheck, groom draft, groom grill-structure: claude opus (alias), high effort',
+    '  groom synthesize: claude opus (alias), medium effort',
+  ]);
+  assert.match(stdout, /^hb \S+ .*\nhb start: /, 'the version line and the start screen still come first');
+  const shown = plan(stdout).join('\n');
+  for (const secret of [FOLDER, TEST_TMP, 'PRIVATE_KEY_NAME', 'stale-generic']) assert.ok(!shown.includes(secret), secret);
+  const json = start(project, '--json');
+  assert.equal(typeof JSON.parse(json.stdout), 'object');
+  assert.doesNotMatch(json.stdout + json.stderr, /model plan/);
+});
+
+test('hb start says the plan is unavailable when the release cannot give one, and still starts', () => {
+  const [line, ...rest] = plan(start(released({ profiles: { mixed: MIXED }, change: (dir) => fs.rmSync(path.join(dir, 'provider-profiles.json')) })).stdout);
+  assert.equal(line, 'model plan: unavailable (release fx-1.0.0 is damaged); tell the person the planned models are unknown');
+  assert.deepEqual(rest, []);
+});
+
+test('the guide has the agent say its model and the plan first, with an explicit choice over the default', () => {
+  const rule = fs.readFileSync(GUIDE, 'utf8').split('\n').find((l) => l.startsWith('**Say which models.**')) ?? '';
+  for (const part of [/first message/, /new batch/, /change before switching/, /mismatch/, /unknown/, /never .*(?:account|key)/i, /`--profile`.* wins over /, /alias/, /Example: .*You chose `claude-subscription`, not the default `codex-builds`/]) assert.match(rule, part);
+});

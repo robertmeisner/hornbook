@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join, posix, win32 } from 'node:path';
 import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
-import { fixture, launchMarkers, onMarker } from './launch-fixture.mjs';
+import { launchMarkers, onMarker } from './launch-fixture.mjs';
 
 for (const [platform, root] of [[posix, '/scratch space'], [win32, 'C:/scratch space']]) {
   for (const [marker, target, unrelated] of [
@@ -19,20 +19,21 @@ for (const [platform, root] of [[posix, '/scratch space'], [win32, 'C:/scratch s
   }
 }
 
-test('a silent launch watcher still finds a newly published marker', async t => {
-  const { wait, mark, f } = fixture(t, 0);
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const close = t.mock.fn();
+test('a silent launch watcher still finds a newly published marker', t => {
+  const file = join(TEST_TMP, 'resume');
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const act = t.mock.fn(), close = t.mock.fn();
   t.mock.method(fs, 'watch', dir => {
-    assert.equal(dir, f('.'));
+    assert.equal(dir, TEST_TMP);
     return { close };
   });
-  const pending = wait('resume');
+  onMarker(fs, TEST_TMP, file, act);
   assert.equal(close.mock.callCount(), 0);
-  mark('resume');
+  assert.equal(act.mock.callCount(), 0);
+  fs.writeFileSync(file, '');
   t.mock.timers.tick(1000);
   assert.equal(close.mock.callCount(), 1, 'missed resume marker');
-  assert.equal(await pending, 'resume');
+  assert.equal(act.mock.callCount(), 1);
 });
 
 for (const outcome of ['immediate', 'notification', 'recheck', 'cancel', 'final read', 'missing']) {
@@ -60,14 +61,16 @@ for (const outcome of ['immediate', 'notification', 'recheck', 'cancel', 'final 
     if (outcome === 'immediate') mark();
     onMarker(fs, TEST_TMP, file, act, cancel.signal, missing);
     if (outcome !== 'immediate') assert.equal(close.mock.callCount(), 0);
-    if (outcome === 'cancel') cancel.abort();
-    if (outcome === 'notification') { mark(); notify(); }
-    if (outcome === 'recheck') { mark(); recheck(); }
-    if (outcome === 'missing' || outcome === 'final read') {
-      t.mock.timers.tick(44999);
-      assert.equal(close.mock.callCount(), 0);
-      if (outcome === 'final read') mark();
-      t.mock.timers.tick(1);
+    switch (outcome) {
+      case 'cancel': cancel.abort(); break;
+      case 'notification': mark(); notify(); break;
+      case 'recheck': mark(); recheck(); break;
+      case 'missing':
+      case 'final read':
+        t.mock.timers.tick(44999);
+        assert.equal(close.mock.callCount(), 0);
+        if (outcome === 'final read') mark();
+        t.mock.timers.tick(1);
     }
     assert.equal(close.mock.callCount(), 1);
     assert.equal(clear.mock.callCount(), 1);

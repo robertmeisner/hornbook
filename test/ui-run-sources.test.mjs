@@ -30,7 +30,7 @@ test('one dashboard keeps local navigation and filters identical attempts by sou
     const listen = server.listen;
     server.listen = function (...args) { console.log('listen-call'); return listen.apply(this, args); };`);
   const child = spawn(process.execPath, ['--require', probe, 'bin/hb.mjs', 'ui', '--port', '0',
-    ...dirs.flatMap(dir => ['--project', dir])], { env: { ...process.env, HB_UI_SOURCES: manifest }, timeout: 45000 });
+    ...dirs.flatMap(dir => ['--project', dir])], { windowsHide: true, env: { ...process.env, HB_UI_SOURCES: manifest }, timeout: 45000 });
   const exit = once(child, 'close');
   t.after(async () => { if (child.exitCode === null) child.kill(); await exit; });
   let stdout = '', stderr = '';

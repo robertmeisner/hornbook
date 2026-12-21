@@ -15,13 +15,13 @@ export const PLATFORM = `${process.platform}-${process.arch}`;
 export { EventEmitter, HARNESS_GITIGNORE };
 
 // An installed, verified task script and an active release that pins `pin` (null: no Archon pin at all).
-export function install(project, { name = 'shop', release = 'rel-1', pin = '0.17.1' } = {}) {
+export function install(project, { name = 'shop', release = 'rel-1', pin = '0.17.1', binary = 'archon' } = {}) {
   const dir = project.project ?? project;
   const state = stateName(dir);
   fs.rmSync(path.join(dir, 'harness.json'), { force: true });
   writeJson(path.join(dir, 'harness.json'), { name, version: '1.0.0' });
   writeJson(statePath(dir, 'active.json'), { release, content: `${release}-content`, history: [] });
-  const tool = pin ? { version: pin, bin: { [PLATFORM]: 'archon' } } : null;
+  const tool = pin ? { version: pin, bin: { [PLATFORM]: binary } } : null;
   writeJson(statePath(dir, 'releases', release, 'release.json'), { id: release, tools: tool ? { archon: tool } : {} });
   if (tool) writeFile(toolPath('archon', tool), 'fake archon');
   const files = {};

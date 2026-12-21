@@ -113,6 +113,7 @@ export const LEDGER_COMMIT = Symbol('ledger commit');
 
 // The ledger tip a read uses: the last fetch while it is recent or with --no-fetch, otherwise a new fetch.
 function ledgerCommit(opts) {
+  if (call.cmd === 'integration-check' && opts.batch !== undefined) return fetchLedger(call.project, call.route);
   // The wall clock, not --now; a time in the future (the clock moved back) does not count as recent.
   const recent = () => { const age = Date.now() - (lastFetch(commonDir(call.project), call.route.key) ?? -Infinity); return age >= 0 && age < fetchWindow(call.env) * 1000 && !!tip(call.project, call.route); };
   return opts.noFetch || recent() ? tip(call.project, call.route) : fetchLedger(call.project, call.route);
@@ -963,6 +964,8 @@ const HELP = `usage: task.mjs <command> [args]
   findings <id> [--subject task|code]  open material findings an adjudication weighs (read only)
   integration-check <id> --base SHA --head SHA [--json]
                                        would a verify of base..head pass the ACCEPTANCE range rules (read only)
+  integration-check --batch JSON --json
+                                       check 1 to 128 ordered {id,base,head} ranges on one fresh ledger (JSON array, at most 20 KiB)
   jev-check <id> --for adjudication|acceptance [--image FILE ...] [--json]
                                        ask Jev for a second opinion; writes nothing (read only)
   adjudicate <id> --run R --subject S --proposal F --digest D --artifacts DIR

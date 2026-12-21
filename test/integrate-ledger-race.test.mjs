@@ -96,10 +96,12 @@ fs.writeSync(1, fs.readFileSync(${JSON.stringify(out)}));
 process.exit(1);
 `);
   const original = cp.spawnSync;
-  cp.spawnSync = (command, args, options) => {
-    if (command === 'git' && args[0] === 'push' && options.cwd === project)
-      return original(nodeProgram(), [stub, ...args], { ...options, windowsHide: true });
-    return original(command, args, { ...options, windowsHide: true });
+  cp.spawnSync = function spawnSync(command, args, options) {
+    if (command === 'git' && args[0] === 'push' && options.cwd === project) {
+      command = nodeProgram();
+      args = [stub, ...args];
+    }
+    return original.call(this, command, args, options);
   };
   syncBuiltins();
   let sent;

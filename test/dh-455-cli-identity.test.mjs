@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { builderIdentity, versionLine } from '../src/build.mjs';
@@ -109,5 +110,31 @@ test('DH-2556: Windows bounds the owned version job including shutdown, with no 
   assert.equal(options.env.HB_CLI, command);
   assert.deepEqual(JSON.parse(options.input), { args: ['/d', '/s', '/c', '""%HB_CLI%" version"'], deadline: 1300 });
   const script = Buffer.from(args[3], 'base64').toString('utf16le');
-  assert.match(script, /0x2000[\s\S]*AssignProcessToJobObject\(job, child.process\)[\s\S]*ResumeThread\(child.thread\)[\s\S]*TerminateJobObject\(job, 1\)/);
+  assert.match(script, /if \(\$request.deadline\)\s*\{\s*\$result = \[ReleaseJob\]::Run\(.*\$request.deadline/);
+  assert.match(script, /AssignProcessToJobObject\(guard, Process.GetCurrentProcess\(\).Handle\)/);
+  assert.match(script, /0x2000[\s\S]*AssignProcessToJobObject\(job, child.process\)[\s\S]*ResumeThread\(child.thread\)/);
+  assert.match(script, /if \(deadline != 0\) return Probe\(job, line, deadline, ready, limits\);/);
+
+  // Execute the shipped decision body unchanged, substituting only the Windows operations.
+  const body = script.match(/static string Probe\(.*\) \{([\s\S]*?)\n    \}/)[1];
+  const { deadline } = JSON.parse(options.input);
+  function exercise(wait, now = 1020) {
+    const operations = [];
+    const result = runInNewContext(`(() => {${body}})()`, {
+      Math: { Max: Math.max }, deadline, job: 'owned', line: 'cmd', ready: null, limits: 'kill-on-close',
+      Guard(limits) { operations.push(['guard', limits]); },
+      Remaining(end) { return end - now; },
+      Start(job, line) { operations.push(['start', job, line]); return { process: 'shell' }; },
+      WaitForProbe(handle, ms, ready) { operations.push(['wait', handle, ms, ready]); now += ms; return wait; },
+      ExitStatus(handle) { operations.push(['exit', handle]); return '0'; },
+      TerminateJobObject(job, code) { operations.push(['terminate', job, code]); now += 5; return true; },
+      Drain(job, status, ms) { operations.push(['drain', job, ms]); return status; },
+    });
+    return { result, operations };
+  }
+  const launched = [['guard', 'kill-on-close'], ['start', 'owned', 'cmd'], ['wait', 'shell', 30, null]];
+  assert.deepEqual(exercise(258), { result: 'timeout', operations: [...launched, ['terminate', 'owned', 1], ['drain', 'owned', 245]] });
+  assert.deepEqual(exercise(0), { result: '0', operations: [...launched, ['exit', 'shell']] });
+  assert.deepEqual(exercise(0xffffffff), { result: 'unknown', operations: launched });
+  assert.deepEqual(exercise(258, deadline), { result: 'timeout', operations: [['guard', 'kill-on-close']] });
 });

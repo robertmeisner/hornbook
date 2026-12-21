@@ -35,6 +35,28 @@ async function standIn(project, onConnection, fn) {
 const key = 'a'.repeat(64);
 const withKey = (project) => fs.writeFileSync(path.join(monitorDir(project), 'monitor.key'), key);
 
+test('empty status probe lets a PID-only listener close without reading', async () => {
+  const { project } = fixtures.tasks(0);
+  let peer, timedOut = false;
+  const server = net.createServer((socket) => {
+    peer = socket;
+    socket.on('error', () => {});
+    socket.setTimeout(2000, () => { timedOut = true; socket.destroy(); });
+    socket.end('4242\n');
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(monitorAddress(project, { bind: true }), resolve);
+  });
+  try {
+    assert.deepEqual(await askMonitor(project), { pid: 4242, reply: '' });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  assert.equal(peer.bytesRead, 0);
+  assert.equal(timedOut, false);
+});
+
 test('PID first: closing the client before the reply loses the stop decision', async () => {
   const { project } = fixtures.tasks(0);
   const request = 'stop ' + key;

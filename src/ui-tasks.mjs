@@ -1,3 +1,4 @@
+import { mediaIcons } from './ui-media-icons.mjs';
 // DH-1262: the read-only Tasks view of hb ui. It opens on the Links layout (DH-2344, below); `?layout=board` draws the
 // stage board (src/ui-board.mjs, DH-1440), with a selected
 // task's detail pane floating over its right edge on a wide window (DH-2345) and above it at 1100 px and below (DH-1441, DH-1497); `?layout=list` shows the
@@ -9,7 +10,7 @@
 // reads the newer one (DH-1399). DH-1442: the Links layout draws the tasks with their links (src/ui-connections.mjs) in
 // place of the board, from the kept `list --all` read and the Workflows run states; it is the page's default (DH-2344),
 // and `?links=1` still draws it.
-import { featured, PREVIEW_SCRIPT } from './ui-media.mjs';
+import { featured, taskMedia, PREVIEW_SCRIPT } from './ui-media.mjs';
 import { BOARD_STYLE, LOADING_WAITING, PICK_SCRIPT, allDoneLink, boardView, byOrdinalDesc, liveLine, readCreated, runningNow, stageCount, runsByTask } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { MONTHS, badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, tabs, unwrap } from './ui-components.mjs';
@@ -70,6 +71,7 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .task-row:hover{background:var(--glass-2)}
 .task-row.selected{background:var(--chroma-soft);box-shadow:inset 3px 0 0 var(--accent)}
 .task-row .task-link::after{content:"";position:absolute;inset:0;border-radius:var(--radius)}
+.task-link .media-kind{position:relative;vertical-align:middle;margin-left:2px}
 .row-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .row-reason{grid-column:2/-1;color:var(--muted);font-size:var(--text-xs);overflow-wrap:anywhere}
 .task-row .card-live{position:relative;z-index:1}
@@ -246,7 +248,7 @@ export function runsCard(project, taskId, history, ctx, journal = readJournal(pr
 // with values replaced. DH-1567: a code-findings read still running leaves out its advice section and its empty-line
 // name, a history read still running shows a loading line, and the pane then reloads itself. DH-1841: live: each task's
 // run in progress (runsByTask), shown as the card's live line under the chips; close: the Close action of the board and Links (DH-2345).
-function taskPane(project, id, read, ctx, href, { live, close = false } = {}) {
+function taskPane(project, id, read, ctx, href, { live, journal, media, close = false } = {}) {
   const args = paneArgs(project, id);
   const [show, code, history] = args.map(read);
   const now = ctx?.now ?? Date.now();
@@ -285,14 +287,13 @@ function taskPane(project, id, read, ctx, href, { live, close = false } = {}) {
   // shortcut: a description whose first block opens an unclosed code fence is not split; it shows whole.
   const whole = (first.match(/```/g) ?? []).length % 2 === 1;
   const description = whole || !rest.length ? text(show.sections?.description ?? '') : `${text(first)}${details('Show full description', text(rest.join('\n\n')))}`;
-  const journal = readJournal(project.dir);
   const loading = !code || !history;
   return `${loading ? RELOAD : ''}<header class="pane-head"><h2 class="pane-title" title="${esc(title)}">${esc(title)}</h2>${how('a-tasks-page')}
 <div class="pane-chips">${stageChip(show.derived?.stage ?? '')}${show.derived?.condition ? chip(show.derived.condition, 'cond-chip') : ''}</div>
 ${live ? `<div data-live="pane-run"><span data-key="pane-run" style="display:contents">${liveLine(project, live.get(show.id), now)}</span></div>` : ''}${factsRow(project, show, href)}
 <p class="pane-actions"><a class="stable-link" href="${esc(stable)}" title="${esc(stable)}">Copy link</a><a class="connections-link" href="${esc(href({ task: show.id, layout: 'links' }))}">Links</a>${close ? `<a class="pane-close" href="${esc(href({ task: null }))}">Close</a>` : ''}</p></header>
 <div class="detail">
-${loading || ctx?.loading ? '' : featured(project, journal, show.id)}
+${loading || ctx?.loading ? '' : featured(project, journal, show.id, null, media)}
 <section><h2>Description</h2>${how('description')}${description}</section>
 ${optional.filter(([, , html]) => html).map(([heading, , html, anchor]) => `<section><h2>${heading}</h2>${anchor ? how(anchor) : ''}${html}</section>`).join('\n')}
 ${emptyLine}
@@ -318,7 +319,7 @@ export function tasksHref(key, { task = null, layout = 'links', allDone = false,
 }
 
 // A task id linking the address `href` builds for it.
-const idLink = (href, id) => `<a class="task-link" href="${esc(href({ task: id }))}">${esc(id)}</a>`;
+const idLink = (href, id, media) => `<a class="task-link" href="${esc(href({ task: id }))}">${esc(id)}${mediaIcons(media.get(id)?.kinds)}</a>`;
 
 // The Board, List and Links switch: plain links to this page's address in each layout, the current one marked (DH-1442).
 // DH-1881: the shared tab row.
@@ -349,9 +350,9 @@ export const allArgs = (project) => ['list', '--all', '--ref', project.ledger, '
 
 // DH-1442: the Links layout: the tasks and their links in place of the board's columns, under the Tasks heading, with
 // the Ledger toggle under the diagram (DH-1481). runs: the Workflows run states; href: as for tasksView.
-function linksView(project, { read, selected, runs, allDone, href }) {
+function linksView(project, { read, selected, runs, allDone, href, media }) {
   return `<div class="links-view"><h1>Tasks</h1>${howLink(project.key, 'connections', 'the-links-diagram')}
-${linksDiagram(project, { tasks: read(allArgs(project)).tasks ?? [], runs, allDone, selected, href })}
+${linksDiagram(project, { tasks: read(allArgs(project)).tasks ?? [], media, runs, allDone, selected, href })}
 ${ledgerToggle(project)}</div>`;
 }
 
@@ -365,7 +366,7 @@ export const defaultTask = (project, loading) => (loading ? null : project.needs
 // newer: the selected task is newer than the page's ledger revision, so the pane says so in place of its detail;
 // loading: the page's start report still runs, so no task is selected by default (DH-1578); live and lane: as for
 // boardView, the Running now group's runs in progress and open landing (DH-1982).
-export function tasksView(project, { read, selected, ctx, find, allDone = false, href = (over) => tasksHref(project.key, { layout: 'list', allDone, ...over }), newer = false, loading = false, live, lane = null }) {
+export function tasksView(project, { read, selected, ctx, find, allDone = false, href = (over) => tasksHref(project.key, { layout: 'list', allDone, ...over }), newer = false, loading = false, live, lane = null, journal = readJournal(project.dir), media = taskMedia(project, journal) }) {
   const needs = project.needsYou ?? [];
   const waiting = [...needs, ...(project.agentQueue ?? [])];
   const tasks = read(listArgs(project)).tasks ?? [];
@@ -374,7 +375,7 @@ export function tasksView(project, { read, selected, ctx, find, allDone = false,
   const row = (t) => {
     const on = t.id === id;
     const reason = cut(waitingReason(t, waiting));
-    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`row:${t.id}`)}">${idLink(href, t.id)}<span class="row-title">${esc(t.title ?? '')}</span>${t.condition ? chip(t.condition, 'cond-chip') : ''}${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
+    return `<li class="task-row${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`row:${t.id}`)}">${idLink(href, t.id, media)}<span class="row-title">${esc(t.title ?? '')}</span>${t.condition ? chip(t.condition, 'cond-chip') : ''}${reason ? `<span class="row-reason">${esc(reason)}</span>` : ''}</li>`;
   };
   // A finished group shows its newest FOLD_AT rows and the selected one, then a link to all of them, unless `allDone`.
   const rowsOf = (stage, items) => {
@@ -385,9 +386,9 @@ export function tasksView(project, { read, selected, ctx, find, allDone = false,
   // DH-1750: the list leads with a Needs you and a With agents group, a row per waiting item naming whom it waits on;
   // like the board's Needs you copy, a waiting row is never marked selected.
   const titles = new Map(tasks.map((t) => [t.id, t.title]));
-  const waitRow = (n) => `<li class="task-row">${idLink(href, n.id)}<span class="row-title">${esc(titles.get(n.id) ?? '')}</span><span class="row-reason">${esc(cut(waitText(n, titles.get(n.id))))}</span></li>`;
+  const waitRow = (n) => `<li class="task-row">${idLink(href, n.id, media)}<span class="row-title">${esc(titles.get(n.id) ?? '')}</span><span class="row-reason">${esc(cut(waitText(n, titles.get(n.id))))}</span></li>`;
   // DH-1982: after Needs you, a Running now group, a row per task being built, refined or landed with its live line.
-  const runRow = ({ id: task, line }) => `<li class="task-row" data-key="running:${esc(task)}">${idLink(href, task)}<span class="row-title">${esc(titles.get(task) ?? '')}</span><span class="row-reason">${line}</span></li>`;
+  const runRow = ({ id: task, line }) => `<li class="task-row" data-key="running:${esc(task)}">${idLink(href, task, media)}<span class="row-title">${esc(titles.get(task) ?? '')}</span><span class="row-reason">${line}</span></li>`;
   const running = loading ? [] : runningNow(project, live, lane, ctx?.now);
   const waits = loading ? '' : [['needs-you', 'Needs you', needs.map(waitRow)], ['running-now', 'Running now', running.map(runRow)], ['with-agents', 'With agents', (project.agentQueue ?? []).map(waitRow)]].filter(([, , items]) => items.length)
     .map(([key, label, items]) => `<details class="stage-group" data-stage="${key}" open><summary>${label} ${badge(stageCount(key, items.length))}</summary>${fold(items, (html) => `<ul class="task-rows">${html}</ul>`)}</details>`).join('');
@@ -397,7 +398,7 @@ export function tasksView(project, { read, selected, ctx, find, allDone = false,
     const items = FINISHED.has(stage) ? [...all].sort(byOrdinalDesc) : all;
     return `<details class="stage-group" data-stage="${esc(stage)}" data-key="${esc(`group:${stage}`)}"${stage !== 'DONE' || items.some((t) => t.id === id) ? ' open' : ''}><summary>${esc(stage)} ${badge(items.length)}</summary>${rowsOf(stage, items)}</details>`;
   }).join('');
-  const pane = newer ? newerPane(project, id) : id ? taskPane(project, id, read, ctx, href, { live, close: find && selected })
+  const pane = newer ? newerPane(project, id) : id ? taskPane(project, id, read, ctx, href, { live, journal, media, close: find && selected })
     : loading ? `<p class="empty">${LOADING_WAITING}</p>`
       : '<p class="empty">Nothing waits on anyone. Choose a task in the list to see its detail.</p>';
   // DH-1840: the page title sits before the list, where the board has it, with or without a chosen task. DH-1890: a pane
@@ -412,12 +413,12 @@ export function tasksView(project, { read, selected, ctx, find, allDone = false,
 // DH-1440: the board layout (`?layout=board`): the stage board with the selected task's stage-column card marked, and the task's detail
 // pane floating over it in one tasks view (DH-1441, DH-2345); with nothing selected, the board alone. dates: the board's creation-date
 // read; href: as for tasksView; runs: the Workflows run states, which draw the Links layout in place of the board.
-export function tasksBoard(project, { read, selected, ctx, dates, allDone = false, href = (over) => tasksHref(project.key, { layout: runs ? 'links' : 'board', allDone, ...over }), newer = false, runs = null, loading = false, live, lane = null }) {
-  const board = runs ? linksView(project, { read, selected, runs, allDone, href })
-    : boardView(project, { read, now: ctx?.now, dates, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }), loading, live, lane });
+export function tasksBoard(project, { read, selected, ctx, dates, allDone = false, href = (over) => tasksHref(project.key, { layout: runs ? 'links' : 'board', allDone, ...over }), newer = false, runs = null, loading = false, live, lane = null, journal = readJournal(project.dir), media = taskMedia(project, journal) }) {
+  const board = runs ? linksView(project, { read, selected, runs, allDone, href, media })
+    : boardView(project, { read, now: ctx?.now, dates, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }), loading, live, lane, media });
   if (!selected) return board;
   return `<div class="tasks-view on-board"><div class="board-col">${board}</div>
-<article class="task-pane">${newer ? newerPane(project, selected) : taskPane(project, selected, read, ctx, href, { live, close: true })}</article>
+<article class="task-pane">${newer ? newerPane(project, selected) : taskPane(project, selected, read, ctx, href, { live, journal, media, close: true })}</article>
 </div>`;
 }
 
@@ -575,17 +576,17 @@ export const TASKS_VIEW = {
     // landing's recorded state, as the Overview and the landing page do.
     // DH-2371: the Links layout reads its cards' run states from the same list, with no console.
     const own = !loading && ctx?.ownRuns ? ctx.ownRuns(project) : null;
+    const journal = readJournal(project.dir);
     let runs = null;
-    if (links) try { runs = await taskRunStates(project, own); } catch (e) { runs = { states: new Map(), unavailable: [{ source: 'Workflow runs', reason: e.message }] }; }
+    if (links) try { runs = await taskRunStates(project, own, journal); } catch (e) { runs = { states: new Map(), unavailable: [{ source: 'Workflow runs', reason: e.message }] }; }
     const memory = await fromMemory(project, read, reads, { optional, waitMs: ctx?.limits?.paneWaitMs ?? 1000 });
     let live;
     if (own && !links) {
-      const journal = readJournal(project.dir);
       const { active } = await readActive(project, { ...ctx, ownRuns: () => own }, journal);
       const labelled = new Map(active.map(run => [run.id, run.liveStep]));
       live = runsByTask((await own).runs?.map(run => ({ ...run, liveStep: labelled.get(run.id) })), journal);
     }
-    const options = { read: memory, selected: id, ctx, find, allDone, href, runs, dates: () => readCreated(project), loading, live, lane: links || loading ? null : openLane(project) };
+    const options = { journal, media: taskMedia(project, journal), read: memory, selected: id, ctx, find, allDone, href, runs, dates: () => readCreated(project), loading, live, lane: links || loading ? null : openLane(project) };
     const bar = `<div class="tasks-bar">${layoutSwitch(href, layout)}${findForm(project.key, text, at)}</div>\n${found && !exact ? findResults(text, found, href, page) : ''}`;
     const render = (more) => `${loading ? RELOAD : ''}${bar}${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}${links ? '' : `<script id="tasks-pane">${PANE_SCRIPT}</script>`}${list ? '' : `<script id="pane-esc">${links ? PREVIEW_SCRIPT : ''}${ESC_SCRIPT}</script>`}${list || links ? '' : `<script id="stage-pick">${PICK_SCRIPT}</script>`}`;
     try {

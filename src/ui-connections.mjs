@@ -1,3 +1,4 @@
+import { mediaIcons } from './ui-media-icons.mjs';
 // DH-1234: the links diagram of hb ui, drawn by the Tasks page's Links layout (`?links=1`, DH-1442). Every task of the
 // selected project is an inline-SVG node in a column for its stage, and the links the ledger records between tasks are
 // the edges: parent-child (`parent_task_id`), dependency (`dependencies`) and related (`references`). One `list --all`
@@ -83,8 +84,12 @@ export function connections(tasks, { show = null, focus = null, finished = false
 
 // One node: an anchor to the task's stable address whose accessible name is the id and full title. DH-1842: its column
 // names its stage, so the card does not; the run state sits at the right end of the id line.
-function node(link, t, run, x, y) {
-  const name = `${t.id}: ${t.title ?? ''}`;
+function recorded(kinds) {
+  return kinds?.size ? ', Recorded ' + [...kinds].join(', ') : '';
+}
+
+function node(link, t, run, x, y, kinds) {
+  const name = `${t.id}: ${t.title ?? ''}${recorded(kinds)}`;
   const condition = [t.condition ? String(t.condition).toLowerCase() : '', t.claimant ? `claimed by ${t.claimant}` : ''].filter(Boolean).join(' · ');
   const runText = run === null ? 'run state unavailable' : RUN[run.get(t.id)] ?? '';
   return `<a class="node" href="${esc(link(t.id))}" data-id="${esc(t.id)}" data-stage="${esc(t.stage)}" aria-label="${esc(name)}" transform="translate(${x} ${y})"><title>${esc(name)}</title>`
@@ -92,19 +97,19 @@ function node(link, t, run, x, y) {
     + `<text class="node-id" x="14" y="21">${esc(t.id)}</text>`
     + (runText ? `<text class="node-run" x="${W - 12}" y="21" text-anchor="end">${esc(runText)}</text>` : '')
     + wrap(t.title ?? '').map((line, i) => `<text class="node-title" x="14" y="${43 + i * 16}">${esc(line)}</text>`).join('')
-    + (condition ? `<text class="node-condition" x="14" y="80">${esc(cut(condition))}</text>` : '')
-    + '</a>';
+    + (condition ? `<text class="node-condition" x="14" y="80">${esc(cut(condition, kinds?.size ? 18 : LINE))}</text>` : '')
+    + mediaIcons(kinds, 68) + '</a>';
 }
 
 // DH-1394: a finished task's compact card, hidden until a selection lights it; no data-stage, so no stage hook keys on it.
 // DH-1566: its status, Done or Closed, sits right of the id and in its accessible name; DH-1681: after a check mark or
 // a cross, on a muted card (LINKS_STYLE).
-function endedCard(link, t, x, y) {
+function endedCard(link, t, x, y, kinds) {
   const status = t.stage.charAt(0) + t.stage.slice(1).toLowerCase();
-  const name = `${t.id}, ${status}: ${t.title ?? ''}`;
+  const name = `${t.id}, ${status}: ${t.title ?? ''}${recorded(kinds)}`;
   return `<a class="node ended" href="${esc(link(t.id))}" data-id="${esc(t.id)}" data-ended="${esc(t.stage)}" aria-label="${esc(name)}" transform="translate(${x} ${y})"><title>${esc(name)}</title>`
     + `<rect class="node-box" width="${W}" height="${EH}" rx="8"/><text class="node-id" x="14" y="20">${esc(t.id)}</text><text class="node-stage" x="${W - 12}" y="20" text-anchor="end">${MARK[t.stage]} ${esc(status)}</text>`
-    + `<text class="node-title" x="14" y="38">${esc(cut(t.title ?? ''))}</text></a>`;
+    + `<text class="node-title" x="14" y="38">${esc(cut(t.title ?? '', kinds?.size ? 18 : LINE))}</text>${mediaIcons(kinds, 26)}</a>`;
 }
 
 // One edge between two placed nodes: a curve from side to side, its end labels for a dependency, and a title. `slot`
@@ -125,14 +130,14 @@ function edge(e, at, slot, cls = '') {
 
 // The diagram: one column per stage that holds a shown node, nodes in list order, edges under the nodes. `link(id)` is
 // a card's address; the script selects the drawn task `selected` on load.
-function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], selected = null, key = name) {
+function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], selected = null, key = name, media) {
   // DH-1681: DONE and CLOSED are the last two columns, as the finished cards' columns are without ?done=all.
   const stages = [...ORDER.filter((s) => !ENDED.has(s)), ...new Set(nodes.map((t) => t.stage).filter((s) => !ORDER.includes(s))), ...ENDED];
   const columns = stages.map((stage) => [stage, nodes.filter((t) => t.stage === stage)]).filter(([, list]) => list.length);
   const at = new Map();
   const cols = columns.map(([stage, list], c) => {
     const x = c * (W + GAP_X);
-    const placed = list.map((t, r) => { const y = HEAD + r * (H + GAP_Y); at.set(t.id, { x, y, h: H }); return node(link, t, run, x, y); }).join('');
+    const placed = list.map((t, r) => { const y = HEAD + r * (H + GAP_Y); at.set(t.id, { x, y, h: H }); return node(link, t, run, x, y, media?.get(t.id)?.kinds); }).join('');
     return `<g class="stage-column" data-stage="${esc(stage)}"><text class="column-head" x="${x}" y="18">${esc(stage)} · ${list.length}</text>${placed}</g>`;
   });
   const width = columns.length * (W + GAP_X) - GAP_X + 70;
@@ -181,7 +186,7 @@ function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], sel
   }
   let next = ex;
   const xs = new Map(ends.map((s) => { const x = next; next += stacks.get(s).length * (W + GAP_X); return [s, x]; }));
-  const cards = placedIds.map((id) => { const t = byId.get(id), p = at.get(id); p.x = xs.get(t.stage) + p.c * (W + GAP_X); return endedCard(link, t, p.x, p.y); });
+  const cards = placedIds.map((id) => { const t = byId.get(id), p = at.get(id); p.x = xs.get(t.stage) + p.c * (W + GAP_X); return endedCard(link, t, p.x, p.y, media?.get(id)?.kinds); });
   const heads = ends.filter((s) => stacks.get(s).length).map((s) => `<text class="column-head ended" data-ended="${esc(s)}" x="${xs.get(s)}" y="18">${esc(s)} · ${ended.filter((t) => t.stage === s).length}</text>`);
   const used = new Map();
   // A link end steps down the card's side, never below its last 8 units.
@@ -422,7 +427,7 @@ const legend = () => `<ul class="conn-legend" aria-label="Link kinds">${KINDS.ma
 // notice, toolbar (legend and controls) and script. Open work and, hidden, the finished tasks a selection
 // lights by default; `allDone` draws every task. `selected` starts selected with its path lit; `href(over)` is the Tasks address with some values
 // replaced, which each card links. runs: { states, unavailable } from the Workflows run read.
-export function linksDiagram(project, { tasks, runs, allDone = false, selected = null, href }) {
+export function linksDiagram(project, { tasks, runs, media, allDone = false, selected = null, href }) {
   const graph = connections(tasks, { show: allDone ? null : 'open', finished: !allDone });
   const left = allDone ? 0 : tasks.filter((t) => ENDED.has(t.stage)).length;
   // DH-2371: the run states come from hb's own run list, which needs no console; only an unreadable list leaves them out.
@@ -432,7 +437,7 @@ export function linksDiagram(project, { tasks, runs, allDone = false, selected =
   const runProblem = run === null ? [`the run source is unavailable: ${runs.unavailable.map((u) => `${u.source} (${u.reason})`).join('; ')}`] : [];
   const link = (id) => href({ task: id });
   return `${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}${notes.length ? `<p class="muted conn-note">${notes.join(' ')}</p>` : ''}
-${graph.nodes.length ? `<div class="conn-toolbar">${legend()}${BAR}</div>\n${diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected, project.key)}<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
+${graph.nodes.length ? `<div class="conn-toolbar">${legend()}${BAR}</div>\n${diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected, project.key, media)}<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
 }
 
 export const LINKS_STYLE = `

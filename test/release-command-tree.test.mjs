@@ -23,12 +23,13 @@ function stopped(pid) {
   }
 }
 
-for (const stage of ['checks', 'after', 'failed-shell', 'unresolved', 'unresolved-after']) test(`${stage}: release failure accounts for the descendant before cleanup`, async t => {
+for (const stage of ['checks', 'after', 'failed-shell', 'drained-shell', 'unresolved-shell', 'unresolved', 'unresolved-after']) test(`${stage}: release failure accounts for the descendant before cleanup`, async t => {
   const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-release-tree-'));
   const p = path.join(tmp, 'work'), bare = path.join(tmp, 'origin.git');
   const ready = path.join(tmp, 'ready'), helper = path.join(tmp, 'helper.mjs'), token = randomUUID();
   const active = path.join(p, '.hornbook/active.json'), manifest = path.join(p, 'hornbook.json');
-  const failedShell = stage === 'failed-shell';
+  const failedShell = stage.endsWith('-shell');
+  const restore = stage === 'checks' || stage === 'drained-shell';
   const injected = stage.startsWith('unresolved');
   const after = stage.endsWith('after');
   t.after(async () => {
@@ -44,18 +45,25 @@ for (const stage of ['checks', 'after', 'failed-shell', 'unresolved', 'unresolve
   fs.writeFileSync(helper, `import fs from 'node:fs';
 import { fork } from 'node:child_process';
 const [ready, token, mode] = process.argv.slice(2);
-if (mode === 'fail') {
-  const worker = fork(process.argv[1], [ready, token], { windowsHide: true });
-  worker.once('message', () => process.exit(7));
+if (mode === 'failed-shell' || mode === 'drained-shell') {
+  // Avoid libuv's Windows parent-lifetime job. The release job still contains the worker.
+  const detached = process.platform === 'win32' && mode === 'failed-shell';
+  const worker = fork(process.argv[1], [ready, token, 'worker'], { windowsHide: true, detached });
+  worker.once('message', () => {
+    if (mode === 'failed-shell') process.exit(7);
+    worker.once('exit', code => process.exit(code === 0 ? 7 : 8));
+    worker.send('finish');
+  });
 } else {
   setTimeout(() => { fs.writeFileSync(ready + '.expired', ''); process.exit(2); }, 8000);
   setInterval(() => { if (fs.existsSync(ready + '.stop')) process.exit(3); }, 20);
   console.log('helper started');
   fs.writeFileSync(ready, JSON.stringify({ token, pid: process.pid }));
+  process.once('message', msg => { if (msg === 'finish') process.exit(0); });
   process.send?.('ready');
 }
 `);
-  const command = `node "${helper}" "${ready}" ${token}${failedShell ? ' fail' : ''}`;
+  const command = `node "${helper}" "${ready}" ${token}${failedShell ? ' ' + stage : ''}`;
   fs.mkdirSync(path.dirname(active), { recursive: true });
   write(active, { release: 'tree-1.0.0' });
   write(manifest, { name: 'tree', version: '1.0.0', components: {}, checkLimitSeconds: failedShell ? 5 : 1,
@@ -84,9 +92,9 @@ if (mode === 'fail') {
   if (injected) io[after ? 'command' : 'check'] = (cmd, { cwd, seconds }) => {
     assert.equal(cmd, command);
     assert.equal(cwd, p);
-    assert.equal(seconds, 1);
+    assert.equal(seconds, failedShell ? 5 : 1);
     // The supervisor returned successfully at the stop bound, but the job was still occupied.
-    return runner.jobResult('unresolved', { ok: true, status: 0, stdout: 'root exited, descendant alive', stderr: '' });
+    return runner.jobResult(failedShell ? '7:unresolved' : 'unresolved', { ok: true, status: 0, stdout: 'root exited, descendant alive', stderr: '' });
   };
   const steps = await runner.release(p, { actor, io });
   const report = runner.formatRelease(steps);
@@ -97,14 +105,18 @@ if (mode === 'fail') {
     assert.equal(identity.token, token);
     assert.ok(Number.isSafeInteger(identity.pid) && identity.pid > 0);
     const gone = stopped(identity.pid);
-    t.diagnostic(`${stage} helper ${identity.pid} matched token, stopped before fallback: ${gone}`);
-    if (failedShell) assert.match(report, /shutdown unresolved[\s\S]*rollback blocked/);
-    else assert.ok(gone, 'identified helper survived timeout');
+    t.diagnostic(`${stage} helper ${identity.pid} matched token, stopped at rollback: ${goneAtRollback ?? 'blocked or after push'}, stopped before fallback: ${gone}`);
+    if (stage === 'failed-shell') assert.match(report, /shutdown unresolved[\s\S]*rollback blocked/);
+    else assert.ok(gone, 'identified helper survived command cleanup');
     assert.ok(!fs.existsSync(ready + '.expired'), 'helper reached self-exit');
     assert.match(report, /helper started/);
   }
-  assert.equal(rollback, stage === 'checks' ? 1 : 0, report);
-  if (stage === 'checks') assert.equal(goneAtRollback, true);
+  assert.equal(rollback, restore ? 1 : 0, report);
+  if (restore) {
+    assert.equal(goneAtRollback, true);
+    assert.match(report, /rollback: ok/);
+    assert.doesNotMatch(report, /shutdown unresolved/);
+  }
   if (injected) assert.match(report, /shutdown unresolved[\s\S]*root exited, descendant alive/);
   if (injected && !after) assert.match(report, /shutdown unresolved[\s\S]*rollback.*blocked[\s\S]*after.*shutdown.*hb rollback --to tree-1\.0\.0/i);
   const head = git(p, 'rev-parse', 'HEAD');
@@ -113,7 +125,7 @@ if (mode === 'fail') {
     assert.match(report, /not run: node -e .*no claimed task branch was refreshed; the pushed release stays/);
   } else assert.equal(head, initial);
   assert.equal(git(bare, 'rev-parse', 'main'), head);
-  const version = stage === 'checks' ? '1.0.0' : '1.0.1';
+  const version = restore ? '1.0.0' : '1.0.1';
   assert.equal(read(active).release, 'tree-' + version);
   assert.equal(read(manifest).version, version);
 });

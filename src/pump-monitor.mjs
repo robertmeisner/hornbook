@@ -158,7 +158,11 @@ export function askMonitor(project, { request = '', timeoutMs = PROBE_MS, socket
     const timer = setTimeout(() => finish({ ...(accepted && { busy: true }), error: `no answer within ${timeoutMs} ms` }), timeoutMs);
     socket.setEncoding('utf8');
     // Windows pipes can lose the reply if the client ends its write side first.
-    socket.on('connect', () => { accepted = true; socket.write(request + '\n'); });
+    socket.on('connect', () => {
+      accepted = true;
+      if (request) socket.write(request + '\n');
+      else socket.end(); // PID-only listeners may never read request bytes.
+    });
     socket.on('data', (d) => { data += d; });
     socket.on('error', (e) => finish(NO_LISTENER.has(e.code) ? null : { error: e.code ?? e.message }));
     socket.on('close', () => {

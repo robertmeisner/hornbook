@@ -145,6 +145,7 @@ export async function runningCount(projects, ownRuns) {
   // A project's lane remains known even if its run list is unavailable.
   const landings = projects.filter(hasOpenLanding).length;
   const activity = landings ? { landings } : {};
+  if (lists.some(list => list.ageMs != null)) activity.stale = true;
   if (unread.length && unread.length === projects.length) return { error: unread[0].error, ...activity };
   return { count: runs.length - paused, paused, ...activity, ...(unread.length && { unread }) };
 }

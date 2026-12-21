@@ -1,24 +1,35 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { setupShell } from './setup-shell.mjs';
 import runtime from './runtime-fakes.cjs';
 
 const windows = process.platform === 'win32';
-const git = (process.env.PATH ?? '').split(path.delimiter).find(dir =>
+let gitShell;
+const gitDir = () => (process.env.PATH ?? '').split(path.delimiter).find(dir =>
   path.isAbsolute(dir) && fs.existsSync(path.join(dir, windows ? 'git.exe' : 'git')));
 
 // A compiled Linux hb cannot load Node preloads. Give it only the fixture tools and these local utilities.
 export function executableBin(bin) {
   fs.symlinkSync(runtime.nodeProgram(), path.join(bin, 'node'));
-  fs.symlinkSync(path.join(git, 'git'), path.join(bin, 'git'));
+  fs.symlinkSync(path.join(gitDir(), 'git'), path.join(bin, 'git'));
   fs.symlinkSync('/usr/bin/which', path.join(bin, 'which'));
 }
 
 // Only tagged calls are redirected. CLI children (including the nested resume probe) load the same dispatch.
-export function fixtureEnv(bin, programs, base = process.env) {
+export function fixtureEnv(bin, programs, base = process.env, shell) {
   const env = { ...base };
   for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
   if (!programs) return { ...env, PATH: bin };
-  env.PATH = [bin, git, windows ? path.join(process.env.SystemRoot, 'System32') : '/usr/bin'].filter(Boolean).join(path.delimiter);
+  if (windows && !shell) {
+    gitShell ??= setupShell();
+    shell = gitShell;
+  }
+  const shellDir = shell && path.dirname(shell);
+  if (shellDir) {
+    const provider = fs.readdirSync(shellDir).find(name => /^(claude|codex|pi|jev|gh|docker|python3|hb)(\.|$)/i.test(name));
+    if (provider) throw new Error(`Git shell directory exposes ${provider}`);
+  }
+  env.PATH = [bin, shellDir, gitDir(), windows ? path.join(process.env.SystemRoot, 'System32') : '/usr/bin'].filter(Boolean).join(path.delimiter);
   return { ...env, ...runtime.preloadEnv(import.meta.filename, env), HB_FIXTURE_PROGRAMS: JSON.stringify(programs) };
 }
 

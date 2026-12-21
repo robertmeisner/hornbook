@@ -274,7 +274,7 @@ Record the revision and results. Check for zero skips and successful Metrics sta
 
 People outside the team read three files at the repository root, and two forms open issues:
 
-- [CONTRIBUTING.md](../../CONTRIBUTING.md) says how to run the checks and how to propose a change by issue or pull request without access to the backlog; a maintainer turns an accepted proposal into a task.
+- [CONTRIBUTING.md](../../CONTRIBUTING.md) directs visitors to GitHub Issues for bugs, ideas and typos. Only repository collaborators may open pull requests in Hornbook. For each accepted proposal, create a task with acceptance criteria and link it from the issue. Run the tests and require independent review before landing the change.
 - [CHANGELOG.md](../../CHANGELOG.md) lists what changed between versions, in Keep a Changelog form. A maintainer writes its entry when a version is published, in plain words without task ids, and no task adds a line to it.
 - [SECURITY.md](../../SECURITY.md) says how to report a vulnerability privately.
 - `.github/ISSUE_TEMPLATE/bug_report.md` and `feature_request.md` ask for `hb --version` and `hb doctor` output and tell the reporter to remove private paths, names and tokens first. They set no label: a template label applies to anyone who opens an issue, and `hb intake github` trusts a label ([The label is the trust gate](tasks.md)).

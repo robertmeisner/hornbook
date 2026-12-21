@@ -58,6 +58,10 @@ A fresh run here without `--profile` uses `codex-builds` (DH-2011). Its Claude s
 
 The `codex-builds` profile uses Codex `gpt-6.3-astra` at low effort for implement, implement-continue and fix. It uses the same model at high effort for the hornbook-task and hornbook-recheck reviews and all four hornbook-groom steps (draft, grill-structure, grill-risk and synthesize, DH-2019). For new runs, `hornbook-conflict.resolve` also uses Astra at high effort (DH-2111). All remaining steps, including `hornbook-conflict.repair`, use Claude as `claude-personal` does. `human:robert` chose it in the coordinator chat on 2026-12-12 for building and code review (DH-1998). This computer's own Codex on PATH is 0.177.3 or newer, so builds need no PATH change. The build's preflight and launch show the profile's loop effort unless the task card sets the effort, in which case they name the task as the source.
 
+## Owner rule: contributions to Hornbook (DH-2561)
+
+Direct outside contributors to GitHub Issues for bugs, ideas and typos. Only repository collaborators may open pull requests in this repository. Keep security reports private as described in [SECURITY.md](SECURITY.md).
+
 ## Publishing
 
 Only the coordinator may publish to this repository or submit upstream issues and pull requests, subject to the current owner reservation below. It first reviews and approves the exact text and patch, and sweeps everything that will become public (files, history, commit messages and tags) for mistakes, secrets and private material, then records each link and its approval in the related task. Upstream proposals are small, name the root cause in the upstream source with a minimal reproduction, and never mention Hornbook, hb or its workarounds. Tracked by DH-9 and DH-15.

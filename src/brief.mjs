@@ -261,8 +261,15 @@ function checkedRuns(project) {
 function hasProposal(project, row, client) {
   const detail = row.transcript_path || !client.get ? row : client.get(row.id);
   if (!detail?.transcript_path) throw new Error('missing transcript_path');
-  try { fs.statSync(path.join(runArtifacts(detail, row.id), 'proposal.json')); return true; }
-  catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+  const dir = runArtifacts(detail, row.id);
+  try { fs.statSync(path.join(dir, 'proposal.json')); return true; }
+  catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+    // Windows also reports ENOENT when the run folder is a regular file.
+    const run = fs.statSync(dir, { throwIfNoEntry: false });
+    if (run && !run.isDirectory()) throw new Error('ENOTDIR: run artifacts path is not a directory');
+    return false;
+  }
 }
 
 const REGISTER_FIX = 'Archon does not list this project yet; its first run registers it: hb run hornbook-groom --task <task id>';

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
-import { task, writeJsonFile } from './backlog-helpers.mjs';
+import { ledgerTip, task, writeJsonFile } from './backlog-helpers.mjs';
 import { COORD, fixture } from './lane-fixture.mjs';
 import { pathToFileURL } from 'node:url';
 import { fixture as installed, hb, useArchon } from './integrate-helpers.mjs';
@@ -82,25 +82,27 @@ test('one and mixed ranges match singles and malformed requests fail as a whole'
   for (const n of [1, ranges.length]) {
     assert.deepEqual(task(project, batch(ranges.slice(0, n))), { ledger: singles[0].ledger, results: singles.slice(0, n) });
   }
-  for (const bad of [[], null, [null], Array(129).fill(ranges[0]), ...[{ id: '' }, { head: 'short' }, { base: [ranges[0].base] },
+  for (const bad of [[], null, [null], Array(129).fill(ranges[0]), [{ ...ranges[0], id: 'x'.repeat(20480) }], ...[{ id: '' }, { head: 'short' }, { base: [ranges[0].base] },
     { id: 'DH-9999' }].map(change => [ranges[0], { ...ranges[1], ...change }])]) {
     assert.match(task(project, batch(bad), { fail: true }), /batch|no task DH-9999/);
   }
 });
 
 test('legacy scripts receive ordered singles, invalid batch replies refuse even reuse without fallback', () => {
-  const { project, script, ranges } = prepare(1);
+  const { project, remote, script, ranges } = prepare(1);
   const source = fs.readFileSync(script, 'utf8');
   const results = ranges.map(range => ({ ...range, ...task(project, single(range)) }));
   const proof = { ledger: results[0].ledger, results };
   const original = cp.spawnSync;
   const calls = [];
-  let reply;
+  let reply, observed;
   cp.spawnSync = (cmd, args, opts) => {
     if (cmd !== process.execPath || args[0] !== script) return original(cmd, args, opts);
     calls.push(args.slice(1));
-    if (!reply) return original(cmd, args, opts);
-    return reply;
+    if (reply) return reply;
+    const result = original(cmd, args, opts);
+    if (args.includes('--batch') && result.status === 0) observed = JSON.parse(result.stdout).ledger;
+    return result;
   };
   syncBuiltinESMExports();
   try {
@@ -110,7 +112,7 @@ test('legacy scripts receive ordered singles, invalid batch replies refuse even 
     assert.ok(checked.lines.includes('DH-3 cannot land yet: DH-3 has not passed VERIFY'));
     assert.deepEqual(calls.splice(0), ranges.map(single));
     fs.writeFileSync(script, source);
-    for (const bad of [null, { ...proof, results: results.slice(1) }, { ...proof, results: results.toReversed() },
+    for (const bad of [null, {}, { ...proof, ledger: null }, { ...proof, results: results.slice(1) }, { ...proof, results: results.toReversed() },
       ...[{ ledger: 'f'.repeat(40) }, { id: 'DH-4' }, { base: ranges[1].base }, { head: ranges[1].head },
         { problems: null }, { ok: false }, { ok: 1 }].map(change => ({ ...proof, results: [{ ...results[0], ...change }, ...results.slice(1)] }))]) {
       reply = bad ? { status: 0, stdout: JSON.stringify(bad) } : { status: 1, stderr: 'reader failed' };
@@ -122,6 +124,8 @@ test('legacy scripts receive ordered singles, invalid batch replies refuse even 
     task(project, ['lesson', 'another ledger revision'], { as: COORD });
     assert.equal(laneCheck(project).reused, true);
     assert.deepEqual(calls, [batch(ranges)]);
+    assert.notEqual(observed, proof.ledger);
+    assert.equal(observed, ledgerTip(remote));
   } finally {
     cp.spawnSync = original;
     syncBuiltinESMExports();

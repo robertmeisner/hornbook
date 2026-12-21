@@ -9,7 +9,7 @@ import * as shared from '../src/ui-inspect.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 // Chrome adds its own directory and SingletonSocket to TMPDIR on Linux.
-export const BROWSER_TMP = fs.mkdtempSync(path.join(process.env.HB_TEST_TMP, 'b-'));
+export const BROWSER_TMP = fs.mkdtempSync(path.join(process.env.HB_TEST_TMP, 'b'));
 process.on('exit', () => fs.rmSync(BROWSER_TMP, { recursive: true, force: true, maxRetries: 10 }));
 
 // The browser to draw with: HB_TEST_UI_BROWSER, a known name on PATH, else the newest Playwright headless shell under the

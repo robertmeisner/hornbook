@@ -89,8 +89,7 @@ pipe.on('data', data => {
       const { pid, profile, home, tmp, xdg } = JSON.parse(fs.readFileSync(record));
       await expectBrowserGone(pid);
       // Linux sockaddr_un needs room for Chrome’s socket name and the terminating NUL.
-      const socket = path.join('/dev/shm/hb-test-tmp-1001', path.relative(process.env.HB_TEST_TMP, tmp),
-        'org.chromium.Chromium.XXXXXX', 'SingletonSocket');
+      const socket = path.join(tmp, '.com.google.Chrome.for.Testing.XXXXXX', 'SingletonSocket');
       assert.ok(Buffer.byteLength(socket) < 108, `Chrome socket exceeds Linux limit: ${socket}`);
       for (const dir of [profile, home, tmp, xdg]) {
         assert.ok(dir.startsWith(path.join(BROWSER_TMP, 'p-')));

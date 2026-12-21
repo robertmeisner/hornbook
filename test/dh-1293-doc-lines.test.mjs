@@ -1,3 +1,4 @@
+import { uiItem } from './changed-guides.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,8 +11,6 @@ const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
 const DOCS = {
   'docs/guide/runs.md': {
-    lead: '`hb ui [--project <dir>]...',
-    limit: 2500,
     // DH-1433: the view text moved to one guide page per view; runs.md keeps the page-wide bullets.
     views: [],
     phrases: ['--legacy-console', '`ui-page.json`', '`keepOnSwitch`', '`X-Frame-Options: DENY`', '`src/ui-views.mjs`',
@@ -20,8 +19,6 @@ const DOCS = {
   },
   // DH-1536: the README's feature list moved to docs/guide/features.md, its links rewritten to resolve from docs/guide/.
   'docs/guide/features.md': {
-    lead: '`hb ui` opens one read-only page',
-    limit: 260,
     // The feature list cuts one sentence at its clauses, which open with a verb, so a view is named in its bullet's lead clause.
     leadClause: true,
     views: ['Overview', 'Tasks', 'Workflows', 'Documents', 'Improvements', 'Metrics', 'Setup', 'Decisions'],
@@ -47,19 +44,15 @@ const PAGES = {
 const VIEWS = Object.keys(PAGES);
 const title = (view) => view[0].toUpperCase() + view.slice(1);
 
-// The hb ui item: its lead line and the nested bullets directly under it.
 function item(file) {
-  const lines = read(file).split('\n');
-  const at = lines.findIndex((line) => line.replace(/^- /, '').startsWith(DOCS[file].lead));
-  assert.notEqual(at, -1, `${file} has no hb ui item`);
-  let end = at + 1;
-  while (end < lines.length && /^ {2,}- /.test(lines[end])) end += 1;
-  return { lead: lines[at], nested: lines.slice(at + 1, end) };
+  const result = uiItem(file, read(file).split('\n'));
+  assert.ok(result, `${file} has no hb ui item`);
+  return result;
 }
 
 test('the hb ui text is one short line per view', () => {
-  for (const [file, { limit }] of Object.entries(DOCS)) {
-    const { lead, nested } = item(file);
+  for (const file of Object.keys(DOCS)) {
+    const { lead, nested, limit } = item(file);
     for (const line of [lead, ...nested]) {
       assert.ok(line.length <= limit, `${file}: a line of the hb ui item is ${line.length} characters, over ${limit}: ${line.slice(0, 80)}`);
     }

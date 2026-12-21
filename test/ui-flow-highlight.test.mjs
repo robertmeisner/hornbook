@@ -40,12 +40,12 @@ function inspect(what) {
     for (let y = box.top + 2; !target && y < box.bottom; y += 4) for (let x = box.left + 2; !target && x < box.right; x += 4) if (hits(x, y, null)) target = { x, y };
   } else if (what.includes('>')) {
     const g = [...chart.querySelectorAll('g.edge')].find((e) => key(e) === what), line = g.querySelector('.hit'), m = line.getScreenCTM();
-    for (let at = 0; !target && at <= line.getTotalLength(); at += 0.05) {
-      const p = line.getPointAtLength(at), x = m.a * p.x + m.c * p.y + m.e, y = m.b * p.x + m.d * p.y + m.f;
-      if (hits(x, y, g)) {
-        const interior = [-3, 3].every(dx => [-3, 3].every(dy => hits(x + dx, y + dy, g)));
-        target = { x, y, interior };
-      }
+    // Stay on the visible centreline, clear of the steps where the path starts and ends.
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(m);
+    const { x, y } = p;
+    if (hits(x, y, g)) {
+      const interior = [-3, 0, 3].every(dx => [-3, 0, 3].every(dy => hits(x + dx, y + dy, g)));
+      target = { x, y, interior };
     }
   } else {
     const bar = chart.querySelector(`.flow-bar[data-node="${what}"]`), b = bar.getBoundingClientRect();
@@ -131,6 +131,10 @@ describe('a run graph lights the lines a person points at or taps', { skip: look
     const swapped = await look('empty');
     assert.deepEqual(litOf(swapped), { chart: true, lit: ['note>finish'], ends: ['finish', 'note'] }, 'the tapped line stays lit after the graph is swapped');
     await tap(swapped.target, 'empty');
-    assert.deepEqual(litOf(await look()), none, 'a tap on empty graph space clears it');
+    const cleared = await look('note');
+    assert.deepEqual(litOf(cleared), none, 'a tap on empty graph space clears it');
+    await tap(cleared.target, 'note');
+    assert.deepEqual(litOf(await look()), { chart: true, lit: ['note>finish', 'prepare>note'], ends: ['finish', 'note', 'prepare'] },
+      'tapping the adjacent step lights both incident lines and all three steps');
   }));
 });

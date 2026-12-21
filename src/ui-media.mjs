@@ -71,9 +71,8 @@ function summary(root, task, runs) {
   return { kinds, items };
 }
 
-export function taskMedia(project, journal) {
-  const groups = new Map(), media = new Map();
-  if (!project.dir) return media;
+function taskRuns(journal) {
+  const groups = new Map();
   for (const { run } of journal.verdicts.slice(0, 100)) {
     const task = journal.launches.get(run)?.task;
     if (!task) continue;
@@ -81,6 +80,38 @@ export function taskMedia(project, journal) {
     const runs = groups.get(task);
     if (runs.size < 16) runs.add(run);
   }
+  return groups;
+}
+
+// One render of one checkout. A launch binds each run id to a single task.
+export function overviewMedia(project, journal) {
+  const groups = taskRuns(journal), cache = new Map();
+  let root;
+  function run(id) {
+    const task = journal.launches.get(id)?.task;
+    if (!project.dir || !task) return;
+    if (!cache.has(id)) {
+      root ??= checkoutOf(project.dir);
+      const kinds = new Set();
+      selections(root, task, id, kinds);
+      cache.set(id, kinds);
+    }
+    return cache.get(id);
+  }
+  function task(id) {
+    const kinds = new Set();
+    for (const launch of groups.get(id) ?? []) {
+      for (const kind of run(launch) ?? []) kinds.add(kind);
+    }
+    return kinds;
+  }
+  return { task, run };
+}
+
+export function taskMedia(project, journal) {
+  const media = new Map();
+  if (!project.dir) return media;
+  const groups = taskRuns(journal);
   if (groups.size) {
     const root = checkoutOf(project.dir);
     for (const [task, runs] of groups) media.set(task, summary(root, task, runs));

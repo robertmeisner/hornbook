@@ -21,7 +21,8 @@ function fixture(t) {
   task(p, ['role-default', 'coordinator=' + coordinator, '--channel', 'fixture'], { as: 'human:robert' });
   const file = path.join(p, '.harness/runs.jsonl'), shim = path.join(root, 'shim.cjs');
   const launches = path.join(root, 'launches'), listing = path.join(root, 'listing');
-  const detail = { id: uuid, workflow_name: workflow, user_message: 'Backlog task DH-1 (version fixture)', status: 'failed', transcript_path: path.join(root, 'logs', uuid + '.jsonl') };
+  // The shim prints JSON, so use forward slashes to keep the printed log separator literal.
+  const detail = { id: uuid, workflow_name: workflow, user_message: 'Backlog task DH-1 (version fixture)', status: 'failed', transcript_path: path.join(root, 'logs', uuid + '.jsonl').replaceAll('\\', '/') };
   writeDeliveryArchonShim(shim, writeJsonFile(root, 'detail.json', detail), { launches, listing });
   for (const [k, v] of Object.entries({ HB_HOME: home, ARCHON_HOME: path.join(root, 'archon'), NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` })) {
     const old = process.env[k];
@@ -53,7 +54,9 @@ test('fresh claim reaches one build and keeps both records around the gap', asyn
   try { cli(build); } finally { if (fs.existsSync(launches)) await supervisorEnded(p); }
   assert.equal(fs.readFileSync(launches, 'utf8'), 'launch\n');
   assert.deepEqual(fs.readFileSync(file).subarray(0, prefix.length), prefix);
-  assert.deepEqual(readRunJournal(p).slice(0, 2), [{ note: 'PRIVATE' }, { note: 'later' }]);
+  const journal = readRunJournal(p);
+  assert.deepEqual(journal.filter(row => row.launch && row.run).map(row => row.run), [uuid]);
+  assert.deepEqual(journal.slice(0, 2), [{ note: 'PRIVATE' }, { note: 'later' }]);
 });
 
 test('changed preview, wrong authority, missing confirmations and conflicting inventory refuse', t => {

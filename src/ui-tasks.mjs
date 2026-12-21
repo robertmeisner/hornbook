@@ -71,7 +71,7 @@ const TASKS_STYLE = `${BOARD_STYLE}${LINKS_STYLE}
 .task-row:hover{background:var(--glass-2)}
 .task-row.selected{background:var(--chroma-soft);box-shadow:inset 3px 0 0 var(--accent)}
 .task-row .task-link::after{content:"";position:absolute;inset:0;border-radius:var(--radius)}
-.task-link .media-kind{position:relative;z-index:1;vertical-align:middle;margin-left:2px}
+.tasks-view .task-link .media-kind{position:relative;z-index:1;vertical-align:middle;margin-left:2px}
 .row-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .row-reason{grid-column:2/-1;color:var(--muted);font-size:var(--text-xs);overflow-wrap:anywhere}
 .task-row .card-live{position:relative;z-index:1}

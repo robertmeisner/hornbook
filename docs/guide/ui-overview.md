@@ -2,6 +2,10 @@
 
 This page describes the Overview of one project or all named projects: Needs you cards, the runs going now and the tasks landed in the last 24 hours.
 
+The picture, speaker and camera beside a title mean the project recorded an image, audio or video result, even if nobody selected it for preview. **Needs you** and **Done** show each kind once across up to 16 runs of that task among the project's latest 100 verdicts. The workflow link in Done still opens the last build.
+
+**Running now** and **Failed attempts** show only that run's results, even when a later retry succeeded. Each list checks its first eight runs per project, including runs without results. These limits also apply on **All projects**. A blank row can mean the record was unavailable or outside those limits. An icon does not guarantee the file is still available.
+
 On a project or All projects, select **Open failed attempts** near the top to jump to **Failed attempts** under Done. The link counts only **Open** rows from the last 24 hours in this view and disappears when none remain. An earlier failure can remain open even with zero decisions waiting and no active runs. When data is incomplete, the count covers available rows only.
 
 On a phone, the seven stage links wrap into closely spaced rows. Each track and fill stays inside its tile. Select a tile to open that stage on the Tasks board.

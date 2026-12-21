@@ -2,11 +2,11 @@
 // so the whole suite runs once for the batch. The batch cases drive deliverBatch with a fake deliverOne and a fake lane;
 // one case runs the real deliver on the integration fixture to show the build-only option stops at VERIFY.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { COORD, fixture, ROOT, useArchon } from './integrate-helpers.mjs';
+import { COORD, fixture, ROOT, untilSupervisorsEnd, useArchon } from './integrate-helpers.mjs';
 import { builderIdentity } from '../src/build.mjs';
 // A namespace import: before deliverBatch exists each case fails on its own, not the whole file at load.
 import * as delivery from '../src/deliver.mjs';
@@ -116,14 +116,36 @@ test('the real deliver stops at VERIFY', async () => {
   process.env.ARCHON_HOME = path.join(archon.state, 'archon-home');
   importHost(ROOT, builderIdentity(), { HB_HOME: process.env.HB_HOME });
   archon.hold();
-  const result = await delivery.deliver(p.project, 'DH-1', COORD, { buildOnly: true, admission: 'isolated test capacity', saySource: () => {}, sayAdmission: () => {} });
-  assert.equal(archon.running().length, 1, 'the result arrives while the supervisor of its build still runs');
-  archon.release();
+  const result = await untilSupervisorsEnd(archon, async () => {
+    const delivered = await delivery.deliver(p.project, 'DH-1', COORD, { buildOnly: true, admission: 'isolated test capacity', saySource: () => {}, sayAdmission: () => {} });
+    assert.equal(archon.running().length, 1, 'the result arrives while the supervisor of its build still runs');
+    return delivered;
+  });
   assert.equal(result.outcome, 'built', result.reason);
   assert.equal(result.status.stage, 'VERIFY');
   assert.equal(result.source.verdict, 'passed');
   assert.deepEqual(archon.argv().filter((a) => a[0] === 'run').map((a) => a[1]), ['hornbook-task']);
   assert.deepEqual(archon.running(), [], 'no supervisor outlives the delivery');
+});
+
+// A process that records itself as hb's supervisor does, started as Windows starts it: the test's own detached child.
+const supervisor = (code) => spawn(process.execPath, ['-e', code, '--', '--supervise'], { detached: true, stdio: 'ignore', windowsHide: true });
+
+test('a failed launch keeps its error and still waits for the supervisor', async () => {
+  const archon = useArchon();
+  archon.hold();
+  let child;
+  await assert.rejects(untilSupervisorsEnd(archon, async () => { child = supervisor(''); throw new Error('the launch failed'); }), /^Error: the launch failed$/);
+  assert.equal(child.exitCode, 0, 'it ended by itself');
+  assert.deepEqual([archon.supervisors().map((s) => s.pid), archon.running()], [[child.pid], []]);
+});
+
+test('a supervisor that never ends fails the wait by name and is stopped', async () => {
+  const archon = useArchon();
+  let child;
+  await assert.rejects(untilSupervisorsEnd(archon, async () => { child = supervisor('setInterval(() => {}, 1000)'); }, { limitMs: 1000 }),
+    (error) => error.message.includes(`pid ${child.pid} still ran`) && error.message.endsWith('stopped now'));
+  assert.notEqual(child.exitCode ?? child.signalCode, null, 'it was stopped');
 });
 
 test('the CLI', () => {

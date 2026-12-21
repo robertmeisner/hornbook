@@ -159,9 +159,15 @@ test('coverage fixture shows unavailable counts without a journal and zero count
   assert.equal(reliability(gone).length, 13);
   for (const r of reliability(gone)) assert.deepEqual([r.value, r.eligibleCount, r.sourceCoverage], [null, null, 'unavailable']);
   for (const r of reliability(none)) assert.deepEqual([r.value, r.eligibleCount, r.sourceCoverage], [0, 0, 'complete']);
-  const text = formatMetrics(result).split('\n');
-  const [first, second] = [text.indexOf(missing.project), text.indexOf(empty.project)];
-  assert.ok(text.slice(first, second).includes('reliability.incidents | Outcome | failed | unavailable | 0 | unknown | unavailable'));
-  assert.ok(text.slice(second).includes('reliability.incidents | Outcome | failed | 0 | 0 | 0 | complete'));
-  assert.ok(text.slice(second).includes('reliability.causes | Cause | unclassified | 0 | 0 | 0 | complete'));
+  assert.equal(reliability(none).length, 13);
+  const sections = formatMetrics(result).split('\n\n').slice(1).map(section => section.split('\n'));
+  assert.deepEqual(sections.map(lines => lines[0]),
+    [missing.project, empty.project].map(project => project.replaceAll('\\', '\\u{5c}')));
+  const [unavailable, zero] = sections;
+  for (const lines of sections) {
+    assert.equal(lines.filter(line => line.startsWith('reliability.')).length, 26); // 13 per period
+  }
+  assert.ok(unavailable.includes('reliability.incidents | Outcome | failed | unavailable | 0 | unknown | unavailable'));
+  assert.ok(zero.includes('reliability.incidents | Outcome | failed | 0 | 0 | 0 | complete'));
+  assert.ok(zero.includes('reliability.causes | Cause | unclassified | 0 | 0 | 0 | complete'));
 });

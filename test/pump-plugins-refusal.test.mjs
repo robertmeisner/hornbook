@@ -89,7 +89,8 @@ test('a workflow-plugins refusal stops launches', async () => {
   const said = blockLines(first.lines);
   assert.equal(said.length, 1, first.lines.join('\n'));
   assert.ok(said[0].includes(message.slice(0, 200)), said[0]);
-  assert.ok(said[0].includes(`hb trust ${checkout}`), said[0]);
+  const quoted = "'" + checkout.split("'").join("'\\''") + "'";
+  assert.ok(said[0].includes(`; run hb trust ${quoted} and do its Claude Code step there`), said[0]);
   assert.ok(!first.lines.some((l) => l.includes('did not start')), first.lines.join('\n'));
   assert.deepEqual(p.rows.map(({ launchBlocked, text, workflow, task, actor, at }) => ({ launchBlocked, text, workflow, task, actor, at })),
     [{ launchBlocked: 'workflow-plugins', text: message, workflow: 'hornbook-groom', task: 'DH-5', actor: ACTOR, at: new Date(NOW).toISOString() }]);

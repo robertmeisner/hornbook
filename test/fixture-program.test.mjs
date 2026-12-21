@@ -41,3 +41,16 @@ test('competing Path and PATH cannot supply a missing program or intercept unrel
   assert.equal(fs.existsSync(marker), false);
   assert.equal(launch(process.execPath, ['-p', '6 * 7'], env).stdout.trim(), '42');
 });
+
+test('restricted PATH gives Git its shell without exposing provider executables', () => {
+  const shellBin = fs.mkdtempSync(path.join(TEST_TMP, 'Git bin '));
+  const shell = path.join(shellBin, 'sh.exe');
+  const restricted = () => fixtureEnv(bin, {}, {}, shell);
+  assert.deepEqual(restricted().PATH.split(path.delimiter).slice(0, 2), [bin, shellBin]);
+  fs.writeFileSync(path.join(shellBin, 'Claude.CMD'), '');
+  assert.throws(restricted, /Claude.CMD/);
+
+  const env = fixtureEnv(bin, {});
+  const result = launch('sh', ['-c', 'printf ready'], env);
+  assert.equal(result.stdout, 'ready', result.error?.message ?? result.stderr);
+});

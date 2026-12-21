@@ -60,6 +60,7 @@ function invoke(system, key, extra = {}, args = []) {
   return { ...result, trace: fs.readFileSync(trace, 'utf8') };
 }
 for (const system of ['windows', 'wsl']) {
+  writeFile(path.join(root, system, 'hornbook.json'), JSON.stringify({name: system, version: '1.0.0'}));
   const row = (run, fields) => JSON.stringify({ run, at, command: 'private', log: 'private', ...fields });
   writeFile(path.join(root, system, '.hornbook', 'runs.jsonl'), [
     row(system, { verdict: 'blocked' }), 'broken private', row(system, { verdict: 'passed' }),

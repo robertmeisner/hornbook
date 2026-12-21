@@ -5,12 +5,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { isolatedEnv } from './run-suite.mjs';
-import { findBrowser } from './ui-drawn-browser.mjs';
+import { BROWSER_TMP, findBrowser } from './ui-drawn-browser.mjs';
 
 import { prepareBrowser } from '../scripts/ci-browser.mjs';
 
 const file = path.join(TEST_TMP, 'env');
-const env = { GITHUB_ACTIONS: 'true', RUNNER_OS: 'Linux', GITHUB_ENV: file, TMPDIR: TEST_TMP,
+const env = { GITHUB_ACTIONS: 'true', RUNNER_OS: 'Linux', GITHUB_ENV: file, TMPDIR: BROWSER_TMP,
   PATH: TEST_TMP + path.delimiter + process.env.PATH };
 const decoy = path.join(TEST_TMP, 'chrome-headless-shell');
 fs.writeFileSync(decoy, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
@@ -52,7 +52,7 @@ if (process.platform === 'linux') {
     assert.equal(values.HB_TEST_UI_BROWSER, binary);
     assert.match(result.stdout, /Browser.getVersion answered and Chrome shut down cleanly/);
     assert.equal(findBrowser(isolatedEnv({ ...env, ...values }, TEST_TMP)).binary, binary);
-    assert.deepEqual(fs.readdirSync(TEST_TMP).filter(name => name.startsWith('hb-browser-')), []);
+    assert.deepEqual(fs.readdirSync(BROWSER_TMP), []);
     await assert.rejects(prepareBrowser({ ...env, GITHUB_ENV: TEST_TMP }, binary), /browser export failed/);
   });
 }
@@ -89,10 +89,11 @@ pipe.on('data', data => {
       const { pid, profile, home, tmp, xdg } = JSON.parse(fs.readFileSync(record));
       await expectBrowserGone(pid);
       // Linux sockaddr_un needs room for Chrome’s socket name and the terminating NUL.
-      const socket = path.join(tmp, ".com.google.Chrome.for.Testing.XXXXXX", "SingletonSocket");
+      const socket = path.join('/dev/shm/hb-test-tmp-1001', path.relative(process.env.HB_TEST_TMP, tmp),
+        '.com.google.Chrome.for.Testing.XXXXXX', 'SingletonSocket');
       assert.ok(Buffer.byteLength(socket) < 108, `Chrome socket exceeds Linux limit: ${socket}`);
       for (const dir of [profile, home, tmp, xdg]) {
-        assert.ok(dir.startsWith(path.join(TEST_TMP, 'hb-browser-')));
+        assert.ok(dir.startsWith(path.join(BROWSER_TMP, 'p-')));
         assert.equal(fs.existsSync(dir), false);
       }
     }

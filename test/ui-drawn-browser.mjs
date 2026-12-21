@@ -3,8 +3,14 @@
 // inspect's (src/ui-inspect.mjs, DH-1943, DH-1977); this helper reads HB_TEST_UI_BROWSER and HB_TEST_REAL_HOME, keeps the
 // browser profile in the test temp folder, measure draws a page at one width and colour scheme and returns the defects hb
 // ui inspect's rules and its own four rules find, and drawn does so at every width and scheme.
+import fs from 'node:fs';
+import path from 'node:path';
 import * as shared from '../src/ui-inspect.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+
+// Chrome adds its own directory and SingletonSocket to TMPDIR on Linux.
+export const BROWSER_TMP = fs.mkdtempSync(path.join(process.env.HB_TEST_TMP, 'b-'));
+process.on('exit', () => fs.rmSync(BROWSER_TMP, { recursive: true, force: true, maxRetries: 10 }));
 
 // The browser to draw with: HB_TEST_UI_BROWSER, a known name on PATH, else the newest Playwright headless shell under the
 // account's home. Returns { binary } or { binary: null, reason }; a HB_TEST_UI_BROWSER that names no file throws.
@@ -12,7 +18,16 @@ export const findBrowser = (env = process.env) => shared.findBrowser({ env, vari
 
 // Starts the browser with a fresh profile in the test temp folder and returns { pid, profile, send, on, measure, close }.
 export async function openBrowser(binary, { commandMs = 30000 } = {}) {
-  const browser = await shared.openBrowser(binary, { profileIn: TEST_TMP, prefix: 'ui-drawn-profile-', commandMs });
+  // The driver spawns synchronously. Restore the test environment before yielding.
+  const previous = process.env.TMPDIR;
+  let opening;
+  try {
+    process.env.TMPDIR = BROWSER_TMP;
+    opening = shared.openBrowser(binary, { profileIn: TEST_TMP, prefix: 'ui-drawn-profile-', commandMs });
+  } finally {
+    process.env.TMPDIR = previous;
+  }
+  const browser = await opening;
   browser.measure = (url, options) => measure(browser, url, options);
   return browser;
 }

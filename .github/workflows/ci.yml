@@ -42,6 +42,8 @@ jobs:
       - name: check linked backlog snapshot
         run: node scripts/ci-fixture-check.mjs
       - name: npm test
+        env:
+          HB_HEAVY_WORKERS: ${{ matrix.os == 'windows-latest' && '3' || '' }}
         run: npm test
       - name: smoke
         if: ${{ !cancelled() }}

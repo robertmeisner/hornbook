@@ -10,7 +10,8 @@ const exit = (p) => new Promise((resolve, reject) => { p.once('error', reject); 
 
 test('starts git and Node every way', async () => {
   assert.match(execFileSync('git', ['version'], { encoding: 'utf8', windowsHide: true }), /git version/);
-  assert.equal(spawnSync('git', ['-c', 'core.quotePath=false', 'hash-object', '--stdin'], { input: 'x', windowsHide: true }).status, 0);
+  const git = process.platform === 'win32' ? 'git.exe' : 'git';
+  assert.equal(spawnSync(git, ['-C', import.meta.dirname, '-c', 'core.quotePath=false', 'hash-object', '--stdin'], { input: 'x', windowsHide: true }).status, 0);
   assert.equal(await exit(spawn('git', ['check-ref-format', 'refs/heads/x'], { stdio: 'ignore', windowsHide: true })), 0);
   assert.equal(spawnSync(process.execPath, ['-e', "require('node:child_process').execFileSync('git', ['stripspace'], { input: 'a', windowsHide: true })"], { windowsHide: true }).status, 0);
   assert.equal(spawnSync(process.execPath, [child], { windowsHide: true }).status, 0);

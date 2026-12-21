@@ -664,6 +664,7 @@ test('hb help <command> prints the usage and one example of every command, and h
   const hb = (...args) => spawnSync(process.execPath, [HB, ...args], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true });
   const commands = [...usageBlock(fs.readFileSync(HB, 'utf8')).matchAll(/^ {2}([a-z]+)\b/gm)].map((m) => m[1]);
   assert.ok(commands.includes('start') && commands.includes('help'), commands.join(' '));
+  assert.ok(commands.includes('bench') && commands.includes('bench-replay'), 'expected both bench and bench-replay');
   for (const c of commands) {
     const res = hb('help', c);
     assert.equal(res.status, 0, c);

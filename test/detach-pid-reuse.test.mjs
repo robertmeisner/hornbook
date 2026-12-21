@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
+import { ChildProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { fixture } from './launch-fixture.mjs';
 import { freshRunStart, launchDetached } from '../src/detach.mjs';
@@ -68,11 +70,12 @@ function engine(real, guess, print) {
 }
 
 async function exercise(t, print) {
-  const { f, p, mark, wait } = fixture(t, 0);
+  const { f, p, mark, wait, shim, nodeOptions } = fixture(t, 0);
   const real = randomUUID(), guess = randomUUID();
-  fs.writeFileSync(f('engine.cjs'), `(${engine})('${real}', '${guess}', ${print})`);
-  const env = { HB_HOME: f('home'), ARCHON_HOME: f('archon'), NODE_OPTIONS: '--require=' + f('engine.cjs') };
+  fs.writeFileSync(shim, `(${engine})('${real}', '${guess}', ${print})`);
+  const env = { HB_HOME: f('home'), ARCHON_HOME: f('archon'), NODE_OPTIONS: nodeOptions };
   const old = { ...process.env };
+  const unref = t.mock.method(ChildProcess.prototype, 'unref');
   Object.assign(process.env, env);
   try {
     const result = await launchDetached(p, 'hornbook-groom', 'x', { noWorktree: true,
@@ -83,7 +86,21 @@ async function exercise(t, print) {
   } finally {
     for (const key of Object.keys(env)) if (old[key] === undefined) delete process.env[key]; else process.env[key] = old[key];
     mark('finish');
-    if (fs.existsSync(f('child'))) await wait('ended');
+    // Windows launches the supervisor directly. POSIX launches a stager that exits first.
+    const script = fileURLToPath(new URL('../src/detach.mjs', import.meta.url));
+    const launcher = unref.mock.calls.find(call => call.this.spawnargs.includes(script))?.this;
+    const cleanup = [];
+    if (fs.existsSync(f('child'))) {
+      assert.ok(launcher, 'missing detached launcher');
+      cleanup.push(wait('ended'));
+    }
+    if (launcher && launcher.exitCode === null && launcher.signalCode === null) {
+      cleanup.push(new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error('missing launcher exit: ' + launcher.pid)), 45000);
+        launcher.once('exit', () => { clearTimeout(timer); resolve(); });
+      }));
+    }
+    await Promise.all(cleanup);
   }
 }
 

@@ -10,6 +10,7 @@ import { exportCandidate, verifyCandidate } from '../scripts/export-public-candi
 
 const root = fs.mkdtempSync(path.join(TEST_TMP, 'public-export-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
+if (process.platform === 'win32') assert.equal(root, undefined, 'Skipped export tests must not create a fixture');
 const base = path.join(root, 'base');
 fs.mkdirSync(base);
 const git = (repo, ...args) => execFileSync('git', [

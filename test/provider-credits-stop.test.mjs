@@ -10,6 +10,7 @@ import { verifyRun } from '../src/archon.mjs';
 import { expandRounds } from '../src/build.mjs';
 import { detect } from '../src/retrospect.mjs';
 import { ROOT, RUN, node, stage, useArchon } from './run-retrospective-helpers.mjs';
+import { archonCommand } from './fixture-archon-command.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 // Issue #312's error as Archon wrote it for a Pi step on an OpenAI key.
@@ -87,25 +88,17 @@ const bashOf = (text, id) => {
     .replaceAll('node .archon/workflows/hornbook/.shared/gate.mjs', `"${process.execPath}" "${GATE}"`);
 };
 
-// A stand-in Archon that answers only `workflow get <run> --verbose --json` for its own run, with these node states.
-let stubs = 0;
-function standIn(run, nodes) {
-  const file = path.join(root, `archon-${++stubs}.mjs`);
-  fs.writeFileSync(file, `#!/usr/bin/env node
-const want = ${JSON.stringify(['workflow', 'get', run, '--verbose', '--json'])};
-if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(want)) { process.stderr.write('unexpected call ' + process.argv.slice(2).join(' ')); process.exit(2); }
-process.stdout.write(${JSON.stringify(JSON.stringify({ nodes }))});
-`, { mode: 0o755 });
-  return file;
-}
-
 function runNode(text, id, caller) {
   const cwd = fs.mkdtempSync(path.join(root, 'node-'));
   const art = path.join(cwd, 'art');
   fs.mkdirSync(art);
   const env = { ...process.env, ARTIFACTS_DIR: art, HB_HEAVY_CHECKS: '0' };
   for (const k of ['WORKFLOW_ID', 'HB_ARCHON', 'ARCHON_NODE_EXECUTION']) delete env[k];
-  return spawnSync('bash', ['-c', bashOf(text, id)], { cwd, env: { ...env, ...caller }, encoding: 'utf8', windowsHide: true });
+  const receipt = path.join(art, 'archon-call');
+  env.HB_TEST_ARCHON_CALL = receipt;
+  const result = spawnSync('bash', ['-c', bashOf(text, id)], { cwd, env: { ...env, ...caller }, encoding: 'utf8', windowsHide: true });
+  if (caller.HB_ARCHON) assert.equal(fs.readFileSync(receipt, 'utf8'), caller.WORKFLOW_ID);
+  return result;
 }
 
 test('the gate keeps the same credits wordings as the shared recogniser, insufficient_quota among them', async () => {
@@ -128,7 +121,7 @@ for (const { workflow, cycle, first, failed } of cycles) {
     const text = built(workflow);
     // Round 2's first step runs only when round 1's check printed open.
     assert.match(block(text, `${first}-r2`), new RegExp(`when: "\\$${cycle}-check-r1\\.output == 'open'"`));
-    const caller = { WORKFLOW_ID: 'run-credits', HB_ARCHON: standIn('run-credits', [{ nodeId: failed, state: 'failed', error: CREDITS }]) };
+    const caller = archonCommand(root, { nodes: [{ nodeId: failed, state: 'failed', error: CREDITS }] }, 'run-credits');
     const check = runNode(text, `${cycle}-check-r1`, caller);
     assert.notEqual(check.status, 0, check.stdout);
     assert.notEqual(check.stdout.trim(), 'open');
@@ -142,7 +135,7 @@ for (const { workflow, cycle, first, failed } of cycles) {
 
   test(`${workflow}: the ${cycle} check prints open as before when the run's node states cannot be read or name no credits stop`, () => {
     const text = built(workflow);
-    for (const caller of [{}, { WORKFLOW_ID: 'run-other', HB_ARCHON: standIn('run-other', [{ nodeId: failed, state: 'failed', error: 'exit code 1' }]) }]) {
+    for (const caller of [{}, archonCommand(root, { nodes: [{ nodeId: failed, state: 'failed', error: 'exit code 1' }] }, 'run-other')]) {
       const check = runNode(text, `${cycle}-check-r1`, caller);
       assert.equal(check.status, 0, check.stderr);
       assert.equal(check.stdout.trim(), 'open');

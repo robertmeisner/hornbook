@@ -54,7 +54,7 @@ export function suiteArgs({ cores, active, limit, workers, timeoutMs = TEST_TIME
 const QUICK_NAMES = [
   'adjudicate-task-file-citation', 'agent-guide-commands', 'archon-gitconfig-detach',
   'archon-gitconfig-stale', 'archon-gitconfig', 'backlog-additive', 'backlog-authority-claimed',
-  'backlog-candidate-recheck',
+  'backlog-candidate-recheck', 'changed-guide-quick',
   'backlog-fetch-window', 'backlog-guard-checkout', 'backlog-guard',
   'backlog-history-upgrade', 'backlog-improvement', 'backlog-manifest', 'backlog-newer-receipt', 'backlog-next-order',
   'backlog-optimisation-race',

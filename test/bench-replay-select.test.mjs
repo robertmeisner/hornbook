@@ -3,7 +3,7 @@
 // local project with a bare remote and four DONE tasks; no network, no model and no claude on PATH.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,17 +50,22 @@ const built = () => sharedSnapshot('bench-replay-select', () => {
 let shared;
 const fixture = () => (shared ??= built());
 
-// PATH holds git alone, so no claude (or any other model CLI) can start.
-const NO_CLAUDE = (() => {
-  const bin = path.join(tmp(), 'bin');
-  fs.mkdirSync(bin);
-  const gitPath = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', windowsHide: true }).trim();
-  fs.symlinkSync(gitPath, path.join(bin, 'git'));
-  return bin;
-})();
+// Git for Windows needs its installation directory to locate its runtime.
+const windows = process.platform === 'win32';
+const gitName = windows ? 'git.exe' : 'git';
+const gitDir = process.env.PATH.split(path.delimiter).find(dir =>
+  path.isAbsolute(dir) && fs.existsSync(path.join(dir, gitName)));
+assert.ok(gitDir, 'Git is installed on PATH');
+const bin = windows ? gitDir : tmp();
+if (!windows) fs.symlinkSync(path.join(gitDir, gitName), path.join(bin, gitName));
+const env = { ...process.env };
+for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
+env.PATH = bin;
+// Inspect the only search directory without trying to start an installed agent.
+assert.deepEqual(fs.readdirSync(bin).filter(name => /^(claude|codex|pi|gh)(\.|$)/i.test(name)), []);
 
 const hb = (project, args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'bench-replay', 'select', '--project', project, ...args], {
-  encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH: NO_CLAUDE, HOME: tmp(), ARCHON_HOME: tmp() },
+  encoding: 'utf8', windowsHide: true, env: { ...env, HOME: tmp(), ARCHON_HOME: tmp() },
 });
 const select = (project, args = []) => {
   const out = path.join(tmp(), 'set.json');
@@ -116,8 +121,9 @@ const state = (project) => ({ files: listing(project), status: git(project, 'sta
 
 test('read only: files, git status and refs stay as they were, and an --out inside the project is refused', () => {
   const p = fixture();
-  const which = spawnSync('/bin/sh', ['-c', 'command -v claude'], { encoding: 'utf8', windowsHide: true, env: { PATH: NO_CLAUDE } });
-  assert.deepEqual([which.status === 0, which.stdout], [false, '']);
+  const version = spawnSync('git', ['--version'], { cwd: p.project, encoding: 'utf8', windowsHide: true, env });
+  assert.equal(version.status, 0, version.error?.message ?? version.stderr);
+  assert.match(version.stdout, /^git version /);
   const before = state(p.project);
   select(p.project, ['--classes', 'S,M,L']);
   const inside = hb(p.project, ['--out', path.join(p.project, 'set.json')]);

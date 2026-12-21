@@ -107,6 +107,17 @@ export async function beforeProject(cmd, args, opts) {
   // One hb run command, its orientation gate included, asks git once for each committed release-state read it repeats;
   // dispatch closes the memo when the command ends or waits (DH-2324).
   if (cmd === 'run' && !opts.help) openCommittedMemo();
+  if (cmd === 'ui' && process.env.HB_UI_SNAPSHOT_ID !== undefined) {
+    try {
+      const { runSnapshot } = await import('../src/ui-run-snapshot.mjs');
+      const report = runSnapshot(args, opts);
+      await new Promise(resolve => process.stdout.write(JSON.stringify(report) + '\n', resolve));
+      process.exit(0);
+    } catch {
+      console.error('hb: cannot export run snapshot');
+      process.exit(1);
+    }
+  }
   // hb ui inspect reads no project, page server or ledger, so it runs in any folder (DH-1943).
   if (cmd === 'ui' && args[0] === 'inspect') {
     const port = opts.port ?? '3090';

@@ -8,7 +8,7 @@ import { storeDir } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { isolatedEnv } from './run-suite.mjs';
 import { git, task } from './backlog-helpers.mjs';
-import { enginePath } from './archon-fixtures.mjs';
+import { enginePath, recoveryRoot, thawWorkflowSources } from './archon-fixtures.mjs';
 import { CASE, failedTaskRun, historicalHost } from './historical-recovery-fixture.mjs';
 
 const SHARED = fs.mkdtempSync(path.join(TEST_TMP, 'genuine-shared-'));
@@ -25,13 +25,30 @@ test('installed Archon follows a custom HB_HOME', () => {
   }
 });
 
+test('overlapping recovery workspaces clean up independently', (t) => {
+  const other = recoveryRoot(t);
+  let cleanup;
+  const root = recoveryRoot({ after(fn) { cleanup = fn; } });
+  const base = path.join(root, 'archon-home');
+  try {
+    assert.notEqual(root, other);
+    fs.mkdirSync(base);
+    thawWorkflowSources(base);
+  } finally {
+    cleanup();
+  }
+  assert.equal(fs.existsSync(root), false);
+  assert.ok(fs.existsSync(other));
+  assert.throws(() => thawWorkflowSources(base), /Expected a disposable Archon fixture/);
+});
+
 for (const engine of CASE) {
   const { version } = engine;
   test(`real Archon ${version} failed task is recorded after a newer activation`, async (t) => {
     const { HB_HOME, ARCHON_HOME } = process.env;
-    const root = fs.mkdtempSync(path.join(path.dirname(TEST_TMP), 'r-'));
+    const root = recoveryRoot(t);
     t.after(() => {
-      fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+      assert.equal(fs.existsSync(root), false);
       assert.equal(process.env.HB_HOME, HB_HOME);
       assert.equal(process.env.ARCHON_HOME, ARCHON_HOME);
     });

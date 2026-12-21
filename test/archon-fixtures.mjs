@@ -52,13 +52,25 @@ export function writeProviderReceipt(home, id, tag) {
   fs.writeFileSync(path.join(dir, 'receipt.json'), JSON.stringify({ descriptor: { id }, tag }));
 }
 
+// Keep long recovery worktrees shallow without granting cleanup access to other tests' homes.
+const recoveryRoots = new Set();
+export function recoveryRoot(t) {
+  const root = fs.mkdtempSync(path.join(path.dirname(TEST_TMP), 'r-'));
+  recoveryRoots.add(root);
+  t.after(() => {
+    recoveryRoots.delete(root);
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+  });
+  return root;
+}
+
 // Archon 0.20 freezes source snapshots. Allow the test root's exit hook to remove them.
 export function thawWorkflowSources(root) {
-  const relative = path.relative(TEST_TMP, root);
+  let dir = recoveryRoots.has(path.dirname(root)) ? path.dirname(TEST_TMP) : TEST_TMP;
+  const relative = path.relative(dir, root);
   if (!relative || path.isAbsolute(relative) || relative.split(path.sep).includes('..')) {
     throw new Error('Expected a disposable Archon fixture');
   }
-  let dir = TEST_TMP;
   for (const part of relative.split(path.sep)) {
     dir = path.join(dir, part);
     if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return;

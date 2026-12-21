@@ -45,7 +45,7 @@ for (const stage of ['checks', 'after', 'failed-shell', 'unresolved', 'unresolve
 import { fork } from 'node:child_process';
 const [ready, token, mode] = process.argv.slice(2);
 if (mode === 'fail') {
-  const worker = fork(process.argv[1], [ready, token]);
+  const worker = fork(process.argv[1], [ready, token], { windowsHide: true });
   worker.once('message', () => process.exit(7));
 } else {
   setTimeout(() => { fs.writeFileSync(ready + '.expired', ''); process.exit(2); }, 8000);

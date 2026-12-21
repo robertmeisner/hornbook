@@ -362,6 +362,11 @@ test('a completed 0.17.1 groom is recorded after the rollback to the 0.14.0 rout
   saveMain(project, 'rollback activation');
   assert.equal(JSON.parse(fs.readFileSync(path.join(project, '.harness/active.json'), 'utf8')).release, 'routing-0.14.0-rollback');
   const env = { ...process.env, HB_HOME: home, ARCHON_HOME: archonHome, HB_ACTOR: '', NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` };
+  const other = spawnSync(path.join(home, '.dev-harness/tools/archon/0.17.1', path.basename(process.execPath)), ['workflow', 'runs'], {
+    env: { ...env, ARCHON_HOME: path.join(root, 'other/hornbook-engines/0.17.1').replaceAll('\\', '/') }, encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(other.status, 0, other.stderr);
+  assert.deepEqual(JSON.parse(other.stdout), { runs: [], total: 0 });
   const result = cli(project, ['run', '--check', run, '--as', 'codex:w1', '--json'], env);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const out = JSON.parse(result.stdout);

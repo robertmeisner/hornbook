@@ -161,15 +161,44 @@ function snapshotGaps(dir, commit, env) {
   return [...gaps].sort();
 }
 
-// Line endings stay as committed so shell hooks keep working.
+// Keep a nonempty partial at a stable destination. A second caller that saw the same partial
+// cannot rename a later winner over it, even if the first caller stopped just after the move.
+function retirePartial(dir, commit) {
+  try {
+    const stat = fs.lstatSync(dir, { bigint: true });
+    const files = fs.readdirSync(dir);
+    if (files.includes('.hb-complete') || snapshotComplete(commit)) return;
+    if (!files.length) fs.rmdirSync(dir);
+    else fs.renameSync(dir, `${dir}.partial-${stat.ino}`);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
+
 export function snapshotGit(source, commit) {
-  // The commit names the snapshot folder and the recursive remove below, so a value that is not 40 lowercase hex
-  // characters never reaches either, whichever caller supplied it.
   if (!COMMIT.test(commit ?? '')) throw new Error('the snapshot commit is not 40 lowercase hex characters; refusing to write or remove a snapshot folder from it');
   const dir = snapshotDir(commit);
   if (snapshotComplete(commit)) return dir;
-  fs.rmSync(dir, { recursive: true, force: true });
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  let scratch = fs.mkdtempSync(`${dir}-`);
+  try {
+    checkoutSnapshot(source, commit, scratch);
+    retirePartial(dir, commit);
+    // A marked directory is nonempty, so rename cannot replace a concurrent winner.
+    if (!snapshotComplete(commit)) {
+      fs.renameSync(scratch, dir);
+      scratch = null;
+    }
+  } catch (error) {
+    if (!snapshotComplete(commit)) throw error;
+  } finally {
+    if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+  }
+  return dir;
+}
+
+// Line endings stay as committed so shell hooks keep working.
+function checkoutSnapshot(source, commit, dir) {
   const url = repoUrl(source);
   // On Windows core.longpaths=true for these Git processes only, as runs get it (DH-1551); no config file is written.
   const env = withLongPaths(process.env);
@@ -184,7 +213,6 @@ export function snapshotGit(source, commit) {
   }
   fs.rmSync(path.join(dir, '.git'), { recursive: true, force: true });
   fs.writeFileSync(path.join(dir, '.hb-complete'), '');
-  return dir;
 }
 
 const SKIP = new Set(['.git', 'node_modules', '.hb-complete']);

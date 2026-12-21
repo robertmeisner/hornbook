@@ -55,12 +55,14 @@ function competing(commit, text, interrupt = false) {
 }
 
 function duringCheckout(t, action) {
+  let reached = false;
   const spawn = cp.spawnSync;
   const hook = t.mock.method(cp, 'spawnSync', (command, args, options) => {
     const result = spawn(command, args, options);
     if (command === 'git' && args.includes('checkout') && result.status === 0) {
       hook.mock.restore();
       syncBuiltinESMExports();
+      reached = true;
       action(options.cwd);
     }
     return result;
@@ -68,7 +70,7 @@ function duringCheckout(t, action) {
   syncBuiltinESMExports();
   t.after(() => { hook.mock.restore(); syncBuiltinESMExports(); });
   check(snapshotGit({ url }, first), first, 'first');
-  assert.ok(hook.mock.callCount() > 0);
+  assert.ok(reached, 'missing Git checkout barrier');
 }
 
 test('two cold callers get the selected commit while a distinct commit finishes independently', (t) => {
@@ -115,6 +117,8 @@ test('interruption leaves a live checkout intact and legacy partial copies requi
     competing(first, 'first', true);
     assert.ok(fs.existsSync(path.join(live, 'live')), 'competing checkout removed live files');
     assert.equal(snapshotComplete(first), false);
+    competing(first, 'first');
+    assert.ok(fs.existsSync(path.join(live, 'live')), 'retry removed live files');
   });
   check(snapshotGit({ url }, first), first, 'first');
   assert.ok(!fs.existsSync(path.join(dir, 'partial')));

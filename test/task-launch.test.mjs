@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { placeStandIn } from './stand-in-binary.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { git } from './backlog-helpers.mjs';
+import { git, task } from './backlog-helpers.mjs';
 import { admitBuild } from '../src/launch-reservations.mjs';
 import { appendRunsLine, checkBuildCapacity, resolveTaskLaunch } from '../src/archon.mjs';
 import path from 'node:path';
@@ -55,25 +55,45 @@ test('linked grooms overlap before listing and restore the public ref', async t 
   console.log('private', tip(p), 'restored', tracking());
 });
 
-test('last place admits ten builds and defers two until capacity returns', async t => {
-  const { start, publish } = fixture(t, 12);
-  const runs = [];
-  for (let i = 1; i <= 9; i++) {
-    const run = start(i);
-    await run.reached();
-    runs.push(run);
+const deferral = /^hb: launch deferred: parallel\.max 10 reached \(10 builds active or starting\); retry when a place opens$/m;
+
+// Eight settled builds are active rows and one real starter stays pending, so only four CLI clients wait at once.
+test('last place admits one of three contenders beside a pending launch and active builds', async t => {
+  const { p, f, start, publish } = fixture(t, 4);
+  for (let i = 5; i <= 12; i++) {
+    fs.writeFileSync(f('row-active-' + i), JSON.stringify({ id: randomUUID(), workflow_name: 'hornbook-task', status: 'running',
+      user_message: 'DH-' + i, metadata: { workflow_source: { origin: p } } }));
+    fs.writeFileSync(f('done-active-' + i), ''); // No supervisor runs for a row; the fixture cleanup waits for this marker.
   }
-  const contenders = [start(10), start(11), start(12)];
+  const pending = start(1);
+  await pending.reached();
+  const contenders = [start(2), start(3), start(4)];
   const results = await Promise.all(contenders.map(run => run.event()));
-  for (const [index, result] of results.entries()) {
-    if (typeof result === 'string') runs.push(contenders[index]);
-    else assert.match(result.out, /deferred: .*parallel\.max 10 reached \(10 builds active or starting\)/);
+  const admitted = contenders.filter((_, i) => typeof results[i] === 'string');
+  assert.equal(admitted.length, 1, results.map(r => r.out ?? r).join('\n'));
+  for (const result of results.filter(r => typeof r !== 'string')) {
+    assert.equal(result.code, 1);
+    assert.match(result.out, deferral);
   }
-  assert.equal(runs.length, 10);
-  for (const run of runs) publish(run.id);
-  for (const run of runs) assert.equal((await run.done).code, 0);
-  const retry = contenders.find(run => !runs.includes(run));
-  assert.match((await start(Number(retry.id.slice(3))).event()).out, /deferred: .*parallel\.max 10 reached \(10 builds active or starting\)/);
+  for (const run of [pending, ...admitted]) publish(run.id);
+  for (const run of [pending, ...admitted]) assert.equal((await run.done).code, 0);
+  const retry = await start(contenders.find(run => !admitted.includes(run)).id.slice(3)).event();
+  assert.equal(retry.code, 1);
+  assert.match(retry.out, deferral);
+});
+
+// Real admission counts ten unlisted reservations held in process; each admission must see exactly the ones before it.
+test('ten pending reservations reach parallel.max without waiting clients', t => {
+  const { p } = fixture(t, 0); // Twelve unclaimed tasks; admission needs only their status and parallel.max.
+  task(p, ['set', 'parallel.max', '10'], { as: 'human:robert' });
+  const held = [];
+  t.after(() => held.forEach(release => release()));
+  const admit = i => admitBuild(p, 'DH-' + i, 'codex:w1', pending => {
+    assert.deepEqual([...pending.keys()].sort(), held.map((_, n) => 'DH-' + (n + 1)).sort());
+    checkBuildCapacity(p, 'DH-' + i, { id: 'test' }, { rows: [] }, pending);
+  });
+  for (let i = 1; i <= 10; i++) held.push(admit(i));
+  assert.throws(() => admit(11), error => error.launchDeferred && deferral.test('hb: launch deferred: ' + error.message));
 });
 
 for (const mode of ['warn', 'refuse']) test('lower limit counts pending builds in ' + mode + ' mode', async t => {

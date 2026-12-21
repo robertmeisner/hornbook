@@ -23,14 +23,14 @@ const fullHash = (builder) => /^[a-f0-9]{64}$/.test(builder?.hostFingerprint ?? 
 const revision = (builder) => /^[a-f0-9]{40}$/.test(builder?.revision ?? '') && /^[a-f0-9]{64}$/.test(builder?.fingerprint ?? '');
 const normal = (bytes) => bytes.toString('latin1').replace(/\r\n/g, '\n');
 
-function gitBytes(args, cwd) {
-  const r = spawnSync('git', args, { cwd, env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 256 * 1024 * 1024, windowsHide: true });
-  if (r.status !== 0) throw new Error(`git ${args[0]} failed: ${String(r.stderr ?? '').trim()}`);
+function gitBytes(cwd, ...args) {
+  const r = spawnSync('git', ['--git-dir', '.', ...args], { cwd, env: { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 256 * 1024 * 1024, windowsHide: true });
+  if (r.status !== 0) throw new Error(`git ${args[0]} failed: ${r.error?.message ?? String(r.stderr ?? '').trim()}`);
   return r.stdout;
 }
 
 function revisionFiles(repo, builder) {
-  const data = gitBytes(['--git-dir', repo, 'ls-tree', '-r', '-z', builder.revision, '--', 'bin', 'src', 'components/backlog/lib', 'package.json']);
+  const data = gitBytes(repo, 'ls-tree', '-r', '-z', builder.revision, '--', 'bin', 'src', 'components/backlog/lib', 'package.json');
   return data.toString('utf8').split('\0').filter(Boolean).map((line) => {
     const m = /^(100644|100755) blob ([a-f0-9]{40,64})\t(.+)$/.exec(line);
     if (!m) throw new Error('recorded revision contains an unsupported host file');
@@ -58,7 +58,7 @@ export function verifyHost(root, builder) {
       const entries = revisionFiles(repo, builder);
       if (JSON.stringify(entries.map((e) => e.file).sort()) !== JSON.stringify(files)) throw new Error('recorded revision host files differ');
       for (const { hash, file } of entries) {
-        if (normal(gitBytes(['--git-dir', repo, 'cat-file', 'blob', hash])) !== normal(fs.readFileSync(path.join(root, file)))) throw new Error(`recorded revision differs: ${file}`);
+        if (normal(gitBytes(repo, 'cat-file', 'blob', hash)) !== normal(fs.readFileSync(path.join(root, file)))) throw new Error(`recorded revision differs: ${file}`);
       }
       if (treeHash(root, files.filter((f) => /^(bin|src)\/|^package\.json$/.test(f))) !== builder.fingerprint) throw new Error('builder fingerprint differs');
     }
@@ -86,14 +86,15 @@ export function importHost(source, builder, env = process.env) {
     } else {
       if (!revision(builder)) throw new Error(`matching host source is unavailable in ${source}; ${recovery}`);
       const repo = path.join(temp, '.git');
-      gitBytes(['init', '--bare', '--quiet', repo]);
-      try { gitBytes(['--git-dir', repo, '-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--depth=1', '--no-tags', '--no-write-fetch-head', path.resolve(source), builder.revision]); }
+      fs.mkdirSync(repo);
+      gitBytes(repo, 'init', '--bare', '--quiet');
+      try { gitBytes(repo, '-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--depth=1', '--no-tags', '--no-write-fetch-head', path.resolve(source), builder.revision); }
       catch { throw new Error(`recorded revision ${builder.revision} is unavailable in ${source}; ${recovery}`); }
-      gitBytes(['--git-dir', repo, 'update-ref', 'refs/hb/host', builder.revision]);
+      gitBytes(repo, 'update-ref', 'refs/hb/host', builder.revision);
       for (const { hash, file } of revisionFiles(repo, builder)) {
         const target = path.join(temp, file);
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, gitBytes(['--git-dir', repo, 'cat-file', 'blob', hash]));
+        fs.writeFileSync(target, gitBytes(repo, 'cat-file', 'blob', hash));
       }
     }
     verifyHost(temp, builder);

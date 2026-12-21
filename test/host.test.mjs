@@ -58,8 +58,9 @@ test('retains the complete host from a locally recorded legacy revision', (t) =>
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture');
   const builder = { revision: git('rev-parse', 'HEAD'), fingerprint: treeHash(source, walk(source).filter((f) => /^(bin|src)\/|^package\.json$/.test(f))) };
   const env = { HB_HOME: path.join(root, 'legacy home') };
+  const snapshot = importHost(source, builder, env);
   const length = path.join(hostPath(builder, env), '.git').length;
-  env.HB_HOME += 'x'.repeat(Math.max(0, 232 - length));
+  const longHome = env.HB_HOME + 'x'.repeat(Math.max(1, 232 - length));
 
   const spy = t.mock.method(cp, 'spawnSync');
   syncBuiltinESMExports();
@@ -67,7 +68,22 @@ test('retains the complete host from a locally recorded legacy revision', (t) =>
     spy.mock.restore();
     syncBuiltinESMExports();
   });
-  const snapshot = importHost(path.relative(process.cwd(), source), builder, env);
+  const longSnapshot = importHost(path.relative(process.cwd(), source), builder, { HB_HOME: longHome });
+  assert.equal(verifyHost(longSnapshot, builder), longSnapshot);
+  const calls = spy.mock.calls.map(({ arguments: [, args, options] }) => ({ args, options }));
+  for (const { args, options } of calls) {
+    assert.equal(args[args.indexOf('--git-dir') + 1], '.', 'use a short Git directory for the private store');
+    assert.equal(options.env.GIT_NO_REPLACE_OBJECTS, '1');
+    assert.equal(options.env.GIT_TERMINAL_PROMPT, '0');
+  }
+  for (const command of ['ls-tree', 'cat-file']) {
+    assert.ok(calls.some(({ args, options }) => options.cwd === path.join(longSnapshot, '.git') && args.includes(command)));
+  }
+  const changed = path.join(longSnapshot, 'src/util.mjs');
+  fs.chmodSync(changed, 0o644);
+  fs.writeFileSync(changed, 'changed');
+  assert.throws(() => verifyHost(longSnapshot, builder), /recorded revision differs/);
+
   const cwd = path.join(snapshot, '.git');
   const stored = (...args) => spawnSync('git', ['--git-dir', '.', ...args], { cwd, encoding: 'utf8', windowsHide: true }).stdout.trim();
   assert.equal(stored('rev-list', '--count', 'refs/hb/host'), '1', 'the import fetched the one recorded commit, not the history before it');
@@ -75,16 +91,6 @@ test('retains the complete host from a locally recorded legacy revision', (t) =>
   const gc = spawnSync('git', ['--git-dir', '.', 'gc', '--prune=now'], { cwd, encoding: 'utf8', windowsHide: true });
   assert.equal(gc.status, 0, gc.stderr);
   assert.equal(verifyHost(snapshot, builder), snapshot);
-  const calls = spy.mock.calls.map(({ arguments: [, args, options] }) => ({ args, options }))
-    .filter(({ options }) => options.env?.GIT_NO_REPLACE_OBJECTS === '1');
-  for (const { args, options } of calls) {
-    if (args.includes('init')) continue;
-    assert.equal(args[args.indexOf('--git-dir') + 1], '.', 'use a short Git directory for the private store');
-    assert.equal(options.env.GIT_TERMINAL_PROMPT, '0');
-  }
-  for (const command of ['ls-tree', 'cat-file']) {
-    assert.ok(calls.some(({ args, options }) => options.cwd === cwd && args.includes(command)));
-  }
   fs.chmodSync(path.join(snapshot, 'components/backlog/lib/process-tree.mjs'), 0o644);
   fs.writeFileSync(path.join(snapshot, 'components/backlog/lib/process-tree.mjs'), 'changed');
   assert.throws(() => verifyHost(snapshot, builder), /recorded revision differs/);

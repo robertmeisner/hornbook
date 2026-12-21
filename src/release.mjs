@@ -5,7 +5,10 @@
 // commit nothing is undone, and the report names the commands that finish it. After the push (DH-989) the project's
 // release.after commands run, then hb task refresh for each claimed task with no live or paused run, one more line for each.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { readPs, runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { ADMITTED_ENV, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
@@ -32,10 +35,55 @@ function ledgerIntegration(project) {
 }
 
 // A check or a post-release command runs through the shell in the checkout and is ended, with its process tree, at the limit.
-function runCheck(command, { cwd, seconds, env }) {
-  // spawnSync takes a whole number of milliseconds up to 2^31 - 1.
-  const r = run(command, [], { cwd, env: { ...process.env, ...env }, shell: true, timeout: Math.max(1, Math.min(0x7fffffff, Math.ceil(seconds * 1000))), allowFail: true });
-  return { ok: r.ok, exitCode: r.status, timedOut: r.error?.code === 'ETIMEDOUT', output: `${r.stdout}${r.stderr}` };
+async function runCheck(command, { cwd, seconds, env }) {
+  const timeout = Math.max(1, Math.min(0x7fffffff, Math.ceil(seconds * 1000)));
+  const options = { cwd, env: { ...process.env, ...env }, timeout, allowFail: true };
+  if (process.platform === 'win32') return windowsCheck(command, options);
+
+  // runTimed sends SIGKILL to the detached group before collecting output.
+  const r = runTimed(command, [], { ...options, shell: true, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const timedOut = r.error?.code === 'ETIMEDOUT';
+  const shutdownUnresolved = (timedOut || !!r.signal) && !(await groupStopped(r.pid));
+  return { ok: r.status === 0, exitCode: r.status, timedOut, shutdownUnresolved, output: `${r.stdout}${r.stderr}` };
+}
+
+async function groupStopped(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  // Reserve the last two seconds for readPs's own timeout.
+  const deadline = performance.now() + 1000;
+  do {
+    try { process.kill(-pid, 0); } catch (e) { return e.code === 'ESRCH'; }
+    // A zombie can keep the group present, but can no longer touch release files.
+    const rows = readPs(['-A', '-o', 'pgid=', '-o', 'state=']);
+    if (!rows) return false;
+    const groups = rows.trim().split('\n').map(line => line.trim().split(/\s+/));
+    if (groups.every(([group, state]) => /^\d+$/.test(group) && state && (+group !== pid || /^[ZX]/.test(state)))) return true;
+    await delay(50);
+  } while (performance.now() < deadline);
+  return false;
+}
+
+function windowsCheck(command, options) {
+  const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+  const script = Buffer.from(fs.readFileSync(new URL('./release-job.ps1', import.meta.url), 'utf8'), 'utf16le').toString('base64');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-release-'));
+  const result = path.join(dir, 'status');
+  try {
+    // The job enforces the command limit. The outer watchdog bounds supervisor setup and cleanup.
+    const input = JSON.stringify({ command, limit: options.timeout, result });
+    const r = run(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', script], {
+      ...options, input, timeout: options.timeout + 10000,
+    });
+    const status = fs.existsSync(result) ? fs.readFileSync(result, 'utf8') : '';
+    const timedOut = ['timeout', 'unresolved'].includes(status) || r.error?.code === 'ETIMEDOUT';
+    const exitCode = r.ok && /^-?\d+$/.test(status) ? Number(status) : null;
+    const shutdownUnresolved = timedOut ? status !== 'timeout' : exitCode === null;
+    return { ok: exitCode === 0 && !timedOut, exitCode, timedOut, shutdownUnresolved, output: `${r.stdout}${r.stderr}` };
+  } catch (error) {
+    return { ok: false, shutdownUnresolved: true, output: error.message };
+  } finally {
+    try { fs.rmSync(result, { force: true }); fs.rmdirSync(dir); } catch { /* preserve the shutdown report */ }
+  }
 }
 
 // An unfinished integration or an open lane for the branch pins origin's head, so no push goes while one is open.

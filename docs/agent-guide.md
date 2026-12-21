@@ -11,7 +11,7 @@ Load this skill before you start work and after a refusal or blocked run. After 
 
 Words: the *ledger* is `hb/backlog`, holding tasks and their *receipts* (step records); a *gate* is a stage prerequisite; a *claim* holds a task for its builder; the *PO* approves READY; the *owner* accepts the result.
 
-**Say which models.** In your first message to the person in every session or new batch (never from a workflow step), say which model you run on and the HB profile, models and efforts planned to build, review and groom. `hb start` prints the default plan; the person's explicit choice (`--profile`) wins over it, and a task's own `effort` changes its build. Say which applies. Call a short name like `opus` an alias until a run reports the exact ID, and what you cannot see unknown. Announce a change before switching and a mismatch at once; wait for no reply. Never name accounts, folders or keys. Example: "I run on Claude Opus (exact ID unconfirmed). You chose `claude-subscription`, not the default `codex-builds`: build, review and groom plan `opus` (alias), high effort."
+**Say which models.** In your first message to the person in every session or new batch (never from a workflow step), say which model you run on and the HB profile, models and efforts planned to build, review and groom. `hb start` prints the default plan; the person's explicit choice (`--profile`) wins over it, and a task's own `effort` changes its build. Say which applies. Call a short name like `opus` an alias until a run reports the exact ID, and what you cannot see unknown. Announce a change before switching and a mismatch at once; wait for no reply. Never name accounts, folders or keys. Example: "I run on Claude Opus (exact ID unknown). You chose `claude-subscription`, not the default `codex-builds`: build, review and groom plan `opus` (alias), high effort."
 
 | Role | Decides | Who may hold it |
 | --- | --- | --- |
@@ -40,8 +40,8 @@ A write prints `next:` commands; `hb task next-step <id> --as <you>` repeats the
 - Run `hb doctor` on setup, change or diagnosis; do its agent steps and give the person theirs.
 - Models: `workflow-models.yaml` beside `hornbook.json` wins over `modelSet`; `providerProfiles` compiles profiles into variants, selected on fresh `hb run`/`deliver`/`pump` by `--profile`. See `guide.md`. After editing: `hb build --bump patch`, `hb apply`.
 - A PO declines this version of a task with `hb task ready <id> --decline` (it stays open), or closes one the project will not do with `hb task close <id> --kind <kind> --reason "<one sentence>"` (`hb task reopen` brings it back).
-- Skills: load `hb-guide` first, then the required skill of each role you hold: `hb-po`, `hb-owner`, `hb-implementer`, `hb-coordinator`, and `hb-review` when you review a change you did not build. By situation: `hb-delivery` for stages and backlog, `hb-testing` for tests, `hb-batch` for several tasks at once.
-- To create or change harness workflows, add `hb-archon` with `hb component enable authoring`, then `hb upgrade`.
+- Skills: load `hb-guide` first, then the required skill of each role you hold: `hb-po`, `hb-owner`, `hb-implementer`, `hb-coordinator` for the coordinator's duties, `hb-review` when you review a change you did not build. By situation: `hb-delivery` for stages and backlog, `hb-testing` for tests, `hb-batch` for several tasks at once.
+- `hb-archon` is for people who create or change harness workflows; add it with `hb component enable authoring`, then `hb upgrade`.
 ## Improving the harness
 
 **Local route.** Change components, workflows, skills or `hornbook.json` policy through a task. Run `hb upgrade --bump patch`. If a locked upgrade reports upToDate for a builder-only change, run `hb build --bump patch`, then `hb validate` and `hb install` on the path it prints. If staged, `hb activate <release-id>`; then `hb doctor` and a short workflow run.

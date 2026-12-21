@@ -49,7 +49,7 @@ export function usageBlock(binSource) {
 const ROLES = [
   ['po', 'approves with `hb task ready`, changes scope only with `hb task scope-change`.'],
   ['owner', 'decides with `hb task accept` or `hb task reject`.'],
-  ['coordinator', 'adjudicates findings, integrates, verifies and records delegations.'],
+  ['coordinator', 'integrates, verifies, records delegations.'],
   ['implementer', 'builds: `hb task claim` or `hb task next`, then `hb task release` when it cannot finish.'],
 ];
 

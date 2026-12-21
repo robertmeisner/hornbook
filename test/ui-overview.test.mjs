@@ -4,6 +4,7 @@ import { shell } from '../src/ui-shell.mjs';
 // installed task script, and the console is the stub Archon of test/ui-workflow-helpers.mjs on loopback. The page clock
 // is injected, so elapsed times and the report's 24-hour window are fixed. No network, browser or real Archon.
 import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -15,6 +16,7 @@ import { TEST_TMP } from './temp-root.mjs';
 import { EventEmitter, MIN, T0, box, definition, eventsFor, install, iso, openConsole, optionsFor, output, pageUrl, runObject, stubArchon, until, writeJournal } from './ui-workflow-helpers.mjs';
 import { openUi } from '../src/ui.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
+import { runScript, spawnScript } from '../src/ui-reads.mjs';
 import { noMetrics, noRuns } from './ui-page-helpers.mjs';
 import { RUN_LIST_STYLE } from '../src/ui-run-row.mjs';
 
@@ -47,6 +49,27 @@ const fixture = () => built().project;
 // When the owner accepted a task, from its ledger history.
 const acceptedAt = (dir, id) => Date.parse(task(dir, ['history', '--task', id, '--json']).history.findLast((r) => r.type === 'owner-decision').at);
 
+// DH-2611: the page's reads of the task script, made in this process by default, so a page starts no Node process.
+const readHere = async (project, args) => task(project.dir, [...args, '--json']);
+const READS_HERE = { taskRead: readHere, reportRead: readHere };
+// The page's real reader and report processes, which end by themselves when it stops: the report once it has answered,
+// the reader once it has answered every read it holds and its channel closes (closed earlier, it fails on its answer).
+// The page waits for both, and a process that is not killed takes back its leak record.
+const forkEnding = (file, args, options) => {
+  const child = fork(file, args, { ...options, windowsHide: true });
+  const { send } = child;
+  let held = 0, ending = false;
+  const end = () => { if (ending && !held && child.connected) child.disconnect(); };
+  child.send = (message, done) => { held += 1; return send.call(child, message, done); };
+  child.on('message', () => { held -= 1; end(); });
+  child.kill = () => { ending = true; end(); return true; };
+  return child;
+};
+const READS_IN_PROCESSES = {
+  taskRead: (project, args, opts) => runScript(project, args, { ...opts, fork: forkEnding }),
+  reportRead: (project, args) => spawnScript(project, args),
+};
+
 // A page over `projects` ([{ dir, name }]) with a stub console registering each checkout; `up: false` leaves the
 // console silent. `runs` are added to the stub before the page starts.
 async function start(t, projects, { now = T0, up = true, runs = [], definitions = [], metrics = noMetrics, list = noRuns, extra = {} } = {}) {
@@ -57,7 +80,7 @@ async function start(t, projects, { now = T0, up = true, runs = [], definitions 
   for (const r of runs) stub.runs.set(r.run.id, r);
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi(dirs, optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(now), metrics, runList: list, ...extra } }));
+  const promise = openUi(dirs, optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(now), metrics, runList: list, ...READS_HERE, ...extra } }));
   promise.catch(() => {});
   // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
   const stop = () => { signals.emit('SIGTERM'); return promise.catch(() => {}); };
@@ -107,7 +130,10 @@ test('/ and /p/<key> land on the Overview: one project on /p/<key>/overview, sev
 // takes the next program given that pid for a leak it cannot stop. The page's processes get a registry of their own here.
 const FLOW = /^<p>flow \(last 3 days\): started \d+\/day/;
 for (const [when, reach, extra] of [
-  ['after its reads', async (s) => assert.match(section(await read(s.url, '/p/shop/overview'), 'ov-flow'), FLOW)],
+  ['after its reads', async (s, records) => {
+    assert.match(section(await read(s.url, '/p/shop/overview'), 'ov-flow'), FLOW);
+    assert.ok(records().length > 0, 'its reader still runs, registered');
+  }],
   ['while its processes still work', (s, records) => until(() => records().length > 0, 'a process of the page')],
   ['when its start fails', null, { say: () => { throw new Error('start-failure-marker'); } }],
 ]) {
@@ -120,11 +146,10 @@ for (const [when, reach, extra] of [
     t.after(() => { for (const [k, v] of before) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
     const dir = fixture();
     Object.assign(process.env, set);
-    const started = start(t, [{ dir, name: 'shop' }], { up: false, extra });
+    const started = start(t, [{ dir, name: 'shop' }], { up: false, extra: { ...READS_IN_PROCESSES, ...extra } });
     if (reach) {
       const s = await started;
       await reach(s, records);
-      assert.ok(records().length > 0, 'the page runs a registered process');
       await s.stop();
     } else await assert.rejects(started, /start-failure-marker/);
     assert.deepEqual(records(), [], 'every process of the page ended by itself');

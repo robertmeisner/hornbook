@@ -392,6 +392,25 @@ const waitForCompletion = () => new Promise((resolve, reject) => {
   watcher.on('error', finish);
   check();
 });
+test('completion survives a missed rename and ignores other completed runs', async t => {
+  fresh();
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const watcher = new EventEmitter();
+  watcher.close = t.mock.fn();
+  t.mock.method(fs, 'watch', (dir, check) => {
+    assert.equal(dir, STATE);
+    return watcher.on('change', check);
+  });
+  const waiting = waitForCompletion();
+  publishStandInState(fs, STATE, { runs: [{ id: 'other', status: 'completed' }, { id: UUID, status: 'running' }] });
+  t.mock.timers.tick(1000);
+  assert.equal(watcher.close.mock.callCount(), 0);
+  publishStandInState(fs, STATE, { runs: [{ id: UUID, status: 'completed' }] });
+  t.mock.timers.tick(1000);
+  assert.equal(watcher.close.mock.callCount(), 1, 'missed rename must still resolve completion');
+  await waiting;
+});
+
 const withEnv = (env, fn) => { Object.assign(process.env, env); try { return fn(); } finally { restore(); } };
 const stderrOf = (fn) => {
   const lines = [];

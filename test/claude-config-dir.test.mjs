@@ -416,6 +416,39 @@ test('completion survives a missed rename and ignores other completed runs', asy
   await waiting;
 });
 
+// DH-2609: a stand-in that ended without publishing completion must be reported from its own launch log, not at the deadline.
+test('a stand-in that exits before completion is reported with its log before the deadline', async t => {
+  fresh();
+  const started = { run: UUID, log: path.join(root, 'premature.log') };
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const watcher = new EventEmitter();
+  watcher.close = t.mock.fn();
+  t.mock.method(fs, 'watch', () => watcher);
+  publishStandInState(fs, STATE, { runs: [{ id: 'other', status: 'completed' }, { id: UUID, status: 'running' }] });
+  fs.writeFileSync(started.log, 'supervisor-pid 2147483647\nEPERM: operation not permitted, rename\n');
+  const outcome = waitForCompletion(started).then(() => null, (error) => error);
+  fs.appendFileSync(started.log, 'archon exited 1\n');
+  t.mock.timers.tick(1000);
+  assert.equal(watcher.close.mock.callCount(), 1, 'a premature exit must end the wait before the deadline');
+  assert.match((await outcome).message, new RegExp(`${UUID}.*exited 1.*running[\\s\\S]*EPERM: operation not permitted`));
+});
+test('a supervisor whose start time cannot be read is still waited for while it lives', async t => {
+  fresh();
+  const pid = 2147483647; // No such process, so its start time reads as null, as a failed PowerShell read does on Windows.
+  const log = path.join(root, 'supervisor.log');
+  fs.writeFileSync(log, `supervisor-pid ${pid}\n`);
+  fs.writeFileSync(path.join(STATE, `supervisor-${pid}.pid`), JSON.stringify({ pid, startTime: 'recorded' }));
+  let probes = 0;
+  t.mock.method(process, 'kill', (target, signal) => {
+    assert.deepEqual([target, signal], [pid, 0]);
+    probes += 1;
+    if (probes > 1) throw Object.assign(new Error('ended'), { code: 'ESRCH' });
+    return true;
+  });
+  await waitSupervisor(log);
+  assert.equal(probes, 2, 'an unreadable start time is no proof that a live supervisor ended');
+});
+
 const withEnv = (env, fn) => { Object.assign(process.env, env); try { return fn(); } finally { restore(); } };
 const stderrOf = (fn) => {
   const lines = [];

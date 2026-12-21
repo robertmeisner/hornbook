@@ -32,9 +32,9 @@ const SIGN = (key, word) => `<span class="sign sign-${key}"><span class="sign-ic
 const RUNNING = SIGN('running', 'Running');
 
 // A project, its stub console and a started page. `pin` and `version` choose the engine and what /api/health answers.
-async function start(t, { pin = '0.17.1', version = '0.17.1', stub: spec = {}, extra = {}, up = true } = {}) {
+async function start(t, { binary, pin = '0.17.1', version = '0.17.1', stub: spec = {}, extra = {}, up = true } = {}) {
   const b = box('x');
-  const dir = install(shop(), { pin });
+  const dir = install(shop(), { pin, binary });
   const checkout = fs.realpathSync(dir);
   const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }], version, ...spec });
   t.after(() => stub.close());
@@ -667,13 +667,21 @@ test('no console running: the runs in progress from the run list come first with
   assert.equal(s.stub.requests.length, 0, 'no console is read');
 });
 
+const homesBinary = (platform) => platform === 'win32' ? 'archon.exe' : 'archon';
+
+test('the two-home fixture selects a Windows executable', () => {
+  assert.equal(homesBinary('win32'), 'archon.exe');
+  assert.equal(homesBinary('linux'), 'archon');
+});
+
 // DH-1693: a project whose runs ran under an Archon home of its own. With two fixture homes, each with its own run list
 // (archon-homes-fixture.mjs), and a journal whose launch row names the second, the Workflows page lists the runs in
 // progress of both homes like any other runs, and the second home's run keeps its task from the launch row.
 test('another Archon home: the runs in progress of a home the journal names are listed like any other', async (t) => {
   const pin = '0.17.1-homes';
-  const s = await start(t, { pin, up: false, extra: { runList: (dir, homes) => startRunsListing(dir, { homes, timeout: 60000 }).wait() } });
-  placeStandIn(toolPath('archon', { version: pin, bin: { [PLATFORM]: 'archon' } }));
+  const binary = homesBinary(process.platform);
+  const s = await start(t, { pin, binary, up: false, extra: { runList: (dir, homes) => startRunsListing(dir, { homes, timeout: 60000 }).wait() } });
+  placeStandIn(toolPath('archon', { version: pin, bin: { [PLATFORM]: binary } }));
   setEnv(t, 'NODE_OPTIONS', homesShim(path.join(s.b.root, 'stand-in')));
   const other = path.join(s.b.root, 'own-base', 'hornbook-engines', pin);
   const listed = (o) => ({ ...runObject({ codebase: { id: 'cb1' }, origin: s.checkout, ...o }), current_step_name: 'implement' });

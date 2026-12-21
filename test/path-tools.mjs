@@ -1,19 +1,30 @@
-// A PATH folder holding only git and the command resolver (which, or where on Windows) and no hb, so a test that sets
-// it does not depend on an hb this machine has on its PATH.
 import fs from 'node:fs';
 import path from 'node:path';
 
-export function noHbPath(dir) {
+// Git for Windows locates its installation relative to git.exe. Keep it in place.
+export function noHbPath(dir, { resolver = true, windows = process.platform === 'win32',
+  search = (process.env.PATH ?? '').split(path.delimiter) } = {}) {
   fs.mkdirSync(dir, { recursive: true });
-  for (const name of ['git', process.platform === 'win32' ? 'where' : 'which']) {
-    const exe = process.platform === 'win32' ? `${name}.exe` : name;
-    const found = (process.env.PATH ?? '').split(path.delimiter).map((d) => path.join(d, exe)).find((f) => fs.existsSync(f));
+  const dirs = [dir];
+  const names = ['git'];
+  if (resolver) names.push(windows ? 'where' : 'which');
+  for (const name of names) {
+    const exe = windows ? `${name}.exe` : name;
+    const found = search.filter(Boolean).map(d => path.resolve(d, exe)).find(f => fs.statSync(f, { throwIfNoEntry: false })?.isFile());
     if (!found) throw new Error(`${name} is not on PATH for this test`);
+    if (windows && name === 'git') {
+      const bin = path.dirname(found);
+      if (fs.realpathSync(dir) === fs.realpathSync(bin)) throw new Error('Git installation cannot be scratch');
+      const exposed = fs.readdirSync(bin).find(file => /^(hb|claude|codex|pi|gemini|jev|deepseek|archon|node)(\.|$)/i.test(file));
+      if (exposed) throw new Error(`Git directory exposes ${exposed}`);
+      dirs.push(bin);
+      continue;
+    }
     const to = path.join(dir, exe);
     if (fs.existsSync(to)) continue;
     try { fs.symlinkSync(found, to); } catch { fs.copyFileSync(found, to); }
   }
-  return dir;
+  return dirs.join(windows ? ';' : ':');
 }
 
 // A Node that starts bin/hb.mjs as Node even under `npm run test:bin`: that runner rewrites a start of process.execPath

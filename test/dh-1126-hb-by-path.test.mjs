@@ -16,6 +16,47 @@ const REPO = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(REPO, 'bin/hb.mjs');
 const tmp = (name) => fs.mkdtempSync(path.join(TEST_TMP, `hb-1126-${name}-`));
 
+test('Windows tools PATH keeps Git in place and fake commands in scratch', () => {
+  const git = tmp('Git bin');
+  const system = tmp('system');
+  const scratch = tmp('tools');
+  fs.writeFileSync(path.join(git, 'git.exe'), '');
+  fs.writeFileSync(path.join(system, 'where.exe'), '');
+  fs.writeFileSync(path.join(system, 'hb.cmd'), '');
+  const options = { windows: true, search: [system, git] };
+  assert.equal(noHbPath(scratch, options), scratch + ';' + git);
+  assert.deepEqual(fs.readdirSync(scratch), ['where.exe']);
+  fs.writeFileSync(path.join(scratch, 'hb.cmd'), '');
+  assert.deepEqual(fs.readdirSync(git), ['git.exe']);
+  const onlyGit = tmp('only-git');
+  assert.equal(noHbPath(onlyGit, { ...options, resolver: false }), onlyGit + ';' + git);
+  assert.deepEqual(fs.readdirSync(onlyGit), []);
+  for (const name of ['HB.cmd', 'Claude.EXE', 'codex.bat', 'pi.ps1']) {
+    const file = path.join(git, name);
+    fs.writeFileSync(file, '');
+    assert.throws(() => noHbPath(onlyGit, options), /exposes/);
+    fs.unlinkSync(file);
+  }
+});
+
+function shimInvocation(env, native = process.env) {
+  const child = { ...env };
+  for (const key of Object.keys(child)) {
+    if (key.toUpperCase() === 'COMSPEC') delete child[key];
+  }
+  const command = native.ComSpec ?? path.win32.join(native.SystemRoot, 'System32', 'cmd.exe');
+  assert.ok(path.win32.isAbsolute(command));
+  return { command, env: { ...child, COMSPEC: command } };
+}
+
+test('npm shim uses the absolute interpreter with uppercase COMSPEC and isolated PATH', () => {
+  const cmd = 'C:\\Windows\\System32\\cmd.exe';
+  const invocation = shimInvocation({ PATH: 'tools;git', ComSpec: cmd }, { ComSpec: cmd });
+  assert.deepEqual(invocation.env, { PATH: 'tools;git', COMSPEC: cmd });
+  assert.equal(invocation.command, cmd);
+  assert.equal(shimInvocation(invocation.env, { SystemRoot: 'C:\\Windows' }).command, cmd);
+});
+
 test("--version through npm's link to this builder, first on the PATH, stays shared with the central choice", () => {
   const dir = tmp('link');
   const project = path.join(dir, 'project');
@@ -31,7 +72,8 @@ test("--version through npm's link to this builder, first on the PATH, stays sha
     // npm's hb.cmd on Windows runs node with the builder's bin/hb.mjs.
     const shim = path.join(bin, 'hb.cmd');
     fs.writeFileSync(shim, `@echo off\r\n"${process.execPath}" "${CLI}" %*\r\n`);
-    version = spawnSync(env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `""${shim}" --version --project "${project}""`], { encoding: 'utf8', env, windowsHide: true, windowsVerbatimArguments: true });
+    const invocation = shimInvocation(env);
+    version = spawnSync(invocation.command, ['/d', '/s', '/c', `""${shim}" --version --project "${project}""`], { encoding: 'utf8', env: invocation.env, windowsHide: true, windowsVerbatimArguments: true });
   } else {
     fs.symlinkSync(CLI, path.join(bin, 'hb'));
     fs.symlinkSync(process.execPath, path.join(bin, 'node'));
@@ -67,10 +109,11 @@ test('the Windows PATH probe does not let a shim find node in the working direct
   skip: process.platform !== 'win32' && 'requires Windows command resolution',
 }, () => {
   const project = tmp('shim-cwd');
-  const bin = noHbPath(path.join(project, 'tools'));
+  const bin = path.join(project, 'tools');
+  const tools = noHbPath(bin);
   fs.writeFileSync(path.join(bin, 'hb.cmd'), '@echo off\r\nnode "%~dp0node_modules\\hornbook\\bin\\hb.mjs" %*\r\n');
   fs.writeFileSync(path.join(project, 'node.cmd'), '@echo ran>node-ran\r\n');
-  const env = { ...process.env, HB_HOME: path.join(project, '.home'), PATH: bin, PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+  const env = { ...process.env, HB_HOME: path.join(project, '.home'), PATH: tools, PATHEXT: '.COM;.EXE;.BAT;.CMD' };
   delete env.NoDefaultCurrentDirectoryInExePath;
   const result = spawnSync(process.execPath, [CLI, '--version', '--project', project], { cwd: project, encoding: 'utf8', env, windowsHide: true });
   assert.equal(result.status, 0, result.stderr);

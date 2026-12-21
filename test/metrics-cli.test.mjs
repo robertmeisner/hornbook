@@ -1,3 +1,4 @@
+import { noHbPath } from './path-tools.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
@@ -205,15 +206,7 @@ test('read-boundary fixture works offline and checks each checkout without writi
   initGit(f);
   const user = path.join(TEST_TMP, 'metrics-user');
   fs.mkdirSync(user);
-  const binaries = path.join(TEST_TMP, 'metrics-bin');
-  fs.mkdirSync(binaries);
-  const gitName = process.platform === 'win32' ? 'git.exe' : 'git';
-  const gitPath = (process.env.PATH ?? '').split(path.delimiter)
-    .map(dir => path.join(dir, gitName)).find(file => fs.existsSync(file));
-  assert.ok(gitPath, 'git is on PATH for this test');
-  const isolatedGit = path.join(binaries, gitName);
-  try { fs.symlinkSync(gitPath, isolatedGit); }
-  catch { fs.copyFileSync(gitPath, isolatedGit); }
+  const binaries = noHbPath(path.join(TEST_TMP, 'metrics-bin'), { resolver: false });
   const proc = path.join(TEST_TMP, 'metrics-proc');
   const pid = path.join(proc, '3456');
   fs.mkdirSync(pid, { recursive: true });

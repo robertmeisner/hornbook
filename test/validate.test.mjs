@@ -7,7 +7,7 @@ import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { buildRelease } from '../src/build.mjs';
-import { lockPath, workflowLayout } from '../src/names.mjs';
+import { statePath, workflowLayout } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { readJson, run, writeJson } from '../src/util.mjs';
 import { validateRelease } from '../src/validate.mjs';
@@ -277,14 +277,14 @@ test('profile validation keeps only active installations and reports each varian
       assert.equal(opts.allowFail, true);
       assert.equal(path.dirname(opts.env.ARCHON_HOME), os.tmpdir());
       if (!isCopy(cwd)) {
-        source = lockPath(cwd);
+        source = statePath(cwd, 'ledger.json');
         original = fs.readFileSync(source);
         return pass;
       }
       const target = path.join(cwd, workflowLayout(cwd).installed, name, name + '.yaml');
       assert.deepEqual(fs.readFileSync(target), fs.readFileSync(path.join(rel, 'provider-profiles', label + '.yaml')));
-      assert.deepEqual(fs.readFileSync(lockPath(cwd)), original);
-      if (label === variants[0]) fs.writeFileSync(lockPath(cwd), 'private');
+      assert.deepEqual(fs.readFileSync(statePath(cwd, 'ledger.json')), original);
+      if (label === variants[0]) fs.writeFileSync(statePath(cwd, 'ledger.json'), 'private');
       await new Promise((resolve) => held.push({ cwd, resolve }));
       assert.deepEqual(fs.readFileSync(source), original);
       return pass;
@@ -319,7 +319,7 @@ test('profile validation keeps only active installations and reports each varian
       if (failure === 'partial copy') t.mock.method(fs, 'cpSync', (src, dest, options) => {
         if (!failed && isCopy(dest)) {
           failed = true;
-          fs.copyFileSync(lockPath(src), lockPath(dest));
+          fs.copyFileSync(path.join(src, 'package.json'), path.join(dest, 'package.json'));
           throw new Error(failure);
         }
         return copy(src, dest, options);

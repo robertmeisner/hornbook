@@ -380,6 +380,7 @@ const waitForCompletion = () => new Promise((resolve, reject) => {
     if (done) return;
     done = true;
     clearTimeout(timer);
+    clearInterval(recheck);
     watcher.close();
     if (error) reject(error); else resolve();
   };
@@ -388,7 +389,11 @@ const waitForCompletion = () => new Promise((resolve, reject) => {
     catch (error) { finish(error); }
   };
   const watcher = fs.watch(STATE, check);
-  const timer = setTimeout(() => finish(new Error('timed out waiting for stand-in completion')), 60000);
+  const recheck = setInterval(check, 250); // Directory watches can miss the atomic rename.
+  const timer = setTimeout(() => {
+    check();
+    if (!done) finish(new Error(`timed out waiting for stand-in completion of ${UUID}`));
+  }, 60000);
   watcher.on('error', finish);
   check();
 });

@@ -57,21 +57,48 @@ test('empty status probe lets a PID-only listener close without reading', async 
   assert.equal(timedOut, false);
 });
 
-test('PID first: closing the client before the reply loses the stop decision', async () => {
+if (process.platform !== 'win32') test('legacy POSIX monitor waits for EOF before deciding', async () => {
+  const { project } = fixtures.tasks(0);
+  withKey(project);
+  const result = await standIn(project, (s, server) => {
+    let request = '';
+    s.write('4242\n');
+    s.on('data', (chunk) => { request += chunk; });
+    s.on('end', () => {
+      if (!request) return s.end();
+      if (request.trim() !== `stop ${key}`) return s.end('refused\n');
+      s.end('stopping\n');
+      server.close();
+    });
+  }, () => stopMonitor(project, { answerMs: 1000 }));
+  assert.deepEqual(result, { code: 0, line: 'monitor stopped (process 4242)' });
+});
+
+test('PID first: closing the client before the reply loses the stop decision', async (t) => {
   const { project } = fixtures.tasks(0);
   const request = 'stop ' + key;
+  const socketOptions = { platform: 'win32' };
+  const pipe = monitorAddress(project, socketOptions);
+  const connect = net.createConnection;
+  let client;
+  t.mock.method(net, 'createConnection', (address) => {
+    assert.equal(address, pipe);
+    client = connect(monitorAddress(project));
+    return client;
+  });
   await standIn(project, (s) => {
     s.write('4242\n');
     let data = '';
     s.on('data', (chunk) => {
       data += chunk;
+      if (client.writableEnded) return s.destroy();
       if (data.endsWith('\n')) s.end(data === request + '\n' ? 'stopping\n' : 'refused\n');
     });
     // Model a pipe that cannot send the decision after client shutdown.
     s.on('end', () => s.destroy());
   }, async () => {
-    assert.deepEqual(await askMonitor(project, { request: 'stop ' + 'b'.repeat(64) }), { pid: 4242, reply: 'refused' });
-    assert.deepEqual(await askMonitor(project, { request }), { pid: 4242, reply: 'stopping' });
+    assert.deepEqual(await askMonitor(project, { socketOptions, request: 'stop ' + 'b'.repeat(64) }), { pid: 4242, reply: 'refused' });
+    assert.deepEqual(await askMonitor(project, { socketOptions, request }), { pid: 4242, reply: 'stopping' });
   });
 });
 

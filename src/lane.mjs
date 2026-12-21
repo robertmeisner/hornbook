@@ -563,6 +563,25 @@ function lanePass(project, lane, candidate, release, execution) {
     && keptPass(project, lane.id, result.records, { checks: result.checks, candidate, release, execution });
 }
 
+function startupRanges(project, steps) {
+  // The installed script's usage advertises support without a probe process.
+  const script = fs.readFileSync(statePath(project, 'bin/task.mjs'), 'utf8');
+  if (!script.includes('integration-check --batch')) {
+    return steps.map(s => fresh(project, ['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json']));
+  }
+  const ranges = steps.map(({ task: id, base, merge: head }) => ({ id, base, head }));
+  const input = JSON.stringify(ranges);
+  if (Buffer.byteLength(input) > 20 * 1024) throw new Error('integration-check batch exceeds 20 KiB');
+  const proof = fresh(project, ['integration-check', '--batch', input, '--json']);
+  const valid = (row, i) => row?.id === ranges[i].id && row.base === ranges[i].base && row.head === ranges[i].head &&
+    row.ledger === proof.ledger && Array.isArray(row.problems) && row.ok === (row.problems.length === 0) &&
+    row.problems.every(problem => typeof problem === 'string' && problem.trim());
+  if (typeof proof?.ledger !== 'string' || !/^[0-9a-f]{40}$/.test(proof.ledger) ||
+      !Array.isArray(proof.results) || proof.results.length !== ranges.length || !proof.results.every(valid))
+    throw new Error('invalid integration-check batch: expected ordered decisions for every requested range on one ledger');
+  return proof.results;
+}
+
 // Runs the active release's checks once, in a fresh worktree at the lane head, each through the host-check runner: it
 // waits for a shared full-check slot once and runs every check under it (DH-1797), and keeps the raw output, as an
 // integration run does. A failed check that listed
@@ -606,9 +625,9 @@ export function laneCheck(project, request = null) {
       // A lane of contained tasks only is checked at its start commit (DH-2199).
       const candidate = steps.at(-1)?.merge ?? lane.base;
       // The recheck is asked for before the suite is spent; it can be made while the checks run.
-      for (const s of [...steps, ...containedOf(lane)]) {
-        const range = fresh(project, ['integration-check', s.task, '--base', s.base, '--head', s.merge, '--json']);
-        if (!range.ok) lines.push(`${s.task} cannot land yet: ${range.problems.join('; ')}`);
+      const selected = [...steps, ...containedOf(lane)];
+      for (const [i, range] of startupRanges(project, selected).entries()) {
+        if (!range.ok) lines.push(`${selected[i].task} cannot land yet: ${range.problems.join('; ')}`);
       }
       if (lane.result?.head === candidate && lane.result.release === release && lanePass(project, lane, candidate, release, execution) && (!lane.result.reportBase || tip === lane.base || k)) {
         if (lane.result.reportBase) lines.push(reportLine(lane.result.reportBase, lane.result.records));

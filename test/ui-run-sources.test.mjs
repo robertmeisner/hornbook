@@ -7,6 +7,7 @@ import test from 'node:test';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { boxFor, install } from './ui-page-helpers.mjs';
 import { pageRecordPath } from '../src/ui-state.mjs';
+import { runSources } from '../src/ui-run-sources.mjs';
 
 const at = '2026-10-01T10:00:00.000Z';
 const row = { run: 'a'.repeat(64), attempt: 'b'.repeat(64), at, status: 'running', task: 'DH-1', workflow: 'hornbook-task' };
@@ -70,4 +71,79 @@ test('one dashboard keeps local navigation and filters identical attempts by sou
   assert.equal(stdout.match(/listen-call/g)?.length, 1);
   assert.ok(!stderr.includes('private-decoy'));
   assert.deepEqual(fs.readdirSync(root).sort(), ['listen.cjs', 'one.json', 'sources.json', 'three.json', 'two.json']);
+});
+
+const instant = Date.parse(at);
+const iso = ms => new Date(instant + ms).toISOString();
+
+function fixture(entries = [studio]) {
+  const reads = [];
+  const files = new Map([[path.resolve('manifest.json'), entries], [path.resolve(studio.file), report]]);
+  const render = runSources('manifest.json', file => {
+    reads.push(path.basename(file));
+    if (!files.has(file)) throw Error('private read error');
+    return files.get(file);
+  });
+  return { reads, files, show: (ms = 0, query = '') => render(new URLSearchParams(query), instant + ms) };
+}
+
+test('observation age includes both endpoints and ignores event age', () => {
+  const { show, files } = fixture();
+  files.set(path.resolve(studio.file), { ...report, runs: [{ ...row, at: iso(-90000) }] });
+  for (const ms of [0, 60000]) {
+    const html = show(ms);
+    for (const value of ['Studio', 'windows', 'shop-win', iso(-90000), at, 'running', row.task, row.workflow, row.run, row.attempt]) {
+      assert.ok(html.includes('<td>' + value + '</td>'), value);
+    }
+  }
+  assert.match(show(60001), /Stale · last seen running/);
+  assert.match(fixture().show(-1), /unavailable.*No matching runs/s);
+});
+
+test('outage freezes history until a newer observation, including partial journal recovery', () => {
+  const { files, show } = fixture();
+  const file = path.resolve(studio.file);
+  assert.match(show(), /<td>running</);
+  files.delete(file);
+  assert.match(show(), /unavailable.*Stale · last seen running/s);
+  for (const update of [null, { runs: [row, {}] }, { observedAt: iso(-1) }, {}, { observedAt: iso(2) },
+    { observedAt: '2026-02-31T00:00:00.000Z' }, { project: 'decoy' }, { system: 'wsl' }]) {
+    files.set(file, update && { ...report, ...update });
+    assert.match(show(1), /unavailable.*Stale · last seen running/s);
+  }
+  const other = { ...row, attempt: 'c'.repeat(64), status: 'unknown', at: iso(1) };
+  files.set(file, { ...report, observedAt: iso(1), warnings: ['journal-damage'], runs: [other] });
+  assert.match(show(1), /journal-damage.*<td>unknown<.*Stale · last seen running/s);
+  files.set(file, { ...report, observedAt: iso(2), runs: [{ ...row, status: 'passed' }, other] });
+  const recovered = show(2);
+  assert.match(recovered, /<td>passed</);
+  assert.doesNotMatch(recovered, /running|unavailable|Stale|journal-damage/);
+});
+
+test('only configured files and public fields reach the page', () => {
+  const { files, show, reads } = fixture();
+  const file = path.resolve(studio.file);
+  files.set(path.resolve('decoy.json'), report);
+  files.set(file, { ...report, project: 'unexpected', runs: [row] });
+  assert.doesNotMatch(show(), /unexpected|DH-1/);
+  files.set(file, { ...report, log: 'private', runs: [{ ...row, task: 'private', workflow: '<script>', path: 'decoy.json', command: 'private' }] });
+  const html = show();
+  assert.match(html, /<td>running</);
+  assert.doesNotMatch(html, /private|script|decoy/);
+  assert.doesNotMatch(show(0, 'machine=<script>&file=decoy.json'), /script|decoy|<td>/);
+  assert.deepEqual(reads, ['manifest.json', 'one.json', 'one.json', 'one.json']);
+  for (const invalid of [{ status: 'private' }, { at: 'private' }, { run: 'private' }, { attempt: [row.attempt] }]) {
+    files.set(file, { ...report, observedAt: iso(1), runs: [{ ...row, ...invalid }] });
+    assert.match(show(1), /unavailable.*last seen running/s);
+  }
+});
+
+test('ambiguous and unsafe bindings fail before any report read', () => {
+  for (const entry of [{ ...studio, file: 'another.json' }, { ...studio, machine: 'Other', file: './one.json' },
+    ...['<script>', 'x'.repeat(65), '../private', 'https://private'].map(machine => ({ ...sources[2], machine })),
+    ...['//private/share', 'https://private/report'].map(file => ({ ...sources[2], file }))]) {
+    const { show, reads } = fixture([studio, entry]);
+    assert.match(show(), /Source list unavailable/);
+    assert.deepEqual(reads, ['manifest.json']);
+  }
 });

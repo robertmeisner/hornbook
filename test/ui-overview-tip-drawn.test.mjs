@@ -112,6 +112,38 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
     assert.deepEqual(failures, [], 'no later panel paints over an open bubble');
   });
 
+  test('delayed and permanently offscreen bubbles are distinct from a real obstruction', async () => {
+    if (lookup.error) throw lookup.error;
+    const url = await overviewFile();
+    const probe = (mode) => withPage(browser, url, { width: 390 }, ({ evaluate }) => evaluate(`(() => {
+      const box = [...document.querySelectorAll('.ov-tip-box')].at(-1);
+      const mode = ${JSON.stringify(mode)};
+      if (mode === 'covered') {
+        const cover = document.createElement('div');
+        cover.className = 'obstruction';
+        cover.style = 'position:fixed;inset:0;z-index:2147483647;background:black';
+        document.body.append(cover);
+      } else {
+        const rect = box.getBoundingClientRect.bind(box);
+        let frames = 0;
+        box.scrollIntoView = () => {
+          Element.prototype.scrollIntoView.call(box, { block: 'center', behavior: 'instant' });
+          window.requestAnimationFrame = (callback) => {
+            if (++frames > 60) throw new Error('position wait exceeded 60 frames');
+            queueMicrotask(() => callback(frames * 16));
+          };
+          box.getBoundingClientRect = () => mode === 'delayed' && frames >= 4
+            ? rect() : new DOMRect(33, 952, 300, 112);
+        };
+      }
+      return (${lastBubble})('light');
+    })()`));
+    assert.deepEqual((await probe('delayed')).covered, []);
+    await assert.rejects(probe('offscreen'), /offscreen.*39,956.*390x844/);
+    const blocked = await probe('covered');
+    assert.match(blocked.covered[0], /under div\.obstruction/);
+  });
+
   test('resting the mouse on a step shows its bubble, leaving hides it, and after a click it stays open', async () => {
     if (lookup.error) throw lookup.error;
     const url = await overviewFile();

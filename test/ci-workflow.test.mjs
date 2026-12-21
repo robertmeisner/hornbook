@@ -55,10 +55,10 @@ test('smoke follows the suite even on failure unless cancelled', () => {
 
 // DH-1041: a moving tag would let an upstream change run on the paid runners, so each action names a commit object with
 // the version in a comment (peel each tag with `git ls-remote <repo> 'refs/tags/vN^{}'`). DH-2428: v5 or later runs on Node 24.
-test('both action steps name a 40-hex commit with a version of v5 or later in a comment', () => {
+test('all action steps name a 40-hex commit with a version of v5 or later in a comment', () => {
   const uses = fs.readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
     .split(/\r?\n/).filter((line) => line.trimStart().startsWith('- uses:'));
-  assert.deepEqual(uses.map((line) => line.trim().split('@')[0]), ['- uses: actions/checkout', '- uses: actions/setup-node']);
+  assert.deepEqual(uses.map((line) => line.trim().split('@')[0]), ['- uses: actions/checkout', '- uses: actions/setup-node', '- uses: actions/setup-go']);
   for (const line of uses) {
     const m = line.trim().match(/^- uses: actions\/[a-z-]+@[0-9a-f]{40} # v(\d+)\.\d+\.\d+$/);
     assert.ok(m && Number(m[1]) >= 5, `not a 40-hex pin with a v5 or later comment: ${line}`);
@@ -87,13 +87,18 @@ test('each runner runs the preparation script unconditionally, after setup-node 
   assert.equal(at(/^ {8}run: npm test$/m), probe + 1);
 });
 
-test('only Linux prepares the browser sandbox between Node setup and preparation', () => {
+test('every runner sets up Go after Node, then only Linux prepares the browser sandbox before preparation', () => {
   const steps = jobs.split(/^ {6}- /m).slice(1);
-  assert.equal(steps.length, 7);
+  assert.equal(steps.length, 8);
   assert.match(steps[0], /^uses: actions\/checkout@.*\n        with:\n          fetch-depth: 0\n$/);
   assert.match(steps[1], /^uses: actions\/setup-node@.*\n        with:\n          node-version: 24\n$/);
-  assert.match(steps[2], /^name: .*\n        if: runner\.os == 'Linux'\n        run: sudo sysctl -w kernel\.apparmor_restrict_unprivileged_userns=0\n$/);
-  assert.match(steps[3], /^        run: node scripts\/ci-prepare\.mjs$/m);
+  assert.equal(steps[2], `uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+`);
+  assert.match(steps[3], /^name: .*\n        if: runner\.os == 'Linux'\n        run: sudo sysctl -w kernel\.apparmor_restrict_unprivileged_userns=0\n$/);
+  assert.match(steps[4], /^        run: node scripts\/ci-prepare\.mjs$/m);
 });
 
 test('the fresh-clone reproduction runs the same preparation unless --no-prepare is given, then npm test', () => {

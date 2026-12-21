@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import expected from '../package.json' with { type: 'json' };
@@ -77,7 +78,33 @@ function exercise(target, fault, stage, count) {
     ]),
   ];
   assert.deepEqual(calls, expectedCalls.slice(0, count).map(call => [...call, undefined, tmp]));
+  return path.dirname(tmp);
 }
+
+test('Windows archive probes use the filesystem case of the temporary base', t => {
+  const parent = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'hb-case-'));
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const base = path.join(parent, 'Temp');
+  const alias = path.join(parent, 'temp');
+  fs.mkdirSync(base);
+  t.mock.method(os, 'tmpdir', () => alias);
+  if (process.platform !== 'win32') {
+    // Model Windows case lookup even on a case-sensitive filesystem.
+    fs.mkdirSync(alias, { recursive: true });
+    t.mock.method(fs.realpathSync, 'native', input => {
+      assert.equal(input, alias);
+      return base;
+    });
+  }
+  assert.equal(exercise('windows-x64', null, null, 8), base);
+});
+
+test('archive refuses a temporary base inside the checkout', t => {
+  t.mock.method(os, 'tmpdir', () => import.meta.dirname);
+  for (const platform of ['win32', 'linux']) {
+    assert.equal(archiveSmoke(assert.fail, platform, 'x64'), 'workspace');
+  }
+});
 
 for (const target of Object.keys(targets)) {
   test('native archive parity on ' + target, () => exercise(target, null, null, 8));

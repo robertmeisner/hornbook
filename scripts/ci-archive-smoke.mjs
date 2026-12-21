@@ -35,7 +35,7 @@ export function archiveSmoke(spawn = spawnSync, platform = process.platform, arc
   try {
     if (!['linux-x64', 'windows-x64', 'darwin-arm64'].includes(target)) return stage;
     stage = 'workspace';
-    const base = fs.realpathSync(os.tmpdir());
+    const base = platform === 'win32' ? fs.realpathSync.native(os.tmpdir()) : fs.realpathSync(os.tmpdir());
     const relative = path.relative(root, base);
     if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)) return stage;
     tmp = fs.mkdtempSync(path.join(base, 'hb-archive-'));

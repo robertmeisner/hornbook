@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { release, formatRelease } from '../src/release.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+
+const actor = 'codex:release-test';
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
+const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const write = (file, data) => fs.writeFileSync(file, JSON.stringify(data));
+
+function stopped(pid) {
+  try {
+    process.kill(pid, 0);
+    return process.platform === 'linux' && /^[ZX]/.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1]);
+  } catch (e) {
+    if (['ESRCH', 'ENOENT'].includes(e.code)) return true;
+    throw e;
+  }
+}
+
+for (const stage of ['checks', 'after', 'unresolved']) test(`${stage}: release timeout accounts for the descendant before cleanup`, async t => {
+  const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-release-tree-'));
+  const p = path.join(tmp, 'work'), bare = path.join(tmp, 'origin.git');
+  const ready = path.join(tmp, 'ready'), helper = path.join(tmp, 'helper.mjs'), token = randomUUID();
+  const active = path.join(p, '.hornbook/active.json'), manifest = path.join(p, 'hornbook.json');
+  const injected = stage === 'unresolved';
+  t.after(async () => {
+    // Only the helper with this private stop file responds. Never signal a recorded PID.
+    fs.writeFileSync(ready + '.stop', '');
+    if (fs.existsSync(ready)) {
+      const { pid } = read(ready);
+      for (let n = 0; n < 500 && !stopped(pid); n++) await delay(20);
+      assert.ok(stopped(pid), 'finite helper still running after fallback');
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+  fs.writeFileSync(helper, `import fs from 'node:fs';
+const [ready, token] = process.argv.slice(2);
+setTimeout(() => { fs.writeFileSync(ready + '.expired', ''); process.exit(2); }, 8000);
+setInterval(() => { if (fs.existsSync(ready + '.stop')) process.exit(3); }, 20);
+console.log('helper started');
+fs.writeFileSync(ready, JSON.stringify({ token, pid: process.pid }));
+`);
+  const command = `node "${helper}" "${ready}" ${token}`;
+  fs.mkdirSync(path.dirname(active), { recursive: true });
+  write(active, { release: 'tree-1.0.0' });
+  write(manifest, { name: 'tree', version: '1.0.0', components: {}, checkLimitSeconds: 1,
+    integration: { allow: [{ target: 'main', actors: [actor] }] },
+    release: stage === 'after' ? { after: [command, 'node -e "process.exit(4)"'] } : { checks: { slow: command } } });
+  git(p, 'init', '-q', '-b', 'main');
+  for (const [k, v] of Object.entries({ 'maintenance.auto': 'false', 'gc.auto': '0', 'user.name': 'test', 'user.email': 'test@invalid' })) git(p, 'config', k, v);
+  git(p, 'add', '.');
+  git(p, 'commit', '-qm', 'initial');
+  git(tmp, 'clone', '-q', '--bare', p, bare);
+  git(p, 'remote', 'add', 'origin', bare);
+  const initial = git(p, 'rev-parse', 'HEAD');
+  let rollback = 0, goneAtRollback;
+  const io = {
+    integration: () => 'main',
+    upgrade() {
+      write(active, { release: 'tree-1.0.1' });
+      write(manifest, { ...read(manifest), version: '1.0.1' });
+      return { activated: true, release: 'tree-1.0.1', setup: {} };
+    },
+    rollback() {
+      rollback++;
+      goneAtRollback = !injected && stopped(read(ready).pid);
+    },
+  };
+  if (injected) io.check = () => ({ ok: false, timedOut: true, shutdownUnresolved: true, output: 'root exited, descendant alive' });
+  const steps = await release(p, { actor, io });
+  const report = formatRelease(steps);
+  assert.match(report, /ran past its limit of 1 s/);
+  if (!injected) {
+    assert.ok(fs.existsSync(ready), 'missing startup handshake');
+    const identity = read(ready);
+    assert.equal(identity.token, token);
+    assert.ok(Number.isSafeInteger(identity.pid) && identity.pid > 0);
+    const gone = stopped(identity.pid);
+    t.diagnostic(`${stage} helper ${identity.pid} matched token, stopped before fallback: ${gone}`);
+    assert.ok(gone, 'identified helper survived timeout');
+    assert.ok(!fs.existsSync(ready + '.expired'), 'helper reached self-exit');
+    assert.match(report, /helper started/);
+  }
+  assert.equal(rollback, stage === 'checks' ? 1 : 0, report);
+  if (stage === 'checks') assert.equal(goneAtRollback, true);
+  if (injected) assert.match(report, /shutdown unresolved[\s\S]*rollback.*blocked[\s\S]*after.*shutdown.*hb rollback --to tree-1\.0\.0/i);
+  const head = git(p, 'rev-parse', 'HEAD');
+  if (stage === 'after') {
+    assert.notEqual(head, initial);
+    assert.match(report, /not run: node -e .*no claimed task branch was refreshed; the pushed release stays/);
+  } else assert.equal(head, initial);
+  assert.equal(git(bare, 'rev-parse', 'main'), head);
+  const version = stage === 'checks' ? '1.0.0' : '1.0.1';
+  assert.equal(read(active).release, 'tree-' + version);
+  assert.equal(read(manifest).version, version);
+});

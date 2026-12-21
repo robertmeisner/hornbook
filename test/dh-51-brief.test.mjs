@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { STATUSES } from '../components/backlog/lib/format.mjs';
 import { briefOf } from '../components/backlog/task.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { brief, briefText } from '../src/brief.mjs';
+import { brief, briefText, toRecordOf } from '../src/brief.mjs';
 import {
   advance, clone, commitOnTaskBranch, git, ledgerTip, link, makeProject, makeReady, refine, run, setup, snapshot,
   task, taskPath, tmp, writeJsonFile,
@@ -921,6 +921,29 @@ test('an adjudication disappears when inspected or named by any receipt', () => 
   const confirmed = brief(project, options);
   assert.deepEqual(confirmed.runs.toRecord, []);
   assert.match(briefText(confirmed), /runs to record\nnone/);
+});
+
+test('Windows ENOENT on a proposal distinguishes a broken run folder from missing work', (t) => {
+  const project = tmp();
+  const runs = path.join(project, 'artifacts', 'runs');
+  fs.mkdirSync(path.join(runs, 'empty'), { recursive: true });
+  fs.mkdirSync(path.join(runs, 'ready'));
+  fs.writeFileSync(path.join(runs, 'ready', 'proposal.json'), '{}');
+  fs.writeFileSync(path.join(runs, 'blocked'), 'not a directory');
+  const stat = fs.statSync;
+  t.mock.method(fs, 'statSync', (file, options) => {
+    if (file === path.join(runs, 'blocked', 'proposal.json')) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    if (file === path.join(runs, 'denied', 'proposal.json')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    return stat(file, options);
+  });
+  const listing = ['blocked', 'empty', 'absent', 'denied', 'ready', 'task'].map((id) => ({
+    id, status: 'completed', workflow_name: id === 'task' ? 'hornbook-task' : 'hornbook-adjudicate',
+    transcript_path: path.join(project, 'logs', 'run.jsonl'),
+  }));
+  const { entries, unavailable } = toRecordOf({ project, listing, backlog: {} });
+  assert.deepEqual(entries.map(({ run }) => run), ['ready', 'task']);
+  assert.match(unavailable[0], /^adjudication blocked: ENOTDIR/);
+  assert.deepEqual(unavailable.slice(1), ['adjudication denied: EACCES']);
 });
 
 test('an unreadable adjudication is reported while other runs remain visible', () => {

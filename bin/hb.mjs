@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { builderIdentity, startEnv, versionLine } from '../src/identity.mjs';
 import { hbOrigin, originLine } from '../src/cli-origin.mjs';
 import { STATE_DIRS, stateName, statePath } from '../src/names.mjs';
-import { exists } from '../src/util.mjs';
+import { exists, readJson } from '../src/util.mjs';
 import { HELP, EXAMPLE, WAKE_HELP } from '../src/help-text.mjs';
 import { guardActor, guardProject, withLocalGit } from './hb-gates.mjs';
 
@@ -470,7 +470,11 @@ function validateOptions() {
 // `hb --version` prints one line before any command dispatch; `hb version` keeps its JSON. A help request comes first.
 // `hb help <command>` asks the same as `hb <command> --help`; `hb help task <command>` asks the task script.
 const asked = opts.help || cmd === 'help';
-const main = cmd && !asked ? await import('./hb-main.mjs') : null;
+// A plain Windows version probe needs one fresh identity for both orientation and output.
+const versionProbe = process.env.HB_VERSION_PROBE === '1' && process.argv.length === 3 && cmd === 'version';
+let probeBuilder;
+const probeIdentity = async () => probeBuilder ??= builderIdentity({ writeCache: false, probe: true });
+const main = cmd && !asked && !versionProbe ? await import('./hb-main.mjs') : null;
 if (main && opts.startup !== undefined) {
   try {
     if (cmd !== 'pump' || !opts.continuous || !opts.startup || Object.keys(opts).some(k => !['continuous', 'project', 'startup'].includes(k)))
@@ -484,12 +488,13 @@ if (main) await main.beforeProject(cmd, args, opts);
 if (!plainHelp && !metricsRead) guardProject(project, opts.project !== undefined || !globalCommand, cmd === 'uninstall' && (opts['remove-records'] || (opts.all && opts.yes)));
 let invocationGate;
 if (!metricsRead) {
-  if (!cmd || opts.version || cmd === 'trust') withLocalGit(() => guardActor(project, cmd, process.argv.slice(2)));
+  if ((versionProbe && !exists(statePath(project, 'active.json'))) || !cmd || opts.version || cmd === 'trust') withLocalGit(() => guardActor(project, cmd, process.argv.slice(2)));
   else {
     const { guardStagedGitContext, guardStagedWorkflow, orientationGate, noHarnessProject } = await import('./hb-project.mjs');
     const staged = !globalCommand && !opts.help;
     if (staged) guardStagedGitContext();
-    invocationGate = orientationGate(project, cmd, args, opts, process.argv.slice(2), noHarnessProject(project));
+    invocationGate = orientationGate(project, cmd, args, opts, process.argv.slice(2), noHarnessProject(project), versionProbe ? probeIdentity : undefined);
+    if (versionProbe) await invocationGate;
     if (staged) {
       const projects = cmd === 'ui' && namedProjects.length ? namedProjects.map((dir) => path.resolve(dir)) : [project];
       const writesRefs = cmd === 'deliver' || (cmd === 'lane' && args[0] === 'land') || (cmd === 'clean' && opts.yes) || (cmd === 'uninstall' && opts.all && opts.yes);
@@ -500,11 +505,14 @@ if (!metricsRead) {
 }
 
 if (!main) {
-  if (!asked && opts.version) {
+  if (versionProbe || (!asked && opts.version)) {
     try {
       validateOptions();
       if (opts['ignore-unreadable-runs']) throw new Error('--ignore-unreadable-runs applies only to hb apply, upgrade, install, activate and rollback');
-      printVersion();
+      if (versionProbe) {
+        const activeHarness = readJson(statePath(project, 'active.json'), { release: null }).release;
+        console.log(JSON.stringify({ builder: await probeIdentity(), activeHarness }, null, 2));
+      } else printVersion();
     } catch (err) {
       console.error(`hb: ${err.message}`);
       process.exitCode = err.exitCode ?? 1;

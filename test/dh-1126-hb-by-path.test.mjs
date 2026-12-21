@@ -86,15 +86,18 @@ test('the Windows probe passes the working-directory lookup restriction to the s
     platform: 'win32',
     systemRoot: 'C:\\Windows',
     runCommand(file, args, options) {
-      calls.push({ file, args, env: options.env });
+      calls.push({ file, args, env: options.env, input: options.input });
       if (file.endsWith('where.exe')) return { ok: true, stdout: shim };
       return { ok: true, stdout: JSON.stringify({ builder: { version: '0.0.1', fingerprint: 'other' } }) };
     },
   });
-  assert.deepEqual(calls.map(({ file, args }) => [file, args]), [
-    ['C:\\Windows\\System32\\where.exe', ['$PATH:hb']],
-    ['C:\\Windows\\System32\\cmd.exe', ['/d', '/s', '/c', '""%HB_CLI%" version"']],
+  assert.deepEqual(calls.map(c => c.file), [
+    'C:\\Windows\\System32\\where.exe',
+    'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
   ]);
+  assert.deepEqual(calls[0].args, ['$PATH:hb']);
+  assert.equal(calls[1].env.ComSpec, 'C:\\Windows\\System32\\cmd.exe');
+  assert.deepEqual(JSON.parse(calls[1].input).args, ['/d', '/s', '/c', '""%HB_CLI%" version"']);
   assert.equal(calls[1].env.HB_CLI, shim);
   assert.equal(calls[1].env.NoDefaultCurrentDirectoryInExePath, '1');
   assert.equal(calls[1].env.PATH, env.PATH);

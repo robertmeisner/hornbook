@@ -17,9 +17,8 @@ export const HARNESS_GITIGNORE = 'build/\nreleases/\nui.json\nui-page.json\nui-d
 export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 // Line endings are normalized because core.autocrlf rewrites bytes on checkout.
-export function hashFile(file) {
-  return sha256(fs.readFileSync(file).toString('latin1').replace(/\r\n/g, '\n'));
-}
+export const hashBytes = bytes => sha256(bytes.toString('latin1').replace(/\r\n/g, '\n'));
+export const hashFile = file => hashBytes(fs.readFileSync(file));
 
 export const exists = (p) => fs.existsSync(p);
 

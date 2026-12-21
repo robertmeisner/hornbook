@@ -26,7 +26,7 @@ export function cliInvocation(command, { platform = process.platform, env = proc
 export const CLI_TIMEOUT_MS = 5000;
 
 // The hb on PATH, read from its `version` JSON.
-export function cliIdentity(env, timeout, { platform = process.platform, systemRoot = process.env.SystemRoot, runCommand = run } = {}) {
+export function cliIdentity(env, timeout, { platform = process.platform, systemRoot = process.env.SystemRoot, runCommand = run, now = Date.now } = {}) {
   const windows = platform === 'win32';
   let command;
   let probeEnv = env;
@@ -54,8 +54,21 @@ export function cliIdentity(env, timeout, { platform = process.platform, systemR
   const invocation = cliInvocation(command, { platform, env: probeEnv });
   let result;
   // A probe whose temporary output cannot be written is unknown, never a reason to fail the command that asked.
-  try { result = runCommand(invocation.file, invocation.args, { allowFail: true, timeout, windowsVerbatimArguments: invocation.windowsVerbatimArguments, env: invocation.env ?? probeEnv }); }
-  catch { return { state: 'unverified', command }; }
+  try {
+    if (windows) {
+      timeout ??= CLI_TIMEOUT_MS;
+      if (!Number.isSafeInteger(timeout) || timeout <= 0) return { state: 'unverified', command };
+      // The watchdog bounds PowerShell startup too. Closing its job ends cmd and the worker together.
+      const shell = path.win32.join(systemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
+      const script = fs.readFileSync(path.join(builderRoot, 'src/release-job.ps1'), 'utf8');
+      const encoded = Buffer.from(script, 'utf16le').toString('base64');
+      const input = JSON.stringify({ args: invocation.args, deadline: now() + timeout, ready: env.HB_TEST_READY_FILE });
+      result = runCommand(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+        { allowFail: true, timeout, input, env: { ...invocation.env, HB_VERSION_PROBE: '1' } });
+    } else {
+      result = runCommand(invocation.file, invocation.args, { allowFail: true, timeout, env: probeEnv });
+    }
+  } catch { return { state: 'unverified', command }; }
   let builder;
   try { builder = JSON.parse(result.stdout).builder; } catch { /* unreadable identity */ }
   if (!result.ok || typeof builder?.version !== 'string' || typeof builder?.fingerprint !== 'string') return { state: 'unverified', command };

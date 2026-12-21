@@ -25,18 +25,23 @@ const RELEASE_WAY_OUT = new Set(['apply', 'upgrade', 'install', 'activate', 'rol
 // Gate 1 lets a project behind this hb keep working with a notice. An older hb or a checkout missing its integration
 // branch's release made by this hb still refuses. Gate 2 advises on reads and refuses writes until an agent session
 // runs hb start on this hb and release. The command also updates the user store's project list (hb projects).
-export function orientationGate(projectDir, name, rest, flags, called = process.argv.slice(2), personOnly = false) {
-  return withLocalGit(() => localOrientationGate(projectDir, name, rest, flags, called, personOnly), name === 'startup');
+export function orientationGate(projectDir, name, rest, flags, called = process.argv.slice(2), personOnly = false, probeIdentity) {
+  return withLocalGit(() => localOrientationGate(projectDir, name, rest, flags, called, personOnly, undefined, probeIdentity), name === 'startup');
 }
 
-export function localOrientationGate(projectDir, name, rest, flags, called, personOnly, metricProject) {
+export function localOrientationGate(projectDir, name, rest, flags, called, personOnly, metricProject, probeIdentity) {
   const session = guardActor(projectDir, name, called);
   if (personOnly) return;
   let active;
   try { active = metricProject ? metricProject.active : readActive(projectDir); } catch { return; }
   if (!active?.release) return;
   // Version and help only read the identity cache (DH-2260); startup never writes it either.
-  const me = metricProject ? metricProject.identity() : thisHb({ writeCache: !['startup', 'version', 'help'].includes(name) && !flags.help });
+  const finish = me => checkOrientation(projectDir, name, rest, flags, session, active, metricProject, me);
+  if (probeIdentity) return probeIdentity().then(me => withLocalGit(() => finish(me)));
+  return finish(metricProject ? metricProject.identity() : thisHb({ writeCache: !['startup', 'version', 'help'].includes(name) && !flags.help }));
+}
+
+function checkOrientation(projectDir, name, rest, flags, session, active, metricProject, me) {
   if (!metricProject && name !== 'startup') {
     const listError = touchProject(projectDir, { me });
     if (listError) console.error(`hb: ${listError}; the command goes on`);

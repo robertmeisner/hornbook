@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { storeDir } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const root = path.join(TEST_TMP, 'builder');
@@ -30,12 +31,33 @@ test('each cold identity reads every tree input once and preserves release evide
   fs.writeFileSync(file('docs/guide.md'), Buffer.from([255, 0, 13, 10, 128]));
   const { builderIdentity } = await import(pathToFileURL(file('src/identity.mjs')));
   const observed = {}, expected = {};
-  function check(state, revision = null, ids = null) {
+  async function check(state, revision = null, ids = null) {
     const builder = state === 'untracked' ? [...code, 'src/extra.mjs'] : code;
     const host = [...builder, ...libs];
     const source = [...host, 'docs/guide.md'];
     const reads = observed[state] = {};
     expected[state] = Object.fromEntries(source.map(name => [name, 1]));
+    const cache = path.join(storeDir(), 'identity-cache.json');
+    async function probe(kind, count) {
+      const worker = await import(pathToFileURL(file('src/identity.mjs')) + '?' + state + kind);
+      const before = fs.existsSync(cache) ? fs.readFileSync(cache) : null;
+      const read = fs.promises.readFile;
+      let active = 0, peak = 0;
+      const names = [];
+      fs.promises.readFile = async (name, ...args) => {
+        names.push(path.relative(root, name).split(path.sep).join('/'));
+        peak = Math.max(peak, ++active);
+        try { return await read(name, ...args); } finally { active--; }
+      };
+      let result;
+      try { result = await worker.builderIdentity({ writeCache: false, probe: true }); }
+      finally { fs.promises.readFile = read; }
+      assert.equal(peak, count, state + ' ' + kind + ' concurrent probe reads');
+      assert.deepEqual(names.sort(), count ? source.toSorted() : []);
+      assert.deepEqual(fs.existsSync(cache) ? fs.readFileSync(cache) : null, before);
+      return result;
+    }
+    const cold = await probe('miss', 4);
     const read = fs.readFileSync;
     fs.readFileSync = (name, options) => {
       if (!options) {
@@ -52,19 +74,21 @@ test('each cold identity reads every tree input once and preserves release evide
       fingerprint: referenceTree(builder), hostFingerprint: referenceTree(host),
       revision, sourceContent, source: ids ? `git:${hash(ids)}` : `files:${sourceContent}`,
     }, state);
+    assert.deepEqual(cold, identity);
+    assert.deepEqual(await probe('hit', 0), identity);
     return identity;
   }
 
-  check('unpacked');
+  await check('unpacked');
   git('init', '-q', '-b', 'main');
   git('add', '-A');
   git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture');
   const ids = git('rev-parse', 'HEAD:bin', 'HEAD:src', 'HEAD:package.json', 'HEAD:components', 'HEAD:docs/guide.md');
-  const clean = check('clean', git('rev-parse', 'HEAD').trim(), ids);
+  const clean = await check('clean', git('rev-parse', 'HEAD').trim(), ids);
   fs.appendFileSync(file('bin/hb.mjs'), '\r\n// changed\r\n');
-  assert.notEqual(check('modified').fingerprint, clean.fingerprint);
+  assert.notEqual((await check('modified')).fingerprint, clean.fingerprint);
   git('restore', 'bin/hb.mjs');
   fs.writeFileSync(file('src/extra.mjs'), '// untracked');
-  check('untracked', null, ids);
+  await check('untracked', null, ids);
   assert.deepEqual(observed, expected);
 });

@@ -548,6 +548,7 @@ test('a failing check setup leaves the deferred fix round retryable', () => {
   reviewed(cwd, 2, 'approve');
   writeJson(setup, ['node', '-e', 'process.exit(3)']);
   assert.equal(route(cwd, 2).status, 1);
+  assert.equal(readJson(path.join(art(cwd), 'post-fix/1/check-setup.json')).exitCode, 3);
   assert.ok(fs.existsSync(path.join(art(cwd), 'post-fix/1/check-setup.log')));
   writeJson(setup, ['node', '-e', '']);
   assert.equal(ok(route(cwd, 2)).stdout, 'skip\n');

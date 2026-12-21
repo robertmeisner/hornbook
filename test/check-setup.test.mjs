@@ -266,13 +266,13 @@ test('DH-870 controlled checks, reuse and baseline records keep their literal by
 // DH-872: replay the real two-command node bodies after their own interrupted check.
 const retryGate = process.env.HB_GATE ?? path.join(root, 'components/workflows/.shared/gate.mjs');
 const retryCaller = (node) => ({ WORKFLOW_ID: 'dh872-fixture', ARCHON_NODE_EXECUTION: JSON.stringify({ runId: 'dh872-fixture', path: node }) });
-function retryFixture(t) {
+function retryFixture(t, nodeArgs = []) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-post-fix-retry-'));
   const repo = path.join(dir, 'repo'), out = path.join(repo, 'art'), shared = path.join(repo, '.archon/workflows/hornbook/.shared');
   fs.mkdirSync(shared, { recursive: true }); fs.mkdirSync(out);
   // The check writes `done` after `ready` is complete, so a reader waiting for `done` never sees a partial `ready` (DH-1678).
   const ready = path.join(dir, 'ready'), done = path.join(dir, 'ready.done'), resume = path.join(dir, 'resume'), order = path.join(dir, 'order');
-  const run = (args, node, input = '') => spawnSync(process.execPath, [retryGate, ...args], { cwd: repo, env: { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', ...retryCaller(node) }, input, encoding: 'utf8', windowsHide: true });
+  const run = (args, node, input = '') => spawnSync(process.execPath, [...nodeArgs, retryGate, ...args], { cwd: repo, env: { ...process.env, HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0', ...retryCaller(node) }, input, encoding: 'utf8', windowsHide: true });
   const git = (...a) => { const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8', windowsHide: true }); assert.equal(r.status, 0, r.stderr); return r.stdout.trim(); };
   git('init', '-q', '-b', 'main'); git('config', 'user.name', 't'); git('config', 'user.email', 't@t');
   fs.writeFileSync(path.join(repo, '.git/info/exclude'), 'art/\n.archon/\n');
@@ -380,6 +380,109 @@ for (const mode of ['deferred', 'last']) test('interrupted post-fix '+mode+' who
   assert.equal(r.run(['approved', r.out], 'approved').status, 0);
 });
 
+
+test('deferred setup retry requires a controlled failure when the owner start is unavailable', { skip: process.platform !== 'linux' }, (t) => {
+  const hideStart = `import fs from 'node:fs';
+    const read = fs.readFileSync;
+    fs.readFileSync = (file, ...args) => {
+      if (file === '/proc/' + process.pid + '/stat') throw new Error('start unavailable');
+      return read(file, ...args);
+    };`;
+  const r = retryFixture(t, ['--import', 'data:text/javascript,' + encodeURIComponent(hideStart)]);
+  r.prepare('deferred');
+  fs.writeFileSync(r.resume, '');
+  const config = path.join(r.shared, 'check-setup.json');
+  const fail = ['node', '-e', `process.argv[2]='setup';require('./check.cjs');process.exit(3)`];
+  json(config, fail);
+  const failed = r.body('deferred');
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stderr, /FAIL setup/);
+  const snapshot = () => fs.readdirSync(r.post).map(name => [name, fs.readFileSync(path.join(r.post, name))]);
+  const original = snapshot(), attempt = JSON.parse(fs.readFileSync(path.join(r.post, 'attempt.json')));
+  assert.equal(attempt.owner.start, null);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(r.post, 'check-setup.json'))).exitCode, 3);
+  json(config, ['node', 'check.cjs', 'setup']);
+  const refuse = (label, run = () => r.body('deferred')) => {
+    const before = snapshot();
+    assert.equal(run().status, 1, label);
+    assert.deepEqual(snapshot(), before, label);
+    assert.equal(fs.readFileSync(r.order, 'utf8'), 'setup\n', label);
+  };
+  const { setupFailure, ...legacy } = attempt;
+  for (const [label, value] of [
+    ['legacy null owner', legacy],
+    ['invalid proof', { ...attempt, setupFailure: true }],
+    ['live owner', { ...attempt, owner: processIdentity(process.pid) }],
+    ['unknown supervisor', { ...attempt, supervisor: { pid: process.pid, start: null } }],
+    ['wrong run', { ...attempt, context: { ...attempt.context, run: 'other' } }],
+  ]) {
+    json(path.join(r.post, 'attempt.json'), value);
+    refuse(label);
+  }
+  for (const [name, bytes] of original) fs.writeFileSync(path.join(r.post, name), bytes);
+  for (const [name, bytes] of original.filter(([name]) => name.startsWith('check-setup'))) {
+    fs.appendFileSync(path.join(r.post, name), ' ');
+    refuse('altered ' + name);
+    fs.writeFileSync(path.join(r.post, name), bytes);
+  }
+  refuse('stale node', () => r.run(['fix-route', r.out, '2'], 'save-review-r3'));
+  refuse('changed review', () => r.body('deferred', r.approve.replace('[]', '[{"id":"F2","text":"changed"}]')));
+  refuse('approval before checks', () => r.run(['approved', r.out], 'approved'));
+  const retry = r.body('deferred');
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.equal(retry.stdout, 'skip\n');
+  assert.equal(fs.readFileSync(r.order, 'utf8'), 'setup\nsetup\nfirst\nsecond\n');
+  const archive = fs.readdirSync(path.dirname(r.post)).find(name => name.startsWith('1.interrupted-'));
+  for (const [name, bytes] of original) assert.deepEqual(fs.readFileSync(path.join(r.post, '..', archive, name)), bytes);
+  assert.equal(r.run(['approved', r.out], 'approved').status, 0);
+});
+
+// Model a Windows setup that has exited with both pipes closed. The worker's helper has already exited too.
+for (const orphan of [true, false]) test('Windows deferred setup with ' + (orphan ? 'an orphan worker' : 'an empty corrected argument'), { skip: process.platform !== 'linux' }, (t) => {
+  const preload = `import cp from 'node:child_process';
+    import { syncBuiltinESMExports } from 'node:module';
+    import fs from 'node:fs';
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    process.env.SystemRoot = 'C:\\\\Windows';
+    const original = cp.spawnSync;
+    cp.spawnSync = function spawnSync(cmd, args, opts) {
+      if (!cmd.endsWith('powershell.exe')) {
+        opts = { ...opts, windowsHide: true };
+        return original.call(this, cmd, args, opts);
+      }
+      const script = args.at(-1);
+      if (!cmd.endsWith('System32/WindowsPowerShell/v1.0/powershell.exe') ||
+        !opts.timeout || !opts.maxBuffer || !script.includes('Win32_Process')) throw new Error('unexpected probe');
+      const rows = [[process.pid, 1, 100], [900001, process.pid, 120]];
+      if (${orphan}) rows.push([900002, 900003, 110]);
+      fs.writeFileSync('art/probed', 'yes');
+      return { pid: 900001, status: 0, stderr: '', stdout: script.includes('WHERE ParentProcessId=') ? 'ended' : JSON.stringify(rows) };
+    };
+    syncBuiltinESMExports();`;
+  const r = retryFixture(t, ['--import', 'data:text/javascript,' + encodeURIComponent(preload)]);
+  json(path.join(r.shared, 'checks.json'), { first: ['node', 'check.cjs', 'first'], second: ['node', 'check.cjs', 'second'] });
+  r.prepare('deferred');
+  fs.writeFileSync(r.resume, '');
+  const config = path.join(r.shared, 'check-setup.json');
+  json(config, ['node', '-e', "process.argv[2]='setup';require('./check.cjs');process.exit(3)"]);
+  const failed = r.body('deferred');
+  assert.match(failed.stderr, /FAIL setup/);
+  assert.equal(fs.readFileSync(path.join(r.out, 'probed'), 'utf8'), 'yes');
+  const snapshot = () => fs.readdirSync(r.post).map(name => [name, fs.readFileSync(path.join(r.post, name))]);
+  const before = snapshot();
+  json(config, orphan ? ['node', 'check.cjs', 'setup'] : ['node', '-e', '']);
+  const retry = r.body('deferred');
+  if (orphan) {
+    assert.equal(retry.status, 1, retry.stdout);
+    assert.deepEqual(snapshot(), before);
+    assert.equal(fs.readFileSync(r.order, 'utf8'), 'setup\n');
+  } else {
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.equal(retry.stdout, 'skip\n');
+    assert.equal(fs.readFileSync(r.order, 'utf8'), 'setup\nfirst\nsecond\n');
+    assert.equal(r.run(['approved', r.out], 'approved').status, 0);
+  }
+});
 
 test('interrupted post-fix refuses unsafe replay without rewriting evidence or running checks', { skip: process.platform !== 'linux', timeout: 120000 }, async (t) => {
   const r = retryFixture(t);

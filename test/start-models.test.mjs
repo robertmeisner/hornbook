@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { modelPlanLines } from '../src/start-models.mjs';
 import { hashFile, treeHash, walk, writeFile, writeJson } from '../src/util.mjs';
 import { fixtures } from './backlog-helpers.mjs';
 import { variant } from './profile-run-fixture.mjs';
@@ -89,4 +90,34 @@ test('hb start says the plan is unavailable when the release cannot give one, an
 test('the guide has the agent say its model and the plan first, with an explicit choice over the default', () => {
   const rule = fs.readFileSync(GUIDE, 'utf8').split('\n').find((l) => l.startsWith('**Say which models.**')) ?? '';
   for (const part of [/first message/, /new batch/, /change before switching/, /mismatch/, /unknown/, /never .*(?:account|key)/i, /`--profile`.* wins over /, /alias/, /Example: .*You chose `claude-subscription`, not the default `codex-builds`/]) assert.match(rule, part);
+});
+
+test('a release that cannot select a profile shows its own steps, and names what it does not record', () => {
+  const lines = modelPlanLines(released({ profiles: { mixed: MIXED }, runtime: 'roster-only', models: { 'harness-task': { implement: { provider: 'claude', model: 'claude-opus-5-6' } } } }));
+  assert.deepEqual(lines.slice(0, 3), [
+    'model plan (release fx-1.0.0; the default, not confirmed by a run): no provider profile',
+    '  build: claude claude-opus-5-6, effort not recorded',
+    '  review: model not recorded',
+  ]);
+});
+
+test('every unreadable case is one plain line that names no folder and never the generic manifest model', () => {
+  const rewrite = (dir, edit) => {
+    const file = path.join(dir, 'release.json');
+    writeJson(file, edit(JSON.parse(fs.readFileSync(file, 'utf8'))));
+  };
+  const cases = [
+    [released(), /records no model per step/],
+    [released({ profiles: { mixed: MIXED }, change: (dir) => rewrite(dir, (r) => ({ ...r, providerProfiles: { ...r.providerProfiles, failover: true } })) }), /provider profiles of release fx-1\.0\.0 cannot be verified/],
+    [released({ change: (dir) => fs.rmSync(dir, { recursive: true }) }), /not in this checkout/],
+    [released({ change: (dir) => fs.writeFileSync(path.join(dir, '../../active.json'), '{') }), /cannot be read/],
+    [released({ change: (dir) => writeJson(path.join(dir, '../../active.json'), {}) }), /no active release/],
+  ];
+  for (const [project, why] of cases) {
+    const lines = modelPlanLines(project);
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /^model plan: unavailable \(/);
+    assert.match(lines[0], why);
+    assert.ok(!lines[0].includes(TEST_TMP) && !lines[0].includes('stale-generic'), lines[0]);
+  }
 });

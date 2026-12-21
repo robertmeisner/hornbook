@@ -7,10 +7,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixtures, git, task, tmp } from './backlog-helpers.mjs';
-import { standInBin } from './bench-replay-standins.mjs';
+import { replayEnv } from './bench-replay-standins.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 import runtimeFakes from './runtime-fakes.cjs';
-
-Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TIERS = { checkTiers: { full: { test: 'node run-all.mjs' }, singleTest: ['node', '{test}'] } };
@@ -24,8 +23,6 @@ const ADD_FIX = 'export const add = (a, b) => a + b;\n';
 const MUL_TEST = check("import { mul } from '../src/mul.mjs';\nassert.equal(mul(2, 3), 6);");
 // The held-back files: one the accepted change adds, one it changes.
 const HELD = ['test/add.test.mjs', 'test/mul.test.mjs'];
-
-import { placeStandIn } from './stand-in-binary.mjs';
 
 function commit(project, files) {
   for (const [f, text] of Object.entries(files)) {
@@ -58,11 +55,6 @@ const fixture = () => shared ??= (() => {
   return { project, baseline, two: setOf(['DH-1', 'DH-2']), three: setOf(['DH-1', 'DH-2', 'DH-3']) };
 })();
 
-// The stand-ins start with `#!/usr/bin/env node`; under Bun process.execPath is Bun, whose folder holds no node.
-function replayEnv(parent = process.env, claude = true) {
-  const PATH = [standInBin(claude), path.dirname(runtimeFakes.nodeProgram()), '/usr/bin', '/bin'].join(path.delimiter);
-  return { ...parent, PATH, HOME: tmp(), HB_CLAUDE_CONFIG_DIR: tmp(), HB_FETCH_WINDOW: '0' };
-}
 function hb(args, { out = tmp(), env = replayEnv(), fix = { harness: { 'src/add.mjs': ADD_FIX } } } = {}) {
   const res = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'bench-replay', 'run', '--project', fixture().project, ...args], {
     encoding: 'utf8', windowsHide: true,
@@ -74,7 +66,7 @@ function hb(args, { out = tmp(), env = replayEnv(), fix = { harness: { 'src/add.
   const calls = fs.existsSync(path.join(out, 'calls.jsonl')) ? fs.readFileSync(path.join(out, 'calls.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   return { ...res, out, calls };
 }
-const workDir = () => path.join(tmp(), 'work');
+const workDir = () => path.join(tmp(), 'work with spaces');
 const card = (work, id, arm) => JSON.parse(fs.readFileSync(path.join(work, 'cards', `${id}-${arm}.json`), 'utf8'));
 
 // One --batch 1 run over a two-task set: the harness stand-in applies the accepted fix, the claude stand-in changes nothing.
@@ -102,6 +94,7 @@ test('start state: each arm starts at the baseline without the held-back changes
   const prompt = fs.readFileSync(path.join(out, 'claude-prompt.txt'), 'utf8');
   const description = /<!-- SECTION:DESCRIPTION:BEGIN -->\n([\s\S]*?)\n<!-- SECTION:DESCRIPTION:END -->/.exec(fs.readFileSync(path.join(out, 'hb-task.md'), 'utf8'))[1];
   assert.equal(description, prompt);
+  assert.equal(calls.find(c => c.prog === 'claude').argv.at(-1), prompt);
   const shown = task(project, ['show', 'DH-1', '--json']);
   const { replayText } = await import('../src/bench-replay-run.mjs');
   assert.equal(prompt, replayText(shown));
@@ -172,11 +165,11 @@ test('missing private claude leaves the direct arm unresolved without reaching a
   const log = path.join(decoy, 'called');
   if (process.platform === 'win32') placeStandIn(path.join(decoy, 'claude.exe'));
   else fs.symlinkSync(runtimeFakes.nodeProgram(), path.join(decoy, 'claude'));
-  const parent = { PATH: decoy, Path: decoy, SystemRoot: process.env.SystemRoot };
+  const parent = { ...process.env, PATH: decoy, Path: decoy };
   const probe = (env, cwd, file) => spawnSync('claude', ['-e', "require('node:fs').writeFileSync(process.argv[1], 'called')", file],
     { env, cwd, encoding: 'utf8', windowsHide: true });
   const proof = path.join(decoy, 'proof');
-  const found = probe(parent, tmp(), proof);
+  const found = probe({ PATH: decoy, SystemRoot: parent.SystemRoot }, tmp(), proof);
   assert.equal(found.status, 0, found.error?.message ?? found.stderr);
   assert.equal(fs.readFileSync(proof, 'utf8'), 'called');
 

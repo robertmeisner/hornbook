@@ -10,17 +10,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { advance, git, makeProject, makeReady, refine, sharedSnapshot, task, tmp } from './backlog-helpers.mjs';
 import { replayReport } from '../src/bench-replay-report.mjs';
-import { standInBin } from './bench-replay-standins.mjs';
-
-Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
+import { replayEnv } from './bench-replay-standins.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const FIELDS = ['task', 'arm', 'sizeClass', 'kind', 'model', 'effort', 'setup', 'solved', 'regressed', 'wallSeconds', 'costUsd', 'reviewRounds', 'grader', 'score'];
-const PATH = [standInBin(), path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter);
 
 function hb(args, { project = tmp(), env = {} } = {}) {
   return spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'bench-replay', ...args, '--project', project], {
-    encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH, HOME: tmp(), HB_CLAUDE_CONFIG_DIR: tmp(), HB_FETCH_WINDOW: '0', ...env },
+    encoding: 'utf8', windowsHide: true, env: { ...replayEnv(), ...env },
   });
 }
 function report(work) {

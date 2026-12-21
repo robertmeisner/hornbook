@@ -62,7 +62,7 @@ function headOf(root) {
 // hash of HEAD's ids for the SOURCE paths when no tracked file of them has changed, so files git does not track (an
 // editor's swap file, ignored or not) do not count; else 'files:' and a hash of their files (an hb without git, or with
 // uncommitted changes). revision keeps counting untracked code files, as src/host.mjs and the trial sandbox expect.
-function compute({ writeCache }) {
+function compute({ writeCache, files }) {
   // No optional lock: a status stopped mid-way would leave .git/index.lock in a shared hb clone and refuse its update.
   const statusCommand = writeCache ? ['--no-optional-locks', 'status'] : ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status'];
   const head = git(builderRoot, 'rev-parse', 'HEAD');
@@ -77,9 +77,11 @@ function compute({ writeCache }) {
     return digests.get(file);
   };
   const version = readJson(path.join(builderRoot, 'package.json')).version;
-  const fingerprint = treeHash(builderRoot, listed(['bin', 'src', 'package.json']), digest);
-  const hostFingerprint = treeHash(builderRoot, listed(CODE), digest);
-  const sourceContent = treeHash(builderRoot, listed(SOURCE), digest);
+  // The probe already has the sorted SOURCE list, including both narrower trees.
+  const inputs = paths => files ? files.filter(f => paths.some(p => f === p || f.startsWith(p + '/'))) : listed(paths);
+  const fingerprint = treeHash(builderRoot, inputs(['bin', 'src', 'package.json']), digest);
+  const hostFingerprint = treeHash(builderRoot, inputs(CODE), digest);
+  const sourceContent = treeHash(builderRoot, files ?? listed(SOURCE), digest);
   return {
     version, fingerprint, hostFingerprint,
     revision: clean ? head.stdout.trim() : null,
@@ -96,16 +98,20 @@ const BUILT = typeof HB_BUILT_IDENTITY === 'undefined' ? null : HB_BUILT_IDENTIT
 
 // Kept per process and per stamp: a call after a file or HEAD changed (a test that edits a copy) computes it again.
 let memo = null;
-export function builderIdentity({ writeCache = true } = {}) {
+export function builderIdentity({ writeCache = true, probe = false } = {}) {
   if (BUILT) return BUILT;
   const files = listed(SOURCE);
-  const stamp = sha256(`${headOf(builderRoot)}\n${files.map((f) => { const s = fs.statSync(path.join(builderRoot, f)); return `${f} ${s.size} ${s.mtimeMs}`; }).join('\n')}`);
-  if (memo?.stamp === stamp) return memo.identity;
+  const stampOf = () => sha256(`${headOf(builderRoot)}\n${files.map((f) => { const s = fs.statSync(path.join(builderRoot, f)); return `${f} ${s.size} ${s.mtimeMs}`; }).join('\n')}`);
+  let stamp = memo ? stampOf() : null;
+  if (memo && memo.stamp === stamp) return memo.identity;
   const file = path.join(storeDir(), 'identity-cache.json');
   let cache = {};
   try { cache = readJson(file, {}); } catch { cache = {}; }
   const hit = cache[builderRoot];
-  const identity = hit?.stamp === stamp && hit.identity?.version && hit.identity.source && hit.identity.sourceContent ? hit.identity : compute({ writeCache });
+  // A one-shot, read-only worker with no cache entry has nothing to compare a stamp with.
+  if (probe && !writeCache && !hit) return compute({ writeCache, files });
+  stamp ??= stampOf();
+  const identity = hit?.stamp === stamp && hit.identity?.version && hit.identity.source && hit.identity.sourceContent ? hit.identity : compute({ writeCache, files: probe ? files : undefined });
   if (writeCache && identity !== hit?.identity) {
     try { fs.mkdirSync(path.dirname(file), { recursive: true }); writeJsonAtomic(file, { ...cache, [builderRoot]: { stamp, identity } }); } catch { /* the next process computes it again */ }
   }

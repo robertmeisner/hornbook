@@ -64,7 +64,7 @@ export function cliIdentity(env, timeout, { platform = process.platform, systemR
       const encoded = Buffer.from(script, 'utf16le').toString('base64');
       const input = JSON.stringify({ args: invocation.args, deadline: now() + timeout, ready: env.HB_TEST_READY_FILE });
       result = runCommand(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-        { allowFail: true, timeout, input, env: invocation.env });
+        { allowFail: true, timeout, input, env: { ...invocation.env, HB_VERSION_PROBE: '1' } });
     } else {
       result = runCommand(invocation.file, invocation.args, { allowFail: true, timeout, env: probeEnv });
     }

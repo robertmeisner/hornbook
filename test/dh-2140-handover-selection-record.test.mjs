@@ -1,9 +1,10 @@
+import { extractGitTree } from './archive-fixture.mjs';
 // DH-2140: an all-task handover stores its frozen list of task ids once, as handover-selections/<sha256>.json, and each
 // receipt names it, so a handover adds a small, fixed amount per task instead of the whole list per task.
 import { historicalRevision, handover } from './historical-revision.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -77,8 +78,9 @@ test('AC2: the first handover stores its list once and every receipt names it', 
 
 test('AC4: the previous release reads the new receipts and counts them', () => {
   const { p } = first();
-  const dir = tmp();
-  execFileSync('sh', ['-c', `git -C "${REPO}" archive ${PREVIOUS} components/backlog | tar -x -C "${dir}"`], { windowsHide: true });
+  const dir = path.join(tmp(), 'release $1');
+  fs.mkdirSync(dir);
+  extractGitTree(REPO, PREVIOUS, 'components/backlog', dir);
   const script = path.join(dir, 'components/backlog/task.mjs');
   const env = { ...process.env, HB_ACTOR: '', HB_SESSION: '', HB_PROJECT: p.project };
   const call = (...args) => spawnSync(process.execPath, [script, ...args], { cwd: p.project, encoding: 'utf8', env, windowsHide: true });

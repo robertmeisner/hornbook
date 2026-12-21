@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { extractArchive } from './archive-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { archiveRecords, recordsPlan, tarArchive } from '../src/records-archive.mjs';
 import { HARNESS_GITIGNORE } from '../src/util.mjs';
@@ -111,11 +112,13 @@ test('--yes archives each eligible run, indexes it and removes only its original
     // Restoring gives the removed files back byte for byte.
     const out = path.join(TEST_TMP, `restore-${run}`);
     fs.mkdirSync(out);
-    execFileSync('tar', ['-xzf', path.join(dir, `${run}.tar.gz`)], { cwd: out, windowsHide: true });
+    extractArchive(out, fs.readFileSync(path.join(dir, `${run}.tar.gz`)), '-xzf');
     const restored = snapshot(out);
     const expected = Object.fromEntries(gone(run).map((p) => [p.startsWith(f.ws) ? path.join(out, path.relative(f.ws, p)) : path.join(out, path.basename(p)), before[p]]));
     assert.deepEqual(restored, expected);
   }
+  const damaged = fs.readFileSync(index[0].archive).subarray(0, 10);
+  assert.throws(() => extractArchive(f.project, damaged, '-xzf'), (error) => error.status > 0);
   assert.ok(!fs.existsSync(f.launchLog));
   const removed = [...gone(R.delivery), ...gone(R.older)];
   const kept = Object.fromEntries(Object.entries(before).filter(([p]) => !removed.includes(p) && !p.endsWith('runs.jsonl')));

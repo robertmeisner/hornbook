@@ -23,11 +23,18 @@ function stopped(pid) {
   }
 }
 
-for (const stage of ['checks', 'after', 'failed-shell', 'drained-shell', 'unresolved-shell', 'unresolved', 'unresolved-after']) test(`${stage}: release failure accounts for the descendant before cleanup`, async t => {
+async function confirmExit(pid) {
+  assert.ok(Number.isSafeInteger(pid) && pid > 0);
+  for (let n = 0; n < 500 && !stopped(pid); n++) await delay(20);
+  assert.ok(stopped(pid), 'finite helper still running');
+}
+
+for (const stage of ['checks', 'after', 'success-after', 'failed-shell', 'drained-shell', 'unresolved-shell', 'unresolved', 'unresolved-after']) test(`${stage}: release accounts for the descendant before cleanup`, async t => {
   const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-release-tree-'));
   const p = path.join(tmp, 'work'), bare = path.join(tmp, 'origin.git');
   const ready = path.join(tmp, 'ready'), helper = path.join(tmp, 'helper.mjs'), token = randomUUID();
   const active = path.join(p, '.hornbook/active.json'), manifest = path.join(p, 'hornbook.json');
+  const success = stage === 'success-after';
   const failedShell = stage.endsWith('-shell');
   const restore = stage === 'checks' || stage === 'drained-shell';
   const injected = stage.startsWith('unresolved');
@@ -35,17 +42,20 @@ for (const stage of ['checks', 'after', 'failed-shell', 'drained-shell', 'unreso
   t.after(async () => {
     // Only the helper with this private stop file responds. Never signal a recorded PID.
     fs.writeFileSync(ready + '.stop', '');
-    if (fs.existsSync(ready)) {
-      const { pid } = read(ready);
-      for (let n = 0; n < 500 && !stopped(pid); n++) await delay(20);
-      assert.ok(stopped(pid), 'finite helper still running after fallback');
-    }
+    if (fs.existsSync(ready)) await confirmExit(read(ready).pid);
     fs.rmSync(tmp, { recursive: true, force: true });
   });
   fs.writeFileSync(helper, `import fs from 'node:fs';
 import { fork } from 'node:child_process';
 const [ready, token, mode] = process.argv.slice(2);
-if (mode === 'failed-shell' || mode === 'drained-shell') {
+if (mode === 'success-after') {
+  const worker = fork(process.argv[1], [ready, token, 'detached'], {
+    windowsHide: true, detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+  });
+  worker.once('message', () => process.exit(0));
+} else if (mode === 'probe') {
+  fs.writeFileSync(ready + '.request', token);
+} else if (mode === 'failed-shell' || mode === 'drained-shell') {
   // Avoid libuv's Windows parent-lifetime job. The release job still contains the worker.
   const detached = process.platform === 'win32' && mode === 'failed-shell';
   const worker = fork(process.argv[1], [ready, token, 'worker'], { windowsHide: true, detached });
@@ -56,19 +66,26 @@ if (mode === 'failed-shell' || mode === 'drained-shell') {
   });
 } else {
   setTimeout(() => { fs.writeFileSync(ready + '.expired', ''); process.exit(2); }, 8000);
-  setInterval(() => { if (fs.existsSync(ready + '.stop')) process.exit(3); }, 20);
+  setInterval(() => {
+    if (fs.existsSync(ready + '.stop')) process.exit(3);
+    if (mode === 'detached' && fs.existsSync(ready + '.request')) {
+      fs.copyFileSync(ready, ready + '.reply');
+      process.exit(0);
+    }
+  }, 20);
   console.log('helper started');
   fs.writeFileSync(ready, JSON.stringify({ token, pid: process.pid }));
   process.once('message', msg => { if (msg === 'finish') process.exit(0); });
   process.send?.('ready');
 }
 `);
-  const command = `node "${helper}" "${ready}" ${token}${failedShell ? ' ' + stage : ''}`;
+  const base = `node "${helper}" "${ready}" ${token}`;
+  const command = `${base}${failedShell || success ? ' ' + stage : ''}`;
   fs.mkdirSync(path.dirname(active), { recursive: true });
   write(active, { release: 'tree-1.0.0' });
   write(manifest, { name: 'tree', version: '1.0.0', components: {}, checkLimitSeconds: failedShell ? 5 : 1,
     integration: { allow: [{ target: 'main', actors: [actor] }] },
-    release: after ? { after: [command, 'node -e "process.exit(4)"'] } : { checks: { slow: command } } });
+    release: after ? { after: [command, success ? base + ' probe' : 'node -e "process.exit(4)"'] } : { checks: { slow: command } } });
   git(p, 'init', '-q', '-b', 'main');
   for (const [k, v] of Object.entries({ 'maintenance.auto': 'false', 'gc.auto': '0', 'user.name': 'test', 'user.email': 'test@invalid' })) git(p, 'config', k, v);
   git(p, 'add', '.');
@@ -98,6 +115,16 @@ if (mode === 'failed-shell' || mode === 'drained-shell') {
   };
   const steps = await runner.release(p, { actor, io });
   const report = runner.formatRelease(steps);
+  if (success) {
+    assert.deepEqual(steps.filter(s => s.step === 'after').map(s => s.status), ['ok', 'ok'], report);
+    const identity = read(ready);
+    assert.equal(identity.token, token);
+    await confirmExit(identity.pid);
+    assert.ok(fs.existsSync(ready + '.reply'), 'worker did not survive until the next command');
+    assert.deepEqual(read(ready + '.reply'), identity);
+    t.diagnostic(`detached worker ${identity.pid} answered the next command and exited`);
+    return;
+  }
   assert.match(report, failedShell ? /exited 7 after/ : /ran past its limit of 1 s/);
   if (!injected) {
     assert.ok(fs.existsSync(ready), 'missing startup handshake');

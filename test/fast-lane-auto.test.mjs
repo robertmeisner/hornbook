@@ -1,6 +1,6 @@
+import { extractGitTree } from './archive-fixture.mjs';
 import { historicalRevision, fastLane } from './historical-revision.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -66,8 +66,7 @@ test('an eligible signs selection reaches READY approval and exact diff attestat
   const previous = path.join(tmp(), 'release $1');
   fs.mkdirSync(previous);
   const cwd = fileURLToPath(new URL('..', import.meta.url));
-  const archive = execFileSync('git', ['archive', historicalRevision(cwd, fastLane), '.hornbook/bin'], { cwd, windowsHide: true });
-  execFileSync('tar', ['-xf', '-', '-C', previous], { input: archive, windowsHide: true });
+  extractGitTree(cwd, historicalRevision(cwd, fastLane), '.hornbook/bin', previous);
   const { runSync } = await import(pathToFileURL(path.join(previous, '.hornbook/bin/task.mjs')));
   const oldTask = (...args) => {
     const result = runSync([...args, '--json'], { project, cwd: project, env: { ...process.env, HB_FETCH_WINDOW: '0' } });

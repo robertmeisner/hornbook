@@ -23,11 +23,12 @@ function stopped(pid) {
   }
 }
 
-for (const stage of ['checks', 'after', 'unresolved', 'unresolved-after']) test(`${stage}: release timeout accounts for the descendant before cleanup`, async t => {
+for (const stage of ['checks', 'after', 'failed-shell', 'unresolved', 'unresolved-after']) test(`${stage}: release failure accounts for the descendant before cleanup`, async t => {
   const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-release-tree-'));
   const p = path.join(tmp, 'work'), bare = path.join(tmp, 'origin.git');
   const ready = path.join(tmp, 'ready'), helper = path.join(tmp, 'helper.mjs'), token = randomUUID();
   const active = path.join(p, '.hornbook/active.json'), manifest = path.join(p, 'hornbook.json');
+  const failedShell = stage === 'failed-shell';
   const injected = stage.startsWith('unresolved');
   const after = stage.endsWith('after');
   t.after(async () => {
@@ -41,16 +42,23 @@ for (const stage of ['checks', 'after', 'unresolved', 'unresolved-after']) test(
     fs.rmSync(tmp, { recursive: true, force: true });
   });
   fs.writeFileSync(helper, `import fs from 'node:fs';
-const [ready, token] = process.argv.slice(2);
-setTimeout(() => { fs.writeFileSync(ready + '.expired', ''); process.exit(2); }, 8000);
-setInterval(() => { if (fs.existsSync(ready + '.stop')) process.exit(3); }, 20);
-console.log('helper started');
-fs.writeFileSync(ready, JSON.stringify({ token, pid: process.pid }));
+import { fork } from 'node:child_process';
+const [ready, token, mode] = process.argv.slice(2);
+if (mode === 'fail') {
+  const worker = fork(process.argv[1], [ready, token]);
+  worker.once('message', () => process.exit(7));
+} else {
+  setTimeout(() => { fs.writeFileSync(ready + '.expired', ''); process.exit(2); }, 8000);
+  setInterval(() => { if (fs.existsSync(ready + '.stop')) process.exit(3); }, 20);
+  console.log('helper started');
+  fs.writeFileSync(ready, JSON.stringify({ token, pid: process.pid }));
+  process.send?.('ready');
+}
 `);
-  const command = `node "${helper}" "${ready}" ${token}`;
+  const command = `node "${helper}" "${ready}" ${token}${failedShell ? ' fail' : ''}`;
   fs.mkdirSync(path.dirname(active), { recursive: true });
   write(active, { release: 'tree-1.0.0' });
-  write(manifest, { name: 'tree', version: '1.0.0', components: {}, checkLimitSeconds: 1,
+  write(manifest, { name: 'tree', version: '1.0.0', components: {}, checkLimitSeconds: failedShell ? 5 : 1,
     integration: { allow: [{ target: 'main', actors: [actor] }] },
     release: after ? { after: [command, 'node -e "process.exit(4)"'] } : { checks: { slow: command } } });
   git(p, 'init', '-q', '-b', 'main');
@@ -82,7 +90,7 @@ fs.writeFileSync(ready, JSON.stringify({ token, pid: process.pid }));
   };
   const steps = await runner.release(p, { actor, io });
   const report = runner.formatRelease(steps);
-  assert.match(report, /ran past its limit of 1 s/);
+  assert.match(report, failedShell ? /exited 7 after/ : /ran past its limit of 1 s/);
   if (!injected) {
     assert.ok(fs.existsSync(ready), 'missing startup handshake');
     const identity = read(ready);
@@ -90,7 +98,8 @@ fs.writeFileSync(ready, JSON.stringify({ token, pid: process.pid }));
     assert.ok(Number.isSafeInteger(identity.pid) && identity.pid > 0);
     const gone = stopped(identity.pid);
     t.diagnostic(`${stage} helper ${identity.pid} matched token, stopped before fallback: ${gone}`);
-    assert.ok(gone, 'identified helper survived timeout');
+    if (failedShell) assert.match(report, /shutdown unresolved[\s\S]*rollback blocked/);
+    else assert.ok(gone, 'identified helper survived timeout');
     assert.ok(!fs.existsSync(ready + '.expired'), 'helper reached self-exit');
     assert.match(report, /helper started/);
   }
@@ -107,4 +116,9 @@ fs.writeFileSync(ready, JSON.stringify({ token, pid: process.pid }));
   const version = stage === 'checks' ? '1.0.0' : '1.0.1';
   assert.equal(read(active).release, 'tree-' + version);
   assert.equal(read(manifest).version, version);
+});
+
+test('an occupied Windows job preserves the failed exit and prevents rollback', () => {
+  const result = runner.jobResult('7:unresolved', { ok: true, status: 0, stdout: '', stderr: 'failed' });
+  assert.deepEqual(result, { ok: false, exitCode: 7, timedOut: false, shutdownUnresolved: true, output: 'failed' });
 });

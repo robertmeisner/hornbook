@@ -67,18 +67,24 @@ public static class ReleaseJob {
         }
         if (ResumeThread(child.thread) == uint.MaxValue) throw new Win32Exception();
         uint wait = WaitForSingleObject(child.process, limit);
-        int code;
-        if (wait == 0 && GetExitCodeProcess(child.process, out code)) return code.ToString();
-        if (wait != 258) return "unknown";
-        if (!TerminateJobObject(job, 1)) return "unresolved";
+        string result;
+        if (wait == 0) {
+            int code;
+            if (!GetExitCodeProcess(child.process, out code)) return "unknown";
+            if (code == 0) return "0";
+            result = code.ToString();
+        } else if (wait == 258) {
+            if (!TerminateJobObject(job, 1)) return "unresolved";
+            result = "timeout";
+        } else return "unknown";
         var timer = Stopwatch.StartNew();
         byte[] accounting = new byte[48]; // JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
         while (timer.ElapsedMilliseconds < 3000) {
             if (!QueryInformationJobObject(job, 1, accounting, accounting.Length, IntPtr.Zero)) break;
-            if (BitConverter.ToUInt32(accounting, 40) == 0) return "timeout";
+            if (BitConverter.ToUInt32(accounting, 40) == 0) return result;
             Thread.Sleep(10);
         }
-        return "unresolved";
+        return result == "timeout" ? "unresolved" : result + ":unresolved";
     }
 }
 '@

@@ -43,7 +43,7 @@ async function runCheck(command, { cwd, seconds, env }) {
   // runTimed sends SIGKILL to the detached group before collecting output.
   const r = runTimed(command, [], { ...options, shell: true, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   const timedOut = r.error?.code === 'ETIMEDOUT';
-  const shutdownUnresolved = (timedOut || !!r.signal) && !(await groupStopped(r.pid));
+  const shutdownUnresolved = r.status !== 0 && !(await groupStopped(r.pid));
   return { ok: r.status === 0, exitCode: r.status, timedOut, shutdownUnresolved, output: `${r.stdout}${r.stderr}` };
 }
 
@@ -86,9 +86,10 @@ function windowsCheck(command, options) {
 // A successful supervisor exit alone says nothing about the shell or its descendants.
 export function jobResult(status, r) {
   const timedOut = ['timeout', 'unresolved'].includes(status) || r.error?.code === 'ETIMEDOUT';
-  const exitCode = r.ok && /^-?\d+$/.test(status) ? Number(status) : null;
-  const shutdownUnresolved = timedOut ? status !== 'timeout' : exitCode === null;
-  return { ok: exitCode === 0 && !timedOut, exitCode, timedOut, shutdownUnresolved, output: `${r.stdout}${r.stderr}` };
+  const exit = r.ok && /^(-?\d+)(:unresolved)?$/.exec(status);
+  const exitCode = exit ? Number(exit[1]) : null;
+  const shutdownUnresolved = timedOut ? status !== 'timeout' : !exit || !!exit[2];
+  return { ok: exitCode === 0 && !timedOut && !shutdownUnresolved, exitCode, timedOut, shutdownUnresolved, output: `${r.stdout}${r.stderr}` };
 }
 
 // An unfinished integration or an open lane for the branch pins origin's head, so no push goes while one is open.

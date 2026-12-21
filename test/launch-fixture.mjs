@@ -18,6 +18,34 @@ export function launchMarkers(name) {
   };
 }
 
+export function onMarker(fs, root, file, act, signal, missing) {
+  if (signal?.aborted) return;
+  let done = false;
+  function stop() {
+    done = true;
+    clearInterval(recheck);
+    clearTimeout(deadline);
+    watcher.close();
+    signal?.removeEventListener('abort', stop);
+  }
+  function check() {
+    if (done || !fs.existsSync(file)) return;
+    stop();
+    act();
+  }
+  const watcher = fs.watch(root, check);
+  const recheck = setInterval(check, 250); // Directory notifications can be lost.
+  const deadline = missing && setTimeout(() => {
+    check();
+    if (!done) {
+      stop();
+      missing();
+    }
+  }, 45000).unref();
+  signal?.addEventListener('abort', stop, { once: true });
+  check();
+}
+
 // Each engine invocation owns one row. The test publishes it by rename, independently of naming.
 function engine(root) {
   const fs = require('fs'), path = require('path');
@@ -50,7 +78,7 @@ function engine(root) {
   if (cmd === 'runs') {
     if (process.env.STOP_BEFORE && !fs.existsSync(file('stop'))) {
       mark('stop');
-      fs.watch(root, () => { if (fs.existsSync(file('resume'))) process.exit(1); }); if (fs.existsSync(file('resume'))) process.exit(1); return;
+      return onMarker(fs, root, file('resume'), () => process.exit(1));
     }
     const list = rows.filter(r => process.argv.includes('--all') || r.metadata.workflow_source.origin === process.cwd());
     send({ runs: list.slice(0, Number(process.argv[process.argv.indexOf('--limit') + 1])), total: list.length });
@@ -68,12 +96,7 @@ function engine(root) {
       git('worktree', 'add', '-q', '-b', flag('--branch'), file('wt-' + task), flag('--from'));
       nameRun();
     };
-    const watch = fs.watch(root, check);
-    function check() {
-      if (fs.existsSync(file('cut-' + task))) { watch.close(); cut(); }
-    }
-    check();
-    return;
+    return onMarker(fs, root, file('cut-' + task), cut);
   }
   nameRun();
   function nameRun() {
@@ -84,8 +107,7 @@ function engine(root) {
     fs.writeFileSync(file('tmp-' + task), JSON.stringify(row));
     fs.renameSync(file('tmp-' + task), file('pending-' + task));
     fs.writeSync(1, 'logs/' + id + '.jsonl\n');
-    const watch = fs.watch(root, () => { if (fs.existsSync(file('finish'))) watch.close(); });
-    if (fs.existsSync(file('finish'))) watch.close();
+    onMarker(fs, root, file('finish'), () => {});
   }
 }
 
@@ -164,14 +186,10 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
   };
   const shim = f('launch engine.cjs');
   const nodeOptions = '--require=' + JSON.stringify(shim);
-  fs.writeFileSync(shim, launchMarkers.toString() + '\n(' + engine.toString() + ')(' + JSON.stringify(root) + ')');
+  fs.writeFileSync(shim, onMarker.toString() + '\n' + launchMarkers.toString() + '\n(' + engine.toString() + ')(' + JSON.stringify(root) + ')');
   const mark = name => fs.writeFileSync(f(name), '');
   const wait = (name, signal) => new Promise((resolve, reject) => {
-    const watcher = fs.watch(root, { signal }, check);
-    const timer = setTimeout(() => { watcher.close(); reject(Error('missing ' + name)); }, 45000).unref();
-    signal?.addEventListener('abort', () => clearTimeout(timer), { once: true });
-    function check() { if (fs.existsSync(f(name))) { watcher.close(); clearTimeout(timer); resolve(name); } }
-    check();
+    onMarker(fs, root, f(name), () => resolve(name), signal, () => reject(Error('missing ' + name)));
   });
   const publish = id => fs.renameSync(f('pending-' + id), f('row-' + id));
   const runs = [];

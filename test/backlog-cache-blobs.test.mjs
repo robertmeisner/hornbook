@@ -109,5 +109,5 @@ test('each file\'s text is stored once, in hb/blobs/, after reads at three ledge
   assert.equal(ledgers.size, 3);
   const holding = files(hbDir(project)).filter((f) => fs.readFileSync(f).includes(MARKER)).map((f) => path.relative(hbDir(project), f));
   assert.equal(holding.length, 1, holding.join('\n'));
-  assert.match(holding[0], /^blobs\//);
+  assert.ok(holding[0].startsWith('blobs' + path.sep), holding[0]);
 });

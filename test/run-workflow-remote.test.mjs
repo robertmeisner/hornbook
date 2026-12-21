@@ -140,7 +140,7 @@ test('pinned private checkout: the pinned Archon cuts the run worktree at the ex
   assert.ok(wt, 'Archon created the run worktree');
   assert.equal(git(wt, 'rev-parse', 'HEAD'), tip);
   // The run's own worktree keeps the shared configuration: origin stays the public remote there.
-  assert.equal(git(wt, 'remote', 'get-url', 'origin'), f.publicRepo);
+  assert.equal(path.normalize(git(wt, 'remote', 'get-url', 'origin')), f.publicRepo);
   assert.deepEqual(publicState(f.p, f.publicRepo), before);
   assert.equal(fs.existsSync(view.dir), false, 'the view file holding the private URL is removed');
 });

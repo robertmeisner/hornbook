@@ -7,13 +7,10 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixtures, git, tmp } from './backlog-helpers.mjs';
-import { standInBin } from './bench-replay-standins.mjs';
+import { replayEnv } from './bench-replay-standins.mjs';
 import { statePath } from '../src/names.mjs';
 
-Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
-
 const ROOT = path.resolve(import.meta.dirname, '..');
-const PATH = [standInBin(), path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter);
 
 // A ledger with DH-1..DH-3 whose run journal and run records give DH-1 two delivered runs ($1.25 and $0.50), DH-2 one
 // ($2.00) and DH-3 none; a replay set of all three, and an arms file of two harness-kind arms and one direct-kind arm.
@@ -46,7 +43,7 @@ const fixture = () => shared ??= (() => {
 function hb(args, out = tmp()) {
   const res = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'bench-replay', 'run', '--project', fixture().project, '--set', fixture().set, '--model', 'claude/replay-model', ...args], {
     encoding: 'utf8', windowsHide: true,
-    env: { ...process.env, PATH, HOME: tmp(), HB_CLAUDE_CONFIG_DIR: tmp(), HB_FETCH_WINDOW: '0', HB_REPLAY_FIXTURE_OUT: out, HB_REPLAY_FIXTURE_FIX: '{}', HB_REPLAY_FIXTURE_HELD: '[]' },
+    env: { ...replayEnv(), HB_REPLAY_FIXTURE_OUT: out, HB_REPLAY_FIXTURE_FIX: '{}', HB_REPLAY_FIXTURE_HELD: '[]' },
   });
   const file = path.join(out, 'calls.jsonl');
   return { ...res, calls: fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '' };

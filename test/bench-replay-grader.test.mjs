@@ -9,9 +9,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixtures, git, tmp } from './backlog-helpers.mjs';
-import { standInBin } from './bench-replay-standins.mjs';
-
-Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
+import { replayEnv } from './bench-replay-standins.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 // The project's own grader: solved when the tree's review record approves it. GRADER_MODE makes it fail on purpose.
@@ -27,8 +25,6 @@ console.log(JSON.stringify({ solved: record.approved === true, regressed: record
 `;
 const GRADER = { command: ['node', 'grader.mjs', '{worktree}', '{task}', '{set}'], version: 'review-1' };
 const APPROVED = `${JSON.stringify({ approved: true, score: 1 })}\n`;
-const BIN = standInBin();
-const PATH = [BIN, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter);
 
 function write(dir, files) {
   for (const [f, text] of Object.entries(files)) {
@@ -63,7 +59,7 @@ function hb(args, env = {}) {
   const scratch = tmp();
   const res = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'bench-replay', ...args, '--project', fixture().project], {
     encoding: 'utf8', windowsHide: true,
-    env: { ...process.env, PATH, HOME: tmp(), HB_CLAUDE_CONFIG_DIR: tmp(), HB_FETCH_WINDOW: '0', TMPDIR: scratch, HB_REPLAY_FIXTURE_HELD: '[]', ...env },
+    env: { ...replayEnv(), TMPDIR: scratch, TMP: scratch, TEMP: scratch, HB_REPLAY_FIXTURE_HELD: '[]', ...env },
   });
   // Every scratch copy is removed when the command ends.
   assert.deepEqual(fs.readdirSync(scratch), [], 'scratch copies left behind');

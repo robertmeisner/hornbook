@@ -1,8 +1,10 @@
-// Stand-in `claude` and `hb` programs for the bench-replay tests (DH-1448, DH-1449): no network and no model. Not a
-// test file itself; test/bench-replay-run.test.mjs, test/bench-replay-report.test.mjs and test/bench-replay-arms.test.mjs
-// share it.
+// Offline tools shared by the five replay CLI suites.
 import fs from 'node:fs';
 import path from 'node:path';
+import assert from 'node:assert/strict';
+import { fixtureEnv } from './fixture-program.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
+import runtime from './runtime-fakes.cjs';
 import { tmp } from './backlog-helpers.mjs';
 
 // The stand-ins log every start and write what they see into HB_REPLAY_FIXTURE_OUT. HB_REPLAY_FIXTURE_FIX names, per arm,
@@ -98,14 +100,46 @@ else if (cmd === 'run') {
   out({ run });
 } else { process.stderr.write('fixture hb: unknown ' + argv.join(' ') + '\\n'); process.exit(1); }
 `;
-// A folder holding the two stand-ins, made once per test process.
-let bin;
-export const standInBin = () => bin ??= (() => {
-  const dir = path.join(tmp(), 'bin');
-  fs.mkdirSync(dir);
-  for (const [name, body] of Object.entries({ claude: CLAUDE, hb: HB })) {
-    fs.writeFileSync(path.join(dir, name), `#!/usr/bin/env node\n'use strict';\nconst PROG = ${JSON.stringify(name)};\n${PRELUDE}${body}`);
-    fs.chmodSync(path.join(dir, name), 0o755);
+
+const windows = process.platform === 'win32';
+const gitName = windows ? 'git.exe' : 'git';
+const gitDir = process.env.PATH.split(path.delimiter).find(dir =>
+  path.isAbsolute(dir) && fs.existsSync(path.join(dir, gitName)));
+assert.ok(gitDir, 'local Git required for replay');
+// Git for Windows must stay beside its runtime. Never search a directory with other agent launchers.
+if (windows) assert.deepEqual(fs.readdirSync(gitDir).filter(name => /^(hb|claude|codex|pi)(\.|$)/i.test(name)), []);
+
+function tools(claude) {
+  const bin = path.join(tmp(), 'private tools');
+  fs.mkdirSync(bin);
+  if (windows) placeStandIn(path.join(bin, 'node.exe'));
+  else {
+    fs.symlinkSync(runtime.nodeProgram(), path.join(bin, 'node'));
+    fs.symlinkSync(path.join(gitDir, gitName), path.join(bin, 'git'));
   }
-  return dir;
-})();
+  const programs = {};
+  for (const [name, body] of Object.entries({ hb: HB, ...(claude && { claude: CLAUDE }) })) {
+    const file = path.join(bin, windows ? name + '.cjs' : name);
+    fs.writeFileSync(file, `#!/usr/bin/env node\n'use strict';\nconst PROG = ${JSON.stringify(name)};\n${PRELUDE}${body}`, { mode: 0o755 });
+    programs[name] = file;
+  }
+  return { bin, programs };
+}
+
+const both = tools(true);
+export function replayEnv(parent = process.env, claude = true) {
+  const { bin, programs } = claude ? both : tools(false);
+  // temp-root provides disposable Git settings and identity. Inherit no account or launcher variables.
+  const env = {};
+  for (const key of ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_TEMPLATE_DIR', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL',
+    'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'HB_NO_UPDATE_CHECK', 'HB_OLD_NAMES_NOTICED', 'SystemRoot', 'ComSpec']) {
+    if (parent[key]) env[key] = parent[key];
+  }
+  const home = tmp();
+  const scratch = tmp();
+  Object.assign(env, { HOME: home, USERPROFILE: home, HB_HOME: home, HB_CLAUDE_CONFIG_DIR: tmp(),
+    HB_FETCH_WINDOW: '0', TMPDIR: scratch, TEMP: scratch, TMP: scratch });
+  if (!windows) return { ...env, PATH: bin };
+  // spawnSync cannot execute extensionless scripts on Windows. Dispatch only the private scripts by name.
+  return { ...fixtureEnv(bin, programs, env), PATH: [bin, gitDir].join(path.delimiter), PATHEXT: '.EXE;.COM;.BAT;.CMD' };
+}

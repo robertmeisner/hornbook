@@ -7,10 +7,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixtures, git, task, tmp } from './backlog-helpers.mjs';
-import { standInBin } from './bench-replay-standins.mjs';
+import { replayEnv } from './bench-replay-standins.mjs';
+import { placeStandIn } from './stand-in-binary.mjs';
 import runtimeFakes from './runtime-fakes.cjs';
-
-Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TIERS = { checkTiers: { full: { test: 'node run-all.mjs' }, singleTest: ['node', '{test}'] } };
@@ -24,8 +23,6 @@ const ADD_FIX = 'export const add = (a, b) => a + b;\n';
 const MUL_TEST = check("import { mul } from '../src/mul.mjs';\nassert.equal(mul(2, 3), 6);");
 // The held-back files: one the accepted change adds, one it changes.
 const HELD = ['test/add.test.mjs', 'test/mul.test.mjs'];
-
-const BIN = standInBin();
 
 function commit(project, files) {
   for (const [f, text] of Object.entries(files)) {
@@ -52,26 +49,24 @@ const fixture = () => shared ??= (() => {
   });
   const setOf = (ids) => {
     const file = path.join(tmp(), 'set.json');
-    fs.writeFileSync(file, JSON.stringify({ tasks: ids.map((id) => ({ id, title: `Task ${id}`, baseline, accepted, tests: HELD, size: 'M', kind: 'code' })) }));
+    fs.writeFileSync(file, JSON.stringify({ tasks: ids.map((id) => ({ id, title: `Task "${id}" & %PATH%`, baseline, accepted, tests: HELD, size: 'M', kind: 'code' })) }));
     return file;
   };
   return { project, baseline, two: setOf(['DH-1', 'DH-2']), three: setOf(['DH-1', 'DH-2', 'DH-3']) };
 })();
 
-// The stand-ins start with `#!/usr/bin/env node`; under Bun process.execPath is Bun, whose folder holds no node.
-const PATH = [BIN, path.dirname(runtimeFakes.nodeProgram()), '/usr/bin', '/bin'].join(path.delimiter);
-function hb(args, { out = tmp(), fix = { harness: { 'src/add.mjs': ADD_FIX } } } = {}) {
+function hb(args, { out = tmp(), env = replayEnv(), fix = { harness: { 'src/add.mjs': ADD_FIX } } } = {}) {
   const res = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'bench-replay', 'run', '--project', fixture().project, ...args], {
     encoding: 'utf8', windowsHide: true,
     env: {
-      ...process.env, PATH, HOME: tmp(), HB_CLAUDE_CONFIG_DIR: tmp(), HB_FETCH_WINDOW: '0',
+      ...env,
       HB_REPLAY_FIXTURE_OUT: out, HB_REPLAY_FIXTURE_FIX: JSON.stringify(fix), HB_REPLAY_FIXTURE_HELD: JSON.stringify(HELD),
     },
   });
   const calls = fs.existsSync(path.join(out, 'calls.jsonl')) ? fs.readFileSync(path.join(out, 'calls.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
   return { ...res, out, calls };
 }
-const workDir = () => path.join(tmp(), 'work');
+const workDir = () => path.join(tmp(), 'work with spaces');
 const card = (work, id, arm) => JSON.parse(fs.readFileSync(path.join(work, 'cards', `${id}-${arm}.json`), 'utf8'));
 
 // One --batch 1 run over a two-task set: the harness stand-in applies the accepted fix, the claude stand-in changes nothing.
@@ -99,6 +94,9 @@ test('start state: each arm starts at the baseline without the held-back changes
   const prompt = fs.readFileSync(path.join(out, 'claude-prompt.txt'), 'utf8');
   const description = /<!-- SECTION:DESCRIPTION:BEGIN -->\n([\s\S]*?)\n<!-- SECTION:DESCRIPTION:END -->/.exec(fs.readFileSync(path.join(out, 'hb-task.md'), 'utf8'))[1];
   assert.equal(description, prompt);
+  const created = calls.find(c => c.prog === 'hb' && c.argv[0] === 'task' && c.argv[1] === 'new');
+  assert.equal(created.argv[2], 'DH-1: Task "DH-1" & %PATH%');
+  assert.equal(calls.find(c => c.prog === 'claude').argv.at(-1), prompt);
   const shown = task(project, ['show', 'DH-1', '--json']);
   const { replayText } = await import('../src/bench-replay-run.mjs');
   assert.equal(prompt, replayText(shown));
@@ -162,4 +160,51 @@ test('resume and approval: a finished instance is not started again; more than 2
   assert.ok(resumed.calls.length > 0);
   assert.ok(resumed.calls.every((c) => c.cwd.includes(`${path.sep}DH-2${path.sep}`)), JSON.stringify(resumed.calls.map((c) => c.cwd)));
   assert.deepEqual(fs.readdirSync(path.join(work, 'cards')).sort(), ['DH-1-direct.json', 'DH-1-harness.json', 'DH-2-direct.json', 'DH-2-harness.json']);
+});
+
+test('missing private claude leaves the direct arm unresolved without reaching a parent decoy', () => {
+  const decoy = tmp();
+  const log = path.join(decoy, 'called');
+  if (process.platform === 'win32') placeStandIn(path.join(decoy, 'claude.exe'));
+  else fs.symlinkSync(runtimeFakes.nodeProgram(), path.join(decoy, 'claude'));
+  const parent = { ...process.env, PATH: decoy, Path: decoy };
+  const probe = (env, cwd, file) => spawnSync('claude', ['-e', "require('node:fs').writeFileSync(process.argv[1], 'called')", file],
+    { env, cwd, encoding: 'utf8', windowsHide: true });
+  const proof = path.join(decoy, 'proof');
+  const found = probe({ PATH: decoy, SystemRoot: parent.SystemRoot }, tmp(), proof);
+  assert.equal(found.status, 0, found.error?.message ?? found.stderr);
+  assert.equal(fs.readFileSync(proof, 'utf8'), 'called');
+
+  const work = workDir();
+  const env = replayEnv(parent, false);
+  assert.deepEqual(Object.keys(env).filter(key => key.toLowerCase() === 'path'), ['PATH']);
+  // Observe the actual direct launch too. A Node decoy can reject Claude flags before evaluating any script.
+  const observer = path.join(tmp(), 'observe.mjs');
+  const launch = path.join(decoy, 'launch.json');
+  fs.writeFileSync(observer, `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const child = process.getBuiltinModule('node:child_process');
+    const spawn = child.spawnSync;
+    child.spawnSync = (file, args, options) => {
+      const result = spawn(file, args, options);
+      if (file === 'claude') fs.writeFileSync(${JSON.stringify(launch)}, JSON.stringify({
+        cwd: options.cwd, code: result.error?.code, path: options.env.PATH
+      }));
+      return result;
+    };
+    syncBuiltinESMExports();
+  `);
+  Object.assign(env, runtimeFakes.preloadEnv(observer, env));
+  const out = tmp();
+  const res = hb(['--set', fixture().two, '--work', work, '--model', 'claude/replay-model', '--batch', '1'], { env, out });
+  assert.equal(res.status, 0, res.stderr + res.stdout);
+  const cwd = path.join(work, 'DH-1', 'direct');
+  assert.ok(fs.statSync(cwd).isDirectory());
+  assert.deepEqual(JSON.parse(fs.readFileSync(launch, 'utf8')), { cwd, code: 'ENOENT', path: env.PATH });
+  const missing = probe({ ...env, HB_REPLAY_FIXTURE_OUT: out, HB_REPLAY_FIXTURE_HELD: '[]' }, cwd, log);
+  assert.equal(missing.error?.code, 'ENOENT', missing.stderr);
+  assert.match(res.stdout + res.stderr, /DH-1: direct arm unresolved/);
+  assert.equal(card(work, 'DH-1', 'direct').solved, false);
+  assert.equal(fs.existsSync(log), false);
 });

@@ -10,9 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fixtures, git, tmp } from './backlog-helpers.mjs';
 import { deliverThrowaway } from '../src/bench.mjs';
-import { standInBin } from './bench-replay-standins.mjs';
-
-Object.assign(process.env, { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false' });
+import { replayEnv } from './bench-replay-standins.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 // Two provider profiles whose models are both frontier; the Claude one names its own folder, which the arm is trusted in.
@@ -36,8 +34,6 @@ process.exit(bad.length ? 1 : 0);
 const ADD_FIX = 'export const add = (a, b) => a + b;\n';
 const HELD = ['test/add.test.mjs'];
 const OWN_RULE = '.claude/skills/own-rule/SKILL.md';
-const BIN = standInBin();
-const PATH = [BIN, path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter);
 
 function commit(project, files) {
   for (const [f, text] of Object.entries(files)) {
@@ -87,7 +83,7 @@ function hb(args, { out = tmp(), env = {} } = {}) {
   const res = spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), 'bench-replay', ...args, '--project', fixture().project], {
     encoding: 'utf8', windowsHide: true,
     env: {
-      ...process.env, PATH, HOME: tmp(), HB_CLAUDE_CONFIG_DIR: tmp(), HB_FETCH_WINDOW: '0', HB_REPLAY_FIXTURE_OUT: out,
+      ...replayEnv(), HB_REPLAY_FIXTURE_OUT: out,
       HB_REPLAY_FIXTURE_FIX: JSON.stringify({ harness: { 'src/add.mjs': ADD_FIX } }), HB_REPLAY_FIXTURE_HELD: JSON.stringify(HELD), ...env,
     },
   });
@@ -205,7 +201,7 @@ test('surface: an overlay that removes an installed hb-* skill stops the run nam
 const flag = (call) => (call.argv.includes('--profile') ? call.argv[call.argv.indexOf('--profile') + 1] : null);
 test('profiles: two harness arms on two provider profiles, with no direct arm, launch on their own profile and wait without one', () => {
   const arms = armsFile([{ name: 'sol', kind: 'harness', profile: 'codex-sol' }, { name: 'opus', kind: 'harness', profile: 'claude-opus' }]);
-  const res = run(fixture().one, arms, { HOME: PROFILE_HOME, HB_REPLAY_FIXTURE_TRUST: JSON.stringify([CLAUDE_HOME]) }, 'codex/gpt-6.2-sol');
+  const res = run(fixture().one, arms, { HOME: PROFILE_HOME, USERPROFILE: PROFILE_HOME, HB_REPLAY_FIXTURE_TRUST: JSON.stringify([CLAUDE_HOME]) }, 'codex/gpt-6.2-sol');
   assert.equal(res.status, 0, res.stderr + res.stdout);
   const runs = res.calls.filter((c) => c.prog === 'hb' && c.argv[0] === 'run');
   for (const [arm, profile, provider] of [['sol', 'codex-sol', 'codex'], ['opus', 'claude-opus', 'claude']]) {

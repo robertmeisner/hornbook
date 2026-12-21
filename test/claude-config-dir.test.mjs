@@ -380,6 +380,7 @@ const waitForCompletion = () => new Promise((resolve, reject) => {
     if (done) return;
     done = true;
     clearTimeout(timer);
+    clearInterval(recheck);
     watcher.close();
     if (error) reject(error); else resolve();
   };
@@ -388,10 +389,33 @@ const waitForCompletion = () => new Promise((resolve, reject) => {
     catch (error) { finish(error); }
   };
   const watcher = fs.watch(STATE, check);
-  const timer = setTimeout(() => finish(new Error('timed out waiting for stand-in completion')), 60000);
+  const recheck = setInterval(check, 250); // Directory watches can miss the atomic rename.
+  const timer = setTimeout(() => {
+    check();
+    if (!done) finish(new Error(`timed out waiting for stand-in completion of ${UUID}`));
+  }, 60000);
   watcher.on('error', finish);
   check();
 });
+test('completion survives a missed rename and ignores other completed runs', async t => {
+  fresh();
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const watcher = new EventEmitter();
+  watcher.close = t.mock.fn();
+  t.mock.method(fs, 'watch', (dir, check) => {
+    assert.equal(dir, STATE);
+    return watcher.on('change', check);
+  });
+  const waiting = waitForCompletion();
+  publishStandInState(fs, STATE, { runs: [{ id: 'other', status: 'completed' }, { id: UUID, status: 'running' }] });
+  t.mock.timers.tick(1000);
+  assert.equal(watcher.close.mock.callCount(), 0);
+  publishStandInState(fs, STATE, { runs: [{ id: UUID, status: 'completed' }] });
+  t.mock.timers.tick(1000);
+  assert.equal(watcher.close.mock.callCount(), 1, 'missed rename must still resolve completion');
+  await waiting;
+});
+
 const withEnv = (env, fn) => { Object.assign(process.env, env); try { return fn(); } finally { restore(); } };
 const stderrOf = (fn) => {
   const lines = [];

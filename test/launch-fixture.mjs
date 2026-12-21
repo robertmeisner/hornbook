@@ -1,6 +1,7 @@
 import { hashFile, treeHash, walk } from '../src/util.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
@@ -85,6 +86,17 @@ function engine(root) {
     fs.writeSync(1, 'logs/' + id + '.jsonl\n');
     const watch = fs.watch(root, () => { if (fs.existsSync(file('finish'))) watch.close(); });
     if (fs.existsSync(file('finish'))) watch.close();
+  }
+}
+
+// The engine can publish done just before Windows releases its executable.
+export async function removeLaunchRoot(root, remove = fs.rmSync, pause = delay) {
+  for (let retries = 0; ; retries++) {
+    try { return remove(root, { recursive: true, force: true }); }
+    catch (error) {
+      if (!['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(error.code) || retries >= 10) throw error;
+      await pause(50);
+    }
   }
 }
 
@@ -193,7 +205,7 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
     mark('finish');
     await Promise.all(runs);
     for (const name of fs.readdirSync(root).filter(n => /^(row|pending)-/.test(n))) await wait('done-' + name.split('-').slice(1).join('-'));
-    fs.rmSync(root, { recursive: true, force: true });
+    await removeLaunchRoot(root);
   });
   return { p, f, shim, nodeOptions, host: () => host, start, wait, publish, linked, activate, commit, mark };
 }

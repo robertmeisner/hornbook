@@ -636,7 +636,9 @@ test('legacy start guidance permits a decision, and another activation requires 
   const releaseDir = path.join(project, '.harness/releases/fx-1.0.0');
   fs.writeFileSync(path.join(releaseDir, 'release.json'), JSON.stringify({ skills: { 'hb-guide': {} }, content: treeHash(releaseDir, []) }));
   for (const failure of [
-    "process.kill(process.pid, 'SIGTERM');",
+    // Windows can report SIGTERM as exit 1. Leave a diagnostic there to distinguish it from clean legacy help.
+    "if (process.platform === 'win32') process.getBuiltinModule('fs').writeSync(2, 'interrupted'); process.kill(process.pid, 'SIGTERM');",
+    "process.exit(2);",
     "console.error('unrelated failure'); process.exit(1);",
     "console.log('fatal: ledger corrupt'); process.exit(1);",
   ]) {

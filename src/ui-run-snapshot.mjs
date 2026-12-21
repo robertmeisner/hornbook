@@ -46,10 +46,11 @@ export function runSnapshot(args, opts) {
       || !fs.lstatSync(statePath(dir, 'runs.jsonl')).isFile()) throw new Error('invalid project');
 
   assertStoreSeparate(dir, userHome());
-  const attempts = new Map(), latest = new Map();
+  const attempts = new Map(), latest = new Map(), homes = new Map();
   let damaged = false;
   for (const { row, invalid } of runJournalRows(readRunJournal(dir))) {
     if (invalid) { damaged = true; continue; }
+    if (typeof row?.run === 'string' && row.archonHome) homes.set(row.run, row.archonHome);
     if (!row?.launch && !row?.verdict) continue;
     const attempt = row.attempt ?? 0;
     if (typeof row.run !== 'string' || !/^[\w-]{1,128}$/.test(row.run)
@@ -58,13 +59,16 @@ export function runSnapshot(args, opts) {
         || !Number.isFinite(Date.parse(row.at))) { damaged = true; continue; }
     const key = row.run + '#' + attempt;
     if (!row.verdict && attempts.has(key)) continue;
-    const { run, task, workflow, archonHome, verdict } = row;
-    const item = { run, task, workflow, archonHome, verdict, attempt, at: new Date(row.at).toISOString(),
+    const { run, task, workflow, verdict } = row;
+    const item = { run, task, workflow, verdict, attempt, at: new Date(row.at).toISOString(),
       status: verdicts.has(verdict) ? verdict : 'unknown' };
     attempts.set(key, item);
     if ((latest.get(row.run)?.attempt ?? -1) <= attempt) latest.set(row.run, item);
   }
-  for (const [id, item] of latest) if (item.verdict) latest.delete(id);
+  for (const [id, item] of latest) {
+    if (item.verdict) latest.delete(id);
+    else item.archonHome = homes.get(id);
+  }
   if (latest.size) {
     try { confirmActivity(dir, latest); } catch { /* Unconfirmed launches remain unknown. */ }
   }

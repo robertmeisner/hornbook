@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { placeStandIn, requireShim } from './stand-in-binary.mjs';
-import { storeDir, writeFile } from '../src/util.mjs';
+import { sha256, storeDir, writeFile } from '../src/util.mjs';
 
 const cli = path.resolve('bin/hb.mjs');
 const shim = path.join(TEST_TMP, 'probe.cjs');
@@ -28,7 +28,7 @@ if (path.basename(process.argv[1]) === 'workflow') {
   if (process.env.FAIL_LIST) { console.error('private'); process.exit(1); }
   const origin = fs.realpathSync(process.cwd());
   const live = (id, dir) => ({ id, status: 'running', metadata: { workflow_source: { origin: dir } } });
-  const runs = ARCHON_HOME.endsWith('0.20.2') ? [live('live', origin), live('other', origin+'-private')] : [];
+  const runs = ARCHON_HOME.endsWith('0.20.2') ? [live('live', origin), live('other', origin+'-private'), live(SYSTEM, origin)] : [];
   console.log(JSON.stringify({ runs, total: runs.length }));
   process.exit(0);
 }
@@ -66,6 +66,7 @@ for (const system of ['windows', 'wsl']) {
   writeFile(path.join(root, system, '.hornbook', 'releases', 'rel-1', 'release.json'), JSON.stringify({ id: 'rel-1' }));
   const row = (run, fields) => JSON.stringify({ run, at, command: 'private', log: 'private', ...fields });
   writeFile(path.join(root, system, '.hornbook', 'runs.jsonl'), [
+    row(system, { launch: 'initial', archonHome: 'private' }),
     row(system, { verdict: 'blocked' }), 'broken private', row(system, { verdict: 'passed', task: 'DH-1', workflow: 'hornbook-task' }),
     row(system, { launch: 'private', recovery: 'resume', attempt: 1 }),
     row('live', { launch: 'private', archonHome: path.join(home, 'hornbook-engines', '0.20.2') }), row('other', { launch: 'private' }),
@@ -87,6 +88,7 @@ for (const system of ['windows', 'wsl']) {
       assert.match(r.run, /^[a-f0-9]{64}$/);
       assert.match(r.attempt, /^[a-f0-9]{64}$/);
     }
+    assert.equal(report.runs[0].run, sha256(system));
     assert.equal(report.runs[0].task, 'DH-1');
     assert.equal(report.runs[0].workflow, 'hornbook-task');
     assert.equal(report.runs[0].run, report.runs[1].run);

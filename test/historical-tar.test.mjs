@@ -7,22 +7,22 @@ import path from 'node:path';
 import { historicalHost } from './historical-recovery-fixture.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
-test('historical extraction keeps the destination out of Git Bash tar arguments', t => {
+test('historical extraction keeps the destination out of Git Bash tar arguments', () => {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'historical-tar-'));
-  const { spawnSync } = childProcess;
-  const spawn = t.mock.method(childProcess, 'spawnSync', (file, args, options) => {
+  const original = childProcess.spawnSync;
+  childProcess.spawnSync = function (file, args, options) {
     if (file === 'tar') {
       assert.deepEqual(args, ['-xf', '-']);
       assert.equal(options.cwd, path.join(root, 'historical'));
     }
-    return spawnSync(file, args, options);
-  });
+    return original.call(this, file, args, options);
+  };
   syncBuiltinESMExports();
   try {
     const { historical } = historicalHost(root);
     assert.ok(fs.existsSync(path.join(historical, 'package.json')));
   } finally {
-    spawn.mock.restore();
+    childProcess.spawnSync = original;
     syncBuiltinESMExports();
     fs.rmSync(root, { recursive: true, force: true });
   }

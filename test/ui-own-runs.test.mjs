@@ -93,7 +93,7 @@ test('the counter counts the projects that answered and its mark names each unre
   const a = { ...project(), key: 'alpha', name: 'alpha' }, b = { ...project(), key: 'beta', name: 'beta' };
   const partial = { count: 1, unread: [{ name: 'beta', error: 'archon exited 1' }] };
   const html = shell([a, b], a, 'overview', '', { views: [], pagePort: 1, running: partial });
-  assert.match(html, /<span class="counter running"><span class="live-dot" aria-hidden="true"><\/span>1 run <span class="dash" title="Not counted: beta, whose Archon run list cannot be read \(archon exited 1\)\. The next page load asks again">\?<\/span><\/span>/);
+  assert.match(html, /<span class="counter running"><span class="live-dot" aria-hidden="true"><\/span>1 run <span class="dash" title="Not counted: beta, whose Archon run list cannot be read \(archon exited 1\)\. The next page load asks again">partial<\/span><\/span>/);
   const ownRuns = async (p) => (p === a ? { runs: [at(a.dir, ID(1), 'running')] } : { error: 'archon exited 1' });
   assert.deepEqual(await own.runningCount([a, b], ownRuns), { ...partial, paused: 0 });
   assert.deepEqual(await own.runningCount([a, b], async () => ({ error: 'archon exited 1' })), { error: 'archon exited 1' }, 'all unread keeps the dash');
@@ -273,7 +273,7 @@ test('a known landing survives an unavailable run list alone and in a partial to
     const html = shell(projects, p, 'overview', '', { views: [], pagePort: 1, all: projects.length > 1, running });
     return /<span class="counter running[^"]*">(.*?)<\/span><\/a>/.exec(html)[1].replace(/<[^>]+>/g, '');
   };
-  assert.deepEqual([await label([p]), await label([p, other])], ['— runs · 1 landing', '1 run ? · 1 landing']);
+  assert.deepEqual([await label([p]), await label([p, other])], ['— runs · 1 landing', '1 run partial · 1 landing']);
 });
 
 // DH-2343: a read the page stops (its stop signal) ends its child at once, after the child's close, instead of after the

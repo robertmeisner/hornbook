@@ -41,7 +41,7 @@ test('current CLI records a historical failed task with committed and uncommitte
   const revision = historicalRevision(process.cwd(), retainedHost);
   const archive = spawnSync('git', ['archive', revision, 'bin', 'src', 'components/backlog/lib', 'package.json'], { cwd: process.cwd(), maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   assert.equal(archive.status, 0, String(archive.stderr));
-  const unpack = spawnSync('tar', ['-xf', '-', '-C', historical], { input: archive.stdout, windowsHide: true });
+  const unpack = spawnSync('tar', ['-xf', '-'], { cwd: historical, input: archive.stdout, windowsHide: true });
   assert.equal(unpack.status, 0, String(unpack.stderr));
   const builder = { revision, fingerprint: treeHash(historical, walk(historical).filter((f) => /^(bin|src)\/|^package\.json$/.test(f))) };
   importHost(process.cwd(), builder, { HB_HOME: home });

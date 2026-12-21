@@ -52,6 +52,18 @@ With separate permission to promote, repeat the check immediately before fast-fo
 
 For fresh Jev requests, ask for `jev-1.16.0` and accept only that reported version, even if the launcher uses `jev-latest` internally. Report mismatches and never retry a refusal with an alias (DH-2455).
 
+## Owner rule: model choice for Hornbook development (DH-2612)
+
+**Choose the profile explicitly.** Pass `--profile claude-subscription` to every command that starts new model-backed work on Hornbook itself, including grooming, implementation, fixes and independent review. The intended model is Claude Opus 5.6 on the work subscription. Without `--profile`, hb still falls back to `codex-builds`, as the next section describes. That fallback is not the choice for new Hornbook work.
+
+**Confirm the model used.** The profile requests the `opus` alias. It resolved to Opus 5.6 locally on Claude Code 2.1.354, the first compatible release, but a later release may resolve it differently. Check the CLI version before launch. Then read `resolvedModel` for each step under `bindings` in `hb run --check <run>`, and the run's profile and account folder as the next section says. An alias or requested model alone confirms nothing.
+
+**Never switch silently.** If the profile, subscription or model is unavailable or a command refuses the profile, leave that work pending and tell the person. Do not use an older model, another provider or a paid API route instead. If a run resolved to another model, report it and start no more runs until the cause is fixed. Runs in flight keep the profile, account and model map they started with. Review stays independent of the implementer, even on the same model.
+
+**Tell the person first.** When you start or take over an interactive session on Hornbook, open your first message with your own model and effort (or “unknown”), the selected workflow profile, and the model and effort of each planned step. Group identical steps, and label each value as planned or observed. Report any change or mismatch promptly, and a planned switch before you make it. For example: “Planned: `claude-subscription`, Opus 5.6 at high effort for all steps except groom synthesize at medium. Observed: none yet.” Take efforts from the active release's profile and any task card override.
+
+This rule covers this project only. It grants no permission and calls for no external action or extra model call. Workflow nodes send no such notice. The owner made this choice in the project chat on 2026-12-21. See also DH-2011 and DH-2608.
+
 ## Claude account for fresh runs
 
 A fresh run here without `--profile` uses `codex-builds` (DH-2011). Its Claude steps use the owner's own subscription in `~/.claude`, the same folder as `claude-personal` (DH-1772). For the `claude-only` model set, choose `--profile claude-personal` for that subscription or `--profile claude-subscription` for the work subscription in `~/.claude-work`. The coordinator reads each run's profile and `claudeConfig` folder (in its `provenance.json` and `hb run --check`) and reports a run on a profile or folder other than the one it was started with as a defect, never as a silent fallback. A run started with `--profile codex-builds`, on the `claude-personal` Claude folder and the `codex` Codex folder, is what was asked for. A run in flight keeps the profile, folder and model map it started with. `human:robert` set this rule in the Claude Code desktop coordinator session on 2026-12-09: "i want you to switch to subscription profile for <the work account>" and "same cohort as before". Tracked by DH-1543 and DH-1772.

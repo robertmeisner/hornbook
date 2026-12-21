@@ -309,12 +309,13 @@ function scratch(t, prefix, tiers, files) {
     return git('rev-parse', 'HEAD');
   };
   git('init', '-q'); fs.writeFileSync(path.join(repo, '.git/info/exclude'), '.archon/\nhead\n');
+  git('config', 'maintenance.auto', 'false'); git('config', 'gc.auto', '0');
   const claim = commit(files, 'base');
   fs.writeFileSync(path.join(out, 'provenance.json'), JSON.stringify({ claimBaseline: claim }));
   fs.writeFileSync(path.join(shared, 'checks.json'), '{}'); fs.writeFileSync(path.join(shared, 'identity.json'), '{"release":"r1"}');
   fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { q: 'node -e ""' }, singleTest: ['node', 'one.cjs', '{test}'], ...tiers }));
   fs.writeFileSync(path.join(repo, 'head'), '');
-  const gate = (step, env = {}) => run(process.execPath, [gateFile, 'checks', out, step], { ...process.env, ...env });
+  const gate = (step, env = {}, dir = out) => run(process.execPath, [gateFile, 'checks', dir, step], { ...process.env, ...env });
   return { repo, out, commit, gate, read: (name) => JSON.parse(fs.readFileSync(path.join(out, name), 'utf8')) };
 }
 // The suite named by its first argument fails with the tests that environment variable lists. A single run writes its own entry:
@@ -452,21 +453,38 @@ test('a recovered verify check under an afterFix tier is marked as owing the who
 // fails with ID; a single run logs h (head) or b (baseline) to SINGLES and fails alone at the head for the ids FAIL_ALONE lists.
 const ID = 'test/a.test.mjs';
 const fpFiles = {
-  'suite.cjs': `console.log(process.env.REPORT); require('fs').writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id:process.env.ID,status:'failed'}])); process.exit(1)`,
-  'one.cjs': `const fs=require('fs'),id=process.argv[2],head=fs.existsSync('head'),failing=head&&(process.env.FAIL_ALONE||'').split(',').includes(id); fs.appendFileSync(process.env.SINGLES,head?'h':'b'); fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id,status:failing?'failed':'passed'}])); process.exit(failing?1:0)`,
-  [ID]: "console.log('a');\n", 'other.txt': 'a\n',
+  'suite.cjs': `const fs=require('fs');
+    fs.appendFileSync(process.env.SINGLES+'-suite','s');
+    console.log(process.env.REPORT);
+    const ids=process.env.ID.split(',');
+    if(process.env.SCAN) require('./scan.cjs')();
+    fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify(ids.map(id=>({id,status:'failed'}))));
+    process.exit(1)`,
+  'one.cjs': `const fs=require('fs'),id=process.argv[2],head=fs.existsSync('head');
+    fs.appendFileSync(process.env.SINGLES,head?'h':'b');
+    const failing=process.env.SCAN ? require('./scan.cjs')() : head&&(process.env.FAIL_ALONE||'').split(',').includes(id);
+    if(head && process.env.BAD==='missing') process.exit(0);
+    fs.writeFileSync(process.env.HB_TEST_RESULTS,head && process.env.BAD==='malformed' ? '{' : JSON.stringify([{id,status:failing?'failed':'passed'}]));
+    process.exit(failing?1:0)`,
+  'scan.cjs': `const fs=require('fs');
+    module.exports=()=>fs.readdirSync('inputs').some(name=>{
+      if(fs.readFileSync('inputs/'+name,'utf8')!=='bad') return false;
+      console.log('invalid input',name); return true;
+    })`,
+  [ID]: "import scan from '../scan.cjs'; scan();\n", 'inputs/value': 'ok', 'other.txt': 'a\n',
 };
 const report = ({ ansi = false, ms = 12, tmp = '/tmp/hb-aaa111', line = 'boom' } = {}) =>
   `${ansi ? '\u001b[31m' : ''}${ID}:3:1${ansi ? '\u001b[0m' : ''}\n✖ a flaky one (${ms}ms)\n  Error: ${line} after ${ms}ms in ${tmp}/lib.js\n      at foo (${tmp}/lib.js:1:1)\n`;
 const fpOf = (text, id = ID) => fingerprintOf('full', id, failureLine(text, id));
 function fpScratch(t, prefix) {
-  const s = scratch(t, prefix, { full: { full: 'node suite.cjs' } }, fpFiles);
+  const full = { full: 'node suite.cjs' };
+  const s = scratch(t, prefix, { full, afterFix: full }, fpFiles);
   const singles = path.join(path.dirname(s.repo), 'singles'), record = path.join(s.repo, '.hornbook/checks/fingerprints.json');
   const reruns = () => (fs.existsSync(singles) ? fs.readFileSync(singles, 'utf8') : '');
   const seed = (entries) => { fs.mkdirSync(path.dirname(record), { recursive: true }); fs.writeFileSync(record, JSON.stringify({ version: 1, entries })); };
   const entry = (text, over = {}) => ({ fingerprint: fpOf(text), check: 'full', id: ID, classification: 'load-sensitive', baseline: null, task: 'DH-1', run: 'r', firstSeen: new Date().toISOString(), lastSeen: new Date().toISOString(), hits: 1, ...over });
-  const go = (text, over = {}) => s.gate('verify', { ID, REPORT: text, SINGLES: singles, ...over });
-  return { ...s, reruns, seed, entry, go, record, entries: () => JSON.parse(fs.readFileSync(record, 'utf8')).entries };
+  const go = (text, over = {}, dir) => s.gate(dir ? 'post-fix' : 'verify', { ID, REPORT: text, SINGLES: singles, ...over }, dir);
+  return { ...s, suites: () => fs.readFileSync(singles + '-suite', 'utf8'), reruns, seed, entry, go, record, entries: () => JSON.parse(fs.readFileSync(record, 'utf8')).entries };
 }
 
 test('failure fingerprints ignore ANSI, durations and temporary paths and change with the error line', () => {
@@ -523,23 +541,80 @@ test('a failure with no readable line, a regression and an unknown are never rec
   assert.equal(fs.existsSync(s.record), false);
 });
 
-test('a recorded fingerprint is known: no baseline or isolated rerun, and the check counts as passed', (t) => {
+test('a load-sensitive fingerprint recovers only after one fresh head pass without a baseline run', (t) => {
   const s = fpScratch(t, 'hb-fp-known-');
   s.seed([s.entry(report())]);
-  // The test fails alone at the head, so without the record the gate would fail it as flaky after the reruns.
-  const result = s.go(report({ ansi: true, ms: 3 }), { FAIL_ALONE: ID });
+  const result = s.go(report({ ansi: true, ms: 3 }));
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(s.reruns(), '');
+  assert.equal(s.suites(), 's');
+  assert.equal(s.reruns(), 'h');
   assert.match(result.stdout, new RegExp(`^1 known \\(already classified by a recorded fingerprint\\): ${ID}`, 'm'));
   const [item] = s.read('classification/results.json').evidence;
   assert.deepEqual([item.classification, item.stored, item.record, item.fingerprint], ['known', 'load-sensitive', 'known', fpOf(report())]);
   assert.match(item.guidance, /recorded fingerprint/);
   const [record] = s.read('checks.json');
   assert.equal(record.exitCode, 0); assert.equal(record.suiteExitCode, 1);
-  assert.deepEqual(record.loadSensitive, [{ id: ID, known: true, classification: 'load-sensitive', fingerprint: fpOf(report()) }]);
+  assert.equal(record.wholeSuiteOwed, true);
+  const { log, results, durationMs } = item.isolated;
+  assert.deepEqual(JSON.parse(fs.readFileSync(results)), [{ id: ID, status: 'passed' }]);
+  assert.deepEqual(record.loadSensitive, [{ id: ID, known: true, classification: 'load-sensitive', fingerprint: fpOf(report()), log, results, durationMs }]);
   assert.equal(fs.existsSync(path.join(s.out, 'baseline')), false);
   // A reuse bumps lastSeen and hits.
   assert.equal(s.entries()[0].hits, 2);
+});
+
+test('post-fix keeps a matching scanner failure that reproduces on a changed input', (t) => {
+  const s = fpScratch(t, 'hb-fp-scan-');
+  s.seed([s.entry(report())]);
+  s.commit({ 'inputs/value': 'bad' }, 'break a discovered input');
+  const dir = path.join(s.out, 'post-fix/1');
+  fs.mkdirSync(dir, { recursive: true });
+  const result = s.go(report(), { SCAN: '1' }, dir);
+  assert.equal(result.status, 0, result.stdout + result.stderr); // post-fix reports through the round receipt
+  const [check] = s.read('post-fix/1/checks.json');
+  assert.equal(check.exitCode, 1, result.stdout);
+  assert.equal(check.loadSensitive, undefined);
+  assert.equal(s.suites(), 's');
+  assert.equal(s.reruns(), 'hb');
+  const [item] = s.read('classification/results.json').evidence;
+  assert.deepEqual([item.fingerprint, item.baseline, item.classification, item.isolated.exitCode], [fpOf(report()), 'passed', 'flaky', 1]);
+  assert.equal(path.relative(s.out, item.isolated.log), path.join('classification', 'post-fix', '1', '0.log'));
+  for (const log of [check.log, item.isolated.log]) assert.match(fs.readFileSync(log, 'utf8'), /invalid input value/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(item.isolated.results)), [{ id: ID, status: 'failed' }]);
+});
+
+for (const bad of ['missing', 'malformed', 'timeout', 'limit']) test(`a recorded match cannot recover with ${bad} evidence`, (t) => {
+  const s = fpScratch(t, 'hb-fp-invalid-');
+  s.seed([s.entry(report())]);
+  const env = { BAD: bad };
+  if (bad === 'limit') env.ID = [ID, ...Array.from({ length: 20 }, (_, i) => 'a' + i)].join(',');
+  if (bad === 'timeout') {
+    // Advance the gate's deadline timer only after the suite has run.
+    fs.writeFileSync(path.join(s.repo, 'clock.cjs'), `
+      if (process.argv[2] === 'checks') {
+        const timer = setTimeout;
+        global.setTimeout = (fn, ms, ...args) => {
+          if (ms > 5000 && require('fs').existsSync(process.env.SINGLES+'-suite')) {
+            performance.now = () => Number.MAX_SAFE_INTEGER;
+            return timer(fn, 0);
+          }
+          return timer(fn, ms, ...args);
+        };
+      }`);
+    env.NODE_OPTIONS = '--require=./clock.cjs';
+  }
+  const result = s.go(report(), env);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  const c = s.read('classification/results.json');
+  const item = c.evidence.find(x => x.id === ID);
+  assert.equal(item.classification, 'unknown');
+  assert.equal(s.read('checks.json')[0].exitCode, 1);
+  if (bad === 'timeout') assert.equal(item.isolated.timedOut, true);
+  else if (bad === 'limit') {
+    assert.equal(c.limitReached, true);
+    assert.equal(item.isolated, null);
+    assert.equal(c.evidence.filter(x => x.isolated).length, 20);
+  } else assert.match(item.reason, /no passed entry/);
 });
 
 test('a recorded fingerprint is not reused for a touched test, an expired entry or another claim baseline', (t) => {

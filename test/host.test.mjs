@@ -62,15 +62,19 @@ test('retains the complete host from a locally recorded legacy revision', (t) =>
   const length = path.join(hostPath(builder, env), '.git').length;
   const longHome = env.HB_HOME + 'x'.repeat(Math.max(1, 232 - length));
 
-  const spy = t.mock.method(cp, 'spawnSync');
+  const calls = [];
+  const originalSpawnSync = cp.spawnSync;
+  cp.spawnSync = function spawnSync(command, args, options) {
+    calls.push({ args, options });
+    return originalSpawnSync.call(this, command, args, options);
+  };
   syncBuiltinESMExports();
   t.after(() => {
-    spy.mock.restore();
+    cp.spawnSync = originalSpawnSync;
     syncBuiltinESMExports();
   });
   const longSnapshot = importHost(path.relative(process.cwd(), source), builder, { HB_HOME: longHome });
   assert.equal(verifyHost(longSnapshot, builder), longSnapshot);
-  const calls = spy.mock.calls.map(({ arguments: [, args, options] }) => ({ args, options }));
   for (const { args, options } of calls) {
     assert.equal(args[args.indexOf('--git-dir') + 1], '.', 'use a short Git directory for the private store');
     assert.equal(options.env.GIT_NO_REPLACE_OBJECTS, '1');

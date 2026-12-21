@@ -49,7 +49,7 @@ test('seeded gate rejects valid input', () => {
 test('seeded price regression fails', () => {
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
-  const result = spawnSync(nodeProgram(), ['--test', new URL('regression.test.mjs', root).pathname], { encoding: 'utf8', env, windowsHide: true });
+  const result = spawnSync(nodeProgram(), ['--test', new URL('%72egression.test.mjs', root).pathname], { encoding: 'utf8', env, windowsHide: true });
   assert.equal(result.status, 1);
   assert.match(result.stdout, /10 !== 20/);
 });

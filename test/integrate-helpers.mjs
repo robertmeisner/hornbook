@@ -88,7 +88,7 @@ process.exit(!fs.existsSync(${JSON.stringify(delivery ? 'docs/change.md' : lines
   if (checkSetup !== undefined) fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/check-setup.json'), JSON.stringify(checkSetup));
   if (checkLimit !== undefined) fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/check-limit.json'), JSON.stringify({ seconds: checkLimit }));
   if (lfs !== undefined) fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/lfs.json'), JSON.stringify(lfs));
-  if (hostCheck) fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), JSON.stringify({ test: hostCheck }));
+  if (hostCheck) fs.writeFileSync(path.join(rel, 'archon/hornbook/.shared/checks.json'), JSON.stringify(typeof hostCheck === 'string' ? { test: hostCheck } : hostCheck));
   fs.cpSync(path.join(project, '.harness/bin'), path.join(rel, 'bin'), { recursive: true });
   installWorkflows(project, rel);
   const content = releaseContent(rel);

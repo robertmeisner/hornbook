@@ -47,10 +47,10 @@ export function usageBlock(binSource) {
 
 // The task roles and what each one does; the task file names each by a person or agent, for example human:pat.
 const ROLES = [
-  ['po', 'the product owner. Decides what the task is, approves it as READY with `hb task ready`, and changes its scope only with `hb task scope-change`.'],
-  ['owner', 'accepts or rejects the finished result with `hb task accept` or `hb task reject`. Often the same person as the PO.'],
-  ['coordinator', 'moves the task along: adjudicates review findings, integrates the task branch, verifies the integrated result and records delegations.'],
-  ['implementer', 'builds the task: claims it with `hb task claim` or `hb task next`, works on its branch and releases it with `hb task release` when it cannot finish.'],
+  ['po', 'approves with `hb task ready`, changes scope only with `hb task scope-change`.'],
+  ['owner', 'decides with `hb task accept` or `hb task reject`.'],
+  ['coordinator', 'integrates, verifies, records delegations.'],
+  ['implementer', 'builds: `hb task claim` or `hb task next`, then `hb task release` when it cannot finish.'],
 ];
 
 const code = (s) => `\`${s}\``;

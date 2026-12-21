@@ -61,6 +61,7 @@ import { refuseShared } from '../src/source-release.mjs';
 import { installRefTools, platformLine } from '../src/tools.mjs';
 import { addComponent, hasUnmanagedOriginPushTarget, initProject, localBareOriginFolders, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
+import { modelPlanLines } from '../src/start-models.mjs';
 import { savePreview } from '../src/clean-preview.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { archiveRecords, formatRecords, publicRuns, recordsPlan } from '../src/records-archive.mjs';
@@ -1516,7 +1517,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         // The first line says which hb ran, as the start screen below does (DH-1126).
         const origin = hbOrigin(project);
         if (opts.json) show({ release, origin: originLine(origin), ...(origin.warning && { warning: origin.warning }), guidance: message });
-        else console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${origin.warning ? `\nwarning: ${origin.warning}` : ''}\n${message}`);
+        else console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${origin.warning ? `\nwarning: ${origin.warning}` : ''}\n${message}\n${modelPlanLines(project).join('\n')}`);
         if (opts.as) {
           const session = agentSession();
           if (session && !session.unknown) {
@@ -1541,6 +1542,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const source = fs.readFileSync(script, 'utf8'), reading = path.join(path.dirname(script), 'commands', 'reading.mjs');
       const namesSkills = source.includes('missingSkills') || (source.includes("from './commands/reading.mjs'") && fs.existsSync(reading) && fs.readFileSync(reading, 'utf8').includes('missingSkills'));
       if (!opts.json && res.status === 0 && !namesSkills) console.log(OLDER_RELEASE);
+      // The planned models, on the plain screen only: the JSON of the start screen stays the task script's own.
+      if (!opts.json && res.status === 0) console.log(modelPlanLines(project).join('\n'));
       process.stderr.write(res.stderr ?? '');
       process.exitCode = res.status ?? 1;
       if (!opts.as) return;

@@ -655,6 +655,7 @@ test('legacy start guidance permits a decision, and another activation requires 
   assert.equal(start.status, 0, start.stderr);
   assert.match(start.stdout, /active release: fx-1\.0\.0/);
   assert.match(start.stdout, /Legacy guidance/);
+  assert.match(start.stdout, /^model plan: unavailable \(release fx-1\.0\.0 records no model per step\)/m);
   assert.doesNotMatch(start.stdout, /Stale unrelated guidance/);
   fs.writeFileSync(script, original);
   const decision = hb('task', 'new', 'Legacy decision', '--as', 'claude:coord');

@@ -30,6 +30,14 @@ export function install(project, { name = 'shop', release = 'rel-1', pin = '0.17
   return dir;
 }
 
+export function spacedProject(dir) {
+  const spaced = dir + ' & shop';
+  fs.renameSync(dir, spaced);
+  return spaced;
+}
+
+export const projectArg = (dir) => /^[\w@%+=:,./-]+$/.test(dir) ? dir : "'" + dir.replaceAll("'", "'\\''") + "'";
+
 export const box = (name) => ({ root: fs.mkdtempSync(path.join(TEST_TMP, `ui-wf-${name}-`)) });
 export const output = () => { const said = [], noted = []; return { said, noted, say: (l) => said.push(l), note: (l) => noted.push(l) }; };
 

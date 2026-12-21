@@ -1,4 +1,4 @@
-# The Windows version check
+# Hornbook guide: The Windows version check
 
 On Windows, `hb doctor` runs `hb version` using the copy of `hb` it finds on
 `PATH`. The check has five seconds by default, including startup and shutdown.

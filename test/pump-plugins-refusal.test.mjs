@@ -15,7 +15,7 @@ const ACTOR = 'claude:coordinator';
 const NEEDS = 'NEEDS COORDINATOR: ';
 
 // The preflight's own refusal for a project whose `claude plugin list` is unreadable (the untrusted-folder symptom).
-const checkout = fs.mkdtempSync(path.join(TEST_TMP, 'plugins-refusal-'));
+const checkout = fs.mkdtempSync(path.join(TEST_TMP, 'plugins refusal-'));
 const plugin = { id: 'read-guard', name: 'hb-read-guard', dir: 'hb-read-guard' };
 const { message } = workflowPluginsProblem(checkout, { archon: {}, plugins: [plugin] }, [plugin], {
   noWorktree: true, env: {}, list: () => ({ ok: false, status: 1, stdout: '', stderr: 'workspace not trusted' }),

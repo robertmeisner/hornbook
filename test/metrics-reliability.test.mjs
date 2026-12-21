@@ -148,8 +148,10 @@ test('selftest fixture leaves a probe block out of incidents and time lost and k
 });
 
 test('coverage fixture shows unavailable counts without a journal and zero counts for an empty one', () => {
-  const missing = fixture('no-journal', { journal: false });
-  const empty = fixture('empty-journal');
+  // Exercise escaped separators on Windows and a literal backslash on POSIX.
+  const prefix = process.platform === 'win32' ? 'project ' : 'project \\';
+  const missing = fixture(prefix + 'no-journal', { journal: false });
+  const empty = fixture(prefix + 'empty-journal');
   const result = report(missing.project, empty.project);
   const json = JSON.parse(JSON.stringify(result));
   const reliability = p => p.current.rows.filter(r => r.measureId.startsWith('reliability.'));

@@ -42,7 +42,7 @@ test('only direct script execution enters the monitor when argv matches the modu
     import * as identity from ${url};
     const exports = { ...identity, compiled: true };
     mock.module(${url}, ${bun ? '() => exports' : '{ namedExports: exports }'});`);
-  const bundled = bun ? run('--preload', preload) : run('--experimental-test-module-mocks', '--import', preload);
+  const bundled = bun ? run('--preload', preload) : run('--experimental-test-module-mocks', '--import', pathToFileURL(preload).href);
   assert.equal(bundled.status, 0, bundled.stdout + bundled.stderr);
   assert.equal(bundled.stdout, '');
 });

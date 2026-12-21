@@ -40,12 +40,12 @@ function run(f, opts = {}) {
 }
 const calls = (f) => fs.readFileSync(f.log, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
 
-test('#1 a fresh project with no tasks and no entries has empty upkeep lists or explicitly unavailable process data on macOS', () => {
+test('#1 a fresh project with no tasks and no entries has empty upkeep lists or explicitly unavailable process data without procfs', () => {
   const f = fixture({ tasks: [], claims: [], entries: [] });
   run(f);
   const ev = JSON.parse(fs.readFileSync(path.join(f.artifacts, 'evidence.json'), 'utf8'));
-  if (process.platform === 'darwin' && !fs.existsSync('/proc')) assert.match(ev.processes.unavailable, /ENOENT.*\/proc/);
-  else assert.deepEqual(ev.processes, []);
+  if (fs.existsSync('/proc')) assert.deepEqual(ev.processes, []);
+  else assert.deepEqual(ev.processes, { unavailable: `ENOENT: no such file or directory, scandir '${path.resolve('/proc')}'` });
   for (const k of ['optimisation', 'claims', 'overlaps']) assert.deepEqual(ev[k], [], `${k}: ${JSON.stringify(ev[k])}`);
 });
 

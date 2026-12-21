@@ -2,7 +2,8 @@
 // checks once, a dead lock is taken over by exactly one contender, and a stalled wait runs alone. Fixtures are in
 // test/groom-baseline-fixture.mjs.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -49,10 +50,10 @@ test('an integration journal is not reused when candidate, release, commands, co
   } finally { clearIntegration(); }
 });
 
-// Waits for the condition, with no time cap: it fails at once when every groom it waits on has exited without it
-// (a call with no grooms waits for the condition alone, and the test runner's own timeout bounds it).
 const until = async (condition, ...grooms) => {
+  const deadline = performance.now() + 20000;
   while (!condition()) {
+    if (performance.now() >= deadline) assert.fail(`timed out waiting for ${condition}: ${JSON.stringify(grooms.map((g) => g.output()))}`);
     if (grooms.length && grooms.every((g) => g.child.exitCode !== null || g.child.signalCode !== null)) {
       assert.fail(`the grooms exited before the condition held: ${JSON.stringify((grooms[0].peers ?? grooms).map((g) => g.output()))}`);
     }
@@ -147,26 +148,107 @@ test('a holder whose check fails shares its red result; the waiting groom takes 
   assert.equal(fs.existsSync(lockOf(c.config)), false);
 });
 
-test('a holder that is stopped or whose check times out shares nothing, releases the lock and the waiting groom runs the check itself', async () => {
-  for (const how of ['stopped', 'timeout']) {
-    // The timed-out first run is ended at the check limit; the waiting groom's own run of the check returns at once.
-    const seconds = how === 'timeout' ? 3 : 30;
-    const c = gated(`holder-${how}`);
-    const before = count();
-    const a = start(c.config, { seconds });
-    await until(() => fs.existsSync(c.seen));
-    const b = start(c.config, { seconds });
-    await until(() => waits(b, a.id) >= 1);
-    if (how === 'stopped') a.child.kill('SIGTERM');
-    const [first, second] = [await settled(a), await settled(b)];
-    assert.notEqual(first.proc.status, 0, how);
-    if (how === 'timeout') assert.equal(first.result.checks[0].timedOut, true);
-    assert.equal(second.proc.status, 0, second.proc.stderr);
-    assert.equal(second.result.reusedSource, undefined, how);
-    assert.equal(count(), before + 2, how);
-    assert.equal(fs.existsSync(lockOf(c.config, { seconds })), false);
+async function finish(grooms) {
+  for (const { child } of grooms) {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
   }
-});
+  await Promise.all(grooms.map((g) => g.done));
+}
+
+const clockEnv = (file) => ({ HB_TEST_GROOM_MARGIN_MS: '0', HB_TEST_GROOM_CLOCK_FILE: file });
+
+for (const how of ['stopped', 'timeout']) {
+  test(`holder ${how}: the waiting groom runs one fresh check without sharing partial work`, async () => {
+    const seconds = how === 'timeout' ? 3 : 30;
+    const c = gated(`holder-${how}`, { limitMs: 60000 });
+    const before = count();
+    const lock = lockOf(c.config, { seconds });
+    const ownerFile = path.join(lock, 'owner.json');
+    const clock = path.join(tmp, 'stop-clock');
+    const inputs = [prepare(c.config, { seconds }), prepare(c.config, { seconds })];
+    // An abruptly stopped gate can leave its detached checkout behind.
+    const env = { TMPDIR: tmp, TMP: tmp, TEMP: tmp };
+    if (how === 'timeout') env.HB_TEST_CHECK_READY = tmp;
+    const a = start(c.config, { prepared: inputs[0], env });
+    const pair = [a];
+    try {
+      await until(() => fs.existsSync(c.seen), a);
+      const owner = json(ownerFile);
+      assert.equal(owner.run, a.id);
+      assert.equal(owner.pid, a.child.pid);
+      const b = start(c.config, { prepared: inputs[1], env: how === 'stopped' && !Number.isFinite(owner.start) ? clockEnv(clock) : {} });
+      pair.push(b);
+      await until(() => waits(b, a.id) >= 1, b);
+      if (how === 'stopped') assert.ok(a.child.kill('SIGTERM'));
+      else {
+        const log = createHash('sha256').update('check').digest('hex').slice(0, 16);
+        fs.writeFileSync(path.join(tmp, `groom-${log}.log.ready`), '');
+      }
+      const first = await settled(a);
+      assert.notEqual(first.proc.status, 0, how);
+      if (how === 'timeout') assert.equal(first.result.checks[0].timedOut, true);
+      c.release();
+      const abandoned = how === 'stopped' && first.proc.status !== 143 && !Number.isFinite(owner.start);
+      if (abandoned) {
+        assert.deepEqual(json(ownerFile), owner);
+        fs.writeFileSync(clock, String(seconds * 1000));
+      }
+      const second = await settled(b);
+      assert.equal(second.proc.status, 0, second.proc.stderr);
+      assert.equal(second.result.reusedSource, undefined, how);
+      assert.equal(second.result.reusedFrom, undefined);
+      assert.equal(second.result.checks[0].exitCode, 0);
+      assert.equal(count(), before + 2, how);
+      if (abandoned) {
+        assert.match(second.proc.stderr, /ran out/);
+        assert.deepEqual(json(ownerFile), owner);
+      } else {
+        assert.doesNotMatch(second.proc.stderr, /ran out/);
+        assert.equal(fs.existsSync(lock), false);
+      }
+    } finally {
+      c.release();
+      await finish(pair);
+    }
+  });
+}
+
+// Read the helper's own identity while alive. execFileSync returns only after its exit.
+const heavy = pathToFileURL(path.resolve('components/workflows/.shared/heavy-checks.mjs')).href;
+const exitedOwner = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e',
+  `import { processIdentity } from ${JSON.stringify(heavy)}; console.log(JSON.stringify(processIdentity(process.pid)))`],
+{ windowsHide: true, timeout: 10000 }));
+for (const proof of Number.isFinite(exitedOwner.start) ? [true, false] : [false]) {
+  test(`an exited owner ${proof ? 'with' : 'without'} a recorded start ${proof ? 'allows takeover' : 'keeps its lock through wait expiry'}`, async () => {
+    const config = { check: [...command, `owner-${proof}`] };
+    const lock = lockOf(config);
+    const file = path.join(lock, 'owner.json');
+    const owner = { run: 'exited', pid: exitedOwner.pid, start: proof ? exitedOwner.start : null };
+    write(file, owner);
+    const clock = path.join(tmp, 'owner-clock');
+    const before = count();
+    const g = start(config, { env: proof ? {} : clockEnv(clock) });
+    try {
+      if (!proof) {
+        await until(() => waits(g, owner.run) >= 1, g);
+        assert.deepEqual(json(file), owner);
+        fs.writeFileSync(clock, '30000');
+      }
+      const { proc, result } = await settled(g);
+      assert.equal(proc.status, 0, proc.stderr);
+      assert.equal(result.reusedSource, undefined);
+      assert.equal(result.checks[0].exitCode, 0);
+      assert.equal(count(), before + 1);
+      if (proof) {
+        assert.doesNotMatch(proc.stderr, /ran out/);
+        assert.equal(fs.existsSync(lock), false);
+      } else {
+        assert.match(proc.stderr, /ran out/);
+        assert.deepEqual(json(file), owner);
+      }
+    } finally { await finish([g]); }
+  });
+}
 
 async function contention({ forceFailure = false, env = {} } = {}) {
   // The check limit is far past any real run, so a slow start under load cannot overrun it.
@@ -246,8 +328,7 @@ async function contention({ forceFailure = false, env = {} } = {}) {
   } catch (error) {
     failure = error;
   } finally {
-    for (const g of contenders) if (g.child.exitCode === null && g.child.signalCode === null) g.child.kill('SIGTERM');
-    await Promise.all(contenders.map((g) => g.done));
+    await finish(contenders);
     await Promise.all(started.map(async (child) => {
       if (child.exitCode === null && child.signalCode === null) {
         const exited = new Promise((resolve) => child.once('exit', resolve));

@@ -1,13 +1,20 @@
 // hb watch: sleeps until something new waits for the coordinator, prints it and exits, so a host that wakes on a finished
 // background command wakes the coordinator. Read only: it uses the brief's readers, never brief() or its snapshot.
 import { activeRow, backlogOf, defaultArchon, elapsed, runList, toRecordOf } from './brief.mjs';
-import { runRoute } from './archon.mjs';
+import os from 'node:os';
+import path from 'node:path';
+import { currentWorkflow } from './names.mjs';
+import { readJson } from './util.mjs';
+import { INTEGRATE, REFUSALS, journalFiles } from './integrate.mjs';
+import { recordLockHolder, runRoute } from './archon.mjs';
 import { laneWaiting } from './lane.mjs';
 import { parkSuffix, readParks } from './run-park.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 const FETCH_EVERY_MS = 5 * 60000;
 const IN_FLIGHT = new Set(['running', 'pending', 'paused', 'paused at a decision']);
+const pendingHost = 'completion pending (ownership unconfirmed)';
+const hostStates = new Set([pendingHost, 'recording', 'verifying']);
 const PAUSED = new Set(['paused', 'paused at a decision']);
 
 // The decision and runs items of a waiting read: one per paused run at a decision wait ({ r, row }: its Archon row and
@@ -24,7 +31,7 @@ export function waitingItemsOf({ decisions = [], entries = [] }) {
 
 // What waits for the coordinator now, by part: { items: [{ part, kind, id, run, stage, since, action }], unavailable: { part: reason } }.
 // A part that cannot be read gives no items, so its items are never compared with a baseline that lacked them.
-export function readWaiting(project, { fetch = false, now = new Date().toISOString() } = {}) {
+export function readWaiting(project, { fetch = false, tracked, now = new Date().toISOString() } = {}) {
   const decisions = [], unavailable = {};
   let listing = null, client = null, entries = [];
   try { client = defaultArchon(project, 1000); listing = runList(client); } catch (e) { unavailable.decisions = `Archon runs: ${firstLine(e.message)}`; }
@@ -42,38 +49,116 @@ export function readWaiting(project, { fetch = false, now = new Date().toISOStri
     if (!Array.isArray(read)) unavailable.runsPartly = read.unavailable.join('; ');
   } catch (e) { unavailable.runs = firstLine(e.message); }
   const items = waitingItemsOf({ decisions, entries });
-  items.push(...readLane(project, unavailable));
-  return { items, unavailable };
+  const index = tracked && new Map();
+  items.push(...readLane(project, unavailable, index));
+  const integrations = tracked && listing ? integrationRows(project, listing, index, tracked, now) : [];
+  return { items, unavailable, ...(tracked && { integrations }) };
 }
 
 // The lane's stage and its refused landings as waiting items; an unreadable lane sets unavailable.lane and gives none.
-function readLane(project, unavailable) {
+function readLane(project, unavailable, index) {
   const items = [];
   try {
-    const { lane, refused } = laneWaiting(project);
+    const files = index && journalFiles(project);
+    const { lane, refused } = laneWaiting(project, files?.filter(x => x.j));
+    if (files) {
+      const open = new Set(refused.map(r => r.file));
+      for (const { file, j } of files) {
+        const superseded = j?.phase === 'refused' && !open.has(file);
+        index.set(path.basename(file, '.json'), { file, j, superseded });
+      }
+    }
     if (lane) items.push({ part: 'lane', kind: 'lane', id: lane.id, stage: lane.stage, since: lane.since, action: lane.next });
     for (const r of refused) items.push({ part: 'lane', kind: 'landing', id: r.task ?? '-', stage: `[${r.code ?? 'unknown'}] ${r.kind ?? 'unknown'}`, since: r.since, action: `journal ${r.file}` });
   } catch (e) { unavailable.lane = `lane: ${firstLine(e.message)}`; return []; }
   return items;
 }
 
+// Reuse the lane scan. A terminal engine can precede both the record lock and host verification.
+function integrationRows(project, listing, index, tracked, now, recording = id => recordLockHolder(project, id, { unknown: {} })) {
+  const rows = [];
+  const candidates = new Map();
+  for (const r of listing) {
+    if (currentWorkflow(r.workflow_name) === INTEGRATE && (index.has(r.id) || tracked.get(r.id)?.integration)) candidates.set(r.id, r);
+  }
+  for (const [id, old] of tracked) {
+    if (old.integration && old.state !== 'done' && !candidates.has(id)) {
+      candidates.set(id, { id, workflow_name: old.workflow, status: old.engine });
+    }
+  }
+  for (const [id, r] of candidates) {
+    const old = tracked.get(id);
+    const row = activeRow(r, now);
+    const task = row.task ?? old?.task;
+    const entry = index.get(id);
+    const matches = j => j?.v === 1 && j.run === id && j.task && (!task || task === j.task)
+      && (!j.workflow || currentWorkflow(j.workflow) === INTEGRATE);
+    let j = matches(entry?.j) ? entry.j : null;
+    const base = { id, workflow: row.workflow, task: task ?? j?.task, integration: true, engine: r.status };
+    const brief = 'hb brief --as <you>';
+    const check = `hb run --check ${id} --as <you>`;
+    const follow = row.stale || hostStates.has(old?.state) || old?.needsCoordinator || ['completed', 'failed', 'cancelled'].includes(r.status);
+    let holder;
+    if (follow && j && !['done', 'refused'].includes(j.phase)) {
+      try { holder = recording(id); } catch { holder = {}; }
+      // A waiter can finish between the lane scan and the lock probe.
+      if (old?.confirmed && holder === null) {
+        try {
+          const latest = readJson(entry.file, null);
+          j = matches(latest) ? latest : null;
+        } catch { j = null; }
+      }
+    }
+    if (j?.phase === 'done') {
+      rows.push({ ...base, state: 'done', next: brief });
+    } else if (j?.phase === 'refused') {
+      const code = j.refusal?.code ?? 'unknown';
+      if (code === 'closed' || entry.superseded) {
+        rows.push({ ...base, state: code === 'closed' ? 'closed' : 'superseded', next: brief });
+        continue;
+      }
+      const kind = j.refusal?.kind ?? REFUSALS[code];
+      const next = kind === 'final' ? `when the task is at VERIFY with current facts, launch again with hb run ${INTEGRATE} --task ${j.task} --as <you>`
+        : kind === 'retry' ? check : brief;
+      rows.push({ ...base, state: `refused [${code}]`, next, needsCoordinator: true });
+    } else if (holder?.host === os.hostname() && Number.isInteger(holder.pid) && holder.pid > 0 && holder.pid <= 0x7fffffff) {
+      rows.push({ ...base, state: j.phase === 'prepared' ? 'verifying' : 'recording', confirmed: true, next: 'hb watch --all --as <you>' });
+    } else if (row.stale && !holder && !old?.confirmed) {
+      rows.push({ ...base, state: 'stale', why: row.why, next: row.next });
+    } else if (j && old?.confirmed && holder === null) {
+      rows.push({ ...base, state: 'interrupted', confirmed: true, needsCoordinator: true, next: row.stale ? row.next : check });
+    } else if (follow) {
+      rows.push({ ...base, state: pendingHost, confirmed: !!old?.confirmed, next: brief });
+    } else if (j && r.status === 'running') {
+      rows.push({ ...base, state: 'running', next: 'hb watch --all --as <you>' });
+    }
+  }
+  return rows;
+}
+
 // Every run of the project with its state (its Archon status, `paused at a decision` at a hornbook-task decision wait,
 // or `stale` for a running run whose process is gone, with `why`) and next command, and the lane's items:
 // { runs: [{ id, workflow, task, state, next, why? }], lane, unavailable }.
-export function readInFlight(project, { now = new Date().toISOString(), client } = {}) {
-  const runs = [], unavailable = {};
+export function readInFlight(project, { now = new Date().toISOString(), client, tracked = new Map(), recording } = {}) {
+  const runs = new Map(), unavailable = {}, index = new Map();
+  let listing;
   try {
     const archon = client ?? defaultArchon(project, 1000);
-    for (const r of runList(archon)) {
+    listing = runList(archon);
+    for (const r of listing) {
       const row = activeRow(r, now, archon);
       const dead = r.status === 'running' && row.stale;
       const state = row.decision ? 'paused at a decision' : dead ? 'stale' : r.status;
       const next = row.decision || dead ? row.next : ['completed', 'failed', 'cancelled'].includes(state) ? `hb run --check ${r.id} --as <you>`
         : state === 'running' || state === 'pending' ? 'hb watch --all --as <you>' : 'hb brief --as <you>';
-      runs.push({ id: String(r.id), workflow: row.workflow, task: row.task, state, next, ...(dead && { why: row.why }) });
+      runs.set(r.id, { id: String(r.id), workflow: row.workflow, task: row.task, state, next, ...(dead && { why: row.why }) });
     }
   } catch (e) { unavailable.runs = `Archon runs: ${firstLine(e.message)}`; }
-  return { runs, lane: readLane(project, unavailable), unavailable };
+  const lane = readLane(project, unavailable, index);
+  if (listing) {
+    for (const r of integrationRows(project, listing, index, tracked, now, recording)) runs.set(r.id, r);
+  }
+  return { runs: [...runs.values()], lane, unavailable };
 }
 
 // A lane's key holds its stage, so a stage change is a new item.
@@ -142,19 +227,23 @@ export async function watchAll(project, {
   const forYou = (action) => String(action).replaceAll('<you>', actor);
   // The current park of a run: its newest park line, while the run's last known state is paused.
   const parkOf = (id) => (PAUSED.has(states.get(id)) ? parks.get(id) : undefined);
-  const waits = (id, s) => IN_FLIGHT.has(s) && !(s === 'paused' && parkOf(id));
+  const waits = (id, s) => hostStates.has(s) || IN_FLIGHT.has(s) && !(s === 'paused' && parkOf(id));
+  const going = () => runsDown || [...states].some(([id, s]) => waits(id, s));
+  const observe = runs => {
+    for (const r of runs) {
+      const old = states.get(r.id) ?? (first ? null : 'new');
+      const label = `run ${r.id} ${r.workflow ?? '-'} ${r.task ?? '-'}`;
+      if (old !== null && old !== r.state) say(`CHANGED: ${label}: ${old} -> ${r.state}: ${forYou(r.next)}`);
+      if (old === null && (hostStates.has(r.state) || r.needsCoordinator)) say(`PENDING: ${label} ${r.state}: ${forYou(r.next)}`);
+      states.set(r.id, r.state);
+      info.set(r.id, r);
+    }
+  };
   const take = () => {
-    const { runs = [], lane = [], unavailable = {} } = read(project, { now: now() });
+    const { runs = [], lane = [], unavailable = {} } = read(project, { now: now(), tracked: info });
     unread(unavailable);
     runsDown = 'runs' in unavailable;
-    if (!runsDown) {
-      for (const r of runs) {
-        const old = states.get(r.id) ?? (first ? null : 'new');
-        if (old !== null && old !== r.state) say(`CHANGED: run ${r.id} ${r.workflow ?? '-'} ${r.task ?? '-'}: ${old} -> ${r.state}: ${forYou(r.next)}`);
-        states.set(r.id, r.state);
-        info.set(r.id, r);
-      }
-    }
+    if (!runsDown) observe(runs);
     // Unparseable park lines are skipped and named once; the parks read keep the last known ones while it cannot be read.
     try {
       const got = readPark(project);
@@ -175,39 +264,45 @@ export async function watchAll(project, {
     }
     laneDown = new Set(Object.keys(unavailable));
     first = false;
-    return runsDown || [...states].some(([id, s]) => waits(id, s));
+    return going();
   };
   // A waiting read's runs and decisions items, its unavailable reasons said once.
   const pending = () => {
-    const { items = [], unavailable = {} } = waiting(project, { now: now() });
+    const { items = [], unavailable = {}, integrations = [] } = waiting(project, { now: now(), tracked: info });
+    observe(integrations);
     unread(unavailable);
     return { items: items.filter((i) => i.part === 'runs' || i.part === 'decisions'), unavailable };
   };
   // The last line: unreadable, then needs-coordinator, then active (only at --max), then settled, naming parked runs.
-  const result = ({ items, unavailable }, atMax) => {
+  const result = ({ items, unavailable }) => {
     const inFlight = [...states].filter(([id, s]) => waits(id, s)).map(([id]) => id);
     const parked = [...states.keys()].filter((id) => parkOf(id)).length;
-    const need = new Set([...items.map((i) => i.run), ...[...states].filter(([, s]) => s === 'stale').map(([id]) => id)]);
+    const need = new Set([...items.map((i) => i.run), ...[...states].filter(([id, s]) => s === 'stale' || info.get(id).needsCoordinator).map(([id]) => id)]);
     if (runsDown || ['runs', 'runsPartly', 'decisions'].some((p) => p in unavailable)) say('RESULT: unreadable');
     else if (need.size) say(`RESULT: needs-coordinator ${[...need].join(' ')}`);
-    else if (atMax && inFlight.length) say(`RESULT: active ${inFlight.join(' ')}`);
+    else if (inFlight.length) say(`RESULT: active ${inFlight.join(' ')}`);
     else say(parked ? `RESULT: settled ${parked} parked` : 'RESULT: settled');
     return 0;
   };
-  const going = take();
+  take();
   for (const [id, r] of info) if (r.state === 'stale') say(`PENDING: run ${id} ${r.workflow ?? '-'} ${r.task ?? '-'} stale: ${r.why}; next: ${forYou(r.next)}`);
   const attach = pending();
   for (const i of attach.items) {
     const park = parkOf(i.run);
     say(`PENDING: ${i.kind} ${i.run} ${i.stage}, waiting ${elapsed(i.since, now()) ?? 'unknown'}: ${forYou(i.action)}${park ? ` (${parkSuffix(park)})` : ''}`);
   }
-  if (!going) { say('hb watch --all: nothing in flight'); return result(attach, false); }
+  if (!going()) { say('hb watch --all: nothing in flight'); return result(attach); }
   const limit = maxMinutes * 60000, step = everySeconds * 1000, started = Date.now();
   for (let waited = 0; waited < limit && Date.now() - started < limit;) {
     await sleep(Math.min(step, limit - waited));
     waited += step;
-    if (!take()) { say('hb watch --all: nothing in flight'); return result(pending(), false); }
+    if (!take()) {
+      const final = pending();
+      if (!going()) { say('hb watch --all: nothing in flight'); return result(final); }
+    }
   }
-  say(runsDown ? `hb watch --all: run list unavailable after ${maxMinutes} minutes` : `hb watch --all: still in flight after ${maxMinutes} minutes`);
-  return result(pending(), true);
+  const final = pending();
+  say(runsDown ? `hb watch --all: run list unavailable after ${maxMinutes} minutes`
+    : going() ? `hb watch --all: still in flight after ${maxMinutes} minutes` : 'hb watch --all: nothing in flight');
+  return result(final);
 }

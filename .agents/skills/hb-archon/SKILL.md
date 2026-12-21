@@ -1,11 +1,11 @@
 ---
 name: hb-archon
-description: Create, change or validate harness workflows (the Archon YAML in a workflows component) for the pinned Archon 0.19.0. Use whenever you create, change or validate a harness workflow, or add a project's own workflows component.
+description: Create, change or validate harness workflows (the Archon YAML in a workflows component) for the pinned Archon 0.20.2. Use whenever you create, change or validate a harness workflow, or add a project's own workflows component.
 ---
 
 # hb-archon: building harness workflows
 
-The pinned version is Archon **0.19.0** (tag `v0.19.0`): <https://github.com/coleam00/Archon/tree/v0.19.0>. Historical observations below identify the version tested, which may be 0.14.0 where the text says so. Deeper paths in that repository's documentation were not checked offline; do not cite them as settled.
+The pinned version is Archon **0.20.2** (tag `v0.20.2`): <https://github.com/coleam00/Archon/tree/v0.20.2>. Historical observations below identify the version tested, which may be 0.14.0 where the text says so. Deeper paths in that repository's documentation were not checked offline; do not cite them as settled.
 
 Every claim below carries one tag:
 
@@ -70,7 +70,7 @@ Archon 0.14.0 can complete an exhausted native loop with its last output. The `i
 
 `<store>` is selected under `HB_HOME` or the OS home: `.hornbook` wins when present or neither name exists, and `.dev-harness` is used only when it alone exists. It is separate from project state; see the guide’s User store section for overlap refusals and mixed-release cautions.
 
-Prerequisites: Archon installed with `hb tools` (the pinned binary under `<store>/tools/archon/0.19.0/`), and Claude Code for the `hb validate` load check.
+Prerequisites: Archon installed with `hb tools` (the pinned binary under `<store>/tools/archon/0.20.2/`), and Claude Code for the `hb validate` load check.
 
 1. `hb component add <id> workflows --local <path>`: one folder per workflow, `<path>/<name>/<name>.yaml`.
 2. `hb build`: builds a candidate under the active project state folder and updates the project lock. In a new project those paths are `.hornbook/build/` and `hornbook.lock.json`. Building activates nothing.
@@ -95,7 +95,18 @@ Why step 5 matters: every workflow starts with `verify` in `components/workflows
 
 A step that makes a file the project needs after the run names it in `$ARTIFACTS_DIR/deliverables.json`: `{ "files": [<path relative to $ARTIFACTS_DIR>], "project": [<path relative to the project root>] }`. Both keys are optional arrays of strings with at least one entry between them. Invalid base declarations and unknown keys are malformed (one `unsafe` item, `deliverables.json`). After a final run, `hb run` and `hb run --check` copy each `files` entry into the main checkout at `hb-deliverables/<task id>/<run id>/files/<path>`, kept private by `hb-deliverables/.gitignore`, and write `manifest.json` beside `files/`. A `project` entry is recorded, not copied, when the run's branch holds it. Statuses: `preserved`, `in-project`, `missing` (recovery: start a new run of the task), `unsafe` (absolute, `..`, a symbolic link, not a regular file or malformed; recovery: correct the declaration in a new run, since a re-check gives the same result), `conflict` (a different file at the destination stays; recovery: move it aside, then `hb run --check <run>`). The summary's `deliverables` field and a stderr line report them; the verdict and exit code do not change. The harness fixes only how files are declared and kept, never what a deliverable holds. See the guide's "Workflow deliverables" section in `docs/guide/runs.md`.
 
-Highlight only finished media intended for the operator, such as an image, audio sample or video. Leave private drafts, reference inputs and recordings without consent unmarked. For example, use `{"files":["final.png","draft.png"],"previews":["final.png"]}`. Each optional `previews` array entry must match a safe relative path in `files` exactly. Paths under `references/` are excluded even with different case, dot segments, repeated separators or backslashes. A non-array or one invalid entry cancels all markers without changing preservation or cleanup. Only selected artifacts with status `preserved` get `preview: true` in the manifest and run summary.
+To keep an approved original and highlight only the finished MP4 viewing copy and PNG poster, use this declaration in `$ARTIFACTS_DIR/deliverables.json`. Omit private drafts, reference inputs and recordings without consent.
+
+```json
+{
+  "files": ["approved-original.mov", "viewing-copy.mp4", "poster.png"],
+  "previews": ["viewing-copy.mp4", "poster.png"]
+}
+```
+
+The UI limits previews to 32 MiB per file. A larger approved original can still be preserved.
+
+Each optional `previews` array entry must match a safe relative path in `files` exactly. Paths under `references/` are excluded even with different case, dot segments, repeated separators or backslashes. A non-array or one invalid entry cancels all markers without changing preservation or cleanup. Only selected artifacts with status `preserved` get `preview: true` in the manifest and run summary.
 
 ## Editing rules from Harness2
 

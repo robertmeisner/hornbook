@@ -102,6 +102,30 @@ test('PID first: closing the client before the reply loses the stop decision', a
   });
 });
 
+test('Windows status keeps an empty pipe open through the complete PID line', async (t) => {
+  const { project } = fixtures.tasks(0);
+  const socketOptions = { platform: 'win32' };
+  const connect = net.createConnection;
+  let peer;
+  t.mock.method(net, 'createConnection', (address) => {
+    assert.equal(address, monitorAddress(project, socketOptions));
+    const client = connect(monitorAddress(project));
+    client.once('data', () => {
+      // A Windows pipe cannot deliver the rest after the client ends its write side.
+      if (client.writableEnded) return peer.destroy();
+      assert.equal(client.bytesWritten, 0);
+      peer.write('42\n');
+    });
+    return client;
+  });
+  await standIn(project, (socket) => {
+    peer = socket;
+    socket.write('42');
+  }, async () => {
+    assert.deepEqual(await askMonitor(project, { socketOptions }), { pid: 4242, reply: '' });
+  });
+});
+
 test('late answer: a monitor that sends its pid 2500 ms after the first connection is stopped on the first try', async () => {
   const { project } = fixtures.tasks(0);
   withKey(project);

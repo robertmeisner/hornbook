@@ -631,12 +631,28 @@ export default {
 
   // Read only: would a verify receipt for base..head pass the ACCEPTANCE range conditions? Exit 0 either way.
   'integration-check'(opts) {
+    const check = (model, { id, base, head }) => {
+      task(model, id);
+      const d = deriveTask(model, id, { repo: call.project, probe: { base, head } });
+      return { ledger: model.commit, id, stage: d.stage, ...d.probe, reviewedHead: d.reviewedHead, batchBaseline: d.batchBaseline };
+    };
+    const commit = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+    if (opts.batch !== undefined) {
+      if (!opts.json || opts._.length || opts.base !== undefined || opts.head !== undefined || opts.ref !== undefined || opts.noFetch)
+        throw new Error('usage: integration-check --batch JSON --json');
+      if (Buffer.byteLength(opts.batch) > 20 * 1024) throw new Error('integration-check batch exceeds 20 KiB');
+      let ranges;
+      try { ranges = JSON.parse(opts.batch); } catch { throw new Error('invalid integration-check batch JSON'); }
+      if (!Array.isArray(ranges) || !ranges.length || ranges.length > 128 ||
+          ranges.some(r => typeof r?.id !== 'string' || !r.id.trim() || !commit(r.base) || !commit(r.head) || Object.keys(r).length !== 3))
+        throw new Error('integration-check batch needs 1 to 128 ranges with id, base and head (full commits)');
+      const model = load(opts);
+      const results = ranges.map(r => ({ base: r.base, head: r.head, ...check(model, r) }));
+      return print(opts, { ledger: model.commit, results });
+    }
     const [id] = opts._;
-    for (const k of ['base', 'head']) if (!/^[0-9a-f]{40}$/.test(opts[k] ?? '')) throw new Error(`--${k} must be a full commit id`);
-    const model = load(opts);
-    task(model, id);
-    const d = deriveTask(model, id, { repo: call.project, probe: { base: opts.base, head: opts.head } });
-    const data = { ledger: model.commit, id, stage: d.stage, ...d.probe, reviewedHead: d.reviewedHead, batchBaseline: d.batchBaseline };
+    for (const k of ['base', 'head']) if (!commit(opts[k])) throw new Error(`--${k} must be a full commit id`);
+    const data = check(load(opts), { id, base: opts.base, head: opts.head });
     print(opts, data, (x) => (x.ok ? `${id}: ${opts.base.slice(0, 12)}..${opts.head.slice(0, 12)} may be integrated` : [`${id}: not ready to integrate:`, ...x.problems.map((p) => `  ${p}`)].join('\n')));
   },
 

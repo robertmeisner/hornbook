@@ -157,13 +157,26 @@ export function askMonitor(project, { request = '', timeoutMs = PROBE_MS, socket
     const finish = (value) => { if (done) return; done = true; clearTimeout(timer); socket.destroy(); resolve(value); };
     const timer = setTimeout(() => finish({ ...(accepted && { busy: true }), error: `no answer within ${timeoutMs} ms` }), timeoutMs);
     socket.setEncoding('utf8');
-    socket.on('connect', () => { accepted = true; socket.end(request); });
-    socket.on('data', (d) => { data += d; });
+    const windows = (socketOptions?.platform ?? process.platform) === 'win32';
+    const pipeStatus = windows && !request;
+    // Windows pipes can lose the reply if the client ends its write side first.
+    socket.on('connect', () => {
+      accepted = true;
+      if (request) socket.write(request + '\n');
+      // Older POSIX monitors wait for EOF. Status probes always send zero bytes.
+      if (!windows) socket.end();
+    });
+    socket.on('data', (d) => {
+      data += d;
+      // The listener waits for a command or EOF. Only status is complete at the PID line.
+      if (pipeStatus && d.includes('\n')) answer();
+    });
     socket.on('error', (e) => finish(NO_LISTENER.has(e.code) ? null : { error: e.code ?? e.message }));
-    socket.on('close', () => {
+    socket.on('close', () => pipeStatus ? finish({ error: 'no answer' }) : answer());
+    function answer() {
       const [pid, reply = ''] = data.split('\n');
       finish(/^\d+$/.test(pid) ? { pid: Number(pid), reply } : { error: 'no answer' });
-    });
+    }
   });
 }
 
@@ -180,9 +193,15 @@ export function monitorLock(project, key, stop, socketOptions) {
       socket.on('error', () => {});
       socket.setTimeout(5000, () => socket.destroy());
       socket.write(`${process.pid}\n`);
-      socket.on('data', (d) => { request += d; if (request.length > 1024) socket.destroy(); });
-      socket.on('end', () => {
-        const asked = request.trim();
+      socket.on('end', () => socket.end());
+      socket.on('data', (d) => {
+        if (socket.writableEnded) return;
+        request += d;
+        const end = request.indexOf('\n');
+        if (request.length > 1024) return socket.destroy();
+        if (end < 0) return;
+        if (end !== request.length - 1) return socket.end('refused\n');
+        const asked = request.slice(0, end);
         if (!asked) return socket.end();
         const ok = asked.startsWith('stop ') && same(asked.slice(5));
         socket.end(ok ? 'stopping\n' : 'refused\n');

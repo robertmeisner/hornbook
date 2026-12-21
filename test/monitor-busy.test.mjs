@@ -6,7 +6,7 @@ import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { brief, briefMonitor, briefText } from '../src/brief.mjs';
-import { monitorAddress, monitorStatus, monitorStatusText, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
+import { askMonitor, monitorAddress, monitorStatus, monitorStatusText, startMonitor, stopMonitor } from '../src/pump-monitor.mjs';
 import { monitorDir, monitorPath } from '../src/pump-status.mjs';
 import { fixtures } from './backlog-helpers.mjs';
 
@@ -32,7 +32,103 @@ async function standIn(project, onConnection, fn) {
   }
 }
 
-const withKey = (project) => fs.writeFileSync(path.join(monitorDir(project), 'monitor.key'), 'k'.repeat(64));
+const key = 'a'.repeat(64);
+const withKey = (project) => fs.writeFileSync(path.join(monitorDir(project), 'monitor.key'), key);
+
+test('empty status probe lets a PID-only listener close without reading', async () => {
+  const { project } = fixtures.tasks(0);
+  let peer, timedOut = false;
+  const server = net.createServer((socket) => {
+    peer = socket;
+    socket.on('error', () => {});
+    socket.setTimeout(2000, () => { timedOut = true; socket.destroy(); });
+    socket.end('4242\n');
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(monitorAddress(project, { bind: true }), resolve);
+  });
+  try {
+    assert.deepEqual(await askMonitor(project), { pid: 4242, reply: '' });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  assert.equal(peer.bytesRead, 0);
+  assert.equal(timedOut, false);
+});
+
+if (process.platform !== 'win32') test('legacy POSIX monitor waits for EOF before deciding', async () => {
+  const { project } = fixtures.tasks(0);
+  withKey(project);
+  const result = await standIn(project, (s, server) => {
+    let request = '';
+    s.write('4242\n');
+    s.on('data', (chunk) => { request += chunk; });
+    s.on('end', () => {
+      if (!request) return s.end();
+      if (request.trim() !== `stop ${key}`) return s.end('refused\n');
+      s.end('stopping\n');
+      server.close();
+    });
+  }, () => stopMonitor(project, { answerMs: 1000 }));
+  assert.deepEqual(result, { code: 0, line: 'monitor stopped (process 4242)' });
+});
+
+test('PID first: closing the client before the reply loses the stop decision', async (t) => {
+  const { project } = fixtures.tasks(0);
+  const request = 'stop ' + key;
+  const socketOptions = { platform: 'win32' };
+  const pipe = monitorAddress(project, socketOptions);
+  const connect = net.createConnection;
+  let client;
+  t.mock.method(net, 'createConnection', (address) => {
+    assert.equal(address, pipe);
+    client = connect(monitorAddress(project));
+    return client;
+  });
+  await standIn(project, (s) => {
+    s.write('4242\n');
+    let data = '';
+    s.on('data', (chunk) => {
+      data += chunk;
+      if (client.writableEnded) return s.destroy();
+      if (data.endsWith('\n')) s.end(data === request + '\n' ? 'stopping\n' : 'refused\n');
+    });
+    // Model a pipe that cannot send the decision after client shutdown.
+    s.on('end', () => s.destroy());
+  }, async () => {
+    assert.deepEqual(await askMonitor(project, { socketOptions, request: 'stop ' + 'b'.repeat(64) }), { pid: 4242, reply: 'refused' });
+    assert.deepEqual(await askMonitor(project, { socketOptions, request }), { pid: 4242, reply: 'stopping' });
+  });
+});
+
+test('Windows status keeps an empty pipe open through the complete PID line', async (t) => {
+  const { project } = fixtures.tasks(0);
+  const socketOptions = { platform: 'win32' };
+  const connect = net.createConnection;
+  let peer, suffix = '42\n';
+  t.mock.method(net, 'createConnection', (address) => {
+    assert.equal(address, monitorAddress(project, socketOptions));
+    const client = connect(monitorAddress(project));
+    client.once('data', () => {
+      // A Windows pipe cannot deliver the rest after the client ends its write side.
+      if (client.writableEnded) return peer.destroy();
+      assert.equal(client.bytesWritten, 0);
+      if (suffix === '') peer.end();
+      else peer.write(suffix);
+    });
+    return client;
+  });
+  await standIn(project, (socket) => {
+    peer = socket;
+    socket.write('42');
+  }, async () => {
+    assert.deepEqual(await askMonitor(project, { socketOptions }), { pid: 4242, reply: '' });
+    for (suffix of ['x\n', '']) {
+      assert.deepEqual(await askMonitor(project, { socketOptions }), { error: 'no answer' });
+    }
+  });
+});
 
 test('late answer: a monitor that sends its pid 2500 ms after the first connection is stopped on the first try', async () => {
   const { project } = fixtures.tasks(0);
@@ -41,6 +137,7 @@ test('late answer: a monitor that sends its pid 2500 ms after the first connecti
   const result = await standIn(project, (s, server) => {
     if (first) {
       first = false;
+      s.resume();
       const timer = setTimeout(() => s.end('4242\n'), 2500);
       s.on('close', () => clearTimeout(timer));
       return;
@@ -48,10 +145,12 @@ test('late answer: a monitor that sends its pid 2500 ms after the first connecti
     // The stop request: answer as the monitor does, then stop listening.
     let request = '';
     s.write('4242\n');
-    s.on('data', (d) => { request += d; });
-    s.on('end', () => {
-      s.end(request.startsWith('stop ') ? 'stopping\n' : '');
-      if (request.startsWith('stop ')) server.close();
+    s.on('data', (d) => {
+      request += d;
+      if (!request.endsWith('\n')) return;
+      if (request !== `stop ${key}\n`) return s.end('refused\n');
+      s.end('stopping\n');
+      server.close();
     });
   }, () => stopMonitor(project));
   assert.deepEqual(result, { code: 0, line: 'monitor stopped (process 4242)' });

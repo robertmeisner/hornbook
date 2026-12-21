@@ -2,6 +2,7 @@
 // prepares a merge candidate, and finish checks that candidate again, re-runs the release checks, re-reads every pin
 // and the permission, updates the target by compare-and-swap and records one verify receipt.
 // The journal is an index only: every value that carries authority is read again from git, origin or the ledger.
+import { integrationProgress } from './progress.mjs';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -746,7 +747,8 @@ function hostChecks(project, at, candidate) {
   try {
     if (j.checkSetup) {
       cleanupConfirmed = false;
-      j.hostSetup = keptHostSetup(project, j.run, { command: j.checkSetup, cwd: wt, candidate, execution, env });
+      j.hostSetup = integrationProgress('setup', () =>
+        keptHostSetup(project, j.run, { command: j.checkSetup, cwd: wt, candidate, execution, env }));
       cleanupConfirmed = j.hostSetup.cleanupConfirmed;
       save(at.file, j);
       if (!cleanupConfirmed || j.hostSetup.exitCode !== 0 || j.hostSetup.timedOut) refuse('check-failed', `setup ${j.checkSetup.join(' ')} exited ${j.hostSetup.exitCode}${j.hostSetup.timedOut ? ` (timed out after ${execution.limitSeconds} s)` : ''}${cleanupConfirmed ? '' : `; process cleanup unconfirmed, worktree retained at ${wt}`}`, at);
@@ -775,7 +777,7 @@ function hostChecks(project, at, candidate) {
       const r = soloRun(project, j.run, id, { results, singleTest, cwd: target.wt, execution, keepOutput, env: { ...env, ...admitted } });
       return r.passed || r.timedOut ? rec : { ...rec, targetFailure: { id, target: j.target, durationMs: r.durationMs, output: r.output, outputSha256: r.outputSha256 } };
     };
-    return Object.entries(j.checks).map(([name, command]) => {
+    return Object.entries(j.checks).map(([name, command], index) => {
       fs.mkdirSync(folder, { recursive: true });
       const results = path.join(folder, `results-${randomBytes(8).toString('hex')}.json`);
       const settle = (rec, admitted) => {
@@ -784,7 +786,10 @@ function hostChecks(project, at, candidate) {
         const out = rerunAlone(project, j.run, rec, { results, singleTest, cwd: wt, execution, notes: [], log, keepOutput, env: { ...env, ...admitted } });
         return out.exitCode !== 0 && out.failedAlone ? atTarget(out, results, admitted) : out;
       };
-      return keptHostCheck(project, j.run, { name, command, cwd: wt, candidate, execution, setup: j.hostSetup, env: { ...env, HB_TEST_RESULTS: results }, release: j.release, results, settle });
+      return integrationProgress(`check ${index + 1}`, () => keptHostCheck(project, j.run, {
+        name, command, cwd: wt, candidate, execution, setup: j.hostSetup,
+        env: { ...env, HB_TEST_RESULTS: results }, release: j.release, results, settle,
+      }));
     });
   } finally {
     for (const [w, confirmed] of [[wt, cleanupConfirmed], [target.wt, target.cleanupConfirmed]]) {
@@ -919,7 +924,9 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     // release's check commands with the launch pins again and each retained log with its recorded hash; when the
     // commands differ nothing is reused and hostChecks refuses checks-altered.
     const kept = keptPass(project, j.run, j.hostChecks, { checks: j.checks, candidate, release: j.release, execution: checkExecution(project, j.release) }) ? j.hostChecks : null;
-    const checks = kept ?? sourceChecks(project, j, candidate) ?? hostChecks(project, at, candidate);
+    const reused = kept ?? sourceChecks(project, j, candidate);
+    if (reused) integrationProgress(kept ? 'reused retained host checks' : 'reused source checks');
+    const checks = reused ?? hostChecks(project, at, candidate);
     progress('checked', { hostChecks: checks });
     const failed = checks.filter((c) => c.exitCode !== 0);
     const onTarget = (c) => (c.targetFailure ? `; ${c.targetFailure.id} also fails alone on ${j.integration} at ${c.targetFailure.target.slice(0, 12)}, so the target needs the fix` : '');

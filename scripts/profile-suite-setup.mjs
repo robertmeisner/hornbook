@@ -6,11 +6,9 @@
 // test/run-suite.mjs in batches of at most MAX_NAMED, never with HB_ALLOW_FULL_SUITE; the runner's own output goes to
 // stderr and the JSON to --out or stdout. The exit code is 0 when every batch ran, whatever its tests did.
 //
-// git is counted by a shim placed first on PATH: it logs with shell builtins only and `exec`s the real git, found once when
-// this script starts, so it sees every way a program starts git by name and leaves no extra process behind. Node is counted
-// by this same file loaded into every Node process through NODE_OPTIONS (--import), which also names a test-file process's
-// file to its descendants (HB_TEST_SETUP_FILE) and notes each child started with an environment that drops the shim, the
-// counter or the log folder (`uncounted`). The same file is the Node test reporter that gives the test counts.
+// POSIX uses a temporary PATH shim. Windows counts direct Git launches from instrumented Node processes,
+// including explicit paths to the selected git.exe. Shell and non-Node descendants can bypass those hooks.
+// NODE_OPTIONS loads this counter and the reporter. HB_TEST_SETUP_FILE links descendants to their test file.
 import cp from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -20,6 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isMainThread } from 'node:worker_threads';
 
 const LOG = 'HB_TEST_SETUP_LOG';
+const GIT = 'HB_TEST_SETUP_GIT';
 const FILE = 'HB_TEST_SETUP_FILE';
 const SELF = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(SELF), '..');
@@ -32,8 +31,9 @@ const USAGE = 'usage: node scripts/profile-suite-setup.mjs [--files <file>... | 
 const counted = (env, shimDir) => {
   const missing = [];
   if (!env[LOG]) return ['git', 'node'];
-  if (!String(env.PATH ?? '').split(path.delimiter).includes(shimDir)) missing.push('git');
+  if (process.platform !== 'win32' && !String(env.PATH ?? '').split(path.delimiter).includes(shimDir)) missing.push('git');
   if (!String(env.NODE_OPTIONS ?? '').includes(import.meta.url)) missing.push('node');
+  if (process.platform === 'win32' && (missing.length || !env[GIT])) missing.unshift('git');
   return missing;
 };
 
@@ -51,19 +51,40 @@ function count(log) {
     const missing = counted(env, shimDir);
     if (missing.length) fs.appendFileSync(path.join(log, 'uncounted.log'), `${JSON.stringify({ file: process.env[FILE] ?? null, command: path.basename(String(command)), missing })}\n`);
   };
-  // Async starts all pass ChildProcess.prototype.spawn with the final environment as envPairs; the sync ones are wrapped.
+  const git = process.platform === 'win32' && process.env[GIT];
+  const started = (command, args, options, env) => {
+    if (env) note(command, env);
+    if (!git || options?.shell || !isWindowsGit(git, command, env ?? process.env, options?.cwd)) return;
+    fs.appendFileSync(path.join(log, 'git.log'), `${process.env[FILE] ?? '-'}\t${gitSubcommand(args)}\n`);
+  };
+  // Async starts have the final executable, argv (including argv[0]) and environment here.
   const proto = cp.ChildProcess.prototype;
   const spawnChild = proto.spawn;
   proto.spawn = function spawn(options) {
-    if (Array.isArray(options?.envPairs)) note(options.file, Object.fromEntries(options.envPairs.map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)])));
-    return spawnChild.call(this, options);
+    const result = spawnChild.call(this, options);
+    if (this.pid && Array.isArray(options.envPairs)) {
+      const env = Object.fromEntries(options.envPairs.map((p) => [p.slice(0, p.indexOf('=')), p.slice(p.indexOf('=') + 1)]));
+      started(options.file, options.args.slice(1), options, env);
+    }
+    return result;
   };
   for (const name of ['spawnSync', 'execFileSync', 'execSync']) {
     const original = cp[name];
     const wrapped = function (command, ...rest) {
       const options = rest.find((a) => a && typeof a === 'object' && !Array.isArray(a));
-      if (options?.env) note(command, options.env);
-      return original.call(this, command, ...rest);
+      const record = () => {
+        if (name === 'execSync') {
+          if (options?.env) note(options.shell || (process.platform === 'win32' ? 'cmd.exe' : 'sh'), options.env);
+        } else started(command, Array.isArray(rest[0]) ? rest[0] : [], options, options?.env);
+      };
+      let result;
+      try { result = original.call(this, command, ...rest); }
+      catch (error) {
+        if (error.pid) record(); // execFileSync also throws for a launched program with a nonzero exit.
+        throw error;
+      }
+      if (name !== 'spawnSync' || result.pid) record();
+      return result;
     };
     Object.defineProperties(wrapped, Object.getOwnPropertyDescriptors(original));
     cp[name] = wrapped;
@@ -111,12 +132,37 @@ export function defaultSample(root = ROOT) {
   return all.filter((_, i) => i % EVERY === 0);
 }
 
-function realGit(env) {
-  for (const dir of String(env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
-    const file = path.join(dir, 'git');
-    try { fs.accessSync(file, fs.constants.X_OK); if (fs.statSync(file).isFile()) return file; } catch { /* not here */ }
+function windowsPath(env) {
+  const key = Object.keys(env).sort().find((k) => k.toUpperCase() === 'PATH');
+  return key && String(env[key]).split(';').filter(Boolean).map((dir) => dir.replace(/^"(.*)"$/, '$1'));
+}
+
+function executable(dirs, names, cwd) {
+  for (const dir of dirs) {
+    for (const name of names) {
+      const file = path.resolve(cwd, dir, name);
+      try { fs.accessSync(file, fs.constants.X_OK); if (fs.statSync(file).isFile()) return file; } catch { /* not here */ }
+    }
   }
   return null;
+}
+
+export function isWindowsGit(git, command, env, cwd = process.cwd()) {
+  if (cwd instanceof URL) cwd = fileURLToPath(cwd);
+  const base = path.basename(command).toLowerCase();
+  if (base !== 'git' && base !== 'git.exe') return false;
+  const dirs = command === path.basename(command)
+    ? ['.', ...(windowsPath(env) ?? windowsPath(process.env) ?? [])] : [path.dirname(command)];
+  const found = executable(dirs, base === 'git' ? ['git.com', 'git.exe'] : ['git.exe'], String(cwd));
+  return found?.toLowerCase() === git.toLowerCase();
+}
+
+export function gitSubcommand(args) {
+  for (let i = 0; i < args.length; i++) {
+    if (/^(-C|-c|--git-dir|--work-tree|--namespace|--config-env|--super-prefix|--exec-path|--list-cmds)$/.test(args[i])) i++;
+    else if (!String(args[i]).startsWith('-')) return String(args[i]);
+  }
+  return '(none)';
 }
 
 // The git shim: shell builtins only, then exec of the real git, so the process tree and timing stay git's own.
@@ -149,19 +195,27 @@ function parseArgs(argv) {
   return opts;
 }
 
-export function profile(argv, { env = process.env, stderr = process.stderr } = {}) {
+export function profile(argv, { env = process.env, stderr = process.stderr, platform = process.platform } = {}) {
   const opts = parseArgs(argv);
   const files = opts.files ?? (opts.from ? JSON.parse(fs.readFileSync(opts.from, 'utf8')).sample.files : defaultSample());
   const missing = files.filter((f) => !fs.statSync(path.resolve(ROOT, f), { throwIfNoEntry: false })?.isFile());
   if (missing.length) throw new Error(`not a file: ${missing.join(', ')}`);
-  const git = realGit(env);
+  const windows = platform === 'win32';
+  const git = windows ? executable(windowsPath(env) ?? [], ['git.exe'], ROOT)
+    : executable(String(env.PATH ?? '').split(path.delimiter).filter(Boolean), ['git'], process.cwd());
   if (!git) throw new Error('git is not on PATH');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-suite-setup-'));
   try {
     const log = path.join(dir, 'log');
-    fs.mkdirSync(path.join(log, 'bin'), { recursive: true });
-    fs.writeFileSync(path.join(log, 'bin/git'), shim(git, log), { mode: 0o755 });
-    const childEnv = { ...env, [LOG]: log, PATH: [path.join(log, 'bin'), env.PATH].filter(Boolean).join(path.delimiter) };
+    const childEnv = { ...env, [LOG]: log };
+    fs.mkdirSync(log);
+    if (windows) childEnv[GIT] = git;
+    else {
+      const bin = path.join(log, 'bin');
+      fs.mkdirSync(bin);
+      fs.writeFileSync(path.join(bin, 'git'), shim(git, log), { mode: 0o755 });
+      childEnv.PATH = [bin, env.PATH].join(path.delimiter);
+    }
     // Our own NODE_OPTIONS, not an inherited one (a gate's reporters would print twice); the reporters as the gate adds them.
     childEnv.NODE_OPTIONS = `--import=${import.meta.url} --test-reporter=spec --test-reporter-destination=stdout --test-reporter=${import.meta.url} --test-reporter-destination=stdout`;
     for (const k of ['NODE_TEST_CONTEXT', FILE, 'HB_TEST_RESULTS', 'HB_ALLOW_FULL_SUITE']) delete childEnv[k];
@@ -229,9 +283,8 @@ function summarize(files, counts, batches, log) {
     // Processes outside any sampled test file: the runner's own, or under a child whose environment dropped the file name.
     unattributed: kinds({ gits: gits.filter((g) => !g.file), nodes: nodes.filter((n) => !n.file) }),
     files: perFile,
-    // What this count cannot see: children started with an environment that drops the shim from PATH, the counter from
-    // NODE_OPTIONS or the log folder (git or Node they start is not counted), and git started by an absolute path.
-    uncounted: [...uncounted, { kinds: ['git'], command: 'git by absolute path', starts: null }],
+    // The final blind spot cannot be quantified.
+    uncounted: [...uncounted, { kinds: ['git'], command: process.platform === 'win32' ? 'git outside direct Node launches' : 'git by absolute path', starts: null }],
   };
 }
 

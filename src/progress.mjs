@@ -55,3 +55,25 @@ export function stillWorking(step) {
   }
   current.steps.push({ step, at });
 }
+
+// Synchronous integration work needs a boundary even before the next threshold.
+// Callers supply fixed labels or ordinals only, never project text.
+export function integrationProgress(label, run) {
+  if (!current) return run?.();
+  const { now, say, steps } = current;
+  const step = `integration ${label}`;
+  const at = now();
+  steps.push({ step, at });
+  if (!run) return say(`hb: ${step}`);
+  say(`hb: ${step} started`);
+  let passed = false;
+  try {
+    const record = run();
+    passed = record.exitCode === 0 && !record.timedOut && record.cleanupConfirmed !== false;
+    return record;
+  } finally {
+    const end = now();
+    steps.push({ step: 'integration follow-up', at: end });
+    say(`hb: ${step} ${passed ? 'passed' : 'failed'} (${Math.max(0, end - at)} ms)`);
+  }
+}

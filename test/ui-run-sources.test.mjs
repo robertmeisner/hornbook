@@ -24,6 +24,7 @@ test('one dashboard keeps local navigation and filters identical attempts by sou
   for (const { file, system, project } of sources) {
     fs.writeFileSync(path.join(root, file), JSON.stringify({ ...report, system, project, log: 'private-decoy' }));
   }
+  const originals = sources.map(({ file }) => fs.readFileSync(path.join(root, file)));
   const probe = path.join(root, 'listen.cjs');
   fs.writeFileSync(probe, `const server = require('node:net').Server.prototype;
     const listen = server.listen;
@@ -68,6 +69,12 @@ test('one dashboard keeps local navigation and filters identical attempts by sou
     const route = overview.match(new RegExp('href="(/p/[^/]+/' + view + ')"'))[1];
     assert.ok((await get(route)).includes('<main'));
   }
+  assert.deepEqual(sources.map(({ file }) => fs.readFileSync(path.join(root, file))), originals);
+  const token = overview.match(/data-stop-token="([^"]+)"/)[1];
+  const stop = await fetch(new URL('/hb-ui/stop', base), { method: 'POST',
+    headers: { origin: base.origin, 'x-hb-restart-token': token } });
+  assert.equal(stop.status, 202);
+  assert.deepEqual(await exit, [0, null]);
   assert.equal(stdout.match(/listen-call/g)?.length, 1);
   assert.ok(!stderr.includes('private-decoy'));
   assert.deepEqual(fs.readdirSync(root).sort(), ['listen.cjs', 'one.json', 'sources.json', 'three.json', 'two.json']);

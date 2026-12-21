@@ -17,9 +17,15 @@ function localFile(dir, file) {
 }
 
 function readJson(file) {
-  const stat = fs.lstatSync(file);
-  if (!stat.isFile() || stat.size > 128 * 1024) throw Error();
-  return JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!fs.lstatSync(file).isFile()) throw Error();
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > 128 * 1024) throw Error();
+    const bytes = Buffer.alloc(stat.size + 1);
+    if (fs.readSync(fd, bytes) !== stat.size) throw Error();
+    return JSON.parse(bytes.toString('utf8', 0, stat.size));
+  } finally { fs.closeSync(fd); }
 }
 
 function bindings(manifest, read) {
@@ -45,7 +51,7 @@ function bindings(manifest, read) {
 function refresh(source, read, now) {
   const { version, system, project, observedAt, warnings, runs } = read(source.file);
   if (version !== 1 || system !== source.system || project !== source.project || !timestamp(observedAt)
-      || Date.parse(observedAt) > now || observedAt < source.latest
+      || Date.parse(observedAt) > now || (source.latest && observedAt < source.latest)
       || !Array.isArray(warnings) || warnings.length > 1 || warnings.some(w => w !== 'journal-damage')
       || !Array.isArray(runs) || runs.length > 100) throw Error();
   const rows = new Map();
@@ -89,8 +95,8 @@ export function runSources(manifest, read = readJson) {
     }
     rows.sort((a, b) => b.at.localeCompare(a.at));
     return `<h1>Combined runs</h1><p><a href="/overview">All projects</a></p>
-      <form method="get" action="/combined-runs">${filters.join(' ')} <button>Filter</button> <a href="/combined-runs">Clear filters</a></form>
-      <section data-live="sources">${notices.join('')}${rows.length ? `<div style="overflow:auto"><table>
+      <form class="panel" method="get" action="/combined-runs">${filters.join(' ')} <button>Filter</button> <a href="/combined-runs">Clear filters</a></form>
+      <section data-live="runs">${notices.join('')}${rows.length ? `<div class="runs-scroll"><table class="runs">
       <thead><tr><th>Machine</th><th>System</th><th>Project</th><th>Event (UTC)</th><th>Observed (UTC)</th><th>Status</th><th>Task</th><th>Workflow</th><th>Run</th><th>Attempt</th></tr></thead>
       <tbody>${rows.map(r => r.html).join('')}</tbody></table></div>` : '<p>No matching runs.</p>'}</section>`;
   };

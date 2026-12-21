@@ -34,7 +34,7 @@
     "total": 5,
     "roles": {
       "build": 2,
-      "small-fix": 1,
+      "small-fix": 2,
       "review": 1,
       "refine": 2
     },

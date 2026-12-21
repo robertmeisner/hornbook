@@ -105,6 +105,7 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
     nextAction: 'preserve the lock and any takeover marker. Ask the coordinator to check all sharing checkouts, hosts and containers and preview with hb recover delivery-lock --as <actor>. Only retry after resolution.',
   } : manual(`the delivery lock ${lock} is unreadable`);
   let pending = null;
+  let releasedOwnerRefusal;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
       const temp = lock + '.' + randomUUID();
@@ -117,6 +118,8 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
       } finally { fs.unlinkSync(temp); }
       return { tookOver: pending };
     } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    // A competing publisher won the retry. Do not probe or take over its record.
+    if (releasedOwnerRefusal) return { blocked: releasedOwnerRefusal };
     pending = null;
     let raw;
     try { raw = fs.readFileSync(lock, 'utf8'); } catch (e) {
@@ -142,11 +145,20 @@ export function acquireDeliveryLock(lock, id, actor, body, { current, readProces
     if (!legacy && !mac && !win && !sameNamespace(held, current)) return { blocked: manual(`the delivery lock ${lock} was written in another boot, PID namespace or time namespace (a reboot, WSL shutdown, container restart, another container or a process started with its own time namespace), which this process cannot check`) };
     let live;
     try { live = win && probeBudget ? readProcess(held.pid, { timeout: probeBudget() }) : readProcess(held.pid); } catch { live = null; }
-    if (!live || !['live', 'dead'].includes(live.state)) return { blocked: manual(`cannot determine whether delivery process ${held.pid} on ${held.host} still exists`) };
-    if (win && (!windowsProcess(live, held.pid)
+    const unknown = !live || !['live', 'dead'].includes(live.state);
+    if (unknown || (win && (!windowsProcess(live, held.pid)
       || (live.state === 'dead' ? Object.hasOwn(live, 'identity') : !windowsCreation(live.identity))
-      || (held.pid === process.pid && live.identity !== current.identity)))
-      return { blocked: manual(`cannot verify the Windows identity of delivery process ${held.pid}`) };
+      || (held.pid === process.pid && live.identity !== current.identity)))) {
+      const refusal = manual(unknown
+        ? `cannot determine whether delivery process ${held.pid} on ${held.host} still exists`
+        : `cannot verify the Windows identity of delivery process ${held.pid}`);
+      if (!win) return { blocked: refusal };
+      try {
+        if (fs.lstatSync(lock, { throwIfNoEntry: false })) return { blocked: refusal };
+      } catch { return { blocked: refusal }; }
+      releasedOwnerRefusal = refusal;
+      continue;
+    }
     if (live.state === 'live') {
       if (mac && (live.platform !== 'darwin' || !macIdentity(live.identity))) return { blocked: manual(`cannot verify the macOS identity of delivery process ${held.pid}`) };
       if (!legacy && !mac && !win && (live.platform !== 'linux' || !linuxIdentity(live.identity) || bootOf(live.identity) !== bootOf(current.identity))) return { blocked: manual(`cannot verify the Linux identity of delivery process ${held.pid}`) };

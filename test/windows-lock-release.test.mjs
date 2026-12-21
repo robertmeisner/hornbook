@@ -66,8 +66,7 @@ for (const scenario of ['unchanged', 'unreadable', 'replacement', 'winner', 'rec
       return unknown;
     });
     assert.equal(result.blocked?.outcome, 'blocked');
-    // Before the fix the original refusal precedes the publication race.
-    if (race && !inspected) return assert.deepEqual(fs.readdirSync(dir), []);
+    assert.equal(inspected, true);
     assert.deepEqual(fs.readdirSync(dir), [path.basename(target)]);
     assert.equal(fs.readFileSync(target, 'utf8'), race || scenario === 'replacement' ? other : held.body);
   });

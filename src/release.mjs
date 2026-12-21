@@ -1,7 +1,7 @@
 // hb release (DH-988): one command from a clean integration branch to a pushed activation, in a Hornbook source checkout
 // run with its own hb or in a downstream project (DH-1710).
 // Five steps, each reported as { step, status, detail }: preflight (writes nothing), the locked activating upgrade, the
-// project's release.checks, one commit, one push. A failure before the commit puts the previous release back; after the
+// project's release.checks, one commit, one push. A failure before the commit with shutdown confirmed puts the previous release back; after the
 // commit nothing is undone, and the report names the commands that finish it. After the push (DH-989) the project's
 // release.after commands run, then hb task refresh for each claimed task with no live or paused run, one more line for each.
 import fs from 'node:fs';
@@ -173,7 +173,7 @@ async function runAfter(project, { x, p, env, step }) {
     const seconds = ((performance.now() - t) / 1000).toFixed(1);
     if (r.ok) { step('after', 'ok', `${command} (${seconds} s)`); continue; }
     const rest = p.after.slice(i + 1);
-    step('after', 'failed', `${command} ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s; end of its output:\n${tail(r.output)}\nnot run: ${rest.length ? rest.join('; ') : 'no later command'}, and no claimed task branch was refreshed; the pushed release stays`);
+    step('after', 'failed', `${command} ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s;${r.shutdownUnresolved ? ' shutdown unresolved;' : ''} end of its output:\n${tail(r.output)}\nnot run: ${rest.length ? rest.join('; ') : 'no later command'}, and no claimed task branch was refreshed; the pushed release stays`);
     return false;
   }
   return true;
@@ -266,8 +266,9 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
 
   // The failed step, then the previous release back, then the saved files. The files are restored only after a successful
   // rollback: restored over a candidate that stays active, they would name the previous release while its files are on disk.
-  const abandon = (name, detail) => {
+  const abandon = (name, detail, shutdownUnresolved) => {
     step(name, 'failed', detail);
+    if (shutdownUnresolved) return step('rollback', 'failed', `rollback blocked: shutdown unresolved. The candidate stays active with its records and nothing was restored. Only after verifying shutdown of the command and its children, run hb rollback --to ${p.previous} by hand, then check git status and git diff`);
     const id = readActive(project).release;
     if (id === p.previous) return; // never switched: the upgrade restored its own records
     try { x.rollback(project, { to: p.previous }); } catch (e) {
@@ -299,7 +300,7 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
       let r;
       try { r = await x.check(command, { cwd: project, seconds: p.limit, env }); } catch (e) { r = { ok: false, output: e.message }; }
       const seconds = ((performance.now() - t) / 1000).toFixed(1);
-      if (!r.ok) { abandon('checks', `${name} (${command}) ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s; end of its output:\n${tail(r.output)}`); return steps; }
+      if (!r.ok) { abandon('checks', `${name} (${command}) ${r.timedOut ? `ran past its limit of ${p.limit} s` : `exited ${r.exitCode ?? 'with no status'}`} after ${seconds} s;${r.shutdownUnresolved ? ' shutdown unresolved;' : ''} end of its output:\n${tail(r.output)}`, r.shutdownUnresolved); return steps; }
       timings.push(`${name} ${seconds} s`);
     }
   }

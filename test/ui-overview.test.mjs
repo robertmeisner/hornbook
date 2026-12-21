@@ -1,8 +1,9 @@
 import { runningCount } from '../src/ui-own-runs.mjs';
 import { shell } from '../src/ui-shell.mjs';
-// DH-1284: the Overview view of hb ui, the page's landing view. Fixtures are real harness projects read through their
-// installed task script, and the console is the stub Archon of test/ui-workflow-helpers.mjs on loopback. The page clock
-// is injected, so elapsed times and the report's 24-hour window are fixed. No network, browser or real Archon.
+// DH-1284: the Overview view of hb ui, the page's landing view. Fixtures are real harness projects whose task script
+// (components/backlog/task.mjs) is read in this process, or by the page's own processes in the DH-2611 cases. The console
+// is the stub Archon of test/ui-workflow-helpers.mjs on loopback. The page clock is injected, so elapsed times and the
+// report's 24-hour window are fixed. No network, browser or real Archon.
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import fs from 'node:fs';
@@ -129,13 +130,18 @@ test('/ and /p/<key> land on the Overview: one project on /p/<key>/overview, sev
 // DH-2611: a process that is killed leaves its record with the leak guard (test/process-leaks.mjs), which on Windows then
 // takes the next program given that pid for a leak it cannot stop. The page's processes get a registry of their own here.
 const FLOW = /^<p>flow \(last 3 days\): started \d+\/day/;
-for (const [when, reach, extra] of [
+// The first case starts the page as every other case here does, on start()'s defaults; the others keep its real processes.
+for (const [when, reach, options] of [
+  ['after its reads in this process', async (s, records) => {
+    assert.match(section(await read(s.url, '/p/shop/overview'), 'ov-flow'), FLOW);
+    assert.deepEqual(records(), [], 'a page on the defaults of start() runs no process');
+  }, {}],
   ['after its reads', async (s, records) => {
     assert.match(section(await read(s.url, '/p/shop/overview'), 'ov-flow'), FLOW);
     assert.ok(records().length > 0, 'its reader still runs, registered');
   }],
   ['while its processes still work', (s, records) => until(() => records().length > 0, 'a process of the page')],
-  ['when its start fails', null, { say: () => { throw new Error('start-failure-marker'); } }],
+  ['when its start fails', null, { up: false, extra: { ...READS_IN_PROCESSES, say: () => { throw new Error('start-failure-marker'); } } }],
 ]) {
   test(`a page stopped ${when} has ended its own processes, so none leaves a record for the leak guard`, async (t) => {
     const registry = fs.mkdtempSync(path.join(TEST_TMP, 'ui-overview-registry-'));
@@ -146,7 +152,7 @@ for (const [when, reach, extra] of [
     t.after(() => { for (const [k, v] of before) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
     const dir = fixture();
     Object.assign(process.env, set);
-    const started = start(t, [{ dir, name: 'shop' }], { up: false, extra: { ...READS_IN_PROCESSES, ...extra } });
+    const started = start(t, [{ dir, name: 'shop' }], options ?? { up: false, extra: READS_IN_PROCESSES });
     if (reach) {
       const s = await started;
       await reach(s, records);

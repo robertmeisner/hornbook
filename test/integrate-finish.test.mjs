@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { preloadEnv } from './runtime-fakes.cjs';
 import { git, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { finishIntegrate } from '../src/integrate.mjs';
@@ -16,7 +17,7 @@ test('a repeat finish reuses its kept pass; once a retained log is gone it runs 
   const preload = path.join(st.state, process.platform === 'win32' ? 'count check.cjs' : 'count \\check.cjs');
   fs.writeFileSync(preload, `if (process.argv[1]?.endsWith('check.cjs')) { const fs = require('node:fs'); const f = ${JSON.stringify(counter)}; const n = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) + 1 : 1; fs.writeFileSync(f, String(n)); process.stdout.write(Buffer.from([255, n])); if (process.env.FAKE_CHECK_FAIL) process.stderr.write('first diagnostic\\n'); }`);
   const options = process.env.NODE_OPTIONS;
-  process.env.NODE_OPTIONS += ` --require="${preload}"`;
+  process.env.NODE_OPTIONS = preloadEnv(preload, process.env).NODE_OPTIONS;
   try {
     const first = await integrate(p);
     const original = verifies(p)[0];

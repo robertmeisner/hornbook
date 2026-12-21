@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
+import { preloadEnv } from './runtime-fakes.cjs';
 import { fixture, hb, originMain, ROOT, useArchon } from './integrate-helpers.mjs';
 import { git } from './backlog-helpers.mjs';
 import { laneCheck, lanePrep } from '../src/lane.mjs';
@@ -108,7 +108,7 @@ test('failure and custody: only a fresh request can retry after a competing chec
       await wait(import.meta.filename + '.resume', true);
     }
   `);
-  const delayed = launch(p, { NODE_OPTIONS: process.env.NODE_OPTIONS + ' --import=' + pathToFileURL(gate) });
+  const delayed = launch(p, { NODE_OPTIONS: preloadEnv(gate, process.env).NODE_OPTIONS });
   let late;
   try {
     await wait(ready, true);
@@ -138,7 +138,7 @@ function worker(p, code) {
     const fs = require('fs'), file = process.env.LANE_STATE;
     ${code}
   }`);
-  return { NODE_OPTIONS: process.env.NODE_OPTIONS + ' --require="' + file + '"', LANE_STATE: p.state };
+  return { NODE_OPTIONS: preloadEnv(file, process.env).NODE_OPTIONS, LANE_STATE: p.state };
 }
 
 test('startup and custody: worker exit and replacement head refuse without a start', async t => {

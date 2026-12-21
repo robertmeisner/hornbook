@@ -60,12 +60,14 @@ test('retains the complete host from a locally recorded legacy revision', (t) =>
   const env = { HB_HOME: path.join(root, 'legacy home') };
   const snapshot = importHost(source, builder, env);
   const length = path.join(hostPath(builder, env), '.git').length;
-  const longHome = env.HB_HOME + 'x'.repeat(Math.max(1, 232 - length));
+  const longHome = path.join(env.HB_HOME, 'x'.repeat(120), 'y'.repeat(Math.max(1, 350 - length - 120)));
 
   const calls = [];
   const originalSpawnSync = cp.spawnSync;
   cp.spawnSync = function spawnSync(command, args, options) {
-    calls.push({ args, options });
+    const directory = args[args.indexOf('--git-dir') + 1];
+    const repo = path.resolve(options.cwd ?? process.cwd(), directory);
+    calls.push({ args, options, repo, target: fs.existsSync(repo) && fs.realpathSync(repo) });
     return originalSpawnSync.call(this, command, args, options);
   };
   syncBuiltinESMExports();
@@ -73,22 +75,40 @@ test('retains the complete host from a locally recorded legacy revision', (t) =>
     cp.spawnSync = originalSpawnSync;
     syncBuiltinESMExports();
   });
+  const platform = process.platform;
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  t.after(() => Object.defineProperty(process, 'platform', { value: platform }));
   const longSnapshot = importHost(path.relative(process.cwd(), source), builder, { HB_HOME: longHome });
+  const installed = fs.realpathSync(path.join(longSnapshot, '.git'));
+  assert.ok(installed.length >= 350);
+  const reopened = calls.length;
   assert.equal(verifyHost(longSnapshot, builder), longSnapshot);
+  for (const { repo } of calls) {
+    assert.ok(repo.length < 260, 'Git must start below the Windows cwd limit');
+    assert.ok(path.join(repo, 'objects', 'ab', '0'.repeat(38)).length < 260, 'loose objects need short paths');
+  }
   for (const { args, options } of calls) {
     assert.equal(args[args.indexOf('--git-dir') + 1], '.', 'use a short Git directory for the private store');
     assert.equal(options.env.GIT_NO_REPLACE_OBJECTS, '1');
     assert.equal(options.env.GIT_TERMINAL_PROMPT, '0');
   }
   for (const command of ['ls-tree', 'cat-file']) {
-    assert.ok(calls.some(({ args, options }) => options.cwd === path.join(longSnapshot, '.git') && args.includes(command)));
+    for (const phase of [calls.slice(0, reopened), calls.slice(reopened)]) {
+      assert.ok(phase.some(({ args, target }) => target === installed && args.includes(command)));
+    }
   }
   const changed = path.join(longSnapshot, 'src/util.mjs');
   fs.chmodSync(changed, 0o644);
   fs.writeFileSync(changed, 'changed');
   assert.throws(() => verifyHost(longSnapshot, builder), /recorded revision differs/);
 
-  const cwd = path.join(snapshot, '.git');
+  for (const { repo, target } of calls) {
+    if (target === installed) assert.equal(fs.existsSync(path.dirname(repo)), false, 'remove temporary junction directory');
+  }
+  Object.defineProperty(process, 'platform', { value: platform });
+  const cwd = path.join(root, 'retained');
+  fs.symlinkSync(path.join(snapshot, '.git'), cwd, 'junction');
+  t.after(() => fs.unlinkSync(cwd));
   const stored = (...args) => spawnSync('git', ['--git-dir', '.', ...args], { cwd, encoding: 'utf8', windowsHide: true }).stdout.trim();
   assert.equal(stored('rev-list', '--count', 'refs/hb/host'), '1', 'the import fetched the one recorded commit, not the history before it');
   fs.writeFileSync(path.join(source, 'src/util.mjs'), 'new source');

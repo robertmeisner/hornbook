@@ -67,7 +67,8 @@ function launch({ tools = { archon, rtk }, components } = {}) {
     for (const k of ['HB_HOME', 'NODE_OPTIONS']) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
   }
 }
-const names = (dir) => fs.readdirSync(dir).filter((n) => !n.endsWith('.tmp'));
+const names = (dir) => fs.readdirSync(dir).filter((n) => !n.endsWith('.tmp')).sort();
+const hbOnly = process.platform === 'win32' ? ['hb', 'hb.cmd'] : ['hb'];
 
 const bash = spawnSync('bash', ['--version'], { encoding: 'utf8', windowsHide: true });
 
@@ -98,7 +99,7 @@ test('a pinned RTK that is not installed adds no hb-rtk, even after an earlier r
   uninstall();
   const { dir, errs } = launch();
   assert.notEqual(dir, earlier, 'the folder that held hb-rtk is not reused');
-  assert.deepEqual(names(dir), ['hb']);
+  assert.deepEqual(names(dir), hbOnly);
   assert.equal(errs.length, 1, errs.join('\n'));
   assert.match(errs[0], /1\.1\.0.*hb tools/);
 });
@@ -108,7 +109,7 @@ test('a release that pins no RTK, or whose rtk component is disabled, has no hb-
     for (const installed of [true, false]) {
       if (installed) install(); else uninstall();
       const { dir, errs } = launch(spec);
-      assert.deepEqual(names(dir), ['hb'], JSON.stringify([spec.components, installed]));
+      assert.deepEqual(names(dir), hbOnly, JSON.stringify([spec.components, installed]));
       assert.deepEqual(errs, []);
     }
   }

@@ -314,7 +314,8 @@ test('a completed 0.17.1 groom is recorded after the rollback to the 0.14.0 rout
   const home = path.join(root, 'home');
   // A dedicated Archon base keeps the 0.17.1 engine home out of the person's own home.
   const archonHome = path.join(root, 'archon-home');
-  fs.mkdirSync(path.join(archonHome, 'hornbook-engines/0.17.1'), { recursive: true });
+  const engineHome = path.join(archonHome, 'hornbook-engines/0.17.1');
+  fs.mkdirSync(engineHome, { recursive: true });
   const toolsFor = (version) => ({ archon: { version, bin: { [PLATFORM]: path.basename(process.execPath) } } });
   for (const version of ['0.14.0', '0.17.1']) {
     const file = path.join(home, `.dev-harness/tools/archon/${version}`, path.basename(process.execPath));
@@ -349,7 +350,7 @@ test('a completed 0.17.1 groom is recorded after the rollback to the 0.14.0 rout
   writeFile(shim, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     const fs = require('fs');
     const data = JSON.parse(fs.readFileSync(${JSON.stringify(fixture)}, 'utf8'));
-    const own = String(process.env.ARCHON_HOME || '').endsWith('hornbook-engines/0.17.1');
+    const own = process.env.ARCHON_HOME === ${JSON.stringify(engineHome)};
     const args = process.argv.slice(1);
     if (own && args[1] === 'get' && args[2] === ${JSON.stringify(run)}) fs.writeFileSync(${JSON.stringify(marker)}, process.env.ARCHON_HOME);
     if (args[1] === 'runs') return process.stdout.write(JSON.stringify(own ? { runs: Object.values(data), total: 1 } : { runs: [], total: 0 })), process.exit(0);
@@ -375,7 +376,7 @@ test('a completed 0.17.1 groom is recorded after the rollback to the 0.14.0 rout
   assert.equal(readJson(path.join(artifacts, 'run-record.json')).workflow, oldGroom);
   assert.equal(readJson(path.join(artifacts, 'provenance.json')).release, candidate.id);
   assert.ok(fs.existsSync(marker), 'the record was read from the run\'s own 0.17.1 home');
-  assert.equal(fs.readFileSync(marker, 'utf8'), path.join(archonHome, 'hornbook-engines/0.17.1'));
+  assert.equal(fs.readFileSync(marker, 'utf8'), engineHome);
 });
 
 test('active source and documentation use the current workflow names and managed paths', () => {

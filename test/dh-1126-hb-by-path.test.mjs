@@ -16,6 +16,29 @@ const REPO = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(REPO, 'bin/hb.mjs');
 const tmp = (name) => fs.mkdtempSync(path.join(TEST_TMP, `hb-1126-${name}-`));
 
+test('Windows tools PATH keeps Git in place and fake commands in scratch', () => {
+  const git = tmp('Git bin');
+  const system = tmp('system');
+  const scratch = tmp('tools');
+  fs.writeFileSync(path.join(git, 'git.exe'), '');
+  fs.writeFileSync(path.join(system, 'where.exe'), '');
+  fs.writeFileSync(path.join(system, 'hb.cmd'), '');
+  const options = { windows: true, search: [system, git] };
+  assert.equal(noHbPath(scratch, options), scratch + ';' + git);
+  assert.deepEqual(fs.readdirSync(scratch), ['where.exe']);
+  fs.writeFileSync(path.join(scratch, 'hb.cmd'), '');
+  assert.deepEqual(fs.readdirSync(git), ['git.exe']);
+  const onlyGit = tmp('only-git');
+  assert.equal(noHbPath(onlyGit, { ...options, resolver: false }), onlyGit + ';' + git);
+  assert.deepEqual(fs.readdirSync(onlyGit), []);
+  for (const name of ['HB.cmd', 'Claude.EXE', 'codex.bat', 'pi.ps1']) {
+    const file = path.join(git, name);
+    fs.writeFileSync(file, '');
+    assert.throws(() => noHbPath(onlyGit, options), /exposes/);
+    fs.unlinkSync(file);
+  }
+});
+
 test("--version through npm's link to this builder, first on the PATH, stays shared with the central choice", () => {
   const dir = tmp('link');
   const project = path.join(dir, 'project');

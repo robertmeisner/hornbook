@@ -7,12 +7,11 @@ import { preflightReport, prepareRun } from '../src/archon.mjs';
 import { deliver } from '../src/deliver.mjs';
 import { writeFile } from '../src/util.mjs';
 import { project, standIn, variant } from './profile-run-fixture.mjs';
+import { restoreEnv } from './restore-env.mjs';
 
 const nativeEnv = process.env;
 function stopped(t, workflow) {
-  const saved = process.env;
-  process.env = { ...saved };
-  t.after(() => { process.env = saved; });
+  t.after(restoreEnv('CODEX_HOME', 'HB_CLAUDE_CONFIG_DIR', 'WORK_CLAUDE_KEY', 'HB_HOME', 'ARCHON_HOME', 'HB_SHIM_LOG', 'NODE_OPTIONS'));
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-28T12:00:00Z') });
   const { p, subFolder, root } = project({ workflow });
   fs.cpSync(path.join(import.meta.dirname, 'fixtures/quota/claude-home'), subFolder, { recursive: true });

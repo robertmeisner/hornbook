@@ -11,6 +11,7 @@ import { acquireHeavyCheckSync, lockDirectory, takenSlots } from '../components/
 import { TEST_TMP } from './temp-root.mjs';
 import { loadManifest, validate } from '../src/manifest.mjs';
 import { wayOut } from '../src/session.mjs';
+import { restoreEnv } from './restore-env.mjs';
 
 const nativeEnv = process.env;
 const root = path.resolve(import.meta.dirname, '..');
@@ -25,6 +26,7 @@ const moduleOf = (p, f) => import(pathToFileURL(path.join(p, 'src', f)).href);
 const ok = () => ({ ok: true, results: [] });
 const passes = async () => ({ ok: true, output: '' });
 
+after(restoreEnv('HB_HOME'));
 before(async () => {
   tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-release-command-'));
   process.env.HB_HOME = path.join(tmp, 'home');
@@ -117,13 +119,12 @@ for (const success of [true, false]) {
   const title = success ? 'release checks run at once while every slot is held' : 'a failed release check rolls back and leaves no slot';
   test(title, async (t) => {
     const { p } = checkout('admission');
-    const { go } = await load(p);
+    const { go, formatRelease } = await load(p);
     const home = path.join(tmp, `slots-${count}`);
-    const previous = process.env;
-    process.env = { ...previous, HB_HOME: home, HB_HEAVY_CHECKS: '3', HB_TEST_PROC_ROOT: home };
+    t.after(restoreEnv('HB_HOME', 'HB_HEAVY_CHECKS', 'HB_TEST_PROC_ROOT', 'HB_HEAVY_ADMITTED', 'HB_HEAVY_CUSTODY'));
+    Object.assign(process.env, { HB_HOME: home, HB_HEAVY_CHECKS: '3', HB_TEST_PROC_ROOT: home });
     delete process.env.HB_HEAVY_ADMITTED;
     delete process.env.HB_HEAVY_CUSTODY;
-    t.after(() => { process.env = previous; });
     assert.ok(process.env === nativeEnv, 'release fixture must keep native process.env');
     const dir = lockDirectory();
     const held = [...['one', 'two'].map((run) => acquireHeavyCheckSync({ project: p, run })), acquireHeavyCheckSync({ project: p, run: 'three', short: true })];
@@ -146,9 +147,11 @@ for (const success of [true, false]) {
     configure(p, { checks: { first: check('first', 0), second: check('second', success ? 0 : 1) } });
     const steps = await go({ acceptReleaseCommands: true });
     Atomics.wait.mock.restore(); // the holders' own release waits for their custody to settle
-    assert.equal(steps[2].step, 'checks');
-    assert.equal(steps.at(-1).step, success ? 'push' : 'rollback', steps[2].detail);
-    assert.equal(steps.at(-1).status, 'ok');
+    const reportText = formatRelease(steps);
+    assert.equal(steps[2]?.step, 'checks', reportText);
+    assert.equal(steps[2].status, success ? 'ok' : 'failed', reportText);
+    assert.equal(steps.at(-1).step, success ? 'push' : 'rollback', reportText);
+    assert.equal(steps.at(-1).status, 'ok', reportText);
     const detail = steps[2].detail;
     assert.doesNotMatch(detail, /waited/);
     assert.match(detail, success ? /^first [\d.]+ s, second [\d.]+ s$/ : /second .* exited 1 after [\d.]+ s/);

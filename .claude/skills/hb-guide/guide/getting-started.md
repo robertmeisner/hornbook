@@ -55,6 +55,8 @@ Using Claude Code or Codex as your editor is optional: the harness installs the 
 
    Doctor lists each component, the backlog and anything that has drifted from the release. A skill the release reuses from your own folder (`~/.agents/skills` or `~/.claude/skills`) drifts when your copy changes or goes missing: doctor then prints `reused skill <folder>: your own copy changed or is missing; run hb apply`, one line for each copy, and a workflow run is blocked with the same line. Run `hb apply`, commit what it writes and run again. It also warns when the project has no committed `AGENTS.md` or `CLAUDE.md`, because workflow worktrees and other machines only see committed files.
 
+   If doctor reports an unknown version on Windows, see [the Windows version check](doctor-version.md).
+
    Ledger verification and `hb doctor` recognise existing integration fences with the exact `Integration fence <16 lowercase hex digits>` subject, Hornbook author and committer, one parent and an unchanged tree. This checks commit shape, not provenance; Git identities and subjects can be forged.
 
 

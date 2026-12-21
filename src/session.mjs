@@ -118,7 +118,7 @@ function upstreamHasCurrentWorkflows(project, target) {
 export function coordinatorOf(project) {
   const dir = path.join(project, 'backlog');
   try {
-    const defaults = /^role_defaults:\n((?:[ \t]+.*\n?)*)/m.exec(fs.readFileSync(path.join(dir, 'config.yml'), 'utf8'))?.[1] ?? '';
+    const defaults = /^role_defaults:\r?\n((?:[ \t]+.*(?:\r?\n)?)*)/m.exec(fs.readFileSync(path.join(dir, 'config.yml'), 'utf8'))?.[1] ?? '';
     const named = /^\s+coordinator:\s*['"]?([^'"\s]+)/m.exec(defaults)?.[1];
     if (named) return named;
   } catch { /* no checkout here */ }

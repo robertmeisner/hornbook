@@ -75,15 +75,20 @@ function windowsCheck(command, options) {
       ...options, input, timeout: options.timeout + 10000,
     });
     const status = fs.existsSync(result) ? fs.readFileSync(result, 'utf8') : '';
-    const timedOut = ['timeout', 'unresolved'].includes(status) || r.error?.code === 'ETIMEDOUT';
-    const exitCode = r.ok && /^-?\d+$/.test(status) ? Number(status) : null;
-    const shutdownUnresolved = timedOut ? status !== 'timeout' : exitCode === null;
-    return { ok: exitCode === 0 && !timedOut, exitCode, timedOut, shutdownUnresolved, output: `${r.stdout}${r.stderr}` };
+    return jobResult(status, r);
   } catch (error) {
     return { ok: false, shutdownUnresolved: true, output: error.message };
   } finally {
     try { fs.rmSync(result, { force: true }); fs.rmdirSync(dir); } catch { /* preserve the shutdown report */ }
   }
+}
+
+// A successful supervisor exit alone says nothing about the shell or its descendants.
+export function jobResult(status, r) {
+  const timedOut = ['timeout', 'unresolved'].includes(status) || r.error?.code === 'ETIMEDOUT';
+  const exitCode = r.ok && /^-?\d+$/.test(status) ? Number(status) : null;
+  const shutdownUnresolved = timedOut ? status !== 'timeout' : exitCode === null;
+  return { ok: exitCode === 0 && !timedOut, exitCode, timedOut, shutdownUnresolved, output: `${r.stdout}${r.stderr}` };
 }
 
 // An unfinished integration or an open lane for the branch pins origin's head, so no push goes while one is open.

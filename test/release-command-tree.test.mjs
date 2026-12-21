@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { release, formatRelease } from '../src/release.mjs';
+import * as runner from '../src/release.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const actor = 'codex:release-test';
@@ -23,12 +23,13 @@ function stopped(pid) {
   }
 }
 
-for (const stage of ['checks', 'after', 'unresolved']) test(`${stage}: release timeout accounts for the descendant before cleanup`, async t => {
+for (const stage of ['checks', 'after', 'unresolved', 'unresolved-after']) test(`${stage}: release timeout accounts for the descendant before cleanup`, async t => {
   const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'hb-release-tree-'));
   const p = path.join(tmp, 'work'), bare = path.join(tmp, 'origin.git');
   const ready = path.join(tmp, 'ready'), helper = path.join(tmp, 'helper.mjs'), token = randomUUID();
   const active = path.join(p, '.hornbook/active.json'), manifest = path.join(p, 'hornbook.json');
-  const injected = stage === 'unresolved';
+  const injected = stage.startsWith('unresolved');
+  const after = stage.endsWith('after');
   t.after(async () => {
     // Only the helper with this private stop file responds. Never signal a recorded PID.
     fs.writeFileSync(ready + '.stop', '');
@@ -51,7 +52,7 @@ fs.writeFileSync(ready, JSON.stringify({ token, pid: process.pid }));
   write(active, { release: 'tree-1.0.0' });
   write(manifest, { name: 'tree', version: '1.0.0', components: {}, checkLimitSeconds: 1,
     integration: { allow: [{ target: 'main', actors: [actor] }] },
-    release: stage === 'after' ? { after: [command, 'node -e "process.exit(4)"'] } : { checks: { slow: command } } });
+    release: after ? { after: [command, 'node -e "process.exit(4)"'] } : { checks: { slow: command } } });
   git(p, 'init', '-q', '-b', 'main');
   for (const [k, v] of Object.entries({ 'maintenance.auto': 'false', 'gc.auto': '0', 'user.name': 'test', 'user.email': 'test@invalid' })) git(p, 'config', k, v);
   git(p, 'add', '.');
@@ -72,9 +73,15 @@ fs.writeFileSync(ready, JSON.stringify({ token, pid: process.pid }));
       goneAtRollback = !injected && stopped(read(ready).pid);
     },
   };
-  if (injected) io.check = () => ({ ok: false, timedOut: true, shutdownUnresolved: true, output: 'root exited, descendant alive' });
-  const steps = await release(p, { actor, io });
-  const report = formatRelease(steps);
+  if (injected) io[after ? 'command' : 'check'] = (cmd, { cwd, seconds }) => {
+    assert.equal(cmd, command);
+    assert.equal(cwd, p);
+    assert.equal(seconds, 1);
+    // The supervisor returned successfully at the stop bound, but the job was still occupied.
+    return runner.jobResult('unresolved', { ok: true, status: 0, stdout: 'root exited, descendant alive', stderr: '' });
+  };
+  const steps = await runner.release(p, { actor, io });
+  const report = runner.formatRelease(steps);
   assert.match(report, /ran past its limit of 1 s/);
   if (!injected) {
     assert.ok(fs.existsSync(ready), 'missing startup handshake');
@@ -89,9 +96,10 @@ fs.writeFileSync(ready, JSON.stringify({ token, pid: process.pid }));
   }
   assert.equal(rollback, stage === 'checks' ? 1 : 0, report);
   if (stage === 'checks') assert.equal(goneAtRollback, true);
-  if (injected) assert.match(report, /shutdown unresolved[\s\S]*rollback.*blocked[\s\S]*after.*shutdown.*hb rollback --to tree-1\.0\.0/i);
+  if (injected) assert.match(report, /shutdown unresolved[\s\S]*root exited, descendant alive/);
+  if (injected && !after) assert.match(report, /shutdown unresolved[\s\S]*rollback.*blocked[\s\S]*after.*shutdown.*hb rollback --to tree-1\.0\.0/i);
   const head = git(p, 'rev-parse', 'HEAD');
-  if (stage === 'after') {
+  if (after) {
     assert.notEqual(head, initial);
     assert.match(report, /not run: node -e .*no claimed task branch was refreshed; the pushed release stays/);
   } else assert.equal(head, initial);

@@ -11,7 +11,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pumpLock } from '../src/pump.mjs';
 import { pumpLockAddress } from '../src/pump-status.mjs';
-import { askMonitor, classifyPump, monitorAddress, monitorLoop, probePump, readStatusFile } from '../src/pump-monitor.mjs';
+import { askMonitor, classifyPump, monitorAddress, monitorLock, monitorLoop, probePump, readStatusFile } from '../src/pump-monitor.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { HARNESS_GITIGNORE, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -156,6 +156,31 @@ const clock = (between = () => {}) => {
   return { now: () => t, sleep: async (ms) => { t += ms; between(++slept, t); } };
 };
 
+test('monitor lock accepts only a complete stop with the exact key', async () => {
+  const dir = project();
+  const key = 'a'.repeat(64);
+  const pid = process.pid;
+  let stops = 0;
+  const release = await monitorLock(dir, key, () => stops++);
+  try {
+    for (const request of ['bad', 'stop ' + 'b'.repeat(64), 'stop ' + key + ' ']) {
+      assert.deepEqual(await askMonitor(dir, { request }), { pid, reply: 'refused' });
+    }
+    await new Promise((resolve, reject) => {
+      const socket = net.createConnection(monitorAddress(dir));
+      socket.once('error', reject);
+      socket.setTimeout(2000, () => socket.destroy(new Error('incomplete request timed out')));
+      socket.once('data', () => socket.end('stop ' + key));
+      socket.once('close', resolve);
+    });
+    const oversized = await askMonitor(dir, { request: 'stop ' + key + ' '.repeat(1024) });
+    assert.notEqual(oversized?.reply, 'stopping');
+    assert.equal(stops, 0);
+    assert.deepEqual(await askMonitor(dir, { request: 'stop ' + key }), { pid, reply: 'stopping' });
+    assert.equal(stops, 1);
+  } finally { await release(); }
+});
+
 test('observe only: 5 ticks over an unchanged status file read the runs once, call no write and write only below monitor/', async () => {
   const dir = project();
   writeStatus(dir, pumpStatus());
@@ -168,7 +193,14 @@ test('observe only: 5 ticks over an unchanged status file read the runs once, ca
     readInFlight: () => { calls.push('readInFlight'); return inFlight([run('paused')]); },
     ...Object.fromEntries(writes.map((w) => [w, () => { calls.push(w); }])),
   };
-  await monitorLoop(dir, { io, ticks: 5, ...clock(), limits: LIMITS, log: () => {} });
+  const release = await monitorLock(dir, 'a'.repeat(64), assert.fail);
+  const time = clock();
+  try {
+    await monitorLoop(dir, { io, ticks: 5, ...time, limits: LIMITS, log: () => {}, sleep: async (ms) => {
+      await time.sleep(ms);
+      assert.deepEqual(await askMonitor(dir), { pid: process.pid, reply: '' });
+    } });
+  } finally { await release(); }
   assert.equal(calls.filter((c) => c === 'readInFlight').length, 1);
   assert.equal(calls.filter((c) => c === 'readStatus').length, 5);
   assert.deepEqual(calls.filter((c) => writes.includes(c)), []);
@@ -529,6 +561,7 @@ test('a start is answered by the ready monitor while its first runs read is stil
     await until('the first runs read', () => f.calls().some((c) => c[2] === 'runs'));
     assert.equal(fs.existsSync(path.join(f.root, 'go')), false, 'the read is still pending');
     assert.equal(alive(pid), true);
+    assert.deepEqual(await askMonitor(f.dir, { timeoutMs: 300 }), { busy: true, error: 'no answer within 300 ms' });
   } finally {
     writeFile(path.join(f.root, 'go'), '');
     hbHere('monitor', 'stop', '--as', 'claude:test');
@@ -557,6 +590,7 @@ test('self-restart: a running monitor hands over to a successor once the active 
     await until('the old monitor to end', () => !alive(pid), 30000);
     const stop = hb(dir, 'monitor', 'stop', '--as', 'claude:test');
     assert.equal(stop.stdout.trim(), `monitor stopped (process ${next})`, stop.stderr);
+    assert.equal(await askMonitor(dir), null);
   } finally {
     await cleanup(dir, pid);
     if (next) { try { await until('the successor to end', () => !alive(next), 30000); } finally { if (alive(next)) process.kill(next); } }

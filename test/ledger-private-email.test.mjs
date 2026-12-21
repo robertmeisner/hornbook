@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { fixtures, git, importCommits, ledgerTip, run, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 // Cases change the ledger on the remote and read it at once, so no read may reuse a fetch.
 process.env.HB_FETCH_WINDOW = '0';
@@ -13,7 +14,7 @@ const PRIVATE = ['jan.nowak', 'mail-host.pl'].join('@');
 const CO = 'claude:coord';
 const history = (p) => task(p.project, ['history', '--task', 'DH-1', '--json']).history;
 const stored = (p, file) => JSON.parse(git(p.project, 'show', `origin/hb/backlog:${file}`));
-const cardFile = (p) => `tasks/${taskPath(p.project, 'DH-1').split('/').pop()}`;
+const cardFile = (p) => `tasks/${path.basename(taskPath(p.project, 'DH-1'))}`;
 const withDescription = (text, description) => text.replace(/(<!-- SECTION:DESCRIPTION:BEGIN -->\n)[\s\S]*?(\n<!-- SECTION:DESCRIPTION:END -->)/, `$1${description}$2`);
 const grillOf = (text) => ({ findings: [{ id: 'F1', severity: 'should', text }] });
 

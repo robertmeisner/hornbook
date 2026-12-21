@@ -43,7 +43,8 @@ function project(name, passed) {
   const wt = path.join(path.dirname(dir), `run-${name}`);
   // A run branch is named hb/<workflow>-<number>.
   git(dir, 'worktree', 'add', '-q', '-b', `hb/hornbook-groom-${name.slice(1)}`, wt, 'main');
-  return { dir, wt: git(dir, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).at(-1).slice(9) };
+  const porcelain = git(dir, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).at(-1).slice(9);
+  return { dir, wt: path.normalize(porcelain), porcelain };
 }
 const row = (n, wt, origin, status = 'completed') => ({ id: id(n), workflow_name: 'hornbook-groom', status, working_path: wt, metadata: { workflow_source: { origin } } });
 const fallback = (runs, total = runs.length) => fs.writeFileSync(RUNS, JSON.stringify({ runs, total, scopeFallback: true }));
@@ -63,7 +64,7 @@ test('a scope-fallback list never touches another project', () => {
   fallback([row(2, a.wt, a.dir), row(3, b.wt, b.dir)]);
   assert.deepEqual(retireRun(a.dir, id(2), a.wt), [`retired worktree ${a.wt}`]);
   assert.ok(fs.existsSync(b.wt));
-  assert.ok(git(b.dir, 'worktree', 'list', '--porcelain').includes(`worktree ${b.wt}`));
+  assert.ok(git(b.dir, 'worktree', 'list', '--porcelain').split('\n').includes(`worktree ${b.porcelain}`));
 });
 
 test('a run naming another repository keeps the worktree', () => {

@@ -22,10 +22,11 @@ for (const version of ['0.14.0', '0.20.2']) {
 const owner = path.join(home, 'hornbook-engines', '0.20.2');
 fs.mkdirSync(owner, { recursive: true });
 const database = path.join(owner, 'archon.db');
-const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
-const db = new DatabaseSync(database);
-db.exec('CREATE TABLE remote_agent_workflow_runs (id TEXT PRIMARY KEY, status TEXT, metadata TEXT)');
-const add = db.prepare('INSERT INTO remote_agent_workflow_runs VALUES (?, ?, ?)');
+const sqlite = process.getBuiltinModule?.('node:sqlite');
+const db = sqlite ? new sqlite.DatabaseSync(database) : null;
+if (!db) fs.writeFileSync(database, '');
+db?.exec('CREATE TABLE remote_agent_workflow_runs (id TEXT PRIMARY KEY, status TEXT, metadata TEXT)');
+const add = db?.prepare('INSERT INTO remote_agent_workflow_runs VALUES (?, ?, ?)');
 writeFile(shim, `
 const { SYSTEM, TRACE } = process.env;
 const fs = require('node:fs');
@@ -69,7 +70,8 @@ function invoke(system, key, extra = {}, args = []) {
   const trace = path.join(TEST_TMP, 'trace');
   fs.writeFileSync(trace, '');
   const before = tree();
-  const result = spawnSync(process.execPath, [cli, 'ui', ...args], {
+  const flags = process.execArgv.filter(arg => arg === '--no-experimental-sqlite' || arg === '--experimental-sqlite');
+  const result = spawnSync(process.execPath, [...flags, cli, 'ui', ...args], {
     cwd: path.join(root, system), encoding: 'utf8', windowsHide: true, timeout: 15000,
     env: { ...process.env, NODE_OPTIONS: requireShim(shim), SYSTEM: system, TRACE: trace, HB_UI_SNAPSHOT_ID: key, ...extra },
   });
@@ -83,7 +85,7 @@ for (const system of ['windows', 'wsl']) {
   const origin = fs.realpathSync(path.join(root, system));
   for (const id of ['live', 'other', 'answered', 'legacy', '']) {
     const source = id === 'other' ? origin + '-private' : origin;
-    add.run(system + id, 'running', JSON.stringify({ workflow_source: { origin: source }, message: 'private' }));
+    add?.run(system + id, 'running', JSON.stringify({ workflow_source: { origin: source }, message: 'private' }));
   }
   const row = (run, fields) => JSON.stringify({ run, at, command: 'private', log: 'private', ...fields });
   writeFile(path.join(root, system, '.hornbook', 'runs.jsonl'), [
@@ -108,7 +110,10 @@ for (const system of ['windows', 'wsl']) {
     assert.deepEqual({ ...report, runs: undefined }, {
       version: 1, system, project: key, observedAt: at, warnings: ['journal-damage'], runs: undefined,
     });
-    assert.deepEqual(report.runs.map(r => [r.status, r.at]), ['passed','unknown','running','unknown','unknown','running','unknown'].map(s => [s, at]));
+    const statuses = sqlite
+      ? ['passed', 'unknown', 'running', 'unknown', 'unknown', 'running', 'unknown']
+      : ['passed', 'unknown', 'unknown', 'unknown', 'unknown', 'paused', 'unknown'];
+    assert.deepEqual(report.runs.map(r => [r.status, r.at]), statuses.map(s => [s, at]));
     for (const r of report.runs) {
       assert.match(r.run, /^[a-f0-9]{64}$/);
       assert.match(r.attempt, /^[a-f0-9]{64}$/);
@@ -122,7 +127,7 @@ for (const system of ['windows', 'wsl']) {
   });
 }
 
-db.close();
+db?.close();
 
 test('failed fresh reads preserve history and never load cached activity', t => {
   writeFile(path.join(root, 'wsl', '.hornbook', 'engine-listings.json'), '{"private":true}');

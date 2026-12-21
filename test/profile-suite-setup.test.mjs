@@ -10,15 +10,18 @@ import { defaultSample, profile } from '../scripts/profile-suite-setup.mjs';
 const FIXTURE = path.join(import.meta.dirname, 'fixtures/profile-suite-setup');
 
 test('counts git and Node by every start route, per test file, and names what it cannot count', () => {
-  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'profile-'));
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'profile starts '));
   const file = path.join(dir, 'starts.test.mjs');
   fs.copyFileSync(path.join(FIXTURE, 'starts.mjs'), file);
   fs.copyFileSync(path.join(FIXTURE, 'child.mjs'), path.join(dir, 'child.mjs'));
   let output = '';
   // A nested run takes a test root of its own and no heavy-check slot (docs/testing.md, "Nested test runs").
   const env = { ...process.env, HB_TEST_TMP: path.join(dir, 'tmp'), HB_HEAVY_CHECKS: '0' };
+  const before = { ...env };
   const out = profile(['--files', file], { env, stderr: { write: (t) => { output += t; } } });
+  assert.deepEqual(env, before);
   const row = out.files[file];
+  for (const kind of ['git', 'node']) assert.equal(out.total[kind].count, row[kind].count + out.unattributed[kind].count);
   assert.ok(row, output);
   assert.deepEqual({ tests: row.tests, pass: row.pass, fail: row.fail }, { tests: 2, pass: 2, fail: 0 }, output);
   assert.deepEqual(row.git, { count: 4, subcommands: { 'check-ref-format': 1, 'hash-object': 1, stripspace: 1, version: 1 } });
@@ -31,7 +34,24 @@ test('counts git and Node by every start route, per test file, and names what it
 
 test('the default sample is every 20th suite file in sorted order', () => {
   const sample = defaultSample();
+  const eligible = fs.globSync('test/**/*.test.mjs', { cwd: path.join(import.meta.dirname, '..') })
+    .map((file) => file.replaceAll('\\', '/')).filter((file) => !/(^|\/)(node_modules\/|\.)/.test(file)).sort();
+  assert.deepEqual(sample, eligible.filter((_, index) => index % 20 === 0));
   assert.ok(sample.length >= 40, `${sample.length}`);
   assert.deepEqual(sample, [...sample].sort());
   assert.ok(sample.every((f) => /^test\/.*\.test\.mjs$/.test(f)));
+});
+
+test('missing Git is diagnosed before running the fixture', () => {
+  const env = { PATH: fs.mkdtempSync(path.join(TEST_TMP, 'empty-')) };
+  assert.throws(() => profile(['--files', path.join(FIXTURE, 'starts.mjs')], { env }), /git is not on PATH/);
+});
+
+test('Windows discovers git.exe in a spaced Path entry', () => {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'Git bin '));
+  fs.writeFileSync(path.join(dir, 'git.exe'), '', { mode: 0o755 });
+  const from = path.join(TEST_TMP, 'sample.json');
+  fs.writeFileSync(from, JSON.stringify({ sample: { files: [] } }));
+  const env = { Path: `${TEST_TMP};${dir}` };
+  assert.doesNotThrow(() => profile(['--files-from', from], { env, platform: 'win32' }));
 });

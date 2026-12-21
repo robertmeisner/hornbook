@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import cp from 'node:child_process';
+import { nodeProgram, syncBuiltins } from './runtime-fakes.cjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -84,13 +86,34 @@ function thirdForm(moved) {
   const out = path.join(root, 'push.out');
   fs.writeFileSync(out, `To ${remote}\n \t${candidate}:refs/heads/main\t${target.slice(0, 7)}..${candidate.slice(0, 7)}\n`
     + `!\t${fence}:refs/heads/hb/backlog\t[remote rejected] (cannot lock ref 'refs/heads/hb/backlog': is at ${other} but expected ${ledger})\nDone\n`);
-  const bin = path.join(root, 'bin');
-  fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nfor a; do [ "$a" = push ] && { cat '${out}'; exit 1; }; done\nPATH='${process.env.PATH}' exec git "$@"\n`, { mode: 0o755 });
-  const PATH = process.env.PATH;
-  process.env.PATH = `${bin}${path.delimiter}${PATH}`;
-  try { return push(project, { integration: 'main', target }, candidate, 'run-1', '0123456789abcdef', fence, ledger); }
-  finally { process.env.PATH = PATH; }
+  assert.equal(path.relative(remote, git(project, 'remote', 'get-url', '--push', 'origin')), '');
+  const stub = path.join(root, 'reject-push.cjs');
+  const receipt = path.join(root, 'push.json');
+  fs.writeFileSync(stub, `
+const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(receipt)}, JSON.stringify(process.argv.slice(2)));
+fs.writeSync(1, fs.readFileSync(${JSON.stringify(out)}));
+process.exit(1);
+`);
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(command, args, options) {
+    if (command === 'git' && args[0] === 'push' && options.cwd === project) {
+      command = nodeProgram();
+      args = [stub, ...args];
+    }
+    return original.call(this, command, args, options);
+  };
+  syncBuiltins();
+  let sent;
+  try { sent = push(project, { integration: 'main', target }, candidate, 'run-1', '0123456789abcdef', fence, ledger); }
+  finally { cp.spawnSync = original; syncBuiltins(); }
+  assert.deepEqual(JSON.parse(fs.readFileSync(receipt, 'utf8')), [
+    'push', '--porcelain', '--atomic', `--force-with-lease=refs/heads/main:${target}`,
+    `--force-with-lease=refs/heads/hb/backlog:${ledger}`, 'origin',
+    `${candidate}:refs/heads/main`, `${fence}:refs/heads/hb/backlog`,
+  ]);
+  assert.equal(sent.error, fs.readFileSync(out, 'utf8').trim());
+  return sent;
 }
 
 test('the third form of a ledger race, with the remote target unmoved, is a ledger race', () => {

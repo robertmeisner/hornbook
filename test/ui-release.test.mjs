@@ -9,8 +9,9 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { EventEmitter, box, get, install, optionsFor, output, pageUrl } from './ui-workflow-helpers.mjs';
+import { EventEmitter, box, projectArg, spacedProject, get, install, optionsFor, output, pageUrl } from './ui-workflow-helpers.mjs';
 import { statePath } from '../src/names.mjs';
+import { escapeHtml } from '../src/ui-components.mjs';
 import { openUi } from '../src/ui.mjs';
 import * as uiShell from '../src/ui-shell.mjs';
 import { writeJson } from '../src/util.mjs';
@@ -46,7 +47,7 @@ async function quiet(url, what) {
 }
 
 test('banner: a newer active release shows on every page with both releases and the restart command', async (t) => {
-  const dir = install(shop(), { release: 'rel-1' });
+  const dir = spacedProject(install(shop(), { release: 'rel-1' }));
   const clock = { at: T0 };
   const url = await start(t, dir, clock);
   const first = await at(url, '/p/shop/backlog');
@@ -63,7 +64,7 @@ test('banner: a newer active release shows on every page with both releases and 
     assert.ok(banner, `${rel} shows the newer-release banner`);
     assert.match(banner, /rel-1/, 'it names the running release');
     assert.match(banner, /rel-2/, 'it names the active release');
-    assert.ok(banner.includes(`hb ui --project ${dir}`), 'it names the restart command with the project it was given');
+    assert.ok(banner.includes(`<code>${escapeHtml(`hb ui --project ${projectArg(dir)} --port ${new URL(url).port}`)}</code>`), 'it names the restart command with the project it was given');
   }
 });
 
@@ -214,7 +215,7 @@ test('open page quiet: the same release, a rejected question or an unreadable re
 });
 
 test('Setup distinguishes a second project activation from its snapshot until manual restart', async (t) => {
-  const first = install(shop());
+  const first = spacedProject(install(shop()));
   const second = install(shop(), { name: 'lab', release: 'lab-1' });
   writeJson(statePath(second, 'releases', 'lab-1', 'release.json'), { id: 'lab-1', builder: { version: '1.2.3' } });
   const home = box('multi-release');
@@ -246,7 +247,7 @@ test('Setup distinguishes a second project activation from its snapshot until ma
   const notice = changed.match(/<p[^>]*id="setup-release"[^>]*>.*?<\/p>/)?.[0];
   assert.ok(notice, 'second project shows its own release warning');
   assert.match(notice, /role="status".*lab-2/);
-  assert.ok(notice.includes(`hb ui --project ${first} --project ${second} --port ${port} --legacy-console`));
+  assert.ok(notice.includes(`<code>${escapeHtml(`hb ui --project ${projectArg(first)} --project ${projectArg(second)} --port ${port} --legacy-console`)}</code>`));
   assert.match(changed, /Snapshot release<\/dt><dd>lab-1/);
   assert.match(changed, /Snapshot builder<\/dt><dd>1\.2\.3/);
   assert.doesNotMatch(changed, BANNER);

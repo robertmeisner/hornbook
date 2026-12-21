@@ -13,8 +13,9 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { EventEmitter, box, install, openConsole, optionsFor, output, pageUrl, until } from './ui-workflow-helpers.mjs';
+import { EventEmitter, box, projectArg, spacedProject, install, openConsole, optionsFor, output, pageUrl, until } from './ui-workflow-helpers.mjs';
 import { statePath } from '../src/names.mjs';
+import { escapeHtml } from '../src/ui-components.mjs';
 import { openUi } from '../src/ui.mjs';
 import { listInChild } from '../src/ui-own-runs.mjs';
 import { pageRecordPath } from '../src/ui-state.mjs';
@@ -25,7 +26,7 @@ const HB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/hb
 const shop = () => snapshot('ui-restart-shop', () => setup(1));
 const T0 = Date.parse('2026-12-03T10:00:00.000Z');
 const CONSOLE_PORT = 6672;
-const FACTS = { execPath: '/opt/node/bin/node', execArgv: ['--max-old-space-size=512'], entry: '/opt/hb/bin/hb.mjs' };
+const FACTS = { execPath: '/opt/node runtime/bin/node', execArgv: ['--max-old-space-size=512'], entry: '/opt/hb cli/bin/hb.mjs' };
 
 const activate = (dir, release) => {
   writeJson(statePath(dir, 'releases', release, 'release.json'), { id: release, tools: {} });
@@ -83,7 +84,7 @@ const stubExecve = ({ fail } = {}) => {
 };
 
 test('restart route refuses: GET and HEAD answer 405, a foreign Origin or a missing or wrong token 403, and nothing restarts', async (t) => {
-  const dir = install(shop(), { release: 'rel-1' });
+  const dir = spacedProject(install(shop(), { release: 'rel-1' }));
   const stub = stubExecve();
   const page = await start(t, dir, { restart: { ...FACTS, execve: stub.execve } });
   const token = tokenOf(await banner(page, dir));
@@ -101,9 +102,9 @@ test('restart route refuses: GET and HEAD answer 405, a foreign Origin or a miss
 });
 
 test('restart replaces the process: 202, the same program, port and project, and the console it started keeps running', async (t) => {
-  const dir = install(shop(), { release: 'rel-1' });
+  const dir = spacedProject(install(shop(), { release: 'rel-1' }));
   const stub = stubExecve();
-  const page = await start(t, dir, { restart: { ...FACTS, execve: stub.execve } });
+  const page = await start(t, dir, { restart: { ...FACTS, platform: 'win32', execve: stub.execve } });
   await openConsole(page.url);
   const found = await banner(page, dir);
   assert.match(found, /Restart dashboard/, 'the banner carries the Restart dashboard button');
@@ -123,7 +124,7 @@ test('restart replaces the process: 202, the same program, port and project, and
 // DH-2343: a run-list child still running when the page restarts is ended and collected before execve, so the new
 // process image inherits no child it does not know. The stand-in records its pid and never exits.
 test('restart ends and collects a run-list child still running before execve', async (t) => {
-  const dir = install(shop(), { release: 'rel-1' });
+  const dir = spacedProject(install(shop(), { release: 'rel-1' }));
   const scratch = fs.mkdtempSync(path.join(TEST_TMP, 'restart-list-'));
   const pids = path.join(scratch, 'pids');
   const hangs = path.join(scratch, 'hangs.cjs');
@@ -146,21 +147,40 @@ test('restart ends and collects a run-list child still running before execve', a
 });
 
 test('restart failure: an execve that throws prints the reason and the exact command and resolves 1', async (t) => {
-  const dir = install(shop(), { release: 'rel-1' });
+  const dir = spacedProject(install(shop(), { release: 'rel-1' }));
   const stub = stubExecve({ fail: 'exec format error' });
   const page = await start(t, dir, { restart: { ...FACTS, execve: stub.execve } });
   assert.equal((await restartPost(page.url, tokenOf(await banner(page, dir)))).status, 202);
   assert.equal(await page.run, 1);
-  assert.ok(page.out.noted.includes(`hb: ui: restart failed: exec format error; run: hb ui --project ${dir} --port ${page.port}`), page.out.noted.join('\n'));
+  assert.ok(page.out.noted.includes(`hb: ui: restart failed: exec format error; run: hb ui --project ${projectArg(dir)} --port ${page.port}`), page.out.noted.join('\n'));
+});
+
+test('Windows native execve is unavailable before shutdown and the same dashboard keeps serving', async (t) => {
+  const native = t.mock.method(process, 'execve', () => { throw new Error('unsupported on Windows'); });
+  const dir = spacedProject(install(shop()));
+  const page = await start(t, dir, { restart: { ...FACTS, platform: 'win32', execve: native } });
+  const boot = async () => JSON.parse((await request(page.url, { path: '/hb-ui/release' })).body).boot;
+  const before = await boot();
+  assert.ok(before);
+  const found = await banner(page, dir);
+  const res = await restartPost(page.url, tokenOf(found));
+  assert.equal(res.status, 409);
+  assert.doesNotMatch(found, /Restart dashboard/);
+  const command = `hb ui --project ${projectArg(dir)} --port ${page.port}`;
+  assert.deepEqual(JSON.parse(res.body), { state: 'unavailable', command });
+  assert.ok(found.includes(`<code>${escapeHtml(command)}</code>`));
+  assert.equal(native.mock.callCount(), 0);
+  assert.equal(await boot(), before);
+  assert.equal((await request(page.url, { path: '/p/shop/help' })).status, 200);
 });
 
 test('no owned path: no button, the banner names the exact command with its port, and a valid POST answers 409', async (t) => {
-  const dir = install(shop(), { release: 'rel-1' });
+  const dir = spacedProject(install(shop(), { release: 'rel-1' }));
   const page = await start(t, dir);
   const found = await banner(page, dir);
-  const command = `hb ui --project ${dir} --port ${page.port}`;
+  const command = `hb ui --project ${projectArg(dir)} --port ${page.port}`;
   assert.doesNotMatch(found, /Restart dashboard/, 'no Restart dashboard button');
-  assert.ok(found.includes(`<code>${command}</code>`), `the banner shows ${command}: ${found}`);
+  assert.ok(found.includes(`<code>${escapeHtml(command)}</code>`), `the banner shows ${command}: ${found}`);
   const res = await restartPost(page.url, tokenOf(found));
   assert.equal(res.status, 409);
   assert.deepEqual(JSON.parse(res.body), { state: 'unavailable', command });
@@ -251,7 +271,7 @@ test('button states: Restarting… on click, Ready and one reload on a new boot 
 // DH-1988: an open page gets the banner from `/hb-ui/release` after its scripts started; its button restarts as on a
 // fresh page, with the page's own token and command read from that banner.
 test('arrived banner: the button of a banner added after the page script started restarts with the page token', async (t) => {
-  const dir = install(shop(), { release: 'rel-1' });
+  const dir = spacedProject(install(shop(), { release: 'rel-1' }));
   const page = await start(t, dir, { restart: { ...FACTS, execve: stubExecve().execve } });
   const served = await request(page.url, { path: '/p/shop/help' });
   const boot = JSON.parse((await request(page.url, { path: '/hb-ui/release' })).body).boot;
@@ -264,13 +284,13 @@ test('arrived banner: the button of a banner added after the page script started
   const arrived = JSON.parse((await request(page.url, { path: '/hb-ui/release' })).body).banner;
   assert.match(arrived ?? '', /id="restart-button"[^>]*>Restart dashboard</, 'the arriving banner carries the button');
   const attr = (name) => new RegExp(`${name}="([^"]*)"`).exec(arrived)?.[1];
-  const command = `hb ui --project ${dir} --port ${page.port}`;
+  const command = `hb ui --project ${projectArg(dir)} --port ${page.port}`;
   assert.equal(attr('data-restart-token'), pageToken);
-  assert.equal(attr('data-restart-command'), command);
+  assert.equal(attr('data-restart-command'), escapeHtml(command));
 
   const accepted = { ok: true, status: 202, json: () => Promise.resolve({ state: 'starting' }) };
   const run = runScript(script, { post: accepted, boots: [boot, 'boot-new'] });
-  run.addBanner({ token: attr('data-restart-token'), command: attr('data-restart-command') });
+  run.addBanner({ token: attr('data-restart-token'), command });
   await run.click();
   const posts = run.calls.filter((c) => c.method === 'POST');
   assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ address: '/hb-ui/restart', method: 'POST', headers: { 'x-hb-restart-token': pageToken } }], 'one POST with the page token');
@@ -289,8 +309,8 @@ function lines(child) {
   return seen;
 }
 
-test('real restart keeps pid and port: hb ui replaces itself and answers a new boot id on the same port', { timeout: 120000 }, async (t) => {
-  const dir = install(shop(), { release: 'rel-1' });
+test('real restart keeps pid and port with a new boot on supported hosts and the original boot on Windows', { timeout: 120000 }, async (t) => {
+  const dir = spacedProject(install(shop(), { release: 'rel-1' }));
   const env = { ...process.env, HB_HOME: path.join(TEST_TMP, 'real-hb-home'), ARCHON_HOME: path.join(TEST_TMP, 'real-archon-home') };
   const child = spawn(process.execPath, [HB, 'ui', '--project', dir, '--port', '0'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let stderr = '';
@@ -315,6 +335,19 @@ test('real restart keeps pid and port: hb ui replaces itself and answers a new b
     if (!found) await new Promise((r) => setTimeout(r, 250));
   }
   assert.ok(found, 'the banner appears');
+  if (process.platform === 'win32') {
+    const command = `hb ui --project ${projectArg(dir)} --port ${new URL(url).port}`;
+    assert.doesNotMatch(found, /Restart dashboard/);
+    assert.ok(found.includes(`<code>${escapeHtml(command)}</code>`));
+    const refused = await restartPost(url, tokenOf(found));
+    assert.equal(refused.status, 409);
+    assert.deepEqual(JSON.parse(refused.body), { state: 'unavailable', command });
+    const still = JSON.parse((await request(url, { path: '/hb-ui/release' })).body);
+    assert.equal(still.boot, first.boot);
+    assert.equal(readJson(pageRecordPath(dir), null)?.pid, pid);
+    assert.equal(child.exitCode, null);
+    return;
+  }
   assert.match(found, /Restart dashboard/, 'a page started by the hb command carries the button');
   const posted = await restartPost(url, tokenOf(found));
   assert.equal(posted.status, 202, posted.body);

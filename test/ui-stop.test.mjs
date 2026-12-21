@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { EventEmitter, box, install, openConsole, optionsFor, output, pageUrl, until } from './ui-workflow-helpers.mjs';
+import { EventEmitter, box, projectArg, spacedProject, install, openConsole, optionsFor, output, pageUrl, until } from './ui-workflow-helpers.mjs';
 import { openUi } from '../src/ui.mjs';
 import { pageRecordPath } from '../src/ui-state.mjs';
 
@@ -53,7 +53,7 @@ async function start(t, dir, extra = {}) {
 }
 
 test('stop route refuses: GET answers 405 and the page Origin with a wrong token 403, and the page keeps serving', async (t) => {
-  const dir = install(shop());
+  const dir = spacedProject(install(shop()));
   const page = await start(t, dir);
   assert.equal((await request(page.url)).status, 405, 'GET /hb-ui/stop answers 405');
   assert.equal((await stopPost(page.url, 'not-the-token')).status, 403, 'a wrong token is refused');
@@ -61,7 +61,7 @@ test('stop route refuses: GET answers 405 and the page Origin with a wrong token
 });
 
 test('a valid stop ends the page reads and records, leaves the console it started running and releases it', async (t) => {
-  const dir = install(shop());
+  const dir = spacedProject(install(shop()));
   const reads = [];
   // A Metrics read stood in by a real child process that runs until the page's abort signal ends it.
   const metrics = (project, args, signal) => new Promise((resolve, reject) => {
@@ -86,7 +86,7 @@ test('a valid stop ends the page reads and records, leaves the console it starte
   const token = tokenOf((await request(page.url, { path: '/p/shop/overview' })).body);
   const res = await stopPost(page.url, token);
   assert.equal(res.status, 202, res.body);
-  assert.deepEqual(JSON.parse(res.body), { state: 'off', command: `hb ui --project ${dir} --port ${new URL(page.url).port}` });
+  assert.deepEqual(JSON.parse(res.body), { state: 'off', command: `hb ui --project ${projectArg(dir)} --port ${new URL(page.url).port}` });
   assert.equal(await page.run, 0, 'openUi resolves 0');
   assert.deepEqual(await reads[0], { code: null, sig: 'SIGTERM' }, 'the abort ended the Metrics read');
   assert.equal(fs.existsSync(pageRecordPath(dir)), false, 'no page record remains');
@@ -118,7 +118,7 @@ function runScript(source, { confirmed, post }) {
 }
 
 test('the footer Turn off button: a cancelled confirm sends nothing; a confirmed one POSTs once and shows hb ui is off', async (t) => {
-  const dir = install(shop());
+  const dir = spacedProject(install(shop()));
   const page = await start(t, dir);
   const body = (await request(page.url, { path: '/p/shop/overview' })).body;
   const footer = footerOf(body);
@@ -126,7 +126,7 @@ test('the footer Turn off button: a cancelled confirm sends nothing; a confirmed
   const token = tokenOf(body);
   const source = /<script id="stop-page">([\s\S]*?)<\/script>/.exec(footer)?.[1];
   assert.ok(source, 'the footer carries the button script');
-  const command = `hb ui --project ${dir} --port ${new URL(page.url).port}`;
+  const command = `hb ui --project ${projectArg(dir)} --port ${new URL(page.url).port}`;
 
   const cancelled = runScript(source, { confirmed: false, post: { status: 202 } });
   await cancelled.click();
@@ -149,7 +149,7 @@ test('the footer Turn off button: a cancelled confirm sends nothing; a confirmed
 });
 
 test('real stop: a valid POST answers 202 with the start command and the hb ui process exits 0', { timeout: 120000 }, async (t) => {
-  const dir = install(shop());
+  const dir = spacedProject(install(shop()));
   const env = { ...process.env, HB_HOME: path.join(TEST_TMP, 'stop-hb-home'), ARCHON_HOME: path.join(TEST_TMP, 'stop-archon-home') };
   const child = spawn(process.execPath, [HB, 'ui', '--project', dir, '--port', '0'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let stdout = '', stderr = '';
@@ -163,6 +163,6 @@ test('real stop: a valid POST answers 202 with the start command and the hb ui p
   const token = tokenOf((await request(url, { path: '/p/shop/help' })).body);
   const res = await stopPost(url, token);
   assert.equal(res.status, 202, res.body);
-  assert.equal(JSON.parse(res.body).command, `hb ui --project ${dir} --port ${new URL(url).port}`);
+  assert.equal(JSON.parse(res.body).command, `hb ui --project ${projectArg(dir)} --port ${new URL(url).port}`);
   assert.deepEqual(await exited, { code: 0, signal: null }, stderr);
 });

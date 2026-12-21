@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
-import { nodeByPath } from './path-tools.mjs';
+import { noHbPath, nodeByPath } from './path-tools.mjs';
 import { builderIdentity, builderRoot } from '../src/build.mjs';
 import { doctor, doctorProbe, nextSteps, printDoctor } from '../src/doctor.mjs';
 import { writeJson } from '../src/util.mjs';
@@ -21,27 +21,14 @@ fs.mkdirSync(PROJECT, { recursive: true });
 
 // Keep provider tools off PATH. Darwin launch ownership also needs the system ps.
 const TOOLS = path.join(TEST_TMP, 'tools');
-fs.mkdirSync(TOOLS, { recursive: true });
-const findOnPath = (name) => {
-  const exe = process.platform === 'win32' ? `${name}.exe` : name;
-  return (process.env.PATH ?? '').split(path.delimiter).map((dir) => path.join(dir, exe)).find((file) => fs.existsSync(file));
-};
-const linkInto = (dir, name) => {
-  const found = findOnPath(name);
-  assert.ok(found, `${name} is on PATH for this test`);
-  try { fs.symlinkSync(found, path.join(dir, path.basename(found))); }
-  catch { fs.copyFileSync(found, path.join(dir, path.basename(found))); }
-};
-linkInto(TOOLS, 'git');
-linkInto(TOOLS, process.platform === 'win32' ? 'where' : 'which');
-
+const toolsPath = noHbPath(TOOLS);
 if (process.platform === 'darwin') {
   fs.symlinkSync('/bin/ps', path.join(TOOLS, 'ps'));
   assert.deepEqual(fs.readdirSync(TOOLS).sort(), ['git', 'ps', 'which']);
 }
 const ENV = {
   ...process.env,
-  PATH: TOOLS,
+  PATH: toolsPath,
   HB_HOME: path.join(TEST_TMP, 'hb-home'),
   LOCALAPPDATA: path.join(TEST_TMP, 'localappdata'),
   HB_JEV_LAUNCHER: '',
@@ -63,7 +50,7 @@ function hbOnPath(target = null) {
     fs.writeFileSync(path.join(dir, 'hb'), `#!/bin/sh\nexec "${NODE}" "${file}" "$@"\n`);
     fs.chmodSync(path.join(dir, 'hb'), 0o755);
   }
-  return { dir, env: { ...ENV, PATH: [dir, TOOLS].join(path.delimiter) } };
+  return { dir, env: { ...ENV, PATH: [dir, toolsPath].join(path.delimiter) } };
 }
 
 const identityJson = (builder) => `console.log(JSON.stringify({ builder: ${JSON.stringify(builder)}, activeHarness: null }));`;
@@ -139,9 +126,7 @@ test('AC 4: no hb on PATH gives no warning and no step', () => {
 
 test('AC 4: a resolver that cannot be spawned is absent and throws nothing', () => {
   const onlyGit = path.join(TEST_TMP, 'git-only');
-  fs.mkdirSync(onlyGit, { recursive: true });
-  linkInto(onlyGit, 'git');
-  const env = { ...ENV, PATH: onlyGit };
+  const env = { ...ENV, PATH: noHbPath(onlyGit, { resolver: false }) };
   const { cli, r } = report(env);
   assert.equal(cli.state, 'absent');
   assert.deepEqual(cliWarnings(r), []);
@@ -205,7 +190,7 @@ test('AC 5: an hb that cannot be run gives one warning and returns normally', { 
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'hb'), '#!/nonexistent/interpreter\n');
   fs.chmodSync(path.join(dir, 'hb'), 0o755);
-  const { cli, r } = report({ ...ENV, PATH: [dir, TOOLS].join(path.delimiter) });
+  const { cli, r } = report({ ...ENV, PATH: [dir, toolsPath].join(path.delimiter) });
   assert.equal(cli.state, 'unverified');
   assert.match(cliWarnings(r)[0], /version unknown revision unknown/);
   assert.equal(r.nextSteps[0].id, 'hb-cli');

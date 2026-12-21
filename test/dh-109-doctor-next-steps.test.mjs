@@ -1,3 +1,4 @@
+import { noHbPath } from './path-tools.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -15,20 +16,14 @@ const POLICY = fileURLToPath(new URL('../components/policy', import.meta.url));
 const PLAT = `${process.platform}-${process.arch}`;
 // Keep provider tools off PATH. Darwin launch ownership also needs the system ps.
 const GIT_BIN = path.join(TEST_TMP, 'git-bin');
-fs.mkdirSync(GIT_BIN, { recursive: true });
-const gitOnPath = (process.env.PATH ?? '').split(path.delimiter)
-  .map((dir) => path.join(dir, process.platform === 'win32' ? 'git.exe' : 'git'))
-  .find((file) => fs.existsSync(file));
-assert.ok(gitOnPath, 'git is on PATH for this test');
-try { fs.symlinkSync(gitOnPath, path.join(GIT_BIN, path.basename(gitOnPath))); }
-catch { fs.copyFileSync(gitOnPath, path.join(GIT_BIN, path.basename(gitOnPath))); }
+const gitPath = noHbPath(GIT_BIN, { resolver: false });
 if (process.platform === 'darwin') {
   fs.symlinkSync('/bin/ps', path.join(GIT_BIN, 'ps'));
   assert.deepEqual(fs.readdirSync(GIT_BIN).sort(), ['git', 'ps']);
 }
 const ENV = {
   ...process.env,
-  PATH: GIT_BIN,
+  PATH: gitPath,
   HB_HOME: path.join(TEST_TMP, 'hb-home'),
   LOCALAPPDATA: path.join(TEST_TMP, 'localappdata'),
   HB_JEV_LAUNCHER: '',

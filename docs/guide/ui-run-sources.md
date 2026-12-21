@@ -1,4 +1,4 @@
-# Find runs by machine
+# Hornbook guide: Find runs by machine
 
 Open **All projects → Combined runs** to compare Windows and WSL activity
 without opening the source projects. Use **All projects** to return to

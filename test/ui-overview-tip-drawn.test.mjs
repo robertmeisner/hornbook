@@ -125,14 +125,14 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
         document.body.append(cover);
       } else {
         const rect = box.getBoundingClientRect.bind(box);
-        let frames = 0;
+        let frames = 0, reads = 0;
         box.scrollIntoView = () => {
           Element.prototype.scrollIntoView.call(box, { block: 'center', behavior: 'instant' });
           window.requestAnimationFrame = (callback) => {
             if (++frames > 60) throw new Error('position wait exceeded 60 frames');
             queueMicrotask(() => callback(frames * 16));
           };
-          box.getBoundingClientRect = () => mode === 'delayed' && frames >= 4
+          box.getBoundingClientRect = () => mode === 'delayed' && ++reads > 3
             ? rect() : new DOMRect(33, 952, 300, 112);
         };
       }

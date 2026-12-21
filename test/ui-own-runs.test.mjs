@@ -233,7 +233,7 @@ for (const seconds of [20, 180]) {
     if (seconds === 20) {
       assert.ok(page.includes(runHref(p, ID(1))), 'Running now keeps the previous row');
       assert.match(page, /Run list read 23 s ago/);
-      assert.match(page, />1 run<\/span>/);
+      assert.match(page, />1 run stale<\/span>/);
     } else {
       assert.ok(!page.includes(runHref(p, ID(1))));
       assert.match(page, /Not shown.*run list is unavailable/);
@@ -244,6 +244,7 @@ for (const seconds of [20, 180]) {
     const refreshed = await load();
     assert.ok(refreshed.includes(runHref(p, ID(2))));
     assert.doesNotMatch(refreshed, /Run list read/);
+    assert.doesNotMatch(refreshed, /run stale/);
     assert.equal(calls, 2);
   });
 }

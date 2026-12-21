@@ -116,7 +116,6 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
     if (lookup.error) throw lookup.error;
     const url = await overviewFile();
     const probe = (mode) => withPage(browser, url, { width: 390 }, ({ evaluate }) => evaluate(`(() => {
-      const box = [...document.querySelectorAll('.ov-tip-box')].at(-1);
       const mode = ${JSON.stringify(mode)};
       if (mode === 'covered') {
         const cover = document.createElement('div');
@@ -124,10 +123,11 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
         cover.style = 'position:fixed;inset:0;z-index:2147483647;background:black';
         document.body.append(cover);
       } else {
-        const rect = box.getBoundingClientRect.bind(box);
+        const scroll = Element.prototype.scrollIntoView;
         let frames = 0, reads = 0;
-        box.scrollIntoView = () => {
-          Element.prototype.scrollIntoView.call(box, { block: 'center', behavior: 'instant' });
+        Element.prototype.scrollIntoView = function () {
+          const box = this, rect = box.getBoundingClientRect.bind(box);
+          scroll.call(box, { block: 'center', behavior: 'instant' });
           window.requestAnimationFrame = (callback) => {
             if (++frames > 60) throw new Error('position wait exceeded 60 frames');
             queueMicrotask(() => callback(frames * 16));

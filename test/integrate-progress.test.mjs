@@ -32,9 +32,9 @@ test('run --check announces setup and both checks before execution, keeping proj
   assert.equal(JSON.parse(r.stdout).verdict, 'passed');
   const retry = hb(p, args, { HB_STILL_WORKING_MS: '999999' });
   assert.equal(retry.status, 0, retry.stderr);
-  assert.deepEqual(lines.replace(/\d+ ms/g, 'N ms').trim().split(/\r?\n/), ['setup', 'check 1', 'check 2'].flatMap((step, i) =>
+  assert.deepEqual(lines.split(/^node\s+state/m)[0].replace(/\d+ ms/g, 'N ms').trim().split(/\r?\n/), ['setup', 'check 1', 'check 2'].flatMap((step, i) =>
     [`hb: integration ${step} started`, `ran ${i}`, `hb: integration ${step} passed (N ms)`]));
-  assert.equal(retry.stderr.trim(), 'hb: integration reused retained host checks');
+  assert.equal(retry.stderr.split(/^node\s+state/m)[0].trim(), 'hb: integration reused retained host checks');
   const stderr = t.mock.method(console, 'error', () => {});
   finishIntegrate(p.project, run, COORD);
   assert.equal(stderr.mock.callCount(), 0);

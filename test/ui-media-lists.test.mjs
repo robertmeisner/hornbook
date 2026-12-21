@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { tasksBoard, tasksView } from '../src/ui-tasks.mjs';
+import { WORKFLOWS_VIEW } from '../src/ui-workflows.mjs';
+import { ID } from './ui-run-detail-helpers.mjs';
+import { kept, png } from './ui-media-helpers.mjs';
+import { box, writeJournal } from './ui-workflow-helpers.mjs';
+
+test('lists share bounded reads with the pane and reveal only kinds for private media', async t => {
+  const { root: dir } = box('media-list');
+  const project = { dir, key: 'shop', name: 'Shop' };
+  const now = Date.parse('2026-12-10T12:00Z');
+  const ids = [1, 1, ...Array.from({ length: 14 }, (_, i) => i + 2), ...Array(83).fill(15), 16, 17];
+  writeJournal(dir, { root: dir }, ids.map((n, i) => ({
+    run: ID(n), task: 'DH-1', verdict: 'passed', at: new Date(now - i * 1000).toISOString(), record: false,
+  })));
+  for (let n = 1; n <= 17; n++) {
+    const m = kept(project, n, { [n === 1 ? 'selected.png' : n === 16 ? 'private.mp4' : 'private.wav']: png });
+    if (n !== 1) { m.items[0].preview = false; m.save(); }
+  }
+  const answers = { list: { tasks: [{ id: 'DH-1', stage: 'READY', title: 'Mixed' }] },
+    show: { id: 'DH-1', meta: {}, sections: {} }, findings: { advice: [] }, history: { history: [] } };
+  const options = { read: ([cmd]) => answers[cmd], selected: 'DH-1', dates: () => new Map(), ctx: { now } };
+  const open = t.mock.method(fs, 'openSync');
+  function check(html, count) {
+    const files = open.mock.calls.map(c => String(c.arguments[0])).filter(p => p.includes('hb-deliverables'));
+    open.mock.resetCalls();
+    assert.deepEqual(files.map(p => path.basename(path.dirname(p))), Array.from({ length: count }, (_, i) => ID(i + 1)));
+    assert.doesNotMatch(html, /private\.(wav|mp4)/);
+  }
+  for (const runs of [undefined, null, { states: new Map(), unavailable: [] }]) {
+    const html = runs === undefined ? tasksView(project, options) : tasksBoard(project, { ...options, runs });
+    check(html, 16);
+    assert.match(html, /id="featured-results"/);
+    for (const kind of ['image', 'audio', 'video']) assert.ok(html.includes('aria-label="Recorded ' + kind + '"'));
+  }
+  const html = await WORKFLOWS_VIEW.route({ project, parts: ['p', 'shop', 'workflows'], query: new URLSearchParams(),
+    ctx: { now, ownRuns: async () => ({ runs: [] }) } });
+  check(html, 7);
+  assert.match(html, /aria-label="Recorded audio"/);
+  assert.doesNotMatch(html, /Recorded video|\/media\//);
+  assert.deepEqual([...html.matchAll(/href="([^"]+#featured-results)"/g)].map(m => m[1]),
+    Array(2).fill('/p/shop/workflows/run/' + ID(1) + '#featured-results'));
+});

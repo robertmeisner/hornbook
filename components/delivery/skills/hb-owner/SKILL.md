@@ -13,9 +13,9 @@ For example, a shorter renewal letter could save staff time. The integrated lett
 
 ## Bring a direction worth trying
 
-On an open design brief, offer the PO a proposal early, beyond the first obvious approach. Sketch three distinct options drawn from other fields and technologies, then pick the most unexpected one that serves a real audience insight and describe one concrete moment of use. Choose visuals, sound and video on purpose where the work has them; for a tool or service, choose its interaction, wording and timing. A routine fix needs none of this.
+On an open design brief, offer the PO an early proposal beyond the obvious. Hunt references in other fields, work samples and permitted research, and check what available tools can do. Fuse them into the most unexpected direction that serves one audience insight. Describe one moment of use, choosing visuals, sound or silence, video framing and pacing where the work has them, or the interaction, wording and timing of a tool or service. A routine fix needs none of this.
 
-For example, for a bedtime app for children of night-shift parents, borrow from radio drama and lighthouses: the parent records one line before work, and at bedtime it plays softly while the screen dims in a slow lighthouse pulse. Test it cheaply: act it out with a paper mock-up for two families and note which moment they repeat back.
+For example, a bedtime app for night-shift parents' children fuses radio drama, a lighthouse beam and the phone's recorder and dimmable screen. Before work the parent records one line. At bedtime the dark screen pulses a slow amber and the parent's voice rises from silence. Test the intended effect cheaply. Do two children in a dark room settle sooner to a recording than to a story read aloud?
 
 ## What you decide, one command each
 

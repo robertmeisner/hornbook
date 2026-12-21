@@ -4,6 +4,7 @@
 // the Overview over a fixture project with an installed definition and a fake run list; no network, console or Archon.
 // Without a browser the drawn case is skipped with the lookup's reason.
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -88,6 +89,42 @@ function tipState() {
   });
 }
 
+test('wait for delayed bubble geometry and fail before sampling permanent offscreen points', async () => {
+  const probe = async (settles) => {
+    let frames = 0, hits = 0;
+    const box = {
+      scrollIntoView() { frames = 0; },
+      getBoundingClientRect() {
+        const top = frames >= 4 && settles ? 352 : 952;
+        return { left: 33, right: 333, top, bottom: top + 112 };
+      },
+      contains: (at) => at === box,
+    };
+    const tip = { querySelector: () => box, closest: () => box };
+    const document = {
+      documentElement: { dataset: {}, clientWidth: 390, clientHeight: 844 },
+      querySelectorAll: () => [tip],
+      querySelector: (selector) => selector === '.topbar' ? box : { append() {} },
+      createElement: () => ({}),
+      elementFromPoint(x, y) {
+        assert.ok(x >= 0 && x < 390 && y >= 0 && y < 844, `premature hit at ${x},${y}`);
+        hits++;
+        return box;
+      },
+    };
+    await vm.runInNewContext(`(${lastBubble})('light')`, {
+      document, scrollBy() {},
+      requestAnimationFrame(callback) {
+        assert.ok(++frames <= 60, 'position wait exceeded 60 frames');
+        queueMicrotask(() => callback(frames * 16));
+      },
+    });
+    assert.equal(hits, 42 + 1); // Full grid and sticky bar.
+  };
+  await probe(true);
+  await assert.rejects(probe(false), /offscreen.*39,956.*390x844/);
+});
+
 let lookup;
 try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
 let browser = null;
@@ -112,35 +149,16 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
     assert.deepEqual(failures, [], 'no later panel paints over an open bubble');
   });
 
-  test('delayed and permanently offscreen bubbles are distinct from a real obstruction', async () => {
+  test('a real overlay obstructs the bubble', async () => {
     if (lookup.error) throw lookup.error;
     const url = await overviewFile();
-    const probe = (mode) => withPage(browser, url, { width: 390 }, ({ evaluate }) => evaluate(`(() => {
-      const mode = ${JSON.stringify(mode)};
-      if (mode === 'covered') {
-        const cover = document.createElement('div');
-        cover.className = 'obstruction';
-        cover.style = 'position:fixed;inset:0;z-index:2147483647;background:black';
-        document.body.append(cover);
-      } else {
-        const scroll = Element.prototype.scrollIntoView;
-        let frames = 0, reads = 0;
-        Element.prototype.scrollIntoView = function () {
-          const box = this, rect = box.getBoundingClientRect.bind(box);
-          scroll.call(box, { block: 'center', behavior: 'instant' });
-          window.requestAnimationFrame = (callback) => {
-            if (++frames > 60) throw new Error('position wait exceeded 60 frames');
-            queueMicrotask(() => callback(frames * 16));
-          };
-          box.getBoundingClientRect = () => mode === 'delayed' && ++reads > 3
-            ? rect() : new DOMRect(33, 952, 300, 112);
-        };
-      }
+    const blocked = await withPage(browser, url, { width: 390 }, ({ evaluate }) => evaluate(`(() => {
+      const cover = document.createElement('div');
+      cover.className = 'obstruction';
+      cover.style = 'position:fixed;inset:0;z-index:2147483647;background:black';
+      document.body.append(cover);
       return (${lastBubble})('light');
     })()`));
-    assert.deepEqual((await probe('delayed')).covered, []);
-    await assert.rejects(probe('offscreen'), /offscreen.*39,956.*390x844/);
-    const blocked = await probe('covered');
     assert.match(blocked.covered[0], /under div\.obstruction/);
   });
 

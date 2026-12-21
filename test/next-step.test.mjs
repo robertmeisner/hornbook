@@ -662,16 +662,22 @@ test('hb start in a folder with no harness prints the setup route', () => {
 
 test('hb help <command> prints the usage and one example of every command, and hb help task <command> one backlog command', () => {
   const hb = (...args) => spawnSync(process.execPath, [HB, ...args], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true });
-  const commands = [...usageBlock(fs.readFileSync(HB, 'utf8')).matchAll(/^ {2}([a-z]+)\b/gm)].map((m) => m[1]);
-  assert.ok(commands.includes('start') && commands.includes('help'), commands.join(' '));
-  assert.ok(commands.includes('bench') && commands.includes('bench-replay'), 'expected both bench and bench-replay');
-  for (const c of commands) {
-    const res = hb('help', c);
-    assert.equal(res.status, 0, c);
-    assert.match(res.stdout, new RegExp(`^usage: hb ${c}\\b[^\\n]*\\n[\\s\\S]*\\nexample: hb [^\\n]*\\n$`), c);
+  const usage = usageBlock(fs.readFileSync(HB, 'utf8'));
+  const commands = new Set(Array.from(usage.matchAll(/^  ([a-z][a-z0-9-]*)(?=[,\s]|$)/gm), m => m[1]));
+  for (const name of ['start', 'help', 'bench', 'bench-replay', 'run', 'lane']) assert.ok(commands.has(name), name);
+
+  const help = new Map();
+  for (const command of commands) {
+    const res = hb('help', command);
+    assert.equal(res.status, 0, command);
+    assert.equal(/^usage: hb (\S+)/.exec(res.stdout)?.[1], command);
+    assert.match(res.stdout, /^[^\n]*\n[\s\S]*\nexample: hb [^\n]*\n$/, command);
+    help.set(command, res.stdout);
   }
   // What only the usage text held: the integration, adjudication and recheck forms of run, and who may run them.
-  const runHelp = hb('help', 'run').stdout;
+  const runHelp = help.get('run');
+  assert.match(runHelp, /^  run hornbook-adjudicate --task ID \[--subject task\|code\] --as host:name\r?$/m);
+  assert.match(runHelp, /^  run hornbook-recheck --task ID --subject task\|code \[--head SHA\] --as host:name\r?$/m);
   for (const s of [
     'hornbook-integrate --task ID',
     'run hornbook-adjudicate --task ID [--subject task|code] --as host:name',
@@ -680,7 +686,7 @@ test('hb help <command> prints the usage and one example of every command, and h
     '--reconcile | --close',
     "Only the\n    task's coordinator or PO may launch and finish it",
   ]) assert.ok(runHelp.includes(s), s);
-  assert.match(hb('help', 'lane').stdout, /Only the coordinator or PO of every task may land/);
+  assert.match(help.get('lane'), /Only the coordinator or PO of every task may land/);
   const { project } = fixtures.ready();
   const claim = spawnSync(process.execPath, [HB, 'help', 'task', 'claim', '--project', project], { encoding: 'utf8', windowsHide: true });
   assert.equal(claim.status, 0, claim.stderr);

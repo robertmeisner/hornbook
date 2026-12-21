@@ -62,10 +62,17 @@ function drawnAt(browser, width, use) {
     };
     const settle = () => evaluate('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))');
     const point = async ({ x, y }) => { await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await settle(); };
-    const tap = async ({ x, y }) => {
+    const tap = async ({ x, y }, expected) => {
+      await evaluate(`window.tapTarget = null;
+        document.addEventListener('click', event => {
+          const el = event.target.closest('g.edge,.flow-bar');
+          window.tapTarget = el ? el.dataset.node ?? el.dataset.from + '>' + el.dataset.to
+            : event.target.closest('.flow-chart') ? 'empty' : 'outside graph';
+        }, { capture: true, once: true })`);
       await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
       await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await settle();
+      assert.equal(await evaluate('window.tapTarget'), expected, `tap at (${x}, ${y}) should reach ${expected}`);
     };
     await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     return use({ look, point, tap, evaluate, settle });
@@ -112,14 +119,14 @@ describe('a run graph lights the lines a person points at or taps', { skip: look
   // The graph is drawn above 760 px (a tablet); a phone at 390 px lists the steps without lines.
   test('a tap lights a line and keeps it through a live update; a tap on empty graph space clears it', () => drawnAt(browser, 820, async ({ look, tap, evaluate, settle }) => {
     const { target } = await look('note>finish');
-    await tap(target);
+    await tap(target, 'note>finish');
     assert.deepEqual(litOf(await look()), { chart: true, lit: ['note>finish'], ends: ['finish', 'note'] }, 'the tapped line is lit');
     // The live update replaces the graph with a fresh copy of the same markup.
     await evaluate(`(() => { const b = document.querySelector('.graph-body'); b.replaceChildren(...[...b.cloneNode(true).childNodes].map((n) => { n.querySelectorAll?.('.flow-lit,.lit,.lit-end').forEach((x) => x.classList.remove('flow-lit', 'lit', 'lit-end')); return n; })); })()`);
     await settle();
     const swapped = await look('empty');
     assert.deepEqual(litOf(swapped), { chart: true, lit: ['note>finish'], ends: ['finish', 'note'] }, 'the tapped line stays lit after the graph is swapped');
-    await tap(swapped.target);
+    await tap(swapped.target, 'empty');
     assert.deepEqual(litOf(await look()), none, 'a tap on empty graph space clears it');
   }));
 });

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { after, before } from 'node:test';
+import { placeStandIn, requireShim } from './stand-in-binary.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { lockProject } from '../src/build.mjs';
 import { checkShippedPins, loadManifest, validate } from '../src/manifest.mjs';
@@ -528,22 +529,42 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
   assert.match(agents, /an exact pin whose release has moved is refused rather than taken/);
 });
 
-test('locked upgrade reuses a cached pin and refuses missing or changed pins and component arguments', async () => {
+test('locked upgrade reuses a cached pin and refuses missing or changed pins and component arguments', async (t) => {
   const { upgrade } = await import('../src/upgrade.mjs');
   const upstream = fork('locked');
   const host = process.platform + '-' + process.arch;
+  const exe = process.platform === 'win32' ? 'archon.exe' : 'archon';
   const dir = project('locked', (dir) => {
     const policy = path.join(dir, 'policy');
     fs.cpSync(path.join(repoRoot, 'components/policy'), policy, { recursive: true });
-    return { up: gitUp(upstream, { constraint: '1.0.0' }), archon: { ...tool(upstream, '1.0.0'), assets: { [host]: 'tool.tar.gz' }, bin: { [host]: 'archon' } }, policy: { kind: 'policy', source: { type: 'local', path: policy } } };
+    return { up: gitUp(upstream, { constraint: '1.0.0' }), archon: { ...tool(upstream, '1.0.0'), assets: { [host]: 'tool.tar.gz' }, bin: { [host]: exe } }, policy: { kind: 'policy', source: { type: 'local', path: policy } } };
   });
   const policy = path.join(dir, 'policy');
   releaseSums('a'.repeat(64));
   await lockProject(dir);
   // The cached Archon answers an empty run list, as an activation beside an installed Archon asks it (DH-663).
-  const cached = path.join(storeDir(), 'tools/archon/1.0.0/archon');
-  writeFile(cached, '#!/bin/sh\necho \'{"runs":[],"total":0}\'\n');
-  fs.chmodSync(cached, 0o755);
+  const cached = placeStandIn(path.join(storeDir(), 'tools/archon/1.0.0', exe));
+  const shim = path.join(tmp, 'activation.cjs');
+  writeFile(shim, `
+    const path = require('node:path');
+    if (path.relative(process.execPath, ${JSON.stringify(cached)}) === '') {
+      const args = [path.basename(process.argv[1]), ...process.argv.slice(2)];
+      const list = ['workflow', 'runs', '--limit', '100000', '--json'];
+      const running = ['workflow', 'runs', '--status', 'running', '--limit', '100000', '--json'];
+      const { isDeepStrictEqual } = require('node:util');
+      if (!isDeepStrictEqual(args, list) && !isDeepStrictEqual(args, running)) process.exit(1);
+      const fs = require('node:fs');
+      fs.writeSync(1, '{"runs":[],"total":0}');
+      fs.writeFileSync(${JSON.stringify(path.join(tmp, 'answered'))}, '');
+      process.exit(0);
+    }
+  `);
+  const previous = process.env.NODE_OPTIONS;
+  t.after(() => {
+    if (previous === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = previous;
+  });
+  process.env.NODE_OPTIONS = requireShim(shim);
   const original = bytes(dir);
   await assert.rejects(upgrade(dir, { locked: true, only: ['up'] }), /cannot be combined/);
   const cli = spawnSync(process.execPath, [path.join(repoRoot, 'bin/hb.mjs'), 'upgrade', 'up', '--locked', '--project', dir], { encoding: 'utf8', windowsHide: true });
@@ -571,6 +592,7 @@ test('locked upgrade reuses a cached pin and refuses missing or changed pins and
   const released = await upgrade(dir, { locked: true, bump: 'patch' });
   assert.equal(released.activated, true);
   assert.notEqual(released.release, result.release);
+  assert.ok(fs.existsSync(path.join(tmp, 'answered')), 'cached executable answered the activation query');
 });
 
 test('locked resolution reuses tool checksums and refuses changed asset names', async () => {

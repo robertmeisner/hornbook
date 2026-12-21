@@ -278,13 +278,26 @@ test('quick passes never satisfy a full gate even when commands are identical', 
   assert.equal(fs.readFileSync(path.join(temp, 'marker'), 'utf8'), 'xx');
   assert.equal(fs.existsSync(path.join(out, 'baseline')), false);
   assert.equal(git('worktree', 'list', '--porcelain').match(/^worktree /gm).length, 1);
-  const blocked = path.join(temp, 'blocked'); fs.mkdirSync(blocked);
-  fs.writeFileSync(path.join(blocked, 'provenance.json'), JSON.stringify({ claimBaseline: git('rev-parse', 'HEAD') }));
-  fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { t: 'node check.cjs' }, full: { t: 'command-that-does-not-exist-dh850' }, singleTest: ['node', '{test}'] }));
-  const cannotStart = run(process.execPath, [gateFile, 'checks', blocked, 'verify']);
-  assert.equal(cannotStart.status, 1); assert.match(cannotStart.stderr, /checks cannot start/);
-  assert.equal(fs.existsSync(path.join(blocked, 'baseline')), false);
-  assert.equal(fs.existsSync(path.join(blocked, 'classification')), false);
+  const missing = 'command-that-does-not-exist-dh850';
+  // cmd returns 1 for a missing command, just like an ordinary failed check.
+  const commands = [[missing]];
+  if (process.platform !== 'win32') commands.push(missing);
+  for (const command of commands) {
+    const direct = Array.isArray(command);
+    const blocked = path.join(temp, direct ? 'direct' : 'shell');
+    fs.mkdirSync(blocked);
+    fs.writeFileSync(path.join(blocked, 'provenance.json'), JSON.stringify({ claimBaseline: git('rev-parse', 'HEAD') }));
+    fs.writeFileSync(path.join(shared, 'check-tiers.json'), JSON.stringify({ quick: { t: 'node check.cjs' }, full: { t: command }, singleTest: ['node', '{test}'] }));
+    const cannotStart = run(process.execPath, [gateFile, 'checks', blocked, 'verify']);
+    assert.equal(cannotStart.status, 1);
+    assert.match(cannotStart.stderr, /checks cannot start/);
+    const [entry] = JSON.parse(fs.readFileSync(path.join(blocked, 'checks.json')));
+    assert.deepEqual([entry.name, entry.exitCode, entry.cannotStart], direct
+      ? ['t', null, 'the check process did not start (ENOENT)']
+      : ['t', 127, 'a command of the check is missing or cannot be run (exit code 127)']);
+    assert.equal(fs.existsSync(path.join(blocked, 'baseline')), false);
+    assert.equal(fs.existsSync(path.join(blocked, 'classification')), false);
+  }
 });
 
 test('workflow prompts direct retries to evidence and groom changed expectations', () => {

@@ -138,3 +138,26 @@ test('DH-2556: Windows bounds the owned version job including shutdown, with no 
   assert.deepEqual(exercise(0xffffffff), { result: 'unknown', operations: launched });
   assert.deepEqual(exercise(258, deadline), { result: 'timeout', operations: [['guard', 'kill-on-close']] });
 });
+
+test('DH-2556: a cold Windows version worker reads the source tree once and returns the full identity', () => {
+  const cwd = fs.mkdtempSync(path.join(TEST_TMP, 'cold-'));
+  const trace = `
+    import fs from 'node:fs';
+    import path from 'node:path';
+    const src = path.resolve(process.argv[1], '../../src');
+    for (const method of ['readdirSync', 'statSync']) {
+      const original = fs[method];
+      fs[method] = function (file, ...args) {
+        if (file === src && method === 'readdirSync') console.error('walk-src');
+        if (file === path.join(src, 'identity.mjs') && method === 'statSync') console.error('stamp-file');
+        return original(file, ...args);
+      };
+    }
+  `;
+  const run = spawnSync(NODE, ['--import', 'data:text/javascript,' + encodeURIComponent(trace), CLI, 'version'], {
+    cwd, encoding: 'utf8', windowsHide: true, env: { ...process.env, HB_HOME: cwd, HB_VERSION_PROBE: '1' },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), { builder: builderIdentity(), activeHarness: null });
+  assert.deepEqual(run.stderr.match(/walk-src|stamp-file/g), ['walk-src']);
+});

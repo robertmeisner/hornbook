@@ -7,7 +7,7 @@ import test from 'node:test';
 import { task, writeJsonFile } from './backlog-helpers.mjs';
 import { COORD, fixture } from './lane-fixture.mjs';
 import { pathToFileURL } from 'node:url';
-import { fixture as installed, hb } from './integrate-helpers.mjs';
+import { fixture as installed, hb, useArchon } from './integrate-helpers.mjs';
 import { laneCheck, laneCheckRequest, lanePrep } from '../src/lane.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
@@ -31,6 +31,7 @@ function prepare(count, p = fixture(), tasks = ['DH-1', 'DH-2']) {
 
 test('17 tasks start one detached range reader with one fresh ledger load', async t => {
   const p = prepare(16, installed({ hostCheck: 'node -e "process.exit(0)"' }), ['DH-1']);
+  useArchon(p);
   const log = path.join(p.root, 'git.log'), loads = path.join(p.root, 'loads');
   const trace = path.join(p.root, 'trace.mjs');
   fs.writeFileSync(trace, `
@@ -46,7 +47,7 @@ test('17 tasks start one detached range reader with one fresh ledger load', asyn
   `);
   const start = performance.now();
   const r = hb(p, ['lane', 'check', '--detach', '--json'], {
-    NODE_OPTIONS: '--import ' + new URL('./count-git.mjs', import.meta.url).href + ' --import ' + pathToFileURL(trace).href, HB_TEST_GIT_LOG: log, LOADS: loads,
+    NODE_OPTIONS: process.env.NODE_OPTIONS + ' --import ' + new URL('./count-git.mjs', import.meta.url).href + ' --import ' + pathToFileURL(trace).href, HB_TEST_GIT_LOG: log, LOADS: loads,
   });
   const startup = Math.round(performance.now() - start);
   assert.equal(r.status, 0, JSON.stringify(r));

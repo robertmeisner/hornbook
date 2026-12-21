@@ -148,8 +148,10 @@ test('selftest fixture leaves a probe block out of incidents and time lost and k
 });
 
 test('coverage fixture shows unavailable counts without a journal and zero counts for an empty one', () => {
-  const missing = fixture('no-journal', { journal: false });
-  const empty = fixture('empty-journal');
+  // Exercise escaped separators on Windows and a literal backslash on POSIX.
+  const prefix = process.platform === 'win32' ? 'project ' : 'project \\';
+  const missing = fixture(prefix + 'no-journal', { journal: false });
+  const empty = fixture(prefix + 'empty-journal');
   const result = report(missing.project, empty.project);
   const json = JSON.parse(JSON.stringify(result));
   const reliability = p => p.current.rows.filter(r => r.measureId.startsWith('reliability.'));
@@ -157,9 +159,15 @@ test('coverage fixture shows unavailable counts without a journal and zero count
   assert.equal(reliability(gone).length, 13);
   for (const r of reliability(gone)) assert.deepEqual([r.value, r.eligibleCount, r.sourceCoverage], [null, null, 'unavailable']);
   for (const r of reliability(none)) assert.deepEqual([r.value, r.eligibleCount, r.sourceCoverage], [0, 0, 'complete']);
-  const text = formatMetrics(result).split('\n');
-  const [first, second] = [text.indexOf(missing.project), text.indexOf(empty.project)];
-  assert.ok(text.slice(first, second).includes('reliability.incidents | Outcome | failed | unavailable | 0 | unknown | unavailable'));
-  assert.ok(text.slice(second).includes('reliability.incidents | Outcome | failed | 0 | 0 | 0 | complete'));
-  assert.ok(text.slice(second).includes('reliability.causes | Cause | unclassified | 0 | 0 | 0 | complete'));
+  assert.equal(reliability(none).length, 13);
+  const sections = formatMetrics(result).split('\n\n').slice(1).map(section => section.split('\n'));
+  assert.deepEqual(sections.map(lines => lines[0]),
+    [missing.project, empty.project].map(project => project.replaceAll('\\', '\\u{5c}')));
+  const [unavailable, zero] = sections;
+  for (const lines of sections) {
+    assert.equal(lines.filter(line => line.startsWith('reliability.')).length, 26); // 13 per period
+  }
+  assert.ok(unavailable.includes('reliability.incidents | Outcome | failed | unavailable | 0 | unknown | unavailable'));
+  assert.ok(zero.includes('reliability.incidents | Outcome | failed | 0 | 0 | 0 | complete'));
+  assert.ok(zero.includes('reliability.causes | Cause | unclassified | 0 | 0 | 0 | complete'));
 });

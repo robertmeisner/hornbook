@@ -115,7 +115,7 @@ test('retains the complete host from a locally recorded legacy revision', (t) =>
   const stored = (...args) => spawnSync('git', ['--git-dir', '.', ...args], { cwd, encoding: 'utf8', windowsHide: true }).stdout.trim();
   assert.equal(stored('rev-list', '--count', 'refs/hb/host'), '1', 'the import fetched the one recorded commit, not the history before it');
   fs.writeFileSync(path.join(source, 'src/util.mjs'), 'new source');
-  const gc = spawnSync('git', ['--git-dir', '.', 'gc', '--prune=now'], { cwd, encoding: 'utf8', windowsHide: true });
+  const gc = spawnSync('git', ['-c', 'core.longpaths=true', '--git-dir', '.', 'gc', '--prune=now'], { cwd, encoding: 'utf8', windowsHide: true });
   assert.equal(gc.status, 0, gc.stderr);
   assert.equal(verifyHost(snapshot, builder), snapshot);
   fs.chmodSync(path.join(snapshot, 'components/backlog/lib/process-tree.mjs'), 0o644);

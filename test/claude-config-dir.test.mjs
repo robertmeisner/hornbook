@@ -4,7 +4,7 @@
 // the environment is untouched, an ambient CLAUDE_CONFIG_DIR included.
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -317,13 +317,14 @@ const previous = Object.fromEntries(TOUCHED.map((k) => [k, process.env[k]]));
 Object.assign(process.env, { HB_HOME: home, NODE_OPTIONS: `--require="${shim.replaceAll('\\', '/')}"` });
 const restore = () => { for (const k of [HB, 'CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY']) delete process.env[k]; };
 restore();
+const endRecorded = async (f) => {
+  try { const r = JSON.parse(fs.readFileSync(path.join(STATE, f), 'utf8')); await endRecordedPid(r.pid, r.startTime, { graceMs: 0 }); } catch { /* ended already */ }
+};
 after(async () => {
   for (const sock of sockets) sock.destroy();
   server.close();
   for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-  for (const f of fs.existsSync(STATE) ? fs.readdirSync(STATE).filter((n) => /\.pid$/.test(n)) : []) {
-    try { const r = JSON.parse(fs.readFileSync(path.join(STATE, f), 'utf8')); await endRecordedPid(r.pid, r.startTime, { graceMs: 0 }); } catch { /* ended already */ }
-  }
+  for (const f of fs.existsSync(STATE) ? fs.readdirSync(STATE).filter((n) => /\.pid$/.test(n)) : []) await endRecorded(f);
 });
 
 const journalFile = path.join(p, '.harness/runs.jsonl');
@@ -331,7 +332,7 @@ const FAST = { confirmMs: 60000, pollMs: 20, heartbeatMs: 1000, spendMs: 3000, r
 // The supervisor now records the ended run itself; wait until its own process has gone, so a later reset never races it.
 async function waitSupervisor(log) {
   const pid = Number((fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '').match(/supervisor-pid (\d+)/)?.[1]) || null;
-  if (!pid) return;
+  assert.ok(pid, `no supervisor-pid line in ${log}`);
   const file = path.join(STATE, `supervisor-${pid}.pid`);
   const end = performance.now() + 120000;
   for (;;) {
@@ -339,7 +340,10 @@ async function waitSupervisor(log) {
     try { record = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* not written yet */ }
     let alive = true;
     try { process.kill(pid, 0); } catch (e) { alive = e.code !== 'ESRCH'; }
-    if (record ? startTimeOf(record.pid) !== record.startTime : !alive) return;
+    if (!alive) return;
+    // An unreadable start time proves nothing about a live process; only another start time shows the pid was reused.
+    const startTime = record && startTimeOf(record.pid);
+    if (startTime && startTime !== record.startTime) return;
     if (performance.now() > end) throw new Error(`the supervisor ${pid} did not finish`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -372,9 +376,9 @@ test('fixture reset preserves an active state publisher', () => {
   assert.deepEqual(state(), { runs: ['published'] });
 });
 
-// Detached launch can return before the stand-in publishes completion. Watch the state directory and check once
-// immediately, so reset does not race that last publication.
-const waitForCompletion = () => new Promise((resolve, reject) => {
+// Waits until this launch's Archon has ended, which its own supervisor log says, and only then reads the run list: an
+// open state.json can make Windows refuse the stand-in's rename. An end without completion fails at once with that log.
+const waitForCompletion = ({ run, log }) => new Promise((resolve, reject) => {
   let done = false;
   const finish = (error) => {
     if (done) return;
@@ -384,37 +388,120 @@ const waitForCompletion = () => new Promise((resolve, reject) => {
     watcher.close();
     if (error) reject(error); else resolve();
   };
-  const check = () => {
-    try { if (state().runs.find((run) => run.id === UUID)?.status === 'completed') finish(); }
-    catch (error) { finish(error); }
+  const check = (late) => {
+    if (done) return;
+    try {
+      const text = fs.readFileSync(log, 'utf8');
+      const code = text.match(/^archon exited (\S+)$/m)?.[1];
+      if (!code && !late) return;
+      const status = state().runs.find((r) => r.id === run)?.status ?? 'not listed';
+      if (code === '0' && status === 'completed') finish();
+      else finish(new Error(`run ${run}: ${code ? `the stand-in exited ${code}` : 'timed out waiting for the stand-in to exit'} while the run was ${status}; ${log}:\n${text}`));
+    } catch (error) { finish(error); }
   };
-  const watcher = fs.watch(STATE, check);
-  const recheck = setInterval(check, 250); // Directory watches can miss the atomic rename.
-  const timer = setTimeout(() => {
-    check();
-    if (!done) finish(new Error(`timed out waiting for stand-in completion of ${UUID}`));
-  }, 60000);
+  const watcher = fs.watch(log, () => check());
+  const recheck = setInterval(check, 250); // Watches can miss a change.
+  const timer = setTimeout(() => check(true), 60000);
   watcher.on('error', finish);
   check();
 });
-test('completion survives a missed rename and ignores other completed runs', async t => {
+test('completion survives a missed notification and ignores other completed runs', async t => {
   fresh();
+  const started = { run: UUID, log: path.join(root, 'completion.log') };
+  fs.writeFileSync(started.log, 'supervisor-pid 2147483647\n');
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const watchers = [];
+  t.mock.method(fs, 'watch', (file, check) => {
+    assert.equal(file, started.log);
+    const watcher = new EventEmitter();
+    watcher.close = t.mock.fn();
+    watchers.push(watcher);
+    return watcher.on('change', check);
+  });
+  const closed = () => watchers.map((w) => w.close.mock.callCount());
+  const waiting = waitForCompletion(started);
+  publishStandInState(fs, STATE, { runs: [{ id: 'other', status: 'completed' }, { id: UUID, status: 'running' }] });
+  t.mock.timers.tick(1000);
+  assert.deepEqual(closed(), [0]);
+  publishStandInState(fs, STATE, { runs: [{ id: UUID, status: 'completed' }] });
+  fs.appendFileSync(started.log, 'archon exited 0\n');
+  t.mock.timers.tick(1000);
+  assert.deepEqual(closed(), [1], 'a missed notification must still resolve completion');
+  await waiting;
+  // Another run's completion never stands in for this one, even after a clean exit.
+  publishStandInState(fs, STATE, { runs: [{ id: 'other', status: 'completed' }] });
+  await assert.rejects(waitForCompletion(started), new RegExp(`run ${UUID}: the stand-in exited 0 while the run was not listed`));
+  // A stand-in that never ends fails at the sixty second deadline and not before.
+  fs.writeFileSync(started.log, 'supervisor-pid 2147483647\n');
+  publishStandInState(fs, STATE, { runs: [{ id: UUID, status: 'running' }] });
+  const stuck = assert.rejects(waitForCompletion(started), new RegExp(`run ${UUID}: timed out .* while the run was running`));
+  t.mock.timers.tick(59999);
+  assert.deepEqual(closed(), [1, 1, 0]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(closed(), [1, 1, 1]);
+  await stuck;
+});
+
+// DH-2609: a stand-in that ended without publishing completion must be reported from its own launch log, not at the deadline.
+test('a stand-in that exits before completion is reported with its log before the deadline', async t => {
+  fresh();
+  const started = { run: UUID, log: path.join(root, 'premature.log') };
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const watcher = new EventEmitter();
   watcher.close = t.mock.fn();
-  t.mock.method(fs, 'watch', (dir, check) => {
-    assert.equal(dir, STATE);
-    return watcher.on('change', check);
-  });
-  const waiting = waitForCompletion();
+  t.mock.method(fs, 'watch', () => watcher);
   publishStandInState(fs, STATE, { runs: [{ id: 'other', status: 'completed' }, { id: UUID, status: 'running' }] });
+  fs.writeFileSync(started.log, 'supervisor-pid 2147483647\nEPERM: operation not permitted, rename\n');
+  const outcome = waitForCompletion(started).then(() => null, (error) => error);
+  fs.appendFileSync(started.log, 'archon exited 1\n');
   t.mock.timers.tick(1000);
-  assert.equal(watcher.close.mock.callCount(), 0);
-  publishStandInState(fs, STATE, { runs: [{ id: UUID, status: 'completed' }] });
-  t.mock.timers.tick(1000);
-  assert.equal(watcher.close.mock.callCount(), 1, 'missed rename must still resolve completion');
-  await waiting;
+  assert.equal(watcher.close.mock.callCount(), 1, 'a premature exit must end the wait before the deadline');
+  assert.match((await outcome).message, new RegExp(`${UUID}.*exited 1.*running[\\s\\S]*EPERM: operation not permitted`));
 });
+test('a supervisor whose start time cannot be read is still waited for while it lives', async t => {
+  fresh();
+  const pid = 2147483647; // No such process, so its start time reads as null, as a failed PowerShell read does on Windows.
+  const log = path.join(root, 'supervisor.log');
+  fs.writeFileSync(log, `supervisor-pid ${pid}\n`);
+  fs.writeFileSync(path.join(STATE, `supervisor-${pid}.pid`), JSON.stringify({ pid, startTime: 'recorded' }));
+  let probes = 0;
+  t.mock.method(process, 'kill', (target, signal) => {
+    assert.deepEqual([target, signal], [pid, 0]);
+    probes += 1;
+    if (probes > 1) throw Object.assign(new Error('ended'), { code: 'ESRCH' });
+    return true;
+  });
+  await waitSupervisor(log);
+  assert.equal(probes, 2, 'an unreadable start time is no proof that a live supervisor ended');
+});
+
+// Starts a real detached launch under a run id of its own, lets its stand-in complete only once the launch is confirmed,
+// and returns the launch line after that stand-in and its supervisor have ended.
+async function launchToCompletion(env, ...flags) {
+  fresh();
+  const run = randomUUID();
+  fs.writeFileSync(path.join(STATE, 'run.id'), run);
+  flag('complete.on.signal', ...flags);
+  let onConnection;
+  const connected = new Promise((resolve) => { onConnection = resolve; });
+  server.once('connection', onConnection);
+  try {
+    const { started, ...failed } = await withEnv(env, () => launchDetached(p, 'hornbook-selftest', 'x', { noWorktree: true, actor: 'claude:test', timing: FAST }));
+    assert.ok(started, JSON.stringify(failed));
+    assert.equal(started.run, run);
+    connected.then((sock) => sock.write('finish'));
+    try { await waitForCompletion(started); } catch (error) {
+      // End a stuck stand-in by its own record so its supervisor can finish, and report the first failure.
+      await endRecorded('run.pid');
+      await waitSupervisor(started.log).catch((e) => { error.message += `\n${e.message}`; });
+      throw error;
+    }
+    await waitSupervisor(started.log);
+    const line = journalLines(p).find((l) => l.launch === started.launch);
+    assert.equal(line.run, run);
+    return line;
+  } finally { server.off('connection', onConnection); }
+}
 
 const withEnv = (env, fn) => { Object.assign(process.env, env); try { return fn(); } finally { restore(); } };
 const stderrOf = (fn) => {
@@ -521,30 +608,19 @@ describe('the launch', () => {
     ['the default', {}, { dir: path.join(os.homedir(), '.claude'), source: 'default' }],
   ]) {
     test(`a detached launch records the folder from ${name} on its launch line`, async () => {
-      fresh();
-      flag('run.completes');
-      const r = await withEnv(env, () => launchDetached(p, 'hornbook-selftest', 'x', { noWorktree: true, actor: 'claude:test', timing: FAST }));
-      assert.ok(r.started, JSON.stringify(r));
-      assert.deepEqual(journalLines(p).find((l) => l.launch === r.started.launch).claudeConfig, expected);
-      await waitForCompletion();
-      await waitSupervisor(r.started.log);
+      assert.deepEqual((await launchToCompletion(env)).claudeConfig, expected);
     });
   }
+
+  test('a detached launch whose stand-in cannot publish completion fails with its exit code and output', async () => {
+    await assert.rejects(launchToCompletion({}, 'complete.refused'), /the stand-in exited 1 while the run was running;[\s\S]*EPERM: injected refusal of the completion rename/);
+  });
 });
 
 // A detached launch whose Archon prints no run id still records the folder: the supervisor finds the run from the run list.
 describe('a run found from the run list', () => {
   test('a detached launch records the folder on the launch line of a run Archon lists without printing', async () => {
-    fresh();
-    flag('complete.on.signal', 'print.none');
-    const connected = new Promise(resolve => server.once('connection', resolve));
-    const r = await withEnv({ [HB]: WORK }, () => launchDetached(p, 'hornbook-selftest', 'x', { noWorktree: true, actor: 'claude:test', timing: FAST }));
-    assert.ok(r.started, JSON.stringify(r));
-    assert.equal(r.started.run, UUID);
-    connected.then(sock => sock.write('finish'));
-    assert.deepEqual(journalLines(p).find((l) => l.launch === r.started.launch).claudeConfig, { dir: WORK, source: HB });
-    await waitForCompletion();
-    await waitSupervisor(r.started.log);
+    assert.deepEqual((await launchToCompletion({ [HB]: WORK }, 'print.none')).claudeConfig, { dir: WORK, source: HB });
   });
 
   test('a signal before Archon names the run still records the folder on the run it cancels', async () => {

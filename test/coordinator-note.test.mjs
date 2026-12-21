@@ -1,8 +1,10 @@
 // DH-2614: the coordinator's one short local note, saved and cleared with hb note and shown by hb start and hb brief.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import { text } from 'node:stream/consumers';
 import test from 'node:test';
 import { thisHb } from '../src/changes.mjs';
 import { clearNote, NOTE_FILE, noteLines, saveNote } from '../src/coordinator-note.mjs';
@@ -45,10 +47,11 @@ function releasedProject() {
   return project;
 }
 
-const hb = (project, env, ...args) => new Promise((resolve) => {
-  execFile(process.execPath, [HB, ...args, '--project', project], { cwd: project, encoding: 'utf8', env, windowsHide: true, timeout: 60000 },
-    (err, stdout, stderr) => resolve({ status: err ? err.code : 0, stdout, stderr }));
-});
+async function hb(project, env, ...args) {
+  const child = spawn(process.execPath, [HB, ...args, '--project', project], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000, windowsHide: true });
+  const [stdout, stderr, [status]] = await Promise.all([text(child.stdout), text(child.stderr), once(child, 'close')]);
+  return { status, stdout, stderr };
+}
 async function ok(...call) {
   const r = await hb(...call);
   assert.equal(r.status, 0, `${call.slice(2).join(' ')}: ${r.stderr}`);

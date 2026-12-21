@@ -124,7 +124,7 @@ test('AC 4: no hb on PATH gives no warning and no step', () => {
   assert.equal(r.nextSteps.some((i) => i.id === 'hb-cli'), false);
 });
 
-test('AC 4: a resolver that cannot be spawned is absent and throws nothing', () => {
+test('AC 4: no hb on a restricted Git PATH gives no warning and no step', () => {
   const onlyGit = path.join(TEST_TMP, 'git-only');
   const env = { ...ENV, PATH: noHbPath(onlyGit, { resolver: false }) };
   const { cli, r } = report(env);

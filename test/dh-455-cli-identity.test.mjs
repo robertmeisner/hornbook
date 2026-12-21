@@ -173,7 +173,7 @@ test('DH-2603: Windows reports absent when the absolute resolver cannot launch',
   const env = { PATH: 'D:\\tools' };
   const calls = [];
   const result = cliIdentity(env, 300, {
-    platform: 'win32', systemRoot: 'ProbeOS',
+    platform: 'win32', systemRoot: 'D:\\ProbeOS',
     runCommand(file, args, options) {
       calls.push({ file, args, options });
       const error = Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' });

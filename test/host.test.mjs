@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import { interrupt, spawnWait } from './interrupt-cli.mjs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import cp, { spawnSync } from 'node:child_process';
 import { archonTry, verifyRun } from '../src/archon.mjs';
-import { hostRelease, importHost, recoveryBinding, verifyHost } from '../src/host.mjs';
+import { hostPath, hostRelease, importHost, recoveryBinding, verifyHost } from '../src/host.mjs';
 import { hashFile, treeHash, walk } from '../src/util.mjs';
 import { releaseContent, writeLock } from './release-fixture.mjs';
 import { placeStandIn, standInBytes } from './stand-in-binary.mjs';
@@ -37,7 +38,7 @@ test('imports and rechecks the complete host, including paths with spaces', () =
 });
 
 
-test('retains the complete host from a locally recorded legacy revision', () => {
+test('retains the complete host from a locally recorded legacy revision', (t) => {
   const source = path.join(root, 'recorded source');
   fs.mkdirSync(source);
   const git = (...args) => {
@@ -57,13 +58,33 @@ test('retains the complete host from a locally recorded legacy revision', () => 
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture');
   const builder = { revision: git('rev-parse', 'HEAD'), fingerprint: treeHash(source, walk(source).filter((f) => /^(bin|src)\/|^package\.json$/.test(f))) };
   const env = { HB_HOME: path.join(root, 'legacy home') };
-  const snapshot = importHost(source, builder, env);
-  const stored = (...args) => spawnSync('git', ['--git-dir', path.join(snapshot, '.git'), ...args], { encoding: 'utf8', windowsHide: true }).stdout.trim();
+  const length = path.join(hostPath(builder, env), '.git').length;
+  env.HB_HOME += 'x'.repeat(Math.max(0, 232 - length));
+
+  const spy = t.mock.method(cp, 'spawnSync');
+  syncBuiltinESMExports();
+  t.after(() => {
+    spy.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const snapshot = importHost(path.relative(process.cwd(), source), builder, env);
+  const cwd = path.join(snapshot, '.git');
+  const stored = (...args) => spawnSync('git', ['--git-dir', '.', ...args], { cwd, encoding: 'utf8', windowsHide: true }).stdout.trim();
   assert.equal(stored('rev-list', '--count', 'refs/hb/host'), '1', 'the import fetched the one recorded commit, not the history before it');
   fs.writeFileSync(path.join(source, 'src/util.mjs'), 'new source');
-  const gc = spawnSync('git', ['--git-dir', path.join(snapshot, '.git'), 'gc', '--prune=now'], { encoding: 'utf8', windowsHide: true });
+  const gc = spawnSync('git', ['--git-dir', '.', 'gc', '--prune=now'], { cwd, encoding: 'utf8', windowsHide: true });
   assert.equal(gc.status, 0, gc.stderr);
   assert.equal(verifyHost(snapshot, builder), snapshot);
+  const calls = spy.mock.calls.map(({ arguments: [, args, options] }) => ({ args, options }))
+    .filter(({ options }) => options.env?.GIT_NO_REPLACE_OBJECTS === '1');
+  for (const { args, options } of calls) {
+    if (args.includes('init')) continue;
+    assert.equal(args[args.indexOf('--git-dir') + 1], '.', 'use a short Git directory for the private store');
+    assert.equal(options.env.GIT_TERMINAL_PROMPT, '0');
+  }
+  for (const command of ['ls-tree', 'cat-file']) {
+    assert.ok(calls.some(({ args, options }) => options.cwd === cwd && args.includes(command)));
+  }
   fs.chmodSync(path.join(snapshot, 'components/backlog/lib/process-tree.mjs'), 0o644);
   fs.writeFileSync(path.join(snapshot, 'components/backlog/lib/process-tree.mjs'), 'changed');
   assert.throws(() => verifyHost(snapshot, builder), /recorded revision differs/);

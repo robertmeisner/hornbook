@@ -91,7 +91,7 @@ export function importHost(source, builder, env = process.env) {
   const dest = hostPath(builder, env);
   fs.mkdirSync(parent, { recursive: true });
   if (fs.existsSync(dest)) return verifyHost(dest, builder);
-  const temp = fs.mkdtempSync(path.join(parent, '.import-'));
+  const temp = fs.mkdtempSync(path.toNamespacedPath(path.join(parent, '.import-')));
   try {
     let matching = false;
     if (fullHash(builder)) { try { verifyHost(source, builder); matching = true; } catch { /* Try the recorded local revision. */ } }
@@ -100,8 +100,10 @@ export function importHost(source, builder, env = process.env) {
     } else {
       if (!revision(builder)) throw new Error(`matching host source is unavailable in ${source}; ${recovery}`);
       const store = path.join(temp, '.git');
-      fs.mkdirSync(store);
-      withRepository(store, (repo) => {
+      // Git init resolves junctions, so Windows writes need a physically short path.
+      const repo = process.platform === 'win32' ? fs.mkdtempSync(path.join(os.tmpdir(), 'hb-')) : store;
+      try {
+        if (repo === store) fs.mkdirSync(store);
         gitBytes(repo, 'init', '--bare', '--quiet');
         try { gitBytes(repo, '-c', 'protocol.file.allow=always', 'fetch', '--quiet', '--depth=1', '--no-tags', '--no-write-fetch-head', path.resolve(source), builder.revision); }
         catch { throw new Error(`recorded revision ${builder.revision} is unavailable in ${source}; ${recovery}`); }
@@ -111,7 +113,10 @@ export function importHost(source, builder, env = process.env) {
           fs.mkdirSync(path.dirname(target), { recursive: true });
           fs.writeFileSync(target, gitBytes(repo, 'cat-file', 'blob', hash));
         }
-      });
+        if (repo !== store) fs.cpSync(repo, store, { recursive: true, force: false, errorOnExist: true });
+      } finally {
+        if (repo !== store) fs.rmSync(repo, { recursive: true, force: true });
+      }
     }
     verifyHost(temp, builder);
     try { fs.renameSync(temp, dest); } catch (e) { if (!fs.existsSync(dest)) throw e; }

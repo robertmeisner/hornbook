@@ -71,7 +71,12 @@ public static class ReleaseJob {
         if (wait == 0) {
             int code;
             if (!GetExitCodeProcess(child.process, out code)) return "unknown";
-            if (code == 0) return "0";
+            if (code == 0) {
+                // A successful launcher may leave a detached worker for the next command.
+                Array.Clear(limits, 0, limits.Length);
+                if (!SetInformationJobObject(job, 9, limits, limits.Length)) throw new Win32Exception();
+                return "0";
+            }
             result = code.ToString();
         } else if (wait == 258) {
             if (!TerminateJobObject(job, 1)) return "unresolved";

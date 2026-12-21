@@ -7,11 +7,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { writeJson } from '../src/util.mjs';
 import { statePath } from '../src/names.mjs';
 import { advance, makeReady, setup, sharedSnapshot, task, taskPath } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { EventEmitter, MIN, T0, box, definition, eventsFor, install, iso, openConsole, optionsFor, output, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
+import { EventEmitter, MIN, T0, box, definition, eventsFor, install, iso, openConsole, optionsFor, output, pageUrl, runObject, stubArchon, until, writeJournal } from './ui-workflow-helpers.mjs';
 import { openUi } from '../src/ui.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { noMetrics, noRuns } from './ui-page-helpers.mjs';
@@ -48,7 +49,7 @@ const acceptedAt = (dir, id) => Date.parse(task(dir, ['history', '--task', id, '
 
 // A page over `projects` ([{ dir, name }]) with a stub console registering each checkout; `up: false` leaves the
 // console silent. `runs` are added to the stub before the page starts.
-async function start(t, projects, { now = T0, up = true, runs = [], definitions = [], metrics = noMetrics, list = noRuns } = {}) {
+async function start(t, projects, { now = T0, up = true, runs = [], definitions = [], metrics = noMetrics, list = noRuns, extra = {} } = {}) {
   const b = box('overview');
   const dirs = projects.map(({ dir, name }) => install(dir, { name }));
   const stub = await stubArchon({ codebases: dirs.map((d, i) => ({ id: `cb${i + 1}`, name: `o/p${i + 1}`, default_cwd: fs.realpathSync(d) })), definitions });
@@ -56,14 +57,15 @@ async function start(t, projects, { now = T0, up = true, runs = [], definitions 
   for (const r of runs) stub.runs.set(r.run.id, r);
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi(dirs, optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(now), metrics, runList: list } }));
+  const promise = openUi(dirs, optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(now), metrics, runList: list, ...extra } }));
   promise.catch(() => {});
   // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
-  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
-  const url = await pageUrl(out);
+  const stop = () => { signals.emit('SIGTERM'); return promise.catch(() => {}); };
+  t.after(stop);
+  const url = await Promise.race([pageUrl(out), promise]);
   // DH-1335: the page reads a console only after its sidebar link has opened one.
   if (up) await openConsole(url, projects[0].name);
-  return { url, dirs, stub };
+  return { url, dirs, stub, stop };
 }
 
 const read = async (url, rel) => { const res = await fetch(new URL(rel, url)); assert.equal(res.status, 200, rel); return res.text(); };
@@ -100,6 +102,34 @@ test('/ and /p/<key> land on the Overview: one project on /p/<key>/overview, sev
   assert.match(all, /<a class="section-link on" href="\/overview">/, 'the nav marks the Overview current');
   assert.match(await read(two.url, '/p/lab/tasks'), /<h1>Tasks<\/h1>/, 'Tasks keeps its route');
 });
+
+// DH-2611: a process that is killed leaves its record with the leak guard (test/process-leaks.mjs), which on Windows then
+// takes the next program given that pid for a leak it cannot stop. The page's processes get a registry of their own here.
+const FLOW = /^<p>flow \(last 3 days\): started \d+\/day/;
+for (const [when, reach, extra] of [
+  ['after its reads', async (s) => assert.match(section(await read(s.url, '/p/shop/overview'), 'ov-flow'), FLOW)],
+  ['while its processes still work', (s, records) => until(() => records().length > 0, 'a process of the page')],
+  ['when its start fails', null, { say: () => { throw new Error('start-failure-marker'); } }],
+]) {
+  test(`a page stopped ${when} has ended its own processes, so none leaves a record for the leak guard`, async (t) => {
+    const registry = fs.mkdtempSync(path.join(TEST_TMP, 'ui-overview-registry-'));
+    const records = () => fs.readdirSync(registry);
+    const guard = `--import=${pathToFileURL(path.resolve(import.meta.dirname, 'process-leaks.mjs')).href}`;
+    const set = { HB_TEST_PROCESS_REGISTRY: registry, HB_TEST_PROCESS_OWNER: import.meta.filename, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} ${guard}`.trim() };
+    const before = Object.keys(set).map((k) => [k, process.env[k]]);
+    t.after(() => { for (const [k, v] of before) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+    const dir = fixture();
+    Object.assign(process.env, set);
+    const started = start(t, [{ dir, name: 'shop' }], { up: false, extra });
+    if (reach) {
+      const s = await started;
+      await reach(s, records);
+      assert.ok(records().length > 0, 'the page runs a registered process');
+      await s.stop();
+    } else await assert.rejects(started, /start-failure-marker/);
+    assert.deepEqual(records(), [], 'every process of the page ended by itself');
+  });
+}
 
 test('Needs you holds one compact card per waiting item: project tag, task link, title and one action line, no question text', async (t) => {
   const ACTIONS = ['Accept result', 'Approve READY', 'Answer groom question'];

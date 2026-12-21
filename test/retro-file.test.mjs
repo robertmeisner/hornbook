@@ -83,15 +83,24 @@ test('task: --file files one idea task, and a second --file names it', async () 
 test('bug: --file files one idea task labelled hb-bug with the whole draft, and gh never runs', async () => {
   const { project } = base();
   const { retroFile } = await retro();
-  // A gh stub first on PATH that logs each start and fails; the probe shows a start would be seen.
+  // Keep the Unix PATH trap for shell calls too. Windows needs a launcher for shell-free spawnSync.
   const bin = tmp(), log = path.join(bin, 'gh.log');
   const before = ids(project);
-  const script = path.join(bin, 'gh.cjs');
-  fs.writeFileSync(script, `
-    require('node:fs').appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join('\\0') + '\\n');
-    process.exit(1);
-  `);
-  const env = fixtureEnv(bin, { gh: script }, {});
+  let env;
+  if (process.platform === 'win32') {
+    const script = path.join(bin, 'gh.cjs');
+    fs.writeFileSync(script, `
+      require('node:fs').appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join('\\0') + '\\n');
+      process.exit(1);
+    `);
+    env = fixtureEnv(bin, { gh: script }, {});
+  } else {
+    fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh
+printf '%s\\n' "$@" >> "\${0%/*}/gh.log"
+exit 1
+`, { mode: 0o755 });
+    env = { PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  }
   const probe = { ...env, PATH: bin };
   assert.ok(probe.PATH === bin, 'the gh probe must search only the fixture directory');
   assert.equal(spawnSync('gh', ['probe'], { env: probe, cwd: bin, windowsHide: true }).status, 1);

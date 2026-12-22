@@ -210,7 +210,7 @@ async function started(state, project, parts) {
 // report still runs (DH-1578). `projects`: those the Overview of All projects shows.
 async function answer(state, project, parts, query, projects = state.projects) {
   const own = state.consoleOf?.(project);
-  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, loading: state.starting.has(project), pump: () => state.pumps.get(project)?.latest() ?? null };
+  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, loading: state.starting.has(project), pump: () => state.pumps.get(project)?.latest() ?? null, sources: state.sources };
   for (const view of state.views) {
     const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
     if (typeof body === 'string' || Buffer.isBuffer(body?.bytes)) return { view, body };
@@ -254,6 +254,8 @@ async function notFound(state, res, method, project, parts, what, counting = nul
 function handler(state) {
   const { projects, byKey } = state;
   const combined = process.env.HB_UI_SOURCES === undefined ? null : runSources(process.env.HB_UI_SOURCES);
+  // DH-2637: read when the overview draws its table, so a figure's age is its age on the page.
+  state.sources = combined ? (() => combined.inProgress(state.now().getTime())) : undefined;
   return async (req, res) => {
     state.requests += 1;
     // The catch names a missing page by the address and project read here.

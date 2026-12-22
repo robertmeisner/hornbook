@@ -21,7 +21,6 @@ import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 for (const name of ['HB_READONLY', 'HB_PROJECT', 'HB_INTEGRATION_BRANCH', 'HB_PUMP_ROUTE', 'HB_ACTOR']) delete process.env[name];
 Object.assign(process.env, { HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' });
 
-
 const needs = (r) => `${r.stdout}\n${r.stderr}`.split('\n').filter((l) => l.includes('NEEDS COORDINATOR:'));
 const recordOf = (s) => statePath(s.project, 'monitor/pump-route.json');
 const setUrl = (s, repo) => git(s.project, 'remote', 'set-url', REMOTE, repo);
@@ -124,6 +123,12 @@ function copy(name, from = base) {
   s.starts = () => s.archon.argv().filter((a) => a.includes('run') && a.some((x) => /^hornbook-/.test(x)));
   s.startsOf = (id) => s.starts().filter((a) => a.join(' ').includes(id)).length;
   s.ended = () => until('the runs to end', () => s.archon.supervisors().length && !s.archon.running().length);
+  // Each run's supervisor said why it kept the result back; a refusal for any other reason would hide a missing route check.
+  s.keptBack = (n) => {
+    const logs = fs.readdirSync(statePath(s.project)).filter((f) => /^last-run-.*\.log$/.test(f)).map((f) => fs.readFileSync(statePath(s.project, f), 'utf8'));
+    assert.equal(logs.length, n);
+    for (const log of logs) assert.match(log, /recording run \S+ was refused: .*is not the private workflow route this pump was started on/);
+  };
   const refs = [publicRefs(s), publicRefs({ publicRepo: s.other })];
   // Neither the public repository nor the other destination was sent anything, and nothing said or kept holds an address.
   s.untouched = (...answers) => {
@@ -173,6 +178,7 @@ describe('hb pump on a private workflow route', { concurrency: true }, () => {
     dropRoute(s);
     s.go();
     await s.ended();
+    s.keptBack(1);
     s.untouched();
   });
 
@@ -197,6 +203,7 @@ describe('hb pump on a private workflow route', { concurrency: true }, () => {
     setUrl(s, s.other);
     s.go();
     await s.ended();
+    s.keptBack(2);
     s.untouched();
   });
 

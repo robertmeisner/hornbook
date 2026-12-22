@@ -9,7 +9,7 @@ import { BRANCH, assertCheckoutFree, checkLastSeen, clearRefs, dirtyFiles, ensur
 import { commonDir } from '../lib/cache.mjs';
 import { byOrdinal, PARALLEL_DEFAULTS, parallelSettings, refuse, runRows } from '../lib/groom.mjs';
 import { defaultsSplit, defaultsWarning } from '../lib/build-split.mjs';
-import { CLOSED, ROLE_DEFAULTS, STAGE, projectOwner, starHandoverCoordinator, ended, makeActor, roleDefaults } from '../lib/state.mjs';
+import { CLOSED, ROLE_DEFAULTS, STAGE, projectOwner, quotesProblem, starHandoverCoordinator, ended, makeActor, roleDefaults } from '../lib/state.mjs';
 import { DEFAULT } from '../lib/next-step.mjs';
 import { showState, statePath, stateRel } from '../lib/names.mjs';
 import { RedactRefusal, readStrings, rewriteHistory, valueMapper } from '../lib/redact.mjs';
@@ -167,7 +167,7 @@ function migrateManifest(opts) {
   print(opts, { ledger: res.commit, tasks: [...ids.keys()] }, `migrated ${ids.size} task(s)`);
 }
 
-const SETTINGS = ['parallel.max', 'parallel.exclusive', 'parallel.additive', 'integration', 'legacyIntegration', 'fastLane', 'goalFit', 'maxRunChars', 'pumpConfirm', 'admission', 'legacyRetiredHead'];
+const SETTINGS = ['parallel.max', 'parallel.exclusive', 'parallel.additive', 'integration', 'legacyIntegration', 'fastLane', 'goalFit', 'maxRunChars', 'pumpConfirm', 'keepQuotes', 'admission', 'legacyRetiredHead'];
 
 // Script hashes from the activation histories on origin/<base> and in this checkout.
 function knownScripts(integration) {
@@ -322,15 +322,15 @@ export default {
   // default to an agent (owner: DH-1327).
   'role-default'(opts) {
     const actor = makeActor(opts, call.env);
-    const usage = 'usage: role-default <role>=<value> [<role>=<value>...] [--channel "<the person\'s words and where>"] | <role> <value> | <role> --clear --as <actor>; or, recording a person\'s chat words: <po|owner|coordinator|implementer>=<host>:<name> [...] --person human:<name> --words "<their exact words>" --source "<where and when>" --as <coordinator default>';
-    if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'as', 'clear', 'json', 'channel', 'person', 'words', 'source'].includes(key)) || opts.stage.length || opts.claim.length || opts.image.length) throw new Error(usage);
+    const usage = 'usage: role-default <role>=<value> [<role>=<value>...] [--channel "<the person\'s words and where>"] | <role> <value> | <role> --clear --as <actor>; or, recording a person\'s chat words: <po|owner|coordinator|implementer>=<host>:<name> [...] --person human:<name> --words "<their exact words>" --source "<where and when>" --as <coordinator default> (with keepQuotes false, --summary "<your account of the decision>" in place of --words)';
+    if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'as', 'clear', 'json', 'channel', 'person', 'words', 'summary', 'source'].includes(key)) || opts.stage.length || opts.claim.length || opts.image.length) throw new Error(usage);
     const pairs = opts.clear ? (opts._.length === 1 ? [[opts._[0], null]] : null)
       : opts._.every((a) => a.includes('=')) ? opts._.map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)])
         : opts._.length === 2 ? [[opts._[0], opts._[1]]] : null;
     if (!pairs?.length || pairs.some(([role, value]) => !ROLE_DEFAULTS.includes(role) || (value !== null && (!value.trim() || /[\r\n\s]/.test(value)))) || new Set(pairs.map(([r]) => r)).size !== pairs.length) throw new Error(usage);
     const channel = String(opts.channel ?? '').trim();
     const human = actor.kind === 'human' && /^human:\S+$/.test(actor.id);
-    const said = chatWords(opts);
+    const said = chatWords(opts, { summary: true });
     if (said && (opts.clear || pairs.some(([role, value]) => (role === 'owner' && !agentOwner(value)) || !/^[a-z][a-z0-9-]*:\S+$/.test(value) || /^human:/.test(value)))) {
       throw refuse('a person\'s chat words move only the po, owner, coordinator or implementer default to an agent (<host>:<name>; the owner not a pool); --clear and a person\'s name take that person\'s own command; nothing was written');
     }
@@ -361,9 +361,12 @@ export default {
         if (actor.kind !== 'agent' || (defaults.coordinator !== actor.id && handedOver !== actor.id)) throw refuse(`limit (a): ${actor.id} may not record ${said.person}'s words for a role default; only the coordinator default (${defaults.coordinator || 'none'}) or the coordinator the latest \`*\` handover names (${handedOver || 'none'}) may; nothing was written`);
         const owner = projectOwner(model);
         if (said.person !== owner) throw refuse(`limit (b): ${said.person} may not move a role default; only the project's human owner (${owner || 'none named'}) may; nothing was written`);
+        const form = quotesProblem(model, said.summary === undefined ? 'words' : 'summary', (f) => `--${f}`);
+        if (form) throw refuse(form);
       }
       const admitted = said || human || pairs.some(([role]) => role === 'owner') ? null : settingVia(model, defaults, actor, 'role-default');
-      const note = said ? ` (${said.person} said ${JSON.stringify(said.words)} (${said.source}); recorded by ${actor.id}${channel ? `; channel: ${channel}` : ''})`
+      const decision = said && (said.summary === undefined ? `${said.person} said ${JSON.stringify(said.words)}` : `${actor.id}'s summary of ${said.person}'s decision: ${JSON.stringify(said.summary)}`);
+      const note = said ? ` (${decision} (${said.source}); recorded by ${actor.id}${channel ? `; channel: ${channel}` : ''})`
         : admitted ? settingNote(opts, actor, 'role-default', admitted) : '';
       if (!said && !human && !admitted) {
         if (opts.clear) throw settingRefusal(defaults, actor, 'role-default');
@@ -381,7 +384,7 @@ export default {
           throw refuse(`${actor.id} may not set the owner: an owner was recorded on this ledger before, so only a person names or changes it, as themselves: hb task role-default owner=human:<name> --channel "<their words>" --as human:<name>; ${agentOwnerHow(defaults.owner)}`);
         }
         if (!firstSetup && !namesOwner && !toAgent) {
-          throw refuse(`${actor.id} may not set these role defaults: ${unroled ? 'the first setup records only' : `roles are recorded here already (hb task who lists them), so they are changed by a person, the owner (${defaults.owner || 'none named'}) or a ledger-wide owner delegate:`} ${unroled ? `coordinator=${actor.id} po=${actor.id} implementer=pool:agents` : 'hb task role-default <role>=<value> --channel "<why>" --as <one of them>'}; as the coordinator default, an agent records the owner a person names only once, while none was ever recorded, and records the project's human owner's chat words to move any of po, owner, coordinator and implementer to an agent: hb task role-default <role>=<host>:<name>... --person human:<name> --words "<their exact words>" --source "<where and when>" --as <the coordinator default>`);
+          throw refuse(`${actor.id} may not set these role defaults: ${unroled ? 'the first setup records only' : `roles are recorded here already (hb task who lists them), so they are changed by a person, the owner (${defaults.owner || 'none named'}) or a ledger-wide owner delegate:`} ${unroled ? `coordinator=${actor.id} po=${actor.id} implementer=pool:agents` : 'hb task role-default <role>=<value> --channel "<why>" --as <one of them>'}; as the coordinator default, an agent records the owner a person names only once, while none was ever recorded, and records the project's human owner's chat words to move any of po, owner, coordinator and implementer to an agent: hb task role-default <role>=<host>:<name>... --person human:<name> --words "<their exact words>" --source "<where and when>" --as <the coordinator default> (with keepQuotes false, --summary "<your account of the decision>" in place of --words)`);
         }
       }
       for (const [role, value] of pairs) if (value === null) delete defaults[role]; else defaults[role] = value;
@@ -511,12 +514,13 @@ export default {
         if (JSON.stringify(model.hb.fastLane) === JSON.stringify(value)) return null;
         return { message: `Set ${key}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, fastLane: value }, null, 2)}\n`]] };
       }
-      if (key === 'pumpConfirm') {
+      if (key === 'pumpConfirm' || key === 'keepQuotes') {
         // On unless stored false: hb pump run by a task's PO or PO delegate confirms an adjudication that rejects every
-        // finding and records READY; who switched it is the commit's Hb-Actor. A choice equal to the default is still stored.
-        if (typeof value !== 'boolean') throw new Error('pumpConfirm needs true or false');
-        if (model.hb.pumpConfirm === value) return null;
-        return { message: `Set ${key} to ${value}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, pumpConfirm: value }, null, 2)}\n`]] };
+        // finding and records READY; who switched it is the commit's Hb-Actor.
+        // keepQuotes, on unless stored false too: whether a handover stores the owner's words or a summary (DH-2618). A choice equal to the default is still stored.
+        if (typeof value !== 'boolean') throw new Error(`${key} needs true or false`);
+        if (model.hb[key] === value) return null;
+        return { message: `Set ${key} to ${value}${note}`, changes: [['hb.json', `${JSON.stringify({ ...model.hb, [key]: value }, null, 2)}\n`]] };
       }
       const current = model.hb.parallel && typeof model.hb.parallel === 'object' && !Array.isArray(model.hb.parallel) ? model.hb.parallel : {};
       const next = { ...model.hb, parallel: { ...current, [sub]: value } };

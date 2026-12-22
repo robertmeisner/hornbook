@@ -864,12 +864,17 @@ export function decides(model, id, actor, roles, verb) {
   throw refuse(`${actor.id} may not ${verb} ${id}; only ${who.join(' or ')} or a delegate ${who.length > 1 ? 'either' : 'it'} recorded may`);
 }
 
-export function chatWords(opts) {
-  const given = ['person', 'words', 'source'].filter((k) => opts[k] !== undefined);
+// With `summary`, for a command that also takes the recorder's own account in place of the words (DH-2618), the result
+// carries whichever of the two was given; the command checks it against the project's keepQuotes.
+export function chatWords(opts, { summary = false } = {}) {
+  const form = summary && opts.summary !== undefined ? 'summary' : 'words';
+  if (form === 'summary' && opts.words !== undefined) throw refuse('give --words or --summary, never both; nothing recorded');
+  const given = ['person', form, 'source'].filter((k) => opts[k] !== undefined);
   if (!given.length) return null;
-  if (given.length < 3 || given.some((k) => typeof opts[k] !== 'string' || !opts[k].trim())) throw refuse('a person\'s decision from the chat needs --person human:<name>, --words "<their exact words>" and --source "<where and when they said them>" together, none blank; nothing recorded');
+  if (given.length < 3 || given.some((k) => typeof opts[k] !== 'string' || !opts[k].trim())) throw refuse('a person\'s decision from the chat needs --person human:<name>, --words "<their exact words>" and --source "<where and when they said them>" together, none blank'
+    + `${summary ? ' (with keepQuotes false, --summary "<your account of the decision>" in place of --words)' : ''}; nothing recorded`);
   if (!/^human:\S+$/.test(opts.person)) throw refuse(`--person ${opts.person} is not a person: name them as human:<name>; nothing recorded`);
-  return { person: opts.person, words: opts.words, source: opts.source };
+  return { person: opts.person, [form]: opts[form], source: opts.source };
 }
 
 // The two limits on a recorded person's decision, checked before anything is written: (a) the recording agent holds the
@@ -1040,13 +1045,17 @@ const HELP = `usage: task.mjs <command> [args]
                                        rejects every finding and records READY; opt out with hb task set pumpConfirm false;
                                        who may: as the set line above, or a ledger-wide PO delegate; hb brief shows whether
                                        the value is defaulted or stored
+  set keepQuotes true|false            on when unset: handover and role-default --person record the owner's exact words; false: they
+                                       record the recorder's summary of the decision instead; who may: as parallel.max
   set admission declared|auto          auto (the default when unset): hb deliver admits launches below parallel.max, checking again
                                        for integration after VERIFY; declared: every new launch needs a typed --admission; opt out
                                        with hb task set admission declared; who may: as parallel.max
   role-default <role>=<value> --channel  the owner agent (or a ledger-wide owner delegate) changes and clears po, coordinator and implementer
   role-default <role>=<host>:<name>... --person human:<name> --words "<their words>" --source "<where and when>"
                                        the coordinator default records the project's human owner's chat words to move po,
-                                       owner, coordinator and implementer to agents, in one call (limits a and b)
+                                       owner, coordinator and implementer to agents, in one call (limits a and b);
+                                       with keepQuotes false, --summary "<your account of the decision>" replaces --words, and
+                                       --channel holds a summary too, never a quotation
   accept <id> --channel C [--expect-version V --expect-verify FILE|SHA [--expect-integrated SHA]]
     --expect-verify takes the current receipt path or its full integrated commit; use the path if the commit is ambiguous.
                                        accept; the bound form refuses if the task, verify or integrated result moved
@@ -1057,6 +1066,8 @@ const HELP = `usage: task.mjs <command> [args]
     a pause is lifted only by a person; on a task whose po and owner are agents, its coordinator records the human owner's chat words with hb task resume <id> --person human:<name> --words "..." --source "..."
   resume <id> --channel C | scope-change <id> --reason R [--regrill]
   handover <task...|*> --authorization FILE --as <appointed-agent>  record explicit human words/source for existing tasks atomically
+                                       FILE is JSON: owner, delegate, roles, tasks, source and words (the owner's exact words) or,
+                                       with keepQuotes false, summary (your account of the decision) in place of words
   appoint-coordinator <task|*> --delegate <actor> --channel <appointment>  record a human owner's appointment
   delegate <task|*> --role po|owner|coordinator --delegate <actor> --channel C | override <id> --dependency D --reason R
   migrate <file.md> --stage ID=STATUS ... [--claim ID=actor,branch,baseline] --po A --coordinator A [--owner A] [--integration B]

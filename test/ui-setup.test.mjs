@@ -13,7 +13,7 @@ import { boxFor, install, optionsFor, output, pageUrl, startUi, until } from './
 import { lockPath, statePath } from '../src/names.mjs';
 import { dateText } from '../src/ui-components.mjs';
 import { readOrigin, SETUP_VIEW } from '../src/ui-setup.mjs';
-import { HARNESS_GITIGNORE, readJson, writeJson } from '../src/util.mjs';
+import { HARNESS_GITIGNORE, readJson, writeFile, writeJson } from '../src/util.mjs';
 
 const SENTINEL = 'sk-SENTINEL-5f2c9e1a7d';
 const ROBERT = { as: 'human:robert' };
@@ -613,7 +613,9 @@ test('first screen case: the Setup view answers at once from the release record,
   const shop = project('shop', { release: RELEASES.shop, manifest: { jev: true, providers: { pi: { keys: { google: 'GEMINI_API_KEY' } } } } });
   const [doctor, start, brief] = [deferredDoctor(), deferredDoctor(), deferredDoctor()];
   await withPage(t, [shop], async ({ at }) => {
-    const first = await get(at('/p/shop/setup'), { signal: AbortSignal.timeout(1000) });
+    // DH-2640: the three reads never settle during the request, so a page that waited for them fails at any limit; this
+    // one only ends such a hang, and is long enough for a busy computer.
+    const first = await get(at('/p/shop/setup'), { signal: AbortSignal.timeout(60_000) });
     assert.equal(first.status, 200);
     const body = main(first.body);
     assert.match(text(partOf(body, 'release')), /^Release and builder .*Active release rel-shop-7 Release version 1\.4\.0 Built by hb 0\.12\.300 /);
@@ -909,6 +911,7 @@ test('origin reader case: the address is read with git remote get-url origin in 
 const releaseFile = (dir, id, ...rel) => statePath(dir, 'releases', id, ...rel);
 const writeBases = (dir, id, bases) => writeJson(releaseFile(dir, id, 'bases.json'), bases);
 const base = (version) => ({ version, tag: `v${version}`, commit: 'a'.repeat(40) });
+const NO_GIT_BASE = 'no harness from a Git address is recorded; a harness taken from a folder is not recorded in a release';
 const builtOn = (body) => text(/<dt>Built on<\/dt><dd>([\s\S]*?)<\/dd>/.exec(partOf(main(body), 'release'))?.[1] ?? 'no Built on row');
 
 test('built on case: each base harness is named with its version, a release that records none says so, and a record that cannot be read gives its reason once', async (t) => {
@@ -922,13 +925,34 @@ test('built on case: each base harness is named with its version, a release that
   await withPage(t, dirs, async ({ at }) => {
     const read = async (name) => (await get(at(`/p/${name}/setup`))).body;
     assert.equal(builtOn(await read('built')), 'git:acme/<studio>@1.2 version 1.2.5 git:acme/core version 0.4.0');
-    assert.equal(builtOn(await read('plain')), 'no other harness; this release records none');
+    assert.equal(builtOn(await read('plain')), NO_GIT_BASE);
     const page = await read('broken');
     assert.match(builtOn(page), /^cannot be read: .*JSON/);
     assert.equal(text(partOf(main(page), 'release')).split('cannot be read').length - 1, 1, 'the reason is shown once');
     assert.equal(builtOn(await read('odd')), 'cannot be read: bases.json is not an object');
     assert.equal(builtOn(await read('gone')), 'cannot be read: release rel-shop-7 is not installed here', 'a missing release is not shown as no base');
   }, { doctor: async () => doctorOf('shop') });
+});
+
+// DH-2640: a release records no harness taken from a folder, so the row says so instead of naming none.
+test('folder harness case: a project that extends a folder is told that only harnesses from a Git address are recorded', async (t) => {
+  const dir = project('folder', { release: RELEASES.shop, manifest: { extends: '../studio' } });
+  await withPage(t, [dir], async ({ at }) => {
+    assert.equal(builtOn((await get(at('/p/folder/setup'))).body), NO_GIT_BASE);
+  });
+});
+
+test('helper folder case: a recorded name whose folder in the release holds no SKILL.md is not listed as a skill, with or without a component', async (t) => {
+  const dir = project('helper', { release: { ...RELEASES.shop, skills: {
+    'shop-write': { component: 'authoring' }, 'shop-shared': { component: 'authoring' }, 'README.md': { component: 'authoring' }, 'hb-guide': {}, loose: {} } } });
+  for (const file of ['shop-write/SKILL.md', 'shop-shared/words.txt', 'README.md', 'hb-guide/SKILL.md', 'loose/notes.txt']) {
+    writeFile(releaseFile(dir, 'rel-shop-7', 'skills', file), 'x');
+  }
+  await withPage(t, [dir], async ({ at }) => {
+    const comps = partOf(main((await get(at('/p/helper/setup'))).body), 'components');
+    assert.match(text(rowOf(comps, '<strong>authoring</strong>')), /Skills it brings shop-write skills /);
+    assert.match(text(comps.slice(comps.indexOf('</table>'))), /Skills the release names no component for: hb-guide$/);
+  });
 });
 
 test('skills case: each component lists the skills it brings, skills without a component show once below the table, and each project keeps its own harness and skills after a release change', async (t) => {

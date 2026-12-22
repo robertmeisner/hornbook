@@ -94,12 +94,15 @@ function readBases(project) {
   return Object.entries(bases).map(([id, pin]) => ({ id, version: plain(obj(pin).version) }));
 }
 
+// Only a folder with a SKILL.md is a skill.
+const holdsSkill = (folder) => fs.existsSync(path.join(folder, 'SKILL.md'));
+
 // DH-2566: the skills in the release's Claude plugin folders, as [skill, component id]: the release record's own
 // skills field names only the Codex copies and the standalone skills.
 function readPluginSkills(project, release) {
   return list(obj(release).plugins).flatMap(({ id, dir }) => {
     const root = path.join(releasePath(project.dir, project.release), 'claude', dir, 'skills');
-    return fs.existsSync(root) ? fs.readdirSync(root).filter((name) => fs.existsSync(path.join(root, name, 'SKILL.md'))).map((name) => [name, id]) : [];
+    return fs.existsSync(root) ? fs.readdirSync(root).filter((name) => holdsSkill(path.join(root, name))).map((name) => [name, id]) : [];
   });
 }
 
@@ -335,7 +338,7 @@ function readingRow(v) {
 // DH-2566: the harnesses the release was built on, each with its pinned version.
 function basesRow({ value, problem }) {
   if (problem) return `<span class="none">cannot be read: ${esc(problem)}</span>`;
-  return value.map((b) => `<code>${esc(b.id)}</code> ${b.version ? `version ${esc(b.version)}` : 'version not recorded'}`).join('<br>') || '<span class="none">no other harness; this release records none</span>';
+  return value.map((b) => `<code>${esc(b.id)}</code> ${b.version ? `version ${esc(b.version)}` : 'version not recorded'}`).join('<br>') || '<span class="none">no harness from a Git address is recorded; a harness taken from a folder is not recorded in a release</span>';
 }
 
 function releasePart(project, { release, bases, doctor, updates, change }) {
@@ -369,7 +372,13 @@ function about(c, skills) {
 function componentsPart(project, { release, pluginSkills, doctor }) {
   const r = obj(release.value);
   const known = obj(r.components);
-  const owned = [...Object.entries(obj(r.skills)).map(([name, s]) => [name, obj(s).component]), ...list(pluginSkills.value)];
+  // DH-2640: the record names every folder and file beside a component's skills, so a name the release holds without a
+  // SKILL.md is left out; a name the release holds nothing for stays as recorded.
+  const recorded = Object.entries(obj(r.skills)).filter(([name]) => {
+    const folder = path.join(releasePath(project.dir, project.release), 'skills', name);
+    return holdsSkill(folder) || !fs.existsSync(folder);
+  });
+  const owned = [...recorded.map(([name, s]) => [name, obj(s).component]), ...list(pluginSkills.value)];
   const skillsOf = (match) => [...new Set(owned.filter(([, id]) => match(id)).map(([name]) => name))].sort();
   const unowned = skillsOf((id) => !Object.hasOwn(known, id));
   const rows = new Map(list(doctor.value?.components).filter((c) => plain(c?.id)).map((c) => [c.id, c]));

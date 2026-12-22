@@ -18,7 +18,7 @@ hb ui inspect <address> [--port <n>] [--out <dir>] [--tap <selector>] [--json]
 
 The command serves no page itself: start `hb ui` first. It reads no project and writes nothing but the screenshots, so it runs in any folder.
 
-Right after hb ui starts, a page can show only the notice that its project is still being read. The command never taps, pictures or judges that notice: it says once, on standard error, that it waits, opens the page again each second and goes on when the page is there. If the notice is still there after 120 seconds, it says the page is not ready and exits 1 with no report.
+Right after hb ui starts, a page can show only the notice that its project is still being read. The command never taps, pictures or judges that notice: it says once, on standard error, that it waits, opens the page again each second and goes on when the page is there. A page that reloads or moves on while it is being drawn, as the notice does on a busy computer, counts as not drawn yet and is waited for in the same way. If the page is still not there after 120 seconds, the command says it is not ready and what happened last, and exits 1 with no report.
 
 ## Shots and themes
 
@@ -41,7 +41,7 @@ Findings are advice for the person who looks at the view: a rule can name someth
 ## Exit codes
 
 - 0: the run finished with no findings.
-- 1: the run finished with one or more findings, or it could not run: the address was refused, no browser was found, the page did not load or its project was still being read after the wait. A refused run saves nothing.
+- 1: the run finished with one or more findings, or it could not run: the address was refused, no browser was found, the page did not load, or after the wait its project was still being read or the page still moved on before it was drawn. A refused run saves nothing.
 - 2: a usage error, such as a missing address or a port that is not a number.
 
 ## The browser

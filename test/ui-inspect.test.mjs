@@ -10,7 +10,7 @@ import http from 'node:http';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { inspectCommand } from '../src/ui-inspect.mjs';
+import { inspect as drawShots, inspectCommand } from '../src/ui-inspect.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -24,6 +24,7 @@ const page = (body) => `<!doctype html><html><head><meta name="viewport" content
 <script>document.documentElement.setAttribute('data-theme', localStorage.getItem('hb-theme') || 'none')</script>
 <style>body{margin:8px;font:16px sans-serif}:root[data-theme=dark] body{background:#111;color:#eee}:root[data-theme=green] body{background:#e3efeb}</style>
 </head><body>${body}</body></html>`;
+const NOTICE = '<h1>Reading your project</h1><p class="muted start-loading">hb ui is still reading shop. This page reloads itself and shows the page once it is read.</p>';
 const PAGES = {
   // A clean page: a deliberate ellipsis, a wide row inside a box that scrolls sideways and (DH-1977) a tile whose
   // decoration a box clips while its text fits, as the Workflows view's today strip draws one, and (DH-2345) words a
@@ -47,10 +48,14 @@ const PAGES = {
 <div id="bubble" hidden style="position:absolute;top:30px;left:0;width:200px;height:60px;background:#ffd">Step details</div></section>
 <section id="panel" style="position:relative;z-index:1;margin-top:10px;height:200px;background:#eef"></section>`),
   // DH-2633: the notice src/ui.mjs answers with while a project is being read (test/ui-start-loading.test.mjs holds its
-  // markup). It never leaves here; /loading serves it for the first requests and /defects after them.
-  '/stuck': page(`<meta http-equiv="refresh" content="5"><h1>Reading your project</h1><p class="muted start-loading">hb ui is still reading shop. This page reloads itself and shows the page once it is read.</p>`),
+  // markup). /stuck never leaves it, and leaves out its reload, so a slow computer cannot change what that case sees.
+  '/notice': page(`<meta http-equiv="refresh" content="5">${NOTICE}`),
+  '/stuck': page(NOTICE),
+  // The notice as a busy computer sees it: no frame is ever drawn, so its reload always comes before the drawing ends.
+  '/moving': page(`<script>window.requestAnimationFrame = () => {}; setTimeout(() => location.reload(), 50)</script>${NOTICE}`),
 };
-let notices = 2;
+// Pages that answer their first requests with another page and the later ones with /defects.
+const FIRST = { '/loading': ['/notice', '/notice'], '/restless': ['/moving', '/moving'] };
 
 // Runs a child without blocking, so the server answers from this process meanwhile; returns { code, stdout, stderr }.
 const run = (file, args, options) => new Promise((resolve, reject) => {
@@ -66,7 +71,7 @@ let server;
 let base;
 before(async () => {
   server = http.createServer((req, res) => {
-    const body = PAGES[req.url === '/loading' ? (notices-- > 0 ? '/stuck' : '/defects') : req.url];
+    const body = PAGES[FIRST[req.url] ? FIRST[req.url].shift() ?? '/defects' : req.url];
     res.writeHead(body ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' });
     res.end(body ?? 'not found');
   });
@@ -89,7 +94,7 @@ const json = (r) => { try { return JSON.parse(r.stdout); } catch { assert.fail(`
 // The clean page's run serves the six-shots case and the clean case.
 let cleanRun;
 const clean = () => (cleanRun ??= inspect(`${base}/clean`, { env: browserEnv(), args: ['--json'] }));
-// The defects page's run serves the defects case and the loading case.
+// The defects page's run serves the defects case and the two cases that wait for that page.
 let defectsRun;
 const defects = () => (defectsRun ??= inspect(`${base}/defects`, { env: browserEnv(), args: ['--json'] }));
 
@@ -150,23 +155,58 @@ test('defects: a planted page gets one finding per rule, naming its element, and
   assert.equal(report.findings, 6 + 3 + 6, 'only the planted defects are found');
 });
 
+// Each shot without its file name and with its picture's hash, to compare two runs of one page.
+const pictured = (shots) => shots.map(({ file, ...s }) => ({ ...s, picture: createHash('sha256').update(fs.readFileSync(file)).digest('hex') }));
+
 test('still being read: the notice is waited out, and every picture and rule comes from the page asked for', { skip }, async () => {
   const [r, asked] = await Promise.all([inspect(`${base}/loading`, { env: browserEnv(), args: ['--json'] }), defects()]);
-  const shots = (run) => json(run).shots.map(({ file, ...s }) => ({ ...s, picture: createHash('sha256').update(fs.readFileSync(file)).digest('hex') }));
-  assert.deepEqual(shots(r), shots(asked));
+  assert.deepEqual(pictured(json(r).shots), pictured(json(asked).shots));
   assert.equal(r.code, 1, 'the findings of the page asked for');
-  assert.equal(r.stderr.match(/still reading the project; waiting/g)?.length, 1, `says once that it waits:\n${r.stderr}`);
+  assert.equal(r.stderr.match(/; waiting up to/g)?.length, 1, `says once that it waits:\n${r.stderr}`);
 });
 
-test('never read: a page that stays on the notice is reported as not ready, with no word on findings', { skip }, async () => {
-  const out = path.join(TEST_TMP, 'inspect-stuck');
+// Runs the command in this process on a page that never comes, with half a second to wait, and returns its last line.
+async function neverThere(address) {
+  const out = path.join(TEST_TMP, `inspect${address.replace('/', '-')}`);
   const said = [];
   const say = (line) => said.push(line);
-  const code = await inspectCommand(`${base}/stuck`, { out, env: { ...process.env, ...browserEnv() }, waitMs: 500, print: say, fail: say });
+  const code = await inspectCommand(`${base}${address}`, { out, env: { ...process.env, ...browserEnv() }, waitMs: 500, print: say, fail: say });
   assert.doesNotMatch(said.join('\n'), /finding/);
   assert.equal(code, 1);
-  assert.match(said.at(-1), /not ready: hb ui is still reading the project/);
   assert.deepEqual(fs.readdirSync(out), [], 'no picture of the notice is saved');
+  return said.at(-1);
+}
+
+test('never read: a page that stays on the notice is reported as not ready, with no word on findings', { skip }, async () => {
+  assert.match(await neverThere('/stuck'), /not ready: hb ui is still reading the project/);
+});
+
+test('never drawn: a page that always reloads before it is drawn is reported as not ready, and why', { skip }, async () => {
+  assert.match(await neverThere('/moving'), /not ready: the page moved on while it was being drawn/);
+});
+
+test('moved on: a page that reloads while it is drawn is drawn again, picture and rules from one page', { skip }, async (t) => {
+  const browser = await openBrowser(browserEnv().HB_UI_BROWSER);
+  t.after(() => browser.close());
+  // After the first picture the page reloads, before the rules run.
+  let pictures = 0;
+  const send = async (method, params, sessionId) => {
+    const answer = await browser.send(method, params, sessionId);
+    if (method === 'Page.captureScreenshot' && (pictures += 1) === 1) {
+      const loaded = new Promise((resolve) => {
+        const off = browser.on((m) => { if (m.sessionId === sessionId && m.method === 'Page.loadEventFired') { off(); resolve(); } });
+      });
+      await browser.send('Page.reload', {}, sessionId);
+      await loaded;
+    }
+    return answer;
+  };
+  const out = fs.mkdtempSync(path.join(TEST_TMP, 'inspect-restless-'));
+  const said = [];
+  const shots = await drawShots({ ...browser, send }, `${base}/restless`, { out, waiting: (line) => said.push(line) });
+  assert.deepEqual(pictured(shots), pictured(json(await defects()).shots));
+  assert.equal(pictures, SHOTS.length + 1, 'the shot whose page moved on after its picture is taken again');
+  assert.equal(said.length, 1, `says once that it waits:\n${said.join('\n')}`);
 });
 
 test('broken word: IMPLEMENTING and a task id drawn on two lines are found, and a long path that has to break is not', { skip }, async () => {

@@ -156,17 +156,23 @@ export async function withPage({ send, on, commandMs }, url, { width, features =
 
 export const SHOTS = [1440, 390].flatMap((width) => ['light', 'dark', 'green'].map((theme) => ({ shot: `${width}-${theme}`, width, theme })));
 
+const READING = 'hb ui is still reading the project';
+const MOVED = 'the page moved on while it was being drawn';
+// What the browser answers a command with when the page it was sent to is gone.
+const PAGE_GONE = /Inspected target navigated or closed|Execution context was destroyed|Cannot find default execution context/;
+
 // Draws url in each of the six shots, taps `tap` first when given, saves `<shot>.png` into `out` and returns one row per
 // shot: { shot, width, theme, dataTheme, animations, file, findings }, each finding { shot, rule, element, detail }.
-// DH-2633: while hb ui still reads the project, its notice (src/ui.mjs) stands in for the page: the page is opened again
-// each second until the notice is gone, `waiting` is told once, and after `waitMs` it throws.
+// DH-2633: while hb ui still reads the project, its notice (src/ui.mjs) stands in for the page, and it reloads itself, on a
+// busy computer before it is drawn. Neither the notice nor a page that moved on counts as drawn: the page is opened again
+// each second until it is drawn, `waiting` is told once, and after `waitMs` it throws with what happened last.
 export async function inspect(browser, url, { out, tap, waitMs = 120000, waiting = () => {} }) {
   const rows = [];
   let until;
-  const stillReading = async () => {
-    if (until === undefined) { until = performance.now() + waitMs; waiting(`hb ui is still reading the project; waiting up to ${waitMs / 1000} s for the page`); }
+  const notDrawn = async (why) => {
+    if (until === undefined) { until = performance.now() + waitMs; waiting(`${why}; waiting up to ${waitMs / 1000} s for the page`); }
     const left = until - performance.now();
-    if (left <= 0) throw new Error(`not ready: hb ui is still reading the project after ${waitMs / 1000} s, so the page was not checked; try again once it is read`);
+    if (left <= 0) throw new Error(`not ready: ${why}, so the page was not checked after a wait of ${waitMs / 1000} s; try again once it is there`);
     await delay(Math.min(1000, left));
   };
   for (const { shot, width, theme } of SHOTS) {
@@ -174,7 +180,9 @@ export async function inspect(browser, url, { out, tap, waitMs = 120000, waiting
     const preload = `try{localStorage.setItem('hb-theme',${JSON.stringify(theme)})}catch(e){}`;
     const features = [{ name: 'prefers-color-scheme', value: theme === 'dark' ? 'dark' : 'light' }];
     const draw = () => withPage(browser, url, { width, features, preload }, async ({ sessionId, evaluate }) => {
-      if (await evaluate("document.querySelector('p.start-loading') !== null")) return null;
+      // One look, so the page cannot change between the two questions; a page still loading here replaced the one opened.
+      const why = await evaluate(`document.querySelector('p.start-loading') ? ${JSON.stringify(READING)} : document.readyState === 'complete' ? null : ${JSON.stringify(MOVED)}`);
+      if (why) return why;
       if (tap) {
         const at = await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(tap)}); if (!el) return null;
           el.scrollIntoView({ block: 'center', inline: 'center' }); const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
@@ -187,14 +195,18 @@ export async function inspect(browser, url, { out, tap, waitMs = 120000, waiting
         }
         await evaluate(FRAMES);
       }
+      // Each page load has its own time origin, so the picture and the rules are known to be of one page.
+      const origin = await evaluate('performance.timeOrigin');
       const { data } = await browser.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+      const page = await evaluate(`({ ...(${rules})(), origin: performance.timeOrigin })`);
+      if (page.origin !== origin) return MOVED;
       const file = path.join(out, `${shot}.png`);
       fs.writeFileSync(file, Buffer.from(data, 'base64'));
-      const page = await evaluate(`(${rules})()`);
       return { shot, width, theme, dataTheme: page.dataTheme, animations: page.animations, file, findings: page.findings.map((f) => ({ shot, ...f })) };
     });
+    const drawn = () => draw().catch((e) => { if (PAGE_GONE.test(e.message)) return MOVED; throw e; });
     let row;
-    while (!(row = await draw())) await stillReading();
+    while (typeof (row = await drawn()) === 'string') await notDrawn(row);
     rows.push(row);
   }
   return rows;
@@ -355,7 +367,7 @@ const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 // `hb ui inspect`: reads the address (a path goes against http://127.0.0.1:<port>), refuses one off this machine before a
 // browser starts, finds the browser, makes the output folder, prints the shots and findings and returns the exit code:
 // 0 with no findings, 1 with any or when it cannot run. `print` and `fail` take one line or text each; `waitMs` bounds the
-// wait for a project that is still being read.
+// wait for a page that is not there yet.
 export async function inspectCommand(address, { port = 3090, out, tap, json = false, waitMs, env = process.env, print = console.log, fail = console.error } = {}) {
   let url;
   try { url = new URL(address.startsWith('/') ? `http://127.0.0.1:${port}${address}` : address); } catch { url = null; }

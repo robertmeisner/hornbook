@@ -14,6 +14,7 @@
 // release, the lock file and the pinned component versions are unchanged and the result is at most 15 minutes old.
 // DH-1600: the Release part's Updates on GitHub row is read from the update checker's cache file on every render
 // (src/ui-update-check.mjs); a render never starts the check.
+// DH-2566: the Release part names the bases of the shown release (bases.json) and each component's fold its skills.
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -83,10 +84,31 @@ function whereLine(project, origin) {
   return `<p class="setup-where">Folder <code>${esc(project.dir)}</code>${repo && ` · Repository ${repo}`}</p>`;
 }
 
+// DH-2566: the git bases the shown release was built on: the build writes bases.json only when it pins one, so an
+// installed release without the file has none.
+function readBases(project) {
+  const dir = releasePath(project.dir, project.release);
+  if (!fs.existsSync(dir)) throw new Error(`release ${project.release} is not installed here`);
+  const bases = readJson(path.join(dir, 'bases.json'), {});
+  if (!bases || typeof bases !== 'object' || Array.isArray(bases)) throw new Error('bases.json is not an object');
+  return Object.entries(bases).map(([id, pin]) => ({ id, version: plain(obj(pin).version) }));
+}
+
+// DH-2566: the skills in the release's Claude plugin folders, as [skill, component id]: the release record's own
+// skills field names only the Codex copies and the standalone skills.
+function readPluginSkills(project, release) {
+  return list(obj(release).plugins).flatMap(({ id, dir }) => {
+    const root = path.join(releasePath(project.dir, project.release), 'claude', dir, 'skills');
+    return fs.existsSync(root) ? fs.readdirSync(root).filter((name) => fs.existsSync(path.join(root, name, 'SKILL.md'))).map((name) => [name, id]) : [];
+  });
+}
+
 // The default readers, with the page's verified task script as `task`; a test passes its own over them.
 const SETUP_READERS = {
   doctor: readDoctor,
   release: (project) => readJson(path.join(releasePath(project.dir, project.release), 'release.json')),
+  bases: readBases,
+  pluginSkills: readPluginSkills,
   manifest: (project) => readJson(manifestPath(project.dir)),
   settings: readLedgerSettings,
   origin: readOrigin,
@@ -176,8 +198,9 @@ function loadSetup(project, readers, signal, now) {
     project.setupScript = entry;
   }
   project.setup ??= (async () => {
-    const [release, manifest, settings, profiles, journal, origin] = await Promise.all([
+    const [release, bases, manifest, settings, profiles, journal, origin] = await Promise.all([
       attempt(`the release record of ${project.release}`, () => readers.release(project)),
+      attempt("the release's bases.json", () => readers.bases(project)),
       attempt(path.basename(manifestPath(project.dir)), () => readers.manifest(project)),
       attempt(`the ledger's hb.json at ${String(project.ledger).slice(0, 12)}`, () => readers.settings(project)),
       attempt("the release's provider-profiles.json", () => readers.profiles(project)),
@@ -189,7 +212,8 @@ function loadSetup(project, readers, signal, now) {
       }),
       attempt('git remote get-url origin', () => readers.origin(project)),
     ]);
-    return { release, manifest, settings, profiles, journal, origin };
+    const pluginSkills = await attempt("the release's plugin skill folders", () => readers.pluginSkills(project, release.value));
+    return { release, bases, pluginSkills, manifest, settings, profiles, journal, origin };
   })();
   return project.setup;
 }
@@ -308,7 +332,13 @@ function readingRow(v) {
   return ORDER_MARK[v.order] ? `${value} ${state(ORDER_MARK[v.order], plain(v.note))}` : value;
 }
 
-function releasePart(project, { release, doctor, updates, change }) {
+// DH-2566: the harnesses the release was built on, each with its pinned version.
+function basesRow({ value, problem }) {
+  if (problem) return `<span class="none">cannot be read: ${esc(problem)}</span>`;
+  return value.map((b) => `<code>${esc(b.id)}</code> ${b.version ? `version ${esc(b.version)}` : 'version not recorded'}`).join('<br>') || '<span class="none">no other harness; this release records none</span>';
+}
+
+function releasePart(project, { release, bases, doctor, updates, change }) {
   const r = obj(release.value);
   const v = obj(doctor.value?.versions);
   const rows = [[change ? 'Snapshot release' : 'Active release', esc(project.release)]];
@@ -316,36 +346,43 @@ function releasePart(project, { release, doctor, updates, change }) {
     rows.push(['Release version', shown(r.version)], [change ? 'Snapshot builder' : 'Built by hb', shown(obj(r.builder).version)]);
     if (plain(obj(r.builder).revision)) rows.push(['Builder revision', esc(plain(r.builder.revision))]);
   }
+  rows.push(['Built on', basesRow(bases)]);
   if (doctor.value) rows.push(['Previous release', shown(doctor.value.previous ?? 'none')], ['hb reading it now', readingRow(v)]);
   else if (doctor.pending) rows.push(['Previous release', computing], ['hb reading it now', computing]);
   if (updates) rows.push(['Updates on GitHub', updatesRow(updates)]);
-  return part(project, { id: 'release', title: change ? 'Release and builder at startup' : 'Release and builder', sources: [release, doctor], body: facts(rows) });
+  return part(project, { id: 'release', title: change ? 'Release and builder at startup' : 'Release and builder',
+    // The row gives the bases problem, so the part does not list it again.
+    sources: [release, { label: bases.label }, doctor], body: facts(rows) });
 }
 
 // DH-1391: the component's own texts from the release record, each under its label; an older record carries none.
 const ABOUT = [['description', 'What it is'], ['rationale', 'Why the harness uses it'], ['effect', 'What it changes']];
 const NO_ABOUT = '<span class="none">no description in this release</span>';
-// DH-1475: folded behind "About", so each component stays one short row.
-function about(c) {
-  const texts = ABOUT.some(([k]) => plain(c[k]))
-    ? `<dl class="about">${ABOUT.map(([k, label]) => `<dt>${label}</dt><dd>${plain(c[k]) ? esc(plain(c[k])) : NO_ABOUT}</dd>`).join('')}</dl>`
-    : `<div class="about">${NO_ABOUT}</div>`;
-  return `<details class="about-fold"><summary>About</summary>${texts}</details>`;
+const skillNames = (names) => names.map((name) => `<code>${esc(name)}</code>`).join(', ');
+// DH-1475: folded behind "About", so each component stays one short row. DH-2566: the skills it brings close the fold.
+function about(c, skills) {
+  const texts = ABOUT.some(([k]) => plain(c[k])) ? ABOUT.map(([k, label]) => `<dt>${label}</dt><dd>${plain(c[k]) ? esc(plain(c[k])) : NO_ABOUT}</dd>`).join('') : '';
+  const brings = skills.length ? `<dt>Skills it brings</dt><dd>${skillNames(skills)}</dd>` : '';
+  return `<details class="about-fold"><summary>About</summary>${texts ? '' : `<div class="about">${NO_ABOUT}</div>`}${texts || brings ? `<dl class="about">${texts}${brings}</dl>` : ''}</details>`;
 }
 
-function componentsPart(project, { release, doctor }) {
+function componentsPart(project, { release, pluginSkills, doctor }) {
   const r = obj(release.value);
+  const known = obj(r.components);
+  const owned = [...Object.entries(obj(r.skills)).map(([name, s]) => [name, obj(s).component]), ...list(pluginSkills.value)];
+  const skillsOf = (match) => [...new Set(owned.filter(([, id]) => match(id)).map(([name]) => name))].sort();
+  const unowned = skillsOf((id) => !Object.hasOwn(known, id));
   const rows = new Map(list(doctor.value?.components).filter((c) => plain(c?.id)).map((c) => [c.id, c]));
   const unread = doctor.value ? dash : doctor.pending ? computing : '<span class="none">not read</span>';
   const body = release.value
-    ? table(['Component', 'Kind', 'Pinned', 'Installed', 'Active and hooks', 'Signed in'], Object.entries(obj(r.components)).map(([id, c]) => {
+    ? table(['Component', 'Kind', 'Pinned', 'Installed', 'Active and hooks', 'Signed in'], Object.entries(known).map(([id, c]) => {
       const d = rows.get(id);
       const pinned = obj(obj(r.tools)[id]).version ?? obj(c).version;
-      return [`<strong>${esc(id)}</strong>${obj(c).enabled === false ? ' <span class="state">disabled</span>' : ''}${about(obj(c))}`, shown(obj(c).kind), `<code>${shown(pinned)}</code>`,
+      return [`<strong>${esc(id)}</strong>${obj(c).enabled === false ? ' <span class="state">disabled</span>' : ''}${about(obj(c), skillsOf((owner) => owner === id))}`, shown(obj(c).kind), `<code>${shown(pinned)}</code>`,
         d ? shown(d.installed) : unread, d ? shown(d.active) : unread, d ? shown(d.authenticated) : unread];
-    }))
+    })) + (unowned.length ? `<p class="note">Skills the release names no component for: ${skillNames(unowned)}</p>` : '')
     : '';
-  return part(project, { id: 'components', title: 'Components', sources: [release, doctor], body });
+  return part(project, { id: 'components', title: 'Components', sources: [release, pluginSkills, doctor], body });
 }
 
 // The sign-in state doctor reports for one account on its archon row ("codex true, claude false (...)").

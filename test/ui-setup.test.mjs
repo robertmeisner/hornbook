@@ -928,7 +928,7 @@ test('built on case: each base harness is named with its version, a release that
     assert.equal(text(partOf(main(page), 'release')).split('cannot be read').length - 1, 1, 'the reason is shown once');
     assert.equal(builtOn(await read('odd')), 'cannot be read: bases.json is not an object');
     assert.equal(builtOn(await read('gone')), 'cannot be read: release rel-shop-7 is not installed here', 'a missing release is not shown as no base');
-  });
+  }, { doctor: async () => doctorOf('shop') });
 });
 
 test('skills case: each component lists the skills it brings, skills without a component show once below the table, and each project keeps its own harness and skills after a release change', async (t) => {
@@ -943,14 +943,14 @@ test('skills case: each component lists the skills it brings, skills without a c
   writeBases(shop, 'rel-shop-7', { 'git:acme/shop-base': base('2.0.1') });
   const lab = project('lab', { release: { ...RELEASES.lab, skills: { 'lab-measure': skill('egm') } } });
   writeBases(lab, 'rel-lab-2', { 'git:acme/lab-base': base('3.1.0') });
-  const skillsOf = (comps, id) => /<dt>Skills it brings<\/dt><dd>([\s\S]*?)<\/dd>/.exec(rowOf(comps, `<strong>${id}</strong>`))?.[1];
+  const skillsOf = (comps, id) => text(/<dt>Skills it brings<\/dt><dd>([\s\S]*?)<\/dd>/.exec(rowOf(comps, `<strong>${id}</strong>`))?.[1] ?? 'no skills line');
   await withPage(t, [shop, lab], async ({ at }) => {
     const shopBody = (await get(at('/p/shop/setup'))).body;
     const comps = partOf(main(shopBody), 'components');
-    assert.equal(text(skillsOf(comps, 'authoring')), 'shop-draw , shop-write');
-    assert.equal(text(skillsOf(comps, 'egm')), 'egm-review', 'a skill only the Claude plugin holds is listed');
-    assert.equal(text(skillsOf(comps, 'ponytail')), 'ponytail , ponytail-review', 'a skill in both places is listed once, and a folder without SKILL.md is none');
-    for (const id of ['rtk', 'policy', 'read-guard']) assert.equal(skillsOf(comps, id), undefined, `${id} brings none and gets no line`);
+    assert.equal(skillsOf(comps, 'authoring'), 'shop-draw , shop-write');
+    assert.equal(skillsOf(comps, 'egm'), 'egm-review', 'a skill only the Claude plugin holds is listed');
+    assert.equal(skillsOf(comps, 'ponytail'), 'ponytail , ponytail-review', 'a skill in both places is listed once, and a folder without SKILL.md is none');
+    for (const id of ['rtk', 'policy', 'read-guard']) assert.equal(skillsOf(comps, id), 'no skills line', `${id} brings none and gets no line`);
     const below = comps.slice(comps.indexOf('</table>'));
     assert.match(text(below), /Skills the release names no component for: hb-guide , stray$/);
     for (const name of ['hb-guide', 'stray']) assert.equal(comps.split(`<code>${name}</code>`).length - 1, 1, `${name} shows once`);
@@ -960,7 +960,7 @@ test('skills case: each component lists the skills it brings, skills without a c
     const labSetup = async () => {
       const { body } = await get(at('/p/lab/setup'));
       const labComps = partOf(main(body), 'components');
-      assert.equal(text(skillsOf(labComps, 'egm')), 'lab-measure');
+      assert.equal(skillsOf(labComps, 'egm'), 'lab-measure');
       assert.doesNotMatch(labComps, /names no component for/, 'no line when every skill has its component');
       assert.equal(builtOn(body), 'git:acme/lab-base version 3.1.0');
       assert.doesNotMatch(body, /shop-base|shop-write|egm-review|lab-next/, "lab's Setup names nothing of shop or of a release activated later");

@@ -49,6 +49,12 @@ Use the usual `--project` options for local projects only. Restart the
 dashboard after changing the manifest. Leave both variables unset for
 ordinary local use.
 
+## See them on the overview
+
+The project table on **All projects** also says how many runs each connected project has in progress and links to them here ([details](ui-overview.md#projects-on-your-other-system)).
+
+When a project is open on this dashboard and also reports from its other system, use its key from the dashboard address (`shop` in `/p/shop/overview`) as the report's project key, with a hyphen for any dot. Its runs then join that project's row. Upper and lower case do not matter. Under any other key it gets a row of its own.
+
 ## Compare runs
 
 Choose **Machine** → **Studio** and press **Filter** for both systems.

@@ -2,6 +2,8 @@
 
 This page describes the Overview of one project or all named projects: Needs you cards, the runs going now and the tasks landed in the last 24 hours.
 
+While some projects are still being read after `hb ui` starts, All projects already shows the ones that are read, under one line that names the others, and reloads itself every five seconds until all are there.
+
 The picture, speaker and camera beside a title mean the project recorded an image, audio or video result, even if nobody selected it for preview. **Needs you** and **Done** show each kind once across up to 16 runs of that task among the project's latest 100 verdicts. The workflow link in Done still opens the last build.
 
 **Running now** and **Failed attempts** show only that run's results, even when a later retry succeeded. Each list checks its first eight runs per project, including runs without results. These limits also apply on **All projects**. A blank row can mean the record was unavailable or outside those limits. An icon does not guarantee the file is still available.

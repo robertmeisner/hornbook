@@ -18,7 +18,7 @@ const run = (n, status = 'running') => ({ run: String(n).repeat(64), attempt: St
 const report = (source, runs = [run(1)], more = {}) => ({ version: 1, system: source.system, project: source.project, observedAt: iso(0), warnings: [], runs, ...more });
 const source = (project, system = 'windows', machine = 'Studio') => ({ machine, system, project, file: `${machine}-${system}-${project}.json` });
 
-const text = (html) => html.replace(/<[^>]+>/g, '').trim();
+const text = (html) => html.replace(/<[^>]+>/g, '').replaceAll('\u00a0', ' ').trim();
 // The summary table's rows, each as its cells' markup.
 function rows(body) {
   const table = body.match(/<table class="[^"]*\bov-summary\b[^"]*">[\s\S]*?<\/table>/)?.[0] ?? '';
@@ -63,7 +63,9 @@ function overview(files, { names = ['shop'], ms = 0, host = 'wsl', entries = fil
 test('a listed project says how many runs its other system has in progress, how fresh that is, and links to them', async () => {
   const shop = source('Shop');
   const runs = [run(1), run(2, 'queued'), run(3, 'pending'), run(4, 'paused'), run(5, 'passed'), run(6, 'unknown')];
-  const [row, ...more] = rows(await overview([[shop, report(shop, runs)]], { ms: 12000 }));
+  const body = await overview([[shop, report(shop, runs)]], { ms: 12000 });
+  assert.match(body, /<h2>Nothing needs you and nothing is running here\.<\/h2>/, 'the idle line speaks only for this dashboard');
+  const [row, ...more] = rows(body);
   assert.deepEqual(more, [], 'the same project gets no second row');
   assert.equal(text(row[2]), '0 runs · 3 on Windows 12 s ago', 'paused, finished and unconfirmed runs are not counted');
   assert.deepEqual(combinedLinks(row[2]), [{ machine: 'Studio', system: 'windows', project: 'Shop' }]);

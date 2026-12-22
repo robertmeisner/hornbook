@@ -290,9 +290,9 @@ const SYSTEMS = { windows: 'Windows', wsl: 'WSL' };
 const PROBLEMS = { missing: 'The report is missing or cannot be used.', outdated: 'The last report is more than a minute old.' };
 const reports = (s, p) => s.project.toLowerCase() === p.key.replaceAll('.', '-').toLowerCase();
 function sourceFigure({ machine, system, project, problem, running: count, ageMs }, where) {
-  const text = problem ? `${where ? `${where} report` : 'Report'} ${problem}` : where ? `${count} on ${where}` : runLabel(count);
+  const text = problem ? `${where ? `${where} report` : 'Report'} ${problem}` : where ? `${count}\u00a0on ${where}` : runLabel(count);
   const link = `<a href="${esc(`/combined-runs?${new URLSearchParams({ machine, system, project })}`)}" title="${esc(PROBLEMS[problem] ?? `Reported by ${machine}`)}">${esc(text)}</a>`;
-  return problem ? link : `${link} <span class="ov-none ov-nowrap">${Math.floor(ageMs / 1000)} s ago</span>`;
+  return problem ? link : `${link} <span class="ov-fresh">${Math.floor(ageMs / 1000)} s ago</span>`;
 }
 // The figures a listed project's Running cell adds; a machine is named only where two report the same system.
 const otherRuns = (p, sources) => sources.filter((s) => !s.own && reports(s, p)).map((s, i, mine) => ` · ${sourceFigure(s,
@@ -392,6 +392,8 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   // DH-2637: undefined without connected reports, null when their list cannot be used.
   const connected = all ? ctx.sources?.() : undefined;
   const sources = connected ?? [];
+  // With reports connected, an idle dashboard speaks only for itself.
+  const here = sources.length ? ' here' : '';
   const elsewhere = sources.filter((s) => !readable.some((p) => reports(s, p))).map(sourceRow).join('');
   const summary = `<section class="panel ov-projects">${scroll(table('ov-table ov-summary', ['Project', 'Waiting on you', 'Running', 'Paused', 'Done, last 24 h'], readable.map((p, i) => summaryRow(p, runs[i], sources)).join('') + elsewhere))}${connected === null ? '<p class="ov-none">Connected reports unavailable. Check HB_UI_SOURCES.</p>' : ''}</section>`;
   const notes = [...runs.flatMap((r) => r.notes), ...lanes.flatMap((l) => (l.note ? [l.note] : []))];
@@ -404,7 +406,7 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
   const partial = unread.length || notes.length || age || lists.some(l => l.error)
     || runs.some(({ journal }) => journal.error || journal.unreadable);
   const shortcut = open ? `<a class="ov-attempts" data-key="open-attempts" href="#failed-attempts">${open} open failed attempt${open === 1 ? '' : 's'} in the last 24 hours${partial ? ' (available rows only)' : ''}</a>` : '';
-  const needsHtml = quiet ? `<div class="ov-line" id="running-now"><h2>${open ? 'No decisions waiting and nothing is running.' : 'Nothing needs you and nothing is running.'}</h2>${how('needs-you')}</div>`
+  const needsHtml = quiet ? `<div class="ov-line" id="running-now"><h2>${open ? 'No decisions waiting and' : 'Nothing needs you and'} nothing is running${here}.</h2>${how('needs-you')}</div>`
     : needs.length ? `<h2>Needs you</h2>${how('needs-you')}<ul class="ov-cards">${needs.join('')}</ul>` : oneLine('Needs you', how('needs-you'), 'Nothing needs you.');
   // DH-1687: the whole Overview is its live part. DH-2182: a project's own Overview names its pump first, once read.
   const pump = all ? null : ctx.pump?.();
@@ -412,7 +414,7 @@ async function overviewView(projects, ctx, all, read, metrics, signal, query) {
 ${pump ? `<p class="ov-pump">${esc(pump)}</p>` : ''}${shortcut}${problems(unread)}<section class="panel ov-needs" id="needs-you">${needsHtml}</section>
 ${all ? summary + stagesPanel(readable.flatMap((p, i) => (once(p) ? [[p, lists[i]]] : []))) : readable.map((p, i) => stageRow(p, lists[i], flows[i]) + flowRow(flows[i])).join('')}
 ${quiet ? '' : `<section class="panel ov-running" id="running-now">${rowsNow.length || notes.length ? `<h2>Running now</h2>${how('running-now')}${age ? `<p class="ov-none">${age}</p>` : ''}${problems(notes)}${rowsNow.length ? runList('ov-table', RUNNING_COLUMNS, rowsNow, { box: 'ov-scroll', key: 'fold:running', limit: Infinity }) : ''}`
-    : oneLine('Running now', how('running-now'), age ? `Nothing running. ${age}` : 'Nothing running.')}</section>`}
+    : oneLine('Running now', how('running-now'), `Nothing running${here}.${age ? ` ${age}` : ''}`)}</section>`}
 <section class="panel ov-done" id="done"><h2>Done, last 24 hours ${badge(done.length)}${failed.length ? `<span class="badge ov-failed-badge">${failed.length} failed · ${open} open</span>` : ''}</h2>${how('done-last-24-hours')}${done.length ? runList('ov-table', COLUMNS, done, { box: 'ov-scroll', key: 'fold:done' }) : '<p class="empty">Nothing done in the last 24 hours.</p>'}${failed.length ? `<div id="failed-attempts" tabindex="-1"><h3>Failed attempts</h3></div>${runList('ov-table ov-failed-table', FAILED_COLUMNS, failed, { box: 'ov-scroll', key: 'fold:failed' })}` : ''}</section>
 ${all ? '' : await cleanupPanel(projects[0], ctx.now)}
 ${quality(readable, query?.get('quality') === '1', how, metrics, ctx, signal, all ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`)}</div><script id="ov-tips">${TRACK_SCRIPT}</script>`;
@@ -451,6 +453,7 @@ table.ov-table td.ov-num a:hover{text-decoration:underline}
 .ov-title{overflow-wrap:anywhere}
 .ov-title .media-kind{display:inline-flex;vertical-align:middle;margin-left:4px}
 .ov-nowrap{white-space:nowrap}
+.ov-fresh{color:var(--muted);font-size:var(--text-xs);white-space:nowrap}
 .ov-action{font-size:var(--text-sm);color:var(--muted)}
 .ov-usual{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin-top:4px}
 .ov-bar{display:block;flex:1 0 4em;max-width:8em;height:4px;border-radius:var(--radius-pill);background:var(--line);overflow:hidden}

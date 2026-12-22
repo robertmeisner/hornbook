@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { fixturesRoot, git, makeProject, setup, sharedSnapshot, task } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -42,6 +43,69 @@ test('building a template removes expired ones no running test uses, and keeps t
   assert.ok(fs.existsSync(used), 'a template a live process marked stays');
   assert.equal(fs.existsSync(unused), false, 'an expired template with no user is removed');
   assert.equal(fs.existsSync(abandoned), false, 'an expired template whose only user exited is removed');
+});
+
+// A folder to build a template from; its text tells whose build a copy came from.
+function source(text) {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'source-'));
+  fs.mkdirSync(path.join(root, 'sub'));
+  for (const file of ['f.txt', 'sub/g.txt']) fs.writeFileSync(path.join(root, file), text);
+  return root;
+}
+const contents = (root) => ['f.txt', 'sub/g.txt'].map((f) => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), 'utf8') : null));
+const both = (text) => [text, text];
+const publishedAs = (name) => fs.readdirSync(cache).filter((e) => e.endsWith(`-${tag}-${name}`)).map((e) => path.join(cache, e));
+
+// Another process asks for the shared state, prints what its copy holds and exits.
+function copyInAnotherProcess(name, root) {
+  const code = `import fs from 'node:fs';
+    import path from 'node:path';
+    import { sharedSnapshot } from ${JSON.stringify(pathToFileURL(path.resolve(import.meta.dirname, 'backlog-helpers.mjs')).href)};
+    const copy = sharedSnapshot(${JSON.stringify(name)}, () => ({ root: ${JSON.stringify(root)} }));
+    console.log(JSON.stringify(${JSON.stringify(['f.txt', 'sub/g.txt'])}.map((f) => fs.readFileSync(path.join(copy.root, f), 'utf8'))));`;
+  const res = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', windowsHide: true });
+  assert.equal(res.status, 0, res.stderr + res.stdout);
+  return JSON.parse(res.stdout);
+}
+
+// Sets a template's build time back past the two-hour age, short of the extra hour after which any builder prunes it.
+function expire(dir) {
+  const file = path.join(dir, 'map.json');
+  const built = Date.now() - 2.5 * 3600000;
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), built }));
+  return built;
+}
+const builtAt = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'map.json'), 'utf8')).built;
+
+test('an expired template a live process uses stays whole when another process asks for it, and that one gets its own', (t) => {
+  t.after(() => { for (const dir of publishedAs('busy')) fs.rmSync(dir, { recursive: true, force: true }); });
+  const mine = source('first process');
+  const copy = () => contents(sharedSnapshot(`${tag} busy`, () => ({ root: mine })).root);
+  assert.deepEqual(copy(), both('first process'));
+  const [dir] = publishedAs('busy');
+  const built = expire(dir);
+
+  const other = copyInAnotherProcess(`${tag} busy`, source('second process'));
+
+  assert.deepEqual(copy(), both('first process'), 'the next copy is the project the first process started from');
+  assert.deepEqual(other, both('second process'), 'the other process gets a complete, fresh project');
+  assert.equal(builtAt(dir), built, 'the template in use is not replaced');
+});
+
+test('an expired template whose only user has ended is rebuilt in place', (t) => {
+  t.after(() => { for (const dir of publishedAs('ended')) fs.rmSync(dir, { recursive: true, force: true }); });
+  assert.deepEqual(copyInAnotherProcess(`${tag} ended`, source('ended process')), both('ended process'));
+  const [dir] = publishedAs('ended');
+  // A process that was killed leaves its mark behind.
+  fs.mkdirSync(path.join(dir, 'users'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'users', String(spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid)), '');
+  const built = expire(dir);
+
+  const copy = sharedSnapshot(`${tag} ended`, () => ({ root: source('this process') }));
+
+  assert.deepEqual(contents(copy.root), both('this process'));
+  assert.deepEqual(contents(path.join(dir, 'root')), both('this process'), 'the new build is shared from the same folder');
+  assert.ok(builtAt(dir) > built, 'the template carries its new build time');
 });
 
 function state({ project, remote }, backlog) {

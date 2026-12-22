@@ -1,7 +1,7 @@
 {
   "lockVersion": 1,
   "name": "hornbook",
-  "fingerprint": "1ee2f44bd0bf9b9488d36b9493cececea32e0abc94814b9603e7f145a2ace56f",
+  "fingerprint": "79258a5dcd6a4a5b2586ae87b3c53f43e84b1be09e77301d210aeefeb8646ed1",
   "components": {
     "archon": {
       "kind": "tool",
@@ -60,23 +60,23 @@
       "source": {
         "type": "github-release",
         "repo": "earendil-works/pi",
-        "constraint": "1.10.0"
+        "constraint": "1.11.0"
       },
-      "version": "1.10.0",
-      "tag": "v1.10.0",
-      "commit": "23b38e60d3506a7fefc2b31db65e680f4d7a8350",
+      "version": "1.11.0",
+      "tag": "v1.11.0",
+      "commit": "968e93846beaa5c881d32ed95dd8b7be072e323f",
       "assets": {
         "win32-x64": {
           "name": "pi-windows-x64.zip",
-          "sha256": "ebfb395df6253aebf410f1efb27c8bc763d126b525f6a6b0adef6b952e5761cb"
+          "sha256": "551ef784e8cb1e9ad72fe0ba266302072517794e695db2463c1b6f5a39115811"
         },
         "linux-x64": {
           "name": "pi-linux-x64.tar.gz",
-          "sha256": "9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82"
+          "sha256": "347e2f9f2a33eca08b60587e227ea9262772bf1f344708a9b7fc31f7d2bcb6ba"
         },
         "darwin-arm64": {
           "name": "pi-darwin-arm64.tar.gz",
-          "sha256": "f62b267c3f5a47b5cf2c560f883b599f530be1729e5a33b4df4769e9b32b1f8f"
+          "sha256": "44628583b354ea6ed3652befc8fbedffdea637086cd845d2e10e8347f2436621"
         }
       },
       "license": "MIT"

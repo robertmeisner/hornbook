@@ -109,6 +109,7 @@ test('the skill, the playbook and docs/testing.md say only the lane runs the who
 });
 
 // DH-2617: the shipped duty and this project's own rule carry the same limits, and neither offers a command for the comparison.
+// DH-2628: the one command both name holds an existing task from its groom before the proposals are asked for, and clears that hold.
 test('the skill and AGENTS.md have the coordinator compare independent solutions before an uncertain choice', () => {
   const duty = read(SOURCE).split('\n').find((l) => l.startsWith('- **Compare independent solutions'));
   const rule = read('AGENTS.md').split('\n## ').find((s) => s.startsWith('Owner rule: compare independent solutions'));
@@ -119,7 +120,10 @@ test('the skill and AGENTS.md have the coordinator compare independent solutions
       'same small, safe experiment', 'untested hypotheses', 'With one worker', 'without authorized delegation', 'to the owner', 'recorded delegation',
       'remaining uncertainty', 'independent review', 'workflow step never starts one', 'only when its own invocation conditions hold',
     ]) assert.ok(text.includes(phrase), `${where}: ${phrase}`);
-    assert.doesNotMatch(text, /`(?:hb|\/)/, `${where} names no command for the comparison`);
+    const hold = text.indexOf('`hb task groom-hold <id> --reason "<why>"');
+    assert.ok(hold >= 0 && hold < text.indexOf('same outcome, constraints'), `${where}: hold the task before asking for proposals`);
+    assert.ok(text.indexOf('`--clear`') > text.indexOf('remaining uncertainty'), `${where}: clear the hold once the decision is in the task`);
+    assert.doesNotMatch(text.replace(/`hb task groom-hold [^`]*`/g, ''), /`(?:hb|\/)/, `${where} names no command for the comparison`);
   }
   assert.match(duty, /For example, /);
 });

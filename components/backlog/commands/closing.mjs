@@ -1,10 +1,10 @@
 // hb task commands for acceptance and roles: accept, backfill-acceptance, reject, close, reopen, handover, appoint-coordinator and delegate (DH-2298).
 // Shared state and helpers come from task.mjs, which imports this module: read them only inside functions, never at load.
-import { authorizationProblems, authorizationStatement, freezeSelection, handoverRequest, recordTasks, selectionRecord } from '../lib/handover.mjs';
+import { SUMMARY_HANDOVER, authorizationForm, authorizationProblems, authorizationStatement, freezeSelection, handoverRequest, recordTasks, selectionRecord } from '../lib/handover.mjs';
 import { STATUSES, canonical } from '../lib/format.mjs';
 import { refuse } from '../lib/groom.mjs';
 import { buildSplits, splitWarning } from '../lib/build-split.mjs';
-import { CLOSED, CLOSE_KINDS, NO_OWNER, STAGE, countedReceipts, decider, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, roleHolder, makeActor, ownerOf, ownerWide, validateReceipt, withOwner } from '../lib/state.mjs';
+import { CLOSED, CLOSE_KINDS, NO_OWNER, STAGE, countedReceipts, decider, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, roleHolder, makeActor, ownerOf, ownerWide, quotesProblem, validateReceipt, withOwner } from '../lib/state.mjs';
 import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
 import { call, chatLimits, chatWords, commands, decides, EMPTY_PO, idOrder, LEDGER_COMMIT, load, newReceipt, onlyOwner, out, ownerInForce, print, printNext, readText, roleFor, roleReceipts, task, write } from '../task.mjs';
 
@@ -183,7 +183,7 @@ export default {
         && !validateReceipt(r).length && authorizationStatement(r.authorization) === authorizationStatement(authorization)
         && countedReceipts(model, r.task).valid.some((v) => v.file === r.file));
       if (recorded) {
-        if (recorded.request !== request) throw refuse('this owner statement already has a frozen selection and roles; use the original request or new explicit owner words and source');
+        if (recorded.request !== request) throw refuse('this owner statement already has a frozen selection and roles; use the original request, or a new decision of the owner with its own words or summary and source');
         // A receipt that names a stored list is compared by its list and revision, an inline one by its whole selection.
         const { list, ledger } = recorded.selection, frozen = canonical(recorded.selection);
         const same = list === undefined ? (r) => canonical(r.selection) === frozen : (r) => r.selection.list === list && r.selection.ledger === ledger;
@@ -193,6 +193,8 @@ export default {
         if (missing.length) throw refuse('handover has missing or ineffective evidence for ' + missing.join(', ') + '; nothing recorded; inspect the frozen batch without recreating historical appointments');
         selection = { ...recorded.selection, tasks }; return null;
       }
+      const form = quotesProblem(model, authorizationForm(authorization));
+      if (form) throw refuse(form);
       selection ??= freezeSelection(model, opts._);
       // Every task of an all-task handover names the list, stored once (DH-2140); explicit task IDs stay inline.
       const record = selection.requested[0] === '*' ? selectionRecord(selection.tasks) : null;
@@ -202,7 +204,7 @@ export default {
         if (!authorization.tasks.includes('*') && !authorization.tasks.includes(id)) throw refuse('owner authorization does not cover ' + id + '; nothing recorded');
         if (!handoverAuthority(roleReceipts(model, t), t, authorization)) throw refuse('owner authorization for ' + id + ' does not name its human owner; nothing recorded');
       }
-      const receipts = selection.tasks.map((id) => newReceipt('handover', id, { scope: id, authorization, selection: record ? { ...selection, tasks: [id] } : selection, request }, actor, 'appointee'));
+      const receipts = selection.tasks.map((id) => newReceipt(authorizationForm(authorization) === 'summary' ? SUMMARY_HANDOVER : 'handover', id, { scope: id, authorization, selection: record ? { ...selection, tasks: [id] } : selection, request }, actor, 'appointee'));
       // A list already on the ledger under its hash is reused; one whose text does not match makes the receipts not count.
       const changes = record && !model.handoverLists.has(record.hash) ? [...receipts, [record.path, record.text]] : receipts;
       return { message: 'Owner-authorized handover of ' + selection.tasks.join(', ') + ' to ' + actor.id, changes, check: (after) => {

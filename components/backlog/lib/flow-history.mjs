@@ -19,6 +19,7 @@ import {
   deriveTask,
   ended,
   linkTasks,
+  receiptEntry,
   roleDefaults,
   taskDecisions,
   validateReceipt,
@@ -632,14 +633,7 @@ function replayLedger(project, answers, kept, keepEvery) {
 
   const upsertReceipt = (filePath, data, hash, orderPos) => {
     const prevTask = removeReceiptAt(filePath);
-    const entry = {
-      ...data,
-      ...(data.type === 'landing' && { landed: data.commit ?? '' }),
-      file: filePath,
-      order: orderPos.index,
-      commit: orderPos.commit,
-      hash,
-    };
+    const entry = receiptEntry(data, filePath, orderPos, hash);
     let list = receipts.get(data.task);
     if (!list) { list = []; receipts.set(data.task, list); }
     // Keep sorted by receipt order (almost always appended at the end).

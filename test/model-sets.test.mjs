@@ -61,9 +61,9 @@ const every = (pick) => ({ 'fixture-flow': Object.fromEntries(FLOW_NODES.map((n)
 const lineOf = (name, key) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').findIndex((l) => l.startsWith(`${key}:`)) + 1;
 const body = (name) => read(path.join(SETS_DIR, `${name}.yaml`)).split('\n').filter((l) => l && !l.startsWith('#'));
 
-test('the builder ships nine model sets, each with one comment line', () => {
-  assert.deepEqual(fs.readdirSync(SETS_DIR).sort(), ['claude-only.yaml', 'codex-sol.yaml', 'deepseek-only.yaml', 'mix.yaml', 'openai-only.yaml', 'sonnet-only.yaml', 'terra-haiku.yaml', 'terra-sol-api.yaml', 'work-claude.yaml']);
-  assert.deepEqual(modelSets(), ['claude-only', 'codex-sol', 'deepseek-only', 'mix', 'openai-only', 'sonnet-only', 'terra-haiku', 'terra-sol-api', 'work-claude']);
+test('the builder ships ten model sets, each with one comment line', () => {
+  assert.deepEqual(fs.readdirSync(SETS_DIR).sort(), ['claude-only.yaml', 'codex-astra.yaml', 'codex-sol.yaml', 'deepseek-only.yaml', 'mix.yaml', 'openai-only.yaml', 'sonnet-only.yaml', 'terra-haiku.yaml', 'terra-sol-api.yaml', 'work-claude.yaml']);
+  assert.deepEqual(modelSets(), ['claude-only', 'codex-astra', 'codex-sol', 'deepseek-only', 'mix', 'openai-only', 'sonnet-only', 'terra-haiku', 'terra-sol-api', 'work-claude']);
   assert.deepEqual(body('sonnet-only'), ['default: claude/sonnet high']);
   for (const name of modelSets()) assert.match(read(path.join(SETS_DIR, `${name}.yaml`)), /^# [^\n]+\n[^#]/, name);
   assert.equal(read(path.join(SETS_DIR, 'terra-sol-api.yaml')).split('\n').filter((line) => line.startsWith('#')).length, 1);
@@ -79,6 +79,12 @@ test('the builder ships nine model sets, each with one comment line', () => {
     'hornbook-task.review: codex/gpt-6.2-sol max',
     'hornbook-recheck.review: codex/gpt-6.2-sol max',
     'hornbook-adjudicate.propose: codex/gpt-6.2-sol max',
+  ]);
+  assert.deepEqual(body('codex-astra'), [
+    'default: codex/gpt-6.3-astra medium',
+    'hornbook-task.implement: codex/gpt-6.3-astra low',
+    'hornbook-task.implement-continue: codex/gpt-6.3-astra low',
+    'hornbook-task.fix: codex/gpt-6.3-astra low',
   ]);
   assert.deepEqual(body('deepseek-only'), ['default: claude/deepseek-flash']);
   assert.deepEqual(body('work-claude'), [
@@ -134,6 +140,16 @@ test("each set resolves against this repository's workflows; mix gives the mix s
     'hornbook-selftest': {},
     'hornbook-task': { implement: wc('claude-sonnet-5-5', manifest.archon.effort), 'implement-continue': wc('claude-sonnet-5-5', manifest.archon.effort), review: wc('claude-opus-5-5', 'high'), fix: wc('claude-haiku-5-5', manifest.archon.effort) },
   });
+  // Codex Astra: low effort to build and fix, medium on every other step, whatever effort the project or a step hint names.
+  const astra = resolve(readModelSet('codex-astra'));
+  const low = ['implement', 'implement-continue', 'fix'];
+  for (const [w, nodes] of Object.entries(astra)) {
+    for (const [n, got] of Object.entries(nodes)) assert.deepEqual(got, { provider: 'codex', model: 'gpt-6.3-astra', effort: w === 'hornbook-task' && low.includes(n) ? 'low' : 'medium' }, `${w}.${n}`);
+  }
+  for (const n of [...low, 'review']) assert.ok(n in astra['hornbook-task'], n);
+  assert.ok('review' in astra['hornbook-recheck']);
+  // The implement loop reads only the workflow's own effort line.
+  assert.match(applyModels(workflows['hornbook-task'], astra['hornbook-task'], manifest.archon.provider), /^effort: low$/m);
   const openai = resolve(readModelSet('openai-only'));
   all(repo(SOL), openai);
   for (const w of ['hornbook-task', 'hornbook-groom']) {
@@ -342,7 +358,7 @@ test('a set that cannot be applied is refused naming the set and its line', asyn
 });
 
 test('harness.json modelSet must name a shipped set or be null', () => {
-  assert.throws(() => loadManifest(project({ modelSet: 'gemini-only' })), { message: 'harness.json: modelSet gemini-only is not a model set; use one of claude-only, codex-sol, deepseek-only, mix, openai-only, sonnet-only, terra-haiku, terra-sol-api, work-claude' });
+  assert.throws(() => loadManifest(project({ modelSet: 'gemini-only' })), { message: 'harness.json: modelSet gemini-only is not a model set; use one of claude-only, codex-astra, codex-sol, deepseek-only, mix, openai-only, sonnet-only, terra-haiku, terra-sol-api, work-claude' });
   for (const value of [1, ['mix'], { name: 'mix' }]) {
     assert.throws(() => loadManifest(project({ modelSet: value })), { message: 'harness.json: modelSet must be a set name or null' }, JSON.stringify(value));
   }

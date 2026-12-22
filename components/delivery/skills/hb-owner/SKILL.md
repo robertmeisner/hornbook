@@ -30,10 +30,10 @@ If version, verify receipt or integrated commit moved, acceptance writes nothing
 
 A human or agent owner or ledger-wide owner delegate can change settings and role defaults. Agents use their own words for `--channel`. The commit names their role or delegation.
 
-- `hb task set parallel.max|parallel.additive|parallel.exclusive|integration|fastLane|goalFit|maxRunChars|pumpConfirm|admission <value> --channel "<why and where>" --as <you>`
+- `hb task set parallel.max|parallel.additive|parallel.exclusive|integration|fastLane|goalFit|maxRunChars|pumpConfirm|keepQuotes|admission <value> --channel "<why and where>" --as <you>`
 - `hb task role-default <role>=<value> --channel "<why>" --as <you>` for `po`, `coordinator` or `implementer`.
 
-`admission auto` is the default when unset: `hb deliver` admits launches below `parallel.max` and checks capacity again for integration. To require a typed declaration for each launch, set `hb task set admission declared --channel "<why>" --as <you>`; `auto` can also be stored explicitly. Coordinator and product owner defaults may also set the shared-file lists `parallel.additive` and `parallel.exclusive` (which replaces the defaults). Resuming a paused task, the person's `HB_PASS_OLD_RELEASE` override and acceptance are not settings.
+`admission` is `auto` when unset: `hb deliver` admits launches below `parallel.max` and checks capacity again for integration. `declared` requires a typed declaration per launch. Coordinator and product owner defaults may also set shared-file lists `parallel.additive` and `parallel.exclusive` (which replaces the defaults). `keepQuotes` is `true` when unset; `false` makes handovers and role defaults store a summary, not the words. Resuming a paused task, the person's `HB_PASS_OLD_RELEASE` override and acceptance are not settings.
 
 ## What you never do
 

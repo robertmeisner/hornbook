@@ -292,7 +292,7 @@ const reports = (s, p) => s.project.toLowerCase() === p.key.replaceAll('.', '-')
 function sourceFigure({ machine, system, project, problem, running: count, ageMs }, where) {
   const text = problem ? `${where ? `${where} report` : 'Report'} ${problem}` : where ? `${count}\u00a0on ${where}` : runLabel(count);
   const link = `<a href="${esc(`/combined-runs?${new URLSearchParams({ machine, system, project })}`)}" title="${esc(PROBLEMS[problem] ?? `Reported by ${machine}`)}">${esc(text)}</a>`;
-  return problem ? link : `${link} <span class="ov-fresh">${Math.floor(ageMs / 1000)} s ago</span>`;
+  return problem ? link : `${link} <span class="ov-fresh ov-nowrap">${Math.floor(ageMs / 1000)} s ago</span>`;
 }
 // The figures a listed project's Running cell adds; a machine is named only where two report the same system.
 const otherRuns = (p, sources) => sources.filter((s) => !s.own && reports(s, p)).map((s, i, mine) => ` · ${sourceFigure(s,
@@ -453,7 +453,7 @@ table.ov-table td.ov-num a:hover{text-decoration:underline}
 .ov-title{overflow-wrap:anywhere}
 .ov-title .media-kind{display:inline-flex;vertical-align:middle;margin-left:4px}
 .ov-nowrap{white-space:nowrap}
-.ov-fresh{color:var(--muted);font-size:var(--text-xs);white-space:nowrap}
+.ov-fresh{color:var(--muted);font-size:var(--text-xs)}
 .ov-action{font-size:var(--text-sm);color:var(--muted)}
 .ov-usual{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin-top:4px}
 .ov-bar{display:block;flex:1 0 4em;max-width:8em;height:4px;border-radius:var(--radius-pill);background:var(--line);overflow:hidden}

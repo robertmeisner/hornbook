@@ -164,7 +164,7 @@ async function startedAt(pid) {
 // When nobody answers, the pid may be another program's by now. macOS tells by the start time ps shows, which the record
 // holds. Windows, and Linux for a record made without /proc, tell by the time of the record: a process that started after
 // it did not make it. That start time is read only here, for a pid that would be reported, because reading it is slow on
-// Windows. Without that proof the process is reported.
+// Windows. Without that proof the process is reported while its pid is still in use.
 async function endpointLeak(entry, file) {
   const ended = () => !!entry.psStart && macEnded(entry.pid, entry.psStart);
   if (ended()) return null;
@@ -190,13 +190,17 @@ async function endpointLeak(entry, file) {
     return { ...entry, stopped: ended() };
   }
   if (ended()) return null;
-  let leak = { ...entry, stopped: false };
-  try { process.kill(entry.pid, 0); } catch (error) {
-    if (error.code !== 'EPERM') return null;
-    leak = { owner: file, pid: '?', stopped: false };
-  }
+  const held = () => {
+    try { process.kill(entry.pid, 0); return { ...entry, stopped: false }; } catch (error) {
+      return error.code === 'EPERM' ? { owner: file, pid: '?', stopped: false } : null;
+    }
+  };
+  const leak = held();
+  if (!leak) return null;
   const started = await startedAt(entry.pid);
-  return started !== null && started > entry.madeAt ? null : leak;
+  // The process may have ended during that read, which then finds no start time.
+  if (started === null) return held();
+  return started > entry.madeAt ? null : leak;
 }
 
 // The registered processes that still run once the suite has ended, each ended where that is safe.

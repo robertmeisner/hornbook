@@ -35,7 +35,7 @@ hb brief only reads these records; reading the brief changes no file. hb start w
 - The project's relay session (an agent reaching hb through the WSL relay or ssh), which several callers share.
 - A session whose process has ended, or whose process id now runs another process with another start time.
 - A session that marked only another actor, or only another project.
-- Every session on a machine without `/proc` (Windows), where the process table cannot be read.
+- Every session on a machine without `/proc` (Windows, macOS), where the process table cannot be read. `hb start` marks a chat there under a hash of its id ([updating](updating.md#keeping-the-harness-up-to-date)), but such a mark does not show whether the chat still runs, so it is never listed.
 
 A person at a terminal or a script has no agent session of its own, so its hb start or hb brief lists every live session of the actor.
 

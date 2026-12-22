@@ -3,7 +3,7 @@ import path from 'node:path';
 import tty from 'node:tty';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
-import { git } from './util.mjs';
+import { git, sha256 } from './util.mjs';
 
 // HB_PROC_ROOT and HB_PROC_START point the process walk at a fake tree; they count only under the test runner.
 export const testRun = (env) => !!env.NODE_TEST_CONTEXT;
@@ -67,6 +67,14 @@ const isAgent = (program) => /^(?:claude|codex)(?:\.exe)?$/.test(base(program)) 
 // session without a terminal (sshd: <user>@notty). Matched by process name, never by a command's words.
 const isRelay = (p, parentName) => (/^Relay\(\d+\)$/.test(p.name) && parentName() === 'SessionLeader') || /^sshd(?:-session)?: \S+@notty\b/.test(p.argv[0] ?? '');
 
+// A computer without a process table: the chat is known only by the id its agent program gives its commands, as a hash,
+// so the id is never stored or printed. A Codex child agent shares CODEX_SESSION_ID; CODEX_THREAD_ID is its own, so it
+// counts only alone. Ids of both programs count together: an agent started from the other program's chat is its own.
+function unreadable({ CLAUDE_CODE_SESSION_ID: claude, CODEX_SESSION_ID: codex, CODEX_THREAD_ID: thread }) {
+  const ids = claude || codex ? { claude, codex } : thread ? { thread } : null;
+  return { unknown: true, ...(ids && { chat: sha256(JSON.stringify(ids)) }) };
+}
+
 // The agent session a command was called from:
 // - { pid, start }: the first ancestor past shells and wrappers runs Claude Code (the terminal one or the desktop app's) or Codex;
 // - { pseudo: true }: the walk passes only shells and ends at a relay, and neither stdin nor stdout is a terminal: an
@@ -75,11 +83,12 @@ const isRelay = (p, parentName) => (/^Relay\(\d+\)$/.test(p.name) && parentName(
 // - null: no session found, and gate 2 does not ask: a script or test runner (its walk stops at node), a person at a
 //   terminal, and a walk that reaches the top of the tree (pid 1, or 0 under docker exec) or any other program. A
 //   background command whose shell has exited (nohup hb ... &) is adopted at the top, and so are system services;
-// - { unknown: true }: the process tree cannot be read here (no /proc).
+// - { unknown: true }: the process tree cannot be read here. Without a process table at all (no /proc) `chat` may hold the
+//   hash of the chat's id: it only carries the hb start mark, and every rule that needs a recognised process passes it by.
 export function agentSession({ env = process.env, start, isTty = () => tty.isatty(0) || tty.isatty(1) } = {}) {
   const proc = (testRun(env) && env.HB_PROC_ROOT) || '/proc';
   let pid = start ?? ((testRun(env) && Number(env.HB_PROC_START)) || process.ppid);
-  if (proc === '/proc' && !fs.existsSync('/proc/self')) return { unknown: true };
+  if (!fs.existsSync(proc === '/proc' ? '/proc/self' : proc)) return unreadable(env);
   const read = (at) => {
     const stat = fs.readFileSync(path.join(proc, String(at), 'stat'), 'utf8');
     return {

@@ -33,7 +33,7 @@ import { monitorStatus, monitorStatusText, probePump, startMonitor, stopMonitor 
 import { makeActor } from '../components/backlog/lib/state.mjs';
 import { clearNote, noteLines, saveNote } from '../src/coordinator-note.mjs';
 import { changesText, countLine, hbId, projectsList, projectsText, readingList, releaseChanges, startChanges, startScreen, thisHb, versionsOf } from '../src/changes.mjs';
-import { agentSession, coordinatorOf, integrationBranch, integrationRelease, lastMark, liveSessionLines, liveSessions, markOriented, readSession, releaseGate } from '../src/session.mjs';
+import { agentSession, coordinatorOf, integrationBranch, integrationRelease, lastMark, liveSessionLines, liveSessions, markable, markOriented, readSession, releaseGate, REMINDED_BY } from '../src/session.mjs';
 import { finishingLine, runsHolding, runsInProgress } from '../src/activation.mjs';
 import { deferredLaunch } from '../src/task-launch.mjs';
 import { cancelDetached, launchDetached, recoverRun } from '../src/detach.mjs';
@@ -201,7 +201,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     // The paths the reading list names: the copy of each required skill this project has, as the role card reads it.
     const pathOf = (skill) => (skill === 'hb-guide' ? ['.claude/skills/hb-guide/SKILL.md', '.agents/skills/hb-guide/SKILL.md'] : [`.claude/skills/hb-delivery/skills/${skill}/SKILL.md`, `.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`]).find((r) => exists(path.join(project, r)));
     let screen = [];
-    if (session && !session.unknown) {
+    if (markable(session)) {
       const before = plan?.before;
       if (plan?.change) {
         const coordinator = (coordinatorOf(project) ?? '').split(/,\s*/).includes(opts.as);
@@ -210,7 +210,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       } else if (plan) screen = [`what changed since ${plan.before?.release ?? 'none'} cannot be listed (${plan.error}); run hb changes`, ...readingList([...new Set(['hb-guide', ...required])].map(pathOf).filter(Boolean))];
       lines.push(mark.error
         ? `hb cannot record that this agent session knows hb ${me} at ${active.release} (${mark.error}); commands that write print the notice instead of refusing`
-        : `this agent session now knows hb ${me} at ${active.release}; after an hb update or a lost context, run hb start --as ${opts.as} again${session.pseudo ? ' (an agent reaching hb through a relay is kept per project: a lost context is not seen, so run it again yourself)' : ''}`);
+        : `this agent session now knows hb ${me} at ${active.release}; after an hb update or a lost context, run hb start --as ${opts.as} again${session.pseudo ? ' (an agent reaching hb through a relay is kept per project: a lost context is not seen, so run it again yourself)' : session.chat ? ' (this computer has no process table, so hb knows this chat by its program\'s id: a lost context is not seen, so run it again yourself)' : ''}`);
     } else lines.push('no agent session found for this command, so nothing was marked (hb asks hb start only of a session it finds; an agent runs it from its own session)');
     // DH-2273: another live chat that already acts as this actor here, so the person chooses which goes on.
     const others = liveSessionLines(liveSessions({ project, actor: opts.as, own: session?.pid ? session : null }));
@@ -221,12 +221,12 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   // short after its first line (a closed pipe, a time limit, a kill) still counts. Returns { session, me, error }.
   function markStart() {
     const session = agentSession();
-    if (!session || session.unknown) return { session };
+    if (!markable(session)) return { session };
     const me = hbId(thisHb()), release = readActive(project).release;
     const marked = markOriented(session, { project, hb: me, release, actor: opts.as });
     // An agent inside WSL leaves a command in the background (nohup hb ... &); its shell exits and the relay adopts it,
     // so that command finds the project's relay session, not this one: mark that too (relay callers share it).
-    if (!session.pseudo) markOriented({ pseudo: true }, { project, hb: me, release, actor: opts.as });
+    if (session.pid) markOriented({ pseudo: true }, { project, hb: me, release, actor: opts.as });
     return { session, me, error: marked.error };
   }
 
@@ -234,7 +234,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   // already knows this release); else the mark it last made and the changes since it, or why they cannot be listed.
   function changesPlan() {
     const session = agentSession();
-    if (!session || session.unknown) return null;
+    if (!markable(session)) return null;
     const before = lastMark(readSession(session, project), project);
     if (before?.release === readActive(project).release) return null;
     try { return { before, change: startChanges(project, { since: before?.release ?? null }) }; } catch (e) { return { before, error: e.message.split('\n')[0] }; }
@@ -401,7 +401,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     }
     // The host reads the release state itself; this process forgets its reads before it waits (DH-2324).
     closeCommittedMemo();
-    const child = spawn(process.execPath, [path.join(snapshot, 'bin/hb.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', ...startEnv(), windowsHide: true });
+    const env = { ...process.env, [REMINDED_BY]: String(process.pid) };
+    const child = spawn(process.execPath, [path.join(snapshot, 'bin/hb.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', env, ...startEnv(env), windowsHide: true });
     const handlers = new Map();
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', ...(process.platform === 'win32' ? ['SIGBREAK'] : [])]) {
       const forward = () => { if (!child.killed) child.kill(signal); };
@@ -1540,9 +1541,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         else console.log(`${versionLine(builderIdentity())}; ${originLine(origin)}${origin.warning ? `\nwarning: ${origin.warning}` : ''}\n${message}\n${modelPlanLines(project).join('\n')}`);
         if (opts.as) {
           const session = agentSession();
-          if (session && !session.unknown) {
+          if (markable(session)) {
             const mark = markOriented(session, { project, hb: hbId(thisHb()), release, actor: opts.as });
-            if (!session.pseudo) markOriented({ pseudo: true }, { project, hb: hbId(thisHb()), release, actor: opts.as });
+            if (session.pid) markOriented({ pseudo: true }, { project, hb: hbId(thisHb()), release, actor: opts.as });
             if (mark.error) toStderr(`hb cannot record orientation: ${mark.error}`);
           }
         }

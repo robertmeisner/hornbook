@@ -275,7 +275,10 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
 // --- gate 2: orientation per agent session ---
 
 const dirOf = (env) => path.join(storeDir(env), 'sessions');
-const fileOf = (session, project, env) => path.join(dirOf(env), session.pseudo ? `pseudo-${sha256(projectKey(project)).slice(0, 24)}.json` : `${session.pid}-${session.start}.json`);
+const fileOf = (session, project, env) => path.join(dirOf(env), session.chat ? `chat-${session.chat}.json` : session.pseudo ? `pseudo-${sha256(projectKey(project)).slice(0, 24)}.json` : `${session.pid}-${session.start}.json`);
+
+// Whether hb start can mark this session: a found one, or a chat known by its id where there is no process table.
+export const markable = (session) => !!session && (!session.unknown || !!session.chat);
 
 // The session's record: per project (its git common dir), each release it ran hb start on, with that hb:
 // { projects: { <key>: { <release>: { hb, actor, at } } } }. A session can work in several checkouts of one project at
@@ -300,7 +303,8 @@ export function markOriented(session, { project, hb, release, actor, env = proce
     record.projects = { ...record.projects, [key]: { ...record.projects?.[key], [release]: { hb, actor: actor ?? null, at: now } } };
     fs.mkdirSync(dirOf(env), { recursive: true });
     writeJsonAtomic(fileOf(session, project, env), record);
-    sweep(env);
+    if (session.chat) sweepChats(env, Date.parse(now));
+    else sweep(env);
     return { before, error: null };
   } catch (e) { return { before: null, error: e.message.split('\n')[0] }; }
 }
@@ -331,6 +335,14 @@ function sweep(env) {
     const m = /^(\d+)-(\d+)\.json$/.exec(name);
     if (!m) continue;
     if (!alive(m[1], m[2], env)) try { fs.rmSync(path.join(dirOf(env), name), { force: true }); } catch { /* another sweep took it */ }
+  }
+}
+
+// Nothing shows when a chat known by its id ends, so its record goes 30 days after its last hb start.
+function sweepChats(env, now) {
+  for (const name of fs.readdirSync(dirOf(env)).filter((n) => /^chat-[0-9a-f]+\.json$/.test(n))) {
+    const file = path.join(dirOf(env), name);
+    try { if (now - fs.statSync(file).mtimeMs > 30 * 24 * 3600 * 1000) fs.rmSync(file, { force: true }); } catch { /* another sweep took it */ }
   }
 }
 
@@ -409,6 +421,10 @@ export function readsOnly(cmd, args, opts = {}) {
 export const activatedAt = (active) => (Array.isArray(active?.history) ? active.history : [])
   .filter((h) => h?.release === active.release && typeof h?.at === 'string').map((h) => h.at).sort().at(-1) || null;
 
+// Set by an hb that passes its command on to the active release's own copy, to its own process id: that copy, its child,
+// does not repeat the notice; a later command that inherits the variable has another parent.
+export const REMINDED_BY = 'HB_REMINDED_BY';
+
 // The check every command of an agent session makes. Returns { state, lines, refuse }: nothing to say when the session
 // is oriented on this hb and release, or not an agent's, or a workflow step's. A pair counts only when it was marked
 // after the release's last activation (activated): after a rollback to a release the session knew, it learnt newer
@@ -421,14 +437,14 @@ export function orientation({ project, release, hb, reads, as, activated = null,
     '  3. hb guide (or the hb-guide skill): how the harness works now',
     '  4. the skill of each role you hold, again (hb start names them)',
   ];
-  if (session.unknown) {
-    // Without a process tree there is no session to remember: the notice is said, nothing is refused.
-    return { state: 'unknown', lines: reads ? [] : [`hb: this hb cannot tell which agent session calls it here; if you have not run hb start --as <you> on ${release} with hb ${hb}, do it now`] };
-  }
-  const record = readSession(session, project, env);
+  const record = markable(session) ? readSession(session, project, env) : { projects: {} };
   const here = record.projects?.[projectKey(project)]?.[release];
   const stale = !!activated && String(here?.at ?? '') < activated;
   if (here?.hb === hb && !stale) return { state: 'oriented', lines: [] };
+  if (session.unknown) {
+    // Without a process tree the notice is said and nothing is refused. An hb that passed this command on has asked already.
+    return { state: 'unknown', lines: reads || env[REMINDED_BY] === String(process.ppid) ? [] : [`hb: this hb cannot tell which agent session calls it here; if you have not run hb start --as <you> on ${release} with hb ${hb}, do it now`] };
+  }
   const mark = here ?? lastMark(record, project);
   const why = here?.hb === hb ? `${release} was made active again, by a rollback or an activation, after this session's hb start on it`
     : here ? `hb changed from ${here.hb}`

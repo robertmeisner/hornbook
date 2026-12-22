@@ -864,12 +864,17 @@ export function decides(model, id, actor, roles, verb) {
   throw refuse(`${actor.id} may not ${verb} ${id}; only ${who.join(' or ')} or a delegate ${who.length > 1 ? 'either' : 'it'} recorded may`);
 }
 
-export function chatWords(opts) {
-  const given = ['person', 'words', 'source'].filter((k) => opts[k] !== undefined);
+// With `summary`, for a command that also takes the recorder's own account in place of the words (DH-2618), the result
+// carries whichever of the two was given; the command checks it against the project's keepQuotes.
+export function chatWords(opts, { summary = false } = {}) {
+  const form = summary && opts.summary !== undefined ? 'summary' : 'words';
+  if (form === 'summary' && opts.words !== undefined) throw refuse('give --words or --summary, never both; nothing recorded');
+  const given = ['person', form, 'source'].filter((k) => opts[k] !== undefined);
   if (!given.length) return null;
-  if (given.length < 3 || given.some((k) => typeof opts[k] !== 'string' || !opts[k].trim())) throw refuse('a person\'s decision from the chat needs --person human:<name>, --words "<their exact words>" and --source "<where and when they said them>" together, none blank; nothing recorded');
+  if (given.length < 3 || given.some((k) => typeof opts[k] !== 'string' || !opts[k].trim())) throw refuse('a person\'s decision from the chat needs --person human:<name>, --words "<their exact words>" and --source "<where and when they said them>" together, none blank'
+    + `${summary ? ' (with keepQuotes false, --summary "<your account of the decision>" in place of --words)' : ''}; nothing recorded`);
   if (!/^human:\S+$/.test(opts.person)) throw refuse(`--person ${opts.person} is not a person: name them as human:<name>; nothing recorded`);
-  return { person: opts.person, words: opts.words, source: opts.source };
+  return { person: opts.person, [form]: opts[form], source: opts.source };
 }
 
 // The two limits on a recorded person's decision, checked before anything is written: (a) the recording agent holds the

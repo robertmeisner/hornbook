@@ -1,8 +1,11 @@
 // Explicit human appointments, recorded by the recipient under its own identity.
-// The words and source are inspectable evidence, not a signature or an identity service.
+// The words (or, in a project that keeps no quotations, the recipient's summary; DH-2618) and source are inspectable
+// evidence, not a signature or an identity service.
 import { canonical, sha256 } from './format.mjs';
 
 export const HANDOVER_ROLES = ['po', 'owner', 'coordinator', 'implementer'];
+// The stored type of a handover that rests on a summary. A model entry of it reads as a handover (see receiptEntry).
+export const SUMMARY_HANDOVER = 'handover-summary';
 const text = (x) => typeof x === 'string' && !!x.trim();
 const actor = (x) => typeof x === 'string' && /^[a-z]+:[^\s*,]+$/.test(x);
 const taskId = (x) => typeof x === 'string' && /^[A-Za-z][A-Za-z0-9_-]*-\d+$/.test(x);
@@ -31,20 +34,23 @@ function idList(xs) {
   return m;
 }
 
+// What the authorization rests on: the owner's exact `words`, or the recipient's `summary` of the decision.
+export const authorizationForm = (a) => (a.summary === undefined ? 'words' : 'summary');
+
 export function authorizationProblems(a) {
   if (!a || typeof a !== 'object' || Array.isArray(a)) return ['authorization must be an object'];
   const problems = [];
-  if (Object.keys(a).some((key) => !['owner', 'delegate', 'roles', 'tasks', 'words', 'source'].includes(key))) problems.push('authorization has unknown fields');
+  if (Object.keys(a).some((key) => !['owner', 'delegate', 'roles', 'tasks', 'words', 'summary', 'source'].includes(key))) problems.push('authorization has unknown fields');
   if (!actor(a.owner) || !a.owner.startsWith('human:')) problems.push('authorization owner must name a human');
   if (!actor(a.delegate) || ['human', 'pool'].includes(a.delegate.split(':')[0])) problems.push('authorization delegate must name one agent');
   if (!Array.isArray(a.roles) || !a.roles.length || !unique(a.roles) || a.roles.some((r) => !HANDOVER_ROLES.includes(r))) problems.push('authorization roles must be a nonempty unique list of po, owner, coordinator or implementer');
   const tasks = idList(a.tasks);
   if (!tasks || !a.tasks.length || !tasks.unique || !(a.tasks.length === 1 && a.tasks[0] === '*') && !tasks.ids) problems.push('authorization tasks must be an explicit task list or ["*"]');
-  if (!text(a.words) || !text(a.source)) problems.push('authorization needs the human owner words and source');
+  if ((a.words === undefined) === (a.summary === undefined) || !text(a[authorizationForm(a)]) || !text(a.source)) problems.push('authorization needs its source and one of words (the human owner\'s own) or summary (your account of what the owner decided), never both');
   return problems;
 }
 
-export const authorizationStatement = (a) => sha256(canonical({ owner: a.owner, delegate: a.delegate, words: a.words.trim(), source: a.source.trim() }));
+export const authorizationStatement = (a) => sha256(canonical({ owner: a.owner, delegate: a.delegate, [authorizationForm(a)]: a[authorizationForm(a)].trim(), source: a.source.trim() }));
 // The hash of canonical({ statement, roles, tasks, requested }), built from the lists' remembered sorted forms and kept per
 // distinct authorization and selectors; each receipt's own request is still compared with it (DH-1323).
 export const handoverRequest = (authorization, requested) => {
@@ -59,6 +65,8 @@ export const handoverRequest = (authorization, requested) => {
 
 export function handoverProblems(r) {
   const problems = authorizationProblems(r.authorization);
+  // Each form has its own stored type, so an older hb never reads a summary as the owner's words.
+  if (!problems.length && (authorizationForm(r.authorization) === 'summary') !== ((r.storedType ?? r.type) === SUMMARY_HANDOVER)) problems.push(`a ${SUMMARY_HANDOVER} receipt carries a summary, and a handover receipt the owner's words`);
   const selection = r.selection, tasks = idList(selection?.tasks), requested = idList(selection?.requested);
   if (!taskId(r.task) || r.scope !== r.task) problems.push('handover must be bound to one task');
   if (!selection || !/^[0-9a-f]{40,64}$/.test(selection.ledger ?? '') || !tasks || !selection.tasks.length || !tasks.unique || !tasks.ids || !tasks.set.has(r.task)) problems.push('handover needs a frozen task selection and ledger revision');

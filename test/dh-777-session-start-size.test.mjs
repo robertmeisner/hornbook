@@ -287,7 +287,7 @@ test('DH-2581 criterion 1: a build one byte over the budget prints one warning w
   assert.equal(planOf(release).omitted, 1);
   assert.equal(warn.mock.callCount(), 1, 'exactly one warning');
   const [text] = warn.mock.calls[0].arguments;
-  for (const part of ['8,501 bytes', '8,500-byte', 'last 1 of 3 ', 'lines hb adds itself', 'shorten policy.append', 'move rules into AGENTS.md, which CLAUDE.md loads', 'hb build --dry-run', 'hb apply', 'hb upgrade']) assert.ok(text.includes(part), `${part}: ${text}`);
+  for (const part of ['8,501 bytes', '8,500-byte', 'last 1 of 3 ', 'lines hb adds itself', 'shorten policy.append', 'move rules into AGENTS.md, which CLAUDE.md loads', 'hb build --dry-run', 'hb update', 'hb apply', 'hb upgrade']) assert.ok(text.includes(part), `${part}: ${text}`);
   for (const rule of ['Sentinel', 'aaaa', 'One: first', 'Three: third']) assert.ok(!text.includes(rule), `${rule}: ${text}`);
 });
 
@@ -305,4 +305,15 @@ test('DH-2581 criterion 2: an exact fit, a build for Codex alone and a recovery 
   const recovered = await buildRelease(project, { outDir: path.join(tmp, 'recovery-over'), recovery: true });
   assert.equal(planOf(recovered).omitted, 1, 'the rebuilt release does leave a rule out');
   assert.equal(warn.mock.callCount(), 0);
+});
+
+// The shipped part grows with releases, so a page that states its size, or the room beside it, promises too much sooner or later.
+test('DH-2631 criterion 1: the pages about startup rules state only the fixed limits and name the look before an upgrade', () => {
+  const fixed = ['10,000 characters', '2,000-character', '8,500 bytes'];
+  for (const page of ['docs/guide/customising.md', 'docs/guide/overview.md', 'docs/readme-reference.md']) {
+    const lines = read(path.join(ROOT, page)).split('\n').filter((line) => line.includes('policy.append'));
+    const sizes = lines.flatMap((line) => line.match(/\d[\d,.]*[- ](?:character|byte|KB)s?/g) ?? []);
+    assert.deepEqual(sizes.filter((size) => !fixed.includes(size)), [], `${page} states a size that changes with releases`);
+    assert.ok(lines.some((line) => ['8,500 bytes', '`hb build --dry-run`', '`hb update`'].every((part) => line.includes(part))), `${page} names the shared limit and both commands`);
+  }
 });

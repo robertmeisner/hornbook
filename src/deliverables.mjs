@@ -31,7 +31,7 @@ function mainCheckout(project) {
 const previewPath = (p) => typeof p === 'string' && relative(p)
   && path.posix.normalize(p.replaceAll('\\', '/')).split('/')[0].toLowerCase() !== REFERENCES;
 
-// [{ path, source, preview? }], or null when the declaration is malformed.
+// [{ path, source, preview? }], empty when it lists nothing, or null when the declaration is malformed.
 function entriesOf(text) {
   let d;
   try { d = JSON.parse(text); } catch { return null; }
@@ -43,7 +43,7 @@ function entriesOf(text) {
     ? new Set(d.previews) : new Set();
   const entries = files.map(p => ({ path: p, source: 'artifact', preview: previews.has(p) }));
   for (const p of list('project')) entries.push({ path: p, source: 'project' });
-  return entries.length ? entries : null;
+  return entries;
 }
 
 const relative = (p) => p !== '' && !p.includes('\0') && !path.isAbsolute(p) && !path.win32.isAbsolute(p) && !p.split(/[\\/]/).includes('..');
@@ -136,8 +136,10 @@ export function preserveDeliverables(record, { project = record?.workingPath } =
     if (!record.artifacts || !exists(record.artifacts)) return result(prior);
     const declaration = path.join(record.artifacts, DECLARATION);
     if (!lstat(declaration)) return null;
-    ignoreFolder(checkout);
     const entries = lstat(declaration).isFile() ? entriesOf(fs.readFileSync(declaration, 'utf8')) : null;
+    // Nothing to keep writes nothing, unless an earlier check left a manifest to replace.
+    if (entries?.length === 0 && !lstat(file)) return { run: runId, task, status: 'complete', items: [], manifest: null };
+    ignoreFolder(checkout);
     const ctx = { run: runId, checkout, dir, artifacts: record.artifacts, ref: record.provenance?.branch ?? null, prior: Array.isArray(prior?.items) ? prior.items : [] };
     const items = entries ? entries.map((e) => itemOf(e, ctx))
       : [{ path: DECLARATION, source: 'artifact', status: 'unsafe', location: null, sha256: null, recovery: RECOVERY.unsafe() }];

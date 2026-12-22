@@ -112,6 +112,18 @@ async function loadInClaude(dir, release, runCommand) {
   }
 }
 
+const WARNED = /\bWARN(ING)?\b/;
+
+// The engine's report on each workflow from its --json answer. An answer that cannot be read, or that failed or warned
+// without saying which workflow it is about, reports on none.
+function workflowReports(res) {
+  let reports;
+  try { reports = JSON.parse(res.stdout).results; } catch { return []; }
+  if (!Array.isArray(reports) || !reports.every((r) => typeof r?.valid === 'boolean' && Array.isArray(r.issues))) return [];
+  if (WARNED.test(res.stderr) || (!res.ok && reports.every((r) => r.valid))) return [];
+  return reports;
+}
+
 // Validates a candidate in a disposable project, so the active harness is never involved. The checks after install
 // do not depend on each other, so they run PARALLEL at a time and report in their fixed order.
 export async function validateRelease(releaseDir, runCommand = runAsync) {
@@ -160,41 +172,57 @@ export async function validateRelease(releaseDir, runCommand = runAsync) {
       else if (toolInstalled('archon', release.tools.archon)) {
         seedProviders(release, archonDir, profiles);
         const bin = toolPath('archon', release.tools.archon);
-        const validateWorkflow = async (name, label, cwd) => {
-          // --workflow-source: without it the engine also loads its bundled workflows, which hb never uses, on every check.
-          const res = await runCommand(bin, ['validate', 'workflows', name, '--cwd', cwd, '--workflow-source', cwd], { allowFail: true, env: archonEnvironment });
-          const clean = res.ok && !/\bWARN(ING)?\b/.test(res.stdout + res.stderr);
-          return result(`archon validate ${label}`, clean, clean ? '' : res.stdout + res.stderr);
-        };
-        for (const workflow of Object.keys(release.gates)) checks.push(() => validateWorkflow(workflow, workflow, dir));
-        // A worker owns the entire copy until its command settles. Queued variants hold only metadata.
-        for (const profile of profiles?.profiles ?? []) {
-          for (const [workflow, hash] of Object.entries(profile.variants ?? {})) {
-            const label = `${profile.id}/${workflow}`;
-            checks.push(async () => {
-              let copy;
+        // --workflow-source: without it the engine also loads its bundled workflows, which hb never uses, on every check.
+        const engine = (cwd, before, after = []) => runCommand(bin, ['validate', 'workflows', ...before, '--cwd', cwd, '--workflow-source', cwd, ...after], { allowFail: true, env: archonEnvironment });
+        // One call answers for all the workflows. One it gives no report on is checked alone, after the calls for all.
+        const checkAll = (workflows, prefix, within) => workflows.length && checks.push(async () => {
+          let reports = [];
+          try { reports = workflowReports(await within(workflows, (cwd) => engine(cwd, [], ['--json']))); } catch { /* the check alone names what failed */ }
+          return workflows.map((workflow) => {
+            const name = `archon validate ${prefix}${workflow}`;
+            const own = reports.filter((r) => r.workflowName === workflow);
+            if (own.length) {
+              const issues = own.flatMap((r) => r.issues.map((i) => `${String(i?.level).toUpperCase()} [${i?.field}] ${i?.message}`));
+              const valid = own.every((r) => r.valid);
+              return result(name, valid && !issues.length, issues.join('\n') || (valid ? '' : 'the engine calls it invalid'));
+            }
+            return async () => {
               try {
-                copy = fs.mkdtempSync(path.join(tmp, 'hb-validate-variant-'));
-                fs.cpSync(dir, copy, { recursive: true });
+                const res = await within([workflow], (cwd) => engine(cwd, [workflow]));
+                const clean = res.ok && !WARNED.test(res.stdout + res.stderr);
+                return result(name, clean, clean ? '' : res.stdout + res.stderr);
+              } catch (err) { return result(name, false, err.message); }
+            };
+          });
+        });
+        checkAll(Object.keys(release.gates), '', (_, check) => check(dir));
+        // A worker owns the entire copy until its command settles. Queued profiles hold only metadata.
+        for (const { id, variants } of profiles?.profiles ?? []) {
+          checkAll(Object.keys(variants ?? {}), `${id}/`, async (workflows, check) => {
+            let copy;
+            try {
+              copy = fs.mkdtempSync(path.join(tmp, 'hb-validate-variant-'));
+              fs.cpSync(dir, copy, { recursive: true });
+              for (const workflow of workflows) {
                 const target = path.join(copy, workflowLayout(copy).installed, workflow, `${workflow}.yaml`);
                 fs.accessSync(target);
-                fs.copyFileSync(path.join(releaseDir, 'provider-profiles', profile.id, `${workflow}.yaml`), target);
-                if (hashFile(target) !== hash) throw new Error('variant differs from its recorded bytes');
-                return await validateWorkflow(workflow, label, copy);
-              } catch (err) {
-                return result(`archon validate ${label}`, false, err.message);
-              } finally {
-                if (copy) fs.rmSync(copy, { recursive: true, force: true });
+                fs.copyFileSync(path.join(releaseDir, 'provider-profiles', id, `${workflow}.yaml`), target);
+                if (hashFile(target) !== variants[workflow]) throw new Error('variant differs from its recorded bytes');
               }
-            });
-          }
+              return await check(copy);
+            } finally {
+              if (copy) fs.rmSync(copy, { recursive: true, force: true });
+            }
+          });
         }
       } else fixed('archon validate', false, release.components?.archon?.enabled === false ? ARCHON_DISABLED : 'Archon is not installed; run hb tools');
     } catch (err) {
       // A setup failure is reported where it happened, after the results of the checks before it.
       checks.push(() => { throw err; });
     }
-    for (const { value, error } of await pool(checks)) {
+    // A check gives its result, or a list of results and checks still to run; those run now and keep their place.
+    const settled = (await pool(checks)).flatMap(({ value, error }) => (error ? () => { throw error; } : value));
+    for (const { value, error } of await pool(settled.map((r) => (typeof r === 'function' ? r : () => r)))) {
       if (error) throw error;
       results.push(value);
     }

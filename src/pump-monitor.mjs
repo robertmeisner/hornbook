@@ -19,6 +19,7 @@ import { readActive } from './project.mjs';
 import { appendEvent } from './project-events.mjs';
 import { sourceCheckout } from './source-release.mjs';
 import { projectSocket } from './local-socket.mjs';
+import { endedReasonNow } from './pump-route.mjs';
 import { monitorDir, monitorPath, primaryOf, pumpLockAddress } from './pump-status.mjs';
 import { runAsync } from './util.mjs';
 
@@ -44,9 +45,13 @@ const age = (iso, now) => now - Date.parse(iso);
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 const minutes = (ms) => Math.round(ms / MINUTE);
 
-// The pump status file: the parsed object, null when there is none, or an Error when it cannot be read or parsed.
+// The pump status file: the parsed object, null when there is none, or an Error when it cannot be read or parsed. The
+// reason of a stop over a private route names only the runs still open now (DH-2639).
 export function readStatusFile(project) {
-  try { return JSON.parse(fs.readFileSync(path.join(monitorPath(project), 'pump-status.json'), 'utf8')); } catch (e) {
+  try {
+    const status = JSON.parse(fs.readFileSync(path.join(monitorPath(project), 'pump-status.json'), 'utf8'));
+    return typeof status?.endedReason === 'string' ? { ...status, endedReason: endedReasonNow(project, status.endedReason) } : status;
+  } catch (e) {
     return e.code === 'ENOENT' ? null : new Error(`the pump status file is unreadable (${String(e.message).split('\n')[0]})`);
   }
 }

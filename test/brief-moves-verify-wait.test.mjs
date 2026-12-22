@@ -52,6 +52,12 @@ test('flow facts: oldestVerify names the task whose newest review, recheck or ad
   assert.equal(flowFacts(rows, [{ id: 'DH-2', stage: 'REVIEW', condition: null, children: [] }], NOW).oldestVerify, null);
 });
 
+test('move: on a private workflow route landing is by hand, so hb pump --land is not suggested (DH-2616)', () => {
+  const [first] = rankMoves(parts({ pump: read('idle'), privateRoute: true }), { age });
+  assert.equal(first.command, 'hb lane prep DH-2 DH-3');
+  assert.doesNotMatch(first.reason, /hb pump --land/);
+});
+
 test('move: a working or idle pump that does not land and a 3-hour wait put landing first', () => {
   for (const state of ['idle', 'working']) {
     const moves = rankMoves(parts({ pump: read(state) }), { age });

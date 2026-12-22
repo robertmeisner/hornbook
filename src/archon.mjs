@@ -2876,9 +2876,9 @@ function taskSizeClass(project, task) {
 // HB_INTEGRATION_BRANCH is kept when hb run knows no task integration branch, so a --task-less run can be pointed at
 // one; `plain` stays for hb's own queries. HB_WORKFLOW_REFS names the tracking-ref prefix of a private workflow route,
 // where a step reads the ledger, task and integration branches; it is never inherited, so a step on the origin route
-// reads refs/remotes/origin as before.
+// reads refs/remotes/origin as before. HB_PUMP_ROUTE binds the pump's own commands, not a run's steps (DH-2616).
 export function runChildEnv(env, origin, integration, refs, bin) {
-  const { HB_STEP_BOUNDARY_SELECTION: _protectedInput, HB_WORKFLOW_REFS: _inherited, HB_ARCHON: _inheritedArchon, ...ordinary } = env;
+  const { HB_STEP_BOUNDARY_SELECTION: _protectedInput, HB_WORKFLOW_REFS: _inherited, HB_ARCHON: _inheritedArchon, HB_PUMP_ROUTE: _pumpRoute, ...ordinary } = env;
   return { ...ordinary, HB_READONLY: origin, HB_CLI: path.join(builderRoot, 'bin/hb.mjs'), ...(bin && { HB_ARCHON: bin }), ...(integration && { HB_INTEGRATION_BRANCH: integration }), ...(refs && { HB_WORKFLOW_REFS: refs }) };
 }
 

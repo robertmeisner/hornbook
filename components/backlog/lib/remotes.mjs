@@ -257,13 +257,28 @@ export function guardWorkflowWrite({ manifestError }) {
 // a private workflow route; code without it may ignore workflowRemote and write Hornbook refs to origin.
 export const SPLIT_ROUTING = 1;
 
+// DH-2616: the fixed-route capability, read as text like the marker above. While HB_PUMP_ROUTE holds the key of the
+// private route a pump was admitted on, this code refuses every other route, origin included; older code ignores the key.
+export const FIXED_ROUTE = 1;
+export const ROUTE_CHANGED = 'is not the private workflow route this pump was started on';
+export const NO_FIXED_ROUTE = 'cannot check the private workflow route a pump is bound to';
+
+export function hasFixedRoute(file) {
+  try { return /^export const FIXED_ROUTE = 1;$/m.test(fs.readFileSync(file, 'utf8')); } catch { return false; }
+}
+
+function boundRoute(route) {
+  const key = process.env.HB_PUMP_ROUTE;
+  if (key && route.key !== key) throw refuse(`the current route, ${route.alias}, ${ROUTE_CHANGED}; nothing was sent`);
+  return route;
+}
+
 // Why each command that cannot tell the private workflow remote from public origin stays unavailable on a private route.
 const UNROUTED = {
   clean: 'it deletes run branches and Hornbook refs on origin',
   'uninstall --all': 'it removes Hornbook branches on origin',
   promote: 'it plans a pull request between origin branches, while accepted work is on the private remote; the owner publishes reviewed code by hand',
   release: "the source-builder release pushes the builder's tags and branches to origin",
-  pump: 'it keeps builds and grooms running without checking the route of each one',
   bench: 'benchmark projects keep their own origin',
   probe: 'probes start workflows that are not checked against the route',
   push: 'this push is not bound to the route',
@@ -317,7 +332,7 @@ export function workflowPushRoute(project, git, { route, env = process.env } = {
   guardWorkflowWrite(config);
   if (route && config.alias !== route.alias) throw refuse('the workflow remote changed during the command; retry');
   guardWorkflowRemote(config.alias, 'push', Boolean(route));
-  return route ?? originRoute;
+  return boundRoute(route ?? originRoute);
 }
 
 export function pushWorkflowRefs(project, git, flags, refs, { cwd = project, route, run = git, env } = {}) {
@@ -424,7 +439,7 @@ function configured(cwd, alias, git, resolve) {
 }
 
 export function resolveWorkflowRoute(project, { primary, checkout, alias }, git) {
-  if (alias === 'origin') return originRoute;
+  if (alias === 'origin') return boundRoute(originRoute);
   const routeGit = ask((cwd, args, options) => git(cwd, args, { ...options, env: { ...quietRouteTrace, ...options?.env } }));
   const verify = (cwd) => {
     const endpoints = new Map();
@@ -451,7 +466,7 @@ export function resolveWorkflowRoute(project, { primary, checkout, alias }, git)
   if (checkout !== project && checkout !== primary) check(checkout);
   const key = hash(`${alias}\0${expected.identity}`);
   const prefix = `refs/hb/workflow/${key}`;
-  return {
+  return boundRoute({
     alias, key, primary, prefix,
     ref: (branch) => `${prefix}/${branch}`,
     branch: `hb/ledger/${key}`,
@@ -485,5 +500,5 @@ export function resolveWorkflowRoute(project, { primary, checkout, alias }, git)
         return settled(transfer(cwd, [...args, ...isolated, alias, ...refs], { allowFail: true, config: settings, env }));
       } catch { throw refuse(`Git could not run the bound request to ${this.alias}`); }
     },
-  };
+  });
 }

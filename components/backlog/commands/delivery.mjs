@@ -182,11 +182,12 @@ export default {
   claim(opts) {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
-    let shared = [], restart, mismatches = [], note;
+    let shared = [], restart, mismatches = [], note, receipt;
     const res = write(opts, actor, (model) => {
       // Read first, so an invalid setting fails on any ledger.
       const plan = claimPlan(model, id, actor, parallelSettings(model.hb));
       ({ shared, restart, note } = plan);
+      [[receipt]] = plan.changes;
       mismatches = branchMismatches(model, task(model, id));
       return plan;
     });
@@ -194,7 +195,7 @@ export default {
     for (const m of mismatches) out('stderr', `warning: ${mismatchText(m)}\n`);
     restartNote(`hb/task/${id}`, restart);
     sharedNotes(id, shared);
-    print(opts, { id, ledger: res.commit, branch: `hb/task/${id}`, ...(mismatches.length && { mismatches }) }, `${actor.id} claimed ${id} on hb/task/${id}`);
+    print(opts, { id, ledger: res.commit, branch: `hb/task/${id}`, receipt, ...(mismatches.length && { mismatches }) }, `${actor.id} claimed ${id} on hb/task/${id}`);
     printNext(opts, [id], actor, res.after);
   },
 

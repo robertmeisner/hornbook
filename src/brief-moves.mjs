@@ -12,6 +12,13 @@ const laneSize = (setting) => (Number.isInteger(setting) && setting >= 1 && sett
 const entries = (part) => (Array.isArray(part) ? part : Array.isArray(part?.entries) ? part.entries : []);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+// The pump commands a private route supports, and the landing steps that stay with the coordinator there.
+export const privatePump = (alias, actor = '<host:name>') => ({
+  route: alias, command: `hb pump --as ${actor} --detach`, once: `hb pump --as ${actor} --once`,
+  landing: ['hb lane prep <tasks>', 'hb lane check', `hb lane land --as ${actor}`],
+});
+export const privatePumpLine = (p) => `pump on the private route ${p.route}: ${p.command} keeps builds and grooms going up to its cycle limit; ${p.once} tries one cycle; landing is by hand: ${p.landing.join(', then ')}`;
+
 // The tasks at VERIFY the pump's lane takes (DH-1665): highest priority first, ledger order within a priority, paused
 // tasks and parents skipped, up to the lane size.
 export function landingBatch(tasks, size) {
@@ -41,7 +48,7 @@ const approvalCommand = (id, you) => (you?.next?.task === id && you.next.lines?.
 // split (DH-1909), fast-lane offers (DH-2401), tasks waiting only for PO approval, then READY builds; while a pump starts builds (`pump`,
 // briefMonitor's read), the build move says the pump starts them and offers the watch (DH-1919).
 // `age(since)` says how long a run or task waits, or null.
-export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, you, as, pump, launchBlock } = {}, { age = () => null } = {}) {
+export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, you, as, pump, launchBlock, privateRoute = false } = {}, { age = () => null } = {}) {
   const who = as ?? '<you>';
   const moves = [];
   // DH-2197: while the pump's workflow plugin refusal is the newest launch outcome, nothing else can start.
@@ -74,7 +81,7 @@ export function rankMoves({ flow, toRecord, backlog, tasks, lane, laneSetting, y
     const waited = age(since);
     if (ids.length) {
       moves.push({ action: `land ${plural(ids.length, 'task')} at VERIFY in one lane`,
-        reason: `${flow.oldestVerify.task} has waited ${waited ?? since} at VERIFY and the pump is ${pump.pump.state} without landing; hb pump --land lands such tasks itself`,
+        reason: `${flow.oldestVerify.task} has waited ${waited ?? since} at VERIFY and the pump is ${pump.pump.state} without landing${privateRoute ? '' : '; hb pump --land lands such tasks itself'}`,
         command: `hb lane prep ${ids.join(' ')}` });
     }
   }

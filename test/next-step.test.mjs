@@ -271,14 +271,15 @@ test('the start screen sends a coordinator with two tasks at VERIFY to one lane'
   assert.doesNotMatch(out, /also yours/);
 });
 
-test('a write ends with its next step in text, and its --json output is as it was', () => {
+test('a write ends with its next step in text, and its --json output holds only the write', () => {
   const { project } = fixtures.ready();
   const res = run(project, ['claim', 'DH-1'], { as: 'codex:w1' });
   assert.equal(res.status, 0, res.stderr);
   assert.equal(res.stdout, 'codex:w1 claimed DH-1 on hb/task/DH-1\nnext: hb run hornbook-task --task DH-1 --as codex:w1\nnext: hb run --wait <the run id it printed> --as codex:w1\n');
   const other = fixtures.ready().project;
   const json = JSON.parse(run(other, ['claim', 'DH-1', '--json'], { as: 'codex:w1' }).stdout);
-  assert.deepEqual(Object.keys(json), ['id', 'ledger', 'branch']);
+  assert.deepEqual(Object.keys(json), ['id', 'ledger', 'branch', 'receipt']);
+  assert.match(json.receipt, /^receipts\/DH-1\/\S+-claim\S*\.json$/);
   assert.equal(run(other, ['next-step', 'DH-1'], { as: 'codex:w1' }).stdout, 'next: hb run hornbook-task --task DH-1 --as codex:w1\nnext: hb run --wait <the run id it printed> --as codex:w1\n');
 });
 

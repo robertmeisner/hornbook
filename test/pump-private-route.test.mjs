@@ -419,4 +419,26 @@ test('a stop names the runs whose results are held back', async (t) => {
   const after = await places(next());
   for (const line of after) assert.doesNotMatch(line, /SHOP-|Runs of/);
   assert.match(after[2], /It left no task unfinished/);
+
+  // A real build is open as the route changes. A check of it there is refused, though it writes a verdict line.
+  setUrl(s, s.privateRepo);
+  s.hold();
+  const id = /build of SHOP-1 started: run (\S+)/.exec(ok(await pump(s, '--once', '--builds', '1', '--grooms', '0', '--profile', 'work')).stdout)?.[1];
+  runs = [{ ...build(1, 'running'), id }];
+  await inProcess(2, () => setUrl(s, s.other));
+  s.go();
+  await s.ended();
+  s.keptBack(1);
+  const db = path.join(s.archon.state, 'db.json'); // the stand-in Archon leaves out the end time the real one gives
+  const kept = JSON.parse(fs.readFileSync(db, 'utf8'));
+  kept.details[id].completed_at = new Date().toISOString();
+  fs.writeFileSync(db, JSON.stringify(kept));
+  const check = async () => { const r = await run(s, 'run', '--check', id, '--as', COORD, '--json'); s.untouched(r); return JSON.parse(r.stdout).recorded; };
+  assert.match((await check()).refused, /nothing was delivered or recorded/);
+  assert.ok(journalLines(s.project).some((r) => r.run === id && r.verdict && r.at), 'the refused check wrote a verdict line');
+  for (const line of await places(next())) assert.match(line, /Runs of SHOP-1 are still open/);
+  setUrl(s, s.privateRepo);
+  const recorded = await check();
+  assert.equal(recorded.refused, undefined, JSON.stringify(recorded));
+  for (const line of await places()) assert.doesNotMatch(line, /SHOP-|Runs of/);
 });

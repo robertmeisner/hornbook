@@ -3290,7 +3290,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // before any message file, delivery line or workflow run; a refusal deletes nothing.
   const disk = launch || !noWorktree ? diskCheck(releasePath(project, release.id), path.join(plain.ARCHON_HOME, 'workspaces')) : null;
   if (disk && !disk.ok) throw new Error(`${disk.line}; nothing launched`);
-  const estimateLines = launchEstimateLines(project, release, workflow, { task, deepseek, limits });
+  const estimateLines = launchEstimateLines(project, { ...release, archon: archonForRun }, workflow, { task, deepseek, limits });
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point. A private route pins the base's private tip.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]

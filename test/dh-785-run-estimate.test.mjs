@@ -122,6 +122,12 @@ test('DH-2569: a model-free integration of an expensive task class says it uses 
   assert.match(first[1], /^estimate: task class [A-Z]+ about 1m per task, about \$200\.00 per task over all its runs, not this run \(/);
   assert.equal(first[2], free);
   assert.deepEqual(forTask(null, INTEGRATE), ['estimate: no estimate is available for this release; original evidence is unavailable', free]);
+  // An integration whose release or profile maps a model step is not model-free, so its own mean counts again.
+  later();
+  const mapped = { estimate: { ...est, workflows: { [INTEGRATE]: { runs: 3, seconds: 120, usd: 20 } } }, archon: { models: { [INTEGRATE]: { repair: { provider: 'claude' } } } } };
+  const lines = launchEstimateLines(p, mapped, INTEGRATE, { deepseek: false, limits: LIMITS });
+  assert.equal(lines.some((l) => l.includes('uses no model')), false, lines.join('\n'));
+  assert.match(lines.at(-1), /about \$20\.00, 67% of the \$30 run limit/);
 });
 
 test('DH-2569: only the mean of the workflow itself reaches the share, never the task class mean', () => {

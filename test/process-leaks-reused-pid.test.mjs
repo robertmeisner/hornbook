@@ -52,11 +52,12 @@ async function withoutStartTimes(fn) {
 test('a program that took over the number of an ended test process is not a leak and is left alone', {
   skip: process.platform === 'darwin' && 'macOS already compares the start time ps shows, tested in process-leaks.test.mjs',
 }, async (t) => {
-  const { dir, child, rewrite } = await recorded(t);
+  const { dir, child, entry, rewrite } = await recorded(t);
   await child.end();
   const other = await running(t, '');
   // No test can make the system reuse a number, so the ended process's record gets the number of a program started later.
-  rewrite({ pid: other.pid });
+  // It is also made a second older: Linux shows start times in steps of 10 ms, and the two processes start closer than that.
+  rewrite({ pid: other.pid, madeAt: entry.madeAt - 1000 });
   assert.deepEqual(await collectLeaks(dir), []);
   assert.ok(other.runs(), 'the other program is never signalled');
   const [leak] = await withoutStartTimes(() => collectLeaks(dir));

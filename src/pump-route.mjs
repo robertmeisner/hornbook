@@ -9,6 +9,7 @@ import { journalLines, settledRunLine } from './archon.mjs';
 import { privatePump } from './brief-moves.mjs';
 import { statePath } from './names.mjs';
 import { monitorDir, monitorPath, primaryOf } from './pump-status.mjs';
+import { readJson } from './util.mjs';
 
 const REFUSED = 'workflowRemote routing refused: ';
 const refuse = (why) => new Error(`${REFUSED}${why}`);
@@ -28,19 +29,23 @@ function readRecord(file) {
   throw refuse(`the record of the route hb pump last ran on cannot be read (${file}). Nothing was started. Restore it, or remove it once you know that no build from another route is left`);
 }
 
-// Map(run id -> the time (ms) its result was last recorded), from the journals of this and the primary checkout. A retired
-// run stays settled. Unreadable journals prove nothing recorded.
-function settledTimes(project) {
-  const out = new Map();
+// A refused recording writes its verdict line too, and marks the run's own record unfinished until a later check records it.
+const refusedRecording = (row) => {
+  try { return Boolean(row.artifacts && readJson(path.join(row.artifacts, 'run-record.json'), null)?.unfinished); } catch { return true; }
+};
+// The held runs without a recorded result, from the journals of this and the primary checkout. A retired run stays
+// settled. Unreadable journals prove nothing recorded.
+function stillHeld(project, held) {
+  if (!held.length) return held;
+  const open = new Map(held.map((h) => [h.run, h]));
   try {
     for (const row of [...new Set([path.resolve(project), primaryOf(project)])].flatMap(journalLines)) {
-      const settled = settledRunLine(row);
-      if (settled) out.set(row.run, Math.max(out.get(row.run) ?? 0, settled.verdict === 'retired' ? Infinity : Date.parse(row.at) || 0));
+      const h = open.get(row.run), settled = h && settledRunLine(row);
+      if (settled && (settled.verdict === 'retired' || (Date.parse(row.at) >= h.since && !refusedRecording(row)))) open.delete(row.run);
     }
-  } catch { /* every run stays named */ }
-  return out;
+  } catch { return held; }
+  return [...open.values()];
 }
-const stillHeld = (project, held) => { const settled = settledTimes(project); return held.filter((h) => !(settled.get(h.run) >= h.since)); };
 const heldWords = (held) => `Runs of ${[...new Set(held.map((h) => h.task))].sort().join(', ')} are still open: their results are held back until the route is back`;
 // What a pump left: the claimed builds that never started, then the runs whose results are held back.
 const leftWords = (label, none, tasks, held) => [...(tasks.length ? [`${label}: ${tasks.join(', ')}`] : held.length ? [] : [none]), ...(held.length ? [heldWords(held)] : [])].join('. ');

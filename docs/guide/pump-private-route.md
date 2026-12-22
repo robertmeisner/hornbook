@@ -26,7 +26,7 @@ A run that an older hb version started is left alone. The pump names it once, wi
 **Recover.**
 
 1. Put the remote and `workflowRemote` back as they were. `git remote get-url --all hb-private` and `git remote get-url --push --all hb-private` show where it leads; keep credentials out of shared logs.
-2. Start the same pump again, as the same coordinator and from the same checkout. A build that was claimed but not started waits there, and the pump starts it once, at once. It also records the results that were held back; once a result is recorded, its task is no longer named.
+2. Start the same pump again, as the same coordinator and from the same checkout. A build that was claimed but not started waits there, and the pump starts it once, at once. It also records the results that were held back; once a result is recorded, its task is no longer named. If you ran `hb run --check <run-id>` while the route was away, it was refused: run it again now, because the pump does not repeat it.
 3. Do not start the named tasks by hand before that: a run started by hand is not held to the route.
 
 Until the route is back, a new pump refuses and names every unfinished task and, apart, every task whose run is still open, also when `workflowRemote` was removed and `origin` would be used.

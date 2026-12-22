@@ -411,7 +411,7 @@ test('profile validation: each variant sees its own bytes while other validation
   const calls = [];
   let inFlight = 0;
   const runCommand = async (cmd, args) => {
-    if (cmd !== bin) return { ok: true, status: 0, stdout: '', stderr: '' };
+    if (cmd !== bin || args.includes('--json')) return { ok: true, status: 0, stdout: '', stderr: '' };
     const cwd = args[args.indexOf('--cwd') + 1], workflow = args[2];
     const call = { cwd, workflow, start: fs.readFileSync(installed(cwd, workflow), 'utf8') };
     calls.push(call);

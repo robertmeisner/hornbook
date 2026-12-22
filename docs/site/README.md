@@ -46,14 +46,15 @@ The first job may only read the repository. The second may only write to Pages. 
 | When this changes | Update this |
 |---|---|
 | The start message or the commands in the README's Quickstart | "Start with one message", word for word |
-| What `hb init` or `hb apply` writes, downloads or prints | "Start with one message" (number of files, the files in `.codex`, the entry in Codex's own settings, how to save the files) and "What it needs" (Archon, RTK, the disk space and the time of the first setup) |
+| What `hb init` or `hb apply` writes, downloads or prints | "What it changes" (number of files, the files in `.codex`, the entry in Codex's own settings), "Start with one message" (how to commit the files), the list "Know four things before you start" in the README's Quickstart and "What it needs" (Archon, RTK, the disk space and the time of the first setup) |
 | The platforms, Node.js or the coding tools it needs | "What it needs" and the small line under the first button |
 | A new test run on a Mac | "What it needs", the number of failed tests and its link |
 | Who approves, reviews or accepts after a normal setup | The first paragraph, "Your part", "The agents' part" and the limit about the merge |
-| `hb component`, `hb upgrade`, `hb rollback`, `hb clean` or `hb uninstall` | "Add your own rules, skills and workflows", "What it needs" and "Start with one message" |
-| What the agents of a workflow may do, or whether they ask before a command | The limit about the agents' rights, the sentence above the start message, and the paragraph in the README's Quickstart before "To run hb yourself instead, you need" |
-| Spending limits, or how work on a subscription or on Codex counts | The limit about tokens and the same paragraph in the README |
-| Whether `hb upgrade` needs Claude Code | "What it needs" (Agent) and the same paragraph in the README |
+| `hb component`, `hb upgrade`, `hb rollback`, `hb clean` or `hb uninstall` | "Add your own rules, skills and workflows", "What it needs" and "What it changes" (Taking it out) |
+| Whether `hb pump` or `hb monitor` goes on by itself, or which rules hb gives every chat | "What it changes" (Every chat, Taking it out), the limit about closing the chat, and the second point of the README's list |
+| What the agents of a workflow may do, or whether they ask before a command | The limit about the agents' rights, the sentences above the start message, and the second point of the README's list |
+| Spending limits, or how work on a subscription or on Codex counts | The limit about tokens and the third point of the README's list |
+| Whether `hb upgrade` needs Claude Code | "What it needs" (Agent) and the fourth point of the README's list |
 | A heading of the guide that a link points to | The link. `check.py` does not open links to GitHub |
 | The look of `hb ui`, or the steps of `hornbook-task` | The pictures in `img/`, from demo projects only, light and dark, each at most 250 kB |
 | The title or the first sentences of the page | The `og:` lines at the top of `index.html`, `share.html` and `share.png` |

@@ -20,6 +20,9 @@ export function parseStat(stat) {
 function procStat(pid) {
   try { return parseStat(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return null; }
 }
+// The clock a record's time and a start time are compared on, in ms. On Linux it is the one since boot, because setting the
+// time there would move a start time worked out from /proc; Windows keeps the time of day a process started at.
+const clock = () => (LINUX ? Number(process.hrtime.bigint()) / 1e6 : Date.now());
 // Node may still be waiting to deliver the child's exit event. A failed ps alone does not prove exit.
 function macEnded(pid, start) {
   const stat = psStat(pid);
@@ -114,7 +117,7 @@ if (!isMainThread && workerData?.leakGuard) {
     worker.unref();
     const file = path.join(registry, process.pid + '-' + nonce + '.json');
     const psStart = MAC ? psStat(process.pid)?.startTime : undefined;
-    fs.writeFileSync(file, JSON.stringify({ owner, pid: process.pid, nonce, port, psStart }));
+    fs.writeFileSync(file, JSON.stringify({ owner, pid: process.pid, nonce, port, psStart, madeAt: clock() }));
     process.once('exit', () => { try { fs.unlinkSync(file); } catch {} });
   }
 }
@@ -133,7 +136,35 @@ async function recordedLeak(entry) {
   return { ...entry, stopped: !listed() };
 }
 
+// When the process that holds a pid now started, on the clock above; null when that cannot be read, and on macOS, where
+// endpointLeak compares the start time ps shows.
+async function startedAt(pid) {
+  if (LINUX) {
+    const now = procStat(pid);
+    if (!now) return null;
+    // /proc counts from boot in hundredths of a second and includes time asleep, which the clock above leaves out.
+    const { uptime } = await import('node:os');
+    return Number(now.startTime) * 10 - (uptime() * 1000 - clock());
+  }
+  if (process.platform !== 'win32') return null;
+  // The process table shows the start of every process; Get-Process is refused for those of the system.
+  const command = `(Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}' -ErrorAction Stop).CreationDate.ToFileTimeUtc()`;
+  const child = cp.spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 30000 });
+  const shown = await new Promise((resolve) => {
+    let out = '';
+    child.stdout.setEncoding('utf8').on('data', (data) => { out += data; });
+    child.once('error', () => resolve(''));
+    child.once('close', (code) => resolve(code === 0 ? out.trim() : ''));
+  });
+  // A file time counts 100 ns from 1601.
+  return /^\d+$/.test(shown) ? Number(shown) / 1e4 - 11644473600000 : null;
+}
+
 // A process registered with an endpoint: an authenticated process ends itself, so a reused PID is never signalled by the supervisor.
+// When nobody answers, the pid may be another program's by now. macOS tells by the start time ps shows, which the record
+// holds. Windows, and Linux for a record made without /proc, tell by the time of the record: a process that started after
+// it did not make it. That start time is read only here, for a pid that would be reported, because reading it is slow on
+// Windows. Without that proof the process is reported.
 async function endpointLeak(entry, file) {
   const ended = () => !!entry.psStart && macEnded(entry.pid, entry.psStart);
   if (ended()) return null;
@@ -159,12 +190,13 @@ async function endpointLeak(entry, file) {
     return { ...entry, stopped: ended() };
   }
   if (ended()) return null;
-  try {
-    process.kill(entry.pid, 0);
-    return { ...entry, stopped: false };
-  } catch (error) {
-    return error.code === 'EPERM' ? { owner: file, pid: '?', stopped: false } : null;
+  let leak = { ...entry, stopped: false };
+  try { process.kill(entry.pid, 0); } catch (error) {
+    if (error.code !== 'EPERM') return null;
+    leak = { owner: file, pid: '?', stopped: false };
   }
+  const started = await startedAt(entry.pid);
+  return started !== null && started > entry.madeAt ? null : leak;
 }
 
 // The registered processes that still run once the suite has ended, each ended where that is safe.

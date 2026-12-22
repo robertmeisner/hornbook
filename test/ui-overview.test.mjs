@@ -127,8 +127,8 @@ test('/ and /p/<key> land on the Overview: one project on /p/<key>/overview, sev
   assert.match(await read(two.url, '/p/lab/tasks'), /<h1>Tasks<\/h1>/, 'Tasks keeps its route');
 });
 
-// DH-2611: a process that is killed leaves its record with the leak guard (test/process-leaks.mjs), which on Windows then
-// takes the next program given that pid for a leak it cannot stop. The page's processes get a registry of their own here.
+// DH-2611: a process that is killed leaves its record with the leak guard (test/process-leaks.mjs), which off Linux then
+// has to tell it from the next program given that pid. The page's processes get a registry of their own here.
 const FLOW = /^<p>flow \(last 3 days\): started \d+\/day/;
 // The first case starts the page as every other case here does, on start()'s defaults; the others keep its real processes.
 for (const [when, reach, options] of [

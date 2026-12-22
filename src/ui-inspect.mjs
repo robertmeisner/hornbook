@@ -158,8 +158,31 @@ export const SHOTS = [1440, 390].flatMap((width) => ['light', 'dark', 'green'].m
 
 const READING = 'hb ui is still reading the project';
 const MOVED = 'the page moved on while it was being drawn';
-// What the browser answers a command with when the page it was sent to is gone.
-const PAGE_GONE = /Inspected target navigated or closed|Execution context was destroyed|Cannot find default execution context/;
+
+// The browser for one drawing of one tab: every command to the tab fails with MOVED once its page, after it loaded, is
+// replaced by another. The page's own event tells, because the browser answers a command cut off by a move in many ways,
+// or not at all. `off` ends the watch.
+function watchPage(browser) {
+  let session, move;
+  let loaded = false;
+  const moved = new Promise((_, reject) => { move = () => reject(new Error(MOVED)); });
+  moved.catch(() => {});
+  const off = browser.on((m) => {
+    if (!session || m.sessionId !== session) return;
+    if (m.method === 'Page.loadEventFired') loaded = true;
+    else if (loaded && m.method === 'Page.frameNavigated' && !m.params.frame.parentId) move();
+  });
+  const send = async (method, params, sessionId) => {
+    if (!sessionId) return browser.send(method, params);
+    session = sessionId;
+    try { return await Promise.race([browser.send(method, params, sessionId), moved]); } catch (e) {
+      // A failure can arrive before the event of the move that caused it; the new page's first answer comes after it.
+      await Promise.race([browser.send('Runtime.evaluate', { expression: '1' }, sessionId).catch(() => {}), moved]);
+      throw e;
+    }
+  };
+  return { tab: { ...browser, send }, off };
+}
 
 // Draws url in each of the six shots, taps `tap` first when given, saves `<shot>.png` into `out` and returns one row per
 // shot: { shot, width, theme, dataTheme, animations, file, findings }, each finding { shot, rule, element, detail }.
@@ -179,32 +202,31 @@ export async function inspect(browser, url, { out, tap, waitMs = 120000, waiting
     // The stored choice hb ui's theme switch reads (src/ui-shell.mjs), with Green on its light colour scheme.
     const preload = `try{localStorage.setItem('hb-theme',${JSON.stringify(theme)})}catch(e){}`;
     const features = [{ name: 'prefers-color-scheme', value: theme === 'dark' ? 'dark' : 'light' }];
-    const draw = () => withPage(browser, url, { width, features, preload }, async ({ sessionId, evaluate }) => {
-      // One look, so the page cannot change between the two questions; a page still loading here replaced the one opened.
-      const why = await evaluate(`document.querySelector('p.start-loading') ? ${JSON.stringify(READING)} : document.readyState === 'complete' ? null : ${JSON.stringify(MOVED)}`);
-      if (why) return why;
+    const draw = (tab) => withPage(tab, url, { width, features, preload }, async ({ sessionId, evaluate }) => {
+      if (await evaluate("document.querySelector('p.start-loading') !== null")) return READING;
       if (tap) {
         const at = await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(tap)}); if (!el) return null;
           el.scrollIntoView({ block: 'center', inline: 'center' }); const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
         if (!at) throw new Error(`no element matches --tap ${tap} in ${url}`);
         // A phone gets a touch: Input.synthesizeTapGesture gives no click there. A desktop window gets a mouse click.
         if (width <= 480) {
-          for (const type of ['touchStart', 'touchEnd']) await browser.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: at.x, y: at.y }] }, sessionId);
+          for (const type of ['touchStart', 'touchEnd']) await tab.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: at.x, y: at.y }] }, sessionId);
         } else {
-          for (const type of ['mousePressed', 'mouseReleased']) await browser.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 }, sessionId);
+          for (const type of ['mousePressed', 'mouseReleased']) await tab.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 }, sessionId);
         }
         await evaluate(FRAMES);
       }
-      // Each page load has its own time origin, so the picture and the rules are known to be of one page.
-      const origin = await evaluate('performance.timeOrigin');
-      const { data } = await browser.send('Page.captureScreenshot', { format: 'png' }, sessionId);
-      const page = await evaluate(`({ ...(${rules})(), origin: performance.timeOrigin })`);
-      if (page.origin !== origin) return MOVED;
+      const { data } = await tab.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+      // Read before the picture is saved: this answer says the page is still the one in the picture.
+      const page = await evaluate(`(${rules})()`);
       const file = path.join(out, `${shot}.png`);
       fs.writeFileSync(file, Buffer.from(data, 'base64'));
       return { shot, width, theme, dataTheme: page.dataTheme, animations: page.animations, file, findings: page.findings.map((f) => ({ shot, ...f })) };
     });
-    const drawn = () => draw().catch((e) => { if (PAGE_GONE.test(e.message)) return MOVED; throw e; });
+    const drawn = async () => {
+      const { tab, off } = watchPage(browser);
+      try { return await draw(tab); } catch (e) { if (e.message === MOVED) return MOVED; throw e; } finally { off(); }
+    };
     let row;
     while (typeof (row = await drawn()) === 'string') await notDrawn(row);
     rows.push(row);

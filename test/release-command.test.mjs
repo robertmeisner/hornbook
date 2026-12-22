@@ -17,6 +17,9 @@ const nativeEnv = process.env;
 const root = path.resolve(import.meta.dirname, '..');
 const ACTOR = 'claude:test-coordinator';
 let tmp, template, step, hang, count = 0;
+const IDENTITY = { 'user.name': 't', 'user.email': 't@t' };
+// Clone arguments that write the identity into the new repository's own configuration, with no Git command per setting.
+const AS_TESTER = Object.entries(IDENTITY).flatMap(([key, value]) => ['-c', `${key}=${value}`]);
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim();
 const read = (p, f) => fs.readFileSync(path.join(p, f), 'utf8');
 const json = (p, f) => JSON.parse(read(p, f));
@@ -47,7 +50,7 @@ before(async () => {
   });
   writeJson(work, 'package-lock.json', { version: '0.1.0', packages: { '': { version: '0.1.0' } } });
   git(work, 'init', '-q', '-b', 'main');
-  git(work, 'config', 'user.email', 't@t'); git(work, 'config', 'user.name', 't');
+  for (const [key, value] of Object.entries(IDENTITY)) git(work, 'config', key, value);
   git(work, 'add', '.'); git(work, 'commit', '-qm', 'initial');
   fs.mkdirSync(path.join(work, '.harness'));
   const { buildRelease } = await moduleOf(work, 'build.mjs');
@@ -58,7 +61,8 @@ before(async () => {
   put(work, 'mine/skill/SKILL.md', '---\nname: skill\ndescription: test\n---\nlanded after the release\n');
   git(work, 'commit', '-qam', 'a change since the release');
   const bare = path.join(tmp, 'template-origin.git');
-  git(tmp, 'clone', '-q', '--bare', work, bare);
+  // --no-local packs the history once, so each case's two clones link one pack instead of every loose object (DH-2557).
+  git(tmp, 'clone', '-q', '--bare', '--no-local', work, bare);
   git(work, 'remote', 'add', 'origin', bare);
   git(work, 'fetch', '-q', 'origin');
   template = { work, bare };
@@ -70,12 +74,12 @@ function checkout(name) {
   const p = path.join(tmp, `${name}-${++count}`), bare = `${p}-origin.git`;
   // Local clones hardlink the object store, so a copy writes the working tree and refs, not the history again.
   git(tmp, 'clone', '-q', '--bare', template.bare, bare);
-  git(tmp, 'clone', '-q', bare, p);
-  // The installed release folder is untracked and ignored, so a clone does not carry it; the template's own identity and
-  // a branch without an upstream (the template had none) are kept.
+  git(tmp, 'clone', '-q', ...AS_TESTER, bare, p);
+  // The template's branch has no upstream, so the copy's upstream section goes; editing the file saves a Git command.
+  const config = read(p, '.git/config');
+  put(p, '.git/config', config.replace(/^\[branch "main"\]\n(?:\t.*\n)+/m, ''));
+  // The installed release folder is untracked and ignored, so a clone does not carry it.
   fs.cpSync(path.join(template.work, '.harness/releases'), path.join(p, '.harness/releases'), { recursive: true });
-  for (const key of ['user.name', 'user.email']) git(p, 'config', key, git(template.work, 'config', key));
-  git(p, 'branch', '--unset-upstream');
   return { p, bare };
 }
 
@@ -91,10 +95,14 @@ async function load(p) {
 
 // What a failed or refused release must leave as it was.
 const RECORDS = ['harness.json', 'harness.lock.json', 'package.json', 'package-lock.json', 'docs/guide.md', '.harness/active.json', '.harness/ledger.json', '.harness/.gitignore'];
-const snap = (p, bare) => ({
-  files: Object.fromEntries(RECORDS.map((f) => [f, fs.existsSync(path.join(p, f)) ? fs.readFileSync(path.join(p, f)) : null])),
-  head: git(p, 'rev-parse', 'HEAD'), origin: git(bare, 'rev-parse', 'main'), active: json(p, '.harness/active.json').release, status: git(p, 'status', '--porcelain', '--untracked-files=no'),
-});
+const snap = (p, bare) => {
+  // One status call gives the head commit and the changed files.
+  const status = git(p, 'status', '--porcelain=v2', '--branch', '--untracked-files=no');
+  return {
+    files: Object.fromEntries(RECORDS.map((f) => [f, fs.existsSync(path.join(p, f)) ? fs.readFileSync(path.join(p, f)) : null])),
+    head: /^# branch\.oid (\w+)$/m.exec(status)[1], origin: git(bare, 'rev-parse', 'main'), active: json(p, '.harness/active.json').release, status,
+  };
+};
 const states = (steps) => steps.map((s) => [s.step, s.status]);
 // Sets the release settings of a copy, commits and pushes them, so the preflight sees a clean checkout level with origin.
 function configure(p, release, extra = {}) {
@@ -106,12 +114,62 @@ function configure(p, release, extra = {}) {
 // Another clone of origin moves its main by one commit.
 function moveOrigin(bare, name) {
   const other = path.join(tmp, `${name}-${++count}`);
-  git(tmp, 'clone', '-q', bare, other);
-  git(other, 'config', 'user.email', 't@t'); git(other, 'config', 'user.name', 't');
+  git(tmp, 'clone', '-q', ...AS_TESTER, bare, other);
   put(other, 'elsewhere.txt', 'moved\n');
   git(other, 'add', '.'); git(other, 'commit', '-qm', 'elsewhere');
   git(other, 'push', '-q', 'origin', 'main');
 }
+// An origin whose hook refuses every push.
+const refusePushes = (bare) => fs.writeFileSync(path.join(bare, 'hooks/pre-receive'), '#!/bin/sh\necho no pushes today >&2\nexit 1\n', { mode: 0o755 });
+
+// DH-2557: each Git start is slow on Windows, so a case is set up with two clones and nothing more.
+test('a checkout takes two Git commands and shares no writable state with another checkout or the template', (t) => {
+  const trace = path.join(tmp, 'setup-trace.json');
+  t.after(restoreEnv('GIT_TRACE2_EVENT'));
+  process.env.GIT_TRACE2_EVENT = trace;
+  const one = checkout('isolated');
+  delete process.env.GIT_TRACE2_EVENT;
+  // A process Git starts itself carries its parent's id before a slash; only the fixture's own starts count.
+  const starts = fs.readFileSync(trace, 'utf8').trim().split('\n').map((line) => JSON.parse(line)).filter((e) => e.event === 'start' && !e.sid.includes('/'));
+  assert.deepEqual(starts.map((e) => e.argv[1]), ['clone', 'clone']);
+
+  const two = checkout('isolated');
+  const templateHead = git(template.work, 'rev-parse', 'HEAD');
+  const config = (p) => read(p, '.git/config');
+  const templateConfig = config(template.work);
+  for (const { p, bare } of [one, two]) {
+    assert.equal(git(p, 'rev-parse', 'HEAD'), templateHead);
+    assert.equal(git(p, 'config', '--local', 'user.name'), 't');
+    assert.equal(git(p, 'config', '--local', 'user.email'), 't@t');
+    assert.equal(git(p, 'for-each-ref', '--format=%(refname:short)%(upstream)', 'refs/heads'), 'main', 'main has no upstream');
+    assert.equal(path.resolve(git(p, 'remote', 'get-url', 'origin')), path.resolve(bare));
+    assert.ok(fs.existsSync(path.join(p, '.harness/releases/hornbook-1.2.3/release.json')), 'the installed release is there');
+    for (const objects of [path.join(p, '.git/objects'), path.join(bare, 'objects')]) assert.ok(!fs.existsSync(path.join(objects, 'info/alternates')), 'no borrowed object store');
+  }
+
+  // The first copy gets a refused push, a commit, a setting and an edited release record; nothing else sees them.
+  const before = snap(two.p, two.bare), twoConfig = config(two.p);
+  const record = '.harness/releases/hornbook-1.2.3/release.json', installed = read(template.work, record);
+  refusePushes(one.bare);
+  git(one.p, 'config', 'user.name', 'someone else');
+  put(one.p, record, '{}\n');
+  put(one.p, 'mine/skill/SKILL.md', 'changed in one copy\n');
+  git(one.p, 'commit', '-qam', 'only here');
+  assert.throws(() => git(one.p, 'push', '-q', 'origin', 'main'), /no pushes today/);
+  assert.deepEqual(snap(two.p, two.bare), before);
+  assert.equal(config(two.p), twoConfig);
+  assert.equal(read(two.p, record), installed);
+
+  // The other copy's push goes through, to its own origin only.
+  put(two.p, 'mine/skill/SKILL.md', 'changed in the other copy\n');
+  git(two.p, 'commit', '-qam', 'only there');
+  git(two.p, 'push', '-q', 'origin', 'main');
+  assert.equal(git(two.bare, 'rev-parse', 'main'), git(two.p, 'rev-parse', 'HEAD'));
+  for (const repo of [one.bare, template.bare, template.work]) assert.equal(git(repo, 'rev-parse', 'main'), templateHead);
+  assert.equal(config(template.work), templateConfig);
+  assert.equal(read(template.work, record), installed);
+  assert.equal(git(template.work, 'status', '--porcelain'), '');
+});
 
 // DH-2206: a release's checks take no slot, so they run at once while every slot is held, the kept short slot included;
 // they still run as admitted, so the project's test command inside them takes no slot either.
@@ -412,7 +470,7 @@ test('--no-push stops after the commit and says how to finish it', async () => {
 test('a push git refuses leaves the commit and the release, and names the commands', async () => {
   const { p, bare } = checkout('hook');
   const { go } = await load(p);
-  fs.writeFileSync(path.join(bare, 'hooks/pre-receive'), '#!/bin/sh\necho no pushes today >&2\nexit 1\n', { mode: 0o755 });
+  refusePushes(bare);
   const origin = git(bare, 'rev-parse', 'main');
   const steps = await go({ io: { check: passes } });
   assert.deepEqual(states(steps), [['preflight', 'ok'], ['upgrade', 'ok'], ['checks', 'ok'], ['commit', 'ok'], ['push', 'failed']]);

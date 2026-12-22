@@ -259,7 +259,8 @@ function engineUsed(project, home, version, listing) {
     for (const id of [active.release, ...(active.history ?? []).flatMap((h) => [h?.release, h?.from])]) if (id) ids.add(id);
   } catch { /* no readable active release */ }
   for (const id of ids) {
-    try { if (readRelease(project, id).release?.tools?.archon?.version === version) return true; } catch { /* not installed */ }
+    // readRelease hashes every file of a release, so only one that names this engine is read that way.
+    try { if (readJson(path.join(releasePath(project, id), 'release.json')).tools?.archon?.version === version && readRelease(project, id).release) return true; } catch { /* not installed */ }
   }
   return false;
 }
@@ -336,8 +337,9 @@ function savedListing(all, entry, limit, marks) {
   if (entry.selected) return null;
   const saved = all?.[entry.home];
   const runs = saved?.listing?.runs;
-  // DH-1591: a saved fallback (an earlier release's, or one whose --all proof failed) is read live and proven again.
-  if (saved?.listing?.scopeFallback === true) return null;
+  // DH-1591: a saved fallback (an earlier release's, or one whose --all proof failed) is read live and proven again. One
+  // whose --all answer named runs (provenEmpty) is settled: that home is not empty. engineListings decides whether it may answer.
+  if (saved?.listing?.scopeFallback === true && saved.listing.others !== true) return null;
   if (!Number.isInteger(saved?.limit) || !Array.isArray(runs) || JSON.stringify(saved.marks) !== JSON.stringify(marks)) return null;
   if (saved.limit < limit && !isWhole(saved.listing)) return null;
   return runs.every((r) => FINISHED.has(r?.status)) ? { ...saved.listing, runs: runs.slice(0, limit) } : null;
@@ -393,7 +395,9 @@ function withSaved(project, entries, limit, fresh, readSaved = readSavedListings
 export function engineListings(project, { limit = 1000, timeout = LIST_MS, release, list, fresh = false, selectedListing, readSaved, save = true } = {}) {
   if (list) return [{ ...listingEntries(project, release)[0], listing: list() }];
   return usedListings(project, withSaved(project, listingEntries(project, release), limit, fresh, readSaved).map(({ entry, marks, saved }) => {
-    if (saved) return { ...entry, listing: saved };
+    // A saved fallback only spares asking a home this project never used, whose rows are dropped here anyway. One it did use
+    // is read live: a run resumed there from another checkout moves no mark.
+    if (saved && !(saved.others && engineUsed(project, entry.home, entry.version, saved))) return { ...entry, listing: saved };
     const listing = provenEmpty(project, entry, (entry.selected && selectedListing) || archonTry(entry.bin, project, listArgs(limit), timeout, listEnv(entry)), limit, timeout);
     if (save) saveListing(project, entry, limit, marks, listing);
     return { ...entry, listing };
@@ -405,8 +409,8 @@ export function engineListings(project, { limit = 1000, timeout = LIST_MS, relea
 // says which other status needs a call, so a large idle home answers in one short call. `total` is the sum of the three
 // counts, so a short answer stays short. An answer without counts is from an Archon that does not filter: the home is
 // read whole. A failed call leaves the listing null. Nothing is saved: a holding-only list is not the home's listing.
-// An unselected home that answers with no such run adds nothing, so it is left out before usedListings, whose check of
-// installed releases hashes their files (seconds under load).
+// An unselected home that answers with no such run adds nothing, so it is left out before usedListings, which asks git,
+// reads the run log and hashes the files of a release on that engine.
 const HOLDING_STATUSES = ['running', 'pending', 'paused'];
 const holdsNone = (e) => !e.selected && e.listing?.runs?.length === 0 && e.listing.total === 0;
 export function holdingListings(project, { timeout = LIST_MS, limit = 100000 } = {}) {
@@ -430,11 +434,14 @@ export function holdingListings(project, { timeout = LIST_MS, limit = 100000 } =
 
 // DH-1591: an unselected home whose list falls back to another scope has no record of this project. It counts as empty
 // only when Archon's explicit all-projects query answers whole, with no rows and no fallback of its own; any other
-// answer, a failure included, leaves the fallback listing, which keeps the merged list refusing.
+// answer, a failure included, leaves the fallback listing, which keeps the merged list refusing. `others` marks one whose
+// query named runs, so the saved listing may answer while nothing in that home changes.
 function provenEmpty(project, entry, listing, limit, timeout) {
   if (entry.selected || listing?.scopeFallback !== true) return listing;
   const all = archonTry(entry.bin, project, ['workflow', 'runs', '--all', '--limit', String(limit), '--json'], timeout, listEnv(entry));
-  return Array.isArray(all?.runs) && all.runs.length === 0 && all.total === 0 && all.scopeFallback !== true ? { runs: [], total: 0 } : listing;
+  if (!Array.isArray(all?.runs) || all.scopeFallback === true) return listing;
+  if (all.runs.length > 0) return { ...listing, others: true };
+  return all.total === 0 ? { runs: [], total: 0 } : listing;
 }
 
 // The listings of the homes as one, each row tagged with `_home`. null when a required home could not be read or a list

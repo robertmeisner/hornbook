@@ -10,7 +10,8 @@ import { TEST_TMP } from './temp-root.mjs';
 import { evidenceProblems } from '../components/backlog/lib/adjudicate.mjs';
 import { documents, sources } from '../components/backlog/lib/documents.mjs';
 import { absentAt, acceptanceSources, codePassages, resolveCommit } from '../components/backlog/lib/jev.mjs';
-import { dirtyFiles, git, gitEnv, setGitEnv, setGitSpawn, spawnGit } from '../components/backlog/lib/ledger.mjs';
+import { dirtyFiles, fetchLedger, git, gitEnv, setGitEnv, setGitSpawn, spawnGit } from '../components/backlog/lib/ledger.mjs';
+import { originRoute, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 
 const repo = fs.mkdtempSync(path.join(TEST_TMP, 'dh17-'));
 assert.equal(spawnSync('git', ['init', '-q'], { cwd: repo, windowsHide: true }).status, 0);
@@ -239,4 +240,65 @@ test('a start error that is not a refusal keeps each caller outcome as it was', 
   // A start that happened but whose output buffer ran over is not a refusal either.
   seamEvery({ ...startError('ENOBUFS'), status: 0, stdout: '' });
   assert.throws(() => documents(dir, head, [], '2025-01-01T00:00:00Z'), /Git did not complete \(ENOBUFS: /);
+});
+
+// DH-2578: a failed backlog fetch on origin and on a private workflow remote. Only the fetches are answered by the
+// injected spawn; every other git command runs for real against two empty local remotes.
+function fetchRoutes() {
+  const root = fs.mkdtempSync(path.join(TEST_TMP, 'dh17-fetch-'));
+  const dir = path.join(root, 'project');
+  for (const args of [['init', '-q', dir], ['init', '-q', '--bare', path.join(root, 'public.git')], ['init', '-q', '--bare', path.join(root, 'secret.git')],
+    ['-C', dir, 'remote', 'add', 'origin', path.join(root, 'public.git')], ['-C', dir, 'remote', 'add', 'hb-private', path.join(root, 'secret.git')]]) {
+    assert.equal(spawnSync('git', args, { windowsHide: true }).status, 0);
+  }
+  fs.writeFileSync(path.join(dir, 'hornbook.json'), JSON.stringify({ workflowRemote: 'hb-private' }));
+  return { dir, origin: originRoute, secret: resolveWorkflowRoute(dir, workflowConfig(dir, git), git) };
+}
+const { dir: fetchDir, origin, secret } = fetchRoutes();
+const HIDDEN = 'cannot fetch hb/backlog from hb-private: Git did not complete the request to hb-private; check its access and repository hooks';
+// The message of a backlog fetch whose every `git fetch` ends as `result`, the fetches started and the waits between them.
+function failedFetch(route, result) {
+  const seen = { fetches: 0, waits: [] };
+  setGitSpawn({
+    spawn: (cmd, args, options) => {
+      if (args[0] !== 'fetch') return spawnSync(cmd, args, { ...options, windowsHide: true });
+      seen.fetches += 1;
+      return result;
+    },
+    sleep: (ms) => seen.waits.push(ms),
+  });
+  try { fetchLedger(fetchDir, route); } catch (e) { return { message: e.message, ...seen }; }
+  return assert.fail('the fetch did not fail');
+}
+
+for (const [how, result, ending] of [
+  ['stopped by a signal', { status: null, signal: 'SIGKILL', stdout: '', stderr: '' }, 'Git printed nothing; it was ended by signal SIGKILL'],
+  ['that ended with a status', { status: 128, signal: null, stdout: '', stderr: '' }, 'Git printed nothing; exit status 128'],
+  ['that could not start', startError('ENOENT'), 'Git could not run (ENOENT: spawnSync git ENOENT)'],
+]) {
+  test(`a backlog fetch by a silent Git ${how} says so, on origin and on a private remote`, () => {
+    assert.deepEqual(failedFetch(origin, result), { message: `cannot fetch hb/backlog from origin: ${ending}`, fetches: 1, waits: [] });
+    // A private route fetches a second time after it asked the remote for its branches.
+    assert.deepEqual(failedFetch(secret, result), { message: `${HIDDEN}; ${ending}`, fetches: 2, waits: [] });
+  });
+}
+
+test('a backlog fetch whose start stays refused names the system error, on origin and on a private remote', () => {
+  const ending = 'Git could not run (EAGAIN: spawnSync git EAGAIN)';
+  const tries = { fetches: 5, waits: [25, 50, 100, 200] };
+  const { message, ...seen } = failedFetch(origin, startError('EAGAIN'));
+  assert.ok(message.endsWith(`: ${ending}`), message);
+  assert.deepEqual(seen, tries);
+  assert.deepEqual(failedFetch(secret, startError('EAGAIN')), { message: `workflowRemote routing refused: Git could not run the bound request to hb-private; ${ending}`, ...tries });
+});
+
+test("a backlog fetch that fails with Git's own words keeps its message and its tries, on origin and on a private remote", () => {
+  const says = (stderr) => ({ status: 128, signal: null, stdout: '', stderr: `${stderr}\n` });
+  const denied = 'fatal: Authentication failed';
+  assert.deepEqual(failedFetch(origin, says(denied)), { message: `cannot fetch hb/backlog from origin: ${denied}`, fetches: 1, waits: [] });
+  assert.deepEqual(failedFetch(secret, says(denied)), { message: HIDDEN, fetches: 2, waits: [] });
+  const reset = 'fatal: Connection reset by peer';
+  const waits = [1000, 2000, 4000];
+  assert.deepEqual(failedFetch(origin, says(reset)), { message: `cannot fetch hb/backlog from origin: ${reset}`, fetches: 4, waits });
+  assert.deepEqual(failedFetch(secret, says(reset)), { message: HIDDEN, fetches: 8, waits: [...waits, ...waits] });
 });

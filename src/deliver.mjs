@@ -18,6 +18,7 @@ import { packetResults } from './packet-commands.mjs';
 import { acceptanceFiles } from './acceptance-checks.mjs';
 import { acquireExclusive } from './launch-reservations.mjs';
 import { acquireDeliveryLock, acquireWaiting, deferredLaunch, inventoryRefusal, lockRecord, lockProcess, matchingTaskRun, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
+import { isFastLaneStop } from './runs.mjs';
 import { git, readJson } from './util.mjs';
 import { showState, stateRel, currentWorkflow } from './names.mjs';
 
@@ -586,6 +587,28 @@ export async function deliver(project, id, actor, {
       const next = auto(state) ? `hb deliver ${id} --as ${actor}` : weighNext();
       return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${next}${auto(state) ? ' (admission auto applies its capacity check)' : ''}`, state, { source: res, nextAction: next });
     };
+    // The step whose failure ended a run, with its red check or its error; the later ones failed only because of it.
+    const failedStep = (res) => {
+      const step = Object.keys(res.nodes ?? {}).find((n) => res.nodes[n] === 'failed');
+      const check = ['verify', 'final-gate'].includes(step) && res.failedChecks?.find((c) => c.startsWith('check '));
+      const error = check || res.nodeErrors?.[step]?.replace(/^(?:\w+ )?node '[^']*' failed(?: \[exit -?\d+\])?: /i, '').replace(/[\s.]+$/, '');
+      return step ? `${step} failed${error ? `: ${error}` : ''}` : '';
+    };
+    // What closes a fast lane: its gate's check stop, running out of tries (an answered pause leaves one), the step that saves
+    // a review, and a check red in the last gate. The step tells them apart, because the record keeps only a part of a long error.
+    const laneEnded = (res) => isFastLaneStop(res, res.verdict)
+      || /^(?:implement failed: .* exceeded max iterations|implement-continue-check failed|save-review-r\d+ failed|final-gate failed: check )/.test(failedStep(res));
+    // Work that only the same run can take further ends the call with the command that does so; a new run builds again.
+    const sameRun = (res) => {
+      // A run held for another account after a usage limit refuses hb run --resume; its hold names the handoff.
+      if (res.recorded?.custody) return stop(res.recorded.held, state, { source: res, nextAction: `hb run --handoff ${res.run} --as ${actor}` });
+      // Nothing judged a finished build when its review step failed, or the setup of the checks after an approving review.
+      // A review the provider refused has ways on of its own, which the next call names.
+      const failed = failedStep(res);
+      if (!/^(?:review-r\d+ failed|save-review-r\d+ failed: .*\bFAIL setup \()/.test(failed) || res.status !== 'failed' || res.stopped || res.providerRefusal) return null;
+      const nextAction = `hb run --resume ${res.run} --as ${actor}`;
+      return stop(`source run ${res.run} finished its build, but ${failed}. Fix that, then run ${nextAction}: it goes on with this run and does not build again`, state, { source: res, nextAction });
+    };
     const notReady = (st) => st.status.gates?.find((g) => g.into === 'READY')?.reasons ?? [];
     const onlyApproval = (st) => notReady(st).length === 1 && notReady(st)[0] === 'no PO approval for the current version';
     // This task's groom runs, newest first, with the verdict and artifacts of the ones hb recorded (a retirement counts as recorded).
@@ -823,8 +846,8 @@ export async function deliver(project, id, actor, {
         source = await resumeRun(continued.run, 'source run');
         state = read();
         if (source.operatorStop) return operatorRefusal(source);
-        const findings = resumedFindings(source);
-        if (findings) return findings;
+        const ended = sameRun(source) ?? resumedFindings(source);
+        if (ended) return ended;
         if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.stage === 'VERIFY') {
           if (!auto(state) && !buildOnly) return { outcome: 'admission-required', task: id, source, status: state.status,
             nextAction: `Assess current capacity, then continue with hb deliver ${id} --as ${actor} --admission "<instruction and current capacity decision>"` };
@@ -859,8 +882,8 @@ export async function deliver(project, id, actor, {
         source = await resumeSource(attempt.run);
         state = read();
         if (source.operatorStop) return operatorRefusal(source);
-        const findings = resumedFindings(source);
-        if (findings) return findings;
+        const ended = sameRun(source) ?? resumedFindings(source);
+        if (ended) return ended;
         if (!goingOn(source) && state.status.stage === before.stage && state.show.version === before.version)
           return startOver(`resumed source run ${source.run} changed nothing${source.message ? ` (${source.message})` : ''}`);
         if (goingOn(source)) return stop(`source run ${source.run} is still ${source.status ?? 'running'}; finish it with hb run --wait ${source.run} --as ${actor}, then run hb deliver ${id} --as ${actor} again`, state, { source });
@@ -895,14 +918,19 @@ export async function deliver(project, id, actor, {
       }
       state = read();
       if (source.operatorStop) return operatorRefusal(source);
+      const ended = sameRun(source);
+      if (ended) return ended;
       if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext()}`, state, { source, nextAction: weighNext() });
       if (source.verdict !== 'passed' || !['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) || state.status.stage !== 'VERIFY') {
+        const over = state.status.fastLane?.selected && !goingOn(source) && source.verdict !== 'passed' && laneEnded(source);
+        const failed = over ? '' : failedStep(source);
+        const cause = failed && `: ${failed}`;
         const why = goingOn(source)
           ? `source run ${source.run} is still ${source.status ?? 'running'}; finish it with hb run --wait ${source.run} --as ${actor}`
           : attempt
-            ? `resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`
-            : 'source run did not produce a reviewed task ready for integration';
-        const recovery = state.status.fastLane?.selected && !goingOn(source) && source.verdict !== 'passed'
+            ? `resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}${cause}; read its evidence, fix the cause, then run hb deliver ${id} again`
+            : `source run did not produce a reviewed task ready for integration${cause}`;
+        const recovery = over
           ? `; use hb task fast-lane ${id} --full --as <coordinator-or-po>, then hb deliver ${id} --as ${actor} for repair, independent re-review and fresh checks` : '';
         return stop(why + recovery, state, { source });
       }

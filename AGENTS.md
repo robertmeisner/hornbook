@@ -8,6 +8,12 @@ This file holds the rules for everyone. If you coordinate, or work with a person
 - Public pushes, publication and upstream submissions require the owner’s explicit current authorization. Upstream proposals are small, name the root cause in the upstream source with a minimal reproduction, and never mention Hornbook, hb or its workarounds.
 - Every command that starts new model-backed work on Hornbook itself takes `--profile claude-subscription`. Never switch the profile or the model silently.
 
+## Working on hb itself
+
+Hornbook (hb) gives a project one setup for AI agents: rules and skills, a task ledger, and workflows that build, review and land tasks. This repository is its own source. Change the shipped parts where they are written, in `components/`, `src/` and `docs/`; the copies in `.archon/workflows/hornbook/`, `.hornbook/` and the installed `hb-*` skills come from a built release, and the next one replaces them. Lines that say never to change a shipped workflow are for projects that use hb.
+
+hb must also work from a linked worktree, which has no run records of its own; in a project that keeps its tasks and branches on a private remote instead of origin; beside runs and projects on an older release; on Windows; and in projects that are not code. When you draft a task, name the ones the change touches and give the likeliest to break its own criterion.
+
 ## Workflow nodes are bounded
 
 Inside a workflow node an agent performs only that node's assignment, once. It does not start workflow runs, claims or backlog writes because of the rules in this file; rules that ask for those address the coordinator and interactive sessions, as the Orchestration line of the shipped policy says.

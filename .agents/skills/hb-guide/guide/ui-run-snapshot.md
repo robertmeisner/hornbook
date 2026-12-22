@@ -82,13 +82,22 @@ and `status`. Identify an attempt by system, project, run and attempt together.
 A validated task ID such as `DH-1` and a recognized Hornbook workflow name
 may appear as `task` and `workflow`. No titles, commands or logs are included.
 
-The last recorded verdict for each attempt wins. Recognized verdicts are
-`passed`, `blocked`, `failed`, `cancelled`, `continued`, `interrupted`,
-`launch-failed` and `paused`. For the latest launch without a verdict,
-only a fresh owner database record matching the run and checkout can report
-`running`, `pending`, `queued` or `paused`. Its event time remains the launch
-time. A recorded pause also yields to fresh evidence of running, pending or
-queued work after an answer. Otherwise it stays paused.
+The last verdict recorded with a time wins for each attempt. Recognized
+verdicts are `passed`, `blocked`, `failed`, `cancelled`, `continued`,
+`interrupted`, `launch-failed` and `paused`. For the latest launch without
+such a verdict, only a fresh owner database record matching the run and
+checkout can report `running`, `pending`, `queued` or `paused`. Its event time
+remains the launch time.
+
+Hornbook records a pause without a time, because the run has not ended. When
+the same attempt has an earlier launch with a time, a verdict without one is
+skipped without a warning and the attempt keeps the status described above. It
+reads `paused` only while the owner database says so. A pause recorded with a
+time stays `paused` unless that database shows running, pending or queued work.
+
+The `journal-damage` warning means that an entry could not be read or was
+malformed, such as a verdict with neither a time nor an earlier launch with
+one. The export never changes the journal.
 
 The exporter reads status and workflow origin from the owning engine's
 local SQLite database in read-only mode. It never starts Archon. A launch

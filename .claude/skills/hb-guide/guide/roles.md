@@ -24,6 +24,10 @@ The `hb-coordinator` skill ships to Claude Code and Codex beside `hb-delivery`. 
 
 When a coordinating session with you or a new batch of work you delegate starts, the coordinator asks you once in the chat whether you want to see the [Hornbook UI](ui-overview.md): the offer is optional and does not hold up work already authorized, the coordinator opens the UI or gives its link only if you say yes, and it does not ask again for each task or from a workflow step.
 
+### Comparing solutions before an uncertain choice
+
+When the problem is clear but the best solution is uncertain and costly to undo, the coordinator compares options before the work is groomed, without you asking for it. Where subagents are available and authorized, each proposes a different solution from the same criteria without seeing the others. The coordinator challenges the proposals, tries the strongest in the same small experiment where that is feasible, and brings the owner a recommendation that keeps measured results apart from untested ideas. Where a recorded delegation covers the choice, the coordinator decides. The task then carries the decision, the evidence and what is still uncertain into grooming. With one worker the proposals are made in turn; with none the coordinator drafts the options and says they are not independent. An obvious repair skips all of this. It is not an extra stage or command, and approval and independent review stay the same.
+
 ### Checking component use
 
 At setup, after relevant changes, after each batch and when cost or quality looks off, the coordinator compares each component’s purpose in the active profile and selected workflow with the work needed and observed use in run records. Disabled or inapplicable components are set aside. Availability or supplied guidance alone leaves use unknown.

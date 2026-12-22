@@ -4,9 +4,10 @@ import { SUMMARY_HANDOVER, authorizationForm, authorizationProblems, authorizati
 import { STATUSES, canonical } from '../lib/format.mjs';
 import { refuse } from '../lib/groom.mjs';
 import { buildSplits, splitWarning } from '../lib/build-split.mjs';
+import { gapText, landingGaps, unknownText } from '../lib/landing-gap.mjs';
 import { CLOSED, CLOSE_KINDS, NO_OWNER, STAGE, countedReceipts, decider, delegationHolds, namesDelegate, effectiveRoles, handoverAuthority, roleHolder, makeActor, ownerOf, ownerWide, quotesProblem, validateReceipt, withOwner } from '../lib/state.mjs';
 import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
-import { call, chatLimits, chatWords, commands, decides, EMPTY_PO, idOrder, LEDGER_COMMIT, load, newReceipt, onlyOwner, out, ownerInForce, print, printNext, readText, roleFor, roleReceipts, task, write } from '../task.mjs';
+import { call, chatLimits, chatWords, commands, decides, EMPTY_PO, idOrder, LEDGER_COMMIT, load, newReceipt, onlyOwner, openTasks, out, ownerInForce, print, printNext, readText, roleFor, roleReceipts, task, write } from '../task.mjs';
 
 // A person's decision recorded from the chat (DH-1114): --person, --words and --source come together, or not at all; the
 // words and source are kept as given, as evidence. Null when none is given.
@@ -217,10 +218,13 @@ export default {
         }
       } };
     });
-    // Recorded either way; a result that leaves no one able to build is named at once (DH-2153).
-    const buildSplit = buildSplits(res.after ?? load({ ...opts, noFetch: true }), selection.tasks);
-    print(opts, { ledger: res.commit, selection, delegate: actor.id, roles: authorization.roles, unchanged: res.unchanged, buildSplit }, (res.unchanged ? 'handover already recorded for ' : 'recorded task-bound handover for ') + selection.tasks.join(', ') + ' to ' + actor.id);
+    // Recorded either way; a result that leaves no one able to build (DH-2153) or to land (DH-2564) is named at once.
+    const after = res.after ?? load({ ...opts, noFetch: true });
+    const buildSplit = buildSplits(after, selection.tasks), { landingGap, landingUnknown } = landingGaps(after, openTasks(after));
+    print(opts, { ledger: res.commit, selection, delegate: actor.id, roles: authorization.roles, unchanged: res.unchanged, buildSplit, landingGap, landingUnknown }, (res.unchanged ? 'handover already recorded for ' : 'recorded task-bound handover for ') + selection.tasks.join(', ') + ' to ' + actor.id);
     for (const g of buildSplit) out('stderr', `${splitWarning(g)}\n`);
+    for (const g of landingGap) out('stderr', `warning: ${gapText(g)}\n`);
+    for (const u of landingUnknown) out('stderr', `note: ${unknownText(u)}\n`);
   },
   'appoint-coordinator'(opts) {
     const scope = opts._[0], actor = makeActor(opts, call.env);

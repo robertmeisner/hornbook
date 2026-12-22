@@ -112,6 +112,57 @@ function moveOrigin(bare, name) {
   git(other, 'add', '.'); git(other, 'commit', '-qm', 'elsewhere');
   git(other, 'push', '-q', 'origin', 'main');
 }
+// An origin whose hook refuses every push.
+const refusePushes = (bare) => fs.writeFileSync(path.join(bare, 'hooks/pre-receive'), '#!/bin/sh\necho no pushes today >&2\nexit 1\n', { mode: 0o755 });
+
+// DH-2557: each Git start is slow on Windows, so a case is set up with two clones and nothing more.
+test('a checkout takes two Git commands and shares no writable state with another checkout or the template', (t) => {
+  const trace = path.join(tmp, 'setup-trace.json');
+  t.after(restoreEnv('GIT_TRACE2_EVENT'));
+  process.env.GIT_TRACE2_EVENT = trace;
+  const one = checkout('isolated');
+  delete process.env.GIT_TRACE2_EVENT;
+  // A process Git starts itself carries its parent's id before a slash; only the fixture's own starts count.
+  const starts = fs.readFileSync(trace, 'utf8').trim().split('\n').map((line) => JSON.parse(line)).filter((e) => e.event === 'start' && !e.sid.includes('/'));
+  assert.deepEqual(starts.map((e) => e.argv[1]), ['clone', 'clone']);
+
+  const two = checkout('isolated');
+  const templateHead = git(template.work, 'rev-parse', 'HEAD');
+  const config = (p) => read(p, '.git/config');
+  const templateConfig = config(template.work);
+  for (const { p, bare } of [one, two]) {
+    assert.equal(git(p, 'log', '-1', '--format=%H %cn %ce'), `${templateHead} t t@t`);
+    assert.equal(git(p, 'config', '--local', 'user.name'), 't');
+    assert.equal(git(p, 'config', '--local', 'user.email'), 't@t');
+    assert.equal(git(p, 'for-each-ref', '--format=%(refname:short)%(upstream)', 'refs/heads'), 'main', 'main has no upstream');
+    assert.equal(path.resolve(git(p, 'remote', 'get-url', 'origin')), path.resolve(bare));
+    assert.ok(fs.existsSync(path.join(p, '.harness/releases/hornbook-1.2.3/release.json')), 'the installed release is there');
+    for (const objects of [path.join(p, '.git/objects'), path.join(bare, 'objects')]) assert.ok(!fs.existsSync(path.join(objects, 'info/alternates')), 'no borrowed object store');
+  }
+
+  // The first copy gets a refused push, a commit, a setting and an edited release record; nothing else sees them.
+  const before = snap(two.p, two.bare), twoConfig = config(two.p);
+  const record = '.harness/releases/hornbook-1.2.3/release.json', installed = read(template.work, record);
+  refusePushes(one.bare);
+  git(one.p, 'config', 'user.name', 'someone else');
+  put(one.p, record, '{}\n');
+  put(one.p, 'mine/skill/SKILL.md', 'changed in one copy\n');
+  git(one.p, 'commit', '-qam', 'only here');
+  assert.throws(() => git(one.p, 'push', '-q', 'origin', 'main'), /no pushes today/);
+  assert.deepEqual(snap(two.p, two.bare), before);
+  assert.equal(config(two.p), twoConfig);
+  assert.equal(read(two.p, record), installed);
+
+  // The other copy's push goes through, to its own origin only.
+  put(two.p, 'mine/skill/SKILL.md', 'changed in the other copy\n');
+  git(two.p, 'commit', '-qam', 'only there');
+  git(two.p, 'push', '-q', 'origin', 'main');
+  assert.equal(git(two.bare, 'rev-parse', 'main'), git(two.p, 'rev-parse', 'HEAD'));
+  for (const repo of [one.bare, template.bare, template.work]) assert.equal(git(repo, 'rev-parse', 'main'), templateHead);
+  assert.equal(config(template.work), templateConfig);
+  assert.equal(read(template.work, record), installed);
+  assert.equal(git(template.work, 'status', '--porcelain'), '');
+});
 
 // DH-2206: a release's checks take no slot, so they run at once while every slot is held, the kept short slot included;
 // they still run as admitted, so the project's test command inside them takes no slot either.
@@ -412,7 +463,7 @@ test('--no-push stops after the commit and says how to finish it', async () => {
 test('a push git refuses leaves the commit and the release, and names the commands', async () => {
   const { p, bare } = checkout('hook');
   const { go } = await load(p);
-  fs.writeFileSync(path.join(bare, 'hooks/pre-receive'), '#!/bin/sh\necho no pushes today >&2\nexit 1\n', { mode: 0o755 });
+  refusePushes(bare);
   const origin = git(bare, 'rev-parse', 'main');
   const steps = await go({ io: { check: passes } });
   assert.deepEqual(states(steps), [['preflight', 'ok'], ['upgrade', 'ok'], ['checks', 'ok'], ['commit', 'ok'], ['push', 'failed']]);

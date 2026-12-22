@@ -662,6 +662,7 @@ test('runChildEnv adds the absolute CLI entry, the Archon binary and the integra
   assert.equal(runChildEnv({ HB_CLI: '/elsewhere/hb.mjs' }, 'url').HB_CLI, cli);
   assert.equal(runChildEnv({ HB_ARCHON: '/elsewhere/archon' }, 'url', undefined, undefined, archon).HB_ARCHON, archon);
   assert.equal(runChildEnv({ HB_ARCHON: '/elsewhere/archon' }, 'url').HB_ARCHON, undefined);
+  assert.equal(runChildEnv({ HB_PUMP_ROUTE: 'key' }, 'url').HB_PUMP_ROUTE, undefined, 'the route key of a pump stays with hb (DH-2616)');
 });
 
 test('runWorkflow gives the task integration branch to the Archon child', async () => {

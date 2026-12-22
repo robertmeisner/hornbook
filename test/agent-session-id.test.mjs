@@ -157,9 +157,12 @@ test('one command passed on to the release\'s own copy prints the reminder once,
   const unknown = other(command, {});
   assert.equal(unknown.status, 0, unknown.stderr + unknown.stdout);
   assert.equal(reminders(unknown.stderr), 1, unknown.stderr);
+  // The next command says it again.
+  assert.equal(reminders(other(command, {}).stderr), 1);
 
   const id = 'raw-chat-id-7f3a';
   const ids = { CLAUDE_CODE_SESSION_ID: id };
+  assert.equal(reminders(other(command, ids).stderr), 1);
   const started = other(['start', '--as', COORD], ids);
   assert.equal(started.status, 0, started.stderr);
   assert.match(started.stdout, /this agent session now knows hb 99\.0\.0/);

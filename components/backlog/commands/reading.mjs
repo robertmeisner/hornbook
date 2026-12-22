@@ -373,8 +373,11 @@ const NEVER = [
 // The stages in the order a session acts on them: finishing work comes before starting more.
 const START_ORDER = ['ACCEPTANCE', 'VERIFY', 'REVIEW', 'IMPLEMENTING', 'READY', 'REFINING', 'IDEA'];
 
-function startOf(model, actor) {
+// The start screen's data. It reads finished tasks from the store briefOf keeps, and saves it for either (DH-2627).
+function startOf(loaded, actor, store) {
+  const model = store.view(loaded);
   const open = openTasks(model).filter((t) => !model.children.has(t.id));
+  store.save(); // openTasks read every task, so the store is complete
   const views = open.map((t) => stepView(model, t.id, actor));
   // The roles new tasks get (config.yml role_defaults) name the project's coordinator even before any task is open.
   let defaults = {};
@@ -393,8 +396,9 @@ function startOf(model, actor) {
     if (v.stage !== 'READY') return true;
     try { claimChecks(model, model.tasks.get(v.id), actor, holders, settings.exclusive); return true; } catch (e) { if (e.refusal) return false; throw e; }
   };
-  // A paused task is not open, but the person who may lift its pause is offered that first (DH-1021).
-  const paused = byOrdinal(model).filter((t) => !model.children.has(t.id) && model.derived(t.id).condition === 'PAUSED')
+  // A paused task is not open, but the person who may lift its pause is offered that first (DH-1021). A finished one is
+  // nobody's next step, and its stored state lacks what stepView reads.
+  const paused = byOrdinal(model).filter((t) => { const d = model.derived(t.id); return !model.children.has(t.id) && d.condition === 'PAUSED' && !ended(d.stage); })
     .map((t) => stepView(model, t.id, actor)).map((v) => ({ v, step: nextStep(v) })).filter(({ step }) => step.mine);
   const mine = [...paused, ...views.map((v) => ({ v, step: nextStep(v) })).filter(({ v, step }) => step.mine && claimable(v))]
     .sort((a, b) => START_ORDER.indexOf(a.v.stage) - START_ORDER.indexOf(b.v.stage) || (rank.get(a.v.id) ?? 1e9) - (rank.get(b.v.id) ?? 1e9));
@@ -553,7 +557,7 @@ export default {
   // what never to do. The command comes from the same table every write prints its next step from.
   start(opts) {
     const actor = opts.as || call.env.HB_ACTOR ? makeActor(opts, call.env) : null;
-    const data = startOf(load(opts), actor);
+    const data = startOf(load(opts), actor, endedStore(cache(), { readOnly: !!opts.readOnly }));
     print(opts, data, () => startText(data));
   },
 

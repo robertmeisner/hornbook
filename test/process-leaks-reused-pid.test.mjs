@@ -55,6 +55,7 @@ test('a program that took over the number of an ended test process is not a leak
   const { dir, child, entry, rewrite } = await recorded(t);
   await child.end();
   const other = await running(t, '');
+  assert.equal(typeof entry.madeAt, 'number', 'the record holds the time it was made');
   // No test can make the system reuse a number, so the ended process's record gets the number of a program started later.
   // It is also made a second older: Linux shows start times in steps of 10 ms, and the two processes start closer than that.
   rewrite({ pid: other.pid, madeAt: entry.madeAt - 1000 });
@@ -71,4 +72,18 @@ test('a test process that still runs but does not answer on its endpoint is repo
   const leaks = await collectLeaks(dir);
   assert.deepEqual(leaks.map((leak) => [leak.owner, leak.pid, leak.stopped]), [['fixture', child.pid, false]]);
   assert.ok(child.runs());
+});
+
+test('a process that ends while its start time is read is not reported', async (t) => {
+  const { dir, child, rewrite } = await recorded(t);
+  rewrite({ nonce: 'another nonce' });
+  // The number is in use when the guard first asks and free when it asks again, as when the process ends in between.
+  const asked = [];
+  const kill = mock.method(process, 'kill', (...args) => {
+    asked.push(args);
+    if (asked.length > 1) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+    return true;
+  });
+  try { assert.deepEqual(await withoutStartTimes(() => collectLeaks(dir)), []); } finally { kill.mock.restore(); }
+  assert.deepEqual(asked, [[child.pid, 0], [child.pid, 0]], 'the guard only asks, and signals nothing');
 });

@@ -293,13 +293,17 @@ export default {
     if (OWN_COMMANDS.includes(type)) throw new Error(`${type} has its own command${{ resume: `: hb task resume ${id} --channel "<your words>" --as <you>`, landing: ': hb task landed <id>... --on <branch> --commit <sha> --channel "<your words>" --as <coordinator>', evidence: `: hb task evidence ${id} --file <path> --as <the coordinator, PO, owner or a delegate they recorded>`, 'role-change': `: edit the role fields in the task file and run hb task save ${id} --as <the coordinator, PO, owner or a delegate they recorded>` }[type] ?? ''}`);
     const actor = makeActor(opts, call.env);
     const fields = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
+    let note = '';
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
       // The two types that are another role's decision take the same check as their own command, so record is no way round it.
       if (type === 'scope-change') decides(model, id, actor, ['po'], 'change the scope of');
       if (type === 'dependency-override') decides(model, id, actor, ['coordinator', 'po'], 'override');
       const extra = type === 'draft' || (type === 'grill' && !fields.taskVersion) || (type === 'recheck' && fields.subject === 'task' && !fields.taskVersion) ? { taskVersion: t.version } : {};
-      const data = { ...extra, ...fields };
+      // The VERIFY gate counts a review only from the batch baseline (state.mjs); a review of another range is kept for hb task direct.
+      const batch = type === 'review' ? model.derived(id).batchBaseline : null;
+      const data = { ...(batch && { base: batch }), ...extra, ...fields };
+      note = batch && data.base !== batch ? `it does not count for this batch: its base is ${data.base}, and ${id} was claimed on ${batch}. If you read the whole change, record it again without a base; only hb task direct takes a review of another range` : '';
       if (type === 'verify') {
         const none = checksNoneDeclaration();
         if (none) throw refuse(`${id}: ${checksNoneRefusal(none)}`);
@@ -310,7 +314,7 @@ export default {
       if (data.coverage !== undefined && !(type === 'review' || (type === 'recheck' && data.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
       return { message: `${type} ${id}`, changes: [newReceipt(type, id, attestCoverage(model, id, data, actor, [], type), actor, opts.role ?? fields.role ?? 'reviewer')] };
     });
-    print(opts, { id, type, ledger: res.commit }, `recorded ${type} for ${id}`);
+    print(opts, { id, type, ledger: res.commit, ...(note && { note }) }, `recorded ${type} for ${id}${note && `, but ${note}`}`);
     printNext(opts, [id], actor, res.after);
   },
 

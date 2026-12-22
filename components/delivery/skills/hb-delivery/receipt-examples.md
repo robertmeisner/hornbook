@@ -14,6 +14,8 @@ A Grill of a repaired version names the earlier findings it checked and found re
 
 `review.json`: `{ "base": "<batch-baseline>", "head": "<reviewed-head>", "findings": [] }`
 
+Without `base`, `hb task record` fills in the batch baseline.
+
 `hb task record APP-1 review --file review.json --as <independent-reviewer>`
 
 ## Code recheck

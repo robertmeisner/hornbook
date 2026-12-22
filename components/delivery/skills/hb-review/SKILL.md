@@ -46,6 +46,8 @@ hb task record --example review --out review.json     # the file's shape
 hb task record <id> review --file review.json --as <you>
 ```
 
+`head` is the commit you read. Leave `base` out and hb fills in the batch baseline, which can differ from the start of your diff.
+
 ## Worked example
 
 APP-3 adds a retry to `hb deliver`. Its status names the batch baseline `4f1c...`; the head of `origin/hb/task/APP-3` is `9a7e...`. The change writes a journal line and then pushes. Asking the first kind's second question, you find that a crash after the push and before the journal line makes the next run push again. `review.json`:
@@ -61,5 +63,5 @@ APP-3 adds a retry to `hb deliver`. Its status names the batch baseline `4f1c...
 
 - **`review by an implementer`** in `hb task status`: you built it or share its name. Another reviewer records it.
 - **`no review covering the batch from <baseline>`**: your `base` is not the batch baseline the status prints, or the head moved. Review the current head from that baseline.
-- **`invalid review receipt: ...`**: the file lacks `base`, `head` or `findings`; compare it with `hb task record --example review`.
+- **`invalid review receipt: ...`**: the file lacks `head` or `findings`, or `base` on an unclaimed task; compare it with `hb task record --example review`.
 - **A recheck** of a repaired task version or code head (or of a lane merge whose patch differs) is recorded by a reviewer who did not build it, in either of two ways: `hb run hornbook-recheck --task <id> --subject task|code [--head <sha>] --as <you>`, or `hb task record <id> recheck --file recheck.json --as <you>` (`hb task record --example recheck` prints the file; a code recheck names `"subject": "code"` and the `head`).

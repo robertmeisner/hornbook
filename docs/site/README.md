@@ -14,7 +14,7 @@ One page for GitHub Pages, for a person who already gives work to an AI coding a
 ## Look at it
 
 ```sh
-python -m http.server 8000 --bind 127.0.0.1
+python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
 Run it in the folder that holds `site/` and open `http://127.0.0.1:8000/site/`. The page follows the light or dark setting of your system.
@@ -24,8 +24,8 @@ Run it in the folder that holds `site/` and open `http://127.0.0.1:8000/site/`. 
 In the top folder of the repository:
 
 ```sh
-python docs/site/check.py --site site   # must print "check: nothing found"
-python docs/site/check.py --self-test   # shows that the checks find broken pages
+python3 docs/site/check.py --site site   # must print "check: nothing found"
+python3 docs/site/check.py --self-test   # shows that the checks find broken pages
 ```
 
 It also names what it did not check. It does not open links to GitHub and does not read words inside pictures. It looks for private words only with `--private` and a program for that. This program is not part of the repository. The name of the account may stand only in the public addresses of the repository and of this website. It stays in the `og:` lines too, because the website's own address shows it anyway.
@@ -35,7 +35,7 @@ It also names what it did not check. It does not open links to GitHub and does n
 Only a person who may publish the repository does this.
 
 1. Put the files in the places named above.
-2. In the repository's settings, under Pages, set the source to "GitHub Actions". The other choice, "Deploy from a branch", would publish on every merge.
+2. In the repository's settings, under Pages, set the source to "GitHub Actions". The other choice, "Deploy from a branch", would publish on every merge. As soon as the settings list the environment `github-pages`, look under Environments whether it accepts only the branch `main`.
 3. Bring the files to `main` on GitHub. This does not put the website online, but the repository is public: from then on everybody can read the files there.
 4. To publish, open the Actions tab, choose the workflow "pages", then "Run workflow" on `main`. It runs the check first and stops if the check finds something. Each later version of the page needs this step again.
 
@@ -46,12 +46,14 @@ The first job may only read the repository. The second may only write to Pages. 
 | When this changes | Update this |
 |---|---|
 | The start message or the commands in the README's Quickstart | "Start with one message", word for word |
-| What `hb init` or `hb apply` writes, downloads or prints | "Start with one message" (number of files, the files in `.codex`, how to save the files) and "What it needs" (Archon, RTK) |
+| What `hb init` or `hb apply` writes, downloads or prints | "Start with one message" (number of files, the files in `.codex`, the entry in Codex's own settings, how to save the files) and "What it needs" (Archon, RTK, the disk space and the time of the first setup) |
 | The platforms, Node.js or the coding tools it needs | "What it needs" and the small line under the first button |
 | A new test run on a Mac | "What it needs", the number of failed tests and its link |
 | Who approves, reviews or accepts after a normal setup | The first paragraph, "Your part", "The agents' part" and the limit about the merge |
 | `hb component`, `hb upgrade`, `hb rollback`, `hb clean` or `hb uninstall` | "Add your own rules, skills and workflows", "What it needs" and "Start with one message" |
-| Spending limits, or how work on a subscription counts | The limit about tokens |
+| What the agents of a workflow may do, or whether they ask before a command | The limit about the agents' rights, the sentence above the start message, and the paragraph in the README's Quickstart before "To run hb yourself instead, you need" |
+| Spending limits, or how work on a subscription or on Codex counts | The limit about tokens and the same paragraph in the README |
+| Whether `hb upgrade` needs Claude Code | "What it needs" (Agent) and the same paragraph in the README |
 | A heading of the guide that a link points to | The link. `check.py` does not open links to GitHub |
 | The look of `hb ui`, or the steps of `hornbook-task` | The pictures in `img/`, from demo projects only, light and dark, each at most 250 kB |
 | The title or the first sentences of the page | The `og:` lines at the top of `index.html`, `share.html` and `share.png` |

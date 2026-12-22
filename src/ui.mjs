@@ -208,7 +208,7 @@ async function started(state, project, parts) {
 
 // The first view whose route returns a body for the path: { view, body }, or null. `ctx.loading`: the project's start
 // report still runs (DH-1578). `projects`: those the Overview of All projects shows.
-async function answer(state, project, parts, query, projects) {
+async function answer(state, project, parts, query, projects = state.projects) {
   const own = state.consoleOf?.(project);
   const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, loading: state.starting.has(project), pump: () => state.pumps.get(project)?.latest() ?? null };
   for (const view of state.views) {

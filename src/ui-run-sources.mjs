@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { escapeHtml as escape } from './ui-components.mjs';
 import { verdicts, workflows } from './ui-run-snapshot.mjs';
@@ -72,12 +73,18 @@ function refresh(source, report, now) {
   for (const [key, row] of rows) source.history.set(key, row);
 }
 
-export function runSources(manifest, read = readJson) {
+// The system this dashboard runs on, as a report names it (src/ui-run-snapshot.mjs); null for any other.
+const hostSystem = () => (process.platform === 'win32' ? 'windows'
+  : process.platform === 'linux' && /microsoft|wsl/i.test(os.release()) ? 'wsl' : null);
+
+// Answers the Combined runs page. DH-2637: its `inProgress(now)` answers the overview from the same reading and history.
+export function runSources(manifest, read = readJson, host = hostSystem()) {
   const unavailable = '<h1>Combined runs</h1><a href="/overview">All projects</a><p>Source list unavailable. Check HB_UI_SOURCES.</p>';
   let sources;
   try { sources = bindings(manifest, read); }
-  catch { return () => unavailable; }
-  return (query, now) => {
+  catch { return Object.assign(() => unavailable, { inProgress: () => null }); }
+  // Reads every report into its source's history; false when two sources opened one file.
+  const observe = now => {
     // Check the opened files again after atomic replacements, before changing any history.
     const identities = new Set();
     let duplicate = false;
@@ -90,7 +97,14 @@ export function runSources(manifest, read = readJson) {
         });
       } catch { return null; }
     });
-    if (duplicate) return unavailable;
+    if (duplicate) return false;
+    for (const source of sources) {
+      try { refresh(source, reports[source.index], now); } catch { source.failed = true; }
+    }
+    return true;
+  };
+  const combined = (query, now) => {
+    if (!observe(now)) return unavailable;
     const filters = dimensions.map(field => {
       const options = [...new Set(sources.map(s => s[field]))].map(value =>
         `<option${query.get(field) === value ? ' selected' : ''}>${escape(value)}</option>`);
@@ -98,7 +112,6 @@ export function runSources(manifest, read = readJson) {
     });
     const notices = [], rows = [];
     for (const source of sources) {
-      try { refresh(source, reports[source.index], now); } catch { source.failed = true; }
       if (!dimensions.every(field => !query.get(field) || query.get(field) === source[field])) continue;
       const labels = dimensions.map(field => escape(source[field]));
       if (source.failed || source.warning) notices.push(`<p>${labels.join(' · ')} — ${source.failed ? 'unavailable' : 'journal-damage (some entries skipped)'}</p>`);
@@ -117,4 +130,13 @@ export function runSources(manifest, read = readJson) {
       <thead><tr><th>Machine</th><th>System</th><th>Project</th><th>Event (UTC)</th><th>Observed (UTC)</th><th>Status</th><th>Task</th><th>Workflow</th><th>Run</th><th>Attempt</th></tr></thead>
       <tbody>${rows.map(r => r.html).join('')}</tbody></table></div>` : '<p>No matching runs.</p>'}</section>`;
   };
+  // Each source's runs in progress (a paused one is not) and the age of its report in ms, or `problem` in their place;
+  // null when the source list cannot be used.
+  const inProgress = now => (!observe(now) ? null : sources.map(({ machine, system, project, failed, latest, history }) => {
+    const ageMs = now - Date.parse(latest);
+    const problem = failed ? 'missing' : ageMs >= 0 && ageMs <= 60000 ? null : 'outdated';
+    const running = [...history.values()].filter(r => r.observedAt === latest && r.status !== 'paused' && ACTIVE.has(r.status)).length;
+    return { machine, system, project, own: system === host, ...(problem ? { problem } : { running, ageMs }) };
+  }));
+  return Object.assign(combined, { inProgress });
 }

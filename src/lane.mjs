@@ -27,7 +27,8 @@ import { checkProgress, phaseTimes } from './lane-progress.mjs';
 import { liveOwner, processStart } from './retrospect.mjs';
 import { exists, git, markTempOwner, readJson, run, runAsync, sha256, writeJsonAtomic } from './util.mjs';
 import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../components/backlog/lib/ledger.mjs';
-import { acquireHeavyCheckSync } from '../components/backlog/lib/heavy-checks.mjs';
+import { acquireHeavyCheckSync, ADMITTED_ENV } from '../components/backlog/lib/heavy-checks.mjs';
+import { ownTestsTogether, ownVerdict } from './own-tests.mjs';
 import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, PROSE, wordMergeFile } from './wordmerge.mjs';
@@ -607,7 +608,7 @@ function startupRanges(project, steps) {
 // waits for a shared full-check slot once and runs every check under it (DH-1797), and keeps the raw output, as an
 // integration run does. A failed check that listed
 // failed test files reruns each alone before the lane fails (DH-1000). The test files the lane's tasks added or changed run
-// alone first (DH-1895), then the release's quick commands (DH-1819),
+// first (DH-1895), up to four side by side (DH-2558), then the release's quick commands (DH-1819),
 // then its afterFix commands (the tests of the changed files, from the lane's first merge base); when one still fails,
 // the later tiers do not run and its record is the lane result (DH-1357).
 export function laneCheck(project, request = null) {
@@ -805,29 +806,48 @@ export function laneCheck(project, request = null) {
           timing.runningAt = now();
           save(project, lane);
         }
-        // DH-1895: each test file a lane task's own merged patch added or changed runs once alone, under the held slot. A
-        // file its own results list marks failed ends the check; a pass or an unknown verdict is printed only.
+        // DH-1895: each test file a lane task's own merged patch added or changed runs first, under the held slot: one file
+        // alone, more side by side, where a failed one runs again alone (DH-2558). A file its own results list marks failed
+        // when alone ends the check; a pass or an unknown verdict is printed only.
         const own = failure === null && singleTest ? ownTestFiles(project, steps, wt) : [];
         if (own.length > MAX_ALONE) lines.push(`own test files: ${own.length}, more than ${MAX_ALONE}; none runs alone first`);
         else if (own.length) {
           fs.mkdirSync(hostFolder, { recursive: true });
-          const admitted = admittedEnv(slot);
-          for (const { file, task } of own) {
-            const r = soloRun(project, lane.id, file, { results: path.join(hostFolder, 'own.json'), singleTest, cwd: wt, execution, keepOutput, env: { ...env, ...admitted } });
-            const verdict = r.timedOut ? 'unknown' : r.listed ?? 'unknown';
+          const admitted = admittedEnv(slot), files = own.map((x) => x.file);
+          const settings = { results: path.join(hostFolder, 'own.json'), singleTest, cwd: wt, execution, env: { ...env, ...admitted } };
+          const ran = own.length > 1 ? ownTestsTogether(project, lane.id, files, { ...settings, dir, held: !!admitted[ADMITTED_ENV] })
+            : { first: [soloRun(project, lane.id, files[0], { ...settings, keepOutput })] };
+          const say = ({ file, task }, r, again = '') => {
+            const verdict = ownVerdict(r);
             // DH-2184: with no checkSetup, a project that links its dependencies in its tier commands has none here yet.
             const hint = verdict === 'unknown' && !checkSetup ? `; it listed no results, so it may not have started for want of a check setup (${SETUP_DOC})` : '';
-            lines.push(`own test file ${file} (${task}): ${verdict}, exit ${r.exitCode ?? 'none'} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}${hint}`);
-            if (verdict !== 'failed') continue;
+            lines.push(`own test file ${file} (${task})${again}: ${verdict}, ${r ? `exit ${r.exitCode ?? 'none'} in ${Math.round(r.durationMs / 1000)} s; output ${r.output}` : 'no result'}${hint}`);
+          };
+          own.forEach((x, i) => say(x, ran.first[i]));
+          if (ran.again) {
+            own.forEach((x, i) => ran.again[i] && say(x, ran.again[i], ' again alone'));
+            lines.push(`own test files: ${own.length} in ${Math.round(ran.durationMs / 1000)} s, up to ${ran.together} at once`);
+          }
+          const alone = ran.again ?? ran.first, broken = alone.findIndex((r) => ownVerdict(r) === 'failed');
+          if (broken >= 0) {
+            const r = alone[broken], file = files[broken];
             records.push(hostCheckRecord({
               name: 'own tests', command: singleTest.map((x) => (x === '{test}' ? file : x)), candidate, execution, exitCode: r.exitCode || 1, durationMs: r.durationMs,
               loadAverage: null, outputSha256: r.outputSha256, output: r.output, setup, timing: { id: randomBytes(16).toString('hex'), at: now(), source: 'lane', release, tier: 'own' },
             }));
             failure = fs.readFileSync(path.join(project, r.output), 'utf8');
             ownFailed = file;
-            if (!k && steps.length > 1) bisectOf(file, admitted);
-            break;
           }
+          if (ran.unconfirmed) {
+            // As for a check whose cleanup is unconfirmed: nothing more runs in the worktree, and it and the slot are kept.
+            cleanupConfirmed = false;
+            slot.kept = true;
+            fs.writeFileSync(path.join(dir, 'setup-check.json'), JSON.stringify({ cleanupConfirmed }));
+            failure ??= 'the end of the own test files\' processes is unconfirmed';
+            lines.push(`own test files: ${ran.unconfirmed}, so nothing more runs in this check's worktree`);
+            const file = ownFailed ?? files.find((_, i) => ownVerdict(ran.first[i]) === 'failed');
+            if (file && !k && steps.length > 1) bisectSkipped = { file, reason: 'the check process cleanup is unconfirmed, so nothing more runs in its worktree' };
+          } else if (ownFailed && !k && steps.length > 1) bisectOf(ownFailed, admitted);
         }
         for (const [name, command, tier] of report?.fresh ?? []) {
           if (failure !== null) break;

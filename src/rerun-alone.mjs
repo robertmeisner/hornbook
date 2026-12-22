@@ -1,9 +1,11 @@
 // The solo rerun of a failed check's test files (DH-1000), shared by hb lane check and the hornbook-integrate host check
 // (DH-1397): each failed file runs once alone through the release's singleTest, and the check counts as passed when every
 // one passes alone. It imports nothing from integrate.mjs; the caller passes keepOutput, which keeps each rerun's output.
+import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
-import { runTimed } from '../components/backlog/lib/process-tree.mjs';
+import { DETACHED, endTree, runTimed, whenReady } from '../components/backlog/lib/process-tree.mjs';
 import { LEAK_GUARD, leakOwners, unrunnable } from '../components/backlog/lib/leak-owners.mjs';
 import { readJson, sha256 } from './util.mjs';
 
@@ -44,6 +46,41 @@ export function soloRun(project, run, id, settings) {
   let res;
   try { res = runTimed(argv[0], argv.slice(1), options); } catch (e) { res = { status: null, stdout: '', stderr: String(e.message) }; }
   return finish(res);
+}
+
+// soloRun for a process that must stay responsive to stop signals: one soloAttempt in its own process group, ended at its
+// time limit or when signal aborts, graceMs after the first request. endGroup also ends what the run left in its group. A
+// group that is not known to have ended sets state.retryUnconfirmed.
+export async function soloRunAsync({ argv, options, finish }, signal, state, { graceMs = 1000, endGroup = false } = {}) {
+  const { cwd, env, timeout, maxBuffer } = options;
+  const file = env.HB_TEST_RESULTS + '.log';
+  const fd = fs.openSync(file, 'wx');
+  let child, stopping, timer;
+  const cancel = () => { stopping ??= endTree(child, { graceMs }); };
+  try {
+    child = spawn(argv[0], argv.slice(1), { cwd, env, detached: DETACHED, stdio: ['ignore', fd, fd], windowsHide: true });
+    signal.addEventListener('abort', cancel, { once: true });
+    const clearReady = whenReady(env.HB_TEST_READY_FILE, () => { timer = setTimeout(cancel, timeout); });
+    const status = await new Promise(resolve => {
+      child.once('error', error => { fs.writeSync(fd, error.message); resolve(null); });
+      child.once('exit', resolve);
+    });
+    clearReady();
+    clearTimeout(timer);
+    await stopping;
+    if (endGroup) await endTree(child, { graceMs });
+    if (child.pid) {
+      try { process.kill(-child.pid, 0); state.retryUnconfirmed = true; }
+      catch (error) { if (error.code !== 'ESRCH') state.retryUnconfirmed = true; }
+    }
+    if (fs.existsSync(env.HB_TEST_RESULTS + '.running')) state.retryUnconfirmed = true;
+    const overflow = fs.fstatSync(fd).size > maxBuffer;
+    return finish({ status: stopping || overflow ? null : status, stdout: overflow ? '' : fs.readFileSync(file, 'utf8'), stderr: '' });
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    fs.closeSync(fd);
+    fs.unlinkSync(file);
+  }
 }
 
 // Each selected file runs alone through singleTest in the check's worktree, with its own results file and the check's

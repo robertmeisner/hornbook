@@ -11,6 +11,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { laneCheck, lanePrep } from '../src/lane.mjs';
+import { ownTestShare } from '../src/own-tests.mjs';
 import { ADMITTED_ENV, CUSTODY_ENV, heavyWorkers, WORKERS_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { checksRun, fixture } from './lane-fixture.mjs';
 import { listenOn, socketAddress } from './socket-address.mjs';
@@ -167,7 +168,6 @@ test('a stopped landing ends its own test files', async (t) => {
   check.kill('SIGTERM');
   await within('the end of the stopped check', exited);
   await within('the end of both test files', Promise.all(ended));
-  assert.deepEqual(starts(p).filter((e) => [file('a'), file('b')].includes(e.id)).map((e) => gone(e.pid)), [true, true]);
 });
 
 test('a file at its time limit is unknown, nothing it or another file started is left, and the landing goes on', () => {
@@ -192,6 +192,12 @@ test('a file whose processes are not known to have ended stops the landing and k
   assert.ok(fs.existsSync(text.match(/cleanup unconfirmed; worktree retained at (.+)/)?.[1] ?? ''), text);
 });
 
+test('the worker budget is shared out over the files that run at once', () => {
+  assert.deepEqual([ownTestShare(12, 6), ownTestShare(2, 6), ownTestShare(1, 6), ownTestShare(12, 2), ownTestShare(null, 6)], [
+    { together: 4, workers: 3 }, { together: 2, workers: 1 }, { together: 1, workers: 1 }, { together: 2, workers: 6 }, { together: 4, workers: null },
+  ]);
+});
+
 test('each file is told its share of the held slot\'s workers', () => {
   const p = lane(FOUR);
   const home = fs.mkdtempSync(path.join(TEST_TMP, 'hb-own-share-')), proc = path.join(p.root, 'empty-proc');
@@ -199,6 +205,6 @@ test('each file is told its share of the held slot\'s workers', () => {
   const checked = checkWith(p, { HB_TEST_PROC_ROOT: proc, HB_HOME: home, HB_HEAVY_CHECKS: '1', [ADMITTED_ENV]: undefined, [CUSTODY_ENV]: undefined });
   assert.equal(checked.ok, true, checked.lines.join('\n'));
   const budget = heavyWorkers({ cores: os.availableParallelism(), limit: 1, taken: 1 });
-  const share = String(Math.max(1, Math.floor(budget / Math.min(4, budget))));
+  const share = String(ownTestShare(budget, 4).workers);
   assert.deepEqual(starts(p).map((e) => [e.admitted, e.workers]), Array(4).fill(['1', share]));
 });

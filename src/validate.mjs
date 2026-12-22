@@ -161,7 +161,8 @@ export async function validateRelease(releaseDir, runCommand = runAsync) {
         seedProviders(release, archonDir, profiles);
         const bin = toolPath('archon', release.tools.archon);
         const validateWorkflow = async (name, label, cwd) => {
-          const res = await runCommand(bin, ['validate', 'workflows', name, '--cwd', cwd], { allowFail: true, env: archonEnvironment });
+          // --workflow-source: without it the engine also loads its bundled workflows, which hb never uses, on every check.
+          const res = await runCommand(bin, ['validate', 'workflows', name, '--cwd', cwd, '--workflow-source', cwd], { allowFail: true, env: archonEnvironment });
           const clean = res.ok && !/\bWARN(ING)?\b/.test(res.stdout + res.stderr);
           return result(`archon validate ${label}`, clean, clean ? '' : res.stdout + res.stderr);
         };

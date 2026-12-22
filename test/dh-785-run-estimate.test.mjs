@@ -1,5 +1,5 @@
 // DH-815: hb run prints the shipped estimate by itself, on stderr before Archon starts, for a project's first run and for a
-// run whose estimated cost reaches half of limits.runUsd. It never refuses a run.
+// run whose own workflow mean reaches half of limits.runUsd (DH-2569). It never refuses a run.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -103,14 +103,35 @@ test('a release with no estimate says so only for the first launch, and the run 
   assert.ok(first.prep.where && later.prep.where);
 });
 
-test('the larger of the workflow and task class mean decides, and a DeepSeek release never reaches the share', () => {
-  const est = estimate(1, Object.fromEntries(['XS', 'S', 'M', 'L', 'XL'].map((c) => [c, { tasks: 2, seconds: 60, usd: 20 }])));
-  fs.writeFileSync(journal, `${JSON.stringify(EARLIER)}\n`);
-  const limits = { runUsd: 30 };
+const LIMITS = { runUsd: 30 };
+// Every size class at $200, so an inherited class mean would always reach the share.
+const CLASSES = Object.fromEntries(['XS', 'S', 'M', 'L', 'XL'].map((c) => [c, { tasks: 2, seconds: 60, usd: 200 }]));
+const later = () => fs.writeFileSync(journal, `${JSON.stringify(EARLIER)}\n`);
+const forTask = (est, workflow = WORKFLOW, options = {}) => launchEstimateLines(p, { estimate: est }, workflow, { task: 'DH-1', deepseek: false, limits: LIMITS, ...options });
+
+test('DH-2569: a model-free integration of an expensive task class says it uses no model and never warns about the run limit', () => {
+  const INTEGRATE = 'hornbook-integrate';
+  const est = { ...estimate(1, CLASSES), workflows: { [INTEGRATE]: { runs: 159, seconds: 120, usd: null } } };
+  const free = `estimate: ${INTEGRATE} uses no model, so it has no model cost; what its project checks cost outside hb is unknown`;
+  later();
+  assert.deepEqual(forTask(est, INTEGRATE), [free]);
+  fs.rmSync(journal, { force: true });
+  const first = forTask(est, INTEGRATE);
+  assert.equal(first.length, 3, first.join('\n'));
+  assert.equal(first[0], `estimate: ${INTEGRATE} about 2m per run (sample: 159 completed runs; source: docs/costs.md)`);
+  assert.match(first[1], /^estimate: task class [A-Z]+ about 1m per task, about \$200\.00 per task over all its runs, not this run \(/);
+  assert.equal(first[2], free);
+  assert.deepEqual(forTask(null, INTEGRATE), ['estimate: no estimate is available for this release; original evidence is unavailable', free]);
+});
+
+test('DH-2569: only the mean of the workflow itself reaches the share, never the task class mean', () => {
   assert.equal(task(p, ['show', 'DH-1', '--json']).size.class.length > 0, true);
-  const withTask = launchEstimateLines(p, { estimate: est }, WORKFLOW, { task: 'DH-1', deepseek: false, limits });
-  assert.equal(withTask.length, 3, withTask.join('\n'));
-  assert.match(withTask[2], /about \$20\.00, 67% of the \$30 run limit/);
-  assert.deepEqual(launchEstimateLines(p, { estimate: est }, WORKFLOW, { deepseek: false, limits }), []);
-  assert.deepEqual(launchEstimateLines(p, { estimate: est }, WORKFLOW, { task: 'DH-1', deepseek: true, limits }), []);
+  later();
+  assert.deepEqual(forTask(estimate(1, CLASSES)), [], 'a cheap workflow');
+  assert.deepEqual(forTask(estimate(null, CLASSES)), [], 'a workflow with no known price');
+  assert.deepEqual(forTask({ ...estimate(1, CLASSES), workflows: {} }), [], 'a workflow with no estimate');
+  const heavy = forTask(estimate(20, CLASSES));
+  assert.equal(heavy.length, 3, heavy.join('\n'));
+  assert.match(heavy[2], /about \$20\.00, 67% of the \$30 run limit/);
+  assert.deepEqual(forTask(estimate(20, CLASSES), WORKFLOW, { deepseek: true }), []);
 });

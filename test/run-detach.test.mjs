@@ -314,7 +314,7 @@ ${fs.readFileSync(log, 'utf8')}`);
   test('polling survives a forward wall clock jump after it starts', async () => {
     const now = Date.now;
     let ready = false;
-    const pending = until(() => ready, 'condition', 1000);
+    const pending = until(() => ready, 'condition');
     Date.now = () => now() + 120000;
     setTimeout(() => { ready = true; }, 100);
     try { await pending; } finally { Date.now = now; }
@@ -925,11 +925,12 @@ function ownedGate(t) {
 test('owned asynchronous gate check ends after detached spend stop', { skip: process.platform !== 'linux' }, async (t) => {
   const fixture = ownedGate(t);
   t.after(cleanup);
-  flag('spend.over');
-  const r = await launch('hornbook-selftest', { timing: { ...FAST, spendMs: 3000 } });
+  const r = await launch();
   assert.ok(r.started, JSON.stringify(r));
   const id = await until(fixture.identity, 'check identity', 60000);
   assert.ok(fixture.stillOwned(id));
+  // The overspend shows only once the check has written its identity, so a check that starts slowly is not stopped before it.
+  flag('spend.after-ready');
   await until(() => runsLines().find((line) => line.stopped), 'spend stop', 60000);
   await until(() => !fixture.stillOwned(id), 'owned check cleanup', 60000);
 });

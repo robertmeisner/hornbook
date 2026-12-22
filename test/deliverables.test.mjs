@@ -107,14 +107,17 @@ test('failures', () => {
   }
 });
 
-test('an empty list is nothing to keep, and replaces an earlier incomplete record', () => {
-  const nothing = { run: RUN, task: TASK, status: 'complete', items: [] };
+const nothing = { run: RUN, task: TASK, status: 'complete', items: [] };
+test('an empty list is nothing to keep', () => {
   for (const declaration of [{ files: [] }, { files: [], previews: [] }, { files: [], project: [] }, {}]) {
     const name = JSON.stringify(declaration);
     const s = setup(declaration);
     assert.deepEqual(preserveDeliverables(s.record, { project: s.p }), { ...nothing, manifest: null }, name);
     assert.ok(!fs.existsSync(path.join(s.p, 'hb-deliverables')), `${name}: nothing is written`);
   }
+});
+
+test('an empty list replaces an earlier incomplete record', () => {
   const s = setup({ files: [], previews: [] });
   const earlier = { path: 'deliverables.json', source: 'artifact', status: 'unsafe', location: null, sha256: null, recovery: UNSAFE };
   fs.mkdirSync(s.dir, { recursive: true });

@@ -200,12 +200,20 @@ test('AC 11: the worktree statement names the default and the --no-worktree requ
 });
 
 test('AC 10: the estimate is labelled, names its source and sample, and a task preflight adds its class', () => {
-  const w = world({ yaml: NO_AI, estimate: ESTIMATE, taskStub: true });
+  const w = world({ yaml: UNMAPPED, estimate: ESTIMATE, taskStub: true });
   const report = preflightReport(w.project, 'demo', {});
   assert.ok(report.lines.includes('estimate: demo about 16m per run, about $7.33 per run (sample: 3 completed runs; source: docs/costs.md)'));
   const withTask = preflightReport(w.project, 'demo', { task: 'DH-1', actor: 'human:test' });
   assert.ok(withTask.lines.includes('preflight demo for DH-1'));
-  assert.ok(withTask.lines.includes('estimate: task class S about 31m per task, about $7.33 per task (sample: 20 tasks; source: docs/costs.md)'));
+  assert.ok(withTask.lines.includes('estimate: task class S about 31m per task, about $7.33 per task over all its runs, not this run (sample: 20 tasks; source: docs/costs.md)'));
+});
+
+test('DH-2569: the preflight of a workflow with no AI step shows no price for the run and says it uses no model', () => {
+  const w = world({ yaml: NO_AI, estimate: ESTIMATE });
+  assert.deepEqual(preflightReport(w.project, 'demo', {}).lines.filter((line) => line.startsWith('estimate:')), [
+    'estimate: demo about 16m per run (sample: 3 completed runs; source: docs/costs.md)',
+    'estimate: demo uses no model, so it has no model cost; what its project checks cost outside hb is unknown',
+  ]);
 });
 
 test('AC 10: a DeepSeek release prints no USD figure, and a release without evidence says so instead of a number', () => {

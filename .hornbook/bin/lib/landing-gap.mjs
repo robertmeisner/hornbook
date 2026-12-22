@@ -20,6 +20,25 @@ export function landers(text, branch) {
   return entries.length === 1 ? entries[0].actors : [];
 }
 
+// The branch a task lands on; without a task, the one the project integrates on.
+const branchOf = (model, t) => plain(String(liveBranch(model.hb, t?.meta.integration) || model.hb?.integration || 'main'));
+
+// Who may land on `branch`: { branch, landers, manifest, remote }, or only { branch, remote } where it was not fetched
+// here, or null where it no longer exists.
+function landingOn(model, branch) {
+  const route = model.route ?? originRoute, remote = route.alias;
+  const commit = model.refs?.get(workflowRef(model, branch));
+  // Every ledger fetch copies and prunes a private route's branches and the hb/ ones, so a missing one no longer exists.
+  if (!commit) return !route.key && !branch.startsWith('hb/') ? { branch, remote } : null;
+  const read = (name) => git(model.root, ['show', `${commit}:${name}`], { allowFail: true, raw: true });
+  let manifest = MANIFEST_NAMES[0], shown = read(manifest);
+  if (!shown.ok) { const old = read(MANIFEST_NAMES[1]); if (old.ok) [manifest, shown] = [MANIFEST_NAMES[1], old]; }
+  return { branch, landers: landers(shown.ok ? shown.out : null, branch), manifest, remote };
+}
+
+// Who may land on the project's own branch and on every branch the open `tasks` land on (DH-2565).
+export const landingLists = (model, tasks) => [...new Set([undefined, ...tasks].map((t) => branchOf(model, t)))].map((branch) => landingOn(model, branch)).filter(Boolean);
+
 // The gaps and the unfetched branches among the open `tasks`, in first-seen order; a parent, or a task that names neither
 // coordinator nor PO, does not count.
 export function landingGaps(model, tasks) {
@@ -28,22 +47,15 @@ export function landingGaps(model, tasks) {
     const { coordinator, po } = model.derived(t.id).roles ?? {};
     const leads = [...(coordinator?.actors ?? []), ...(po?.actors ?? [])];
     if (model.children.has(t.id) || !leads.length) continue;
-    const branch = plain(String(liveBranch(model.hb, t.meta.integration) || model.hb?.integration || 'main'));
+    const branch = branchOf(model, t);
     branches.set(branch, new Set([...(branches.get(branch) ?? []), ...leads]));
   }
-  const route = model.route ?? originRoute, remote = route.alias, landingGap = [], landingUnknown = [];
+  const landingGap = [], landingUnknown = [];
   for (const [branch, leads] of branches) {
-    const commit = model.refs?.get(workflowRef(model, branch));
-    if (!commit) {
-      // Every ledger fetch copies and prunes these branches, so a missing one no longer exists.
-      if (!route.key && !branch.startsWith('hb/')) landingUnknown.push({ branch, remote });
-      continue;
-    }
-    const read = (name) => git(model.root, ['show', `${commit}:${name}`], { allowFail: true, raw: true });
-    let manifest = MANIFEST_NAMES[0], shown = read(manifest);
-    if (!shown.ok) { const old = read(MANIFEST_NAMES[1]); if (old.ok) [manifest, shown] = [MANIFEST_NAMES[1], old]; }
-    const may = landers(shown.ok ? shown.out : null, branch);
-    if (!may.some((id) => leads.has(id))) landingGap.push({ branch, leads: [...leads], landers: may, manifest, remote });
+    const on = landingOn(model, branch);
+    if (!on) continue;
+    if (!on.landers) landingUnknown.push(on);
+    else if (!on.landers.some((id) => leads.has(id))) landingGap.push({ branch, leads: [...leads], landers: on.landers, manifest: on.manifest, remote: on.remote });
   }
   return { landingGap, landingUnknown };
 }

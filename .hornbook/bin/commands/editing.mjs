@@ -199,7 +199,7 @@ export default {
     const res = write(opts, actor, (model, files) => {
       const defaults = roleDefaults(files);
       // An agent names no agent as owner and does not pass over the default without a person's words.
-      const words = ownerWrite(actor, '<the new task>', defaults.owner, opts.owner || defaults.owner, opts.channel);
+      const words = ownerWrite(model, actor, '<the new task>', defaults.owner, opts.owner || defaults.owner, opts.channel);
       applied = Object.fromEntries(Object.entries(defaults).filter(([role]) => opts[role] === undefined));
       const prefix = model.config.task_prefix ?? 'TASK';
       const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
@@ -337,7 +337,7 @@ export default {
       });
       for (const child of children) {
         const before = rolesNow.owner.holder === (parentInForce.meta.owner ?? '') ? ownerOf(model, t) : defaults.owner;
-        ownerWrite(actor, child.id, before, ownerOf(model, parseTask(child.text)));
+        ownerWrite(model, actor, child.id, before, ownerOf(model, parseTask(child.text)));
       }
       const changes = [[t.file, rewritePlaceholders(t.raw, id, ids)]];
       for (const [i, child] of children.entries()) {
@@ -635,7 +635,7 @@ export default {
       // versioned fields, so setting it keeps the version, grill, reviews and READY approval as they are.
       const effort = parsed.meta.effort === undefined || parsed.meta.effort === null ? '' : String(parsed.meta.effort).trim();
       if (effort && !EFFORTS.includes(effort)) throw new Error(`${id} names effort ${JSON.stringify(parsed.meta.effort)} on its card; use one of ${EFFORTS.join(', ')}; nothing was written`);
-      const words = ownerWrite(actor, id, ownerOf(model, current), ownerOf(model, parsed), opts.channel);
+      const words = ownerWrite(model, actor, id, ownerOf(model, current), ownerOf(model, parsed), opts.channel);
       // expected_children restrains the claim (DH-269): from READY on only the PO, the coordinator or a delegate they
       // recorded may change it, so the claimant cannot lift the refusal that restrains it.
       if (current && JSON.stringify(expectedChildren(parsed)) !== JSON.stringify(expectedChildren(current)) && STAGE[model.derived(id).stage] >= STAGE.READY) {

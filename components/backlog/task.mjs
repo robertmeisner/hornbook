@@ -12,7 +12,7 @@ import { appendNote, SECTIONS, parseTask, renderTask, setField, sha256, stamp, s
 import { BRANCH, RECOVERY, assertCheckoutFree, assertCheckoutRoute, casWrite, checkoutHead, clearRefs, dirtyFiles, fetchFailure, fetchLedger, git, ledgerPath, pointReader, readLedger, redactionOf, refs, setGitEnv, setRefNotice, staleRefs, syncCheckout, tip } from './lib/ledger.mjs';
 import { commonDir, isId, lastFetch, openCache, readAnswers } from './lib/cache.mjs';
 import { byOrdinal, expectedChildren, leaseOf, parallelSettings, pausedRuns, proposeSet, refuse } from './lib/groom.mjs';
-import { NO_OWNER, admissionSetting, asker, buildModel, countedReceipts, delegated, effectiveRoles, handoverResumeOwner, holdsRole, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, ownerOf, snapshotFile, stageGuard, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
+import { NO_OWNER, admissionSetting, asker, buildModel, countedReceipts, delegated, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, ownerOf, snapshotFile, stageGuard, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
 import { nextStep } from './lib/next-step.mjs';
 import { afterLandingWait } from './lib/after-landing-wait.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
@@ -745,21 +745,29 @@ export function printNext(opts, ids, actor, model) {
 // that is set. Callers pass the owner in force (the field, else the default), so an agent neither clears it nor passes
 // over the default. An agent becomes the owner only on a person's words: the agent's command carries them in --channel
 // (new and save; split and migrate take none). Existing values stand; a person may write any owner. Returns the words
-// for the commit message, which keeps them.
-export function ownerWrite(actor, id, before, after, channel = '') {
+// for the commit message, which keeps them. In a project that keeps no quotations the refusals ask for a summary (DH-2632).
+export function ownerWrite(model, actor, id, before, after, channel = '') {
   before ??= ''; after ??= ''; channel = String(channel ?? '').trim();
   if (actor.kind === 'human' || before === after) return '';
   if (channel && agentOwner(after)) return ` (owner ${after}: ${channel})`;
-  if (before) throw refuse(`${actor.id} may not change the owner of ${id} (${before}): the owner or a person changes it, as themselves, by editing the owner field and saving the file: hb task save ${id} --as human:<name>; ${agentOwnerHow(before)}`);
-  if (!/^human:\S+$/.test(after)) throw refuse(`${actor.id} may not make ${after} the owner of ${id}: the owner is a person (human:<name>) by default; a person names it, or the coordinator records the one a person stated: hb task role-default owner=human:<name> --channel "<their words>" --as <the coordinator>; ${agentOwnerHow(before)}`);
+  const kept = quotesKept(model);
+  if (before) throw refuse(`${actor.id} may not change the owner of ${id} (${before}): the owner or a person changes it, as themselves, by editing the owner field and saving the file: hb task save ${id} --as human:<name>; ${agentOwnerHow(kept, before)}`);
+  if (!/^human:\S+$/.test(after)) throw refuse(`${actor.id} may not make ${after} the owner of ${id}: the owner is a person (human:<name>) by default; a person names it, or the coordinator records the one a person stated: hb task role-default owner=human:<name> --channel "${kept ? '<their words>' : CHANNEL_SUMMARY}" --as <the coordinator>; ${agentOwnerHow(kept, before)}`);
   return '';
 }
 // The owner in force, written into a decision, a direct record or a resume when the task's own field is empty
 // (state.mjs, ownerOf), so a later hand-over of the owner default leaves what was decided standing.
 export const ownerInForce = (model, t) => (!t || t.meta.owner || !ownerOf(model, t) ? {} : { owner: ownerOf(model, t) });
-// An agent (one actor, not a pool) as owner, and how it becomes one: a person's own command or a person's words.
+// Whether a refusal may ask for a person's words: only where the project is known to keep them (DH-2632).
+export const quotesKept = (model) => keepQuotesSetting(model).value === true;
+// What --channel holds, and the form that records a person's decision, where the project keeps no quotations.
+export const CHANNEL_SUMMARY = '<a summary of the decision, never a quotation: who decided, when and where>';
+export const SUMMARY_FORM = '--person human:<name> --summary "<your account of the decision>" --source "<who decided, when and where>"';
+// An agent (one actor, not a pool) as owner, and how it becomes one: a person's own command, a person's words or, with
+// no quotations kept, the coordinator's summary.
 export const agentOwner = (value) => /^[a-z][a-z0-9-]*:\S+$/.test(value ?? '') && !/^(human|pool):/.test(value);
-export const agentOwnerHow = (owner) => `a person makes an agent the owner with their own command (--as human:<name>), or an agent's command carries the person's words: --channel "<the person's words and where they said them>"${/^human:/.test(owner ?? '') ? `; ${owner} is the owner, so the words must be ${owner}'s` : ''}`;
+export const agentOwnerHow = (kept, owner) => (kept ? `a person makes an agent the owner with their own command (--as human:<name>), or an agent's command carries the person's words: --channel "<the person's words and where they said them>"${/^human:/.test(owner ?? '') ? `; ${owner} is the owner, so the words must be ${owner}'s` : ''}`
+  : `a person makes an agent the owner with their own command (--as human:<name>), or the coordinator records the person's decision as a summary: hb task role-default owner=<agent> ${SUMMARY_FORM} --as <the coordinator> (for new tasks; hb task handover moves existing ones on a summary too)${/^human:/.test(owner ?? '') ? `; ${owner} is the owner, so the decision must be ${owner}'s` : ''}`);
 
 // A task with no PO: its product owner sets the field under their own name; an agent writes no person's name (RECORDING).
 export const EMPTY_PO = (id) => `its product owner (by default the agent that set the harness up) sets po in the task file and saves it under its own name: hb task save ${id} --as <the product owner>; an agent never writes a person's name into a role`;
@@ -865,13 +873,16 @@ export function decides(model, id, actor, roles, verb) {
 }
 
 // With `summary`, for a command that also takes the recorder's own account in place of the words (DH-2618), the result
-// carries whichever of the two was given; the command checks it against the project's keepQuotes.
-export function chatWords(opts, { summary = false } = {}) {
+// carries whichever of the two was given; the command checks it against the project's keepQuotes. `kept` reads that
+// setting for the refusal of a half-given form.
+export function chatWords(opts, { summary = false, kept = () => true } = {}) {
   const form = summary && opts.summary !== undefined ? 'summary' : 'words';
   if (form === 'summary' && opts.words !== undefined) throw refuse('give --words or --summary, never both; nothing recorded');
   const given = ['person', form, 'source'].filter((k) => opts[k] !== undefined);
   if (!given.length) return null;
-  if (given.length < 3 || given.some((k) => typeof opts[k] !== 'string' || !opts[k].trim())) throw refuse('a person\'s decision from the chat needs --person human:<name>, --words "<their exact words>" and --source "<where and when they said them>" together, none blank'
+  const bad = given.length < 3 || given.some((k) => typeof opts[k] !== 'string' || !opts[k].trim());
+  if (bad && !kept()) throw refuse(`a person's decision from the chat needs ${SUMMARY_FORM} together, none blank; nothing recorded`);
+  if (bad) throw refuse('a person\'s decision from the chat needs --person human:<name>, --words "<their exact words>" and --source "<where and when they said them>" together, none blank'
     + `${summary ? ' (with keepQuotes false, --summary "<your account of the decision>" in place of --words)' : ''}; nothing recorded`);
   if (!/^human:\S+$/.test(opts.person)) throw refuse(`--person ${opts.person} is not a person: name them as human:<name>; nothing recorded`);
   return { person: opts.person, [form]: opts[form], source: opts.source };

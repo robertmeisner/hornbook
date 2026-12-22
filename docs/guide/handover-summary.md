@@ -60,6 +60,8 @@ The limits are unchanged: the recorder is the coordinator default or the coordin
 
 `--channel` is free text that hb does not check. In a project with `keepQuotes` off, write a summary there too, not a quotation.
 
+With `keepQuotes` off, the refusals of `hb task role-default`, `hb task new` and `hb task save` about the owner ask for a summary and print the command above. They never ask for the person's words.
+
 Other commands that record a person's exact words, such as `hb task ready` or `hb task accept` with `--words`, do not take a summary, and `keepQuotes` does not change them.
 
 ## Reading it back

@@ -2,9 +2,11 @@
 // its role defaults, on a summary in place of the owner's exact words. The receipt has its own type, handover-summary.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { handoverRequest } from '../components/backlog/lib/handover.mjs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { effectiveRoles } from '../components/backlog/lib/state.mjs';
-import { fixtures, git, ledgerTip, refine, run, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { fixtures, git, ledgerTip, refine, run, sharedSnapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 // Cases read the remote ledger right after a write made by the task script, so no read may reuse a fetch.
 process.env.HB_FETCH_WINDOW = '0';
 Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
@@ -81,8 +83,10 @@ test('default: a summary is refused while the project keeps quotations, and the 
   assert.equal(setting(p), undefined);
   refused(p, handoverArgs(file({ summary: SUMMARY })), NEW, /keepQuotes/, /a person/, /hb task set keepQuotes false --channel/);
   assert.equal(show(p, 'DH-1').roles.owner.holder, OLD);
-  // The type is written by hb task handover alone.
-  refused(p, ['record', 'DH-1', 'handover-summary', '--file', writeJsonFile(tmp(), 'receipt.json', {})], NEW, /handover/);
+  // The type is written by hb task handover alone: a valid record of it is refused for its type, not for what it holds.
+  const authorization = { owner: OWNER, delegate: NEW, roles: ROLES, tasks: ['DH-1'], summary: SUMMARY, source: SOURCE };
+  const receipt = { scope: 'DH-1', authorization, selection: { ledger: ledgerTip(p.remote), tasks: ['DH-1'], requested: ['DH-1'] }, request: handoverRequest(authorization, ['DH-1']) };
+  refused(p, ['record', 'DH-1', 'handover-summary', '--file', writeJsonFile(tmp(), 'receipt.json', receipt)], NEW, /handover-summary has its own command/);
 });
 
 test('no quotes: with keepQuotes off, a handover file with the owner\'s words is refused', () => {
@@ -147,4 +151,39 @@ test('new tasks: with keepQuotes off, role-default takes the owner\'s decision a
   const kept = project();
   refused(kept, move(summary), OLD, /keepQuotes/, /--words/);
   passed(kept, move(words), OLD);
+});
+
+test('refusals: with keepQuotes off, each one about an owner asks for a summary, and the command it prints is accepted', () => {
+  const p = quoteless();
+  const refusal = (args, as) => {
+    const tip = ledgerTip(p.remote), res = run(p.project, args, { as });
+    assert.equal(res.status, 1, `${args.join(' ')}: ${res.stdout}`);
+    assert.equal(ledgerTip(p.remote), tip, `${args.join(' ')} wrote nothing`);
+    assert.doesNotMatch(res.stderr, /words/, args.join(' '));
+    assert.match(res.stderr, /summary/, args.join(' '));
+    return res.stderr;
+  };
+  const command = (text) => text.match(/hb task (role-default owner=<agent> --person human:<name> --summary "[^"]+" --source "[^"]+") --as <the coordinator>/)?.[1] ?? assert.fail(`no summary form: ${text}`);
+  const file = taskPath(p.project, 'DH-1');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^owner:.*$/m, `owner: ${NEW}`));
+  const forms = [
+    refusal(['role-default', `owner=${NEW}`], OLD),
+    refusal(['role-default', 'owner=human:bob', '--channel', 'chat: bob'], OLD),
+    refusal(['new', 'Third', '--owner', NEW], OLD),
+    refusal(['save', 'DH-1'], OLD),
+  ].map(command);
+  // The other refusals of role-default: a person with no --channel, a half-given decision, another role, a malformed call.
+  refusal(['role-default', 'owner=human:bob'], OLD);
+  refusal(['role-default', `owner=${NEW}`, '--person', OWNER], OLD);
+  refusal(['role-default', `po=${NEW}`], 'claude:other');
+  refusal(['role-default', 'owner='], OLD);
+
+  const filled = forms[0].match(/"[^"]*"|\S+/g).map((arg) => arg.replace('<agent>', NEW).replace('human:<name>', OWNER).replace(/^"<your .*"$/, SUMMARY).replace(/^"<who .*"$/, SOURCE));
+  passed(p, filled, OLD);
+  assert.ok(message(p).startsWith(`Role default owner=${NEW} (${OLD}'s summary of ${OWNER}'s decision:`), message(p));
+
+  // With no owner in force: the person who names one again, and the agent that may not become it.
+  task(p.project, ['role-default', 'owner', '--clear'], { as: OWNER });
+  forms.push(command(refusal(['role-default', 'owner=human:bob', '--channel', 'chat: bob'], OLD)), command(refusal(['new', 'Third', '--owner', NEW], OLD)));
+  assert.deepEqual(new Set(forms).size, 1, 'one form everywhere');
 });

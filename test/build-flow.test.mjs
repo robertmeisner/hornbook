@@ -235,7 +235,10 @@ test('a checkpoint takes a paths entry exactly as written: a pattern never widen
   r.write('scratch/secret.txt', 'not mine');
   const made = checkpointWork(r.repo, 'run-5', 'hb/hornbook-task-11', { paths: ['*.md'] });
   assert.deepEqual([r.git('show', '--name-only', '--format=', 'HEAD'), made.left], ['README.md', ['scratch/secret.txt']]);
-  assert.match(r.git('log', '-1', '--format=%b'), new RegExp(`only in the run's worktree at ${r.repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} `));
+  // The message is pushed with the branch, so it says where to look for the file without naming a folder of this computer.
+  const message = r.git('log', '-1', '--format=%B');
+  assert.ok(!message.includes(path.basename(r.repo)), message);
+  for (const part of ['run-5', 'hb/hornbook-task-11', '- scratch/secret.txt', '`git worktree list`']) assert.ok(message.includes(part), `no ${part} in: ${message}`);
 });
 
 test('a checkpoint reads names with spaces whole, and a folder named like a declared one is not inside it', () => {

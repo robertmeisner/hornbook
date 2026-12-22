@@ -35,6 +35,13 @@ const archon = (rows) => ({ runs: () => (Array.isArray(rows) ? { runs: rows } : 
 const emptyArchon = archon([]);
 const projectFixture = () => snapshot('brief project', makeProject);
 const actions = (b) => new Map(b.next.map((n) => [n.id, n.action]));
+// Main lets the coordinator land, so the brief has no landing gap to name (DH-2564).
+const letLand = (project) => {
+  writeJsonFile(project, 'hornbook.json', { integration: { allow: [{ target: 'main', actors: ['claude:coord'] }] } });
+  git(project, 'add', 'hornbook.json');
+  git(project, 'commit', '-qm', 'manifest');
+  git(project, 'push', '-q', 'origin', 'main');
+};
 const runRow = (id, fields = {}) => ({ id, workflow_name: 'hornbook-task', user_message: '', status: 'completed', ...fields });
 
 // --- named fixtures: each returns a fresh copy, built once per file ---
@@ -192,6 +199,7 @@ describe('hb task brief: the backlog part', () => {
 
   test('the plan refines the first five refining tasks and stops there', () => {
     const { project } = fixtures.refining();
+    letLand(project);
     const b = briefJson(project);
     assert.deepEqual(b.plan, { claim: [], parallel: [], refine: ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5'] });
     assert.deepEqual(b.short.split('\n'), [
@@ -207,6 +215,7 @@ describe('hb task brief: the backlog part', () => {
 
   test('the short form of a ready task has one counted line per part', () => {
     const { project } = fixtures.ready();
+    letLand(project);
     const b = briefJson(project);
     assert.deepEqual(b.short.split('\n'), [
       'backlog',

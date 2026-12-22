@@ -46,10 +46,20 @@ test('the README route runs git init before hb init, and the first commit works 
   assert.match(add, /^git push --set-upstream origin HEAD$/m);
 });
 
-test('the README per-project install names the git form and says to read package.json before git add -A', () => {
+test('the README per-project install names the git form and says to read package.json before it is staged', () => {
   const step = readme.split('\n').find((l) => l.startsWith('   - *Per project*'));
   assert.match(step, /npm install --save-dev git\+<its URL>#<commit>/);
-  assert.match(step, /read `package\.json` before `git add -A`/);
+  assert.match(step, /read `package\.json` before you stage it/);
+});
+
+// DH-2656: `git add -A` in the setup pushed a person's unfinished change and an unignored `.env`.
+test('no setup text tells anyone to stage a whole folder', () => {
+  const files = ['README.md', 'docs/readme-reference.md', 'docs/guide/getting-started.md', 'docs/cold-start.md', 'components/authoring/hb-archon/SKILL.md'];
+  const found = files.flatMap((file) => [...fs.readFileSync(path.join(REPO, file), 'utf8').matchAll(/git add ([^`\n;&|#]*)/g)]
+    .map(([command, args]) => ({ command, args: args.trim().split(/\s+/) }))
+    .filter(({ args }) => args.some((a) => ['-A', '--all', '.'].includes(a)) && !args.some((a) => a.startsWith('--pathspec-from-file') || !/^(?:-|\.$)/.test(a)))
+    .map(({ command }) => `${file}: ${command.trim()}`));
+  assert.deepEqual(found, []);
 });
 
 test('the guide says a preflight run ends with the hb brief hint', () => {

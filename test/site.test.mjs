@@ -1,4 +1,5 @@
-// DH-2656: the website goes online only when a person starts its workflow on main, and the page passes its own check.
+// DH-2656: the website goes online only when a person starts its workflow on main, the page passes its own check, and its
+// start message and clone command are the README's.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -70,4 +71,15 @@ test("the page passes its own check: nothing is missing and no other server is a
   const r = spawnSync('python3', ['docs/site/check.py', '--site', 'site'], { cwd: root, encoding: 'utf8', windowsHide: true });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /^check: nothing found$/m);
+});
+
+test("the page's start message and clone command are the README's", () => {
+  const page = fs.readFileSync(new URL('../site/index.html', import.meta.url), 'utf8').replaceAll('<wbr>', '');
+  const quickstart = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8').split('## Quickstart')[1].split('\n## ')[0];
+  const message = page.match(/<pre id="message">([^<]+)<\/pre>/)?.[1];
+  assert.ok(message, 'the page has a start message');
+  assert.equal(quickstart.match(/```text\n([\s\S]*?)\n```/)?.[1], message);
+  const clone = page.match(/git clone .+/)?.[0];
+  assert.ok(clone, 'the page has a clone command');
+  assert.equal(quickstart.match(/^git clone .+/m)?.[0], clone);
 });

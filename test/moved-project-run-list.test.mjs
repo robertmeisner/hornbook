@@ -12,11 +12,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, beforeEach } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { activeRelease, engineListings, otherEngineTaskRows, runsReader, updateCostRecord } from '../src/archon.mjs';
+import { activeRelease, allRunsListing, engineListings, forgetSavedListing, otherEngineTaskRows, runsReader, updateCostRecord } from '../src/archon.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { brief, defaultArchon, prefetchedArchon, runList } from '../src/brief.mjs';
+import { listedRow, ownRuns } from '../src/own-runs.mjs';
 import { pumpStartResult } from '../src/pump.mjs';
-import { INVENTORY_REFUSAL, taskLaunchInventory } from '../src/task-launch.mjs';
+import { INVENTORY_REFUSAL, repositoryOf, taskLaunchInventory } from '../src/task-launch.mjs';
 import { HARNESS_GITIGNORE, treeHash, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 
@@ -70,6 +71,7 @@ for (const v of [OLD, NEW]) {
 }
 writeJson(path.join(state, 'ledger.json'), { files: {}, preexisting: {}, reused: {} });
 writeFile(path.join(state, '.gitignore'), HARNESS_GITIGNORE);
+writeFile(path.join(project, 'docs/costs.md'), '| **Total** | 42 |\n');
 
 after(() => {
   for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
@@ -92,10 +94,12 @@ const setHome = (version, home) => writeJson(path.join(root, `home-${version}.js
 const oldHome = (home = {}) => setHome(OLD, { scope: null, runs: [run('run-early', 'cb-before'), theirs('run-theirs')], projects: PROJECTS, ...home });
 const calls = (version) => { try { return fs.readFileSync(path.join(root, `argv-${version}`), 'utf8').trim().split('\n').length; } catch { return 0; } };
 
+const nothingSaved = () => { for (const name of fs.readdirSync(state)) if (name.startsWith('engine-listings')) fs.rmSync(path.join(state, name)); };
+
 // Each case starts from the same project: its history names the older engine, nothing is saved, both homes answer.
 beforeEach(() => {
   writeJson(path.join(state, 'active.json'), { release: release(NEW), history: [{ release: release(OLD) }] });
-  for (const name of fs.readdirSync(state)) if (name.startsWith('engine-listings')) fs.rmSync(path.join(state, name));
+  nothingSaved();
   setHome(NEW, { scope: 'cb-now', runs: [NOW_RUN], projects: [{ id: 'cb-now', name: 'mine', default_cwd: project }] });
   oldHome();
 });
@@ -167,6 +171,70 @@ test('cost record: it keeps the earlier runs and gains the new one', () => {
   const text = fs.readFileSync(record, 'utf8');
   for (const id of ['run-early', 'run-now', 'new-run']) assert.ok(text.includes(id.slice(0, 8)), `${id} is missing from:\n${text}`);
   assert.ok(!text.includes('run-theirs'.slice(0, 8)), text);
+});
+
+// The placing rule in process: registration -> folder -> repository, looked up on disk at each call.
+test('a run is placed by the folder its project is registered under, never by a name or its own recorded folder', () => {
+  const plain = path.join(root, 'plain-folder');
+  const worktree = path.join(root, 'a-worktree');
+  fs.mkdirSync(plain, { recursive: true });
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: project, windowsHide: true, stdio: 'ignore' });
+  git('commit', '-q', '--allow-empty', '-m', 'first');
+  git('worktree', 'add', '-q', '--detach', worktree);
+  const projects = [['link', before], ['here', project], ['worktree', worktree], ['neighbour', other], ['plain', plain], ['gone', path.join(root, 'deleted-place')], ['nowhere', undefined]]
+    .map(([id, folder]) => ({ id, folder }));
+  const own = repositoryOf(project);
+  const place = (list, scoped = null, extra = {}) => ownRuns({ runs: list, projects, own, scoped, ...extra });
+  const each = projects.map(({ id }) => run(`run-${id}`, id, { folder: project }));
+  const placed = place(each);
+  assert.deepEqual(ids(placed.runs), ['run-here', 'run-link', 'run-worktree'], 'finished runs hb cannot place are left out, whatever folder they record');
+  assert.equal(placed.registered, true);
+  assert.equal(placed.unplaced, undefined);
+  for (const [id, blocks] of [['neighbour', false], ['plain', false], ['gone', true], ['nowhere', true], ['unlisted', true], [undefined, true]]) {
+    const open = run('run-open', id, { status: 'paused' });
+    assert.equal(place([open]).unplaced?.id, blocks ? 'run-open' : undefined, `an unfinished run of ${id}`);
+    assert.equal(place([open], []).unplaced, undefined, `a home that recognises the project: ${id}`);
+  }
+  assert.deepEqual(ids(place([run('run-listed', undefined)], ['run-listed']).runs), ['run-listed'], 'a run the home lists for this project counts without a registration');
+  assert.deepEqual(place(each, null, { own: null }).runs, [], 'without a repository of our own no folder is ours');
+});
+
+test('a listed row keeps what a list reader uses', () => {
+  const row = { ...NOW_RUN, checkout_baseline: { commit: 'c' }, metadata: { ...NOW_RUN.metadata, execution_owner: { pid: 1 }, wait: { kind: 'x' }, terminal_graph: {}, workflow_source: { origin: project, files: ['long'] } } };
+  assert.deepEqual(listedRow(row), { ...NOW_RUN, metadata: { ...NOW_RUN.metadata, execution_owner: { pid: 1 }, wait: { kind: 'x' } } });
+});
+
+test('an idle older home is read once, and where its folders lead is looked up at every read', () => {
+  assert.deepEqual(ids(allRunsListing(project).runs), ['run-early', 'run-now']);
+  const read = calls(OLD);
+  assert.deepEqual(ids(allRunsListing(project).runs), ['run-early', 'run-now']);
+  assert.equal(calls(OLD), read, 'the saved whole list answers');
+  assert.equal(execFileSync('git', ['status', '--porcelain', '--', '.harness/engine-listings.json.whole'], { cwd: project, encoding: 'utf8', windowsHide: true }), '', 'git ignores the saved list');
+  fs.unlinkSync(before);
+  try {
+    assert.deepEqual(ids(allRunsListing(project).runs), ['run-now'], 'without the link nothing shows the earlier runs are ours');
+  } finally { fs.symlinkSync(project, before, 'junction'); }
+  assert.equal(calls(OLD), read);
+  // A resume in that home drops its saved list, as it drops the saved listing (DH-1524).
+  writeJson(path.join(state, 'active.json'), { release: release(OLD), history: [] });
+  forgetSavedListing(project);
+  writeJson(path.join(state, 'active.json'), { release: release(NEW), history: [{ release: release(OLD) }] });
+  allRunsListing(project);
+  assert.ok(calls(OLD) > read, 'the home is read live again');
+});
+
+test('a registration of this project is proof that it used the home; a home without any proof adds and stops nothing', () => {
+  writeJson(path.join(state, 'active.json'), { release: release(NEW), history: [] });
+  const bare = (id, codebase, status) => ({ ...run(id, codebase, { status }), metadata: {} });
+  oldHome({ runs: [bare('run-early', 'cb-before'), bare('run-theirs', 'cb-theirs')] });
+  assert.deepEqual(ids(allRunsListing(project).runs), ['run-early', 'run-now']);
+  const stuck = [bare('run-stuck', 'cb-gone', 'running')];
+  nothingSaved();
+  oldHome({ runs: stuck });
+  assert.match(allRunsListing(project).refused, /run-stuck/);
+  nothingSaved();
+  oldHome({ runs: stuck, projects: PROJECTS.filter((p) => p.id !== 'cb-before') });
+  assert.deepEqual(ids(allRunsListing(project).runs), ['run-now']);
 });
 
 // The two guards below pass before and after the change: other readers and the pump's retry see no difference.

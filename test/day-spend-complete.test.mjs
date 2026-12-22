@@ -67,6 +67,8 @@ const fs = require('node:fs'), path = require('node:path');
 if (path.basename(path.dirname(path.dirname(process.execPath))) === 'archon') {
   const [cmd, action, id] = process.argv.slice(1);
   const old = path.basename(path.dirname(process.execPath)) === '0.14.0';
+  // DH-2584: a merged list asks an older home that has runs for its projects.
+  if (old && path.basename(cmd) === 'project' && action === 'list') { fs.writeFileSync(1, JSON.stringify({ projects: [] })); process.exit(0); }
   if (process.env.ARCHON_HOME !== (old ? ${JSON.stringify(legacy)} : ${JSON.stringify(busy)}) ||
       path.basename(cmd) !== 'workflow' || !process.argv.includes('--json')) process.exit(1);
   const out = data => { fs.writeFileSync(1, JSON.stringify(data)); process.exit(0); };

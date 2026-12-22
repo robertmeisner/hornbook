@@ -3,7 +3,7 @@
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, engineListings, mergeListings, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, waitCommand } from './archon.mjs';
+import { activeRelease, mergedListings, mergeListings, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend, waitCommand } from './archon.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
 import { readActive, releasePath, verify } from './project.mjs';
@@ -185,6 +185,8 @@ export function runList(client) {
 }
 
 function runRows(raw) {
+  // An older home hb could not decide about: the reason names the home and what to do (DH-2584).
+  if (raw?.refused) throw new Error(raw.refused);
   // Archon answers for another scope when the folder is not one of its projects; the brief names the fix once.
   if (raw && raw.scopeFallback === true) throw Object.assign(new Error("Archon's run list fell back to another scope"), { unregistered: true });
   const rows = Array.isArray(raw) ? raw : raw?.runs;
@@ -418,7 +420,7 @@ function spendParts(project, { listing, listErr, client }) {
   const today = part(() => {
     if (listErr) {
       const failed = client.listings?.find((e) => !Array.isArray(e.listing?.runs));
-      throw new Error(failed ? `an Archon home could not be read (${failed.home})` : listErr);
+      throw new Error(failed ? `${failed.refused ? "Archon's run list is refused" : 'an Archon home could not be read'} (${failed.home})` : listErr);
     }
     return todaySpend(project, { listings: client.listings, limit: client.limit, listing,
       get: (id) => client.get(id, { verbose: true }) });
@@ -565,7 +567,7 @@ const reviewLine = (r) => (r.unavailable ? `goal review: unavailable: ${r.unavai
 
 // --- the default Archon client ---
 
-export function defaultArchon(project, limit = 100, list = () => engineListings(project, { limit })) {
+export function defaultArchon(project, limit = 100, list = () => mergedListings(project, { limit })) {
   const cache = { runRows: null, details: new Map() };
   // A project without an active release still gets a brief: the run list reports itself unavailable below.
   let release = null;

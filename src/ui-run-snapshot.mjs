@@ -57,7 +57,7 @@ export function runSnapshot(args, opts) {
       || !fs.lstatSync(statePath(dir, 'runs.jsonl')).isFile()) throw new Error('invalid project');
 
   assertStoreSeparate(dir, userHome());
-  const attempts = new Map(), latest = new Map(), homes = new Map();
+  const attempts = new Map(), latest = new Map(), homes = new Map(), launched = new Set();
   let damaged = false;
   for (const { row, invalid } of runJournalRows(readRunJournal(dir))) {
     if (invalid) { damaged = true; continue; }
@@ -65,10 +65,13 @@ export function runSnapshot(args, opts) {
     if (!row?.launch && !row?.verdict) continue;
     const attempt = row.attempt ?? 0;
     if (typeof row.run !== 'string' || !/^[\w-]{1,128}$/.test(row.run)
-        || !Number.isSafeInteger(attempt) || attempt < 0
-        || typeof row.at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/.test(row.at)
-        || !Number.isFinite(Date.parse(row.at))) { damaged = true; continue; }
+        || !Number.isSafeInteger(attempt) || attempt < 0) { damaged = true; continue; }
     const key = row.run + '#' + attempt;
+    // hb writes a pause without a time, because its run has not ended.
+    if (row.verdict && row.at == null && launched.has(key)) continue;
+    if (typeof row.at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)$/.test(row.at)
+        || !Number.isFinite(Date.parse(row.at))) { damaged = true; continue; }
+    if (row.launch) launched.add(key);
     if (!row.verdict && attempts.has(key)) continue;
     const { run, task = attempts.get(key)?.task, workflow, verdict } = row;
     const item = { run, task, workflow, verdict, attempt, at: new Date(row.at).toISOString(),

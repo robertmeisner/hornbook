@@ -62,7 +62,7 @@ const total = (window, id, cohort) => rowsOf(window, id, cohort).find((r) => !Ob
 test('model classes: every shipped model-set ID has its class and a project modelClasses wins', () => {
   const expected = {
     opus: 'frontier', sonnet: 'mid', haiku: 'light', 'deepseek-flash': 'light', 'claude-opus-5-5': 'frontier', 'claude-sonnet-5-5': 'mid', 'claude-haiku-5-5': 'light',
-    'gpt-6.2-sol': 'frontier', 'gpt-6.1-sol': 'frontier', 'gpt-6.1-terra': 'light', 'openai/gpt-6.1-terra': 'light', 'openai/gpt-6.2-sol': 'frontier',
+    'gpt-6.3-astra': 'frontier', 'gpt-6.2-sol': 'frontier', 'gpt-6.1-sol': 'frontier', 'gpt-6.1-terra': 'light', 'openai/gpt-6.1-terra': 'light', 'openai/gpt-6.2-sol': 'frontier',
   };
   const ids = new Set();
   for (const file of fs.readdirSync('model-sets').filter((f) => f.endsWith('.yaml'))) {

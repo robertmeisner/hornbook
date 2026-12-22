@@ -2,8 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { pushWorkflowRefs, sameDirectory } from '../components/backlog/lib/remotes.mjs';
+import { codexAccount } from './agent-pool-continue.mjs';
 import { agentAuth } from './doctor.mjs';
-import { assertStoreSeparate, manifestName, manifestPath, statePath } from './names.mjs';
+import { builderRoot } from './identity.mjs';
+import { modelClassOf } from './model-classes.mjs';
+import { assertStoreSeparate, baseManifestPath, manifestName, manifestPath, statePath } from './names.mjs';
 import { readProjectManifest, writeProjectManifest } from './manifest.mjs';
 import { readActive, releasePath, workflowSkillRoute } from './project.mjs';
 import { builderTools, assertPlatform, hostPlatform, supportedPlatforms } from './tools.mjs';
@@ -187,6 +190,28 @@ function chooseModels({ claude, codex }) {
   if (codex) return { set: null, reason: claude ? 'Codex and Claude Code are both signed in' : 'Codex is signed in' };
   if (claude) return { set: 'sonnet-only', reason: 'only Claude Code is signed in' };
   return { set: null, reason: 'no coding tool is signed in' };
+}
+
+// Whether Codex's own saved model list names gpt-6.3-astra at both efforts of the codex-astra set. Read offline; a missing
+// file or any other shape is no.
+function astraOffered(env) {
+  try {
+    const { models } = readJson(path.join(codexAccount(env), 'models_cache.json'));
+    const efforts = models.find((m) => m.slug === 'gpt-6.3-astra').supported_reasoning_levels.map((l) => l.effort);
+    return efforts.includes('low') && efforts.includes('medium');
+  } catch { return false; }
+}
+
+// hb init's models line for what chooseModels picked: on the Codex default it says who builds and who reviews, and
+// recommends codex-astra only when the saved list offers it (DH-2560).
+export function modelsLine({ set, reason }, manifestFile, env = process.env) {
+  const change = `; to change it, edit "modelSet" in ${manifestFile}, then run hb build --bump patch and hb apply`;
+  if (set) return `models: modelSet "${set}" (${reason})${change}`;
+  const { model, effort } = readJson(baseManifestPath(path.join(builderRoot, 'profiles/default'))).archon;
+  const picked = `models: the default Codex ${model} builds at ${effort} effort and reviews at ${effort} effort; hb classes this model as ${modelClassOf(model)}`;
+  return astraOffered(env)
+    ? `${picked} (${reason}). Codex's saved model list offers gpt-6.3-astra: hb recommends "modelSet": "codex-astra" (builds at low effort, reviews at medium)${change}`
+    : `${picked} (${reason}; hb cannot tell whether the account offers a newer model)${change}`;
 }
 
 // A new project starts small; the owner raises these in the project manifest (DH-814). stepUsd must not exceed runUsd.

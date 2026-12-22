@@ -6,7 +6,6 @@ A security vulnerability is a way to break a guarantee this harness makes to the
 
 - prompt injection that carries an agent past the workflow boundaries this project states;
 - exposure of credentials, tokens or other secrets;
-- an escape from the container or sandbox a workflow step runs in;
 - a supply-chain compromise of a release, such as a tampered artifact or an unreviewed dependency.
 
 Ordinary bugs, feature requests and usage questions are not security reports; use the issue tracker for those.

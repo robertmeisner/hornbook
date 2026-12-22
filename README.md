@@ -71,32 +71,37 @@ This example shows a team that reserves both decisions for people.
 The simplest start is one prompt in a coding chat that can run commands in your project folder: Claude Code, or Codex in its CLI, its IDE extension or the ChatGPT desktop app working on a folder on your computer. A plain web chat, or a Codex cloud task started on chatgpt.com, cannot do it. Open the chat in your project and paste:
 
 ```text
-Set up Hornbook in this project from <hornbook-location>. Clone it next to this project, not inside it, then follow "Start here" in its docs/readme-reference.md. Act as my coordinator: run the commands yourself, explain each step in plain words, ask me only for decisions and for what only I can do, and ask me before anything costs money.
+Set up Hornbook in this project from https://github.com/robertmeisner/hornbook. Clone it next to this project, not inside it, then follow "Start here" in its docs/readme-reference.md. Act as my coordinator: run the commands yourself, explain each step in plain words, ask me only for decisions and for what only I can do, and ask me before the first AI run and before anything costs money.
 ```
 
-Replace `<hornbook-location>` with the address or folder you clone Hornbook from. What the agent does next:
+To use a copy of your own, put its address or folder in place of the one above. What the agent does next:
 
 - It checks that Node and Git are installed and asks you to install what is missing.
 - Before it installs anything, it asks you once: hb for the whole machine or kept in this project, what name it uses for itself, under what name you accept the work, and whether AI steps run on Claude Code only or on Codex too.
-- It installs hb, sets up the project, shows you the test commands it found and tells you if your Git remote could expose the task records.
-- It asks you only for what only you can do, such as signing in or accepting the tool's trust prompt, and spends money only when you say so.
+- It installs hb, sets up the project, shows you the test commands it found and tells you if your Git remote could expose the task records. Then it commits the files that hb made and pushes your branch.
+- It asks you only for what only you can do, such as signing in or accepting the tool's trust prompt. The message tells it to ask you before the first AI run and before anything costs money; hb itself does not ask.
 - It offers to open the Hornbook UI, so you can watch the work.
 - It records the goal and refines a first task. Unless you change roles or delegate, the agent approves READY before the build and you decide whether to accept the integrated result.
 
-Know three things before you start, on either route. The steps of a workflow run with your rights and do not ask before a command: their own copy of the project keeps the work apart, but it is not a sandbox, so an agent can reach your other files too. hb sets dollar limits for a new project, but they are no firm ceiling: by default work on a subscription does not count toward them, and work on Codex never does, because Codex reports no prices. And `hb upgrade` needs Claude Code installed, even if your agents run on another tool; it need not be signed in for that.
+Know four things before you start, whether an agent sets hb up or you do it yourself:
+
+- **Your own unfinished work.** The setup commits the files that hb made and pushes your branch. Commit or put away your own changes first, and check that Git ignores files with passwords.
+- **The agents are not fenced in.** The steps of a workflow run with your rights and do not ask before a command. Their own copy of the project keeps the work apart, but it is not a sandbox: an agent can reach your other files too. After the setup, hb also gives its rules to every Claude Code or Codex chat in the project.
+- **The dollar limits are not a firm ceiling.** hb sets them for a new project, but by default work on a subscription does not count toward them, and work on Codex never does, because Codex reports no prices.
+- **`hb upgrade` needs Claude Code installed**, even if your agents run on another tool. It need not be signed in for that.
 
 To run hb yourself instead, you need:
 
-- Node.js 22 or newer and Git; on Windows, use Git Bash.
+- Node.js 22 or newer and Git 2.36 or newer; on Windows, use Git Bash.
 - Supported platforms: `win32-x64` (Windows) and `linux-x64` (Linux), tested. macOS (`darwin-arm64`) is supported but unverified: advisory in Mac-only checks and required in full CI ([failure list](docs/investigations/dh-2432-macos-failures.md)). See the [support matrix](docs/capabilities.md#supported-platforms).
 - A coding tool such as Claude Code or Codex, installed, signed in and trusted for your project, or Pi with a provider API key.
 - An existing Git project with at least one commit and a test command.
 - Approval for model spend: model usage can cost money, so review the default limits before a paid run.
 
-From the parent directory of your project, clone Hornbook and use its CLI. Replace the clone URL and actor with your own. This setup does not run an AI workflow.
+From the parent directory of your project, clone Hornbook and use its CLI. Replace `codex:builder` with a name for your coordinator, such as `claude:coordinator`. This setup does not run an AI workflow.
 
 ```sh
-git clone <hornbook-url> hornbook
+git clone https://github.com/robertmeisner/hornbook hornbook
 cd your-project
 node ../hornbook/bin/hb.mjs init --local-remote --as codex:builder
 # Review checks and modelSet in hornbook.json.
@@ -106,9 +111,9 @@ node ../hornbook/bin/hb.mjs start --as codex:builder
 node ../hornbook/bin/hb.mjs doctor
 ```
 
-Before `apply`, review the checks and the model choices (`modelSet`) in `hornbook.json`, and check who can access your Git remote: the backlog ledger and task branches are pushed there. Use `--local-remote` only when the project has no remote yet. [Getting started](docs/guide/getting-started.md) covers existing projects, a clone of hb for one project, installation choices and accounts.
+Before `apply`, review the checks and the model choices (`modelSet`) in `hornbook.json`, and check who can access your Git remote: the backlog ledger and task branches are pushed there. If your main branch has another name than `main`, write that name into the line with `"target"`. Use `--local-remote` only when the project has no remote yet. [Getting started](docs/guide/getting-started.md) covers existing projects, a clone of hb for one project, installation choices and accounts.
 
-For [Hornbook itself](docs/guide/maintainers.md#making-a-public-copy-of-mains-history), keep all work on private local filesystem storage from migration start. Never push workflow state to GitHub. Only the coordinator with explicit owner approval may publish reviewed sanitized `main` and release tags to the existing repository.
+`apply` ends with the commands that stage exactly its files: run them, then commit and push, because workflows see only what has been pushed.
 
 Then choose a workflow with [which workflow for which job](docs/guide/runs.md#which-workflow-for-which-job), and see what each one does in the [workflow reference](docs/workflows.md).
 

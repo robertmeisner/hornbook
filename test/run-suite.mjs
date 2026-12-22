@@ -278,7 +278,7 @@ const TEXT_READERS = [
   [/^(?:README|docs\/(?:guide|agent-guide|readme-reference|workflows|testing|capabilities|findings)|docs\/guide\/(?:checks|customising|getting-started|landing|maintainers|models|overview|parallel|roles|runs|tasks|uninstall|updating))\.md$/, 'hornbook-text'],
   [/^(?:components|profiles)\/.+\.(?:md|ya?ml|json)$/i, 'hornbook-text'],
   [/^components\/workflows\/([^/.]+)\/\1\.yaml$/, 'rule-contexts workflow-about workflow-about-shipped workflow-schema-validation archon-workflows-020'],
-  ['README.md', 'model-sets platform-support readme-quickstart readme-shape step-cap trial-fixture uninstall-records'],
+  ['README.md', 'model-sets platform-support readme-quickstart readme-shape site step-cap trial-fixture uninstall-records'],
   // DH-1536: the README's former feature list, whose hb ui item two tests read, and whose links readme-shape checks.
   [/^docs\/guide(?:\.md|\/features\.md)$/, 'readme-shape'],
   ['docs/guide/features.md', 'dh-1293-doc-lines ui-connections'],
@@ -302,7 +302,7 @@ const TEXT_READERS = [
   [/^src\/ui-[^/]+\.mjs$/, 'ui-shared-parts ui-theme ui-view-styles'],
   ['docs/guide/ui-tasks.md', 'ui-connections'],
   ['SECURITY.md', 'dh-1029-security-md'],
-  // DH-2656: site reads the publishing workflow and runs the page's own check, importing neither.
+  // DH-2656: site reads the publishing workflow and runs the page's own check, importing neither; it also compares the page with the README, above.
   [/^(?:site\/|docs\/site\/|\.github\/workflows\/pages\.yml$)/, 'site'],
   [/^(?:CONTRIBUTING\.md|CHANGELOG\.md|\.github\/ISSUE_TEMPLATE\/.+|docs\/guide\/maintainers\.md)$/, 'community-files'],
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],

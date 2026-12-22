@@ -4,6 +4,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 
 - **Guide:** files of the public repository at commit `802eb5e6ceb4`, version 0.12.717, read on 22 December 2026. The number is the line. In `92c4bf5930b0`, version 0.12.718, none of these statements had changed.
 - **0.12.719:** a row that ends with this number was read or tried in version 0.12.719 on 22 December 2026, and its line numbers belong to that version.
+- **Third round:** a row that ends with these words was read on 22 December 2026 in the files as the third round of this page leaves them, after version 0.12.719. The setup texts changed in that round, so its line numbers belong to that state.
 - **Trial:** version 0.12.719, set up in an empty home folder on Linux x64, in a project with one commit on the branch `master`, with real downloads and without Claude Code or Codex on the PATH.
 - **Record:** the demo project Postcard, branch `hb/backlog` at `b3d032c08d39`, folder `receipts/POST-2/`. All names there start with `20261222T`. Their times are UTC. The project is a demo that is not public, with real work on it. The makers of the page keep it.
 
@@ -17,7 +18,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 | Built by one agent, reviewed by another | `README.md:10`, `docs/guide/overview.md:177`, `docs/guide/tasks.md:238` |
 | You talk to one agent, the coordinator, which directs the others | `README.md:74`, `docs/guide/tasks.md:9`, `docs/guide/tasks.md:69` |
 | hb merges a change only after the review and the project's checks have passed | `README.md:10`, `README.md:30`, `docs/guide/tasks.md:252` (the merge starts only for the reviewed state, then the checks run on the exact merge) |
-| An agent alone: you describe a change in a chat, read the diff yourself, the reasons stay in that chat | `README.md:46`. The commit stays too, so the page speaks only of the reasons. 0.12.719 |
+| An agent alone: you describe a change in a chat and read the diff yourself, the reasons stay in that chat | `README.md:46`. The commit stays too, so the page speaks only of the reasons. 0.12.719 |
 | With hb, the task, the reviews and the decisions stay in Git | `README.md:46`, `README.md:60` |
 | Tested on Windows and Linux, Macs with Apple silicon supported but not verified | `README.md:89`, `docs/capabilities.md:11-13` |
 
@@ -27,7 +28,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 |---|---|
 | You, in the chat: the request | The request as it was sent to the coordinator, word for word. The makers of the page keep it |
 | 03:33 Coordinator writes POST-2 with two results that can be checked | Record `T033344896Z-draft-b3a502f2.json`, and the Acceptance Criteria in the task file of POST-2 |
-| 03:41 Task review: the square would cut the card, a rule forbids that | Record `T034133027Z-grill-9e871325.json`, finding G1 |
+| 03:41 Task review: before anything is built. To fill the square edge to edge, the card would have to be cut, and a rule forbids that | Record `T034133027Z-grill-9e871325.json`, finding G1 |
 | 03:43 Coordinator weighs the remark and approves | Records `T034348759Z-adjudication-b374f60d.json`, `T034352268Z-po-decision-6999ea9e.json` |
 | 03:49 Builder takes the task, a branch of its own | Record `T034925351Z-claim-6ff555c1.json` (branch `hb/task/POST-2`) |
 | The whole card fits in the square, the sky of its picture fills the rest | Demo project, `main` at `ed47a76`, `public/editor.js:53-69` |
@@ -54,7 +55,7 @@ Each statement of `site/index.html`, in the order of the page, with the place th
 | The coordinator can open the app | `README.md:83` |
 | `hb ui` is a page on your own computer that changes nothing | `docs/guide/runs.md:87`, `README.md:56` |
 | Two merged tasks wait for your answer, one of them is the example | The picture. Both tasks stand at ACCEPTANCE in the record, and `README.md:20` puts that stage after the merge |
-| The project is a demo, the work on it is real | The record of POST-2, in the rows of "One task, line by line" |
+| The project is a demo, but the work on it is real | The record of POST-2, in the rows of "One task, line by line" |
 | Tasks and decisions are kept in the project's Git repository | `README.md:21`, `docs/readme-reference.md:473` |
 | A workflow has fixed steps, and four of them are review, saving the review, repair and its check | `README.md:61`, `docs/capabilities.md:44`, `docs/guide/runs.md:15`, and the picture |
 | The full records of runs stay on your computer | `docs/guide/run-records.md:5`, `docs/guide/runs.md:114`. Git ignores `.hornbook/runs.jsonl` in the demo project |
@@ -66,28 +67,44 @@ Pictures of the app, taken on 22 December 2026 from the demo projects: `overview
 
 | Statement | Proof |
 |---|---|
-| The message | `README.md:74`, with the public address in place of `<hornbook-location>`, as `README.md:77` asks |
+| The message | `README.md:74`, word for word: `test/site.test.mjs` compares the two. Third round |
 | Claude Code or Codex in the project folder, a plain web chat cannot | `README.md:71` |
+| On the project's main branch | `docs/readme-reference.md:18` (hb merges into the branch that is checked out at the setup). Third round |
+| Commit or put away your own unfinished changes, and check that Git ignores files with passwords | `docs/readme-reference.md:18`, `docs/guide/getting-started.md:151`, `README.md:88`. Two readers' trials of version 0.12.719: the setup of that version pushed an unfinished change, an unignored `.env` and private notes. Third round |
 | The agents that hb starts work with your rights and do not ask before a command | The row about the agents' rights under "What it does not do" |
 | 1. Checks Node.js and Git, asks once: where hb is kept, names, Claude Code only or Codex too | `README.md:79-80`, `docs/readme-reference.md:8-12` |
 | 2. Sets up, shows the test commands, tells you if the remote could show the tasks | `README.md:81` |
-| 2. Then it saves the new files in Git and pushes them | `docs/readme-reference.md:25`. 0.12.719 |
-| 3. You do what only you can do. The message tells it to ask before anything costs money | `README.md:82`, `README.md:74` |
-| 4. Writes the goal and a first task, offers to open the app, you decide about the result | `README.md:83-84` |
+| 2. Then it commits the files that hb made and pushes your branch | `docs/readme-reference.md:26`. The coordinator's trial of the third round: 783 files in the commit, no unfinished change, no draft and no `.env` on the remote. A commit that had not been pushed went along. Third round |
+| 3. You do what only you can do. The message tells it to ask before the first AI run and before anything costs money, hb itself does not ask | `README.md:82`, `README.md:74`. A reader's trial: `hb deliver` started a run without a question about money. Third round |
+| 4. Writes the goal and a first task, offers to open the app | `README.md:83-84` |
 | 4. Other agents then refine the task, and this first AI run alone can use millions of tokens | `docs/readme-reference.md:27`, `docs/guide/getting-started.md:485` (two measured first runs: 7.2 and 4.3 million tokens). 0.12.719 |
+| 4. The coordinator approves the refined task and has it built, you decide about the finished work | `docs/readme-reference.md:27-28`, `README.md:84`. Third round |
+| 5. On another day, open a new chat in the same folder and ask it to go on as your coordinator | `docs/readme-reference.md:35`. Third round |
+| The commands, their order, and that they start no AI workflow | `README.md:101-116`. `test/site.test.mjs` compares the clone command. Third round |
+| `codex:builder` is the name under which hb records your coordinator, `claude:` or `codex:` and a word of your choice | `docs/readme-reference.md:10`, `docs/readme-reference.md:22`. Third round |
+| If `modelSet` is missing, the AI steps run on Codex | `docs/readme-reference.md:20`, `docs/guide/getting-started.md:144`. The reviewer of this page saw it missing in a new project |
+| `"modelSet": "sonnet-only"` runs them on Claude Code only | `docs/guide/models.md:87`, `docs/readme-reference.md:12`. Third round |
+| Another name of the main branch goes into the line with `"target"` | `docs/readme-reference.md:19`. The coordinator's trial of the third round: `hb init` wrote `main`, and it was changed to `master`. Third round |
+| `--local-remote` makes a Git remote on your own computer and names the only branch `main`, leave it out if there is a remote | `docs/readme-reference.md:18`, `docs/guide/getting-started.md:38`. The trial: `master` became `main`. 0.12.719 |
+| Find out who can read your Git remote, because `apply` puts the list of tasks there | `README.md:107`, `docs/readme-reference.md:19-21` |
+| Workflows see only what has been pushed, `apply` prints the commands that stage exactly these files | `docs/guide/getting-started.md:44`, `docs/guide/getting-started.md:48`, `docs/readme-reference.md:22`. Third round |
+| `hb` stands for the path of the clone | `docs/guide/getting-started.md:108` |
+
+## What it changes
+
+| Statement | Proof |
+|---|---|
 | Files beside yours, `AGENTS.md`, `CLAUDE.md` and `.claude/settings.json` untouched | `docs/guide/getting-started.md:217`, `docs/guide/overview.md:44`. The code writes nothing there (`src/brief.mjs:451` in 0.12.687) |
-| 783 files in a trial | The trial: its setup commit holds 783 files, 345 of them in `.hornbook/releases`. 0.12.719 |
+| 783 files in a trial, nearly all of them in four folders | The trial: its setup commit holds 783 files, 345 of them in `.hornbook/releases`. The coordinator's trial of the third round: outside `.hornbook`, `.archon`, `.claude/skills` and `.agents/skills` it held only `hornbook.json` and `hornbook.lock.json`. 0.12.719 |
 | For Codex also `config.toml` and `hooks.json` in `.codex`, unless Git tracks them | `docs/guide/getting-started.md:213`, `docs/guide/getting-started.md:382`, `docs/readme-reference.md:298` |
+| hb gives its rules to every Claude Code or Codex chat in the project, and they tell the agent to work through hb | `components/policy/policy.md:6`, `docs/capabilities.md:62`, `docs/capabilities.md:64`. A reader's trial: the session hook of a built release printed "Work goes through hb and the installed workflows". Third round |
+| After the push, this also holds for the Claude Code chats of your colleagues, not for their Codex chats | The hook is one of the pushed files. The two files in `.codex` stay on the computer: `docs/readme-reference.md:116`. Third round |
 | The first workflow on Codex marks the project as trusted in Codex's settings in the home folder | `docs/readme-reference.md:677`. 0.12.719 |
+| hb may ask you to add RTK to Claude Code's settings, that changes every project on this computer, hb works without it | `docs/guide/getting-started.md:81`, `docs/guide/getting-started.md:147`. A reader's trial: `hb doctor` gave the person the step `rtk init -g --auto-patch`, which added a hook on every Bash command to the user's own settings of Claude Code. Third round |
+| `hb pump` and `hb monitor` go on by themselves, stop them before `hb uninstall` | `docs/guide/pump-detach.md:17`, `docs/guide/monitor.md:23`. The trials: both ran on after `hb uninstall`, and `hb monitor stop` still ended the monitor. Third round |
 | What `hb uninstall` removes | Tried on 22 December 2026 by the reviewer of this page, in copies of the demo project, with 0.12.687 and 0.12.717: of the 656 files 324 went and 332 stayed (329 in `.hornbook/releases`, `.hornbook/.gitignore`, `hornbook.json`, `hornbook.lock.json`). `docs/guide/uninstall.md:32` |
 | What stays after `hb uninstall`: the saved releases, `hornbook.json` and its lock file, the run records, the `backlog` folder, the downloaded programs | The trial: `hornbook.json`, `hornbook.lock.json`, `.hornbook` (releases and build), `backlog` and the downloaded programs were still there. The run records: `docs/guide/uninstall.md:32`. 0.12.719 |
 | The branches on the Git remote stay, `hb uninstall --all` lists what is left | `docs/guide/uninstall.md:40-42` |
-| The commands, their order, and that they start no AI workflow | `README.md:94-107`, with the public address in place of `<hornbook-url>` |
-| If `modelSet` is missing, the AI steps run on Codex | `docs/readme-reference.md:20`, `docs/guide/getting-started.md:144`. The reviewer of this page saw it missing in a new project |
-| `--local-remote` makes a Git remote on your own computer and names the only branch `main`, leave it out if there is a remote | `docs/readme-reference.md:18`, `docs/guide/getting-started.md:38`. The trial: `master` became `main`. 0.12.719 |
-| Find out who can read your Git remote, because `apply` puts the list of tasks there | `README.md:107`, `docs/readme-reference.md:19-21` |
-| Workflows see only what has been pushed, `apply` prints the commands that stage the files | `docs/guide/getting-started.md:48`, `docs/readme-reference.md:21` |
-| `hb` stands for the path of the clone | `docs/guide/getting-started.md:108` |
 
 ## What it needs
 
@@ -95,7 +112,7 @@ Pictures of the app, taken on 22 December 2026 from the demo projects: `overview
 |---|---|
 | Computer | `README.md:89`, `docs/capabilities.md:7-13` |
 | The first test run on a Mac failed 54 of 8,174 tests | `docs/investigations/dh-2432-macos-failures.md:3-9`, `docs/capabilities.md:13`. Two more were cancelled |
-| Programs | `README.md:88` |
+| Programs: Node.js 22, Git 2.36 | `README.md:95`, `docs/readme-reference.md:492`, `docs/guide/updating.md:147` (hb needs Git 2.36 to tell whether a merge resolved a conflict; with an older Git each such merge is reviewed again). Third round |
 | Archon runs the workflows, RTK shortens what commands print for the agents | `docs/guide/overview.md:152`, `docs/guide/getting-started.md:175`. 0.12.719 |
 | Archon and RTK are downloaded into the home folder | `docs/guide/getting-started.md:147`, `docs/readme-reference.md:672`, `docs/guide/overview.md:7` (the home folder, unless `HB_HOME` names another one) |
 | Agent: Claude Code, Codex or the coding agent Pi | `README.md:90`, `profiles/default/hornbook.json:49` (what Pi is) |
@@ -105,7 +122,7 @@ Pictures of the app, taken on 22 December 2026 from the demo projects: `overview
 | About 600 MB before the first run | The trial: 466 MB in the home folder (141 MB in hb's store, 325 MB for Archon's provider programs), and 124 MB for a clone of the public repository. 0.12.719 |
 | The first setup, downloads included, took nine minutes | The trial: `hb apply` took 550 seconds, `hb init` one. 0.12.719 |
 | Up to three tasks are built at once by default, up to two more can be refined beside them, both can be lowered | `docs/guide/parallel.md:43`, `docs/guide/parallel.md:56`, `docs/guide/parallel.md:145`. 0.12.719 |
-| The guide gives no figure for memory | Nothing found in the guide on 22 December 2026 |
+| We have no figure for memory yet | Nothing found in the guide on 22 December 2026 |
 
 ## What it does not do
 
@@ -114,15 +131,19 @@ Pictures of the app, taken on 22 December 2026 from the demo projects: `overview
 | The steps of a workflow run with your rights and do not ask before a command. Their own copy is not a sandbox, an agent can reach other files | `docs/guide/models.md:273` ("What guards a Codex step"), `docs/guide/models.md:279` ("What guards a Pi step"), `docs/readme-reference.md:182`, `docs/capabilities.md:49`. Records of real steps: Claude Code ran with `permissionMode: bypassPermissions`, Codex with `approval_policy: never` and `danger-full-access`. 0.12.719 |
 | Several agent sessions per task, millions of tokens per run | `docs/guide/tasks.md:238`, `docs/guide/models.md:7`, `docs/guide/getting-started.md:485` |
 | More tokens than a plain chat | Small tests by the makers of the page. The guide has no such comparison |
-| Dollar limits for a new project, no firm ceiling, subscription not counted by default | `docs/guide/models.md:21`, `docs/guide/models.md:7`, `docs/guide/models.md:18`, `docs/guide/models.md:44`. 0.12.719 |
-| Work on Codex never counts toward them, because Codex reports no prices | `docs/guide/models.md:7`, `docs/guide/models.md:25`, `docs/readme-reference.md:619`. 0.12.719 |
+| Two measured first tasks of November 2026, with an older version: refining about 9 and 6 dollars, building about 1 dollar each | `docs/guide/getting-started.md:485-486` ($8.57 and $6.48, $1.06 and $1.01, version 0.8.0, 11 November 2026). Third round |
+| 10 dollars a run and 25 a day for a new project | `docs/guide/models.md:21`. Third round |
+| The limit is not a firm ceiling, work on a subscription does not count by default | `docs/guide/models.md:21`, `docs/guide/models.md:7`, `docs/guide/models.md:18`, `docs/guide/models.md:44`. 0.12.719 |
+| Work on Codex never counts toward it, because Codex reports no prices | `docs/guide/models.md:7`, `docs/guide/models.md:25`, `docs/readme-reference.md:619`. 0.12.719 |
 | Its checks are the commands that test your project | `docs/guide/customising.md:18` |
-| An agent can read a rule and still break it | `docs/guide/parallel.md:37`, `docs/capabilities.md:61-62` |
-| It guards its own merges, a plain `git push` goes around them | `docs/guide/landing.md:25`, `docs/capabilities.md:49` |
-| The change is on `main` before you accept, another branch can be named | `README.md:20`, `docs/guide/tasks.md:254`, `docs/guide/landing.md:48`, `docs/guide/landing.md:65` |
-| A run goes on after the chat, no promise after a shutdown | `docs/guide/runs.md:265`, `docs/guide/runs.md:294` |
+| An agent can read a rule and still break it, a rule that must always hold belongs in a check | `docs/guide/parallel.md:37`, `docs/capabilities.md:61-62` |
+| It guards its own merges, a plain `git push` gets past it | `docs/guide/landing.md:25`, `docs/capabilities.md:49` |
+| The change is on `main` before you accept, another branch can be named | `README.md:20`, `docs/guide/tasks.md:254`, `docs/guide/landing.md:48`, `docs/guide/landing.md:65` (the last two also for a branch that takes changes only by pull request) |
+| A run goes on after the chat, and one that a shutdown cuts off may have to start again | `docs/guide/runs.md:265`, `docs/guide/runs.md:294` |
+| With `hb pump`, new runs can start for hours after the chat is closed | `docs/guide/pump-detach.md:17`, `docs/guide/parallel.md:111`, `docs/guide/parallel.md:145`, `docs/guide/parallel.md:158` (360 cycles, about one minute apart). Third round |
 | Decisions go there with the words you used | `docs/guide/tasks.md:17`. 0.12.719 |
-| Tasks and unfinished work go to the Git remote, a second private remote is possible | `README.md:107`, `docs/guide/getting-started.md:187`, `docs/guide/getting-started.md:276-278` |
+| The agents' commits carry the name and e-mail address that Git has for you | `docs/guide/landing-privacy.md:26`. A reader's trial: the commits of code carried them, the commits with the tasks did not. Third round |
+| Tasks and unfinished work go to the Git remote, a second private remote is possible, if it is set up before hb | `README.md:114`, `docs/guide/getting-started.md:187`, `docs/guide/getting-started.md:281`. Third round |
 
 ## Add your own rules, skills and workflows
 
@@ -131,10 +152,16 @@ Pictures of the app, taken on 22 December 2026 from the demo projects: `overview
 | A rule, with its example | `docs/guide/customising.md:11` |
 | A skill, with its command | `docs/guide/customising.md:9` |
 | A workflow, a staging release as example, with its command | `docs/guide/operational-workflows.md:3`, `docs/guide/operational-workflows.md:80` |
-| It saves and pushes the changed files | `docs/guide/operational-workflows.md:84`, `docs/guide/getting-started.md:48`. 0.12.719 |
+| It commits and pushes the changed files | `docs/guide/operational-workflows.md:84`, `docs/guide/getting-started.md:48`. 0.12.719 |
 | `hb upgrade` puts it in force, `hb rollback` goes back | `docs/guide/customising.md:9`, `docs/readme-reference.md:53`, `docs/readme-reference.md:317` |
 | Here `hb` stands for the path of the clone | `docs/guide/getting-started.md:108`, `README.md:97-104` |
 | Another field can keep its own set in a Git repository | `docs/guide/customising.md:13`, `docs/guide/customising.md:148` |
+
+## Read on
+
+| Statement | Proof |
+|---|---|
+| The guide, topic by topic | `docs/guide.md:26` (the heading "Topics" that the link points to). Third round |
 
 ## Footer
 

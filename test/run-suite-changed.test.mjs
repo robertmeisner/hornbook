@@ -5,7 +5,8 @@
 // DH-1854: a change to a guide page or the guide index selects the opening-summary rule's test.
 // DH-1661: a change to a view module alone selects test/ui-drawn.test.mjs, the drawn-page check.
 // DH-1949: a change to one hb ui source file selects the ui guard tests, and the hb-testing skill states the rule.
-// DH-2656: a change to the website, to docs/site or to its publishing workflow selects test/site.test.mjs.
+// DH-2656: a change to the website, to docs/site, to its publishing workflow or to the README, whose start message the page
+// repeats, selects test/site.test.mjs.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -91,8 +92,8 @@ test('a change to a document the copied-documents rule does not read does not se
   assert.ok(!changedSelection(base, dir).files.includes('test/backlog-documents.test.mjs'));
 });
 
-test('a change to the website, its check or its publishing workflow selects the site test', () => {
-  for (const file of SITE) {
+test('a change to the website, its check, its publishing workflow or the README selects the site test', () => {
+  for (const file of [...SITE, 'README.md']) {
     change(file, '# changed\n', `change ${file}`);
     assert.ok(changedSelection(base, dir).files.includes('test/site.test.mjs'), file);
   }

@@ -613,7 +613,9 @@ test('first screen case: the Setup view answers at once from the release record,
   const shop = project('shop', { release: RELEASES.shop, manifest: { jev: true, providers: { pi: { keys: { google: 'GEMINI_API_KEY' } } } } });
   const [doctor, start, brief] = [deferredDoctor(), deferredDoctor(), deferredDoctor()];
   await withPage(t, [shop], async ({ at }) => {
-    const first = await get(at('/p/shop/setup'), { signal: AbortSignal.timeout(1000) });
+    // DH-2640: the three reads never settle during the request, so a page that waited for them fails at any limit; this
+    // one only ends such a hang, and is long enough for a busy computer.
+    const first = await get(at('/p/shop/setup'), { signal: AbortSignal.timeout(60_000) });
     assert.equal(first.status, 200);
     const body = main(first.body);
     assert.match(text(partOf(body, 'release')), /^Release and builder .*Active release rel-shop-7 Release version 1\.4\.0 Built by hb 0\.12\.300 /);

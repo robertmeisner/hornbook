@@ -68,11 +68,11 @@ When the profile runs use cannot run, start the next run on the profile the next
 
 ### What it shows
 
-The active release, its version, the hb version and revision that built it, the previous release, the hb version reading it now with the fingerprint of its files (a twelve-character code, not a git commit), a mark when that hb is newer or older than the builder, and Updates on GitHub: whether the GitHub origin of the hb source checkout has a newer release, newer source, both, or neither (current), or why it could not be checked, with when it was checked. When the lookup needs sign-in, the row says how to check by hand with `git ls-remote` where you are signed in to GitHub.
+The active release, its version, the hb version and revision that built it, Built on: each ready-made harness the project builds on with its version, or that there is no other harness, the previous release, the hb version reading it now with the fingerprint of its files (a twelve-character code, not a git commit), a mark when that hb is newer or older than the builder, and Updates on GitHub: whether the GitHub origin of the hb source checkout has a newer release, newer source, both, or neither (current), or why it could not be checked, with when it was checked. When the lookup needs sign-in, the row says how to check by hand with `git ls-remote` where you are signed in to GitHub.
 
 ### The rule
 
-The release facts come from the active release's own record and the previous release and current hb from `hb doctor --json`. The versions shown are the pinned ones. Updates on GitHub is read from a stored answer on each visit; the page checks GitHub itself at most once a day per repository and only after 15 minutes with no runs in progress in the named projects, with one read-only lookup that sends no credentials.
+The release facts come from the active release's own record and the previous release and current hb from `hb doctor --json`. The versions shown are the pinned ones. Built on lists the harnesses kept in git that the release records in its `bases.json`; when that record cannot be read, the row gives the reason. A harness extended by a folder path is not recorded, so it is not listed. Updates on GitHub is read from a stored answer on each visit; the page checks GitHub itself at most once a day per repository and only after 15 minutes with no runs in progress in the named projects, with one read-only lookup that sends no credentials.
 
 ### How to use it
 
@@ -82,15 +82,15 @@ Check that the active release is the one you expect after an activation, and nam
 
 ### What it shows
 
-One row per component of the release, such as Archon or RTK: its kind, its pinned version, the installed version, whether it is active with its hooks, and whether it is signed in. Each row folds an About with what the component is, why the harness uses it and what it changes.
+One row per component of the release, such as Archon or RTK: its kind, its pinned version, the installed version, whether it is active with its hooks, and whether it is signed in. Each row folds an About with what the component is, why the harness uses it, what it changes and the skills it brings to its agents. A component that brings no skill has no such line, and one line below the table names the skills whose component the release does not record.
 
 ### The rule
 
-The rows and their pins come from the release record, and the installed, active and signed-in states from `hb doctor`. A component's pin is exact, and changing it is a task of its own; a disabled component is marked.
+The rows and their pins come from the release record, the skills from that record and the release's own plugin folders, and the installed, active and signed-in states from `hb doctor`. A component's pin is exact, and changing it is a task of its own; a disabled component is marked.
 
 ### How to use it
 
-Compare Pinned with Installed: a difference is what `hb doctor` warns about and `hb install` fixes. Open About to learn what a component does before you ask to change it.
+Compare Pinned with Installed: a difference is what `hb doctor` warns about and `hb install` fixes. Open About to learn what a component does and which skills it brings before you ask to change it.
 
 ## Settings
 

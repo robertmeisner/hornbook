@@ -357,8 +357,8 @@ const SOURCES = {
   'Accounts and keys': ['the release record of rel-shop-7', 'harness.json', 'hb doctor --json, read at', 'the page environment (names only)'],
   Models: ['the release record of rel-shop-7', "the release's provider-profiles.json", 'the run journal runs.jsonl', 'hb doctor --json, read at'],
   'Run profiles': ['harness.json', 'hb doctor --json, read at', 'the run journal runs.jsonl', 'the page environment (names only)'],
-  'Release and builder': ['the release record of rel-shop-7', 'hb doctor --json, read at'],
-  Components: ['the release record of rel-shop-7', 'hb doctor --json, read at'],
+  'Release and builder': ['the release record of rel-shop-7', "the release's bases.json", 'hb doctor --json, read at'],
+  Components: ['the release record of rel-shop-7', "the release's plugin skill folders", 'hb doctor --json, read at'],
   Settings: ['harness.json', "the ledger's hb.json at", 'the task script brief --json'],
   'Roles and delegations': ['the task script start --json', 'the task script brief --json'],
 };
@@ -903,4 +903,72 @@ test('origin reader case: the address is read with git remote get-url origin in 
   assert.equal(readOrigin({ dir }), 'https://user:secret@example.test/acme/repo');
   git(dir, 'remote', 'remove', 'origin');
   assert.equal(readOrigin({ dir }), null);
+});
+
+// DH-2566: the Built on row of the release part, and the skills in each component's fold.
+const releaseFile = (dir, id, ...rel) => statePath(dir, 'releases', id, ...rel);
+const writeBases = (dir, id, bases) => writeJson(releaseFile(dir, id, 'bases.json'), bases);
+const base = (version) => ({ version, tag: `v${version}`, commit: 'a'.repeat(40) });
+const builtOn = (body) => text(/<dt>Built on<\/dt><dd>([\s\S]*?)<\/dd>/.exec(partOf(main(body), 'release'))?.[1] ?? 'no Built on row');
+
+test('built on case: each base harness is named with its version, a release that records none says so, and a record that cannot be read gives its reason once', async (t) => {
+  const names = ['built', 'plain', 'broken', 'odd', 'gone'];
+  const dirs = names.map((name) => project(name, { release: RELEASES.shop }));
+  const [built, , broken, odd, gone] = dirs;
+  writeBases(built, 'rel-shop-7', { 'git:acme/<studio>@1.2': base('1.2.5'), 'git:acme/core': base('0.4.0') });
+  fs.writeFileSync(releaseFile(broken, 'rel-shop-7', 'bases.json'), '{"git:acme/studio":');
+  writeBases(odd, 'rel-shop-7', ['git:acme/studio']);
+  fs.rmSync(releaseFile(gone, 'rel-shop-7'), { recursive: true });
+  await withPage(t, dirs, async ({ at }) => {
+    const read = async (name) => (await get(at(`/p/${name}/setup`))).body;
+    assert.equal(builtOn(await read('built')), 'git:acme/<studio>@1.2 version 1.2.5 git:acme/core version 0.4.0');
+    assert.equal(builtOn(await read('plain')), 'no other harness; this release records none');
+    const page = await read('broken');
+    assert.match(builtOn(page), /^cannot be read: .*JSON/);
+    assert.equal(text(partOf(main(page), 'release')).split('cannot be read').length - 1, 1, 'the reason is shown once');
+    assert.equal(builtOn(await read('odd')), 'cannot be read: bases.json is not an object');
+    assert.equal(builtOn(await read('gone')), 'cannot be read: release rel-shop-7 is not installed here', 'a missing release is not shown as no base');
+  }, { doctor: async () => doctorOf('shop') });
+});
+
+test('skills case: each component lists the skills it brings, skills without a component show once below the table, and each project keeps its own harness and skills after a release change', async (t) => {
+  const skill = (component) => ({ surfaces: ['codex'], ...(component && { component }) });
+  const shop = project('shop', { release: { ...RELEASES.shop, plugins: [{ id: 'egm', dir: 'hb-egm', name: 'egm' }, { id: 'ponytail', dir: 'hb-ponytail', name: 'ponytail' }],
+    skills: { ponytail: skill('ponytail'), 'shop-write': skill('authoring'), 'shop-draw': skill('authoring'), 'hb-guide': skill(), stray: skill('removed') } } });
+  // The record names only a plugin's Codex copies; its Claude skills are folders of the same release.
+  for (const file of ['hb-egm/skills/egm-review/SKILL.md', 'hb-ponytail/skills/ponytail/SKILL.md', 'hb-ponytail/skills/ponytail-review/SKILL.md', 'hb-ponytail/skills/notes/README.md']) {
+    fs.mkdirSync(path.dirname(releaseFile(shop, 'rel-shop-7', 'claude', file)), { recursive: true });
+    fs.writeFileSync(releaseFile(shop, 'rel-shop-7', 'claude', file), 'x');
+  }
+  writeBases(shop, 'rel-shop-7', { 'git:acme/shop-base': base('2.0.1') });
+  const lab = project('lab', { release: { ...RELEASES.lab, skills: { 'lab-measure': skill('egm') } } });
+  writeBases(lab, 'rel-lab-2', { 'git:acme/lab-base': base('3.1.0') });
+  const skillsOf = (comps, id) => text(/<dt>Skills it brings<\/dt><dd>([\s\S]*?)<\/dd>/.exec(rowOf(comps, `<strong>${id}</strong>`))?.[1] ?? 'no skills line');
+  await withPage(t, [shop, lab], async ({ at }) => {
+    const shopBody = (await get(at('/p/shop/setup'))).body;
+    const comps = partOf(main(shopBody), 'components');
+    assert.equal(skillsOf(comps, 'authoring'), 'shop-draw , shop-write');
+    assert.equal(skillsOf(comps, 'egm'), 'egm-review', 'a skill only the Claude plugin holds is listed');
+    assert.equal(skillsOf(comps, 'ponytail'), 'ponytail , ponytail-review', 'a skill in both places is listed once, and a folder without SKILL.md is none');
+    for (const id of ['rtk', 'policy', 'read-guard']) assert.equal(skillsOf(comps, id), 'no skills line', `${id} brings none and gets no line`);
+    const below = comps.slice(comps.indexOf('</table>'));
+    assert.match(text(below), /Skills the release names no component for: hb-guide , stray$/);
+    for (const name of ['hb-guide', 'stray']) assert.equal(comps.split(`<code>${name}</code>`).length - 1, 1, `${name} shows once`);
+    assert.equal(builtOn(shopBody), 'git:acme/shop-base version 2.0.1');
+    assert.doesNotMatch(shopBody, /lab-measure|lab-base/, "shop's Setup names nothing of lab");
+
+    const labSetup = async () => {
+      const { body } = await get(at('/p/lab/setup'));
+      const labComps = partOf(main(body), 'components');
+      assert.equal(skillsOf(labComps, 'egm'), 'lab-measure');
+      assert.doesNotMatch(labComps, /names no component for/, 'no line when every skill has its component');
+      assert.equal(builtOn(body), 'git:acme/lab-base version 3.1.0');
+      assert.doesNotMatch(body, /shop-base|shop-write|egm-review|lab-next/, "lab's Setup names nothing of shop or of a release activated later");
+    };
+    await labSetup();
+    writeJson(releaseFile(lab, 'rel-lab-3', 'release.json'), { ...RELEASES.lab, id: 'rel-lab-3', skills: { 'lab-next': skill('egm') } });
+    writeBases(lab, 'rel-lab-3', { 'git:acme/lab-next': base('4.0.0') });
+    writeJson(statePath(lab, 'active.json'), { release: 'rel-lab-3', content: 'rel-lab-3-content', history: [] });
+    await labSetup();
+  });
 });

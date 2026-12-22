@@ -1,0 +1,69 @@
+// Which checks a lane gets, short or full, and the first reason, in words a coordinator can act on (DH-2615). hb lane prep
+// forecasts it, hb lane check decides it, and hb lane status shows the saved decision. The checks themselves are chosen here
+// exactly as src/lane-report-proof.mjs proves them.
+import { reportDecision } from './lane-report-proof.mjs';
+
+const short = (sha) => String(sha ?? 'none').slice(0, 12);
+// A file name or an error is quoted where it would break the one line.
+const inline = (text) => (/[\x00-\x1f\x7f]/.test(text) ? JSON.stringify(text) : text);
+const base = (lane, why) => `the starting commit ${short(lane.base)} has no usable full pass: ${why}`;
+
+const REASONS = {
+  'no-route': () => 'the active release has no short route',
+  'tip-unread': () => 'the integration branch cannot be read',
+  'tip-moved': (lane) => `the integration branch is no longer at the lane's start ${short(lane.base)}`,
+  broken: () => 'an earlier short pass of this lane no longer holds',
+  unproven: () => 'an earlier short check of this lane stopped because its quick pass could not be proven',
+  'setup-failed': () => 'an earlier short check of this lane stopped at its setup',
+  unreadable: () => "the lane's changes cannot be read",
+  'no-change': () => 'the lane changes no file',
+  outside: (lane, file) => `${inline(file)} is not a new report`,
+  deleted: (lane, file) => `${inline(file)} is deleted, not a new report`,
+  edited: (lane, file) => `${inline(file)} is an existing report, not a new one`,
+  mode: (lane, file) => `${inline(file)} is executable or not a regular file`,
+  nested: (lane, file) => `${inline(file)} is in a subfolder of the reports folder`,
+  name: (lane, file) => `${inline(file)} is not named like a report (<name>.md)`,
+  chain: () => "the lane's commits do not follow from its starting commit",
+  'no-lane': (lane) => base(lane, 'no landed lane pushed it (a release activation, for example)'),
+  'many-lanes': (lane) => base(lane, 'more than one landed lane is recorded as pushing it'),
+  'short-base': (lane, id) => base(lane, `${id} landed it on a short pass itself`),
+  release: (lane, id) => base(lane, `${id} checked it under another release`),
+  policy: (lane, id) => base(lane, `${id} checked it under another check policy`),
+  evidence: (lane, id) => base(lane, `the saved evidence of ${id} is incomplete or no longer matches`),
+  error: (lane, message) => `deciding failed: ${inline(String(message))}`,
+  reports: (lane, directory, id) => `every change is a new report in ${directory} and ${id} passed the full checks on the starting commit ${short(lane.base)}`,
+};
+
+// The earlier short result of this lane that sends it to the full checks, or null. A failed reader is run again.
+function earlier(result) {
+  if (!result?.reportBase) return null;
+  const records = Array.isArray(result.records) ? result.records : null;
+  if (records?.some((c) => c?.exitCode !== 0)) return null;
+  // A short check that ended well ends with a report command, so one ending with a quick command was stopped there.
+  return [!records ? 'broken' : !records.length ? 'setup-failed' : records.at(-1).timing?.tier === 'quick' ? 'unproven' : 'broken'];
+}
+
+// Decides the checks of `candidate`: `report` is the proof the short route runs on, null for the full checks, and
+// `selection` the decision to save. `tip` is the integration tip the caller read, null when it could not be read.
+export function selectChecks(project, lane, { candidate, release, tiers, tip, closed }) {
+  const first = !tiers?.reportOnly ? ['no-route'] : !tip ? ['tip-unread'] : tip !== lane.base ? ['tip-moved'] : earlier(lane.result);
+  const { proof, why } = first ? { proof: null, why: first } : reportDecision(project, lane, candidate, release, closed);
+  const [code, ...detail] = why;
+  return { report: proof, selection: { checks: proof ? 'short' : 'full', reason: REASONS[code](lane, ...detail), head: candidate, release } };
+}
+
+// The saved decision for the lane head or the commit its check ran on, open or closed; null when none was saved for it.
+export function selectionOf(lane) {
+  const s = lane.selection;
+  return s && [lane.steps.at(-1)?.merge ?? lane.base, lane.checking?.head, lane.result?.head].includes(s.head) ? s : null;
+}
+
+export const selectionLine = (s) => `checks to run: ${s ? `${s.checks}, because ${s.reason}` : 'not decided, because no decision was saved for this lane head'}`;
+
+// The line hb lane status adds: none for a lane that holds no task, nor where the stored lines of the last check on the same
+// head already hold it and no check runs.
+export function selectionLines(lane, running = false) {
+  const s = selectionOf(lane), line = selectionLine(s), r = lane.result;
+  if (!r && !lane.steps?.length && !lane.contained?.length) return [];
+  return !running && s && r?.head === s.head && r.lines?.includes(line) ? [] : [line];
+}

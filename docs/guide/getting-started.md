@@ -210,7 +210,7 @@ For a new project, commit the following paths.
 - `.agents/skills/hb-delivery/`, `hb-testing/` and `ponytail/`.
 - With the optional `authoring` component on (`hb component enable authoring`, then `hb upgrade`), `hb-archon/` for people who create or change harness workflows, in both `.claude/skills/` and `.agents/skills/`.
 
-Machine-local, kept out of git through `.git/info/exclude`: `.codex/config.toml` (the policy block at its top) and `.codex/hooks.json` (the RTK hook and any Codex hooks a plugin component ships, see [Codex hooks from a plugin](customising.md#codex-hooks-from-a-plugin)).
+Machine-local, kept out of git through `.git/info/exclude`: `.codex/config.toml` (the block at its top, with the policy and the setting that makes Codex show agents when to use each skill) and `.codex/hooks.json` (the RTK hook and any Codex hooks a plugin component ships, see [Codex hooks from a plugin](customising.md#codex-hooks-from-a-plugin)).
 
 Reused, not copied: a component whose `reuse` is `user-if-identical` writes no project copy of a skill when your home folder already holds an identical one. The default profile sets `ds` to `"reuse": "none"`, so hb wrote all 12 `ds` skills on both surfaces in the test copy and reused none; the doctor row read `installed=12 skills, 0 surface copies reused from user`. When `HB_HOME` is set, hb reads that folder instead of your home folder.
 
@@ -440,7 +440,7 @@ The second run printed `ledger bd7f29aa191e; checkout current`. Git then shows t
 ```
 Skipped machine-local entries:
   .codex/config.toml is tracked; policy not added
-    Untrack .codex/config.toml and run hb sync, or add the hb policy to it yourself.
+    Untrack .codex/config.toml and run hb sync, or add the hb policy to it yourself and set omit_skill_descriptions = false under [features] so that Codex shows agents when to use each skill.
 ```
 
 `hb apply --json` carries the entries under `local.skipped`, and `hb sync` prints them in its `skipped` array; `hb doctor` repeats them as warn lines. In the test copy, with a tracked `.codex/config.toml` and an invalid `.codex/hooks.json`, `hb sync` printed:
@@ -452,7 +452,8 @@ Skipped machine-local entries:
 ]
 ```
 
-- A tracked `.codex/config.toml` is left as it is: hb adds the Codex policy block only to an untracked file. The project's Codex sessions then do not get the hb policy. If the file already sets `developer_instructions`, the skipped entry is `.codex/config.toml already sets developer_instructions; policy not added` (from the code) and nothing changes.
+- A tracked `.codex/config.toml` is left as it is: hb adds the Codex policy block only to an untracked file. The project's Codex sessions then do not get the hb policy, nor the setting in the next point. If the file already sets `developer_instructions`, the skipped entry is `.codex/config.toml already sets developer_instructions; policy not added` (from the code) and nothing changes.
+- Codex (checked on 0.177.3 and 0.179.0) lists skills by name only unless its feature `omit_skill_descriptions` is `false`. hb's block sets that, so agents see when to use each skill. hb's line counts as a features table, and Codex does not start on two. Next to a `[features]` table of your own, hb therefore adds only the policy, and the skipped entry is `.codex/config.toml already has a features table; skill descriptions not switched on`. Add `omit_skill_descriptions = false` to that table, or `true` to keep the names only; the entry then clears by itself. If you add such a table later, put the setting in it and delete hb's line, also when Codex already refuses to start. To keep the names only without a table, change hb's line to `true`.
 - An invalid `.codex/hooks.json` is left as it is, and the skipped entry says so; no RTK hook is added. Repair the file, then run `hb sync`: the RTK hook is added. In the test copy, the repaired `{"hooks": {}}` gained a Bash hook that runs RTK, and the next `hb sync` printed only the tracked-config entry.
 - A tracked `.codex/hooks.json` gives the skipped entry `.codex/hooks.json is tracked; machine-local RTK hook not added` (from the code).
 

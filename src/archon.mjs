@@ -2687,14 +2687,16 @@ function stepNeed(step, authState, env, named, removed) {
   return { id: step.provider, label: `${step.provider} sign-in`, present: false, how: `install and sign in the ${step.provider} provider` };
 }
 
-function estimateText(estimate, { workflow, sizeClass, deepseek }) {
-  if (!estimate) return ['estimate: no estimate is available for this release; original evidence is unavailable'];
+const modelFreeLine = (workflow) => `estimate: ${workflow} uses no model, so it has no model cost; what its project checks cost outside hb is unknown`;
+
+function estimateText(estimate, { workflow, sizeClass, deepseek, free }) {
+  if (!estimate) return ['estimate: no estimate is available for this release; original evidence is unavailable', ...(free ? [modelFreeLine(workflow)] : [])];
   const lines = [];
   const source = estimate.source ?? 'docs/costs.md';
   const workflowMean = workflowEstimate(estimate, workflow);
   if (!workflowMean) lines.push(`estimate: no estimate is available for workflow ${workflow}`);
   else {
-    const usd = !deepseek && typeof workflowMean.usd === 'number' ? `, about $${workflowMean.usd.toFixed(2)} per run` : '';
+    const usd = !deepseek && !free && typeof workflowMean.usd === 'number' ? `, about $${workflowMean.usd.toFixed(2)} per run` : '';
     lines.push(`estimate: ${workflow} about ${minutesText(workflowMean.seconds)} per run${usd} (sample: ${workflowMean.runs} completed run${workflowMean.runs === 1 ? '' : 's'}; source: ${source})`);
   }
   if (sizeClass) {
@@ -2702,25 +2704,26 @@ function estimateText(estimate, { workflow, sizeClass, deepseek }) {
     if (!classMean) lines.push(`estimate: no estimate is available for task class ${sizeClass}`);
     else {
       const usd = !deepseek && typeof classMean.usd === 'number' ? `, about $${classMean.usd.toFixed(2)} per task` : '';
-      lines.push(`estimate: task class ${sizeClass} about ${minutesText(classMean.seconds)} per task${usd} (sample: ${classMean.tasks} task${classMean.tasks === 1 ? '' : 's'}; source: ${source})`);
+      lines.push(`estimate: task class ${sizeClass} about ${minutesText(classMean.seconds)} per task${usd} over all its runs, not this run (sample: ${classMean.tasks} task${classMean.tasks === 1 ? '' : 's'}; source: ${source})`);
     }
   }
-  if (deepseek) lines.push('estimate: no USD figure is shown because this release runs its AI steps on DeepSeek');
+  if (free) lines.push(modelFreeLine(workflow));
+  else if (deepseek) lines.push('estimate: no USD figure is shown because this release runs its AI steps on DeepSeek');
   return lines;
 }
 
 // `hb run` prints the estimate by itself for a project's first run (no journal line names a run) and for a run whose
-// estimated cost, the larger of the workflow and task class mean, reaches this share of `limits.runUsd`. A launch-only
-// line has no `run`, so a first launch that died before starting still counts as no earlier run.
+// estimated cost, the workflow's own mean, reaches this share of `limits.runUsd`. A task class mean covers every run of a
+// task, so it never counts as the price of one (DH-2569). A model-free launch always says that it uses no model. A
+// launch-only line has no `run`, so a first launch that died before starting still counts as no earlier run.
 const ESTIMATE_SHARE = 0.5;
 export function launchEstimateLines(project, release, workflow, { task, deepseek, limits }) {
   const first = !readRuns(RUNS(project)).lines.some((l) => typeof l?.run === 'string');
-  const sizeClass = taskSizeClass(project, task);
-  const means = deepseek ? [] : [workflowEstimate(release.estimate, workflow)?.usd, sizeClass && release.estimate?.classes?.[sizeClass]?.usd].filter((u) => typeof u === 'number');
-  const usd = Math.max(0, ...means);
-  const heavy = means.length > 0 && usd >= limits.runUsd * ESTIMATE_SHARE;
-  if (!first && !heavy) return [];
-  const lines = estimateText(release.estimate, { workflow, sizeClass, deepseek });
+  const free = modelFree(project, workflow, release.archon?.models);
+  const usd = workflowEstimate(release.estimate, workflow)?.usd;
+  const heavy = !free && !deepseek && typeof usd === 'number' && usd >= limits.runUsd * ESTIMATE_SHARE;
+  if (!first && !heavy) return free ? [modelFreeLine(workflow)] : [];
+  const lines = estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek, free });
   if (heavy) lines.push(`estimate: this run is estimated at about $${usd.toFixed(2)}, ${Math.round((usd / limits.runUsd) * 100)}% of the $${limits.runUsd} run limit (limits.runUsd); hb prints the estimate for a run that reaches ${ESTIMATE_SHARE * 100}% of the limit and for a project's first run, and never stops a run for it`);
   return lines;
 }
@@ -2789,7 +2792,8 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   if (!steps.length) lines.push('steps: none; this workflow has no AI step that needs a sign-in or key');
   // A launch asks for every key variable of the release, whichever workflow it runs, except a model-free one (launchEnv skips
   // it), so the variables no step of this workflow names are reported too. A profiled run asks for its variant's.
-  if (!modelFree(project, workflow, archonForRun?.models)) {
+  const free = modelFree(project, workflow, archonForRun?.models);
+  if (!free) {
     for (const [name, by] of keyNeeds(selection ? selection.profile.models : release.archon?.models, selection ? null : release.archon?.modelSource)) {
       if (needs.has(name)) continue;
       const need = stepNeed({ key: name }, authState, claude.env, claude.named, claude.removed);
@@ -2801,7 +2805,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   // Every launch of an applying release refuses an unusable folder, whatever the workflow's steps, so the preflight does too.
   if (refusal) lines.push(`unmet: ${refusal}`);
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
-  lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek }));
+  lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek, free }));
   // A DeepSeek step has no in-step cap either, and its table price is what the run limits count.
   const limits = releaseLimits(releasePath(project, release.id));
   const gap = spendGapLine(steps, limits);
@@ -3286,7 +3290,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   // before any message file, delivery line or workflow run; a refusal deletes nothing.
   const disk = launch || !noWorktree ? diskCheck(releasePath(project, release.id), path.join(plain.ARCHON_HOME, 'workspaces')) : null;
   if (disk && !disk.ok) throw new Error(`${disk.line}; nothing launched`);
-  const estimateLines = launchEstimateLines(project, release, workflow, { task, deepseek, limits });
+  const estimateLines = launchEstimateLines(project, { ...release, archon: archonForRun }, workflow, { task, deepseek, limits });
   const gitConfig = harnessGitConfig(process.env);
   // Archon requires an origin base; the pinned local base is the cut point. A private route pins the base's private tip.
   const where = launch ? ['--branch', branch ?? `hb/${workflow}-${launch.launch}`, '--base', launch.integration, '--from', launch.base]

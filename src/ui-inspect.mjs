@@ -156,33 +156,80 @@ export async function withPage({ send, on, commandMs }, url, { width, features =
 
 export const SHOTS = [1440, 390].flatMap((width) => ['light', 'dark', 'green'].map((theme) => ({ shot: `${width}-${theme}`, width, theme })));
 
+const READING = 'hb ui is still reading the project';
+const MOVED = 'the page moved on while it was being drawn';
+
+// The browser for one drawing of one tab: every command to the tab fails with MOVED once its page, after it loaded, is
+// replaced by another. The page's own event tells, because the browser answers a command cut off by a move in many ways,
+// or not at all. `off` ends the watch.
+function watchPage(browser) {
+  let session, move;
+  let loaded = false;
+  const moved = new Promise((_, reject) => { move = () => reject(new Error(MOVED)); });
+  moved.catch(() => {});
+  const off = browser.on((m) => {
+    if (!session || m.sessionId !== session) return;
+    if (m.method === 'Page.loadEventFired') loaded = true;
+    else if (loaded && m.method === 'Page.frameNavigated' && !m.params.frame.parentId) move();
+  });
+  const send = async (method, params, sessionId) => {
+    if (!sessionId) return browser.send(method, params);
+    session = sessionId;
+    try { return await Promise.race([browser.send(method, params, sessionId), moved]); } catch (e) {
+      // A failure can arrive before the event of the move that caused it; the new page's first answer comes after it.
+      await Promise.race([browser.send('Runtime.evaluate', { expression: '1' }, sessionId).catch(() => {}), moved]);
+      throw e;
+    }
+  };
+  return { tab: { ...browser, send }, off };
+}
+
 // Draws url in each of the six shots, taps `tap` first when given, saves `<shot>.png` into `out` and returns one row per
 // shot: { shot, width, theme, dataTheme, animations, file, findings }, each finding { shot, rule, element, detail }.
-export async function inspect(browser, url, { out, tap }) {
+// DH-2633: while hb ui still reads the project, its notice (src/ui.mjs) stands in for the page, and it reloads itself, on a
+// busy computer before it is drawn. Neither the notice nor a page that moved on counts as drawn: the page is opened again
+// each second until it is drawn, `waiting` is told once, and after `waitMs` it throws with what happened last.
+export async function inspect(browser, url, { out, tap, waitMs = 120000, waiting = () => {} }) {
   const rows = [];
+  let until;
+  const notDrawn = async (why) => {
+    if (until === undefined) { until = performance.now() + waitMs; waiting(`${why}; waiting up to ${waitMs / 1000} s for the page`); }
+    const left = until - performance.now();
+    if (left <= 0) throw new Error(`not ready: ${why}, so the page was not checked after a wait of ${waitMs / 1000} s; try again once it is there`);
+    await delay(Math.min(1000, left));
+  };
   for (const { shot, width, theme } of SHOTS) {
     // The stored choice hb ui's theme switch reads (src/ui-shell.mjs), with Green on its light colour scheme.
     const preload = `try{localStorage.setItem('hb-theme',${JSON.stringify(theme)})}catch(e){}`;
     const features = [{ name: 'prefers-color-scheme', value: theme === 'dark' ? 'dark' : 'light' }];
-    rows.push(await withPage(browser, url, { width, features, preload }, async ({ sessionId, evaluate }) => {
+    const draw = (tab) => withPage(tab, url, { width, features, preload }, async ({ sessionId, evaluate }) => {
+      if (await evaluate("document.querySelector('p.start-loading') !== null")) return READING;
       if (tap) {
         const at = await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(tap)}); if (!el) return null;
           el.scrollIntoView({ block: 'center', inline: 'center' }); const b = el.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
         if (!at) throw new Error(`no element matches --tap ${tap} in ${url}`);
         // A phone gets a touch: Input.synthesizeTapGesture gives no click there. A desktop window gets a mouse click.
         if (width <= 480) {
-          for (const type of ['touchStart', 'touchEnd']) await browser.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: at.x, y: at.y }] }, sessionId);
+          for (const type of ['touchStart', 'touchEnd']) await tab.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: at.x, y: at.y }] }, sessionId);
         } else {
-          for (const type of ['mousePressed', 'mouseReleased']) await browser.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 }, sessionId);
+          for (const type of ['mousePressed', 'mouseReleased']) await tab.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 }, sessionId);
         }
         await evaluate(FRAMES);
       }
-      const { data } = await browser.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+      const { data } = await tab.send('Page.captureScreenshot', { format: 'png' }, sessionId);
+      // Read before the picture is saved: this answer says the page is still the one in the picture.
+      const page = await evaluate(`(${rules})()`);
       const file = path.join(out, `${shot}.png`);
       fs.writeFileSync(file, Buffer.from(data, 'base64'));
-      const page = await evaluate(`(${rules})()`);
       return { shot, width, theme, dataTheme: page.dataTheme, animations: page.animations, file, findings: page.findings.map((f) => ({ shot, ...f })) };
-    }));
+    });
+    const drawn = async () => {
+      const { tab, off } = watchPage(browser);
+      try { return await draw(tab); } catch (e) { if (e.message === MOVED) return MOVED; throw e; } finally { off(); }
+    };
+    let row;
+    while (typeof (row = await drawn()) === 'string') await notDrawn(row);
+    rows.push(row);
   }
   return rows;
 }
@@ -341,8 +388,9 @@ const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 // `hb ui inspect`: reads the address (a path goes against http://127.0.0.1:<port>), refuses one off this machine before a
 // browser starts, finds the browser, makes the output folder, prints the shots and findings and returns the exit code:
-// 0 with no findings, 1 with any or when it cannot run. `print` and `fail` take one line or text each.
-export async function inspectCommand(address, { port = 3090, out, tap, json = false, env = process.env, print = console.log, fail = console.error } = {}) {
+// 0 with no findings, 1 with any or when it cannot run. `print` and `fail` take one line or text each; `waitMs` bounds the
+// wait for a page that is not there yet.
+export async function inspectCommand(address, { port = 3090, out, tap, json = false, waitMs, env = process.env, print = console.log, fail = console.error } = {}) {
   let url;
   try { url = new URL(address.startsWith('/') ? `http://127.0.0.1:${port}${address}` : address); } catch { url = null; }
   if (!url || !['http:', 'https:'].includes(url.protocol) || !LOOPBACK.has(url.hostname)) {
@@ -356,7 +404,7 @@ export async function inspectCommand(address, { port = 3090, out, tap, json = fa
   try {
     browser = await openBrowser(lookup.binary);
     const folder = out === undefined ? fs.mkdtempSync(path.join(os.tmpdir(), 'hb-ui-inspect-')) : (fs.mkdirSync(out, { recursive: true }), path.resolve(out));
-    const shots = await inspect(browser, url.href, { out: folder, tap });
+    const shots = await inspect(browser, url.href, { out: folder, tap, waitMs, waiting: (line) => fail(`hb: ui inspect ${url.href}: ${line}`) });
     const findings = shots.flatMap((s) => s.findings);
     if (json) print(JSON.stringify({ address: url.href, out: folder, findings: findings.length, shots }, null, 2));
     else {

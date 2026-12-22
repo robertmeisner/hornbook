@@ -10,6 +10,7 @@ import { git, makeReady, refine } from './backlog-helpers.mjs';
 import { useArchon } from './integrate-helpers.mjs';
 import { configure, COORD, HB, hb, ok, plainProject, publicPushes, publicRefs, REMOTE, ROOT, saveSetup } from './private-project-fixture.mjs';
 import { gateWorkflow } from './release-fixture.mjs';
+import { appendRunsLine, journalLines } from '../src/archon.mjs';
 import { builderIdentity } from '../src/build.mjs';
 import { importHost } from '../src/host.mjs';
 import { statePath, stateRel } from '../src/names.mjs';
@@ -358,4 +359,64 @@ test('variants of a changed route', async (t) => {
     assert.match(r.asks[0], /old-run.*hb run --check old-run --as claude:coord/);
     assert.ok(r.writes.includes('start SHOP-1') && r.writes.includes('start SHOP-2'));
   });
+});
+
+// DH-2639: a pump in this process with stand-in runs stops over the route; the real start screen, monitor status and next
+// pump then say what is still open.
+test('a stop names the runs whose results are held back', async (t) => {
+  const { admitPump } = await import('../src/pump-route.mjs');
+  const { observePump } = await import('../src/pump-status.mjs');
+  const s = copy('held-back', one);
+  t.after(() => { delete process.env.HB_PUMP_ROUTE; });
+  const build = (n, status) => ({ id: `build-${n}`, workflow: 'hornbook-task', task: `SHOP-${n}`, status, stale: false, live: status === 'running', started: n, ended: status === 'running' ? 0 : Date.now() });
+  const record = (id) => appendRunsLine(s.project, { run: id, workflow: 'hornbook-task', verdict: 'passed', at: new Date().toISOString() });
+  let runs = [];
+  async function inProcess(cycles, rest = () => {}, ready = []) {
+    delete process.env.HB_PUMP_ROUTE;
+    const said = [];
+    const io = {
+      runs: () => runs.map((r) => ({ ...r })), recorded: () => new Map(journalLines(s.project).filter((r) => r.verdict).map((r) => [r.run, r.verdict])), decision: () => ({ decision: false }),
+      check: (id) => { record(id); return { status: 'completed', verdict: 'passed' }; },
+      propose: (n) => ({ ids: ready.splice(0, n), free: n }), claim: (id) => `receipt-${id}`, start: () => ({ error: 'the machine is busy', deferred: true }),
+      roles: () => ({ coordinator: COORD, po: COORD }), refining: () => [], status: () => ({ stage: 'READY', condition: null }),
+      brief: () => ({ claims: [], decisions: [], next: [] }), running: () => [], launches: () => ({ tasks: [], unnamed: [] }), max: () => 4,
+    };
+    const route = admitPump(s.project, { cycles }, COORD, () => ROOT);
+    await observePump(s.project, COORD, { builds: 4, grooms: 0, cycles, io, route, lock: () => () => {}, env: {}, say: (l) => said.push(l), sleep: async () => rest(), drift: () => null });
+    return said;
+  }
+  // The line of each place that says how the last pump ended.
+  async function places(...more) {
+    const answers = await Promise.all([run(s, 'brief', '--as', COORD), run(s, 'monitor', 'status'), ...more]);
+    s.untouched(...answers);
+    return answers.map((r) => `${r.stdout}\n${r.stderr}`.split('\n').find((l) => /pump:? stopped|hb pump last ran here/.test(l)) ?? assert.fail(r.stdout + r.stderr));
+  }
+  const next = () => pump(s, '--once', '--grooms', '0', '--profile', 'work');
+  const HELD = 'Runs of SHOP-1, SHOP-2, SHOP-3 are still open: their results are held back until the route is back';
+
+  // Three builds go on beside a claimed one that waits for its start. Then SHOP-3 ends as the remote leads elsewhere.
+  record('build-8');
+  runs = [build(1, 'running'), build(2, 'running'), build(3, 'running'), build(7, 'cancelled'), { ...build(8, 'completed'), ended: 0 }];
+  const said = await inProcess(2, () => { runs[2] = build(3, 'completed'); setUrl(s, s.other); }, ['SHOP-4']);
+  for (const line of [...await places(next()), said.at(-1)]) {
+    assert.ok(line.includes(HELD), line);
+    assert.match(line.replace(HELD, ''), /SHOP-4/, 'the claimed build that never started is named apart');
+    assert.doesNotMatch(line, /SHOP-[78]/);
+  }
+
+  // The route is back, and two results are recorded without a pump.
+  setUrl(s, s.privateRepo);
+  for (const id of ['build-1', 'build-3']) record(id);
+  for (const line of await places()) {
+    assert.match(line, /Runs of SHOP-2 are still open/);
+    assert.doesNotMatch(line, /SHOP-[13]/);
+  }
+
+  // The next pump records the last one, so a later change of the route finds nothing open.
+  runs = [1, 2, 3].map((n) => ({ ...build(n, 'completed'), ended: n === 2 ? Date.now() : 0 }));
+  await inProcess(1);
+  setUrl(s, s.other);
+  const after = await places(next());
+  for (const line of after) assert.doesNotMatch(line, /SHOP-|Runs of/);
+  assert.match(after[2], /It left no task unfinished/);
 });

@@ -50,7 +50,7 @@
       "rationale": "The harness offers it for projects that want a pinned Pi CLI managed with Archon and RTK instead of a separate global install; it is separate from the Pi adapter Archon bundles.",
       "effect": "It is off unless a project sets components.pi.enabled to true in its hornbook.json; turned on, hb apply, hb sync and hb tools download about 50 to 60 MB for this platform.",
       "kind": "tool", "enabled": false,
-      "source": { "type": "github-release", "repo": "earendil-works/pi", "constraint": "1.10.0" },
+      "source": { "type": "github-release", "repo": "earendil-works/pi", "constraint": "1.11.0" },
       "checksums": "SHA256SUMS",
       "license": "MIT",
       "assets": {

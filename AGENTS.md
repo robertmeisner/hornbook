@@ -197,6 +197,16 @@ Every skill delivered to Claude Code or Codex says when to use it in its descrip
 
 The coordinator weighs every change against the goals in `docs/goals.md`. It reshapes a task's requirements to serve them, vetoes a change that works against them (it does not build or integrate it, records the reason in the task and puts it to the product owner, a role it holds here, to be declined or closed) and challenges in the chat, with the goal, its reasons and a recommendation, a person's request that works against them. That request goes ahead only if the person explicitly overrules the challenge. The coordinator summarizes the override under its own name and follows “Owner rule: decisions in the chat” for any evidence gate. The owner's reserved decisions stay the owner's, and no gate, command or workflow changes. The shipped hb-coordinator skill states the duty. `human:robert` set this rule in the ZCode coordinator session on 2026-12-19: "add to coordinator skill that it should always think about project goals and adjust the requirements to it can even veto changes and challenge with human". Tracked by DH-2425.
 
+## Owner rule: compare independent solutions before an uncertain choice
+
+When the problem is clear but the best solution is uncertain and costly to undo, the coordinator starts a bounded comparison without waiting to be asked, before grooming or when the choice appears. An obvious repair, such as a wrong path in a guide page, goes straight to its usual route.
+
+1. Give each available, authorized subagent a fresh context and the same outcome, constraints and comparison criteria. Collect genuinely different proposals, in parallel, before anyone sees another's proposal. With one worker, take them in turn. With none, or without authorized delegation, the coordinator drafts the options and says they are not independent.
+2. Challenge the assumptions and, where feasible, put the strongest options through the same small, safe experiment. Keep results apart from untested hypotheses.
+3. Take the recommendation to the owner, or decide it under a recorded delegation. Carry the decision, evidence and remaining uncertainty into the task, then groom it.
+
+This adds no stage, command, agent quota or spending, and approval and independent review still apply. A workflow step never starts one. `egm-brainstorm` stays optional and runs only when its own invocation conditions hold: a person invokes it explicitly. The shipped hb-coordinator skill states the duty with an example. The owner set this expectation on 2026-12-22. Tracked by DH-2617.
+
 ## Current owner reservation on publication
 
 Public pushes, publication and upstream submissions require the owner’s explicit current authorization. The one standing exception is closing this repository's fixed issues, as Publishing describes; all other public pushes, publication and upstream submissions stay reserved. Preserve existing private and local work and apply any narrower current scope or pause.

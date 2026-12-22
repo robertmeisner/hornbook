@@ -330,7 +330,8 @@ const sourceKey = () => {
 };
 // A template is copied only while it is younger than two hours. The 24-hour claim lease minus the furthest a test moves
 // the clock forward (20 hours, test/dh-383-claims-and-capacity.test.mjs) leaves four, and the build adds seconds, so a
-// copied claim is never expired when a test asks. Older templates are rebuilt in place under the lock.
+// copied claim is never expired when a test asks. An older template is rebuilt in place under the lock once no live
+// process uses it; until then a process that asks for it builds a private copy.
 const TEMPLATE_MAX_AGE_MS = 2 * 3600000;
 // HB_TEST_FIXTURES keeps the cache on disk when the scratch root is in memory (test/test-root.mjs, DH-1726).
 export const fixturesRoot = () => (process.env.HB_TEST_FIXTURES ? path.resolve(process.env.HB_TEST_FIXTURES) : path.join(path.dirname(TEST_TMP), 'backlog-fixtures'));
@@ -361,6 +362,7 @@ function markInUse(dir) {
   marks.add(mark);
 }
 const alive = (pid) => { try { process.kill(Number(pid), 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const inUse = (dir) => { const users = path.join(dir, 'users'); return fs.existsSync(users) && fs.readdirSync(users).some(alive); };
 const decodeMap = (map, root) => Object.fromEntries(Object.entries(map).map(([k, o]) => [k, o && typeof o === 'object' && 'p' in o ? path.join(root, o.p) : o?.v]));
 function loadTemplate(name) {
   try {
@@ -404,12 +406,12 @@ function pruneTemplates() {
       if (fs.existsSync(`${entry}.lock`)) continue;
       const { built } = JSON.parse(fs.readFileSync(path.join(entry, 'map.json'), 'utf8'));
       if (Date.now() - built < TEMPLATE_MAX_AGE_MS + PRUNE_MARGIN_MS) continue;
-      const users = fs.existsSync(path.join(entry, 'users')) ? fs.readdirSync(path.join(entry, 'users')) : [];
-      if (!users.some(alive)) fs.rmSync(entry, { recursive: true, force: true });
+      if (!inUse(entry)) fs.rmSync(entry, { recursive: true, force: true });
     } catch { /* not a template (a lock or a fixed file), or another run owns it */ }
   }
 }
-// Builds the state in place under the lock and publishes the map in one rename; every other process copies it.
+// Builds the state in place under the lock and publishes the map in one rename; every other process copies it. Returns
+// null, and the caller builds a private copy, when the template is past its age but a live process still copies it.
 function template(name, build) {
   const dir = templateDir(name);
   const lock = `${dir}.lock`;
@@ -421,7 +423,11 @@ function template(name, build) {
     pruneTemplates();
     const already = loadTemplate(name);
     if (already) return already;
-    // A partial folder here is a builder that died before writing its map; no reader can be copying it.
+    if (inUse(dir)) return null;
+    // What is left here is an expired template no live process marked, or the partial folder of a builder that died
+    // before writing its map.
+    // shortcut: a reader that checks the age just before it passes and marks just after this look is missed, a gap of
+    // milliseconds; mark before the age check if it is ever seen.
     fs.rmSync(dir, { recursive: true, force: true });
     const root = path.join(dir, 'root');
     fs.mkdirSync(root, { recursive: true });

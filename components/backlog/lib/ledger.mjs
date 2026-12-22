@@ -46,12 +46,15 @@ export function spawnGit(args, options, { allowFail = false } = {}) {
     res = starter.spawn('git', args, childOptions);
   }
   if (res.error && (refused(res) || !allowFail)) {
-    throw new Error(`git ${args.join(' ')}: Git ${notStarted(res) ? 'could not run' : 'did not complete'} (${res.error.code ?? 'no code'}: ${res.error.message})`);
+    const ended = silentEnd(res);
+    throw Object.assign(new Error(`git ${args.join(' ')}: ${ended}`), { ended });
   }
   return res;
 }
-// How a git process that printed nothing ended, so the next such failure can be told apart.
-const silentEnd = (res) => `Git printed nothing; ${res.signal ? `it was ended by signal ${res.signal}` : `exit status ${res.status}`}`;
+// How a git process that printed nothing ended, or why it did not start, so the next such failure can be told apart.
+const silentEnd = (res) => res.error
+  ? `Git ${notStarted(res) ? 'could not run' : 'did not complete'} (${res.error.code ?? 'no code'}: ${res.error.message})`
+  : `Git printed nothing; ${res.signal ? `it was ended by signal ${res.signal}` : `exit status ${res.status}`}`;
 
 // Git reads these like its own -c options, after GIT_CONFIG_COUNT and prior inherited -c options.
 export function configEnv(env, config) {
@@ -60,7 +63,8 @@ export function configEnv(env, config) {
   return { ...env, GIT_CONFIG_PARAMETERS: [env.GIT_CONFIG_PARAMETERS, ...config.map(([key, value]) => `${quote(key)}=${quote(value)}`)].filter(Boolean).join(' ') };
 }
 
-export function git(cwd, args, { input, env, allowFail = false, raw = false, bytes = false, config } = {}) {
+// With `ended`, a failed result that printed no error also says how git ended, in a field of that name (DH-2578).
+export function git(cwd, args, { input, env, allowFail = false, raw = false, bytes = false, config, ended = false } = {}) {
   // An empty run branch ref left by an interrupted start makes every fetch fail with "bad object" (DH-1754).
   if (args[0] === 'fetch') for (const line of sweepRunRefs(cwd)) refNotice(line);
   const effective = configEnv({ ...callEnv, ...env }, config);
@@ -70,7 +74,21 @@ export function git(cwd, args, { input, env, allowFail = false, raw = false, byt
     throw new Error(`git ${args.join(' ')}: ${detail || silentEnd(res)}`);
   }
   const out = bytes ? res.stdout ?? Buffer.alloc(0) : res.stdout ?? '';
-  return { ok: res.status === 0, status: res.status, out: bytes || raw ? out : out.trim(), err: (res.stderr ?? '').toString().trim() };
+  const err = (res.stderr ?? '').toString().trim();
+  return { ok: res.status === 0, status: res.status, out: bytes || raw ? out : out.trim(), err, ...(ended && res.status !== 0 && !err ? { ended: silentEnd(res) } : {}) };
+}
+
+// route.run for a backlog fetch, which says how a silent git ended. A private route's refusal hides a start the computer
+// refused, so that is added to it here.
+function runFetch(repo, route, args, specs, options) {
+  let failed;
+  const run = (cwd, list, given) => {
+    try { return git(cwd, list, { ...given, ...options, ended: true }); } catch (e) { failed = e; throw e; }
+  };
+  try { return route.run(run, repo, args, specs); } catch (e) {
+    if (e !== failed && failed?.ended) e.message += `; ${failed.ended}`;
+    throw e;
+  }
 }
 
 export const repoRoot = (cwd) => git(cwd, ['rev-parse', '--show-toplevel']).out;
@@ -115,14 +133,14 @@ export function routeBranches(repo, route, commit) {
 // Then every ref under `dest`/ outside hb/* and the names fetched goes, which --prune leaves: it drops only refs a
 // refspec matches (DH-2250). Returns { ok, err, names } with the names fetched.
 export function fetchRouteBranches(repo, route, dest, names, { leaveOut } = {}) {
-  const fetch = (list) => netRetry(() => lockRetry(() => route.run(git, repo, ['fetch', '-q', '--prune', '--refmap='], [
+  const fetch = (list) => netRetry(() => lockRetry(() => runFetch(repo, route, ['fetch', '-q', '--prune', '--refmap='], [
     `+refs/heads/hb/*:${dest}/hb/*`, ...(leaveOut ? [`^refs/heads/${leaveOut}`] : []), ...list.map((n) => `+refs/heads/${n}:${dest}/${n}`),
   ])), starter.sleep);
   let kept = [...new Set(names)];
   let res = fetch(kept);
   if (!res.ok && kept.length) {
     // Raw: a branch name may end in a character trim() drops, such as a non-breaking space.
-    const heads = route.run((cwd, args, options) => git(cwd, args, { ...options, raw: true }), repo, ['ls-remote', '--heads'], []);
+    const heads = runFetch(repo, route, ['ls-remote', '--heads'], [], { raw: true });
     if (heads.ok) {
       const has = new Set(heads.out.split('\n').map((line) => line.slice(line.indexOf('\t') + 1)).filter((ref) => ref.startsWith('refs/heads/')).map((ref) => ref.slice(11)));
       kept = kept.filter((n) => has.has(n));
@@ -159,9 +177,10 @@ export function fetchLedger(repo, route = originRoute) {
     const more = fetched && fetched !== before ? routeBranches(repo, route, fetched).filter((n) => !names.includes(n)) : [];
     if (more.length) res = fetchRouteBranches(repo, route, ns, [...res.names, ...more]);
   } else {
-    res = netRetry(() => lockRetry(() => route.run(git, repo, ['fetch', '-q', '--prune', '--refmap='], [`+refs/heads/hb/*:${ns}/hb/*`])), starter.sleep);
+    res = netRetry(() => lockRetry(() => runFetch(repo, route, ['fetch', '-q', '--prune', '--refmap='], [`+refs/heads/hb/*:${ns}/hb/*`])), starter.sleep);
   }
-  if (!res.ok) throw new Error(fetchFailure(BRANCH, res.err, route));
+  // A private route's message leaves out the text it is given, so the ending follows it.
+  if (!res.ok) throw new Error(fetchFailure(BRANCH, res.err || res.ended, route) + (route.key && res.ended ? `; ${res.ended}` : ''));
   const tracked = route.ref(route.key ? '' : 'hb/');
   const copy = new Map();
   // Raw: a ref name may end in a character trim() drops, such as a non-breaking space.

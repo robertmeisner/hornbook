@@ -95,6 +95,8 @@ const QUICK_NAMES = [
   'dh-1032-task-effort',
   // DH-1048's .gitignore regression spawns one git check-ignore per audited path and ran in 0.2 s solo on 2026-11-21.
   'dh-1048-gitignore-keys',
+  // The hb-handover skill against hb's own note rules, usage texts and guide pages; it ran in 0.2 s solo on 2026-12-22.
+  'handover-skill',
   'hb-archon', 'hb-coordinator', 'host-release', 'implement-config', 'integrate-fixture-publication', 'integrate', 'isolation',
   'jev-build', 'jev-evidence',
   // DH-1164's usage fixtures call the metrics reader in-process and start two hb processes; the file ran in 0.4 s solo on 2026-11-29.

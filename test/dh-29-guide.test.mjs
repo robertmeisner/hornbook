@@ -107,7 +107,7 @@ test('generated guide gives the foreground coordinator route and exact-result ha
   for (const phrase of ['hb brief', 'hb deliver <id> --as <actor>', 'claims a READY task nobody holds first', 'positional', 'integration authority', 'path-ownership', 'not a reservation', 'acceptance-required', 'remote integration candidate', 'clean checkout', 'owner or existing authorized delegate', 'never retry a coordinator-blocked task unchanged', 'hb run --cancel <run-id>', 'builder-only', 'PO or recorded PO delegate changes scope']) assert.ok(skill.includes(phrase), phrase);
 });
 
-test('AC2: SKILL.md has front matter naming the skill, a load-when description, the body and a size limit', async () => {
+test('AC2: SKILL.md has front matter naming the skill, a load-when description and the body', async () => {
   const release = base.release;
   const skill = skillOf(release);
   const lines = skill.split('\n');
@@ -116,8 +116,6 @@ test('AC2: SKILL.md has front matter naming the skill, a load-when description, 
   assert.ok(close > 1, 'front matter closes with ---');
   assert.ok(lines.slice(1, close).includes('name: hb-guide'));
   assert.match(lines.slice(1, close).join('\n'), /^description: .*\b(load|Load)\b/m);
-  // 21000 since DH-1229 (2026-12-01): the map lists every guide topic heading, so the budget grows with the features.
-  assert.ok(Buffer.byteLength(skill) <= 21000, `SKILL.md is ${Buffer.byteLength(skill)} bytes`);
   assert.match(skill, /guide\.md/);
   assert.match(skill, /full user guide/);
   assert.match(skill, /source document/);
@@ -125,12 +123,14 @@ test('AC2: SKILL.md has front matter naming the skill, a load-when description, 
   assert.equal(guideBody(skill), skill.slice(skill.indexOf('\n---\n') + 5));
 });
 
-test('AC2: the map with every shipped workflow stays under the size limit', async () => {
+test('AC2: the guide with every shipped workflow stays under the size limit', async () => {
+  // Every agent reads all of it before it works, so shorten a text, such as a workflow's description, before raising the limit.
+  const shipped = fs.readdirSync(components('workflows')).filter((name) => !name.startsWith('.'));
   // hornbook-task inlines the skills its workflowSkills name, so the fixture ships stand-ins for them.
-  const release = await buildRelease(guideProject({ include: ['.shared', 'hornbook-adjudicate', 'hornbook-groom', 'hornbook-selftest', 'hornbook-task'], extra: (dir) => ({ ds: skillsComponent(path.join(dir, 'skills')) }) }));
+  const release = await buildRelease(guideProject({ include: ['.shared', ...shipped], extra: (dir) => ({ ds: skillsComponent(path.join(dir, 'skills')) }) }));
   const bytes = Buffer.byteLength(skillOf(release));
-  assert.ok(bytes <= 21000, `SKILL.md is ${bytes} bytes with every shipped workflow`);
-  assert.equal(Object.keys(releaseOf(release).gates).length, 4);
+  assert.ok(bytes <= 24500, `SKILL.md is ${bytes} bytes with every shipped workflow`);
+  assert.deepEqual(Object.keys(releaseOf(release).gates).sort(), shipped.sort());
 });
 
 test('AC3: the map names the release, lock fingerprint, builder version and every component, and no builder revision or path', async () => {

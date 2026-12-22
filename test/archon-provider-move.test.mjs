@@ -380,7 +380,7 @@ function realProject(root, step = 'bash: echo ok') {
 }
 
 function validate(bin, home, project) {
-  const res = spawnSync(bin, ['validate', 'workflows', 'pm', '--cwd', project], {
+  const res = spawnSync(bin, ['validate', 'workflows', 'pm', '--cwd', project, '--workflow-source', project], {
     encoding: 'utf8', env: { ...process.env, ARCHON_HOME: home, DO_NOT_TRACK: '1', ARCHON_TELEMETRY_DISABLED: '1' }, windowsHide: true, timeout: 120000,
   });
   // Match hb validate (src/validate.mjs). Archon 0.19 reports an unavailable provider as a warning.

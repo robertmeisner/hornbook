@@ -313,7 +313,7 @@ test('the pinned Archon validates every generated workflow of the claude and mix
     // Archon's start-up dominates, so the six validations run side by side.
     for (const w of WORKFLOWS) {
       jobs.push(new Promise((resolve) => {
-        const child = spawn(bin, ['validate', 'workflows', w, '--cwd', cwd], { env, windowsHide: true });
+        const child = spawn(bin, ['validate', 'workflows', w, '--cwd', cwd, '--workflow-source', cwd], { env, windowsHide: true });
         let out = '';
         child.stdout.on('data', (d) => { out += d; });
         child.stderr.on('data', (d) => { out += d; });

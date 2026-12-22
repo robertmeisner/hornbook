@@ -5,6 +5,7 @@
 // DH-1854: a change to a guide page or the guide index selects the opening-summary rule's test.
 // DH-1661: a change to a view module alone selects test/ui-drawn.test.mjs, the drawn-page check.
 // DH-1949: a change to one hb ui source file selects the ui guard tests, and the hb-testing skill states the rule.
+// DH-2656: a change to the website, to docs/site or to its publishing workflow selects test/site.test.mjs.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -42,6 +43,9 @@ write(counterTest, `import writes from '../${counter}';\n`);
 for (const doc of ['README.md', 'docs/guide.md', 'docs/guide/local-remote.md', 'docs/costs.md']) write(doc, '# doc\n');
 write('test/backlog-documents.test.mjs', '\n');
 write('test/guide-index.test.mjs', '\n');
+// The website, its check, its publishing workflow and their test.
+const SITE = ['site/index.html', 'docs/site/check.py', '.github/workflows/pages.yml'];
+for (const file of [...SITE, 'test/site.test.mjs']) write(file, '\n');
 // A shipped workflow file, another file in its folder, and the workflow description tests.
 write('components/workflows/demo/demo.yaml', 'name: demo\n');
 write('components/workflows/demo/notes.md', '# notes\n');
@@ -85,6 +89,13 @@ test('a change to a document the copied-documents rule reads selects its test', 
 test('a change to a document the copied-documents rule does not read does not select its test', () => {
   change('docs/costs.md', '# changed\n', 'change docs/costs.md');
   assert.ok(!changedSelection(base, dir).files.includes('test/backlog-documents.test.mjs'));
+});
+
+test('a change to the website, its check or its publishing workflow selects the site test', () => {
+  for (const file of SITE) {
+    change(file, '# changed\n', `change ${file}`);
+    assert.ok(changedSelection(base, dir).files.includes('test/site.test.mjs'), file);
+  }
 });
 
 test('a change to a guide page or the guide index selects the opening-summary rule test', () => {

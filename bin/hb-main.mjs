@@ -100,7 +100,7 @@ import { formatUpgrade, updateReport, upgrade, upgradeExitCode } from '../src/up
 import { validateRelease } from '../src/validate.mjs';
 import { validateDomain } from '../src/domain-validate.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
-import { guardWorkflowWrite, remoteRoles, resolveWorkflowRoute, splitRoutingRefusal, workflowConfig } from '../components/backlog/lib/remotes.mjs';
+import { guardWorkflowWrite, hasFixedRoute, NO_FIXED_ROUTE, remoteRoles, resolveWorkflowRoute, splitRoutingRefusal, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { HELP } from '../src/help-text.mjs';
 import { guardProject, withLocalGit } from './hb-gates.mjs';
 import { guardStagedGitContext, guardStagedWorkflow, inStateScripts, localOrientationGate } from './hb-project.mjs';
@@ -395,6 +395,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   }
 
   async function runHost(snapshot) {
+    // DH-2616: older code would ignore the route a pump is bound to, so the pump's commands never reach it.
+    if (process.env.HB_PUMP_ROUTE && !hasFixedRoute(path.join(snapshot, 'components/backlog/lib/remotes.mjs'))) {
+      throw new Error(`workflowRemote routing refused: the hb version recorded for this command ${NO_FIXED_ROUTE}; run the command by hand`);
+    }
     // The host reads the release state itself; this process forgets its reads before it waits (DH-2324).
     closeCommittedMemo();
     const child = spawn(process.execPath, [path.join(snapshot, 'bin/hb.mjs'), ...process.argv.slice(2)], { stdio: 'inherit', ...startEnv(), windowsHide: true });
@@ -1085,6 +1089,9 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const lane = opts.lane === undefined ? undefined : /^\d+$/.test(opts.lane) ? Number(opts.lane) : NaN;
       if (lane !== undefined && opts.land !== true) throw new Error('--lane goes only with --land: it sets how many tasks one landing batch takes');
       if (lane !== undefined && !laneSizeOk(lane)) throw new Error(`--lane needs a whole number from 1 to ${LANE_MAX}, not "${opts.lane}"`);
+      const actor = opts.as ?? process.env.HB_ACTOR;
+      const { admitPump } = await import('../src/pump-route.mjs');
+      const route = admitPump(project, opts, actor, () => { const dir = hostPath(hostRelease(project).builder); return exists(dir) ? dir : builderRoot; });
       await recoverRelease(project);
       const drift = verify(project).filter(inStateScripts);
       if (drift.length) throw new Error(`the task script differs from the active release: ${drift.join(', ')}`);
@@ -1096,7 +1103,6 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         process.exitCode = r.code;
         return;
       }
-      const actor = opts.as ?? process.env.HB_ACTOR;
       if (opts.continuous) {
         // The chain's first pump carries its own agent session; a successor carries the one it was given (DH-1606).
         const own = opts['carry-session'] === undefined && agentSession();
@@ -1104,7 +1110,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         await continuousPump(project, actor, { builds: limits.builds, grooms: limits.grooms, total: limits.total, economy: limits.economy, profile: opts.profile, land: opts.land === true, lane,
           startup: opts.startup, carried, expectRelease: opts['expect-release'], expectHb: opts['expect-hb'] });
       }
-      else await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true, lane });
+      else if ((await observePump(project, actor, { ...limits, profile: opts.profile, land: opts.land === true, lane, ...(route && { route }) }))?.routeStopped) process.exitCode = 1;
     },
     async run(readOnlyResult) {
       const actor = opts.as ?? process.env.HB_ACTOR;

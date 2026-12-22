@@ -31,6 +31,7 @@ import { taskReads } from './task-reads.mjs';
 import { holdLine, holdsForWorkflow } from './route-hold.mjs';
 import { git, readJson, run, runAsync } from './util.mjs';
 import { providerGap, toolReady, toolWaitLine } from './tools.mjs';
+import { NO_FIXED_ROUTE } from '../components/backlog/lib/remotes.mjs';
 import { INVENTORY_REFUSAL, deferredLaunch, matchingTaskRun, repositoryOf, takeTaskLaunchLock, taskIdInRun, taskLaunchInventory } from './task-launch.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { statePath, currentWorkflow, manifestName, manifestPath, OLD_WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
@@ -440,6 +441,13 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
       && !!s.gates?.find((g) => g.into === 'VERIFY')?.reasons?.[0]?.startsWith('no review covering the batch'));
   };
 
+  // DH-2616: a run of an older hb that cannot check this pump's route is named at its first refused check and left alone.
+  const olderRoute = (r, text) => {
+    if (!String(text).includes(NO_FIXED_ROUTE)) return false;
+    need(`older-route:${r.id}`, `run ${r.id}${of(r)} was started on an older hb version that ${NO_FIXED_ROUTE}, so this pump leaves it alone; record it by hand with hb run --check ${r.id} --as ${actor}`);
+    return true;
+  };
+
   // (a) Record what ended.
   for (const r of runs) {
     if (r.stale && !memo.tried.has(`release:${r.id}`) && !memo.said.has(`stale:${r.id}`) && !beingRecorded(r)) {
@@ -487,13 +495,14 @@ export async function pumpCycle({ actor, builds, grooms, total, economy, land = 
     if (beingRecorded(r)) continue;
     once(`check:${r.id}`);
     let out;
-    try { out = await io.check(r.id); } catch (e) { need(`check:${r.id}`, `run ${r.id}${of(r)} ended but could not be recorded: ${e.message}`); continue; }
+    try { out = await io.check(r.id); } catch (e) { if (!olderRoute(r, e.message)) need(`check:${r.id}`, `run ${r.id}${of(r)} ended but could not be recorded: ${e.message}`); continue; }
     if (out?.verdict === 'running') { memo.tried.delete(`check:${r.id}`); continue; }
     // A check that failed while the lock was taken between the look above and the check counts no try.
     if (out?.status === null && !out.recorded?.refused && beingRecorded(r)) { memo.tried.delete(`check:${r.id}`); continue; }
     // hb run --check prints a verdict also when nothing reached the ledger: its receipts write was refused, or the
     // check threw and hb printed its error summary, the only answer whose status is null.
     const cause = out?.recorded?.refused ?? (out?.status === null ? out.problems?.[0] ?? 'no reason given' : null);
+    if (cause && olderRoute(r, cause)) continue;
     if (cause) {
       const n = (refused.get(r.id) ?? 0) + 1, why = String(cause).slice(0, 200);
       refused.set(r.id, n);
@@ -2161,6 +2170,7 @@ export function projectIo(project, actor, economy) {
           if (attempt >= 3 || !/contention|push failed/.test(e.message)) throw e;
         }
       }
+      if (claimed.receipt) return claimed.receipt;
       if (!claimed.ledger) return null;
       // Pin the read to the claim write so a same-actor replacement cannot supply the receipt.
       try { return taskScript(project, ['status', id, '--no-fetch', '--ref', claimed.ledger, '--json']).claim?.receipt; } catch { return null; }
@@ -2361,7 +2371,7 @@ export function pumpSleep(ms, wake) {
 export async function pump(project, actor, {
   builds, grooms = GROOMS, total, economy, cycles = CYCLES, once = false, profile, land = false, lane, intervalMs = 60000, io = projectIo(project, actor, economy), lock = pumpLock, env = process.env,
   say = (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`), sleep = pumpSleep,
-  drift = () => hbState(project, { economy }), reexec = (args) => reexecPump(project, args), now = Date.now,
+  drift = () => hbState(project, { economy }), reexec = (args) => reexecPump(project, args), now = Date.now, route,
 } = {}) {
   // A workflow node performs its own assignment; it starts no runs and claims nothing.
   if (env.HB_READONLY) throw new Error('hb pump cannot run inside a workflow run (HB_READONLY is set)');
@@ -2375,6 +2385,9 @@ export async function pump(project, actor, {
   const release = await lock(project);
   let held = true;
   try {
+    // DH-2616: on a private workflow route every write and launch below is bound to the route the pump was admitted on.
+    const print = say;
+    if (route) { route.begin(); io = route.guard(io); say = route.lines(say); }
     // The ledger's parallel.max is the number of builds unless the command names one.
     builds ??= io.max();
     const limit = once ? 1 : cycles;
@@ -2410,7 +2423,8 @@ export async function pump(project, actor, {
       }
       memo.handover = !!why;
       memo.olderHb = false;
-      try { places = await pumpCycle({ actor, builds, grooms, total, economy, land, lane, io, say, memo, profile, now: now() }); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
+      try { places = await pumpCycle({ actor, builds, grooms, total, economy, land, lane, io, say, memo, profile, now: now() }); if (places.builds !== null && !route?.stopped()) route?.settle(memo.deferred.keys()); } catch (e) { say(`cycle ${c} stopped: ${e.message}`); }
+      if (route?.stopped()) break;
       // A hand-over that is due waits for no interval.
       if (c < scheduled && !(why && (memo.olderHb || !memo.landing))) {
         const wake = Promise.withResolvers();
@@ -2425,8 +2439,10 @@ export async function pump(project, actor, {
         }
       }
     }
+    if (route?.stopped()) memo.reviewController?.abort();
     await memo.landing;
     await memo.review;
+    if (route?.stopped()) { print(route.stopLine()); return { ...places, routeStopped: true }; }
     say(`pump ended after its limit of ${limit} cycle${limit === 1 ? '' : 's'}, with ${places.builds ?? 'unknown'} builds and ${places.grooms ?? 'unknown'} grooms running; start it again or the places will empty`);
     return places;
   } finally { if (held) await release(); }

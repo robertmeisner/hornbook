@@ -158,7 +158,7 @@ export function observePump(project, actor, options = {}) {
       };
       // DH-1606: a continuous pump's hand-over keeps the lock and its status; the hand-over module ends both.
       if (continuous && handoff) { deferred = { write: (changes) => write({ phaseAt: now(), ...changes }), end }; return; }
-      return end({ phase: handoff ? 'handoff' : 'ended', endedReason: handoff ? 'handoff' : !status.cycle || continuous || failed ? 'error' : 'limit' });
+      return end({ phase: handoff ? 'handoff' : 'ended', endedReason: options.route?.stopped() ? options.route.endedReason() : handoff ? 'handoff' : !status.cycle || continuous || failed ? 'error' : 'limit' });
     };
   };
   // The first read starts cycle 1; each later read starts the next cycle, unless it finds hb changed: then the pump

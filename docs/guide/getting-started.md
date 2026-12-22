@@ -45,7 +45,7 @@ Using Claude Code or Codex as your editor is optional: the harness installs the 
 
 3. Open the project manifest and check `checks`, the commands that test your project, such as `pnpm test`. `hb init` derives them from the package manager your project uses and the ecosystems it finds, then prints `checks were derived ...; review them in hornbook.json before hb apply` on stderr; correct them if the derivation is wrong. Every workflow gate runs these checks, and with no checks every gate fails. A project whose checks are judged outside the harness declares `"checks": "none"`, and each gate records that it does not apply instead ([Checks judged outside the harness](checks.md#checks-judged-outside-the-harness)).
 
-4. Commit and push what was added (`git add -A`, `git commit`, `git push`). Workflows only see what has been pushed.
+4. Commit and push what was added: run the commands that `hb apply` printed under "Setup files to save", add by name any other file you changed for this setup, then `git commit` and `git push`. Never stage the whole folder. Workflows only see what has been pushed.
 
 5. Check everything:
 
@@ -148,7 +148,7 @@ You do not install Archon or RTK. `hb apply` and `hb sync` download the pinned v
 
 ### Before you start
 
-- Commit or stash your own work first. Read `git status`: hb adds files and never commits them.
+- Commit or stash your own work first. Read `git status`: hb adds files and never commits them. Check that Git ignores files with keys or passwords, such as `.env`.
 - Commit your `AGENTS.md` or `CLAUDE.md` if you have them. Workflow worktrees and other machines see only committed files.
 - If the project has a `backlog/` folder or a Backlog.md board, read [Projects with files of their own](#projects-with-files-of-their-own) before you run `hb apply`.
 
@@ -266,7 +266,8 @@ Run `npm test -- test/fixtures-build.test.mjs` from the Hornbook checkout. The c
 ### Commit and push
 
 ```bash
-git add -A
+# Run the commands that hb apply printed under "Setup files to save", add by name any other file
+# you changed for this setup, and never stage the whole folder.
 git commit -m "Add dev harness"
 git push
 ```

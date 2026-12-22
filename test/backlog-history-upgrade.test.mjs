@@ -8,7 +8,7 @@ import test from 'node:test';
 import { readActive, releasePath } from '../src/project.mjs';
 import { upgrade } from '../src/upgrade.mjs';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
-import { writeFile, writeJson } from '../src/util.mjs';
+import { treeHash, writeFile, writeJson } from '../src/util.mjs';
 import { advance, makeReady, refine, task, tmp } from './backlog-helpers.mjs';
 import { syncBuiltins } from './runtime-fakes.cjs';
 
@@ -275,10 +275,14 @@ test('a candidate whose deciding code reads another owner is refused although th
   await assert.rejects(upgrade(p, { validate }), /backlog task DH-1: active stage REFINING, candidate stage IMPLEMENTING/);
 });
 
-test('a candidate with another ledger reader reads the list from git itself', async () => {
-  const p = await lent('ledger.mjs', touched);
-  // The kept list was written by other list code than this hb's when its folder carries another mark.
-  fs.appendFileSync(path.join(releasePath(p, readActive(p).release), 'bin/lib/ledger.mjs'), '\n');
+test('a list kept by other list code than this hb has is not used; the list is read from git', async () => {
+  const p = await lent('names.mjs', touched);
+  // The active release gets another ledger reader, and the kept folder becomes that release's own.
+  const bin = path.join(releasePath(p, readActive(p).release), 'bin');
+  const folder = (hash) => path.join(kept(p), 'cache', hash);
+  const before = folder(treeHash(bin));
+  fs.appendFileSync(path.join(bin, 'lib/ledger.mjs'), '\n');
+  fs.renameSync(before, folder(treeHash(bin)));
   const { result, seen } = await reads(p, () => upgrade(p, { validate }));
   assert.equal(result.activated, true);
   assert.equal(seen.list, 1);

@@ -28,12 +28,15 @@ if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   if (path.basename(process.argv[1] || '') === 'workflow' && process.argv[2] === 'runs') {
     process.stdout.write(fs.readFileSync(path.join(root, 'runs-' + version + '.json'), 'utf8')); process.exit(0);
   }
+  if (path.basename(process.argv[1] || '') === 'project' && process.argv[2] === 'list') {
+    process.stdout.write(JSON.stringify({ projects: [{ id: 'cb-p', default_cwd: path.join(root, 'p') }] })); process.exit(0);
+  }
   process.exit(1);
 }
 `;
 
 const toolFor = (version) => ({ version, bin: { [PLATFORM]: EXE }, assets: { [PLATFORM]: { name: 'unused', sha256: 'x' } } });
-const rows = (prefix, status, origin) => [{ id: `${prefix}-1`, workflow_name: 'hornbook-task', status, metadata: { workflow_source: { origin } } }];
+const rows = (prefix, status, origin) => [{ id: `${prefix}-1`, codebase_id: 'cb-p', workflow_name: 'hornbook-task', status, metadata: { workflow_source: { origin } } }];
 
 // A project whose active release pins B and whose history used A: A's home holds one finished run, its run folder dated
 // in the past so a new run folder always moves the mark. `third` adds a second unselected home C whose run is this
@@ -140,8 +143,8 @@ test('startRunsListing starts no child for a home answered from its saved listin
       await listing.wait();
       assert.deepEqual(all.runs.map((r) => r.id).sort(), ['a-1', 'b-1']);
       assert.equal(all.runs.find((r) => r.id === 'a-1')._home, f.base);
+      assert.equal(f.calls(A), 3, "A answers its own list, its whole list and its projects once, then its saved listing answers");
     }
-    assert.equal(f.calls(A), 1, "A's binary runs once");
     assert.equal(f.calls(B), 2, "B's binary runs on every listing");
   } finally { f.restore(); }
 });

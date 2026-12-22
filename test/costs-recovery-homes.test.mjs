@@ -3,9 +3,9 @@
 // home cannot be listed the page stays byte for byte as it was and stderr says `cost record not updated`.
 //
 // The run's own home is real Archon (the failed task run of historical-recovery-fixture.mjs). The second home is the
-// legacy base home, read by a stand-in shell script that prints legacy-runs.json for `workflow runs` and exits 1
-// otherwise (and for `workflow runs` too while that file is missing). An installed release pinned to the legacy engine
-// in the active release's history keeps that home counted even while its list fails.
+// legacy base home, read by a stand-in shell script that prints legacy-runs.json for `workflow runs` and an empty list
+// for `project list`, and exits 1 otherwise (and for `workflow runs` too while that file is missing). An
+// installed release pinned to the legacy engine in the active release's history keeps that home counted even while its list fails.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -38,7 +38,7 @@ test('a recovery check builds the costs page from every Archon home, or leaves i
       const runsFile = path.join(root, 'legacy-runs.json');
       const standIn = path.join(home, '.dev-harness/tools/archon', LEGACY_ENGINE, 'archon-stand-in');
       fs.mkdirSync(path.dirname(standIn), { recursive: true });
-      fs.writeFileSync(standIn, `#!/bin/sh\n[ "$1" = workflow ] && [ "$2" = runs ] && [ -f '${runsFile}' ] && exec cat '${runsFile}'\nexit 1\n`, { mode: 0o755 });
+      fs.writeFileSync(standIn, `#!/bin/sh\n[ "$1" = workflow ] && [ "$2" = runs ] && [ -f '${runsFile}' ] && exec cat '${runsFile}'\n[ "$1" = project ] && exec echo '{"projects":[]}'\nexit 1\n`, { mode: 0o755 });
       const check = () => spawnSync(process.execPath, [path.resolve('bin/hb.mjs'), 'run', '--check', launch.run, '--as', 'codex:w1', '--project', project, '--json'], { encoding: 'utf8', env: process.env, windowsHide: true });
       const costs = path.join(project, 'docs/costs.md');
 

@@ -25,6 +25,7 @@ import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/proce
 import { capsLine, capStop, chargeMode, dailyListing, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts, renderProfileCosts } from './costs.mjs';
 import { runAttribution } from './runs.mjs';
+import { listedRow, ownRuns } from './own-runs.mjs';
 import { readRuns, stepRead, transcriptFolder } from './evidence.mjs';
 import { fillResumedSteps, transcriptFolderOf } from './transcript-usage.mjs';
 import { requiredWorkflowPlugins, workflowPluginsProblem } from './workflow-plugins.mjs';
@@ -298,6 +299,9 @@ const LIST_MS = 120000;
 // old engine's home costs seconds and starts its background server, so an idle one is read once, not on every list.
 const FINISHED = new Set(['completed', 'failed', 'cancelled']);
 const SAVED_LISTINGS = 'engine-listings.json';
+// DH-2584: the whole lists of the older homes with the folders their projects are registered under (readWhole). Its name
+// starts like the file above, so the ignore line of that file covers it.
+const SAVED_WHOLE = `${SAVED_LISTINGS}.whole`;
 function runMarks(home) {
   const marks = [];
   const names = (dir) => { try { return fs.readdirSync(dir).sort(); } catch { return []; } };
@@ -316,6 +320,15 @@ function runMarks(home) {
 // a smaller or equal limit by its newest runs, and a larger one only when it is whole. An entry without a numeric
 // limit is the old per-limit format: never used, dropped at the next save.
 const readSavedListings = (file) => readJson(file, {});
+// DH-1579: a saved file is written only where git ignores it (an older release's ignore file may not), so a save never
+// dirties the checkout: null there. An unreadable file or one that holds no object is replaced.
+function openSaved(project, name) {
+  const file = statePath(project, name);
+  if (!git(project, 'check-ignore', '-q', '--', file).ok) return null;
+  let all = {};
+  try { all = readJson(file, {}); } catch { /* unreadable: replaced */ }
+  return { file, all: all && typeof all === 'object' && !Array.isArray(all) ? all : {} };
+}
 const isWhole = (listing) => !(Number.isInteger(listing.total) && listing.total > listing.runs.length);
 // The saved listing that answers this entry now, or null: the selected home, a moved mark, an unfinished saved run, a
 // short listing read with a smaller limit, or no or an unreadable saved listing reads live. `all` is the parsed file.
@@ -331,35 +344,33 @@ function savedListing(all, entry, limit, marks) {
 }
 // Saves an unselected home's live answer with the marks read before that read, so a run that starts during the read moves
 // a mark past the saved one. A lost race between two writers only costs a later live read. An entry with the same marks
-// read with a larger limit, whose runs are all finished, is kept: it still answers this limit. DH-1579: the file is
-// written only where git ignores it (an older release's ignore file may not), so the save never dirties the checkout.
+// read with a larger limit, whose runs are all finished, is kept: it still answers this limit.
 function saveListing(project, entry, limit, marks, listing) {
   if (entry.selected || !Array.isArray(listing?.runs)) return;
   try {
-    const file = statePath(project, SAVED_LISTINGS);
-    if (!git(project, 'check-ignore', '-q', '--', file).ok) return;
-    let all = {};
-    try { all = readJson(file, {}); } catch { /* unreadable: replaced */ }
-    if (!all || typeof all !== 'object' || Array.isArray(all)) all = {};
-    const kept = Object.fromEntries(Object.entries(all).filter(([, v]) => Number.isInteger(v?.limit)));
+    const saved = openSaved(project, SAVED_LISTINGS);
+    if (!saved) return;
+    const kept = Object.fromEntries(Object.entries(saved.all).filter(([, v]) => Number.isInteger(v?.limit)));
     const prior = kept[entry.home];
     if (prior && prior.limit > limit && JSON.stringify(prior.marks) === JSON.stringify(marks) && savedListing(kept, entry, limit, marks)) return;
     kept[entry.home] = { marks, limit, listing };
-    writeJsonAtomic(file, kept);
+    writeJsonAtomic(saved.file, kept);
   } catch { /* a state folder that cannot be written only loses the saving */ }
 }
 // DH-1524: drops the saved listing of the selected home, the one a resume works in. A resumed run appends to files that
 // already exist, so the home's marks may not move, and its old saved entry would answer once the home is unselected
 // again. A missing, unreadable or non-object file, or one without the entry, is left as it is.
 export function forgetSavedListing(project) {
-  try {
-    const file = statePath(project, SAVED_LISTINGS);
-    const all = readSavedListings(file);
-    const home = listingEntries(project)[0].home;
-    if (!all || typeof all !== 'object' || Array.isArray(all) || !Object.hasOwn(all, home)) return;
-    delete all[home];
-    writeJsonAtomic(file, all);
-  } catch { /* a missing or unreadable saved file changes nothing */ }
+  for (const name of [SAVED_LISTINGS, SAVED_WHOLE]) {
+    try {
+      const file = statePath(project, name);
+      const all = readSavedListings(file);
+      const home = listingEntries(project)[0].home;
+      if (!all || typeof all !== 'object' || Array.isArray(all) || !Object.hasOwn(all, home)) continue;
+      delete all[home];
+      writeJsonAtomic(file, all);
+    } catch { /* a missing or unreadable saved file changes nothing */ }
+  }
 }
 // Each entry with its marks and, when one answers, its saved listing. `fresh` reads every home live. The saved file is
 // parsed once per call, and only when an unselected home may be answered from it.
@@ -433,6 +444,9 @@ export function mergeListings(listings) {
   const runs = [];
   for (const entry of listings) {
     const listing = entry.listing;
+    // An older home hb could not decide about: its reason goes with the list, and so do the runs known up to there, whose
+    // total stays short of them, for a view that shows part of a list.
+    if (entry.refused) return { ...(entry.known && { runs: runs.concat(entry.known.map((r) => ({ ...r, _home: entry.home }))) }), total, scopeFallback: true, refused: entry.refused };
     if (!Array.isArray(listing?.runs)) return null;
     if (listing.scopeFallback) return { runs: runs.concat(listing.runs.map((r) => ({ ...r, _home: entry.home }))), total, scopeFallback: true };
     // A listing that answers without a total is the whole list it returned; a total that is smaller than its rows is short.
@@ -444,9 +458,93 @@ export function mergeListings(listings) {
   return { runs, total };
 }
 
+// --- this project's runs in the older homes (DH-2584) ---
+
+const LIST_CAP = 100000;
+// A list read with a larger limit until it is whole: { listing }, or { problem } for a failed or short read. `listing`
+// is the answer already read with `limit`.
+function untilWhole(listing, limit, read) {
+  for (;;) {
+    if (!Array.isArray(listing?.runs)) return { problem: 'could not list its runs' };
+    const count = listing.runs.length;
+    if (!Number.isInteger(listing.total) || listing.total === count) return { listing };
+    if (count < limit || limit >= LIST_CAP) return { problem: `listed ${count} of ${listing.total} runs` };
+    limit = Math.min(limit * 10, LIST_CAP);
+    listing = read(limit);
+  }
+}
+
+// Everything an older home holds that placing its runs needs: { runs, scoped, projects } as ownRuns takes them, or
+// { problem, runs } with the runs seen so far. `first` is the home's answer for this project alone, read with `limit`.
+// The registrations are asked for only when there are runs.
+function readWhole(project, entry, first, limit, timeout) {
+  const read = (args) => archonTry(entry.bin, project, args, timeout, listEnv(entry));
+  const recognised = first?.scopeFallback !== true;
+  const own = recognised ? untilWhole(first, limit, (n) => read(listArgs(n))) : { listing: { runs: [] } };
+  if (own.problem) return { ...own, runs: first?.runs };
+  const allArgs = (n) => ['workflow', 'runs', '--all', '--limit', String(n), '--json'];
+  const size = Math.max(limit, 1000);
+  const all = untilWhole(read(allArgs(size)), size, (n) => read(allArgs(n)));
+  if (all.problem || all.listing.scopeFallback) return { problem: all.problem ?? 'could not list the runs of all its projects', runs: first.runs };
+  const runs = [...new Map([...all.listing.runs, ...own.listing.runs].map((r) => [r.id, listedRow(r)])).values()];
+  const scoped = recognised ? own.listing.runs.map((r) => r.id) : null;
+  if (!runs.length) return { runs, scoped, projects: [] };
+  const projects = read(['project', 'list', '--json'])?.projects;
+  if (!Array.isArray(projects)) return { problem: 'could not list its projects', runs };
+  return { runs, scoped, projects: projects.map((p) => ({ id: p.id, folder: p.default_cwd ?? p.path })) };
+}
+
+// The homes a merged list reads, each older one with its marks and, by the rules of a saved listing (withSaved), what
+// readWhole last read there. Folders are saved, never where they lead: that is looked up at every read.
+function withSavedWhole(project, named) {
+  let all = null;
+  try { all = readSavedListings(statePath(project, SAVED_WHOLE)); } catch { /* unreadable: every home reads live */ }
+  return listingEntries(project, undefined, named).map((entry) => {
+    if (entry.selected) return { entry };
+    const marks = runMarks(entry.home);
+    const saved = all?.[entry.home];
+    const answers = Array.isArray(saved?.runs) && Array.isArray(saved.projects) && JSON.stringify(saved.marks) === JSON.stringify(marks)
+      && saved.runs.every((r) => FINISHED.has(r?.status));
+    return { entry, marks, saved: answers ? saved : null };
+  });
+}
+
+// An older home as a merged list counts it: its listing holds our runs alone, or `refused` says which home hb could not
+// decide about, why and what to do. null for a home this project never used. A registration of this project is proof of
+// use beside those of engineUsed.
+function ownEntry(project, entry, whole, limit) {
+  const refuse = (why, known) => ({ ...entry, listing: null, refused: `older Archon home ${entry.home} ${why}`, known });
+  const used = () => entry.named || engineUsed(project, entry.home, entry.version, { runs: whole.runs });
+  if (whole.problem) return used() ? refuse(`${whole.problem}; try again`) : null;
+  const { runs, registered, unplaced } = ownRuns({ ...whole, own: repositoryOf(path.resolve(project)) });
+  if (!registered && !runs.length && !used()) return null;
+  if (!unplaced) return { ...entry, listing: { runs: runs.slice(0, limit), total: runs.length } };
+  return refuse(`holds the unfinished run ${unplaced.id} (${unplaced.status}), and no project registered there tells whose it is: `
+    + `have a person check it and, if nobody needs it, end it with: ${releaseCommand(entry.bin, unplaced.id, listEnv(entry))} (${ABANDON_EFFECT})`, [...runs, unplaced]);
+}
+
+// The one entry of a merged list: the selected home's answer as it came, an older home's by ownEntry, saving what was read.
+function mergedEntry(project, { entry, marks, saved }, answer, limit, timeout, save) {
+  if (entry.selected) return { ...entry, listing: answer };
+  const whole = saved ?? readWhole(project, entry, answer, limit, timeout);
+  if (save && !saved && !whole.problem) {
+    try {
+      const opened = openSaved(project, SAVED_WHOLE);
+      if (opened) writeJsonAtomic(opened.file, { ...opened.all, [entry.home]: { marks, ...whole } });
+    } catch { /* a state folder that cannot be written only loses the saving */ }
+  }
+  return ownEntry(project, entry, whole, limit);
+}
+
+// Every home's listing for a merged list: engineListings' shape, with the older homes' runs placed by their registration.
+export function mergedListings(project, { limit = 1000, timeout = LIST_MS, save = true } = {}) {
+  return withSavedWhole(project).map((home) => mergedEntry(project, home,
+    home.saved ? null : archonTry(home.entry.bin, project, listArgs(limit), timeout, listEnv(home.entry)), limit, timeout, save)).filter(Boolean);
+}
+
 // Both known homes' complete run list as one (mergeListings).
 export function allRunsListing(project, { limit = 1000, save } = {}) {
-  return mergeListings(engineListings(project, { limit, save }));
+  return mergeListings(mergedListings(project, { limit, save }));
 }
 
 // allRunsListing, read by children that start now, so the read goes on beside other work (DH-1386). Each home's list
@@ -457,7 +555,7 @@ export function allRunsListing(project, { limit = 1000, save } = {}) {
 export function startRunsListing(project, { limit = 1000, timeout = LIST_MS, homes = [], separate = false } = {}) {
   let entries, dir, children;
   try {
-    entries = withSaved(project, listingEntries(project, undefined, homes), limit, false);
+    entries = withSavedWhole(project, homes);
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-runs-'));
     // A home answered from its saved listing starts no child.
     children = entries.map(({ entry, saved }, i) => {
@@ -478,12 +576,7 @@ export function startRunsListing(project, { limit = 1000, timeout = LIST_MS, hom
       try {
         // The child's answer read as archonTry reads one; a child that wrote none gives no answer.
         const answer = (file) => { try { const r = JSON.parse(fs.readFileSync(file, 'utf8')); return tryAnswer(r, listArgs(limit)); } catch { return null; } };
-        const listings = usedListings(project, entries.map(({ entry, marks, saved }, i) => {
-          if (saved) return { ...entry, listing: saved };
-          const listing = provenEmpty(project, entry, answer(children[i].out), limit, timeout);
-          saveListing(project, entry, limit, marks, listing);
-          return { ...entry, listing };
-        }));
+        const listings = entries.map((home, i) => mergedEntry(project, home, home.saved ? null : answer(children[i].out), limit, timeout, true)).filter(Boolean);
         result = { value: separate ? listings : mergeListings(listings) };
       } catch (error) { result = { error }; }
       fs.rmSync(dir, { recursive: true, force: true });
@@ -6317,7 +6410,7 @@ export function updateCostRecord(project, listRuns = () => allRunsJson(project, 
     if (!wanted.some((k) => marked[k])) return { skipped: true };
     let list;
     try { list = listRuns(); } catch (e) { if (e.recoveryBinding) throw e; return { error: `archon workflow runs failed: ${e.message}` }; }
-    const refused = checkRunList(list);
+    const refused = list?.refused ?? checkRunList(list);
     if (refused) return { error: refused };
     let sizes = null;
     if (marked.costs) { try { sizes = lap(timing, 'taskSizes', () => readSizes(project)); } catch (e) { return { error: `sizes: ${e.message}` }; } }

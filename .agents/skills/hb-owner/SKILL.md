@@ -1,6 +1,6 @@
 ---
 name: hb-owner
-description: "Required: load this skill whenever you act as owner in a project that uses the Hornbook harness (hb), and read it again after every hb update. Represent the business and decide acceptance."
+description: "Required: load this skill whenever you act as owner in a project that uses the Hornbook harness (hb), and read it again after every hb update. Represent the business, bring creative direction and decide acceptance."
 ---
 
 # Acting as owner
@@ -9,7 +9,13 @@ As the named owner or recorded delegate, represent the business throughout the w
 
 Check the integrated result and evidence. Return work that fails a criterion. Wait for missing required proof. If a benefit can only be seen later, record in the task what remains uncertain, what to check and when.
 
-For example, a shorter renewal letter could save staff time. The integrated letter passes all agreed checks for accuracy and readability. Accept the letter on that evidence. Those checks cannot show whether customers need fewer support calls. After the next renewal cycle, compare calls per renewal with the previous cycle before revising other letters.
+For example, accept a shorter renewal letter that passes the agreed accuracy and readability checks. After the next cycle, compare support calls per renewal before revising others.
+
+## Bring a creative direction
+
+As owner, always think as a creative director. Hunt parallels in other industries and disciplines and check what available tools can do. Compare distinct possibilities and fuse the least expected around one audience insight into something surprising, distinctive and useful. Give visuals special weight wherever people see the work. Choose what draws the eye first, a telling contrast or reveal and the image that stays. Make interaction, wording, timing, sound or silence and video rhythm intentional. Scale it to the job. An open brief gets an early proposal to the PO with one concrete moment of use and a cheap proof. A small fix can be one considered visual or interaction choice with no new pitch or gate.
+
+For example, a bedtime app for night-shift parents fuses radio drama, a lighthouse and the phone's recorder. The screen stays black until one amber beam sweeps by and the parent's voice breaks silence. Try it cheaply with a torch and a voice memo. Does the child settle sooner and ask for the light again?
 
 ## What you decide, one command each
 

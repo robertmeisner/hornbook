@@ -555,7 +555,7 @@ test('a start is answered by the ready monitor while its first runs read is stil
   const hbHere = (...args) => spawnSync(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args], { cwd: f.dir, env, encoding: 'utf8', timeout: 120000, windowsHide: true });
   let pid;
   try {
-    const started = hbHere('monitor', 'start', '--as', 'claude:test', '--every', '1', '--wait', '3');
+    const started = hbHere(...START);
     pid = startedPid(started);
     assert.equal(started.status, 0);
     await until('the first runs read', () => f.calls().some((c) => c[2] === 'runs'));

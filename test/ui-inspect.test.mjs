@@ -185,27 +185,29 @@ test('never drawn: a page that always reloads before it is drawn is reported as 
   assert.match(await neverThere('/moving'), /not ready: the page moved on while it was being drawn/);
 });
 
-test('moved on: a page that reloads while it is drawn is drawn again, picture and rules from one page', { skip }, async (t) => {
+test('moved on: a page that reloads before, during or after its picture is drawn again, picture and rules from one page', { skip }, async (t) => {
   const browser = await openBrowser(browserEnv().HB_UI_BROWSER);
   t.after(() => browser.close());
-  // After the first picture the page reloads, before the rules run.
+  // The page reloads during the first picture, which then gets no answer, as the browser leaves it, and after the second
+  // picture, before the rules run.
   let pictures = 0;
   const send = async (method, params, sessionId) => {
-    const answer = await browser.send(method, params, sessionId);
-    if (method === 'Page.captureScreenshot' && (pictures += 1) === 1) {
-      const loaded = new Promise((resolve) => {
-        const off = browser.on((m) => { if (m.sessionId === sessionId && m.method === 'Page.loadEventFired') { off(); resolve(); } });
-      });
-      await browser.send('Page.reload', {}, sessionId);
-      await loaded;
-    }
+    if (method !== 'Page.captureScreenshot' || (pictures += 1) > 2) return browser.send(method, params, sessionId);
+    const during = pictures === 1;
+    const answer = during ? null : await browser.send(method, params, sessionId);
+    const loaded = new Promise((resolve) => {
+      const off = browser.on((m) => { if (m.sessionId === sessionId && m.method === 'Page.loadEventFired') { off(); resolve(); } });
+    });
+    await browser.send('Page.reload', {}, sessionId);
+    await loaded;
+    if (during) throw new Error('Page.captureScreenshot: no answer');
     return answer;
   };
   const out = fs.mkdtempSync(path.join(TEST_TMP, 'inspect-restless-'));
   const said = [];
   const shots = await drawShots({ ...browser, send }, `${base}/restless`, { out, waiting: (line) => said.push(line) });
   assert.deepEqual(pictured(shots), pictured(json(await defects()).shots));
-  assert.equal(pictures, SHOTS.length + 1, 'the shot whose page moved on after its picture is taken again');
+  assert.equal(pictures, SHOTS.length + 2, 'the shot whose page moved on is taken again each time');
   assert.equal(said.length, 1, `says once that it waits:\n${said.join('\n')}`);
 });
 

@@ -103,12 +103,16 @@ export function nodeCore(policy, append = []) {
 }
 
 // A policy with the heading never stops the build over its size: the plan beside the core drops whole appended lines that do not fit and
-// names the file that holds them, so a session always receives the head and the closing line whole (DH-1011). One without the heading, such
-// as a base pinned before the heading existed, builds as before with a warning, because its owner can only move the pin. A recovery rebuild
-// never calls this.
-function checkPolicyCore(core) {
-  if (core.total <= SESSION_CONTEXT_BUDGET || core.headingFound) return;
+// names the file that holds them, so a session always receives the head and the closing line whole (DH-1011). The build warns with the
+// count and never prints a rule's text (DH-2581). One without the heading, such as a base pinned before the heading existed, builds as before
+// with a warning, because its owner can only move the pin. A recovery rebuild never calls this.
+function checkPolicyCore(core, omitted, added) {
+  if (core.total <= SESSION_CONTEXT_BUDGET) return;
   const n = (x) => x.toLocaleString('en-US');
+  if (core.headingFound) {
+    if (omitted) console.error(`hb: the startup rules need ${n(core.total)} bytes, over the ${n(SESSION_CONTEXT_BUDGET)}-byte limit, so the Claude session message leaves out the last ${omitted} of ${added} added rules (the count can include lines hb adds itself). To fit them, shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads. Run hb build --dry-run to look first: hb apply and hb upgrade build and activate in one command.`);
+    return;
+  }
   const sizes = `${n(core.total)} bytes: ${n(core.head)} of policy text, ${n(core.append)} of policy.append lines and ${n(core.closing)} of closing line`;
   const limit = `${n(SESSION_CONTEXT_BUDGET)}-byte budget, which is the ${n(SESSION_CONTEXT_LIMIT)}-character limit of a Claude Code SessionStart hook less the room kept for the backlog summary the hook adds`;
   const above = `Claude Code saves a longer hook message to a file and shows the session only a 2,000-character preview, so most rules would not arrive`;
@@ -1055,9 +1059,10 @@ async function buildReleasePrepared(dir, { outDir, recovery = false, originalPlu
     if (!(legacy || noCore)) {
       const core = policyCore(componentPolicy, appended);
       writeFile(path.join(tmp, 'claude/hb-core/policy-core.md'), core.text);
-      if (!recovery) checkPolicyCore(core);
+      const parts = policyCoreParts(componentPolicy, appended);
+      if (!recovery) checkPolicyCore(core, parts.omitted, appended.length);
       // The hook follows this plan; policy-core.md stays the whole text, for workflow steps and for recovery (DH-1011).
-      if (!noPlan) writeJson(path.join(tmp, 'claude/hb-core', POLICY_PARTS_FILE), policyCoreParts(componentPolicy, appended));
+      if (!noPlan) writeJson(path.join(tmp, 'claude/hb-core', POLICY_PARTS_FILE), parts);
     }
   }
 

@@ -127,6 +127,40 @@ for (const system of ['windows', 'wsl']) {
   });
 }
 
+const place = (name, rows) => {
+  fs.cpSync(path.join(root, 'wsl'), path.join(root, name), { recursive: true });
+  writeFile(path.join(root, name, '.hornbook', 'runs.jsonl'), rows.join('\n'));
+};
+const launch = (run) => JSON.stringify({ run, workflow: 'hornbook-task', launch: 'host', at, archonHome: owner });
+// hb takes a result's time from the end of the run, which a paused run does not have.
+const result = (run, time, verdict = 'paused') => JSON.stringify({ run, workflow: 'hornbook-task', verdict, at: time });
+place('untimed', [launch('held'), result('held', null), launch('ended'), result('ended', null)]);
+for (const [id, status] of [['held', 'paused'], ['ended', 'completed']]) {
+  add?.run(id, status, JSON.stringify({ workflow_source: { origin: path.join(fs.realpathSync(root), 'untimed') } }));
+}
+test('a pause without a time is no damage and reads as paused only while its engine says so', () => {
+  const { status, stdout, stderr } = invoke('untimed', 'one');
+  assert.equal(status, 0, stderr);
+  const report = JSON.parse(stdout);
+  assert.deepEqual(report.warnings, []);
+  assert.deepEqual(report.runs.map(r => [r.run, r.status, r.at]),
+    [[sha256('held'), sqlite ? 'paused' : 'unknown', at], [sha256('ended'), 'unknown', at]]);
+});
+
+for (const [name, rows, statuses] of [
+  ['undated', [result('lost', null)], []],
+  ['unlaunched', [result('lost', at, 'blocked'), result('lost', null)], ['blocked']],
+]) {
+  place(name, rows);
+  test(`${name}: a result without a time or a dated launch is still named as damage`, () => {
+    const { status, stdout, stderr } = invoke(name, 'one');
+    assert.equal(status, 0, stderr);
+    const report = JSON.parse(stdout);
+    assert.deepEqual(report.warnings, ['journal-damage']);
+    assert.deepEqual(report.runs.map(r => r.status), statuses);
+  });
+}
+
 db?.close();
 
 test('failed fresh reads preserve history and never load cached activity', t => {

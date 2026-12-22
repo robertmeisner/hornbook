@@ -1,0 +1,20 @@
+<!doctype html>
+<!-- The source of site/share.png, the preview picture for links. Show it in a window of 1280 by 640 pixels, take a picture of the
+     window and save it as site/share.png. The sentence also stands in og:image:alt in site/index.html.
+     This file may stand beside site/ or in docs/site/, therefore the two places for the logo. -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Preview picture</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1280px; height: 640px; padding: 0 72px; overflow: hidden; background: #e6eee2; color: #14231b; }
+  h1 { display: flex; align-items: center; gap: 32px; height: 196px; font: 600 144px/1 Bahnschrift, "DIN Alternate", "Franklin Gothic Medium", sans-serif; letter-spacing: -.01em; }
+  img { height: 128px; }
+  p { height: 460px; background: #f6f9f3; border: 2px solid; font: 80px/112px Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif; }
+  span { display: block; height: 112px; padding: 0 36px; border-bottom: 2px solid #b0c4b1; }
+  span:last-child { border-bottom: 6px double #14231b; }
+  p::after { content: ""; display: block; height: 72px; margin: 0 36px; border-bottom: 5px dashed #a81c17; }
+</style>
+<h1><img src="site/img/logo.webp" onerror="this.onerror = null; this.src = '../../site/img/logo.webp'" alt="">Hornbook</h1>
+<p><span>Each task is written down,</span><span>built by one AI agent</span><span>and reviewed by another.</span></p>
+</html>

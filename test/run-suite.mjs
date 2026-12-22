@@ -302,6 +302,8 @@ const TEXT_READERS = [
   [/^src\/ui-[^/]+\.mjs$/, 'ui-shared-parts ui-theme ui-view-styles'],
   ['docs/guide/ui-tasks.md', 'ui-connections'],
   ['SECURITY.md', 'dh-1029-security-md'],
+  // DH-2656: site reads the publishing workflow and runs the page's own check, importing neither.
+  [/^(?:site\/|docs\/site\/|\.github\/workflows\/pages\.yml$)/, 'site'],
   [/^(?:CONTRIBUTING\.md|CHANGELOG\.md|\.github\/ISSUE_TEMPLATE\/.+|docs\/guide\/maintainers\.md)$/, 'community-files'],
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],
   ['AGENTS.md', 'dh-837-integration-main dh-996-backlog-thinning groom-facts'],

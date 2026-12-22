@@ -68,7 +68,7 @@ Pictures of the app, taken on 22 December 2026 from the demo projects: `overview
 | 2. Sets up, shows the test commands, tells you if the remote could show the tasks | `README.md:81` |
 | 3. You do what only you can do. The message tells it to ask before anything costs money | `README.md:82`, `README.md:74` |
 | 4. Writes the goal and a first task, offers to open the app, you decide about the result | `README.md:83-84` |
-| Files beside yours, `AGENTS.md`, `CLAUDE.md` and `.claude/settings.json` untouched | `docs/guide/getting-started.md:217`, `docs/guide/overview.md:44`. `docs/readme-reference.md:742` says otherwise about `AGENTS.md`. The code writes nothing there (`src/brief.mjs:451` in 0.12.687) |
+| Files beside yours, `AGENTS.md`, `CLAUDE.md` and `.claude/settings.json` untouched | `docs/guide/getting-started.md:217`, `docs/guide/overview.md:44`. The code writes nothing there (`src/brief.mjs:451` in 0.12.687) |
 | 656 files in the demo project | Its commit `515df10`, "Set up Hornbook 0.12.687": 656 files, 95,653 lines |
 | For Codex also `config.toml` and `hooks.json` in `.codex`, unless Git tracks them | `docs/guide/getting-started.md:213`, `docs/guide/getting-started.md:382`, `docs/readme-reference.md:298` |
 | What `hb uninstall` removes and what stays | Tried on 22 December 2026 by the reviewer of this page, in copies of the demo project, with 0.12.687 and 0.12.717: of the 656 files 324 went and 332 stayed (329 in `.hornbook/releases`, `.hornbook/.gitignore`, `hornbook.json`, `hornbook.lock.json`). `docs/guide/uninstall.md:32` |

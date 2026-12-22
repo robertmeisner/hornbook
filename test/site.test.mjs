@@ -1,0 +1,73 @@
+// DH-2656: the website goes online only when a person starts its workflow on main, and the page passes its own check.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const real = fs.readFileSync(new URL('../.github/workflows/pages.yml', import.meta.url), 'utf8');
+
+// What each job must hold, and nothing else: a deploy job with a condition of its own could run after a skipped build.
+const JOBS = {
+  build: { if: "github.ref == 'refs/heads/main'", needs: '', permissions: 'contents: read' },
+  deploy: { if: '', needs: 'build', permissions: 'id-token: write, pages: write' },
+};
+
+function faults(text) {
+  const yml = `${text.replace(/(^|\s)#.*$/gm, '$1')}\n`;
+  // The value of a key at one indent: the rest of its line and every deeper line. A key in another spelling reads as absent.
+  const value = (from, key, indent = '') => from.match(new RegExp(`^${indent}${key}:(.*\\n(?:(?:${indent} .*)?\\n)*)`, 'm'))?.[1] ?? '';
+  const flat = (block) => block.split('\n').map((line) => line.trim()).filter(Boolean).sort().join(', ');
+  const found = [];
+  const starts = flat(value(yml, 'on'));
+  if (starts !== 'workflow_dispatch:') found.push(`starts: ${starts}`);
+  const jobs = value(yml, 'jobs');
+  const names = [...jobs.matchAll(/^ {2}(\S.*?):/gm)].map((m) => m[1]).join(', ');
+  if (names !== 'build, deploy') found.push(`jobs: ${names}`);
+  for (const [job, keys] of Object.entries(JOBS)) {
+    for (const [key, wanted] of Object.entries(keys)) {
+      const is = flat(value(value(jobs, job, '  '), key, '    '));
+      if (is !== wanted) found.push(`${job} ${key}: ${is}`);
+    }
+  }
+  for (const [, action] of yml.matchAll(/\buses['"]?:\s*(\S+)/g)) {
+    if (!/@[0-9a-f]{40}$/.test(action)) found.push(`action: ${action}`);
+  }
+  return found;
+}
+
+// Each made-up copy differs from the real workflow in one place and has exactly the named fault.
+const MAIN_ONLY = "    if: github.ref == 'refs/heads/main'\n";
+for (const [name, from, to, fault] of [
+  ['a push start', '  workflow_dispatch:\n', '  workflow_dispatch:\n  push:\n', 'starts: push:, workflow_dispatch:'],
+  ['a pull-request start', '  workflow_dispatch:\n', '  pull_request:\n', 'starts: pull_request:'],
+  ['a timed start', '  workflow_dispatch:\n', "  workflow_dispatch:\n  schedule:\n    - cron: '0 6 * * 1'\n", "starts: - cron: '0 6 * * 1', schedule:, workflow_dispatch:"],
+  ['starts on one line', 'on:\n  workflow_dispatch:\n', 'on: [push, workflow_dispatch]\n', 'starts: [push, workflow_dispatch]'],
+  ['no main condition', MAIN_ONLY, '', 'build if: '],
+  ['a main condition in a comment only', MAIN_ONLY, `    #${MAIN_ONLY}`, 'build if: '],
+  ['a deploy job that does not need the build', '    needs: build\n', '', 'deploy needs: '],
+  ['a deploy job that runs after a skipped build', '    needs: build\n', '    needs: build\n    if: always()\n', 'deploy if: always()'],
+  ['a build that may write', 'contents: read', 'contents: write', 'build permissions: contents: write'],
+  ['a deploy job with one more right', '      pages: write\n', '      pages: write\n      contents: write\n', 'deploy permissions: contents: write, id-token: write, pages: write'],
+  ['a job that names no rights', '    permissions:\n      contents: read\n', '', 'build permissions: '],
+  ['a third job', 'jobs:\n', 'jobs:\n  extra:\n    runs-on: ubuntu-latest\n', 'jobs: extra, build, deploy'],
+  ['an action named by a tag', /actions\/checkout@[0-9a-f]{40}/, 'actions/checkout@v7', 'action: actions/checkout@v7'],
+]) {
+  test(`the publishing workflow with ${name} is reported`, () => {
+    const copy = real.replace(from, to);
+    assert.notEqual(copy, real, 'the made-up copy equals the real workflow');
+    assert.deepEqual(faults(copy), [fault]);
+  });
+}
+
+test('only a person who starts the publishing workflow on main puts the website online', () => {
+  assert.deepEqual(faults(real), []);
+});
+
+const python = spawnSync('python3', ['--version'], { stdio: 'ignore', windowsHide: true }).status === 0;
+test("the page passes its own check: nothing is missing and no other server is asked", { skip: !python && 'python3 --version does not succeed here' }, () => {
+  const r = spawnSync('python3', ['docs/site/check.py', '--site', 'site'], { cwd: root, encoding: 'utf8', windowsHide: true });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /^check: nothing found$/m);
+});

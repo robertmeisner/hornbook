@@ -207,12 +207,12 @@ async function started(state, project, parts) {
 }
 
 // The first view whose route returns a body for the path: { view, body }, or null. `ctx.loading`: the project's start
-// report still runs (DH-1578).
-async function answer(state, project, parts, query) {
+// report still runs (DH-1578). `projects`: those the Overview of All projects shows.
+async function answer(state, project, parts, query, projects = state.projects) {
   const own = state.consoleOf?.(project);
   const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, loading: state.starting.has(project), pump: () => state.pumps.get(project)?.latest() ?? null };
   for (const view of state.views) {
-    const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects: state.projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
+    const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
     if (typeof body === 'string' || Buffer.isBuffer(body?.bytes)) return { view, body };
   }
   return null;
@@ -317,24 +317,32 @@ function handler(state) {
       // DH-2277: the old `/pipeline` view's address opens Workflows, where an open landing heads the runs.
       if (parts[2] === 'pipeline' && parts.length === 3) return redirect(`/p/${encodeURIComponent(project.key)}/workflows`);
       const loading = await started(state, project, parts);
+      const ready = projects.filter((p) => !loading.includes(p));
+      let waiting = '';
       // DH-1641: a page whose projects are still being read answers at once with a page naming them that reloads itself.
+      // DH-2636: All projects shows the projects already read under one line naming the others.
       if (loading.length) {
+        const refresh = '<meta http-equiv="refresh" content="5">';
         const names = loading.map((p) => escapeHtml(p.name)).join(', ');
         const one = loading.length === 1;
-        const body = `<meta http-equiv="refresh" content="5"><h1>Reading your project${one ? '' : 's'}</h1><p class="muted start-loading">hb ui is still reading ${names}. This page reloads itself and shows the page once ${one ? 'it is' : 'they are'} read.</p>`;
-        const running = await runningCount(all ? state.projects : [project], state.ownRuns).catch(() => null);
-        return send(res, 200, shell(projects, project, all ? 'overview' : parts[2], link + body, frameOf(state, running, all, project)), method);
+        const line = (then) => `<p class="muted start-loading">hb ui is still reading ${names}. This page reloads itself and ${then} read.</p>`;
+        if (!all || ready.every((p) => p.error)) {
+          const body = `${refresh}<h1>Reading your project${one ? '' : 's'}</h1>${line(`shows the page once ${one ? 'it is' : 'they are'}`)}`;
+          const running = await runningCount(all ? state.projects : [project], state.ownRuns).catch(() => null);
+          return send(res, 200, shell(projects, project, all ? 'overview' : parts[2], link + body, frameOf(state, running, all, project)), method);
+        }
+        waiting = refresh + line(`adds ${one ? 'it once it is' : 'them once they are'}`);
       }
       // The running counter (src/ui-own-runs.mjs, bounded by `countMs` and reused for 15 seconds) needs no console;
       // it counts the page's project, or every named one on All projects (DH-1604).
       const running = runningCount(all ? state.projects : [project], state.ownRuns);
-      const found = await answer(state, project, parts, url.searchParams);
+      const found = await answer(state, project, parts, url.searchParams, ready);
       // DH-1736: a file a view serves (a committed image) is sent as itself; opened alone it may load nothing and run nothing.
       if (found?.body.bytes) {
         res.writeHead(200, { ...HEADERS, 'content-type': found.body.type, 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'content-length': found.body.bytes.length });
         return res.end(method === 'HEAD' ? undefined : found.body.bytes);
       }
-      if (found) return send(res, 200, shell(projects, project, found.view.id, link + found.body, frameOf(state, await running, all, project)), method);
+      if (found) return send(res, 200, shell(projects, project, found.view.id, waiting + link + found.body, frameOf(state, await running, all, project)), method);
       return notFound(state, res, method, project, parts, missing(parts), running);
     } catch (e) {
       const message = String(e.message);

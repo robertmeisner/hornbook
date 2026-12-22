@@ -18,6 +18,8 @@ hb ui inspect <address> [--port <n>] [--out <dir>] [--tap <selector>] [--json]
 
 The command serves no page itself: start `hb ui` first. It reads no project and writes nothing but the screenshots, so it runs in any folder.
 
+Right after hb ui starts, a page can show only the notice that its project is still being read. The command never taps, pictures or judges that notice: it says once, on standard error, that it waits, opens the page again each second and goes on when the page is there. If the notice is still there after 120 seconds, it says the page is not ready and exits 1 with no report.
+
 ## Shots and themes
 
 Each run takes six shots: 1440 x 900 and 390 x 844 as a phone, each in Light, Dark and Green, saved as `1440-light.png`, `1440-dark.png`, `1440-green.png`, `390-light.png`, `390-dark.png` and `390-green.png`. A screenshot shows the window, not the whole page. Each theme is set the way hb ui's own theme switch reads it, as the stored choice before the page loads, with the light colour scheme for Light and Green and the dark one for Dark. Motion is not reduced, so the screenshots show the real look.
@@ -39,7 +41,7 @@ Findings are advice for the person who looks at the view: a rule can name someth
 ## Exit codes
 
 - 0: the run finished with no findings.
-- 1: the run finished with one or more findings, or it could not run: the address was refused, no browser was found or the page did not load. A refused run saves nothing.
+- 1: the run finished with one or more findings, or it could not run: the address was refused, no browser was found, the page did not load or its project was still being read after the wait. A refused run saves nothing.
 - 2: a usage error, such as a missing address or a port that is not a number.
 
 ## The browser

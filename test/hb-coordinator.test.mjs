@@ -107,3 +107,19 @@ test('the skill, the playbook and docs/testing.md say only the lane runs the who
   assert.match(testing, /quick and changed tiers of `checkTiers`/);
   for (const f of [SOURCE, 'components/delivery/skills/hb-delivery/coordinator-playbook.md']) assert.match(read(f), /`acceptanceChecks`/, f);
 });
+
+// DH-2617: the shipped duty and this project's own rule carry the same limits, and neither offers a command for the comparison.
+test('the skill and AGENTS.md have the coordinator compare independent solutions before an uncertain choice', () => {
+  const duty = read(SOURCE).split('\n').find((l) => l.startsWith('- **Compare independent solutions'));
+  const rule = read('AGENTS.md').split('\n## ').find((s) => s.startsWith('Owner rule: compare independent solutions'));
+  for (const [where, text] of [[SOURCE, duty], ['AGENTS.md', rule]]) {
+    assert.ok(text, `${where} has the rule`);
+    for (const phrase of [
+      'without waiting to be asked', 'obvious repair', 'same outcome, constraints and comparison criteria', "before anyone sees another's proposal",
+      'same small, safe experiment', 'untested hypotheses', 'With one worker', 'without authorized delegation', 'to the owner', 'recorded delegation',
+      'remaining uncertainty', 'independent review', 'workflow step never starts one', 'only when its own invocation conditions hold',
+    ]) assert.ok(text.includes(phrase), `${where}: ${phrase}`);
+    assert.doesNotMatch(text, /`(?:hb|\/)/, `${where} names no command for the comparison`);
+  }
+  assert.match(duty, /For example, /);
+});

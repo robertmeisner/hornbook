@@ -1,0 +1,5 @@
+# codex-astra runs every AI step on Codex gpt-6.3-astra: low effort to build and fix, medium for every other step.
+default: codex/gpt-6.3-astra medium
+hornbook-task.implement: codex/gpt-6.3-astra low
+hornbook-task.implement-continue: codex/gpt-6.3-astra low
+hornbook-task.fix: codex/gpt-6.3-astra low

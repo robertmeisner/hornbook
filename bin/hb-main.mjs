@@ -60,7 +60,7 @@ import { buildRelease, builderIdentity, builderRoot, dryRunBuild, recoverRelease
 import { startEnv } from '../src/identity.mjs';
 import { refuseShared } from '../src/source-release.mjs';
 import { installRefTools, platformLine } from '../src/tools.mjs';
-import { addComponent, hasUnmanagedOriginPushTarget, initProject, localBareOriginFolders, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
+import { addComponent, hasUnmanagedOriginPushTarget, initProject, localBareOriginFolders, modelsLine, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
 import { modelPlanLines } from '../src/start-models.mjs';
 import { savePreview } from '../src/clean-preview.mjs';
@@ -644,7 +644,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       }
       if (typeof result.checksNote === 'string') toStderr(result.checksNote);
       toStderr(platformLine(result.platforms));
-      if (result.models) toStderr(`models: ${result.models.set ? `modelSet "${result.models.set}"` : 'the default Codex gpt-6.1-terra'} (${result.models.reason}); to change it, edit "modelSet" in ${manifestName(project)}, then run hb build --bump patch and hb apply`);
+      if (result.models) toStderr(modelsLine(result.models, manifestName(project)));
       if (result.manifest === 'created') {
         toStderr(newProjectLimitsLine(project));
       }

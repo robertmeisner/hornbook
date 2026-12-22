@@ -68,18 +68,20 @@ test('no open lane shows the last closed lane', () => {
   assert.equal(status.lane, null);
   assert.equal(status.lines[0], NO_LANE);
   const closed = JSON.parse(fs.readFileSync(closedFile(p, id), 'utf8')).closed;
-  assert.deepEqual(status.last, { lane: id, outcome: 'dropped', closed, checkLines: result.lines });
+  // The check's decision is in its stored lines, so it is not shown a second time (DH-2615).
+  assert.deepEqual(status.last, { lane: id, outcome: 'dropped', closed, selection: { checks: 'full', reason: 'the active release has no short route', head: result.head, release: 'test' }, checkLines: result.lines });
+  assert.equal(status.lines.filter((l) => l.includes('checks to run:')).length, 1);
   assert.equal(status.lines[1], `last closed lane ${id}: dropped at ${closed}`);
   assert.ok(status.lines.includes('  changed check test: quick proof supplied'), status.lines.join('\n'));
 
-  // A newer closed lane recorded before lines were stored shows only its id and outcome.
+  // A newer closed lane recorded before lines were stored shows its id and outcome, and that no decision was saved.
   const before = closedFile(p, 'lane-before');
   fs.mkdirSync(path.dirname(before), { recursive: true });
   fs.writeFileSync(before, JSON.stringify({ id: 'lane-before', outcome: 'landed', closed: '2999-01-01T00:00:00.000Z', steps: [], result: { head: result.head, records: [] } }));
   const again = laneStatus(p.project);
   assert.equal(again.lane, null);
-  assert.deepEqual(again.last, { lane: 'lane-before', outcome: 'landed', closed: '2999-01-01T00:00:00.000Z', checkLines: [] });
-  assert.deepEqual(again.lines, [NO_LANE, 'last closed lane lane-before: landed at 2999-01-01T00:00:00.000Z']);
+  assert.deepEqual(again.last, { lane: 'lane-before', outcome: 'landed', closed: '2999-01-01T00:00:00.000Z', selection: null, checkLines: [] });
+  assert.deepEqual(again.lines, [NO_LANE, 'last closed lane lane-before: landed at 2999-01-01T00:00:00.000Z', 'checks to run: not decided, because no decision was saved for this lane head']);
 });
 
 test('no closed lane leaves the no-lane status as it was', () => {

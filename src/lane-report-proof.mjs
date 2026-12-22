@@ -8,19 +8,23 @@ import { releasePath } from './project.mjs';
 import { resultsList } from './rerun-alone.mjs';
 import { git, readJson, sha256 } from './util.mjs';
 
-export function reportAdditions(project, base, candidate, directory) {
-  if (![base, candidate].every(ref => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(ref))) return false;
+// The first cause a lane's changes are not only new reports, as [code, file] that src/lane-selection.mjs words; null when they are.
+export function additionsGap(project, base, candidate, directory) {
+  if (![base, candidate].every(ref => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(ref))) return ['unreadable'];
   const diff = git(project, 'diff-tree', '-r', '--raw', '-z', '--no-renames', '--no-relative', '--ignore-submodules=none', base, candidate, '--');
-  if (!diff.ok || diff.error || !diff.stdout.endsWith('\0')) return false;
+  if (!diff.ok || diff.error) return ['unreadable'];
+  if (!diff.stdout) return ['no-change'];
   const fields = diff.stdout.slice(0, -1).split('\0');
-  if (fields.length % 2) return false;
+  if (!diff.stdout.endsWith('\0') || fields.length % 2) return ['unreadable'];
   for (let i = 0; i < fields.length; i += 2) {
-    const file = fields[i + 1];
-    if (!/^:000000 100644 0+ [0-9a-f]+ A$/.test(fields[i]) || !file.startsWith(directory + '/')
-      || !/^[^/\\\x00-\x1f]+\.md$/.test(file.slice(directory.length + 1))) return false;
+    const file = fields[i + 1], name = file.slice(directory.length + 1);
+    if (!file.startsWith(directory + '/')) return ['outside', file];
+    if (!/^:000000 100644 0+ [0-9a-f]+ A$/.test(fields[i])) return [fields[i].endsWith(' D') ? 'deleted' : fields[i].endsWith(' A') ? 'mode' : 'edited', file];
+    if (!/^[^/\\\x00-\x1f]+\.md$/.test(name)) return [name.includes('/') ? 'nested' : 'name', file];
   }
-  return git(project, 'merge-base', '--is-ancestor', base, candidate).ok;
+  return git(project, 'merge-base', '--is-ancestor', base, candidate).ok ? null : ['chain'];
 }
+export const reportAdditions = (...args) => !additionsGap(...args);
 
 export const freshChecks = fresh => Object.fromEntries(fresh.map(([name, command, tier]) => [tier + ':' + name, command]));
 export const tierDigest = tiers => sha256(JSON.stringify(tiers));
@@ -74,28 +78,50 @@ function retained(project, lane, contract, fresh) {
   });
 }
 
+// The part of the starting commit's full pass that is missing, or null: another release, another check policy, or evidence
+// that is incomplete or no longer matches.
+function baseGap(project, base, contract) {
+  try {
+    if (!base.recorded || !base.closed || base.steps.at(-1)?.merge !== contract.candidate || base.pushProof?.run !== base.id
+      || base.pushProof.to !== contract.candidate || base.pushProof.from !== base.base) return ['evidence', base.id];
+    if (base.result.reportBase) return ['short-base', base.id];
+    if (retained(project, base, contract)) return null;
+    const { release, tierDigest: tiers, checkSetup, checks } = base.result;
+    return [release !== contract.release ? 'release' : tiers !== tierDigest(contract.tiers) || !equal(checkSetup, contract.command)
+      || !equal(checks, contract.tiers.full) ? 'policy' : 'evidence', base.id];
+  } catch { return ['evidence', base.id]; }
+}
+
+// The proof alone: null for every refusal, since each caller takes any other value as a pass.
+export const reportProof = (...args) => reportDecision(...args).proof;
+
 // Read the installed policy and both commits again at each decision. Never follow a focused pass to an older lane.
-export function reportProof(project, lane, candidate, release, closed, repeat = false) {
+// Returns the proof, or null with the first cause that refused it as [code, detail], worded by src/lane-selection.mjs.
+export function reportDecision(project, lane, candidate, release, closed, repeat = false) {
+  const refuse = (...why) => ({ proof: null, why });
   try {
     const tiers = readJson(sharedWorkflowFile(releasePath(project, release), 'check-tiers.json'), {});
-    if (!tiers.reportOnly) return null;
+    if (!tiers.reportOnly) return refuse('no-route');
     validateTiers(tiers);
     const { directory, checks } = tiers.reportOnly;
     const command = setupOf(project, release), execution = checkExecution(project, release);
-    if (!execution || !validSetup(command) || !equal(tiers.full, checksOf(project, release))
-      || lane.steps[0]?.base !== lane.base || !reportAdditions(project, lane.base, candidate, directory)) return null;
+    if (!execution || !validSetup(command) || !equal(tiers.full, checksOf(project, release))) return refuse('no-route');
+    // A lane of contained tasks only has no merge, so it changes no file.
+    if (!lane.steps.length) return refuse('no-change');
+    if (lane.steps[0].base !== lane.base) return refuse('chain');
+    const gap = additionsGap(project, lane.base, candidate, directory);
+    if (gap) return refuse(...gap);
     const matches = closed(project).filter(l => l?.outcome === 'landed' && l.integration === lane.integration
       && l.route === lane.route && l.pushed === lane.base);
-    if (matches.length !== 1) return null;
+    if (matches.length !== 1) return refuse(matches.length ? 'many-lanes' : 'no-lane');
     const [base] = matches;
     const contract = { tiers, release, command, execution, candidate: lane.base };
-    if (!base.recorded || !base.closed || base.steps.at(-1)?.merge !== lane.base || base.pushProof?.run !== base.id
-      || base.pushProof.to !== lane.base || base.pushProof.from !== base.base || base.result.reportBase
-      || !retained(project, base, contract)) return null;
+    const missing = baseGap(project, base, contract);
+    if (missing) return refuse(...missing);
     const reportBase = { lane: base.id, commit: lane.base, release };
     const fresh = [...Object.entries(tiers.quick).map(([k, v]) => [k, v, 'quick']),
       ...Object.entries(checks).map(([k, v]) => [k, v, 'report'])];
-    if (repeat && (!equal(lane.result.reportBase, reportBase) || !retained(project, lane, { ...contract, candidate }, fresh))) return null;
-    return { reportBase, fresh };
-  } catch { return null; }
+    if (repeat && (!equal(lane.result.reportBase, reportBase) || !retained(project, lane, { ...contract, candidate }, fresh))) return refuse('broken');
+    return { proof: { reportBase, fresh }, why: ['reports', directory, base.id] };
+  } catch (e) { return refuse('error', e.message); }
 }

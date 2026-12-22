@@ -19,6 +19,7 @@ import { actorOf, routeId, runRoute, taskScript } from './archon.mjs';
 import { admittedEnv, atLoad, checkExecution, checksOf, journals, runGitEnv, setupOf, validSetup, keepOutput, keptHostSetup, keptHostCheck, keptPass, lockDir, checkMergeSuffix, hostCheckRecord, mergeSuffix, openIntegration, permission, push, singleTestOf, targetLock, targetTip, withLock } from './integrate.mjs';
 import { sweepLaneCheckTemps } from './clean.mjs';
 import { freshChecks, quickCoverage, reportProof, tierDigest } from './lane-report-proof.mjs';
+import { selectChecks, selectionLine, selectionLines, selectionOf } from './lane-selection.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
 import { activeDrift } from './host.mjs';
 import { readActive, releasePath } from './project.mjs';
@@ -462,7 +463,8 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, b
     lines.push(`lane ${id} starts at ${short(base)} for ${integration}; worktree ${worktree}`);
   }
   if (lane.recorded) throw new Error('the lane is landed and recorded; remove what it left with hb lane drop, then start a new lane');
-  if (lane.steps.length && onOrigin(project, lane, lines).k) throw new Error(`${lines.join('\n')}${lines.length ? '\n' : ''}${on(lane)} holds lane commits; record their receipts with hb lane land --as <coordinator>, or give them up with hb lane drop --give-up <task> --as <coordinator>; nothing is added`);
+  const read = lane.steps.length ? onOrigin(project, lane, lines) : { tip: lane.base, k: 0 };
+  if (read.k) throw new Error(`${lines.join('\n')}${lines.length ? '\n' : ''}${on(lane)} holds lane commits; record their receipts with hb lane land --as <coordinator>, or give them up with hb lane drop --give-up <task> --as <coordinator>; nothing is added`);
   sound(lane);
   const before = lane.steps.length;
   const added = tasks.map((task) => addTask(project, lane, task, lines, earlier));
@@ -477,8 +479,23 @@ function prepare(project, tasks, earlier = [], start = null, bootstrap = null, b
   const missing = tasks.filter((t) => ![...lane.steps, ...contained].some((s) => s.task === t));
   const conflicts = (lane.conflicts ?? []).filter((c) => tasks.includes(c.task));
   const merged = lane.steps.map((s) => s.task).join(' ');
+  if (holdsTask(lane)) lines.push(forecast(project, lane, read.tip));
   lines.push(`lane head ${short(head(lane))}: ${merged || (contained.length ? 'no merge' : 'no task')}${contained.length ? `; contained ${contained.map((c) => c.task).join(' ')}` : ''}${holdsTask(lane) ? '; next: hb lane check' : ''}`);
   return { ok: !missing.length, lane: lane.id, head: head(lane), added: lane.steps.slice(before).map((s) => s.task), missing, steps: lane.steps, contained, conflicts, waiting, lines };
+}
+
+// The line saying which checks hb lane check will run on the lane head and why (DH-2615), decided at the integration tip prep
+// read. A head that has passed keeps the decision of that check, as the check reuses the pass.
+function forecast(project, lane, tip) {
+  const candidate = head(lane), release = readActive(project).release;
+  let tiers, passed = false;
+  try { tiers = readJson(sharedWorkflowFile(releasePath(project, release), 'check-tiers.json'), {}); } catch { /* unreadable tiers have no short route */ }
+  try { passed = reusable(project, lane, candidate, release, checkExecution(project, release), tip); } catch { /* hb lane check names what it cannot read */ }
+  if (!passed) {
+    lane.selection = selectChecks(project, lane, { candidate, release, tiers, tip, closed: closedLanes }).selection;
+    save(project, lane);
+  }
+  return selectionLine(selectionOf(lane));
 }
 
 // shortcut: at most this many recheck runs at once, like LANE in src/pump.mjs; make it a setting when a project needs another.
@@ -563,6 +580,10 @@ function lanePass(project, lane, candidate, release, execution) {
     && keptPass(project, lane.id, result.records, { checks: result.checks, candidate, release, execution });
 }
 
+// Whether the lane's result stands for `candidate`, so no check runs again; `k` is how many lane commits origin holds.
+const reusable = (project, lane, candidate, release, execution, tip, k = 0) => lane.result?.head === candidate && lane.result.release === release
+  && lanePass(project, lane, candidate, release, execution) && (!lane.result.reportBase || tip === lane.base || k > 0);
+
 function startupRanges(project, steps) {
   // The installed script's usage advertises support without a probe process.
   const script = fs.readFileSync(statePath(project, 'bin/task.mjs'), 'utf8');
@@ -629,15 +650,17 @@ export function laneCheck(project, request = null) {
       for (const [i, range] of startupRanges(project, selected).entries()) {
         if (!range.ok) lines.push(`${selected[i].task} cannot land yet: ${range.problems.join('; ')}`);
       }
-      if (lane.result?.head === candidate && lane.result.release === release && lanePass(project, lane, candidate, release, execution) && (!lane.result.reportBase || tip === lane.base || k)) {
+      if (reusable(project, lane, candidate, release, execution, tip, k)) {
+        lines.push(selectionLine(selectionOf(lane)));
         if (lane.result.reportBase) lines.push(reportLine(lane.result.reportBase, lane.result.records));
         const reusedSensitive = loadSensitiveOf(lane.result.records);
         return { ok: true, head: candidate, checks: lane.result.records, reused: true, lines: [...lines, ...(reusedSensitive.length ? [loadSensitiveLine(reusedSensitive)] : []), `the checks already passed on the lane head ${short(candidate)}; next: hb lane land --as <coordinator>`] };
       }
-      // Rerun a failed reader. A damaged pass instead requires the ordinary suite.
-      const failedReport = Array.isArray(lane.result?.records) && lane.result.records.some(c => c?.exitCode !== 0);
-      const report = tiers?.reportOnly && tip === lane.base && (!lane.result?.reportBase || failedReport)
-        ? reportProof(project, lane, candidate, release, closedLanes) : null;
+      // A failed reader is run again. A damaged short pass instead requires the ordinary suite. The decision is saved beside the
+      // result, which a detached check deletes, with the attempt below.
+      const { report, selection } = selectChecks(project, lane, { candidate, release, tiers, tip, closed: closedLanes });
+      lane.selection = selection;
+      lines.push(selectionLine(selection));
       // The attempt is recorded before the setup and the checks run, so hb lane status shows it as checking (DH-1546).
       const timing = { setupAt: now() };
       lane.checking = { head: candidate, pid: process.pid, identity: processStart(process.pid), at: timing.setupAt, timing };
@@ -1242,7 +1265,7 @@ function stateOf(lane, clock = Date.now()) {
     : !holdsTask(lane) ? ['empty', lane.at] : checks === 'checking' ? ['checking', checking.at] : checks === 'interrupted' ? ['check interrupted', checking.at]
       : checks === 'passed' ? ['checks passed', r.at] : checks === 'failed' ? ['checks failed', r.at] : ['prepared', lane.at];
   return {
-    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, contained: containedOf(lane), conflicts, checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, mergeSuffix: lane.mergeSuffix ?? null, preparedBy: lane.preparedBy ?? null, next,
+    lane: lane.id, integration: lane.integration, base: lane.base, head: H, worktree: lane.worktree, steps: lane.steps, contained: containedOf(lane), conflicts, selection: selectionOf(lane), checks, checking, loadSensitive, pushed: lane.pushed, partial: lane.partial ?? null, recorded: lane.recorded ?? null, mergeSuffix: lane.mergeSuffix ?? null, preparedBy: lane.preparedBy ?? null, next,
     progress: checkProgress(checks, c || (ran ? r : null), clock),
     stage, since: since ?? null,
   };
@@ -1265,8 +1288,8 @@ export function laneStatus(project) {
   const lane = readJson(stateFile(project), null);
   if (!lane) {
     const l = closedLanes(project).filter((x) => typeof x?.closed === 'string').reduce((a, b) => (!a || b.closed > a.closed ? b : a), null);
-    const last = l && { lane: l.id, outcome: l.outcome, closed: l.closed, checkLines: checkLinesOf(l.result), ...(l.privacy?.lines?.length ? { privacy: l.privacy.lines } : {}) };
-    return { lane: null, lines: ['no lane; start one with: hb lane prep <task>...', ...(l ? [`last closed lane ${l.id}: ${l.outcome} at ${l.closed}`, ...(last.privacy ?? []), ...checkBlock(l.result)] : [])], last };
+    const last = l && { lane: l.id, outcome: l.outcome, closed: l.closed, selection: selectionOf(l), checkLines: checkLinesOf(l.result), ...(l.privacy?.lines?.length ? { privacy: l.privacy.lines } : {}) };
+    return { lane: null, lines: ['no lane; start one with: hb lane prep <task>...', ...(l ? [`last closed lane ${l.id}: ${l.outcome} at ${l.closed}`, ...(last.privacy ?? []), ...selectionLines(l), ...checkBlock(l.result)] : [])], last };
   }
   const { stage, since, ...state } = stateOf(lane);
   const { head: H, conflicts, checks, checking: c, loadSensitive, next } = state, r = lane.result;
@@ -1286,6 +1309,7 @@ export function laneStatus(project) {
       ...conflicts.map((c) => `  ${c.task}: left out, ${c.files.join(' ')} conflict; hand-off for its claimant: ${c.record}`),
       ...(lane.partial ? lane.partial.left.map((l) => `  ${l.task}: no verify receipt: ${l.why}`) : []),
       ...(lane.givenUp ?? []).map((g) => `  ${g.task}: its receipt was given up by ${g.by}`),
+      ...selectionLines(lane, checks === 'checking'),
       `checks: ${checks}${c ? ` by pid ${c.pid} on ${short(c.head)} since ${c.at}${checks === 'checking' ? '' : '; its process is gone and recorded no result'}` : prefix ? ` on ${short(r.head)}, the last lane commit ${on(lane)} held when they ran` : ''}`,
       ...(state.progress ? [[`check phase: ${state.progress.phase}`, ...phaseTimes(state.progress).map(([name, ms]) => `${name} ${ms} ms`)].join(', ')] : []),
       ...checkBlock(r),

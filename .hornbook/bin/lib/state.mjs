@@ -1,7 +1,7 @@
 // Backlog model, receipt validation and derived state. Gates read only the model and the git objects receipts name.
 import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, openQuestions, parseTask, parseYaml, sectionHashes, settleLine, sha256, taskVersion } from './format.mjs';
 import { isId } from './cache.mjs';
-import { HANDOVER_ROLES, handoverProblems, recordTasks, SELECTION_RECORD } from './handover.mjs';
+import { HANDOVER_ROLES, handoverProblems, recordTasks, SELECTION_RECORD, SUMMARY_HANDOVER } from './handover.mjs';
 import { git, gitEnv } from './ledger.mjs';
 import { patchId as computePatchId } from './patch-id.mjs';
 import { fastLaneDiff, fastLaneSettings } from './fast-lane.mjs';
@@ -23,7 +23,7 @@ const TYPE_STAGE = {
   // A delivery outside the workflows (hb task direct) stands where a verify stands, so what clears a verify clears it.
   direct: 'VERIFY',
 };
-const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'evidence', 'redaction']);
+const CONTROL = new Set(['scope-change', 'checkpoint', 'resume', 'release', 'delegation', 'appointment', 'handover', SUMMARY_HANDOVER, 'dependency-override', 'migrated', 'fast-lane', 'fast-lane-diff', 'path-change', 'role-change', 'interpretation', 'close', 'reopen', 'goal-fit', 'fixes', 'answer', 'landing', 'groom-hold', 'start-hold', 'evidence', 'redaction']);
 export const TYPES = new Set([...Object.keys(TYPE_STAGE), 'adjudication', 'recheck', ...CONTROL]);
 const MATERIAL = new Set(['blocker', 'should']);
 // The four role fields: a save that changes only these keeps the task's version evidence through a role-change receipt.
@@ -40,7 +40,7 @@ const REQUIRED = {
   'po-decision': ['outcome', 'taskVersion', 'channel'], claim: ['taskVersion', 'branch', 'baseline'], heartbeat: [], run: ['run', 'head', 'verdict'],
   review: ['base', 'head', 'findings'], verify: ['integrated', 'integration', 'range', 'reviewedHead', 'checks'],
   'owner-decision': ['outcome', 'channel'], 'scope-change': ['reason'], checkpoint: ['condition', 'reason'], resume: ['channel'],
-  handover: ['scope', 'authorization', 'selection'], release: ['reason'], delegation: ['role', 'delegate', 'scope', 'channel'], appointment: ['delegate', 'scope', 'channel', 'owner'], 'dependency-override': ['dependency', 'reason'],
+  handover: ['scope', 'authorization', 'selection'], [SUMMARY_HANDOVER]: ['scope', 'authorization', 'selection'], release: ['reason'], delegation: ['role', 'delegate', 'scope', 'channel'], appointment: ['delegate', 'scope', 'channel', 'owner'], 'dependency-override': ['dependency', 'reason'],
   migrated: ['legacyStage', 'history'], 'fast-lane': ['taskVersion', 'attestation'], 'fast-lane-diff': ['taskVersion', 'selection', 'base', 'head', 'digest', 'attestation'],
   'path-change': ['from', 'to', 'paths', 'attestation'], 'role-change': ['from', 'to', 'roles', 'attestation'],
   interpretation: ['taskVersion', 'run', 'question'],
@@ -63,7 +63,7 @@ export function validateReceipt(r) {
   for (const k of ['task', 'type', 'at', 'actor', 'role', 'harness']) if (r[k] === undefined) problems.push(`missing ${k}`);
   for (const k of ['id', 'kind', 'host', 'session', 'model']) if (!r.actor?.[k]) problems.push(`missing actor.${k}`);
   for (const k of REQUIRED[r.type]) if (r[k] === undefined || r[k] === '') problems.push(`missing ${k}`);
-  if (r.type === 'handover') problems.push(...handoverProblems(r));
+  if (r.type === 'handover' || r.type === SUMMARY_HANDOVER) problems.push(...handoverProblems(r));
   if (r.type === 'delegation' && (typeof r.channel !== 'string' || !r.channel.trim())) problems.push('invalid delegation channel');
   if (r.type === 'appointment' && (![r.delegate, r.scope, r.channel, r.owner].every((x) => typeof x === 'string' && x.trim()) || !/^human:\S+$/.test(r.owner) || !/^[a-z]+:\S+$/.test(r.delegate))) problems.push('invalid appointment');
   if ((r.type === 'adjudication' || r.type === 'recheck') && !['task', 'code'].includes(r.subject)) problems.push('subject must be task or code');
@@ -197,8 +197,9 @@ class Receipts extends Map {
 }
 // hash is the sha256 of the receipt blob, so an adjudication can bind the exact findings it weighed.
 // `commit` of an entry is the ledger commit that wrote the receipt, so the commit a landing names is kept as `landed`
-// (empty when it names none, so the ledger commit is never taken for it).
-const receiptEntry = (data, file, pos, hash) => ({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), file, order: pos.index, commit: pos.commit, hash });
+// (empty when it names none, so the ledger commit is never taken for it). A handover-summary entry reads as a handover, so
+// it counts wherever one does, and keeps its own type as `storedType` (DH-2618).
+export const receiptEntry = (data, file, pos, hash) => ({ ...data, ...(data.type === 'landing' && { landed: data.commit ?? '' }), ...(data.type === SUMMARY_HANDOVER && { type: 'handover', storedType: data.type }), file, order: pos.index, commit: pos.commit, hash });
 
 // With a parsed store (lib/cache.mjs parsedStore) and the blob id of each file name, a task file or receipt whose blob the
 // store holds is not versioned, validated or hashed again, and one it lacks is computed and put. A receipt it holds is
@@ -299,6 +300,25 @@ export function pumpConfirmSetting(model) {
   if (value === undefined) return { value: true, source: 'default' };
   if (typeof value !== 'boolean') return { value: false, source: 'invalid', problem: 'hb.json pumpConfirm must be true or false' };
   return { value, source: 'stored' };
+}
+
+// Whether a new handover or role default stores the owner's exact words (on, also when unset) or the recorder's summary of
+// the decision (DH-2618). A setting that cannot be read is a problem and admits neither form.
+export function keepQuotesSetting(model) {
+  if (model.hbError || !model.hb) return { value: null, problem: model.hbError ?? 'settings were not read' };
+  const { keepQuotes: value = true } = model.hb;
+  return typeof value === 'boolean' ? { value } : { value: null, problem: 'hb.json keepQuotes must be true or false' };
+}
+
+// Why a new record in this form ('words' or 'summary') is refused here, or null. `field` names each form as the command takes it.
+export function quotesProblem(model, form, field = (f) => f) {
+  const { value, problem } = keepQuotesSetting(model);
+  if (value === (form === 'words')) return null;
+  const change = (to) => `keepQuotes is changed by a person, the owner or a ledger-wide owner delegate: hb task set keepQuotes ${to} --channel "<why>" --as <one of them>`;
+  if (problem) return `${problem}; ${change('true|false')}; nothing recorded`;
+  return form === 'words'
+    ? `this project keeps no quotations (keepQuotes is false): give ${field('summary')}, your own account of what the owner decided, in place of ${field('words')}; ${change('true')}; nothing recorded`
+    : `this project keeps the owner's exact words (keepQuotes is true, the default): give ${field('words')} in place of ${field('summary')}; ${change('false')}; nothing recorded`;
 }
 
 // Why a task at ACCEPTANCE cannot be accepted yet: no person is named to accept it.

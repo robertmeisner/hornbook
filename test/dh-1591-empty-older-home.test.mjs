@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { allRunsJson, allRunsListing, startRunsListing } from '../src/archon.mjs';
+import { allRunsJson, allRunsListing, engineListings, startRunsListing } from '../src/archon.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { runList } from '../src/brief.mjs';
 import { listRuns } from '../src/pump.mjs';
@@ -43,9 +43,9 @@ const EMPTY = { runs: [], total: 0 };
 const toolFor = (version) => ({ version, bin: { [PLATFORM]: EXE }, assets: { [PLATFORM]: { name: 'unused', sha256: 'x' } } });
 
 // A project whose active release pins NEW and whose history names an installed release pinning OLD, so OLD's home is
-// kept with no rows. OLD's home is the legacy base; `old` and `oldAll` are its two answers (null: exit 1), `fresh`
-// the selected home's answer.
-function fixture({ fresh, old = FALLBACK, oldAll = EMPTY }) {
+// kept with no rows; `used: false` leaves the history empty. OLD's home is the legacy base; `old` and `oldAll` are its
+// two answers (null: exit 1), `fresh` the selected home's answer.
+function fixture({ fresh, old = FALLBACK, oldAll = EMPTY, used = true }) {
   const previous = { HB_HOME: process.env.HB_HOME, ARCHON_HOME: process.env.ARCHON_HOME, NODE_OPTIONS: process.env.NODE_OPTIONS, EL_ROOT: process.env.EL_ROOT };
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'empty-older-home-'));
   const base = path.join(root, 'archon-base');
@@ -72,7 +72,7 @@ function fixture({ fresh, old = FALLBACK, oldAll = EMPTY }) {
   };
   install(OLD);
   install(NEW);
-  writeJson(path.join(project, '.harness/active.json'), { release: `project-${NEW}`, history: [{ release: `project-${OLD}` }] });
+  writeJson(path.join(project, '.harness/active.json'), { release: `project-${NEW}`, history: used ? [{ release: `project-${OLD}` }] : [] });
   writeJson(path.join(project, '.harness/ledger.json'), { files: {}, preexisting: {}, reused: {} });
   writeFile(path.join(project, '.harness/.gitignore'), HARNESS_GITIGNORE);
   const answer = (name, value) => { if (value !== null) writeFile(path.join(root, name), JSON.stringify(value)); };
@@ -152,5 +152,58 @@ test("an older home's fallback listing saved by an earlier release is read live,
     assert.ok(calls > 0, 'the saved fallback answered nothing, so the older home was read live');
     assert.deepEqual(allRunsListing(f.project).runs.map((r) => r.id).sort(), ['b-1', 'b-2']);
     assert.equal(f.argv(OLD).length, calls, 'the proven-empty listing was saved and answers the next list');
+  } finally { f.restore(); }
+});
+
+// Every start of a run reads engineListings. An older home that holds other projects' runs answers with a fallback, and
+// asking it again brings nothing new until something in that home changes.
+const OTHERS = { runs: [row('a-1', 'completed', '/elsewhere')], total: 1 };
+const OTHERS_ONLY = { old: { ...OTHERS, scopeFallback: true }, oldAll: OTHERS };
+const homes = (f) => engineListings(f.project).map((e) => e.version).sort();
+
+test("an older home with only other projects' runs is read once, until something in it changes", () => {
+  const f = fixture({ ...OTHERS_ONLY, used: false });
+  try {
+    for (let i = 0; i < 3; i++) assert.deepEqual(homes(f), [NEW], 'a home this project never used adds nothing');
+    assert.equal(f.argv(OLD).length, 2, 'one read for this project and one with --all, for three lists');
+    const later = new Date('2026-01-02T00:00:00Z');
+    fs.utimesSync(f.runs, later, later);
+    assert.deepEqual(homes(f), [NEW]);
+    assert.equal(f.argv(OLD).length, 4, 'a moved mark reads the home again');
+  } finally { f.restore(); }
+});
+
+test('an answer that proved nothing is asked again at the next list, and a home proven empty is not', () => {
+  for (const [oldAll, reads] of [[null, 4], [FALLBACK, 4], [{ runs: [], total: 1 }, 4], [EMPTY, 2]]) {
+    const f = fixture({ oldAll, used: false });
+    try {
+      homes(f);
+      homes(f);
+      assert.equal(f.argv(OLD).length, reads, JSON.stringify(oldAll));
+    } finally { f.restore(); }
+  }
+});
+
+test('a project that did use that older home still reads its fallback live, so a run resumed from another checkout shows', () => {
+  const f = fixture(OTHERS_ONLY);
+  try {
+    const status = () => engineListings(f.project).find((e) => e.version === OLD).listing.runs[0].status;
+    assert.equal(status(), 'completed');
+    writeFile(path.join(path.dirname(f.base), `runs-${OLD}.json`), JSON.stringify({ ...OTHERS_ONLY.old, runs: [row('a-1', 'running', '/elsewhere')] }));
+    assert.equal(status(), 'running');
+  } finally { f.restore(); }
+});
+
+test('only an intact release on the older engine proves its use, and a release on another engine is not hashed', (t) => {
+  const f = fixture(OTHERS_ONLY);
+  try {
+    const change = (version) => writeFile(path.join(f.project, '.harness/releases', `project-${version}`, 'changed'), 'x');
+    const read = fs.readFileSync, hashed = [];
+    t.mock.method(fs, 'readFileSync', (file, ...args) => { if (path.basename(String(file)) === 'changed') hashed.push(file); return read(file, ...args); });
+    change(NEW);
+    assert.deepEqual(homes(f), [OLD, NEW]);
+    assert.deepEqual(hashed, []);
+    change(OLD);
+    assert.deepEqual(homes(f), [NEW], 'a release whose files do not match its hash proves nothing');
   } finally { f.restore(); }
 });

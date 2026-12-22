@@ -57,7 +57,34 @@ export const firstTask = (as) => ['no task yet; the first one:', '  write the pr
 export const roleTableMarkdown = () => ['| Role | Decides | Who may hold it |', '| --- | --- | --- |', ...ROLES.map((r) => `| ${r.join(' | ')} |`)].join('\n');
 
 // A person's decision given in the chat, recorded under the agent's own name with their words (DH-1114, DH-1116).
-export const wordsForm = (person, as) => `--person ${person} --words "<their exact words>" --source "<where and when they said them>" --as ${as}`;
+// In a project that keeps no quotations (keepQuotes false), a command that takes it records the agent's summary instead.
+const FORMS = {
+  words: { text: '<their exact words>', source: '<where and when they said them>' },
+  summary: { text: '<your summary of what they decided>', source: '<who decided, when and where>' },
+};
+export const wordsForm = (person, as, form = 'words') => `--person ${person} --${form} "${FORMS[form].text}" --source "${FORMS[form].source}" --as ${as}`;
+
+// Taking a project over (DH-2565): the two commands an agent runs itself once a person says it takes over, in the order
+// that works, and who may land. t: { person: the human owner, form: 'words' | 'summary', tasks: whether any task exists,
+// landing: landingLists() of landing-gap.mjs }.
+export const takeoverLines = (as, t) => {
+  const roleDefault = (by) => `    hb task role-default coordinator=${as} po=${as} owner=${as} ${wordsForm(t.person, by, t.form)}`;
+  const file = JSON.stringify({ owner: t.person, delegate: as, roles: ['coordinator', 'po', 'owner'], tasks: ['*'], [t.form]: FORMS[t.form].text, source: FORMS[t.form].source });
+  const may = ({ branch, landers, manifest, remote }) => {
+    if (!landers) return `${branch}: who may is unknown, because this checkout has not fetched it from ${remote}`;
+    const others = landers.filter((id) => id !== as).join(', ');
+    const who = landers.includes(as) ? `you may, as coordinator or product owner${others && `, and so may ${others}`}`
+      : others ? `only ${others} may, so nobody of the new roles may` : 'nobody may, so nobody of the new roles may';
+    return `${branch}: ${who} (integration.allow in ${manifest}, as last fetched from ${remote})`;
+  };
+  return ['if the person says you take over as coordinator, product owner or owner (or all three): record it yourself, under your own name, never theirs',
+    `  keep only the roles they gave you, and give ${t.form === 'words' ? 'their exact words' : 'your own summary of their decision, not a quotation: this project keeps none'}`,
+    ...(t.tasks ? ['  1. the tasks that exist: save this in a file outside the project, filled in, then run the command:', `    ${file}`,
+      `    hb task handover '*' --authorization "<that file>" --as ${as}`,
+      "  2. the roles new tasks get: accepted only after 1 has made you the coordinator; without that role, today's coordinator runs it under its own name:", roleDefault(as)]
+      : ["  no task exists yet, so there is nothing to hand over; today's coordinator records the roles new tasks get, under its own name:", roleDefault(t.recorder ?? '<the coordinator>')]),
+    `  landing finished work: ${t.landing.map(may).join('; ') || 'who may is unknown'}`];
+};
 const human = (id) => /^human:/.test(id ?? '');
 // The person whose resume counts: the PO, else the owner, else the handover owner (DH-1021) or, without one, the
 // project's human owner (DH-1071), when that one is a person.

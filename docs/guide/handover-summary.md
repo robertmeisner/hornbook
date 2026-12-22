@@ -4,6 +4,15 @@ A project can hand its tasks to another agent, and move its default roles, witho
 
 Choose this when your chats are private or your backlog may be read by others. The backlog history is permanent, so a quotation in it is hard to take back.
 
+## Taking a project over, step by step
+
+`hb start --as <the new agent>` prints these commands ready to fill in for an agent that holds none of the three roles (coordinator, product owner, owner), a builder included. The new agent records your decision itself, under its own name. You tell it in the chat; you type nothing.
+
+1. **Existing tasks.** The new agent runs `hb task handover '*'` with a file that holds your decision ([Handing over tasks](#handing-over-tasks)). It names only the roles you gave.
+2. **New tasks.** The new agent then runs `hb task role-default ... --person` ([Moving the default roles](#moving-the-default-roles)). hb accepts this only after step 1 has made that agent the coordinator. If you did not give it that role, today's coordinator runs the command. A project with no task yet has nothing to hand over, so today's coordinator runs it there too.
+3. **Landing.** Neither command lets anyone land finished work. `hb start` says who may on each branch, from `integration.allow` in `hornbook.json` there. To add the new agent, someone already on that list lands a reviewed change to it. If nobody on the list is available, the project's owner commits the change.
+4. **Instruction file.** Where `AGENTS.md` or `CLAUDE.md` names the earlier agent, change it to the new one, so the next session reads the right name.
+
 ## Turning quotations off
 
 One setting covers the whole backlog. It is on when unset, and `true` and `false` are its only values.

@@ -249,9 +249,9 @@ test('takeover, landing: one line says who may land, or that nobody of the new r
     git(project, 'commit', '-qm', 'manifest');
     git(project, 'push', '-q', 'origin', 'main');
   };
-  assert.match(landing(project, as) ?? '', /main: nobody may/);
+  assert.match(landing(project, as) ?? '', /main: nobody may, so nobody of the new roles may/);
   allow('codex:old');
   assert.match(landing(project, as), /main: only codex:old may, so nobody of the new roles may/);
   allow('codex:old', as);
-  assert.match(landing(project, as), /main: you may, and so may codex:old/);
+  assert.match(landing(project, as), /main: you may, .*and so may codex:old/);
 });

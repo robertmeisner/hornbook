@@ -297,6 +297,8 @@ export function toRecordOf({ project, listing, listErr, backlog, client, fetchEr
         if (finished?.has(taskOf(r))) done.push(r.id);
         else out.push({ kind: 'run', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `record: hb run --check ${r.id} --as <you>`, since: r.completed_at ?? null });
       } else if (currentWorkflow(r.workflow_name) === 'hornbook-adjudicate' && r.status === 'completed' && !named.has(r.id) && !checked.has(r.id)) {
+        // Counted before hasProposal, which asks the engine about the run.
+        if (finished?.has(taskOf(r))) { done.push(r.id); continue; }
         try {
           if (hasProposal(project, r, client)) out.push({ kind: 'adjudication', run: r.id, workflow: r.workflow_name, task: taskOf(r), status: r.status, action: `inspect: hb run --check ${r.id} --as <coordinator>`, since: r.completed_at ?? null });
         } catch (e) { unavailable.push(`adjudication ${r.id}: ${firstLine(e.message)}`); }

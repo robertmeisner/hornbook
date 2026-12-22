@@ -110,7 +110,7 @@ function checkPolicyCore(core, omitted, added) {
   if (core.total <= SESSION_CONTEXT_BUDGET) return;
   const n = (x) => x.toLocaleString('en-US');
   if (core.headingFound) {
-    if (omitted) console.error(`hb: the startup rules need ${n(core.total)} bytes, over the ${n(SESSION_CONTEXT_BUDGET)}-byte limit, so the Claude session message leaves out the last ${omitted} of ${added} added rules (the count can include lines hb adds itself). To fit them, shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads. Run hb build --dry-run to look first: hb apply and hb upgrade build and activate in one command.`);
+    if (omitted) console.error(`hb: the startup rules need ${n(core.total)} bytes, over the ${n(SESSION_CONTEXT_BUDGET)}-byte limit, so the Claude session message leaves out the last ${omitted} of ${added} added rules (the count can include lines hb adds itself). To fit them, shorten policy.append, or move rules into AGENTS.md, which CLAUDE.md loads. To look first, run hb build --dry-run, after hb update if the project builds on another harness: hb apply and hb upgrade build and activate in one command.`);
     return;
   }
   const sizes = `${n(core.total)} bytes: ${n(core.head)} of policy text, ${n(core.append)} of policy.append lines and ${n(core.closing)} of closing line`;

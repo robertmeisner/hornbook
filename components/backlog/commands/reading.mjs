@@ -10,6 +10,7 @@ import { byOrdinal, claimChecks, parallelSettings, pathClaim, pathHolders, pathO
 import { lastGroomSplit } from '../lib/split.mjs';
 import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
+import { gapText, landingGaps, unknownText } from '../lib/landing-gap.mjs';
 import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, ended, landed, liveBranch, makeActor, matchesResponsibility, pumpConfirmSetting, repairDue, roleDefaults, taskDecisions, continuingVersions } from '../lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
@@ -297,6 +298,9 @@ export function briefOf(base, { ended } = {}) {
   const mismatches = [...new Set([...plan.claim, ...plan.parallel])].flatMap((id) => branchMismatches(model, model.tasks.get(id)));
   // READY tasks the pump and hb deliver would start but cannot, as no coordinator or PO may also build them (DH-2153).
   const buildSplit = buildSplits(model, ordered.map((t) => t.id), { readyOnly: true });
+  // Integration branches none of whose open tasks' coordinators or POs may land there, and those not fetched here (DH-2564).
+  const { landingGap, landingUnknown } = landingGaps(model, openTasks(model));
+  const landingLines = [...landingGap.map(gapText), ...landingUnknown.map(unknownText)];
   const stoppedCount = buildSplit.reduce((n, g) => n + g.tasks.length, 0);
   const decisions = briefDecisions(model, ordered, waits);
   const rows = receiptsInOrder(model);
@@ -323,6 +327,7 @@ export function briefOf(base, { ended } = {}) {
     'plan', `  claim ${ids(plan.claim)}`, `  parallel ${ids(plan.parallel)}`, `  refine ${ids(plan.refine)}`,
     ...mismatches.map((m) => `  warning: ${mismatchText(m)}`),
     ...(buildSplit.length ? ['builds stopped', ...buildSplit.map((g) => `  ${splitText(g)}`)] : []),
+    ...(landingLines.length ? ['landing gaps', ...landingLines.map((l) => `  ${l}`)] : []),
     ...(held.length ? ['held', ...held.map((h) => `  ${heldLine(h)}`)] : []),
     ...(hotFiles.length ? ['hot files', ...hotFiles.map((h) => `  ${shareLine(h)}`)] : []),
     'decisions', ...(decisions.length ? decisions.flatMap((d) => [`  ${d.task} ${d.kind}: ${d.text}`, ...(d.settle ? [`    settle: ${d.settle}`] : [])]) : ['  none']),
@@ -337,6 +342,7 @@ export function briefOf(base, { ended } = {}) {
     `plan: ${planCount}${planCount ? ` — ${planText}` : ''}`,
     ...mismatches.map((m) => `warning: ${mismatchText(m)}`),
     ...(buildSplit.length ? [shortLine('builds stopped', buildSplit.map(splitText), stoppedCount)] : []),
+    ...(landingLines.length ? [shortLine('landing gaps', landingLines)] : []),
     ...(held.length ? [shortLine('held', held.map((h) => startHoldText(h.task, h)))] : []),
     shortLine('decisions', decisions.map((d) => `${d.task} ${d.kind}`)),
     ...(waiting.length ? [shortLine('waiting', waiting.map((w) => `${w.task} until ${w.until}`))] : []),
@@ -345,7 +351,8 @@ export function briefOf(base, { ended } = {}) {
   ].join('\n');
   ended?.save();
   return { ledger: model.commit, now: model.now, settings: { admission, pumpConfirm }, stages, closed, claims, next, plan, ...(mismatches.length && { mismatches }), ...(held.length && { held }), decisions, waiting, delegations, runs, text, short,
-    ...(direct.length && { direct }), ...(hotFiles.length && { hotFiles }), ...(buildSplit.length && { buildSplit }) };
+    ...(direct.length && { direct }), ...(hotFiles.length && { hotFiles }), ...(buildSplit.length && { buildSplit }),
+    ...(landingGap.length && { landingGap }), ...(landingUnknown.length && { landingUnknown }) };
 }
 
 // --- start: the one screen that starts work ---

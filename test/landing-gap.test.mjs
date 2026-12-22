@@ -46,7 +46,7 @@ test('handover: a new coordinator the branch does not name is recorded and warne
   manifest(p, allow(OLD));
   const { warnings, json } = handover(p);
   assert.equal(warnings.length, 1, warnings.join('\n'));
-  has(warnings[0], 'main', NEW, `${OLD} may`, 'as last fetched', `${OLD} lands a reviewed change of integration.allow in hornbook.json`, "the project's owner commits it");
+  has(warnings[0], 'main', NEW, `${OLD} may`, 'as last fetched', 'an agent on that list lands a reviewed change of integration.allow in hornbook.json', "the project's owner commits it");
   assert.deepEqual(json.landingGap, [{ branch: 'main', leads: [NEW], landers: [OLD], manifest: 'hornbook.json', remote: 'origin' }]);
   assert.equal(task(p.project, ['show', 'DH-1', '--json']).roles.coordinator.holder, NEW);
 
@@ -70,7 +70,7 @@ test('brief: the same line stays until the branch names one of them, a recorded 
 
   const delegated = project();
   manifest(delegated, allow(DEPUTY));
-  for (const id of ['DH-1', 'DH-2']) refine(delegated.project, id, OLD, { po: OWNER, owner: OWNER, coordinator: OLD });
+  for (const id of ['DH-1', 'DH-2']) refine(delegated.project, id, OWNER, { po: OWNER, owner: OWNER, coordinator: OLD });
   assert.deepEqual(brief(delegated).landingGap[0].leads, [OLD, OWNER]);
   task(delegated.project, ['delegate', '*', '--role', 'po', '--delegate', DEPUTY, '--channel', 'chat: deputy'], { as: OWNER });
   assert.equal(brief(delegated).landingGap, undefined);

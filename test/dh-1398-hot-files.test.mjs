@@ -2,7 +2,7 @@
 // entries many READY tasks name, so a shared file that keeps builds running one at a time is visible.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeReady, refine, setup, snapshot, task } from './backlog-helpers.mjs';
+import { git, makeReady, refine, setup, snapshot, task, writeJsonFile } from './backlog-helpers.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
 const COORD = 'claude:coord';
@@ -23,6 +23,13 @@ const fixture = (name, lists) => snapshot(name, () => {
 });
 // src/hot.mjs is named by 4 READY tasks, src/warm.mjs by 3 of them.
 const hot = () => fixture('dh-1405 hot', [['src/hot.mjs', 'src/warm.mjs'], ['src/hot.mjs', 'src/warm.mjs'], ['src/hot.mjs', 'src/warm.mjs'], ['src/hot.mjs']]);
+// Main lets the coordinator land, so the brief has no landing gap to name (DH-2564).
+const letLand = (project) => {
+  writeJsonFile(project, 'hornbook.json', { integration: { allow: [{ target: 'main', actors: [COORD] }] } });
+  git(project, 'add', 'hornbook.json');
+  git(project, 'commit', '-qm', 'manifest');
+  git(project, 'push', '-q', 'origin', 'main');
+};
 const brief = (project) => task(project, ['brief', '--json', '--no-fetch', '--now', NOW]);
 
 test('next --parallel names each path that held READY tasks back and how many READY tasks share it', () => {
@@ -46,6 +53,7 @@ test('brief lists the paths more than three READY tasks name, with counts', () =
 
 test('with no path named by two READY tasks, next --parallel and brief keep their keys and add no lines', () => {
   const { project } = fixture('dh-1405 apart', [['src/a.mjs'], ['src/b.mjs']]);
+  letLand(project);
   const p = task(project, ['next', '--parallel', '3', '--json']);
   assert.equal(p.tasks.length, 2);
   assert.deepEqual(Object.keys(p).sort(), NEXT_KEYS);

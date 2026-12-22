@@ -61,22 +61,22 @@ function serve(bytes, bin, sum = sha256(bytes)) {
   return { name, tool, dir: path.join(STORE, name, '1.8.0') };
 }
 
-test('AC 1: the shipped profile pins Pi 1.10.0 off, this repository opts in, and the lock holds the three release digests', () => {
+test('AC 1: the shipped profile pins Pi 1.11.0 off, this repository opts in, and the lock holds the three release digests', () => {
   const pi = readJson(path.join(repoRoot, 'profiles/default/hornbook.json')).components.pi;
   assert.equal(pi.kind, 'tool');
   assert.equal(pi.enabled, false);
-  assert.deepEqual(pi.source, { type: 'github-release', repo: 'earendil-works/pi', constraint: '1.10.0' });
+  assert.deepEqual(pi.source, { type: 'github-release', repo: 'earendil-works/pi', constraint: '1.11.0' });
   assert.equal(pi.checksums, 'SHA256SUMS');
   assert.deepEqual(pi.assets, { 'win32-x64': 'pi-windows-x64.zip', 'linux-x64': 'pi-linux-x64.tar.gz', 'darwin-arm64': 'pi-darwin-arm64.tar.gz' });
   assert.deepEqual(pi.bin, { 'win32-x64': 'pi.exe', 'linux-x64': 'pi/pi', 'darwin-arm64': 'pi/pi' });
   assert.deepEqual(readJson(path.join(repoRoot, 'hornbook.json')).components.pi, { enabled: true });
   const lock = readJson(lockPath(repoRoot)).components.pi;
-  assert.equal(lock.version, '1.10.0');
-  assert.equal(lock.tag, 'v1.10.0');
+  assert.equal(lock.version, '1.11.0');
+  assert.equal(lock.tag, 'v1.11.0');
   assert.deepEqual(Object.fromEntries(Object.entries(lock.assets).map(([p, a]) => [p, a.sha256])), {
-    'win32-x64': 'ebfb395df6253aebf410f1efb27c8bc763d126b525f6a6b0adef6b952e5761cb',
-    'linux-x64': '9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82',
-    'darwin-arm64': 'f62b267c3f5a47b5cf2c560f883b599f530be1729e5a33b4df4769e9b32b1f8f',
+    'win32-x64': '551ef784e8cb1e9ad72fe0ba266302072517794e695db2463c1b6f5a39115811',
+    'linux-x64': '347e2f9f2a33eca08b60587e227ea9262772bf1f344708a9b7fc31f7d2bcb6ba',
+    'darwin-arm64': '44628583b354ea6ed3652befc8fbedffdea637086cd845d2e10e8347f2436621',
   });
 });
 

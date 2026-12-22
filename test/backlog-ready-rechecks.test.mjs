@@ -453,3 +453,18 @@ test('a version by the PO with no blocker open passes READY without a new rechec
   edit(open.project, 'The change.', 'The change, narrower.', 'human:robert');
   assert.match(reasons(open.project), /no recheck/);
 });
+
+// Read from the gate, not written down here, so a change of either side alone fails.
+test('the coordinator playbook names the recheck exemption of a PO\'s or PO delegate\'s own version while the READY gate has it', () => {
+  const { project } = settledOnSections();
+  task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: robert'], { as: 'human:robert' });
+  const exempt = ['human:robert', 'claude:deputy'].every((as) => {
+    edit(project, 'Do DH-1', 'Do DH-1 again', as);
+    return !/recheck/.test(reasons(project));
+  });
+  const playbook = fs.readFileSync(path.join(import.meta.dirname, '../components/delivery/skills/hb-delivery/coordinator-playbook.md'), 'utf8').split('\n');
+  for (const step of ['3. **Adjudicate.**', '4. **READY ']) {
+    const text = playbook.find((l) => l.startsWith(step));
+    assert.equal(/recheck.*unless the PO or a recorded PO delegate drafted .* and no blocker is open/.test(text), exempt, `${step}: ${text.slice(-200)}`);
+  }
+});

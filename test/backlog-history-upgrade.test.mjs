@@ -150,8 +150,17 @@ test('a task list that cannot be read stops a candidate with the same reader fil
 
 // DH-2004: the comparison gives the active reader the answers kept on disk, and the candidate too while its code that asks
 // git (asker in lib/state.mjs, lib/patch-id.mjs) is the active one's; a candidate that changes that code asks git itself.
+// Each costly project is built once, and every case gets a copy at a path of its own.
+const built = new Map();
+async function copyOf(build) {
+  if (!built.has(build)) built.set(build, await build());
+  const p = path.join(tmp(), 'p');
+  fs.cpSync(built.get(build), p, { recursive: true, preserveTimestamps: true });
+  return p;
+}
 // A project whose DH-1 is DONE and whose answers a status read has just kept.
-async function finished() {
+const finished = () => copyOf(finishedProject);
+async function finishedProject() {
   const p = project();
   use(p, reader(path.join(tmp(), 'ledger.log'), {}, p));
   assert.equal((await upgrade(p, { validate })).activated, true);
@@ -208,25 +217,23 @@ test('a candidate whose lib/patch-id.mjs answers wrong is refused although the r
 
 // DH-2630: each reader takes the owner and version answers kept by the same deciding code, and the list comes from the
 // kept copy. The claim of DH-1 ended only through a release by an appointee, whose power rests on who owned DH-1 then.
-let lentRoot;
-// A copy of the project after a status read kept the list and the answers, with a candidate whose lib/`file` is changed.
+async function releasedProject() {
+  const p = project();
+  assert.equal((await upgrade(p, { validate })).activated, true);
+  task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p, ['new', 'A task'], { as: 'claude:coord' });
+  refine(p, 'DH-1', 'claude:coord');
+  makeReady(p, 'DH-1');
+  task(p, ['delegate', '*', '--role', 'owner', '--delegate', APPOINTEE, '--channel', 'chat: delegated'], { as: 'human:robert' });
+  task(p, ['appoint-coordinator', '*', '--delegate', APPOINTEE, '--channel', 'chat: appointed'], { as: APPOINTEE });
+  task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+  task(p, ['release', 'DH-1', '--reason', 'hand back'], { as: APPOINTEE });
+  assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'REFINING');
+  return p;
+}
+// A copy of it after that status read kept the list and the answers, with a candidate whose lib/`file` is changed.
 async function lent(file, change) {
-  if (!lentRoot) {
-    const p = project();
-    assert.equal((await upgrade(p, { validate })).activated, true);
-    task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
-    task(p, ['new', 'A task'], { as: 'claude:coord' });
-    refine(p, 'DH-1', 'claude:coord');
-    makeReady(p, 'DH-1');
-    task(p, ['delegate', '*', '--role', 'owner', '--delegate', APPOINTEE, '--channel', 'chat: delegated'], { as: 'human:robert' });
-    task(p, ['appoint-coordinator', '*', '--delegate', APPOINTEE, '--channel', 'chat: appointed'], { as: APPOINTEE });
-    task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
-    task(p, ['release', 'DH-1', '--reason', 'hand back'], { as: APPOINTEE });
-    assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'REFINING');
-    lentRoot = p;
-  }
-  const p = path.join(tmp(), 'p');
-  fs.cpSync(lentRoot, p, { recursive: true, preserveTimestamps: true });
+  const p = await copyOf(releasedProject);
   const dir = fs.mkdtempSync(path.join(p, 'reader-'));
   fs.cpSync(components('backlog'), dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'lib', file), change(fs.readFileSync(path.join(dir, 'lib', file), 'utf8')));

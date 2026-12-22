@@ -483,7 +483,7 @@ test('a commit pin keeps its commit under update, and an edit to another commit 
   assert.equal(lockOf(dir).up.commit, second);
 });
 
-test('the guide, the README and AGENTS.md describe exact pins, the upgrade order, and the task rule', () => {
+test('the guide, the README and the coordinator rules describe exact pins, the upgrade order, and the task rule', () => {
   const doc = (f) => fs.readFileSync(path.join(repoRoot, f), 'utf8');
   const guide = guideText();
   assert.match(guide, /^### Keeping the harness up to date$/m);
@@ -524,9 +524,9 @@ test('the guide, the README and AGENTS.md describe exact pins, the upgrade order
   assert.match(readme, /checksum file on every refresh, even when its pin is unchanged/);
   assert.match(readme, /at most three attempts in total, after 200 ms and then 400 ms/);
   assert.match(readme, /A sustained outage still blocks a full refresh/);
-  const agents = doc('AGENTS.md');
-  assert.match(agents, /goes through a task, tracked by DH-151/);
-  assert.match(agents, /an exact pin whose release has moved is refused rather than taken/);
+  const rules = doc('docs/coordinator-rules.md');
+  assert.match(rules, /goes through a task, tracked by DH-151/);
+  assert.match(rules, /an exact pin whose release has moved is refused rather than taken/);
 });
 
 test('locked upgrade reuses a cached pin and refuses missing or changed pins and component arguments', async (t) => {

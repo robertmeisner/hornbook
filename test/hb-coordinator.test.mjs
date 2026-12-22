@@ -34,7 +34,7 @@ test('a release ships hb-coordinator byte-identical on the Claude and Codex surf
     assert.equal(rendered, read(SOURCE), surface);
     const rule = rendered.split('\n').find(line => line.includes('one safe command'));
     assert.ok(rule, 'missing guidance for a person who must run a command');
-    for (const file of ['docs/guide/roles.md', 'AGENTS.md']) assert.ok(read(file).includes(rule), file);
+    for (const file of ['docs/guide/roles.md', 'docs/coordinator-rules.md']) assert.ok(read(file).includes(rule), file);
   }
   assert.deepEqual(readJson(path.join(built.dir, 'release.json')).skills['hb-coordinator'], { surfaces: ['codex'], component: 'delivery', reuse: false });
 });
@@ -110,10 +110,10 @@ test('the skill, the playbook and docs/testing.md say only the lane runs the who
 
 // DH-2617: the shipped duty and this project's own rule carry the same limits, and neither offers a command for the comparison.
 // DH-2628: the one command both name holds an existing task from its groom before the proposals are asked for, and clears that hold.
-test('the skill and AGENTS.md have the coordinator compare independent solutions before an uncertain choice', () => {
+test('the skill and the coordinator rules have the coordinator compare independent solutions before an uncertain choice', () => {
   const duty = read(SOURCE).split('\n').find((l) => l.startsWith('- **Compare independent solutions'));
-  const rule = read('AGENTS.md').split('\n## ').find((s) => s.startsWith('Owner rule: compare independent solutions'));
-  for (const [where, text] of [[SOURCE, duty], ['AGENTS.md', rule]]) {
+  const rule = read('docs/coordinator-rules.md').split('\n## ').find((s) => s.startsWith('Owner rule: compare independent solutions'));
+  for (const [where, text] of [[SOURCE, duty], ['docs/coordinator-rules.md', rule]]) {
     assert.ok(text, `${where} has the rule`);
     for (const phrase of [
       'without waiting to be asked', 'obvious repair', 'same outcome, constraints and comparison criteria', "before anyone sees another's proposal",

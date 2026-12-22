@@ -495,7 +495,8 @@ test('--changed selects each reviewed reader from its input alone (DH-1070)', ()
     ['src/dashboard-status.mjs', 'hb-help-light'],
     ['test/fixtures/hb-help-light.json', 'hb-help-light'],
     ['docs/guide/runs.md', 'step-cap'],
-    ['AGENTS.md', 'dh-837-integration-main groom-facts'],
+    ['AGENTS.md', 'groom-facts'],
+    ['docs/coordinator-rules.md', 'dh-837-integration-main'],
     ['docs/designs/DH-2-backlog.md', 'guide-links', 'delete'],
     ['docs/guide/draft.txt', 'guide-links'],
   ];

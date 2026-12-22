@@ -88,7 +88,6 @@ test('failures', () => {
     { name: 'malformed: not JSON', declaration: '{', path: 'deliverables.json', status: 'unsafe', recovery: UNSAFE },
     { name: 'malformed: non-string entry', declaration: { files: [1] }, path: 'deliverables.json', status: 'unsafe', recovery: UNSAFE },
     { name: 'malformed: other key', declaration: { files: ['a.png'], extra: [] }, path: 'deliverables.json', status: 'unsafe', recovery: UNSAFE },
-    { name: 'malformed: no entry', declaration: { files: [] }, path: 'deliverables.json', status: 'unsafe', recovery: UNSAFE },
     { name: 'different file at the destination', declaration: { files: ['a.png'] }, files: { 'a.png': PNG },
       arrange: (s) => { fs.mkdirSync(path.join(s.dir, 'files'), { recursive: true }); fs.writeFileSync(path.join(s.p, conflictAt), 'theirs\n'); },
       path: 'a.png', status: 'conflict', recovery: `move ${conflictAt} aside, then run hb run --check ${RUN}` },
@@ -106,6 +105,27 @@ test('failures', () => {
     if (row.status === 'conflict') assert.equal(fs.readFileSync(path.join(s.p, conflictAt), 'utf8'), 'theirs\n', 'the existing destination is kept');
     if (row.status === 'unsafe') assert.deepEqual(listAll(path.join(s.dir, 'files')), [], `${row.name}: nothing is copied`);
   }
+});
+
+const nothing = { run: RUN, task: TASK, status: 'complete', items: [] };
+test('an empty list is nothing to keep', () => {
+  for (const declaration of [{ files: [] }, { files: [], previews: [] }, { files: [], project: [] }, {}]) {
+    const name = JSON.stringify(declaration);
+    const s = setup(declaration);
+    assert.deepEqual(preserveDeliverables(s.record, { project: s.p }), { ...nothing, manifest: null }, name);
+    assert.ok(!fs.existsSync(path.join(s.p, 'hb-deliverables')), `${name}: nothing is written`);
+  }
+});
+
+test('an empty list replaces an earlier incomplete record', () => {
+  const s = setup({ files: [], previews: [] });
+  const earlier = { path: 'deliverables.json', source: 'artifact', status: 'unsafe', location: null, sha256: null, recovery: UNSAFE };
+  fs.mkdirSync(s.dir, { recursive: true });
+  fs.writeFileSync(path.join(s.dir, 'manifest.json'), JSON.stringify({ run: RUN, task: TASK, status: 'incomplete', items: [earlier] }));
+  const replaced = preserveDeliverables(s.record, { project: s.p });
+  assert.deepEqual(replaced, { ...nothing, manifest: `hb-deliverables/${TASK}/${RUN}/manifest.json` });
+  assert.deepEqual(manifestOf(s), nothing);
+  assert.deepEqual(preserveDeliverables({ ...s.record, artifacts: null }, { project: s.p }), replaced);
 });
 
 test('repeat and isolation', () => {

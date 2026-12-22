@@ -99,6 +99,6 @@ test('candidate workflows validate with pinned Archon and all review properties 
   }
   assert.equal(rows.at(-1).ok, false, 'an invalid document must not parse');
   // One call validates every workflow the candidate released, as the per-name calls did.
-  const result = spawnSync(bin, ['validate', 'workflows', '--cwd', dir], { encoding: 'utf8', env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });
+  const result = spawnSync(bin, ['validate', 'workflows', '--cwd', dir, '--workflow-source', dir], { encoding: 'utf8', env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });
   assert.equal(result.status, 0, `${result.stdout} ${result.stderr} ${result.error ?? ''}`);
 });

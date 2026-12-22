@@ -625,7 +625,7 @@ describe('builds beside runs', { concurrency: true }, () => {
       fs.mkdirSync(path.dirname(receipt), { recursive: true });
       fs.copyFileSync(requirePrepared(preparedProviderReceipt(repoArchon.version), `the Archon ${repoArchon.version} Claude provider receipt`), receipt);
       const validate = (w) => new Promise((resolve) => {
-        const child = spawn(archon, ['validate', 'workflows', w, '--cwd', project], { env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });
+        const child = spawn(archon, ['validate', 'workflows', w, '--cwd', project, '--workflow-source', project], { env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });
         let output = '';
         child.stdout.on('data', (d) => { output += d; });
         child.stderr.on('data', (d) => { output += d; });

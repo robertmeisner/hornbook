@@ -212,7 +212,7 @@ process.exit(0);
     const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
     fs.mkdirSync(path.dirname(receipt), { recursive: true });
     fs.copyFileSync(requirePrepared(preparedProviderReceipt(lock.version), `the Archon ${lock.version} Claude provider receipt`), receipt);
-    const validation = spawnSync(archon, ['validate', 'workflows', 'echo', '--cwd', project], { env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, encoding: 'utf8', windowsHide: true });
+    const validation = spawnSync(archon, ['validate', 'workflows', 'echo', '--cwd', project, '--workflow-source', project], { env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, encoding: 'utf8', windowsHide: true });
     assert.equal(validation.status, 0, validation.stdout + validation.stderr);
     assert.doesNotMatch(validation.stdout + validation.stderr, /\bWARN(ING)?\b/);
   } else t.diagnostic('Pinned Archon unavailable; harness build validation ran, Archon validation unavailable');

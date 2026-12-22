@@ -82,7 +82,7 @@ test('the pinned Archon validates hornbook-maintain without a warning', async ()
   const receipt = path.join(process.env.ARCHON_HOME, 'plugins/installed/coleam00/Archon/plugins/provider-claude/receipt.json');
   fs.mkdirSync(path.dirname(receipt), { recursive: true });
   fs.copyFileSync(requirePrepared(preparedProviderReceipt(pin.version), `the Archon ${pin.version} Claude provider receipt`), receipt);
-  const r = spawnSync(bin, ['validate', 'workflows', 'hornbook-maintain', '--cwd', dir], { encoding: 'utf8', env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });
+  const r = spawnSync(bin, ['validate', 'workflows', 'hornbook-maintain', '--cwd', dir, '--workflow-source', dir], { encoding: 'utf8', env: { ...process.env, DO_NOT_TRACK: '1', NODE_OPTIONS: '' }, windowsHide: true });
   const out = `${r.stdout} ${r.stderr} ${r.error ?? ''}`;
   assert.equal(r.status, 0, out);
   assert.doesNotMatch(out, /\bWARN(ING)?\b/);

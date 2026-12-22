@@ -94,9 +94,51 @@ if (parts.includes('tools') && parts.includes('archon')) {
   }
   if (process.env.VALIDATE_EVIDENCE) fs.appendFileSync(process.env.VALIDATE_EVIDENCE, JSON.stringify({ seeded, argv: process.argv.slice(2) }) + '\\n');
   if (problems.length) { fs.writeSync(2, problems.join('\\n') + '\\n'); process.exit(1); }
+  if (process.argv.includes('--json')) {
+    const dir = path.join(process.argv[process.argv.indexOf('--cwd') + 1], '.archon/workflows/hornbook');
+    const names = fs.readdirSync(dir).filter((name) => fs.existsSync(path.join(dir, name, name + '.yaml')));
+    fs.writeSync(1, JSON.stringify({ results: names.map((workflowName) => ({ workflowName, valid: true, issues: [] })) }));
+  }
   process.exit(0);
 }
 `;
+
+// The engine's own answer to a --json call for all workflows, copied from the pinned Archon 0.20.2: an error makes a
+// workflow invalid and the exit status 1, a warning leaves it valid and the status 0. `issues` maps a name to its issues.
+function engineAnswer(cwd, names, issues = {}) {
+  const results = names.map((workflowName) => {
+    const own = issues[workflowName] ?? [];
+    return { workflowName, valid: !own.some((i) => i.level === 'error'), issues: own };
+  });
+  const invalid = results.filter((r) => !r.valid).length;
+  const summary = { total: results.length, valid: results.length - invalid, errors: invalid, warnings: results.filter((r) => r.valid && r.issues.length).length };
+  return { ok: !invalid, status: invalid ? 1 : 0, stdout: JSON.stringify({ source: cwd, results, summary }), stderr: '' };
+}
+const allArgs = (cwd) => ['validate', 'workflows', '--cwd', cwd, '--workflow-source', cwd, '--json'];
+const oneArgs = (name, cwd) => ['validate', 'workflows', name, '--cwd', cwd, '--workflow-source', cwd];
+
+// A release with one provider profile per id, and an engine tool that only the fake runner answers for.
+async function builtWithProfiles(allowed, version) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'profiles-'));
+  fs.cpSync(FIXTURE, dir, { recursive: true, filter: (src) => path.resolve(src) !== GOLDEN });
+  const manifest = path.join(dir, 'harness.json');
+  const profiles = Object.fromEntries(allowed.map((id) => [id, {
+    mapping: { default: `claude/${id} high` }, accounts: { claude: { claudeConfigDir: path.join(dir, id) } },
+  }]));
+  writeJson(manifest, { ...readJson(manifest), providerProfiles: { profiles, allowed } });
+  const rel = (await buildRelease(dir, { outDir: path.join(dir, 'out') })).dir;
+  const tool = { version, bin: { [PLATFORM]: EXE } };
+  const bin = toolPath('archon', tool);
+  fs.mkdirSync(path.dirname(bin), { recursive: true });
+  fs.writeFileSync(bin, 'stand-in');
+  const file = path.join(rel, 'release.json');
+  const release = readJson(file);
+  writeJson(file, { ...release, tools: { archon: tool } });
+  const base = Object.keys(release.gates);
+  const variants = release.providerProfiles.profiles.flatMap(({ id, variants }) => Object.keys(variants).map((name) => `${id}/${name}`));
+  return { rel, bin, base, variants, names: ['install and verify', ...[...base, ...variants].map((label) => `archon validate ${label}`)] };
+}
+const isCopy = (dir) => path.basename(dir).startsWith('hb-validate-variant-');
 
 const before = Object.fromEntries(TMP_VARS.map((v) => [v, process.env[v]]));
 const restored = () => assert.deepEqual(Object.fromEntries(TMP_VARS.map((v) => [v, process.env[v]])), before);
@@ -186,7 +228,7 @@ test('validation seeds the provider a step mapping names, not only the default p
   assert.equal(result.ok, true, JSON.stringify(result.results));
   assert.ok(result.results.filter((r) => r.name.startsWith('archon validate')).every((r) => r.ok), JSON.stringify(result.results));
   const seen = fs.readFileSync(evidence, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-  assert.ok(seen.length > 0, 'the engine validated at least one workflow');
+  assert.equal(seen.length, 1, 'one engine call answers for every workflow');
   for (const { seeded } of seen) assert.deepEqual(seeded, ['codex', 'claude'], JSON.stringify(seen));
 });
 
@@ -209,6 +251,7 @@ test('plugin and workflow validations overlap, at most 4 at a time, with the seq
   writeJson(file, { ...release, tools: { archon: tool } });
   assert.ok(release.plugins.length >= 2 && Object.keys(release.gates).length >= 2, JSON.stringify([release.plugins, release.gates]));
 
+  // The engine gives no JSON here, so each workflow is checked alone, after the one call for all.
   // One answer per call, the same for both runners: hb-beta and fixture-flow fail, so failures keep their place too.
   const answer = (cmd, args) => {
     if (args.includes('stream-json')) return { ok: true, status: 0, stdout: JSON.stringify({ subtype: 'init', plugins: [{ source: 'hb-alpha@skills-dir' }] }), stderr: '' };
@@ -240,58 +283,110 @@ test('plugin and workflow validations overlap, at most 4 at a time, with the seq
   assert.equal(sequential.ok, false);
 });
 
-test('profile validation keeps only active installations and reports each variant', async (t) => {
-  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'profiles-'));
-  fs.cpSync(FIXTURE, dir, { recursive: true, filter: (src) => path.resolve(src) !== GOLDEN });
-  const manifest = path.join(dir, 'harness.json');
-  const allowed = ['one', 'two', 'three'];
-  const profiles = Object.fromEntries(allowed.map((id) => [id, {
-    mapping: { default: `claude/${id} high` }, accounts: { claude: { claudeConfigDir: path.join(dir, id) } },
-  }]));
-  writeJson(manifest, { ...readJson(manifest), providerProfiles: { profiles, allowed } });
-  const rel = (await buildRelease(dir, { outDir: path.join(dir, 'out') })).dir;
-  const tool = { version: 'dh-2535', bin: { [PLATFORM]: EXE } };
-  const bin = toolPath('archon', tool);
-  fs.mkdirSync(path.dirname(bin), { recursive: true });
-  fs.writeFileSync(bin, 'stand-in');
-  const file = path.join(rel, 'release.json');
-  const release = readJson(file);
-  writeJson(file, { ...release, tools: { archon: tool } });
-  const base = Object.keys(release.gates);
-  const variants = release.providerProfiles.profiles.flatMap(({ id, variants }) =>
-    Object.keys(variants).map((name) => `${id}/${name}`));
-  const schedule = [...base, ...variants];
-  const names = ['install and verify', ...schedule.map((label) => `archon validate ${label}`)];
+test('one engine call answers for the release and one for each model choice, and every workflow keeps its result', async (t) => {
+  const { rel, bin, base, variants, names } = await builtWithProfiles(['one', 'two'], 'dh-2641');
+  assert.deepEqual([base, variants], [['fixture-bash', 'fixture-flow'], ['one/fixture-bash', 'one/fixture-flow', 'two/fixture-bash', 'two/fixture-flow']]);
+  const [bash, flow] = base;
+  // Runs validation on an engine that answers a call for all workflows with `all` and a single check with `one`.
+  // `calls` holds each call as the profile its copy carries ('' for the release) and the workflow asked for, if one.
+  const check = async (all, one = () => assert.fail('no single check is expected')) => {
+    const calls = [];
+    const { ok, results } = await validate(rel, (cmd, args) => {
+      assert.equal(cmd, bin);
+      const single = !args.includes('--json');
+      const cwd = args[args.indexOf('--cwd') + 1];
+      assert.deepEqual(args, single ? oneArgs(args[2], cwd) : allArgs(cwd));
+      const text = fs.readFileSync(path.join(cwd, workflowLayout(cwd).installed, single ? args[2] : flow, `${single ? args[2] : flow}.yaml`));
+      const profile = isCopy(cwd) ? ['one', 'two'].find((id) => fs.readFileSync(path.join(rel, 'provider-profiles', id, `${single ? args[2] : flow}.yaml`)).equals(text)) : '';
+      calls.push(single ? `${profile}/${args[2]}` : profile);
+      return single ? one(profile, args[2]) : all(profile, cwd);
+    });
+    restored();
+    assert.deepEqual(results.map((r) => r.name), names);
+    return { ok, calls, failed: results.filter((r) => !r.ok) };
+  };
+  const healthy = (cwd, issues) => engineAnswer(cwd, base, issues);
   const pass = { ok: true, status: 0, stdout: '', stderr: '' };
-  const isCopy = (dir) => path.basename(dir).startsWith('hb-validate-variant-');
+
+  await t.test('a healthy release takes one call each', async () => {
+    assert.deepEqual(await check((_, cwd) => healthy(cwd)), { ok: true, calls: ['', 'one', 'two'], failed: [] });
+  });
+
+  const error = { level: 'error', field: 'validation_error', message: "Node 'planted' depends_on unknown node 'nosuchnode'" };
+  const warning = { level: 'warning', field: 'parse_warning', message: "Node 'planted': 'maxBudgetUsd' is not supported on this node type (loop)" };
+  for (const issue of [error, warning]) {
+    await t.test(`a workflow with an ${issue.level} is refused under its own name`, async () => {
+      const { ok, calls, failed } = await check((profile, cwd) => healthy(cwd, profile === 'two' ? { [flow]: [issue] } : {}));
+      assert.deepEqual([ok, calls], [false, ['', 'one', 'two']]);
+      assert.deepEqual(failed, [{ name: `archon validate two/${flow}`, ok: false, detail: `${issue.level.toUpperCase()} [${issue.field}] ${issue.message}` }]);
+    });
+  }
+
+  // Each answer says too little about profile one, so its workflows are checked alone; the single check of `flow` fails.
+  const entry = (more) => JSON.stringify({ results: [{ workflowName: bash, valid: true, issues: [] }, { workflowName: flow, valid: true, issues: [], ...more }] });
+  const unusable = {
+    'no output': pass,
+    'text that is no JSON': { ...pass, stdout: 'all workflows are valid' },
+    'JSON without results': { ...pass, stdout: '{"ok":false,"error":"no source"}' },
+    'a report without its issues': { ...pass, stdout: entry({ issues: undefined }) },
+    'a failure no report explains': { ok: false, status: 1, stdout: entry(), stderr: 'crashed' },
+    'a warning no report explains': { ...pass, stdout: entry(), stderr: 'WARN: provider not registered' },
+  };
+  for (const [name, answer] of Object.entries(unusable)) {
+    await t.test(`${name} never passes for a check`, async () => {
+      const { ok, calls, failed } = await check((profile, cwd) => (profile === 'one' ? answer : healthy(cwd)),
+        (_, workflow) => (workflow === flow ? { ok: false, status: 1, stdout: '', stderr: 'refused alone' } : pass));
+      assert.deepEqual([ok, calls], [false, ['', 'one', 'two', `one/${bash}`, `one/${flow}`]]);
+      assert.deepEqual(failed, [{ name: `archon validate one/${flow}`, ok: false, detail: 'refused alone' }]);
+    });
+  }
+
+  await t.test('only the workflow an answer leaves out is checked alone', async () => {
+    for (const profile of ['', 'one']) {
+      const { ok, calls, failed } = await check((p, cwd) => (p === profile ? engineAnswer(cwd, [bash]) : healthy(cwd)),
+        () => ({ ...pass, stdout: 'WARNING [parse_warning] ignored' }));
+      assert.deepEqual([ok, calls], [false, ['', 'one', 'two', `${profile}/${flow}`]]);
+      assert.deepEqual(failed, [{ name: `archon validate ${profile && `${profile}/`}${flow}`, ok: false, detail: 'WARNING [parse_warning] ignored' }]);
+    }
+  });
+});
+
+test('profile validation keeps only active installations and reports each variant', async (t) => {
+  const allowed = ['one', 'two', 'three', 'four', 'five', 'six'];
+  const { rel, bin, base, variants, names } = await builtWithProfiles(allowed, 'dh-2535');
+  const schedule = ['', ...allowed];
+  const pass = { ok: true, status: 0, stdout: '', stderr: '' };
 
   await t.test('out-of-order handoffs preserve private bytes and submission order', async (t) => {
     const held = [], samples = [], calls = [];
     let source, original;
     const run = validate(rel, async (cmd, args, opts) => {
-      const [, , name, , cwd] = args;
-      const label = schedule[calls.length];
-      calls.push(name);
+      const cwd = args[3];
+      const id = schedule[calls.length];
+      calls.push(cwd);
       assert.equal(cmd, bin);
-      assert.deepEqual(args, ['validate', 'workflows', path.basename(label), '--cwd', cwd, '--workflow-source', cwd]);
+      assert.deepEqual(args, allArgs(cwd));
       assert.equal(opts.allowFail, true);
       assert.equal(path.dirname(opts.env.ARCHON_HOME), os.tmpdir());
+      const answer = engineAnswer(cwd, base);
       if (!isCopy(cwd)) {
         source = statePath(cwd, 'ledger.json');
         original = fs.readFileSync(source);
-        return pass;
+        return answer;
       }
-      const target = path.join(cwd, workflowLayout(cwd).installed, name, name + '.yaml');
-      assert.deepEqual(fs.readFileSync(target), fs.readFileSync(path.join(rel, 'provider-profiles', label + '.yaml')));
+      for (const name of base) {
+        const target = path.join(cwd, workflowLayout(cwd).installed, name, name + '.yaml');
+        assert.deepEqual(fs.readFileSync(target), fs.readFileSync(path.join(rel, 'provider-profiles', id, name + '.yaml')));
+      }
       assert.deepEqual(fs.readFileSync(statePath(cwd, 'ledger.json')), original);
-      if (label === variants[0]) fs.writeFileSync(statePath(cwd, 'ledger.json'), 'private');
+      if (id === allowed[0]) fs.writeFileSync(statePath(cwd, 'ledger.json'), 'private');
       await new Promise((resolve) => held.push({ cwd, resolve }));
       assert.deepEqual(fs.readFileSync(source), original);
-      return pass;
+      return answer;
     });
     try {
       // Let workers fill every free slot, then finish the newest call first.
-      for (let i = 0; i < variants.length; i++) {
+      for (let i = 0; i < allowed.length; i++) {
         await new Promise((resolve) => setImmediate(resolve));
         if (!held.length) break;
         const live = fs.readdirSync(os.tmpdir()).filter(isCopy);
@@ -305,34 +400,37 @@ test('profile validation keeps only active installations and reports each varian
     const peak = Math.max(...samples.map(({ live }) => live.length));
     t.diagnostic(`peak folders ${peak}, calls ${calls.length}, variants ${variants.length}`);
     assert.equal(ok, true, JSON.stringify(results));
-    assert.deepEqual(calls, schedule.map((label) => path.basename(label)));
+    assert.equal(new Set(calls).size, schedule.length, 'one call for the release and one for each profile, each in its own folder');
     assert.deepEqual(results.map((r) => r.name), names);
-    assert.deepEqual(samples.map(({ active }) => active.length), variants.map((_, i) => Math.min(4, variants.length - i)));
+    assert.deepEqual(samples.map(({ active }) => active.length), allowed.map((_, i) => Math.min(4, allowed.length - i)));
     assert.equal(peak, 4);
     for (const { live, active } of samples) assert.deepEqual(live.sort(), active);
   });
 
+  // The first profile gets no answer for all its workflows, and then its first workflow fails its single check too.
   for (const failure of ['partial copy', 'exit', 'throw']) {
     await t.test(failure, async (t) => {
-      let failed = false;
+      let failures = 0;
       const copy = fs.cpSync;
       if (failure === 'partial copy') t.mock.method(fs, 'cpSync', (src, dest, options) => {
-        if (!failed && isCopy(dest)) {
-          failed = true;
+        // The first copy is the first profile's, and the first after the six calls for all is its first workflow's.
+        if (isCopy(dest) && [1, allowed.length + 1].includes(++failures)) {
           fs.copyFileSync(path.join(src, 'package.json'), path.join(dest, 'package.json'));
           throw new Error(failure);
         }
         return copy(src, dest, options);
       });
+      let seen = 0;
       const { ok, results } = await validate(rel, (cmd, args) => {
         assert.equal(cmd, bin);
-        assert.deepEqual(args.slice(0, 2), ['validate', 'workflows']);
-        if (!failed && isCopy(args[4])) {
-          failed = true;
+        const all = args.includes('--json');
+        const cwd = args[args.indexOf('--cwd') + 1];
+        assert.deepEqual(args, all ? allArgs(cwd) : oneArgs(args[2], cwd));
+        if (failure !== 'partial copy' && isCopy(cwd) && [1, allowed.length + 1].includes(++seen)) {
           if (failure === 'throw') throw new Error(failure);
           return { ok: false, status: 1, stdout: '', stderr: failure };
         }
-        return pass;
+        return all ? engineAnswer(cwd, base) : pass;
       });
       assert.equal(ok, false);
       assert.deepEqual(results.map((r) => r.name), names);

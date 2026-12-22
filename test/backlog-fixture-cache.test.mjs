@@ -77,20 +77,25 @@ function expire(dir) {
 }
 const builtAt = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'map.json'), 'utf8')).built;
 
-test('an expired template a live process uses stays whole when another process asks for it, and that one gets its own', (t) => {
-  t.after(() => { for (const dir of publishedAs('busy')) fs.rmSync(dir, { recursive: true, force: true }); });
-  const mine = source('first process');
-  const copy = () => contents(sharedSnapshot(`${tag} busy`, () => ({ root: mine })).root);
-  assert.deepEqual(copy(), both('first process'));
-  const [dir] = publishedAs('busy');
-  const built = expire(dir);
+// Building marks a template in use at one place and copying at another, so each kind of user has its own case.
+for (const [use, name, builder] of [['built', 'busy', 'this process'], ['only copies', 'copied', 'another process']]) {
+  test(`an expired template a live process ${use} stays whole when another process asks for it, and that one gets its own`, (t) => {
+    t.after(() => { for (const dir of publishedAs(name)) fs.rmSync(dir, { recursive: true, force: true }); });
+    const shared = `${tag} ${name}`;
+    if (builder === 'another process') copyInAnotherProcess(shared, source(builder));
+    const mine = source('this process');
+    const copy = () => contents(sharedSnapshot(shared, () => ({ root: mine })).root);
+    assert.deepEqual(copy(), both(builder));
+    const [dir] = publishedAs(name);
+    const built = expire(dir);
 
-  const other = copyInAnotherProcess(`${tag} busy`, source('second process'));
+    const other = copyInAnotherProcess(shared, source('last process'));
 
-  assert.deepEqual(copy(), both('first process'), 'the next copy is the project the first process started from');
-  assert.deepEqual(other, both('second process'), 'the other process gets a complete, fresh project');
-  assert.equal(builtAt(dir), built, 'the template in use is not replaced');
-});
+    assert.deepEqual(copy(), both(builder), 'the next copy is the project this process started from');
+    assert.deepEqual(other, both('last process'), 'the other process gets a complete, fresh project');
+    assert.equal(builtAt(dir), built, 'the template in use is not replaced');
+  });
+}
 
 test('an expired template whose only user has ended is rebuilt in place', (t) => {
   t.after(() => { for (const dir of publishedAs('ended')) fs.rmSync(dir, { recursive: true, force: true }); });

@@ -328,10 +328,11 @@ const sourceKey = () => {
   }
   return fixtureKey;
 };
-// A template is copied only while it is younger than two hours. The 24-hour claim lease minus the furthest a test moves
-// the clock forward (20 hours, test/dh-383-claims-and-capacity.test.mjs) leaves four, and the build adds seconds, so a
-// copied claim is never expired when a test asks. An older template is rebuilt in place under the lock once no live
-// process uses it; until then a process that asks for it builds a private copy.
+// A process starts from a template only while it is younger than two hours; one that already uses it goes on copying it
+// past that age, until it exits. The 24-hour claim lease minus the furthest a test moves the clock forward (20 hours,
+// test/dh-383-claims-and-capacity.test.mjs) leaves four, so a claim in a copy stays unexpired for about two hours
+// after the process first used the template. An older template is rebuilt in place under the lock once no live process
+// uses it; until then any other process that asks for it builds a private copy.
 const TEMPLATE_MAX_AGE_MS = 2 * 3600000;
 // HB_TEST_FIXTURES keeps the cache on disk when the scratch root is in memory (test/test-root.mjs, DH-1726).
 export const fixturesRoot = () => (process.env.HB_TEST_FIXTURES ? path.resolve(process.env.HB_TEST_FIXTURES) : path.join(path.dirname(TEST_TMP), 'backlog-fixtures'));

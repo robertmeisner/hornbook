@@ -1,9 +1,10 @@
-// DH-2294: hb brief's store of finished tasks, brief-ended.json in the task script's cache folder (lib/cache.mjs), so
-// another release's script starts with an empty one. Of a DONE or CLOSED task briefOf reads only its stage, route,
-// condition and claim, and deriveTask reads only the stage of a dependency or child; the store keeps those and gives them
-// back instead of deriving the task while everything that decided them holds: the task file and its own receipts, the
-// backlog-wide receipts and the ledger settings, its dependencies and children (each reused in the same call) and every
-// ref its derivation read, of which only an integration tip may have moved forward.
+// DH-2294: the store of finished tasks hb brief and the start screen share (DH-2627), brief-ended.json in the task
+// script's cache folder (lib/cache.mjs), so another release's script starts with an empty one. Of a DONE or CLOSED task
+// briefOf and startOf read only its stage, route, condition and claim, and deriveTask reads only the stage of a
+// dependency or child; the store keeps those and gives them back instead of deriving the task while everything that
+// decided them holds: the task file and its own receipts, the backlog-wide receipts and the ledger settings, its
+// dependencies and children (each reused in the same call) and every ref its derivation read, of which only an
+// integration tip may have moved forward.
 import { sha256 } from './format.mjs';
 import { deriveTask, ended, liveBranch } from './state.mjs';
 import { workflowRef } from './remotes.mjs';
@@ -21,7 +22,7 @@ function tipRefs(model, t) {
   return new Set([workflowRef(model, branch), `refs/heads/${branch}`]);
 }
 
-// The store of one brief: view(model) gives briefOf the model it derives through, save() writes the file at most once.
+// The store of one call: view(model) gives briefOf or startOf the model it derives through, save() writes the file at most once.
 // An unreadable or malformed file counts as empty; with readOnly (or a read-only cache) nothing is written.
 export function endedStore(cache, { readOnly = false } = {}) {
   const disk = cache.keptJson(FILE);

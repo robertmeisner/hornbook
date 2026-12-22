@@ -83,6 +83,8 @@ Replace `<hornbook-location>` with the address or folder you clone Hornbook from
 - It offers to open the Hornbook UI, so you can watch the work.
 - It records the goal and refines a first task. Unless you change roles or delegate, the agent approves READY before the build and you decide whether to accept the integrated result.
 
+Know three things before you start, on either route. The steps of a workflow run with your rights and do not ask before a command: their own copy of the project keeps the work apart, but it is not a sandbox, so an agent can reach your other files too. hb sets dollar limits for a new project, but they are no firm ceiling: by default work on a subscription does not count toward them, and work on Codex never does, because Codex reports no prices. And `hb upgrade` needs Claude Code installed, even if your agents run on another tool; it need not be signed in for that.
+
 To run hb yourself instead, you need:
 
 - Node.js 22 or newer and Git; on Windows, use Git Bash.

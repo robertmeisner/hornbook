@@ -5,7 +5,9 @@ import cp, { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { readActive, releasePath } from '../src/project.mjs';
 import { upgrade } from '../src/upgrade.mjs';
+import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { advance, makeReady, refine, task, tmp } from './backlog-helpers.mjs';
 import { syncBuiltins } from './runtime-fakes.cjs';
@@ -202,4 +204,88 @@ test('a candidate whose lib/patch-id.mjs answers wrong is refused although the r
   fs.writeFileSync(file, swap("value: res.stdout.split(' ')[0] || 'empty'", 'value: b')(fs.readFileSync(file, 'utf8')));
   use(p, dir);
   await assert.rejects(upgrade(p, { validate }), refused);
+});
+
+// DH-2630: each reader takes the owner and version answers kept by the same deciding code, and the list comes from the
+// kept copy. The claim of DH-1 ended only through a release by an appointee, whose power rests on who owned DH-1 then.
+let lentRoot;
+// A copy of the project after a status read kept the list and the answers, with a candidate whose lib/`file` is changed.
+async function lent(file, change) {
+  if (!lentRoot) {
+    const p = project();
+    assert.equal((await upgrade(p, { validate })).activated, true);
+    task(p, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+    task(p, ['new', 'A task'], { as: 'claude:coord' });
+    refine(p, 'DH-1', 'claude:coord');
+    makeReady(p, 'DH-1');
+    task(p, ['delegate', '*', '--role', 'owner', '--delegate', APPOINTEE, '--channel', 'chat: delegated'], { as: 'human:robert' });
+    task(p, ['appoint-coordinator', '*', '--delegate', APPOINTEE, '--channel', 'chat: appointed'], { as: APPOINTEE });
+    task(p, ['claim', 'DH-1'], { as: 'codex:w1' });
+    task(p, ['release', 'DH-1', '--reason', 'hand back'], { as: APPOINTEE });
+    assert.equal(task(p, ['status', 'DH-1', '--json']).stage, 'REFINING');
+    lentRoot = p;
+  }
+  const p = path.join(tmp(), 'p');
+  fs.cpSync(lentRoot, p, { recursive: true, preserveTimestamps: true });
+  const dir = fs.mkdtempSync(path.join(p, 'reader-'));
+  fs.cpSync(components('backlog'), dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'lib', file), change(fs.readFileSync(path.join(dir, 'lib', file), 'utf8')));
+  use(p, dir);
+  return p;
+}
+const kept = (p) => path.join(commonDir(p), 'hb');
+const keptFiles = (p) => fs.readdirSync(kept(p), { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).sort();
+const answerFiles = (p) => keptFiles(p).filter((f) => path.basename(f) === 'answers.json');
+// The task-list reads and the owner and version reads (ledger.mjs, readWhole and pointReader) that fn starts in p.
+async function reads(p, fn) {
+  const seen = { list: 0, owners: 0 };
+  const original = cp.spawnSync;
+  cp.spawnSync = function spawnSync(command, args, options) {
+    if (command === 'git' && options?.cwd === p) {
+      if (args?.[0] === 'ls-tree' && args.includes('-r')) seen.list++;
+      if (args?.[0] === 'cat-file' && String(options.input ?? '').includes('^{commit}')) seen.owners++;
+    }
+    return original.call(this, command, args, options);
+  };
+  syncBuiltins();
+  try { return { result: await fn(), seen }; } finally { cp.spawnSync = original; syncBuiltins(); }
+}
+const touched = (s) => `${s}\n`;
+
+test('both readers take the kept owner answers and the kept list, and the check writes none of them', async () => {
+  const p = await lent('names.mjs', touched);
+  const state = () => keptFiles(p).map((f) => [f, fs.statSync(f).mtimeMs, fs.readFileSync(f, 'base64')]);
+  const before = state();
+  const { result, seen } = await reads(p, () => upgrade(p, { validate }));
+  assert.equal(result.activated, true);
+  assert.deepEqual(seen, { list: 0, owners: 0 });
+  assert.deepEqual(state(), before);
+});
+
+test('a candidate whose deciding code reads another owner is refused although the right owner is kept', async () => {
+  const p = await lent('state.mjs', swap("res.task ? ownerOf({ defaults }, res.task) : ''", "''"));
+  assert.ok(answerFiles(p).some((f) => Object.keys(JSON.parse(fs.readFileSync(f, 'utf8'))).some((k) => k.startsWith('o:'))), 'an owner answer is kept');
+  await assert.rejects(upgrade(p, { validate }), /backlog task DH-1: active stage REFINING, candidate stage IMPLEMENTING/);
+});
+
+test('a candidate with another ledger reader reads the list from git itself', async () => {
+  const p = await lent('ledger.mjs', touched);
+  // The kept list was written by other list code than this hb's when its folder carries another mark.
+  fs.appendFileSync(path.join(releasePath(p, readActive(p).release), 'bin/lib/ledger.mjs'), '\n');
+  const { result, seen } = await reads(p, () => upgrade(p, { validate }));
+  assert.equal(result.activated, true);
+  assert.equal(seen.list, 1);
+});
+
+test('a missing and a damaged store give the same verdict, read from git', async () => {
+  for (const [name, spoil] of [
+    ['missing', (p) => fs.rmSync(kept(p), { recursive: true })],
+    ['damaged', (p) => { for (const f of keptFiles(p)) fs.writeFileSync(f, 'damaged'); }],
+  ]) {
+    const p = await lent('names.mjs', touched);
+    spoil(p);
+    const { result, seen } = await reads(p, () => upgrade(p, { validate }));
+    assert.equal(result.activated, true, name);
+    assert.deepEqual(seen, { list: 1, owners: 2 }, name);
+  }
 });

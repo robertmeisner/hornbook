@@ -272,6 +272,18 @@ unset HB_TEST_BIN_LOG
 
 Record the revision and results. Check for zero skips and successful Metrics starts in the log from both `spawn` (slow reader) and `spawnSync` (offline reads). The slow reader must get one complete JSON document matching every row of the fixed-window Node report for 120 runs, with progress only on stderr. The offline fixture starts empty, checks the saved run entry and verifies that a second request preserves a whitespace marker in the cache and returns the same report as Node. Check that the release and override refusals still leave stdout empty.
 
+## The website
+
+The Hornbook repository holds a one-page website in `site/`. It tells a newcomer what Hornbook does, how to start with one message, what it needs and what it does not do. [The website's own page](../site/README.md) has the details: how to open it in a local browser, how to publish it and what to update when something else changes.
+
+After a change to `site/` or `docs/site/`, look at the page on a wide and a narrow window, in light and dark, and run its check in the top folder. It needs Python 3 and must print `check: nothing found`:
+
+```sh
+python3 docs/site/check.py --site site
+```
+
+A push or a merge never puts the page online. Publishing needs the owner's permission; then a person starts the workflow `.github/workflows/pages.yml` by hand on `main`. `test/site.test.mjs` fails when that workflow could start another way, publish from another branch, hold more rights than it needs or use an action that is not pinned to a full commit. Its three actions belong to the weekly dependency review.
+
 ## Contributing and reporting
 
 People outside the team read three files at the repository root, and two forms open issues:

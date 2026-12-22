@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { brief, briefText } from '../src/brief.mjs';
-import { fixtures, makeProject, refine, run, task } from './backlog-helpers.mjs';
+import { fixtures, git, makeProject, refine, run, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const HB = path.resolve(import.meta.dirname, '../bin/hb.mjs');
 const emptyArchon = { runs: () => ({ runs: [] }), get: () => ({}) };
@@ -57,7 +57,9 @@ test('start unknown name: the real hb start gives the unsettled lines, a command
   const lines = res.stdout.split('\n');
   assert.ok(includesRun(lines, [`you: ${NEWCOMER[0]}`, ...NEWCOMER.slice(1).map((l) => `  ${l}`)]), res.stdout);
   assert.ok(lines.some((l) => l.includes('hb start --as claude:coord')), res.stdout);
-  assert.ok(lines.some((l) => l.includes('hb task role-default <role>=claude:newcomer')), res.stdout);
+  // DH-2565: the takeover commands are the agent's own, so none is left for a person to type.
+  assert.ok(lines.some((l) => l.includes('hb task role-default coordinator=claude:newcomer')), res.stdout);
+  assert.doesNotMatch(res.stdout, /hb task (role-default|delegate) .*--as (human:|<holder>)/);
   assert.ok(lines.some((l) => l.includes('hb task claim DH-1 --as claude:newcomer')), res.stdout);
   assert.ok(lines.some((l) => /reviewer: .*hb-review/.test(l)), res.stdout);
   assert.ok(lines.includes("load: hb-guide first; once the person names your role, load that role's skill (hb-review to review a change you did not build)"), res.stdout);
@@ -163,4 +165,93 @@ test('known names: a named agent, a person and a workflow step read their brief 
     assert.deepEqual(youPart(project, as), expected.you, as);
     assert.deepEqual(startScreen(project, as), expected.start, as);
   }
+});
+
+// DH-2565: the takeover part of a start screen, from its first line to the landing line, and the commands in it.
+const takeover = (project, as) => {
+  const lines = startScreen(project, as);
+  const at = lines.findIndex((l) => l.includes('the person says you take over'));
+  return at < 0 ? [] : lines.slice(at, lines.findIndex((l, i) => i > at && l.includes('landing finished work')) + 1).map((l) => l.trim());
+};
+const commands = (lines) => lines.filter((l) => l.startsWith('hb task '));
+const landing = (project, as) => takeover(project, as).at(-1);
+const PLACES = { '<their exact words>': 'Take the project over.', '<your summary of what they decided>': 'The owner handed the project over.',
+  '<where and when they said them>': 'project chat 2026-12-22', '<who decided, when and where>': 'the owner, 2026-12-22, project chat' };
+const fill = (text) => Object.entries(PLACES).reduce((t, [place, value]) => t.replaceAll(place, value), text);
+// Runs one printed command as printed: only the placeholders are filled in, and the printed JSON is the file it names.
+const runPrinted = (project, lines, command) => {
+  const file = writeJsonFile(tmp(), 'takeover.json', JSON.parse(fill(lines.find((l) => l.startsWith('{')))));
+  const args = fill(command).replace('<that file>', file).match(/"[^"]*"|'[^']*'|\S+/g).map((a) => a.replace(/^(["'])(.*)\1$/, '$2'));
+  return run(project, args.slice(2));
+};
+const HELD = ['coordinator', 'po', 'owner'];
+
+for (const quotes of [true, false]) {
+  test(`takeover, quotations ${quotes ? 'on' : 'off'}: the two printed commands are accepted in the printed order, under the agent's own name`, () => {
+    const project = ready();
+    if (!quotes) task(project, ['set', 'keepQuotes', 'false'], { as: 'human:robert' });
+    const as = 'claude:newcomer', lines = takeover(project, as), [existing, later, ...more] = commands(lines);
+    assert.deepEqual(more, []);
+    assert.match(existing ?? '', /^hb task handover '\*' .*--as claude:newcomer$/, lines.join('\n'));
+    assert.match(later, /^hb task role-default .*--person human:robert .*--as claude:newcomer$/);
+    assert.equal(lines.join('\n').includes('exact words'), quotes);
+    // The order matters: the second is refused while the first has not made the agent the coordinator.
+    assert.equal(runPrinted(project, lines, later).status, 1);
+    for (const command of [existing, later]) {
+      const res = runPrinted(project, lines, command);
+      assert.equal(res.status, 0, `${command}\n${res.stderr}`);
+    }
+    const { id } = task(project, ['new', 'After the takeover', '--json'], { as });
+    for (const t of ['DH-1', id]) {
+      const { roles } = task(project, ['show', t, '--json']);
+      assert.deepEqual(HELD.map((role) => roles[role].holder), HELD.map(() => as), t);
+    }
+    assert.deepEqual(takeover(project, as), [], 'an agent that holds the roles reads no takeover lines');
+  });
+}
+
+test('takeover, builder: an agent that only builds reads the same lines after its next step, a holder of a role does not', () => {
+  const project = ready();
+  const expected = takeover(project, 'claude:newcomer').map((l) => l.replaceAll('claude:newcomer', 'codex:builder'));
+  task(project, ['claim', 'DH-1'], { as: 'codex:builder' });
+  const lines = startScreen(project, 'codex:builder');
+  assert.ok(lines.some((l) => l.startsWith('you: codex:builder: holds the claim on DH-1')), lines.join('\n'));
+  assert.equal(commands(expected).length, 2);
+  assert.deepEqual(takeover(project, 'codex:builder'), expected);
+  const at = (text) => lines.findIndex((l) => l.includes(text));
+  assert.ok(at('next, for DH-1') >= 0 && at('next, for DH-1') < at('the person says you take over'), lines.join('\n'));
+  assert.deepEqual(takeover(project, 'claude:coord'), []);
+});
+
+test('takeover, named builder with nothing to build: it reads its own commands, none for a person to type', () => {
+  const p = makeProject();
+  task(p.project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p.project, ['new', 'Task DH-1'], { as: 'claude:coord' });
+  refine(p.project, 'DH-1', 'human:robert', { implementer: 'codex:builder' });
+  assert.equal(commands(takeover(p.project, 'codex:builder')).length, 2);
+  assert.ok(!startScreen(p.project, 'codex:builder').some((l) => /^\s+hb task .*--as (human:|<holder>)/.test(l)));
+});
+
+test('takeover, no task yet: nothing can be handed over, so the coordinator of today records the roles', () => {
+  const p = makeProject();
+  task(p.project, ['init', '--prefix', 'DH'], { as: 'claude:coord' });
+  task(p.project, ['role-default', 'coordinator=claude:coord', 'po=claude:coord', 'implementer=pool:agents'], { as: 'claude:coord' });
+  const lines = takeover(p.project, 'claude:newcomer'), [only, ...more] = commands(lines);
+  assert.deepEqual(more, []);
+  assert.match(only ?? '', /^hb task role-default coordinator=claude:newcomer .*--as claude:coord$/, lines.join('\n'));
+});
+
+test('takeover, landing: one line says who may land, or that nobody of the new roles may', () => {
+  const project = ready(), as = 'claude:newcomer';
+  const allow = (...actors) => {
+    fs.writeFileSync(path.join(project, 'hornbook.json'), JSON.stringify({ name: 'p', integration: { allow: [{ target: 'main', actors }] } }));
+    git(project, 'add', 'hornbook.json');
+    git(project, 'commit', '-qm', 'manifest');
+    git(project, 'push', '-q', 'origin', 'main');
+  };
+  assert.match(landing(project, as) ?? '', /main: nobody may, so nobody of the new roles may/);
+  allow('codex:old');
+  assert.match(landing(project, as), /main: only codex:old may, so nobody of the new roles may/);
+  allow('codex:old', as);
+  assert.match(landing(project, as), /main: you may, .*and so may codex:old/);
 });

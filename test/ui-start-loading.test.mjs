@@ -15,6 +15,15 @@ const framed = (body) => body.includes('<main class="main">') && body.includes('
 const REFRESH = '<meta http-equiv="refresh" content="5">';
 const heading = (body) => body.match(/<h1>([^<]*)<\/h1>/)?.[1];
 
+// shop's report answers on its own; the Overview of shop is then the real view.
+async function shopRead(p) {
+  let tries = 0;
+  while (lines(await p.get('/p/shop/overview')).length) {
+    assert.ok((tries += 1) < 3000, "shop's start report answers");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 // A page on fresh fixture copies named `names`; the start report of each project named in `hold` waits for release().
 async function page(t, label, names, hold) {
   const dirs = names.map((name) => install(fixture(), { name }));
@@ -69,18 +78,36 @@ test('two projects still being read keep the plural', async (t) => {
 test('All projects names only the projects still loading', async (t) => {
   const p = await page(t, 'held-two', ['shop', 'cafe'], ['cafe']);
   await until(() => p.held.length === 1, 'the held start report');
-  // shop's report answers on its own; the Overview of shop is then the real view.
-  let tries = 0;
-  while (lines(await p.get('/p/shop/overview')).length) {
-    assert.ok((tries += 1) < 3000, "shop's start report answers");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
+  await shopRead(p);
   const body = await p.get('/overview');
   assert.ok(framed(body), 'the loading page is inside the page frame');
   const found = lines(body);
   assert.equal(found.length, 1, 'one loading line');
   assert.match(found[0], /\bcafe\b/, 'the held project is named');
   assert.doesNotMatch(found[0], /\bshop\b/, 'the read project is not named');
+  await p.stop();
+});
+
+// DH-2636: the projects already read are shown while another one is still being read.
+test('All projects shows a read project while another is still being read', async (t) => {
+  const p = await page(t, 'held-beside', ['shop', 'cafe'], ['cafe']);
+  await until(() => p.held.length === 1, 'the held start report');
+  await shopRead(p);
+  const rows = (body) => [...(body.match(/<table class="ov-table ov-summary">.*?<\/table>/s)?.[0] ?? '').matchAll(/href="\/p\/([^/"]+)\/overview"/g)].map((m) => m[1]);
+  const partial = await p.get('/overview');
+  assert.deepEqual(rows(partial), ['shop'], 'the summary has the row of the read project only');
+  assert.equal(heading(partial), 'Overview');
+  const [line, ...more] = lines(partial);
+  assert.deepEqual(more, [], 'one loading line');
+  assert.match(line, /still reading cafe\./, 'the line names the held project');
+  assert.ok(partial.indexOf(line) < partial.indexOf('<h1>'), 'the line stands above the Overview');
+  assert.ok(partial.includes(REFRESH), 'the page reloads itself every 5 seconds');
+  await p.release();
+  await p.started();
+  const whole = await p.get('/overview');
+  assert.deepEqual(rows(whole), ['shop', 'cafe'], 'both projects have a row');
+  assert.doesNotMatch(whole, /class="[^"]*\bstart-loading\b/, 'the line is gone');
+  assert.ok(!whole.includes(REFRESH), 'the reload is gone');
   await p.stop();
 });
 

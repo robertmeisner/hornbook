@@ -173,7 +173,9 @@ process.stdin.on('end', () => {
   child.on('exit', () => process.exit(0));
   child.stdin.end(spec);
 });`;
-function startSupervisor(project, env, log) {
+function startSupervisor(project, given, log) {
+  // The supervisor records the run's result, so it keeps the route key of the pump that started it (DH-2616).
+  const env = { ...given, ...(process.env.HB_PUMP_ROUTE && { HB_PUMP_ROUTE: process.env.HB_PUMP_ROUTE }) };
   const fd = fs.openSync(log, 'a');
   try {
     if (process.platform === 'win32') return spawn(process.execPath, [HERE, '--supervise'], { cwd: project, env, ...startEnv(env), detached: true, windowsHide: true, stdio: ['pipe', fd, fd] });
@@ -648,9 +650,10 @@ function failureEvidence(detail, runId) {
   return null;
 }
 
-// The environment of the run child: GIT_CONFIG_GLOBAL is the harness the launch named, and the helper name is dropped.
+// The environment of the run child: GIT_CONFIG_GLOBAL is the harness the launch named, and the helper name is dropped,
+// as is the pump's route key, which only the supervisor needs.
 export function runEnvOf(env) {
-  const { HB_RUN_GIT_CONFIG_GLOBAL: gitConfig, ...rest } = env;
+  const { HB_RUN_GIT_CONFIG_GLOBAL: gitConfig, HB_PUMP_ROUTE: _pumpRoute, ...rest } = env;
   return gitConfig ? { ...rest, GIT_CONFIG_GLOBAL: gitConfig } : rest;
 }
 

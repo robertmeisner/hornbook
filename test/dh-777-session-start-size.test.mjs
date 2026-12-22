@@ -276,3 +276,33 @@ test('a policy with no heading builds with one warning, a recovery rebuild and a
   assert.ok(!fs.existsSync(path.join(codex.dir, 'claude')));
   assert.equal(warn.mock.callCount(), 1, 'no other warning');
 });
+
+test('DH-2581 criterion 1: a build one byte over the budget prints one warning with the size, the limit, both counts and the remedies, and no rule text', async (t) => {
+  const base = await sizeOfBase();
+  const used = [A, B].reduce((sum, line) => sum + Buffer.byteLength(line) + 2, base);
+  const append = [A, B, 'a'.repeat(BUDGET - used - 1)];
+  const warn = t.mock.method(console, 'error', () => {});
+  const release = await build({ policyText: FIXTURE, append });
+  assert.equal(Buffer.byteLength(coreOf(release)), BUDGET + 1);
+  assert.equal(planOf(release).omitted, 1);
+  assert.equal(warn.mock.callCount(), 1, 'exactly one warning');
+  const [text] = warn.mock.calls[0].arguments;
+  for (const part of ['8,501 bytes', '8,500-byte', 'last 1 of 3 ', 'lines hb adds itself', 'shorten policy.append', 'move rules into AGENTS.md, which CLAUDE.md loads', 'hb build --dry-run', 'hb apply', 'hb upgrade']) assert.ok(text.includes(part), `${part}: ${text}`);
+  for (const rule of ['Sentinel', 'aaaa', 'One: first', 'Three: third']) assert.ok(!text.includes(rule), `${rule}: ${text}`);
+});
+
+test('DH-2581 criterion 2: an exact fit, a build for Codex alone and a recovery rebuild print no warning about rules left out', async (t) => {
+  const base = await sizeOfBase();
+  const over = ['a'.repeat(BUDGET - base - 1)];
+  const warn = t.mock.method(console, 'error', () => {});
+  const exact = await build({ policyText: FIXTURE, append: ['a'.repeat(BUDGET - base - 2)] });
+  assert.equal(Buffer.byteLength(coreOf(exact)), BUDGET);
+  await build({ policyText: FIXTURE, append: over, agents: ['codex'] });
+  assert.equal(warn.mock.callCount(), 0);
+  const project = projectOf({ policyText: FIXTURE, append: over });
+  await buildRelease(project);
+  warn.mock.resetCalls();
+  const recovered = await buildRelease(project, { outDir: path.join(tmp, 'recovery-over'), recovery: true });
+  assert.equal(planOf(recovered).omitted, 1, 'the rebuilt release does leave a rule out');
+  assert.equal(warn.mock.callCount(), 0);
+});

@@ -1,6 +1,6 @@
 name: hornbook-recheck
 # hb:about Has a fresh reviewer look again at a repaired task or code change, so a repair is judged by someone who did not make it. One read-only reviewer checks the repaired task version or code head. Started with hb run hornbook-recheck after a repair, a conflict resolution, or when the VERIFY gate asks; it produces a proposal confirmed by its sha256 and edits no task, code or ledger.
-description: Recheck one task version or one code commit with a fresh, read-only reviewer. The reviewer reads the whole task or change, marks each selected finding it still finds unresolved, and proposes any new blocker or should finding. It records nothing; the coordinator inspects the proposal with hb run --check and confirms its sha256 with --digest, and hb records one recheck receipt. Message is "<task id> <task|code> <version|commit>", for example "DH-3 code <commit>"; hb run sets it.
+description: Recheck one task version or one code commit with a fresh, read-only reviewer, who says which accepted findings are not fixed and proposes new ones. The coordinator reads the proposal with hb run --check and confirms its sha256 with --digest, and hb records one recheck receipt. Start with --task <task id> --subject <task|code>; code takes the head of the task branch, or --head <full commit>.
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}

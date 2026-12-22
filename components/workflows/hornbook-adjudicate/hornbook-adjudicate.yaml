@@ -1,6 +1,6 @@
 name: hornbook-adjudicate
 # hb:about Suggests a decision for each open problem reviewers raised, so the coordinator settles them faster; it decides nothing. A fresh model proposes accepted, rejected or deferred per blocker finding, with a reason and evidence. Started with hb run hornbook-adjudicate when hb task status shows open findings; it produces proposal.json, which the coordinator or the PO's hb pump confirms by its digest.
-description: Propose dispositions for one task's open findings selected for adjudication. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
+description: Weigh one task's open findings. A fresh agent proposes accepted, rejected or deferred for each, with a reason; the coordinator reads the proposal with hb run --check and confirms its sha256 with --digest. Start with --task <task id> --subject <task|code>.
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}

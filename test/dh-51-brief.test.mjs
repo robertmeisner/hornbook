@@ -1021,6 +1021,25 @@ test('runs of DONE or CLOSED tasks are one count line in runs to record; open, u
   assert.deepEqual(unread.runs.toRecord, [listed(done, 'DH-1'), listed(closed, 'DH-2', 'hornbook-groom', 'failed'), listed('run-open', 'DH-3'), listed('run-unnamed', null)]);
 });
 
+test('a proposal of a finished task is counted without asking the engine; one of an open task, or with unread stages, stays listed', () => {
+  const project = tmp();
+  const artifacts = path.join(project, 'artifacts', 'runs');
+  const proposal = (id, task) => {
+    fs.mkdirSync(path.join(artifacts, id), { recursive: true });
+    fs.writeFileSync(path.join(artifacts, id, 'proposal.json'), '{}');
+    return runRow(id, { workflow_name: 'hornbook-adjudicate', user_message: `Backlog task ${task}` });
+  };
+  const listing = [proposal('adj-done', 'DH-1'), proposal('adj-open', 'DH-2')];
+  const read = (finished) => {
+    const asked = [];
+    const client = { get: (id) => { asked.push(id); return { transcript_path: path.join(project, 'logs', 'run.jsonl') }; } };
+    const entries = toRecordOf({ project, listing, backlog: {}, client, finished });
+    return { asked, listed: entries.filter((e) => e.kind === 'adjudication').map((e) => e.run), counted: entries.find((e) => e.kind === 'finished-task-runs')?.runs };
+  };
+  assert.deepEqual(read(new Set(['DH-1'])), { asked: ['adj-open'], listed: ['adj-open'], counted: ['adj-done'] });
+  assert.deepEqual(read(null), { asked: ['adj-done', 'adj-open'], listed: ['adj-done', 'adj-open'], counted: undefined });
+});
+
 test('unreadable task branch facts are reported while other runs remain visible', () => {
   const { project } = projectFixture();
   const backlog = { runs: [{ task: 'DH-1', type: 'run', verdict: 'passed', run: 'run-head', head: 'a'.repeat(40) }],

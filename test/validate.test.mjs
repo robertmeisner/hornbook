@@ -273,7 +273,7 @@ test('profile validation keeps only active installations and reports each varian
       const label = schedule[calls.length];
       calls.push(name);
       assert.equal(cmd, bin);
-      assert.deepEqual(args, ['validate', 'workflows', path.basename(label), '--cwd', cwd]);
+      assert.deepEqual(args, ['validate', 'workflows', path.basename(label), '--cwd', cwd, '--workflow-source', cwd]);
       assert.equal(opts.allowFail, true);
       assert.equal(path.dirname(opts.env.ARCHON_HOME), os.tmpdir());
       if (!isCopy(cwd)) {

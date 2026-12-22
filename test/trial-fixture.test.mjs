@@ -106,7 +106,7 @@ if (path.relative(process.execPath, ${JSON.stringify(stub)}) !== '') return;
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const args = [path.basename(process.argv[1]), ...process.argv.slice(2)];
-if (args.length !== 5 || args[0] !== 'validate' || args[1] !== 'workflows' || !['echo', 'planted-gate'].includes(args[2]) || args[3] !== '--cwd') process.exit(1);
+if (args.length !== 7 || args[0] !== 'validate' || args[1] !== 'workflows' || !['echo', 'planted-gate'].includes(args[2]) || args[3] !== '--cwd' || args[5] !== '--workflow-source' || args[6] !== args[4]) process.exit(1);
 const source = fs.readFileSync(args[4] + '/.archon/workflows/hornbook/' + args[2] + '/' + args[2] + '.yaml', 'utf8');
 // shortcut: parse only this fixture's YAML grammar; use a full YAML parser for broader workflow forms.
 function parse(source) {
@@ -193,7 +193,8 @@ process.exit(0);
   fs.mkdirSync(probe, { recursive: true });
   const renderedSource = fs.readFileSync(path.join(built.dir, 'archon/hornbook/echo/echo.yaml'), 'utf8');
   fs.writeFileSync(path.join(probe, 'echo.yaml'), renderedSource.replace('description: Echo a message.', 'description: ['));
-  const description = spawnSync(stub, ['validate', 'workflows', 'echo', '--cwd', path.join(dir, 'malformed-description')], { env: { ...process.env, NODE_OPTIONS: requireShim(shim) }, encoding: 'utf8', windowsHide: true });
+  const malformedDir = path.join(dir, 'malformed-description');
+  const description = spawnSync(stub, ['validate', 'workflows', 'echo', '--cwd', malformedDir, '--workflow-source', malformedDir], { env: { ...process.env, NODE_OPTIONS: requireShim(shim) }, encoding: 'utf8', windowsHide: true });
   assert.equal(description.status, 1);
   assert.equal(description.stderr.trim(), 'invalid plain scalar');
   assert.equal(validation.ok, true, JSON.stringify(validation.results));

@@ -751,7 +751,7 @@ export default {
       proposal = fastLaneProposalOf(model, t, d, limits, limits.enabled && checksNoneDeclaration());
       if (proposal?.eligible) proposal.command = `hb task fast-lane ${shellArg(d.id)} --attest observable --as ${shellArg(d.roles.coordinator.holder)}`;
     }
-    // What hb deliver reads to admit its own launches: the setting, and the limit it compares the active runs with; and the goal-fit
+    // What hb deliver reads to admit its own launches: the setting, and the limit it compares the active builds with; and the goal-fit
     // setting with whether this task has the coordinator's goal-fit record, which ready needs under goalFit required.
     let admission = null, admissionError = null, parallelMax = null, parallelError = null;
     try { admission = admissionSetting(model).value; } catch (e) { admissionError = e.message; }

@@ -6,7 +6,7 @@ import { BRANCH as LEDGER_BRANCH, fetchRouteBranches, routeBranches, staleRefs, 
 import { checkProposal } from '../components/backlog/lib/adjudicate.mjs';
 import { repairDue } from '../components/backlog/lib/state.mjs';
 import { nothingToContinue, stoppedContinuation } from '../components/backlog/lib/continuation.mjs';
-import { ACTIVE, archonJson, buildQuotaStop, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, archonJson, buildCount, buildQuotaStop, checkOperatorStop, checkProfileSelection, checkRun, deliveryLines, isOperatorStop, journalLines, operatorStops, quotaCustodyRefusal, RECOVERY_MODES, resolveTaskLaunch, runArtifactsOf, runRoute, runsReader, runWorkflow, settledRunLine, STATUS_READ_MS, taskScript, waitRun, writeDeliveryLine } from './archon.mjs';
 import { leftovers } from './clean.mjs';
 import { launchDetached, recoverRun } from './detach.mjs';
 import { handoffRun } from './quota-handoff.mjs';
@@ -459,14 +459,18 @@ export async function deliver(project, id, actor, {
     // under auto is admitted by the count, never by the build's typed text.
     let typed = typeof admission === 'string' ? admission.trim() : '';
     const admit = (workflow, state, inventory) => {
-      let activeRuns;
-      try { activeRuns = currentActive(inventory); } catch (e) { return stop(e.message, state); }
+      let activeRuns, builds;
+      try {
+        inventory ??= listing();
+        activeRuns = currentActive(inventory);
+        builds = buildCount(inventory.filter((r) => !r.attributionUnknown));
+      } catch (e) { return stop(e.message, state); }
       let basis = typed;
       let limit = '';
       if (!basis && auto(state)) {
         const max = state.status.parallelMax;
-        if (Number.isInteger(max) && activeRuns.length < max) basis = `automatic (admission auto): active runs ${activeRuns.length}, fewer than parallel.max ${max}`;
-        else limit = `; admission auto does not admit it: ${activeRuns.length} runs are active and parallel.max is ${max ?? 'unreadable'}`;
+        if (Number.isInteger(max) && builds < max) basis = `automatic (admission auto): active builds ${builds}, fewer than parallel.max ${max}`;
+        else limit = `; admission auto does not admit it: ${builds} builds are active and parallel.max is ${max ?? 'unreadable'}`;
       }
       if (!basis) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying${state.status.admissionError ? `; admission error: ${state.status.admissionError}` : ''}${limit}`, state, { activeRuns, ...left() });
       const entry = { admission: { task: id, actor, workflow, basis, activeRuns, ...left(), at: now() } };

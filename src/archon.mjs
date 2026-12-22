@@ -3001,7 +3001,8 @@ export function otherEngineTaskRows(project, task, release) {
   return rows;
 }
 
-function buildCount(rows, pending) {
+// The builds that count against parallel.max, for hb run and for hb deliver.
+export function buildCount(rows, pending) {
   const unlisted = new Map(pending);
   let count = 0;
   for (const row of rows) {

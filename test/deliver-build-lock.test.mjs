@@ -196,7 +196,7 @@ test('under admission auto at parallel.max 1, a delivery started before the buil
   assert.match(during.early.reason, new RegExp(`^delivery lock held by process ${process.pid} on \\S+ for task DH-1;`));
   assert.deepEqual(during.held, ['delivery-DH-1.lock', 'delivery.lock']);
   assert.equal(during.late.outcome, 'blocked', JSON.stringify(during.late));
-  assert.match(during.late.reason, /1 runs are active and parallel\.max is 1/);
+  assert.match(during.late.reason, /1 builds are active and parallel\.max is 1/);
   assert.deepEqual(launched, ['hornbook-task'], 'only the first build launches');
   assert.deepEqual(entries.map((e) => [e.task, e.activeRuns.length]), [['DH-1', 0]], 'only the first build is admitted, at no active runs');
   assert.deepEqual(fs.readdirSync(path.join(project, '.git/hb')), []);

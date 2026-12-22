@@ -2853,7 +2853,7 @@ const AUTO = { admission: 'auto', parallelMax: 3 };
 const entriesOf = (f) => { const entries = []; f.deps.recordAdmission = (_project, entry) => entries.push(entry.admission); return entries; };
 
 test('under admission auto, one call admits the build itself, goes on to the integration and hands over the packet', async () => {
-  const f = fixture({ admission: null, status: AUTO, active: [{ id: 'other-run', status: 'running', workflow_name: 'other' }] });
+  const f = fixture({ admission: null, status: AUTO, active: [{ id: 'other-run', status: 'running', workflow_name: 'hornbook-task', user_message: 'DH-9' }] });
   const entries = entriesOf(f);
   const said = [];
   f.deps.sayAdmission = (entry) => said.push(entry);
@@ -2863,7 +2863,7 @@ test('under admission auto, one call admits the build itself, goes on to the int
   assert.deepEqual(entries.map((e) => e.workflow), ['hornbook-task', 'hornbook-integrate']);
   for (const e of entries) {
     assert.match(e.basis, /^automatic/);
-    assert.match(e.basis, /active runs 1\b.*parallel\.max 3\b/);
+    assert.match(e.basis, /active builds 1\b.*parallel\.max 3\b/);
     assert.equal(e.activeRuns[0].id, 'other-run');
   }
   assert.deepEqual(said, entries, 'the line shown is the line recorded');
@@ -2872,21 +2872,21 @@ test('under admission auto, one call admits the build itself, goes on to the int
 });
 
 test('under admission auto, a typed --admission wins for the first new launch only; the integration after a build is admitted by the count', async () => {
-  const f = fixture({ admission: 'typed instruction and capacity', status: AUTO, active: [{ id: 'other-run', status: 'running', workflow_name: 'other' }] });
+  const f = fixture({ admission: 'typed instruction and capacity', status: AUTO, active: [{ id: 'other-run', status: 'running', workflow_name: 'hornbook-task', user_message: 'DH-9' }] });
   const entries = entriesOf(f);
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');
   assert.deepEqual(entries.map((e) => [e.workflow, e.basis.startsWith('automatic')]), [['hornbook-task', false], ['hornbook-integrate', true]]);
   assert.equal(entries[0].basis, 'typed instruction and capacity');
-  assert.match(entries[1].basis, /active runs 1\b.*parallel\.max 3\b/);
+  assert.match(entries[1].basis, /active builds 1\b.*parallel\.max 3\b/);
 });
 
 test('under admission auto, the build\'s typed text does not admit an integration that finds the limit reached', async () => {
   const f = fixture({ admission: '0 active of 1, room for the build', status: { admission: 'auto', parallelMax: 1 } });
   const entries = entriesOf(f);
-  f.deps.runs = () => { const runs = f.calls.length ? [{ id: 'started-meanwhile', status: 'running', workflow_name: 'other' }] : []; return { runs, total: runs.length }; };
+  f.deps.runs = () => { const runs = f.calls.length ? [{ id: 'started-meanwhile', status: 'running', workflow_name: 'hornbook-task', user_message: 'DH-9' }] : []; return { runs, total: runs.length }; };
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
-  assert.match(result.reason, /1 runs are active and parallel\.max is 1/);
+  assert.match(result.reason, /1 builds are active and parallel\.max is 1/);
   assert.deepEqual(result.activeRuns.map((r) => r.id), ['started-meanwhile']);
   assert.equal(result.source.verdict, 'passed');
   assert.deepEqual([f.calls, entries.map((e) => e.workflow)], [['hornbook-task'], ['hornbook-task']]);
@@ -2931,15 +2931,15 @@ test('under admission auto, a source that did not reach VERIFY or is still runni
   assert.deepEqual(waiting.calls, []);
 });
 
-test('under admission auto, as many active runs as parallel.max launch nothing and name the runs and the limit', async () => {
-  const active = [{ id: 'run-a', status: 'running', workflow_name: 'other' }, { id: 'run-b', status: 'paused', workflow_name: 'other' }];
+test('under admission auto, as many active builds as parallel.max launch nothing and name the runs and the limit', async () => {
+  const active = [{ id: 'run-a', status: 'running', workflow_name: 'hornbook-task', user_message: 'DH-9' }, { id: 'run-b', status: 'pending', workflow_name: 'hornbook-task', user_message: 'DH-9' }];
   for (const stage of ['IMPLEMENTING', 'VERIFY']) for (const parallelMax of [2, 1]) {
     const f = fixture({ stage, admission: null, active, status: { admission: 'auto', parallelMax } });
     const entries = entriesOf(f);
     const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
     assert.equal(result.outcome, 'blocked', `${stage} ${parallelMax}`);
     assert.match(result.reason, /needs --admission/);
-    assert.match(result.reason, new RegExp(`2 runs are active and parallel\\.max is ${parallelMax}`));
+    assert.match(result.reason, new RegExp(`2 builds are active and parallel\\.max is ${parallelMax}`));
     assert.deepEqual(result.activeRuns.map((r) => r.id), ['run-a', 'run-b']);
     assert.deepEqual([f.calls, entries], [[], []]);
   }
@@ -2965,10 +2965,10 @@ test('under admission auto, grooms take no build place: only active builds count
 
 test('under admission auto, the integration is refused when the build filled the limit, and the rerun resumes at VERIFY', async () => {
   const f = fixture({ admission: null, status: { admission: 'auto', parallelMax: 1 } });
-  f.deps.runs = () => { const runs = f.calls.length ? [{ id: 'manual', status: 'running', workflow_name: 'other' }] : []; return { runs, total: runs.length }; };
+  f.deps.runs = () => { const runs = f.calls.length ? [{ id: 'manual', status: 'running', workflow_name: 'hornbook-task', user_message: 'DH-9' }] : []; return { runs, total: runs.length }; };
   const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
   assert.equal(result.outcome, 'blocked');
-  assert.match(result.reason, /1 runs are active and parallel\.max is 1/);
+  assert.match(result.reason, /1 builds are active and parallel\.max is 1/);
   assert.equal(result.source.verdict, 'passed');
   assert.deepEqual(f.calls, ['hornbook-task']);
   f.deps.runs = () => ({ runs: [], total: 0 });

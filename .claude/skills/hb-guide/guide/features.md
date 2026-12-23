@@ -110,7 +110,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 - A landing stops before it publishes a commit made under an address `integration.commitEmails` does not list (exactly or as a whole `@domain`), or a line that adds a private e-mail address, home-folder path or the machine's name, naming the commit or the file and line but never the value; `hb doctor` warns when the checkout commits under an unlisted address. See [landing privacy](landing-privacy.md).
 - `hb acceptance <id>` prints one test command per file a delivered task's Acceptance Criteria name, for its integrated commit, without a delivery or a lock, and exits 1 with the reason when there is none. See [acceptance checks](acceptance-checks.md).
 - `hb soak [<release-id>]` says, condition by condition, whether a release has run enough real work since its latest activation to be offered to other projects as a tagged version. See [soak](soak.md).
-- `hb cut <commit>` prints the tag, push and GitHub release commands and the release notes that publish a soaked release as a version, listing the tasks delivered since the last published version; it tags, pushes and publishes nothing. See [cut](cut.md).
+- `hb cut <commit>` prints the tag, push and GitHub release commands and the release notes that publish a soaked release as a version: the project's own entry for the version in `CHANGELOG.md`, or without one the tasks delivered since the last published version; it tags, pushes and publishes nothing. See [cut](cut.md).
 - One command, `hb`, to set it up, run the work and keep the harness up to date.
 
 ## How work moves

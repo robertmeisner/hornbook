@@ -1,6 +1,8 @@
 # Hornbook guide: Cut
 
-`hb cut` prints the exact commands and release notes that tag and publish a soaked release, one that has run enough real work here without trouble, listing the tasks delivered since the last published version. It tags, pushes and publishes nothing.
+`hb cut` prints the exact commands and release notes that tag and publish a soaked release, one that has run enough real work here without trouble. It tags, pushes and publishes nothing.
+
+The notes are your project's own words for the version, taken from its `CHANGELOG.md`; without an entry there they list the tasks delivered since the last published version.
 
 ## The command
 
@@ -8,7 +10,7 @@
 
 - `<commit>` is the full hash of the commit to tag. A short hash or a branch name is refused, so the printed tag cannot point anywhere else.
 - `--release` names the release to publish; the default is the active one. The version is the `version` in that release's `release.json`, and the tag is `v<version>`.
-- `--since` sets the start of the notes; the default is the newest `v<x.y.z>` tag on origin.
+- `--since` sets the start of the list of tasks; the default is the newest `v<x.y.z>` tag on origin.
 - `--work-fault` names blocked runs that were the work's own fault, and is passed to the soak check as in [soak](soak.md).
 - `--urgent` publishes before the soak is complete: the reason opens the release notes.
 
@@ -16,7 +18,7 @@ It works in any project that uses hb and releases its work in versions, code or 
 
 ## What it checks
 
-It fetches origin's integration branch (the ledger's `integration` setting), lists origin's tags and reads the ledger. Its fetches move only remote-tracking refs and follow no tags; it changes no branch, tag, file, state folder or ledger. It exits 1 with every cause, and prints no command to run, when:
+It fetches origin's integration branch (the ledger's `integration` setting), lists origin's tags and reads the ledger. Its fetches move only remote-tracking refs and follow no tags; it changes no branch, tag, state folder or ledger, and no file of the project: the one file it writes is the notes file in the system's temporary folder. It exits 1 with every cause, and prints no command to run, when:
 
 - the commit is not on origin's integration branch;
 - the state folder's `active.json` committed at that commit does not name the release as the active one, or the release cannot be read here;
@@ -28,17 +30,25 @@ Plain `x.y.z` tags, which some projects push for every release, are not publishe
 
 ## The notes
 
-The notes list each task once, by id and title, when the integrated commit of its last `verify` or `direct` receipt is reachable from the commit and not from the start of the range. With `--urgent` the reason comes first.
+hb looks for the version's entry in `CHANGELOG.md` in the project's main folder, as committed at the commit to tag; what your working folder holds does not count. The entry starts at the first heading, of any level, that opens with the version, such as `## [1.2.0] - 2026-12-01`, `## 1.2.0`, `## v1.2.0` or `### [1.2.1](<link>)`. It ends where the next version's heading begins. Its text, without the heading, is the notes.
+
+When origin is a github.com repository, links that work inside the project also work on the release page: `[Use](docs/use.md)` leads to that file at the tag `v<version>`, and a picture such as `![Screen](docs/screen.png)` is shown. Full addresses and `#` links stay as they are. For any other origin, links stay as written. hb does not convert reference-style links, HTML tags and link targets in angle brackets, so read the notes in the output before you publish.
+
+Without text for the version the notes are the list of tasks, and when the project has a `CHANGELOG.md` one line says so. The list names each task once, by id and title, when the integrated commit of its last `verify` or `direct` receipt is reachable from the commit and not from the start of the range.
+
+With `--urgent` the reason comes first in either form.
 
 ## What it prints
 
-The soak report, the notes, then the commands to run on the owner's current instruction to publish:
+The soak report and the notes. When the notes come from `CHANGELOG.md`, the list of tasks follows, marked as not part of the notes, so you can see what the entry leaves out. Then the commands to run on the owner's current instruction to publish:
 
 - `git tag -a v<version> <commit> -m v<version>`
 - `git push origin v<version>`
-- `gh release create v<version> --verify-tag --title v<version> --notes <the notes>`, only when origin is a github.com repository
+- `gh release create v<version> --verify-tag --title v<version> --notes-file '<file>'`, only when origin is a github.com repository
 
-Each runs without a prompt.
+`<file>` holds the notes. Each call writes a new one, `notes.md` in a new folder `hb-cut-...` in the system's temporary folder, and the first line of the output names it. hb does not remove it.
+
+Each command runs without a prompt, as copied, in Bash and in PowerShell.
 
 ## What it leaves to the coordinator
 

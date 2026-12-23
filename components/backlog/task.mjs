@@ -191,8 +191,10 @@ function wrap(model, commit, opts, memo = new Map()) {
   return model;
 }
 
-function modelAt(files, order, opts) {
-  return wrap(buildModel(files, order), null, opts);
+// The model a write would leave (DH-2715): `blobs` names only the files the write leaves alone, so a changed one is worked
+// out afresh and enters no store.
+function modelAt(files, order, blobs, opts) {
+  return wrap(buildModel(files, order, cache().parsed(), blobs), null, opts);
 }
 
 // The size of a ledger task's run message against the ledger's budget.
@@ -347,7 +349,7 @@ export function write(opts, actor, prepare, saved, fetched) {
     const changes = new Map(plan.changes);
     const next = new Map(files);
     for (const [f, c] of changes) if (c === null) next.delete(f); else next.set(f, c);
-    const after = modelAt(next, order, opts);
+    const after = modelAt(next, order, new Map([...blobs].filter(([f]) => !changes.has(f))), opts);
     // A command's own check of the model it would leave; a throw writes nothing, as a refusal does.
     plan.check?.(after);
     // Snapshot every version a new receipt names, and keep the status copy current.

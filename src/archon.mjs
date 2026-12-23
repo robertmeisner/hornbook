@@ -374,7 +374,8 @@ function saveListing(project, entry, limit, marks, listing) {
     const prior = kept[entry.home];
     if (prior && prior.limit > limit && savedListing(kept, entry, limit, marks)) return;
     kept[entry.home] = { marks, limit, listing };
-    writeJsonAtomic(saved.file, kept);
+    // DH-2812: the file holds the rows of every home, tens of megabytes on a long-lived project, so the same answer is not written again.
+    if (JSON.stringify(prior) !== JSON.stringify(kept[entry.home])) writeJsonAtomic(saved.file, kept);
   } catch { /* a state folder that cannot be written only loses the saving */ }
 }
 // DH-1524: drops the saved listing of the selected home, the one a resume works in. A resumed run appends to files that

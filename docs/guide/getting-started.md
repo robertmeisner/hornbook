@@ -211,7 +211,7 @@ Build copy (.hornbook/build): add 95 files (1,204,332 bytes); they stay on this 
 - **What a line says.** It gives the files to add, to change and to remove, with their size: the new size for a file that is added or changed, and the present size for one that goes. A destination where nothing differs has no line.
 - **What Git saves.** Git saves the copy of the active release, `.hornbook/releases/<id>`, with the setup, because workflow runs work from the files Git tracks. That copy is a large part of the total. The same files under `.hornbook/build/` stay on this computer.
 - **In a project that already runs hb.** The list holds only what differs from the active release, or says `Nothing would change.` Older release copies stay on your disk; when Git still tracks one, `hb apply` lists the command that takes it out of Git, which the preview does not show.
-- **What stops setup.** A `refused` list names each file of yours that setup would not overwrite, and a changed release that still needs a new version. `hb apply` writes none of the files in the list until these are solved, and the counts leave the refused files out.
+- **What stops setup.** A `refused` list names each file of yours that setup would not overwrite, and a changed release that still needs a new version. `hb apply` writes none of the files in the list until these are solved, and the counts leave the refused files out. When something else would stop `hb apply`, `setup` says `No list` and `refused` holds the error.
 - **What is not counted.** Tools hb downloads, the `backlog/` checkout and settings only this computer uses, such as `.codex/` and `.hornbook/local.json`. `hb apply --as` also adds an `integration` entry to a `hornbook.json` that has none.
 
 ### What hb adds and never touches

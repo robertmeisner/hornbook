@@ -1288,7 +1288,11 @@ export async function dryRunBuild(dir) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-dry-run-'));
   try {
     const built = await buildRelease(dir, { outDir: scratch, dryRun: true });
-    return { ...built, setup: setupPreview(dir, built.dir) };
+    let setup;
+    // The build itself passed: what stops hb apply on it, such as a stray file among a component's skills, is named and not thrown.
+    try { setup = setupPreview(dir, built.dir); }
+    catch (e) { setup = { files: [], lines: ['No list: hb apply would stop at the error under refused.'], refused: [e.message.replaceAll(built.dir, built.id)] }; }
+    return { ...built, setup };
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
 

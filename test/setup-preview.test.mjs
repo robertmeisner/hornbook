@@ -117,8 +117,20 @@ test('a removed component: its files are listed as removals', async () => {
   assert.match(line(setup, 'Codex skills'), /remove 2 files \(\d+ bytes\)/);
 });
 
-test('files setup would not overwrite: they are named and not counted, and hb apply refuses the same ones', async () => {
+test('a release hb apply stops on: the dry run names the error instead of a list', async () => {
   edit((m) => { m.version = '1.0.3'; m.components.skills = { kind: 'skills', source: local('skills') }; });
+  writeFile(path.join(project, 'skills/README.md'), 'Not a skill.\n');
+  const setup = await preview();
+  assert.deepEqual(setup.files, []);
+  assert.match(setup.lines.join('\n'), /^No list: hb apply would stop/);
+  assert.match(setup.refused.join('\n'), /shop-1\.0\.3.skills.README\.md/);
+  assert.ok(!setup.refused.join('\n').includes('hb-dry-run-'), setup.refused.join('\n'));
+  await assert.rejects(apply(), /README\.md/);
+  fs.rmSync(path.join(project, 'skills/README.md'));
+});
+
+test('files setup would not overwrite: they are named and not counted, and hb apply refuses the same ones', async () => {
+  edit((m) => { m.version = '1.0.4'; });
   writeFile(path.join(project, '.claude/skills/sample/SKILL.md'), 'mine\n');
   const edited = readJson(path.join(project, '.hornbook/ledger.json')).files;
   const script = Object.keys(edited).find((rel) => rel.startsWith('.hornbook/bin/'));

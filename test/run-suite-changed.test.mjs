@@ -151,11 +151,13 @@ for (const action of ['modify', 'move', 'remove']) {
   });
 }
 
-test('only the task script change selects the backlog overlap test among these backlog files', () => {
+test('a change to the task script or its library selects the backlog overlap test, one outside the backlog does not', () => {
   const overlap = 'test/backlog-overlap.test.mjs';
   change('components/backlog/task.mjs', '// changed\n', 'change the task script');
   assert.ok(changedSelection(base, dir).files.includes(overlap));
   change('components/backlog/lib/cache.mjs', '// changed\n', 'change the backlog cache');
+  assert.ok(changedSelection(base, dir).files.includes(overlap));
+  change('src/other.mjs', '// changed\n', 'change a module outside the backlog');
   assert.ok(!changedSelection(base, dir).files.includes(overlap));
 });
 

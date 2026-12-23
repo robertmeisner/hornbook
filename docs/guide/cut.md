@@ -1,6 +1,8 @@
 # Hornbook guide: Cut
 
-`hb cut` prints the exact commands and release notes that tag and publish a soaked release, one that has run enough real work here without trouble. The notes are your project's own words for the version, taken from its `CHANGELOG.md`; without an entry there they list the tasks delivered since the last published version. It tags, pushes and publishes nothing.
+`hb cut` prints the exact commands and release notes that tag and publish a soaked release, one that has run enough real work here without trouble. It tags, pushes and publishes nothing.
+
+The notes are your project's own words for the version, taken from its `CHANGELOG.md`; without an entry there they list the tasks delivered since the last published version.
 
 ## The command
 

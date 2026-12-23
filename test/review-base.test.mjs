@@ -21,11 +21,15 @@ function merged() {
 const record = (project, review, ...args) => run(project, ['record', 'DH-1', 'review', '--file', writeJsonFile(tmp(), 'review.json', review), ...args], { as: 'claude:reviewer' });
 
 test('a review file without a base takes the batch baseline and counts', () => {
-  const { project, head } = merged();
-  const res = record(project, { head, findings: [] });
-  assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /^recorded review for DH-1\n/);
-  assert.equal(stageOf(project, 'DH-1'), 'VERIFY');
+  for (const none of [{}, { base: '' }, { base: null }]) {
+    const { project, batch, head } = merged();
+    const note = `the file names no base, so it is recorded as a review of the whole change since ${batch}, the commit DH-1 was claimed on`;
+    const res = record(project, { ...none, head, findings: [] });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(res.stdout.split('\n')[0], `recorded review for DH-1: ${note}`);
+    assert.equal(stageOf(project, 'DH-1'), 'VERIFY', JSON.stringify(none));
+    assert.equal(JSON.parse(record(project, { ...none, head, findings: [] }, '--json').stdout).note, note);
+  }
 });
 
 test('a review of another range is recorded, and the answer says it does not count and names the base and head that do', () => {

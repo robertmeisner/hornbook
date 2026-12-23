@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
+import { ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, statusAsker, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
 import { withArchonHome } from './archon-home.mjs';
 import { retireRun } from './clean.mjs';
 import { INTEGRATE, settleLaunch } from './integrate.mjs';
@@ -878,6 +878,7 @@ export async function supervise() {
     if (!answer) throw new Error('Archon did not answer');
     return answer;
   }, say: (m) => out(`${m}\n`) });
+  const ask = statusAsker();
   const spendTimer = setInterval(async () => {
     if (limited || reading) return;
     reading = true;
@@ -885,7 +886,8 @@ export async function supervise() {
       await findRun();
       if (!runId) return;
       const checking = runId;
-      const detail = boundary ? boundaryStatus(boundary, checking, '--verbose') : await readAsync(bin, ['workflow', 'get', checking, '--verbose', '--json'], plain, timing.readMs);
+      const detail = boundary ? boundaryStatus(boundary, checking, '--verbose')
+        : await ask(checking, () => readAsync(bin, ['workflow', 'get', checking, '--verbose', '--json'], plain, timing.readMs));
       if (!detail || checking !== runId) return;
       out(`spend ${token} ${new Date().toISOString()}\n`);
       quota?.watch(runId, detail, { failed: false });

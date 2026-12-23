@@ -142,32 +142,9 @@ process.exit(${mode === 'failed' ? 1 : 0});
   }
 });
 
-// The owner's rejection of 2026-12-19, cause 1: the first landing check of the day collected, but Node reported "Could not
-// report code coverage. Error: EACCES" and the reporter got no test:coverage event. test/dh-249-delegation.test.mjs starts a
-// process with a scrubbed environment and umask 0o777; Node copies NODE_V8_COVERAGE into every child anyway, so that process
-// wrote a raw coverage file of mode 000 into the run's node-coverage-* folder. The runner keeps such files readable.
-test('a raw coverage file a process with a narrowed umask writes is made readable for the report', { skip: process.platform === 'win32' }, async () => {
-  const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'iso-tmp-'));
-  let fixed;
-  const made = new Promise((resolve) => { fixed = resolve; });
-  const stop = suite.keepCoverageReadable?.(tmp, fixed) ?? (() => {});
-  try {
-    // As Node's test runner does after the watch starts: its coverage folder under TMPDIR, then a child writing into it.
-    const dir = fs.mkdtempSync(path.join(tmp, 'node-coverage-'));
-    const r = spawnSync(process.execPath, ['-e', 'process.umask(0o777)'], { env: { PATH: process.env.PATH, NODE_V8_COVERAGE: dir }, encoding: 'utf8', windowsHide: true });
-    assert.equal(r.status, 0, r.stderr);
-    const written = fs.readdirSync(dir);
-    assert.equal(written.length, 1, written.join());
-    let timer;
-    const file = await Promise.race([made, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no readable fix of ${written[0]} within 30 s`)), 30000); })]);
-    clearTimeout(timer);
-    assert.equal(file, path.join(dir, written[0]));
-    assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).result);
-  } finally { stop(); }
-});
-
-// Cause 2: that run's suite exited 1 for two files that then passed alone, so the lane check passed but the runner kept its
-// summary pending. A check the lane's reruns turn into a pass publishes the pending summary of its coverage run.
+// The owner's rejection of 2026-12-19: the day's suite exited 1 for two files that then passed alone, so the lane check
+// passed but the runner kept its summary pending. A check the lane's reruns turn into a pass publishes the pending summary
+// of its coverage run.
 test('a coverage run whose failed files pass alone publishes its summary when the lane check passes', () => {
   process.env.HB_HEAVY_CHECKS = '0';
   const p = fixture();
@@ -203,6 +180,8 @@ test('an interrupted child coverage write preserves other modules and a real tes
   const cwd = fs.mkdtempSync(path.join(TEST_TMP, 'coverage-'));
   fs.mkdirSync(path.join(cwd, 'src'));
   fs.writeFileSync(path.join(cwd, 'src/valid.mjs'), 'export const value = 1;');
+  // DH-2328: a child whose umask leaves its raw coverage file readable by nobody, as test/dh-249-delegation.test.mjs starts. Windows has no such modes.
+  fs.writeFileSync(path.join(cwd, 'src/unreadable.mjs'), 'process.umask(0o777);');
   fs.writeFileSync(path.join(cwd, 'probe.test.mjs'), `
     import test from 'node:test';
     import { spawnSync } from 'node:child_process';
@@ -210,6 +189,10 @@ test('an interrupted child coverage write preserves other modules and a real tes
     test('probe', () => {
       const valid = spawnSync(process.execPath, ['src/valid.mjs'], { windowsHide: true });
       assert.equal(valid.status, 0, String(valid.stderr));
+      if (process.platform !== 'win32') {
+        const unreadable = spawnSync(process.execPath, ['src/unreadable.mjs'], { env: { PATH: process.env.PATH }, windowsHide: true });
+        assert.equal(unreadable.status, 0, String(unreadable.stderr));
+      }
       const stopped = spawnSync(process.execPath, ['-e', \`
         const file = require('node:path').join(process.env.NODE_V8_COVERAGE, 'coverage-' + process.pid + '-1700000000000-0.json');
         require('node:fs').writeFileSync(file, '');
@@ -232,7 +215,8 @@ test('an interrupted child coverage write preserves other modules and a real tes
   assert.match(log, /intentional probe failure/);
   const summary = fs.readFileSync(run.pending, 'utf8');
   assert.ok(summary, log);
-  assert.deepEqual(JSON.parse(summary).files.map(f => f.path), ['src/valid.mjs']);
+  const measured = process.platform === 'win32' ? ['src/valid.mjs'] : ['src/unreadable.mjs', 'src/valid.mjs'];
+  assert.deepEqual(JSON.parse(summary).files.map(f => f.path).sort(), measured, log);
 });
 
 test('a completed collection without a coverage event still spends the day', () => {

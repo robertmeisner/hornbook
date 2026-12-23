@@ -41,7 +41,7 @@ function end(status) {
 }
 // Runs then() once the log holds what is waited for; ends with no result, naming the wait, when it never comes.
 function when(what, ready, then) {
-  const deadline = setTimeout(() => { console.log('never came: ' + what); say('end'); process.exit(2); }, 10000);
+  const deadline = setTimeout(() => { console.log('never came: ' + what); say('end'); process.exit(2); }, 60000);
   const watcher = fs.watch(path.dirname(log), look);
   let done = false;
   function look() {
@@ -53,7 +53,8 @@ function when(what, ready, then) {
   }
   look();
 }
-const hold = () => setTimeout(() => process.exit(3), 60000);
+// A held file and a process left behind outlast the three waits of 60 s the stopped landing makes, so neither ends by itself first.
+const hold = () => setTimeout(() => process.exit(3), 240000);
 if (mode === 'pass') end('passed');
 else if (mode === 'four') when('four files started', () => entries().filter((e) => e.at === 'start').length >= 4, () => end('passed'));
 else if (mode === 'broken') end('failed');
@@ -62,7 +63,7 @@ else if (mode === 'socket') { require('net').connect(${JSON.stringify(socket)}).
 // Its time limit starts once the other three have ended, so the limit reaches this file alone.
 else if (mode === 'late') { hold(); when('the other files ended', () => entries().filter((e) => e.at === 'end').length >= 3, () => fs.writeFileSync(process.env.HB_TEST_READY_FILE, '')); }
 else if (mode === 'leaves') {
-  const left = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true });
+  const left = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 240000)'], { stdio: 'ignore', windowsHide: true });
   left.unref();
   say('left', { pid: left.pid });
   end('passed');
@@ -151,7 +152,7 @@ test('a stopped landing ends its own test files', async (t) => {
   t.after(() => { for (const { pid } of starts(p)) if (!gone(pid)) process.kill(pid, 'SIGKILL'); });
   const within = (what, promise) => {
     let timer;
-    return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`never came: ${what}`)), 30000); })]).finally(() => clearTimeout(timer));
+    return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`never came: ${what}`)), 60000); })]).finally(() => clearTimeout(timer));
   };
   const ended = [];
   const two = new Promise((resolve) => server.on('connection', (c) => {

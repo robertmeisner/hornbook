@@ -44,116 +44,20 @@ export function suiteArgs({ cores, active, limit, workers, timeoutMs = TEST_TIME
   return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...reporters, ...files];
 }
 
-// The quick tier (DH-824): the four scans, measured fast files and explicit task-required coverage below, so a groom or an
-// implement check runs it instead of the whole suite. `npm run test:quick` runs exactly these files; the whole suite still
-// runs at landing, and at verify and the final gate unless the afterFix tier (npm run test:changed) stands in for it.
-// test/check-tier-quick.test.mjs checks that each entry exists.
-// Original entries measured under 5 seconds solo on 2026-11-14 (a 10-second cut ran too long at 127-193 s on a busy machine).
-// Task-required additions are noted inline and their actual duration is recorded with that task's checks.
-// DH-1530 took out every entry no task requires here that ran over 10 s alone (median of three, load 20-40, 2026-12-04);
-// they still run in the whole suite, and in the afterFix tier when changed.
+// The quick tier (DH-824): the four scans, the names below and the files of test/scan/, so a groom or an implement check runs
+// them instead of the whole suite. The whole suite still runs at landing, and at verify and the final gate unless the
+// afterFix tier (npm run test:changed) stands in for it. test/check-tier-quick.test.mjs checks that each entry exists.
+// DH-2796: these files check what this project's own documents, prompts, skills or source say, which no single changed file
+// selects. The list takes no new entry and may only get shorter (test/changed-tier-send-backs.test.mjs): a new check of that
+// kind that starts no program goes into test/scan/. Every other test runs when its program or text changes, by its imports or
+// a line in TEXT_READERS, and in every landing. The list once took every file that was fast alone, and the
+// stage grew to 137 files, which took each build about seven minutes on a busy machine before its own tests ran.
 const QUICK_NAMES = [
-  'adjudicate-task-file-citation', 'agent-guide-commands', 'archon-gitconfig-detach',
-  'archon-gitconfig-stale', 'archon-gitconfig', 'backlog-additive', 'backlog-authority-claimed',
-  'backlog-candidate-recheck', 'changed-guide-quick',
-  'backlog-fetch-window', 'backlog-guard-checkout', 'backlog-guard',
-  'backlog-history-upgrade', 'backlog-improvement', 'backlog-manifest', 'backlog-newer-receipt', 'backlog-next-order',
-  'backlog-optimisation-race',
-  // DH-2175, a send-back DH-2170 found (DH-2028): 4,152 ms in node --test solo at load 4, 3,861 ms at load 16.9, on 2026-12-15.
-  'backlog-overlap',
-  'backlog-priority', 'backlog-ready', 'backlog-record-example', 'backlog-split-parent', 'backlog',
-  // DH-2175's selection checks make one small offline repository; 101 ms in node --test solo at load 1.7 on 2026-12-15.
-  'changed-tier-send-backs',
-  // DH-846 requires the CI workflow text test in quick; it reads two files with fs and ran in about 0.1 s solo on 2026-11-17.
-  'ci-workflow',
-  'continuation', 'costs',
-  // DH-1223's pricing test is pure functions and ran in 0.1 s solo on 2026-11-30.
-  'deepseek-pricing', 'deliver-build-lock', 'dh-161-coordinator-playbook', 'dh-17-git-start-retry', 'dh-227-guide-discovery',
-  // DH-829's DoD requires its new regression and the changed apply expectations in quick.
-  'dh-31-apply', 'dh-829-untracked-release-files',
-  // DH-1007's usage-line test starts three hb processes in empty folders and ran in 0.4 s solo on 2026-11-19.
-  'dh-849-cli-usage',
-  // DH-2175, a send-back DH-2170 found (DH-2126): 46 ms in node --test solo at load 4, 99 ms at load 13.7, on 2026-12-15.
-  'dh-1432-central-files',
-  // DH-1626's Claude Code executable check starts only stand-in scripts and ran in 0.3 s solo on 2026-12-08.
-  'dh-1626-claude-bin-path',
-  'dh-256-hb-on-path', 'dh-358-status-failure-not-clean', 'dh-432-ui-update', 'dh-624-policy-documentation',
-  'dh-627-tracked-codex-hook', 'dh-655-cache-weight', 'dh-712-validation-cause', 'dh-74-backlog-skill',
-  // DH-1819: a node-policy size limit that broke lane 10 (DH-1807); it ran in 0.8 s wall solo at load 2, and 1623 ms solo at load 25 (DH-1850), on 2026-12-10.
-  'dh-776-node-policy',
-  'dh-783-init-local-remote', 'diff', 'doctor-tool-state', 'effort-hint', 'failed-check-report', 'fast-lane-auto',
-  // DH-1810's leak-owner test runs the gate four times in one small fixture repo; it ran in 1.6 s wall (1.2 s in node --test) solo at load 2.5 on 2026-12-10.
-  'gate-leak-owner', 'groom-budget',
-  // DH-2304: the snapshot test runs the gate twice in a small fixture repo, the holders test waits on in-process timers; 1.2 s each solo at load 27 on 2026-12-17.
-  'gate-machine-snapshot', 'heavy-holders',
-  // DH-2803's refusal cases run in-process and start one supervisor; 3.8 s in node --test solo at load 44 on 2026-12-23, 2 s of it the measured limit.
-  'heavy-check-refusals',
-  // DH-1053's pack test runs the shipped script in a fixture folder and reads the groom source; it ran in 0.1 s solo on 2026-11-22.
-  'groom-context-pack', 'groom-split-state',
-  // DH-1850: the link and guide page-size rules over the README and docs/; it ran in 585 ms solo at load 25 on 2026-12-10.
-  'guide-links',
-  // DH-1976: the guide index rule over docs/guide/; it ran in 0.2 s solo on 2026-12-12.
-  'guide-index',
-  // DH-1032's effort test builds two small release fixtures and starts one supervisor; it ran in 5.7 s through the runner on 2026-11-22.
-  'dh-1032-task-effort',
-  // DH-1048's .gitignore regression spawns one git check-ignore per audited path and ran in 0.2 s solo on 2026-11-21.
-  'dh-1048-gitignore-keys',
-  // The hb-handover skill against hb's own note rules, usage texts and guide pages; it ran in 0.2 s solo on 2026-12-22.
-  'handover-skill',
-  'hb-archon', 'hb-coordinator', 'host-release', 'implement-config', 'integrate-fixture-publication', 'integrate', 'isolation',
-  'jev-build', 'jev-evidence',
-  // DH-1164's usage fixtures call the metrics reader in-process and start two hb processes; the file ran in 0.4 s solo on 2026-11-29.
-  // DH-2305's machine-load fixtures call the metrics reader in-process and start no process; 0.8 s in node --test solo at load 21 on 2026-12-17.
-  'metrics-machine-load',
-  'metrics-costs', 'metrics-reliability',
-  // DH-2325's restart-carry loops run in-process on an injected clock; about 0.4 s of tests solo through the runner on 2026-12-17.
-  'monitor-restart-carry',
-  'model-set-sonnet', 'npm-test-script', 'outdated', 'plugin-prefix', 'policy-planted-instructions',
-  'process-leaks-start-time', 'process-leaks', 'pump',
-  // DH-1632's fake-io pump cases ran in 0.8 s solo through the runner on 2026-12-09.
-  'pump-adjudication-recorded',
-  // DH-1179 requires both quota files in quick; quota ran in 0.9 s and pump-quota in 0.7 s through the runner on 2026-11-29.
-  'pump-quota', 'quota', 'readme-start', 'reproduction-rule', 'review-contract', 'review-range',
-  // DH-2340's answer test runs the real hb task interpret on two small ledgers with Archon stubbed; 2.7 to 3.0 s in node --test solo at load 25 on 2026-12-17.
-  'run-answer-criteria',
-  'run-builder', 'run-reused-skills', 'run-suite-changed', 'run-task-prefix', 'running-suites', 'runs-cache-share', 'runs-report',
-  // DH-879's shipped-text regression reads six source files with fs and ran in 146 ms solo on 2026-11-17.
-  'sessions', 'shipped-text',
-  'situation-skills', 'skill-text', 'snapshot',
-  // DH-1647's sparse worktree test makes four small offline repositories and ran in 2.0 s in node --test solo on 2026-12-10.
-  'sparse-inputs',
-  'split-drafts-reach-steps',
-  // DH-906's stall-dump test ran in 2.4 to 2.7 s wall (2.1 s in node --test) through npm test, solo, on 2026-11-17.
-  'stall-dump',
-  // DH-1238's helper test links a one-line file and forces the copy fallback with an injected link; no 126 MB write, under 0.1 s.
-  'stand-in-binary',
-  // DH-1648's store test makes one small offline repository with a linked worktree and starts hb 11 times; it ran in 4.1 s in node --test
-  // solo at load about 10 (with 15 starts), and 5.3 to 5.8 s at load 23, on 2026-12-10.
-  'store',
-  // DH-1649's prune test makes one small offline repository and starts hb 5 times; it ran in 1.2 s in node --test solo on 2026-12-10.
-  'store-prune',
-  'suggestions-split',
-  // DH-997's reporter test feeds the reporter a hand-made event list and calls two functions of this file: no process, no wait; it ran in 0.2 s in node --test solo on 2026-11-19.
-  'suite-agent-guard',
-  // DH-1349's hook test starts the hook about 25 times on small stdin inputs; it ran in 1.4 s in node --test solo on 2026-12-02.
-  'suite-warning',
-  'test-concurrency', 'test-durations-reporter', 'test-proof', 'test-timeout', 'tools-announce',
-  // DH-2175, a send-back DH-2170 named (DH-1737): 742 ms in node --test solo at load 4, 712 ms at load 6.3, on 2026-12-15.
-  'ui-own-runs',
-  // DH-1850: the hb ui font floor and phone-width rules over every view; it ran in 301 ms solo at load 25 on 2026-12-10.
-  'ui-responsive',
-  // DH-2175, a send-back DH-2170 found (DH-2033): 583 ms in node --test solo at load 4, 731 ms at load 9.7, on 2026-12-15.
-  'ui-run-header',
-  // DH-1976: the shared-parts, theme and view-style rules over every hb ui view; they ran in 0.1, 0.1 and 0.3 s solo on 2026-12-12.
-  'ui-shared-parts', 'ui-theme', 'ui-view-styles',
-  'validate',
-  'wordmerge',
-  // DH-1850: the plain first sentence of every workflow description; it ran in 124 ms solo at load 25 on 2026-12-10.
-  'workflow-about-plain',
-  // DH-1819: the workflow description size limit lane 11 nearly crossed (DH-1789); it ran in 0.14 s wall solo at load 2 on 2026-12-10.
+  'agent-guide-commands', 'backlog', 'changed-guide-quick', 'ci-workflow', 'dh-1432-central-files', 'dh-161-coordinator-playbook',
+  'dh-227-guide-discovery', 'dh-624-policy-documentation', 'dh-776-node-policy', 'guide-index', 'guide-links', 'handover-skill',
+  'hb-coordinator', 'model-set-sonnet', 'policy-planted-instructions', 'readme-start', 'reproduction-rule', 'shipped-text',
+  'situation-skills', 'skill-text', 'ui-responsive', 'ui-shared-parts', 'ui-theme', 'ui-view-styles', 'workflow-about-plain',
   'workflow-about-shipped', 'workflow-routing',
-  // DH-2674's upgrade cases use a stand-in engine and a stubbed fetch; 9.2 s in node --test at load 39 on 2026-12-23.
-  'upgrade-engine',
 ];
 export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
 
@@ -208,31 +112,6 @@ export function coverageStart(coverage) {
   fs.writeFileSync(coverage.pending, '');
 }
 
-// While a coverage run goes on: Node copies NODE_V8_COVERAGE into every child, even one started with a scrubbed environment,
-// and a child that narrowed its umask (test/dh-249-delegation.test.mjs uses 0o777) writes a raw coverage file nobody can read;
-// Node then drops the whole report (2026-12-19). Each file in the test process's node-coverage-* folder under tmp is made
-// readable as it appears. onFix gets each path made readable. Returns the stop function.
-export function keepCoverageReadable(tmp, onFix = () => {}) {
-  const watchers = [], seen = new Set();
-  const fix = (file) => {
-    try { fs.accessSync(file, fs.constants.R_OK); } catch {
-      try { fs.chmodSync(file, 0o600); onFix(file); } catch { /* gone, or not ours: Node names it in its warning */ }
-    }
-  };
-  const watch = (dir, onName) => {
-    try { watchers.push(fs.watch(dir, (_, name) => name && onName(String(name))).on('error', () => {})); } catch { /* the folder went */ }
-  };
-  watch(tmp, (name) => {
-    if (!name.startsWith('node-coverage-') || seen.has(name)) return;
-    seen.add(name);
-    const dir = path.join(tmp, name);
-    watch(dir, (file) => fix(path.join(dir, file)));
-    // Files written before the folder's own watch began.
-    try { for (const file of fs.readdirSync(dir)) fix(path.join(dir, file)); } catch { /* the folder went */ }
-  });
-  return () => { for (const w of watchers) w.close(); };
-}
-
 // Even without a coverage event, the empty pending file tells the lane the day was spent.
 export function coverageSettle(coverage, destination, passed) {
   if (!passed || !fs.existsSync(coverage.pending)) return;
@@ -263,7 +142,8 @@ const TEXT_READERS = [
   // DH-1854: guide-index checks each topic page's opening summary.
   [/^docs\/(?:guide\.md|guide\/[^/]+\.md)$/, 'backlog-landed backlog-settings-owner backlog-skeleton deepseek dh-29-guide ' +
     'dh-509-workflow-skill-component dh-776-node-policy dh-787-required-fields dh-996-backlog-thinning ' +
-    'guide-architecture guide-index guide-links guide-text model-sets models no-harness-guidance platform-support suggestions uninstall-records'],
+    'guide-architecture guide-index guide-links guide-text model-sets models no-harness-guidance platform-support suggestions uninstall-records ' +
+    'archon-gitconfig archon-gitconfig-stale dh-74-backlog-skill groom-split-state hb-archon run-reused-skills'],
   // DH-1703: backlog-documents refuses lines in the documents components/backlog/lib/documents.mjs copies.
   [/^(?:README\.md|docs\/(?:guide|workflows|backlog|testing|capabilities|evidence|agent-guide|decision-record)\.md|docs\/guide\/[a-z0-9-]+\.md)$/, 'backlog-documents'],
   // guide-architecture also compares the diagram with the component and workflow directory names.
@@ -284,17 +164,19 @@ const TEXT_READERS = [
   // hornbook-text checks the legacy state/store spelling in these docs and in shipped text families.
   [/^(?:README|docs\/(?:guide|agent-guide|readme-reference|workflows|testing|capabilities|findings)|docs\/guide\/(?:checks|customising|getting-started|landing|maintainers|models|overview|parallel|roles|runs|tasks|uninstall|updating))\.md$/, 'hornbook-text'],
   [/^(?:components|profiles)\/.+\.(?:md|ya?ml|json)$/i, 'hornbook-text'],
-  [/^components\/workflows\/([^/.]+)\/\1\.yaml$/, 'rule-contexts workflow-about workflow-about-shipped workflow-schema-validation archon-workflows-020 dh-29-guide'],
+  [/^components\/workflows\/([^/.]+)\/\1\.yaml$/, 'rule-contexts workflow-about workflow-about-shipped workflow-schema-validation archon-workflows-020 dh-29-guide effort-hint'],
   ['README.md', 'model-sets platform-support readme-quickstart readme-shape site step-cap trial-fixture uninstall-records'],
   // DH-1536: the README's former feature list, whose hb ui item two tests read, and whose links readme-shape checks.
   [/^docs\/guide(?:\.md|\/features\.md)$/, 'readme-shape'],
   ['docs/guide/features.md', 'dh-1293-doc-lines ui-connections'],
   ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-1293-doc-lines dh-29-guide dh-509-workflow-skill-component ' +
     'dh-776-node-policy dh-787-required-fields dh-965-personal-instructions dh-996-backlog-thinning ' +
-    'model-sets models no-harness-guidance step-cap suggestions uninstall-records'],
-  ['docs/workflows.md', 'dh-787-required-fields dh-996-backlog-thinning integrate-runs model-sets models step-cap suggestions'],
+    'model-sets models no-harness-guidance step-cap suggestions uninstall-records ' +
+    'archon-gitconfig archon-gitconfig-stale dh-74-backlog-skill groom-split-state hb-archon run-reused-skills'],
+  ['docs/workflows.md', 'dh-787-required-fields dh-996-backlog-thinning groom-split-state integrate-runs model-sets models run-reused-skills step-cap suggestions'],
   ['docs/capabilities.md', 'dh-509-workflow-skill-component dh-776-node-policy dh-965-personal-instructions platform-support step-cap'],
-  ['docs/agent-guide.md', 'dh-29-guide'],
+  ['docs/agent-guide.md', 'dh-29-guide hb-archon outdated'],
+  ['docs/testing.md', 'archon-gitconfig'],
   // DH-2402: skill-condition reads every shipped SKILL.md description through a folder walk, importing none.
   [/^(?:components\/.+\/SKILL\.md|docs\/agent-guide\.md|profiles\/default\/hornbook\.json)$/, 'skill-condition'],
   ['docs/costs.md', 'run-preflight-readiness'],
@@ -305,7 +187,7 @@ const TEXT_READERS = [
   ['docs/guide/runs.md', 'dh-1293-doc-lines step-cap'],
   [/^docs\/guide\/ui-[^/]+\.md$/, 'dh-1293-doc-lines'],
   // DH-1949: these guard tests read every src/ui-*.mjs file through a folder walk or the view registry, importing none directly.
-  [/^src\/ui-[^/]+\.mjs$/, 'ui-shared-parts ui-theme ui-view-styles'],
+  [/^src\/ui-[^/]+\.mjs$/, 'ui-own-runs ui-run-header ui-shared-parts ui-theme ui-view-styles'],
   ['docs/guide/ui-tasks.md', 'ui-connections'],
   ['SECURITY.md', 'dh-1029-security-md'],
   // DH-2656: site reads the publishing workflow and runs the page's own check, importing neither; it also compares the page with the README, above.
@@ -320,7 +202,7 @@ const TEXT_READERS = [
   [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session))\.mjs$/, 'delivery-entry dh-455-cli-identity dh-787-cli-first-run hornbook-store next-step person-name probe promote readme-quickstart release-command run-message run-settled-check trust uninstall-records'],
   // DH-2347: backlog-result-cache and backlog-invariants run or patch the task script through test/backlog-helpers.mjs and
   // import no command module; each caused a landing send-back (DH-2291, DH-2298). Solo 7.5 s and 41 s at load 27 to 30 on 2026-12-18.
-  [/^components\/backlog\/(?:task|commands\/[^/]+)\.mjs$/, 'backlog-invariants backlog-landed backlog-overlap backlog-result-cache backlog-run ' +
+  [/^components\/backlog\/(?:task|commands\/[^/]+)\.mjs$/, 'backlog-invariants backlog-landed backlog-result-cache backlog-run ' +
     'backlog-settings-owner next-step'],
   ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report'],
   [/^components\/(?:authoring|delivery\/skills)\/hb-archon\/SKILL\.md$/, 'dh-776-node-policy'],
@@ -328,17 +210,53 @@ const TEXT_READERS = [
   ['components/delivery/skills/hb-coordinator/SKILL.md', 'backlog-settings-owner dh-996-backlog-thinning start-changes'],
   ['components/delivery/skills/hb-delivery/SKILL.md', 'backlog-settings-owner backlog-skeleton check-reuse'],
   ['components/delivery/skills/hb-delivery/backlog.md', 'backlog-settings-owner dh-996-backlog-thinning'],
-  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-ready-rechecks backlog-skeleton check-reuse dh-1293-doc-lines dh-996-backlog-thinning'],
+  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-ready-rechecks backlog-skeleton check-reuse dh-1293-doc-lines dh-996-backlog-thinning outdated'],
+  [/^components\/delivery\/skills\/hb-delivery\//, 'dh-74-backlog-skill groom-split-state'],
+  ['components/delivery/.claude-plugin/plugin.json', 'dh-74-backlog-skill'],
   ['components/delivery/skills/hb-owner/SKILL.md', 'backlog-settings-owner'],
   ['components/delivery/skills/hb-report/SKILL.md', 'report'],
-  ['components/workflows/.shared/task-fields.md', 'groom-rounds run-suggestions'],
+  ['components/workflows/.shared/task-fields.md', 'groom-rounds groom-split-state run-suggestions'],
   ['components/workflows/.shared/test-writes.cjs', 'dh-1244-check-writes'],
   ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'backlog-builder check-tiers dh-996-backlog-thinning groom-baseline ' +
-    'groom-facts groom-restart groom-rounds groom-settle round-wiring task-size workflow-plugins'],
+    'groom-budget groom-context-pack groom-facts groom-restart groom-rounds groom-settle groom-split-state hb-archon jev-build round-wiring ' +
+    'split-drafts-reach-steps task-size workflow-plugins'],
+  ['components/workflows/hornbook-adjudicate/hornbook-adjudicate.yaml', 'jev-build'],
   ['components/workflows/hornbook-integrate/hornbook-integrate.yaml', 'integrate-workflow'],
   ['components/workflows/hornbook-recheck/hornbook-recheck.yaml', 'recheck'],
-  ['components/workflows/hornbook-task/hornbook-task.yaml', 'backlog-builder check-reuse check-setup check-tiers implement-complete ' +
-    'implement-exhaustion retrospect round-wiring run-suggestions task-size'],
+  ['components/workflows/hornbook-task/hornbook-task.yaml', 'backlog-builder check-reuse check-setup check-tiers hb-archon ' +
+    'implement-complete implement-exhaustion jev-build retrospect review-contract review-range round-wiring run-suggestions task-size test-proof'],
+  // DH-2796: tests that left the quick list and start their program by path, load it through a helper or with import(), or
+  // import it although more than WIDE_MODULE test files do.
+  [/^(?:components\/backlog\/(?:task|(?:commands|lib)\/[^/]+)|test\/backlog-helpers)\.mjs$/, 'adjudicate-task-file-citation backlog-additive ' +
+    'backlog-authority-claimed backlog-candidate-recheck backlog-fetch-window backlog-guard backlog-guard-checkout backlog-history-upgrade ' +
+    'backlog-improvement backlog-manifest backlog-newer-receipt backlog-next-order backlog-optimisation-race backlog-overlap backlog-priority ' +
+    'backlog-ready backlog-record-example backlog-split-parent fast-lane-auto run-answer-criteria'],
+  ['components/workflows/.shared/gate.mjs', 'adjudicate-task-file-citation dh-358-status-failure-not-clean gate-leak-owner ' +
+    'gate-machine-snapshot groom-split-state review-contract split-drafts-reach-steps test-proof'],
+  // DH-2803: the refusal cases start the check supervisor by path; the queue file they import selects them itself.
+  ['components/backlog/lib/heavy-check-run.mjs', 'heavy-check-refusals'],
+  [/^components\/(?:workflows\/\.shared|backlog\/lib)\/leak-owners\.mjs$/, 'gate-leak-owner'],
+  [/^components\/(?:workflows\/\.shared|backlog\/lib)\/wordmerge\.mjs$/, 'wordmerge'],
+  ['components/workflows/.shared/context-pack.mjs', 'groom-context-pack'],
+  ['components/workflows/.shared/sparse.mjs', 'sparse-inputs'],
+  [/^components\/core\/hooks\/(?:suite-warning\.mjs|hooks\.json)$/, 'suite-warning'],
+  [/^bin\/hb[^/]*\.mjs$/, 'dh-849-cli-usage diff doctor-tool-state metrics-costs outdated plugin-prefix pump run-builder runs-report ' +
+    'sessions store store-prune suggestions-split tools-announce'],
+  ['src/runs.mjs', 'runs-report'],
+  [/^src\/(?:doctor|validate)\.mjs$/, 'dh-712-validation-cause outdated'],
+  ['src/build.mjs', 'dh-31-apply'],
+  // The runner and what it or its tests load; then the modules test/runner-copy.mjs copies, which the copies must hold (DH-1754).
+  [/^test\/(?:run-suite|runner-copy|test-root|temp-root|changed-names|ps-stat|process-leaks|stall-dump|stand-in-binary|test-results-reporter|test-durations-reporter)\.mjs$/,
+    'changed-tier-send-backs changed-tier-wide-module isolation npm-test-script process-leaks process-leaks-start-time run-suite-changed ' +
+    'running-suites stall-dump stand-in-binary suite-agent-guard test-concurrency test-durations-reporter test-timeout'],
+  [/^(?:package\.json|src\/(?:util|committed-state|names)\.mjs|components\/backlog\/lib\/(?:process-tree|run-refs|cache|remotes|names)\.mjs)$/,
+    'isolation npm-test-script'],
+  [/^test\/scan\//, 'changed-tier-send-backs'],
+  ['test/fixtures/integrate/fake-archon.cjs', 'integrate-fixture-publication'],
+  ['test/fixtures/legacy-review-workflow.yaml', 'review-contract'],
+  [/^components\/authoring\/hb-archon\//, 'hb-archon'],
+  ['profiles/default/hornbook.json', 'hb-archon plugin-prefix'],
+  ['.gitignore', 'dh-1048-gitignore-keys'],
 ];
 
 const dotFree = (f) => !f.split('/').some((x) => x.startsWith('.') || x === 'node_modules');
@@ -795,7 +713,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else {
     // Node opens a reporter's destination without making its folder; a copy of this runner without the reporter file makes none.
     if (durations && reporters.includes('--test-reporter-destination=' + durations)) fs.mkdirSync(path.dirname(durations), { recursive: true });
-    const unwatch = coverage ? keepCoverageReadable(env.TMPDIR) : () => {};
     const child = spawn(process.execPath, suiteArgs({ cores, active, limit, workers, files: files.length ? files : [PATTERN], reporters }), { stdio: 'inherit', env, windowsHide: true });
     if (held && child.pid !== undefined) {
       try {
@@ -811,7 +728,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       child.once('error', (error) => resolve({ error }));
       child.once('exit', (status) => resolve({ status }));
     });
-    unwatch();
   }
   if (held) removeSuite(held);
   const leaks = await collectLeaks(registry);

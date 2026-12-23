@@ -32,8 +32,13 @@ export function publishStandInState(fs, stateDir, s) {
     fs.writeFileSync(fd, JSON.stringify(s));
     fs.closeSync(fd);
     fd = undefined;
-    fs.renameSync(temp, file);
-    owned = false;
+    // Windows refuses to replace a file another process has open for a moment, so try again for up to 10 seconds.
+    for (const deadline = Date.now() + 10_000; owned;) {
+      try { fs.renameSync(temp, file); owned = false; } catch (e) {
+        if (!['EPERM', 'EACCES', 'EBUSY'].includes(e.code) || Date.now() + 25 > deadline) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      }
+    }
   } finally {
     try { if (fd !== undefined) fs.closeSync(fd); }
     finally { if (owned) fs.rmSync(temp, { force: true }); }

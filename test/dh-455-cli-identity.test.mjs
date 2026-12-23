@@ -92,16 +92,22 @@ test('AC 5: the Windows resolution picks the .cmd shim and quotes an absolute pa
 test('DH-2556: Windows bounds the owned version job including shutdown, with no later PID cleanup', () => {
   const command = 'C:\\tools %TEMP%\\hb.cmd';
   const env = { PATH: path.win32.dirname(command) };
-  const calls = [];
-  const result = cliIdentity(env, 300, {
-    platform: 'win32', systemRoot: 'C:\\Windows', now: () => 1000,
-    runCommand(file, args, options) {
-      calls.push({ file, args, options });
-      if (file.endsWith('where.exe')) return { ok: true, stdout: command };
-      return { ok: false, status: null, error: Object.assign(new Error(), { code: 'ETIMEDOUT' }), stdout: '' };
-    },
-  });
-  assert.deepEqual(result, { state: 'unverified', command });
+  let calls;
+  const probe = (ended) => {
+    calls = [];
+    return cliIdentity(env, 300, {
+      platform: 'win32', systemRoot: 'C:\\Windows', now: () => 1000,
+      runCommand(file, args, options) {
+        calls.push({ file, args, options });
+        if (file.endsWith('where.exe')) return { ok: true, stdout: command };
+        return { ok: false, stdout: '', ...ended };
+      },
+    });
+  };
+  // The helper's own exit code says that the time ran out; 1 stays a command that failed.
+  assert.deepEqual(probe({ status: 1 }), { state: 'unverified', command });
+  assert.deepEqual(probe({ status: 124 }), { state: 'unverified', command, timedOut: true });
+  assert.deepEqual(probe({ status: null, error: Object.assign(new Error(), { code: 'ETIMEDOUT' }) }), { state: 'unverified', command, timedOut: true });
   assert.deepEqual(calls.map(c => path.win32.basename(c.file)), ['where.exe', 'powershell.exe'],
     'timeout must close the owned job instead of killing cmd alone');
   const { args, options } = calls[1];
@@ -112,6 +118,7 @@ test('DH-2556: Windows bounds the owned version job including shutdown, with no 
   assert.deepEqual(JSON.parse(options.input), { args: ['/d', '/s', '/c', '""%HB_CLI%" version"'], deadline: 1300 });
   const script = Buffer.from(args[3], 'base64').toString('utf16le');
   assert.match(script, /if \(\$request.deadline\)\s*\{\s*\$result = \[ReleaseJob\]::Run\(.*\$request.deadline/);
+  assert.match(script, /if \(\$result -in 'timeout', 'unresolved'\) \{ exit 124 \}\s*exit 1\s*\}/);
   assert.match(script, /AssignProcessToJobObject\(guard, Process.GetCurrentProcess\(\).Handle\)/);
   assert.match(script, /0x2000[\s\S]*AssignProcessToJobObject\(job, child.process\)[\s\S]*ResumeThread\(child.thread\)/);
   assert.match(script, /if \(deadline != 0\) return Probe\(job, line, deadline, ready, limits\);/);

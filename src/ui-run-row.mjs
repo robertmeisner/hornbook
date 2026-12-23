@@ -79,12 +79,13 @@ export const taskRunsTable = (project, rows, now) => (rows.length
 // its lead cells, then the other cells muted and joined by " · ", a cell holding only a dash left out; no header and no
 // sideways scroll; line two breaks only between facts, never inside a time or a duration (DH-1899), and an Elapsed cell with
 // a usual-time note may put it under the time (DH-1945; the settled-cell rule stands alone, so a browser without :has()
-// drops only it). Wider, every cell but Title, Step and Reason stays on one line.
+// drops only it). Wider, every cell but Title, Step and Reason stays on one line; :where() gives these exceptions no
+// weight, so a page's own rule for a cell still wins, as the Overview's wrapping outcome does (DH-2760).
 export const RUN_LIST_STYLE = `
 .run-fold:has(>details.run-more:not([open])) tbody.run-rest{display:none}
 details.run-more>summary{margin:8px 0 0}
 table.run-list td.run-step{white-space:normal;overflow-wrap:anywhere}
-@media (min-width:761px){table.run-list td:not(.ov-title):not(.ov-reason):not(.run-step){white-space:nowrap}}
+@media (min-width:761px){table.run-list td:where(:not(.ov-title):not(.ov-reason):not(.run-step)){white-space:nowrap}}
 @media (max-width:760px){
 table.run-list,table.run-list tbody,table.run-list tr{display:block}
 table.run-list thead{display:none}

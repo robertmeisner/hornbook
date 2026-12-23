@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.725.
+Applies to builder 0.12.726.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -315,7 +315,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Two channels](guide/soak.md#two-channels)
   - [The command](guide/soak.md#the-command)
   - [The conditions](guide/soak.md#the-conditions)
-- [`guide/cut.md`](guide/cut.md): `hb cut` prints the exact commands and release notes that tag and publish a soaked release, one that has run enough real work here without trouble, listing the tasks delivered since the last published version. It tags, pushes and publishes nothing.
+- [`guide/cut.md`](guide/cut.md): `hb cut` prints the exact commands and release notes that tag and publish a soaked release, one that has run enough real work here without trouble. It tags, pushes and publishes nothing.
   - [The command](guide/cut.md#the-command)
   - [What it checks](guide/cut.md#what-it-checks)
   - [The notes](guide/cut.md#the-notes)
@@ -454,7 +454,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Verify and unpack](guide/release-archives.md#verify-and-unpack)
   - [Build locally as a maintainer](guide/release-archives.md#build-locally-as-a-maintainer)
     - [Replay the native smoke check](guide/release-archives.md#replay-the-native-smoke-check)
-- [`guide/doctor-version.md`](guide/doctor-version.md): On Windows, `hb doctor` runs `hb version` using the copy of `hb` it finds on `PATH`. The check has five seconds by default, including startup and shutdown. If it stalls, doctor stops the command shell and the worker it started for this check. Other sessions keep running.
+- [`guide/doctor-version.md`](guide/doctor-version.md): `hb doctor` and `hb --version` compare the `hb` your terminal finds first on `PATH` with the one that is running. On Linux, macOS and Windows, an `hb` that `npm install -g` linked to the running hb is recognised by its real path, without starting it, so a busy computer cannot delay the answer.
 - [`guide/ui-run-snapshot.md`](guide/ui-run-snapshot.md): Export recent runs from one Windows or WSL project as JSON without starting the dashboard. Refresh the file locally while keeping logs, paths and credentials on the owning system.
   - [Refresh safely](guide/ui-run-snapshot.md#refresh-safely)
   - [JSON version 1](guide/ui-run-snapshot.md#json-version-1)

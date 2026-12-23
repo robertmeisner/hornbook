@@ -16,6 +16,35 @@ const REPO = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(REPO, 'bin/hb.mjs');
 const tmp = (name) => fs.mkdtempSync(path.join(TEST_TMP, `hb-1126-${name}-`));
 
+// What npm install -g "<builder folder>" leaves on Windows: npm's own hb.cmd (cmd-shim) beside a junction to the builder.
+const NPM_CMD = String.raw`@ECHO off
+GOTO start
+:find_dp0
+SET dp0=%~dp0
+EXIT /b
+:start
+SETLOCAL
+CALL :find_dp0
+
+IF EXIST "%dp0%\node.exe" (
+  SET "_prog=%dp0%\node.exe"
+) ELSE (
+  SET "_prog=node"
+  SET PATHEXT=%PATHEXT:;.JS;=;%
+)
+
+endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\node_modules\hornbook\bin\hb.mjs" %*
+`.replace(/\r?\n/g, '\r\n');
+function npmWindowsInstall(dir) {
+  fs.mkdirSync(path.join(dir, 'node_modules'));
+  fs.symlinkSync(REPO, path.join(dir, 'node_modules', 'hornbook'), 'junction');
+  const shim = path.join(dir, 'hb.cmd');
+  fs.writeFileSync(shim, NPM_CMD);
+  return shim;
+}
+// A computer so busy that every program started runs out of time.
+const outOfTime = () => ({ ok: false, status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }) });
+
 test('Windows tools PATH keeps Git in place and fake commands in scratch', () => {
   const git = tmp('Git bin');
   const system = tmp('system');
@@ -69,9 +98,9 @@ test("--version through npm's link to this builder, first on the PATH, stays sha
   assert.equal(init.status, 0, init.stderr);
   let version;
   if (process.platform === 'win32') {
-    // npm's hb.cmd on Windows runs node with the builder's bin/hb.mjs.
-    const shim = path.join(bin, 'hb.cmd');
-    fs.writeFileSync(shim, `@echo off\r\n"${process.execPath}" "${CLI}" %*\r\n`);
+    const shim = npmWindowsInstall(bin);
+    // npm's hb.cmd takes node from the PATH.
+    env.PATH += path.delimiter + path.dirname(process.execPath);
     const invocation = shimInvocation(env);
     version = spawnSync(invocation.command, ['/d', '/s', '/c', `""${shim}" --version --project "${project}""`], { encoding: 'utf8', env: invocation.env, windowsHide: true, windowsVerbatimArguments: true });
   } else {
@@ -86,6 +115,70 @@ test("--version through npm's link to this builder, first on the PATH, stays sha
   const direct = spawnSync(process.execPath, [CLI, '--version', '--project', project], { encoding: 'utf8', env: directEnv, windowsHide: true });
   assert.equal(direct.status, 0, direct.stderr);
   assert.match(direct.stderr, / \(shared: the hb on the PATH\); this project chose the central hb\n$/);
+});
+
+test("npm's link to this builder is recognised without a start, and any other hb is still asked once", {
+  skip: process.platform === 'win32' && 'POSIX PATH lookup',
+}, () => {
+  const dir = tmp('npm-link');
+  const probe = (name, write) => {
+    const bin = path.join(dir, name);
+    fs.mkdirSync(bin);
+    write(path.join(bin, 'hb'));
+    const starts = [];
+    const cli = cliIdentity({ PATH: bin }, 5000, { platform: 'linux', runCommand(file, args, options) { starts.push([file, args, options.timeout, options.env.HB_VERSION_PROBE]); return outOfTime(); } });
+    return { cli, starts, command: `${bin}/hb` };
+  };
+  const link = probe('link', (hb) => fs.symlinkSync(CLI, hb));
+  assert.deepEqual([link.cli.state, link.starts.length], ['same', 0]);
+  const copy = path.join(dir, 'hb.mjs');
+  fs.copyFileSync(CLI, copy);
+  fs.chmodSync(copy, 0o755);
+  const others = {
+    copy: (hb) => fs.symlinkSync(copy, hb),
+    wrapper: (hb) => fs.writeFileSync(hb, `#!/bin/sh\nexec "${process.execPath}" "${CLI}" "$@"\n`, { mode: 0o755 }),
+  };
+  for (const [name, write] of Object.entries(others)) {
+    const { cli, starts, command } = probe(name, write);
+    assert.deepEqual(cli, { state: 'unverified', command, timedOut: true }, name);
+    assert.deepEqual(starts, [[command, ['version'], 5000, '1']], name);
+  }
+});
+
+test("npm's hb.cmd for this builder is recognised without a start, and an hb.cmd that starts anything else is asked", () => {
+  const dir = tmp('npm-cmd');
+  const shim = npmWindowsInstall(dir);
+  const probe = (text) => {
+    fs.writeFileSync(shim, text);
+    let starts = 0;
+    const cli = cliIdentity({ PATH: dir, PATHEXT: '.COM;.EXE;.BAT;.CMD' }, 5000, {
+      platform: 'win32',
+      systemRoot: 'C:\\Windows',
+      runCommand(file) {
+        if (file.endsWith('where.exe')) return { ok: true, stdout: shim };
+        starts++;
+        return outOfTime();
+      },
+    });
+    return [cli.state, starts];
+  };
+  assert.deepEqual(probe(NPM_CMD), ['same', 0]);
+  const other = {
+    'another file': NPM_CMD.replace('bin\\hb.mjs', 'bin\\other.mjs'),
+    'another package': NPM_CMD.replace('node_modules\\hornbook', 'node_modules\\other'),
+    'an added option': NPM_CMD.replace('hb.mjs" %*', 'hb.mjs" --project C:\\x %*'),
+    'an added setting': NPM_CMD.replace('SETLOCAL', 'SETLOCAL\r\nSET NODE_OPTIONS=--require x'),
+    'a second command': `${NPM_CMD}hb-other\r\n`,
+  };
+  for (const [name, text] of Object.entries(other)) {
+    assert.notEqual(text, NPM_CMD, name);
+    assert.deepEqual(probe(text), ['unverified', 1], name);
+  }
+  // npm's own text, but its node_modules/hornbook is another copy.
+  fs.unlinkSync(path.join(dir, 'node_modules', 'hornbook'));
+  fs.mkdirSync(path.join(dir, 'node_modules', 'hornbook', 'bin'), { recursive: true });
+  fs.copyFileSync(CLI, path.join(dir, 'node_modules', 'hornbook', 'bin', 'hb.mjs'));
+  assert.deepEqual(probe(NPM_CMD), ['unverified', 1]);
 });
 
 test('a by-path version call on Windows ignores a shim in the working directory and accepts the entry point case', {
@@ -118,7 +211,8 @@ test('the Windows PATH probe does not let a shim find node in the working direct
   const result = spawnSync(process.execPath, [CLI, '--version', '--project', project], { cwd: project, encoding: 'utf8', env, windowsHide: true });
   assert.equal(result.status, 0, result.stderr);
   assert.ok(!fs.existsSync(path.join(project, 'node-ran')), 'the node outside PATH ran');
-  assert.match(result.stderr, / \(this project's own clone, run by path\)\n$/);
+  // On a busy computer the shim may also run out of time; both lines say the clone was run by path.
+  assert.match(result.stderr, / \((this project's own clone, run by path|run by path; the hb on the PATH did not answer in time)\)\n$/);
 });
 
 test('the Windows probe passes the working-directory lookup restriction to the shim process', () => {
@@ -227,6 +321,17 @@ test('the origin rule: only a start as this builder\'s bin/hb.mjs reads the PATH
   // A link or shim outside the builder keeps today's report and starts nothing.
   const link = hbOrigin(project, path.join(project, 'bin', 'hb'), { cli: () => { throw new Error('the PATH was read'); } });
   assert.equal(link.kind, 'shared');
+});
+
+test('an hb on the PATH that ran out of time is named as such, not taken for proof of a clone of the project', () => {
+  const project = tmp('late');
+  const by = (cli) => hbOrigin(project, path.join(builderRoot, 'bin', 'hb.mjs'), { cli: () => cli });
+  const late = by({ state: 'unverified', command: '/elsewhere/hb', timedOut: true });
+  assert.equal(late.kind, 'path');
+  assert.equal(originLine(late), `hb from ${builderRoot} (run by path; the hb on the PATH did not answer in time)`);
+  for (const state of ['absent', 'different', 'unverified']) {
+    assert.equal(originLine(by({ state })), `hb from ${builderRoot} (this project's own clone, run by path)`, state);
+  }
 });
 
 test('a project that pins hb in package.json warns an hb run by path to run its own', () => {

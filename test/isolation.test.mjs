@@ -150,6 +150,13 @@ test('isolatedEnv gives a new repository the hooks and info folders and none of 
   for (const d of ['hooks', 'info']) assert.deepEqual(fs.readdirSync(path.join(env.GIT_TEMPLATE_DIR, d)), []);
 });
 
+test('git in a test refuses an https address at once', () => {
+  const env = { ...isolatedEnv(process.env, fs.mkdtempSync(path.join(TEST_TMP, 'iso-https-'))), LC_ALL: 'C' };
+  const res = spawnSync('git', ['ls-remote', 'https://example.invalid/x.git'], { env, encoding: 'utf8', windowsHide: true });
+  assert.match(res.stderr, /transport 'https' not allowed/);
+  assert.equal(res.status, 128);
+});
+
 test('isolatedEnv removes the launching shell\'s hb, Claude and provider variables and keeps the suite\'s HB_TEST_* protocol (DH-1183)', () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'iso-launcher-'));
   const env = isolatedEnv({
@@ -192,7 +199,7 @@ test('the process runs isolated', () => {
   assert.equal(process.env.HB_OLD_NAMES_NOTICED, '1');
   assert.equal(process.env.HB_STILL_WORKING_MS, '86400000');
   const global = spawnSync('git', ['config', '--global', '--includes', '--list'], { encoding: 'utf8', windowsHide: true });
-  assert.equal(global.stdout, 'maintenance.auto=false\\ngc.auto=0\\n', 'only maintenance and gc are off (DH-2395)');
+  assert.equal(global.stdout, 'maintenance.auto=false\\ngc.auto=0\\nprotocol.https.allow=never\\n', 'only maintenance, gc and https are off (DH-2395, DH-2811)');
   for (const k of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'HB_HOME']) assert.deepEqual(fs.readdirSync(process.env[k]), [], k);
   assert.equal(path.dirname(process.env.HOME), path.dirname(process.env.GIT_CONFIG_GLOBAL));
   assert.equal(path.dirname(path.dirname(process.env.HOME)), process.env.HB_TEST_TMP);

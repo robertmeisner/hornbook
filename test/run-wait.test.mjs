@@ -264,6 +264,80 @@ beforeEach(() => {
     assert.match(log.lines[0], / running; UNSUPERVISED/);
   });
 
+  // DH-2731: each question to Archon starts its whole program, so a log that has not grown stands for the last answer.
+  const quietLog = (t) => {
+    const file = path.join(root, 'logs', UUID + '.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '{"type":"step"}\n');
+    t.after(() => fs.rmSync(file, { force: true }));
+    return file;
+  };
+
+  test('a wait asks Archon again only when the run log has grown', async (t) => {
+    const file = quietLog(t);
+    const asked = [];
+    const onPause = () => {
+      asked.push(calls('get').length);
+      if (asked.length !== 11) return;
+      runs([run('completed')]);
+      fs.appendFileSync(file, '{"type":"workflow_complete"}\n');
+    };
+    const r = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet, onPause });
+    assert.ok(asked[10] - asked[0] <= 2, `questions at each look: ${asked.join(', ')}`);
+    assert.equal(asked.length, 11, 'the wait ends at the look after the last line');
+    assert.equal(r.status, 'completed');
+  });
+
+  test('a quiet log does not hide that the owner process has gone', async (t) => {
+    quietLog(t);
+    runs([run('running', { metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID } } })]);
+    const kill = process.kill;
+    let ownerLives = true;
+    t.mock.method(process, 'kill', (pid, signal) => (pid === DEAD_PID && ownerLives ? true : kill(pid, signal)));
+    let looks = 0;
+    const onPause = () => { if (++looks === 6) ownerLives = false; };
+    const r = await waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, ...quiet, onPause });
+    assert.equal(r.verdict, 'stale');
+    assert.equal(looks, 6, 'the next look sees it');
+  });
+
+  test('the last answer holds for a quiet log of a running run, and for less than two minutes', async (t) => {
+    const { statusAsker } = await import('../src/archon.mjs');
+    assert.equal(typeof statusAsker, 'function', 'the shared helper exists');
+    const file = quietLog(t);
+    const grow = () => fs.appendFileSync(file, '{"type":"step"}\n');
+    let now = 0;
+    // Looks every 15 seconds; each look tells whether it asked Archon.
+    const looks = async (count, answer, { status = statusAsker({ clock: () => now }), id = UUID } = {}) => {
+      const asked = [];
+      for (let i = 0; i < count; i++, now += 15000) {
+        let question = 0;
+        assert.equal(await status(id, () => { question++; return answer; }), answer);
+        asked.push(question);
+      }
+      return asked;
+    };
+    const status = statusAsker({ clock: () => now });
+    const going = run('running', { transcript_path: file });
+    // The first answer names the log; two questions at one size later it holds until it is two minutes old.
+    assert.deepEqual(await looks(12, going, { status }), [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0]);
+    grow();
+    assert.deepEqual(await looks(4, going, { status }), [1, 1, 0, 0], 'a grown log is asked about, and once more');
+    assert.deepEqual(await looks(1, going, { status, id: 'another-run' }), [1], 'an answer never stands for another run');
+    const every = [1, 1, 1, 1, 1];
+    for (const [what, answer] of [
+      ['a paused run', { ...going, status: 'paused' }],
+      ['a missing log', { ...going, transcript_path: path.join(root, 'logs/none.jsonl') }],
+      ['an answer without a log', run('running')],
+      ['a failed answer', null],
+      ['an owner that has gone', { ...going, metadata: { execution_owner: { host: os.hostname(), pid: DEAD_PID } } }],
+    ]) assert.deepEqual(await looks(5, answer), every, what);
+    // The supervisor asks without blocking: the size is the one from before the question, so a line written during it counts.
+    const late = statusAsker({ clock: () => now });
+    for (let i = 0; i < 3; i++) await late(UUID, async () => { if (i === 2) grow(); return going; });
+    assert.deepEqual(await looks(3, going, { status: late }), [1, 1, 0], 'a line written during a question');
+  });
+
   test('progress lines come while the run goes, then the run is recorded as --check does', async () => {
     const log = progress();
     const wait = waitRun(p, UUID, 'claude:wait', { signals: new EventEmitter(), ...FAST, say: log.say });

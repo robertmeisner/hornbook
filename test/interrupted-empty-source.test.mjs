@@ -31,7 +31,7 @@ function fixture() {
   write('artifacts/provenance.json', provenance);
   for (const file of ['implement-status.json', 'message.md', 'progress.md', 'run-input.json', 'task-context.json']) write(`artifacts/${file}`, {});
   const select = () => stoppedContinuation(project, { id: 'DH-1', version, claim, decisions: [] });
-  return { project, artifacts, record, rows, journal, write, select };
+  return { project, artifacts, proof, record, rows, journal, write, select };
 }
 
 test('interrupted source with no implement output', () => {
@@ -63,9 +63,8 @@ test('other missing evidence still refuses', () => {
 });
 
 // deliver() with injected dependencies, after fixture() in test/delivery-entry.test.mjs: a claimed IMPLEMENTING task
-// claimed again after its only source run, the run of the cases above.
-test('deliver starts a new build', async () => {
-  const f = fixture();
+// claimed again after its only source run, the run of the cases above. Archon lists the given run details.
+function delivery(f, details = []) {
   const calls = [], resumed = [];
   let stage = 'IMPLEMENTING';
   const deps = {
@@ -76,7 +75,12 @@ test('deliver starts a new build', async () => {
       if (args[0] === 'history') return { ledger: 'l', history: [] };
       return { ledger: 'l', version, stage, fastLane: null, claim, open: { task: [], code: [] }, children: [] };
     },
-    runs: () => ({ runs: [], total: 0 }),
+    runs: (_project, [, command, id]) => {
+      if (command === 'runs') return { runs: details, total: details.length };
+      const detail = details.find((d) => d.id === id);
+      if (command !== 'get' || !detail) throw new Error(`no answer for ${command} ${id}`);
+      return detail;
+    },
     readJournals: () => [],
     readReceipt: () => { throw new Error('no receipt'); },
     resume: async (_project, id) => { resumed.push(id); throw new Error('the interrupted run is not resumed'); },
@@ -87,8 +91,64 @@ test('deliver starts a new build', async () => {
       return { verdict: 'passed', recorded: { delivery: { outcome: 'pushed' } } };
     },
   };
-  const result = await deliver(f.project, 'DH-1', 'codex:worker', deps);
-  assert.deepEqual(calls, ['hornbook-task'], JSON.stringify(result));
-  assert.deepEqual(resumed, []);
+  return { calls, resumed, deliver: () => deliver(f.project, 'DH-1', 'codex:worker', deps) };
+}
+
+test('deliver starts a new build', async () => {
+  const d = delivery(fixture());
+  const result = await d.deliver();
+  assert.deepEqual(d.calls, ['hornbook-task'], JSON.stringify(result));
+  assert.deepEqual(d.resumed, []);
   assert.equal(result.outcome, 'admission-required', result.reason);
+});
+
+// DH-2646 (issue #338): Archon ended a run at launch, so no step ran and no run record was written. An unbound one is
+// known from Archon's list only.
+const unstarted = '00000000-0000-4000-8000-000000002646';
+function failedStart(f, { reason = 'launch_failed', bound = true } = {}) {
+  const artifacts = path.join(f.project, 'artifacts/runs', unstarted);
+  if (bound) f.rows.push({ run: unstarted, workflow: 'hornbook-task', artifacts, deliveryLaunch: { ...f.proof, claimReceipt: claim.receipt } });
+  f.journal();
+  return { artifacts, detail: { id: unstarted, workflow_name: 'hornbook-task', status: 'failed', user_message: f.record.provenance.task,
+    transcript_path: path.join(f.project, 'logs', `${unstarted}.jsonl`), metadata: { stop_reason: { reason } } } };
+}
+const withoutRuns = () => { const f = fixture(); f.rows.length = 0; return f; };
+
+test('deliver starts a new build after a start that failed before its first step', async () => {
+  for (const bound of [true, false]) {
+    const f = withoutRuns();
+    const d = delivery(f, [failedStart(f, { bound }).detail]);
+    const result = await d.deliver();
+    assert.deepEqual(d.calls, ['hornbook-task'], JSON.stringify(result));
+    assert.equal(result.outcome, 'admission-required', result.reason);
+  }
+});
+
+test('deliver still stops for a run that worked and lost its record', async () => {
+  const lost = withoutRuns(), resumed = withoutRuns();
+  const start = failedStart(resumed);
+  fs.mkdirSync(start.artifacts, { recursive: true });
+  fs.writeFileSync(path.join(start.artifacts, 'provenance.json'), '{}');
+  for (const [f, detail] of [[lost, failedStart(lost, { reason: 'step_failed' }).detail], [resumed, start.detail]]) {
+    const d = delivery(f, [detail]);
+    const result = await d.deliver();
+    assert.deepEqual(d.calls, []);
+    assert.match(result.reason, /the latest source has no usable run record/);
+  }
+});
+
+test('deliver still stops for an older open question before a start that failed', async () => {
+  const f = fixture(), question = 'coordinator: decide';
+  f.record.verdict = 'blocked';
+  f.write('artifacts/run-record.json', f.record);
+  f.rows.pop();
+  f.proof.claimReceipt = claim.receipt;
+  f.write('artifacts/implement-diagnostic.json', { blocked: true });
+  f.write('artifacts/implement-stop.json', { remaining: [question], coordinatorItems: [question] });
+  f.write('.harness/active.json', { release: 'next' });
+  const d = delivery(f, [failedStart(f).detail]);
+  const result = await d.deliver();
+  assert.deepEqual(d.calls, []);
+  assert.match(result.reason, /unanswered coordinator items: coordinator: decide/);
+  assert.deepEqual(result.runs, [run]);
 });

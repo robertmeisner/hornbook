@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
-import { ChildProcess } from 'node:child_process';
+import { ChildProcess, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { fixture } from './launch-fixture.mjs';
@@ -161,6 +162,45 @@ test('saved attempt', async t => {
   } });
   release();
   assert.equal(fs.existsSync(retry.file), false);
+});
+
+// DH-2646 (issue #338): Archon ended the run before any process claimed it, and its ID never reached the launch log.
+test('a start that ended before its first step frees the task', async t => {
+  const { p, f } = fixture(t, 0);
+  const task = 'DH-1', workflow = 'hornbook-task';
+  const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+  t.after(() => child.kill());
+  await once(child, 'spawn');
+  const attempt = beginTaskAttempt(p, task, workflow, task, [], f('log'));
+  handoffTaskAttempt(attempt, child.pid, true);
+  const saved = fs.readFileSync(attempt.file);
+  const row = { id: randomUUID(), user_message: task, workflow_name: workflow, status: 'failed', metadata: { stop_reason: { reason: 'launch_failed' } } };
+  const resolve = rows => resolveTaskLaunch(p, task, 'codex:w1', () => rows);
+  const refused = (rows, why) => {
+    assert.match(resolve(rows).pending ?? '', /may still register/, why);
+    assert.ok(fs.existsSync(attempt.file), why);
+  };
+  refused([row], 'the launch process still runs');
+  child.stdin.end();
+  await once(child, 'exit');
+  const other = { ...row, id: randomUUID() };
+  refused([row, other], 'two runs carry the message');
+  refused([{ ...row, status: 'running' }], 'the run has not ended');
+  refused([{ ...row, metadata: { execution_owner: { host: os.hostname(), pid: child.pid + 1 } } }], 'another process claimed the run');
+  refused([{ ...row, metadata: undefined }], 'the listing does not say whether a process claimed the run');
+  refused([{ ...row, attributionUnknown: true }], 'the run may belong to another project');
+  refused([row, { ...other, user_message: null, status: 'running', possibleConflict: true }], 'an active run of an unknown task');
+  fs.writeFileSync(attempt.log, `logs/${other.id}.jsonl`);
+  refused([row], 'the log names another run');
+  fs.rmSync(attempt.log);
+  const state = resolve([row]);
+  assert.equal(state.pending, undefined);
+  assert.equal(state.row.id, row.id);
+  assert.equal(fs.existsSync(attempt.file), false);
+  // The delivery of another task meets the same saved attempt.
+  fs.writeFileSync(attempt.file, saved);
+  takeTaskLaunchLock(p, 'DH-2', 'codex:w1', 'delivery', { remainingMs: () => 30000, read: () => ({ runs: [row], total: 1 }) })();
+  assert.equal(fs.existsSync(attempt.file), false);
 });
 
 test('a corrected launch is one delivery attempt', () => {

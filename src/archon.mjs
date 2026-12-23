@@ -3674,9 +3674,10 @@ export async function runWorkflow(project, workflow, message, { branch, noWorktr
       };
       // The spend of the run's finished steps, read while it goes; the first limit reached cancels it in Archon.
       // The reason goes to runs.jsonl first, so the verdict (and hb run --check) reads it from there.
+      const status = statusAsker();
       const poll = () => {
         if (stop || limited || exited() || !runId) return;
-        const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], queryTimeout, plain);
+        const detail = status(runId, () => archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], queryTimeout, plain));
         // A quota pause is recorded while Archon's process waits for the reset, once per pause (DH-1172).
         quota.watch(runId, detail, { failed: false });
         // A run that has just ended is left to the final check, so a finished run is never cancelled.
@@ -5128,6 +5129,29 @@ export function logTail(file, bytes = 262144) {
   } finally { fs.closeSync(fd); }
 }
 
+// Every question to Archon starts its whole program, so a watcher keeps the last answer while nothing can have changed
+// (DH-2731): the run was running, its owner still lives, its log has the size it had before each of the last two
+// questions, and the answer is under two minutes old. The second question is there because Archon may write the log line
+// a moment before its own record. `ask` may answer at once or with a promise; the size is taken before it is called.
+const HOLD_MS = 2 * 60000;
+export function statusAsker({ clock = () => performance.now() } = {}) {
+  let last = null;
+  const logSize = (file) => {
+    try { return typeof file === 'string' && path.isAbsolute(file) ? fs.statSync(file).size : null; } catch { return null; }
+  };
+  return (runId, ask) => {
+    if (last?.runId !== runId) last = null;
+    const size = logSize(last?.detail?.transcript_path);
+    const at = clock();
+    if (size !== null && size === last.size && size === last.earlier && last.detail.status === 'running'
+      && at - last.at < HOLD_MS && !ownerGone(last.detail)) return last.detail;
+    const earlier = last?.size ?? null;
+    const keep = (detail) => { last = { runId, detail, at, size, earlier }; return detail; };
+    const answer = ask();
+    return answer instanceof Promise ? answer.then(keep) : keep(answer);
+  };
+}
+
 // The time of the last `<kind> <token> <time>` line in a supervisor's log, or null. Lines of other tokens never match.
 export function lastStamp(text, kind, token) {
   let last = null;
@@ -5250,9 +5274,10 @@ async function waitRunBody(project, runId, actor, { signals = process, readMs = 
       return type === 'workflow_complete' || type === 'workflow_error';
     } catch { return false; } // An unreadable or incomplete log leaves the regular poll in charge.
   }
+  const ask = statusAsker({ clock });
   for (;;) {
     const started = performance.now();
-    const detail = archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], readMs, plain);
+    const detail = ask(runId, () => archonTry(bin, project, ['workflow', 'get', runId, '--verbose', '--json'], readMs, plain));
     const took = performance.now() - started;
     const status = detail?.status ?? null;
     if (stop) return interrupted(status);

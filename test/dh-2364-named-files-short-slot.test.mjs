@@ -146,8 +146,11 @@ test('stays open', async () => {
     new Promise((resolve) => { connected = () => { if (open.length >= n) resolve(); }; connected(); }),
     ...live.map((r) => r.done.then(({ status, output }) => assert.fail(`a run ended (${status}) before ${n} were open: ${output}`))),
   ]);
-  for (let i = 0; i < places; i++) runs.push(run(f, 1, WAITING));
-  await openRuns(places, runs);
+  // One after another: runs that arrive together stand in line behind each other for a moment even while places are free.
+  for (let i = 0; i < places; i++) {
+    runs.push(run(f, 1, WAITING));
+    await openRuns(i + 1, runs);
+  }
   assert.deepEqual(slotFiles(f.slots), [], 'the named runs take no slot');
 
   const extra = run(f, 1);

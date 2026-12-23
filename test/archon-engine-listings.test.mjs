@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { allRunsListing, engineListings, forgetSavedListing, otherEngineTaskRows, startRunsListing } from '../src/archon.mjs';
+import { allRunsListing, engineListings, forgetSavedListing, otherEngineTaskRows, runMarks, startRunsListing } from '../src/archon.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { HARNESS_GITIGNORE, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -301,6 +301,20 @@ test('an empty log beside the database asks nothing, and a log that holds someth
     allRunsListing(f.project);
     assert.equal(both(), process.platform === 'win32' ? 5 : 0);
   } finally { f.restore(); }
+});
+
+test('on Windows a log that holds something leaves a home without marks, so no saved list answers for it', () => {
+  const home = fs.mkdtempSync(path.join(TEST_TMP, 'run-marks-'));
+  try {
+    const names = (platform) => runMarks(home, platform)?.map(([name]) => name);
+    assert.deepEqual(names('win32'), []);
+    put(path.join(home, 'archon.db'), 'data');
+    put(path.join(home, 'archon.db-wal'), '');
+    assert.deepEqual(names('win32'), ['archon.db']);
+    put(path.join(home, 'archon.db-wal'), 'log');
+    assert.equal(runMarks(home, 'win32'), null);
+    assert.deepEqual(names('linux'), ['archon.db', 'archon.db-wal']);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
 test('a run that goes on in an older home shows as running at once, whichever way its database or log changed', () => {

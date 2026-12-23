@@ -13,6 +13,7 @@ import { clone, commitOnTaskBranch, fixtures, gate, git, importCommits, ledgerTi
 const WINDOW = { HB_FETCH_WINDOW: '30' };
 const history = (project, id, env = WINDOW) => task(project, ['history', '--task', id, '--json'], { env }).history;
 const pathChanges = (project, id, env = WINDOW) => history(project, id, env).filter((r) => r.type === 'path-change');
+const drafts = (project, id) => history(project, id).filter((r) => r.type === 'draft');
 const receiptOf = (project, file) => JSON.parse(git(project, 'show', `origin/hb/backlog:${file}`));
 const snapshotOf = (project, version) => JSON.parse(git(project, 'show', `origin/hb/backlog:versions/${version}.json`));
 const status = (project, id, env = WINDOW) => task(project, ['status', id, '--json'], { env });
@@ -49,20 +50,18 @@ function ledgerState(tasks) {
   git(p.project, 'fetch', '-q', 'origin');
   return p;
 }
-// A READY task with the fast lane selected, as set, fast-lane and ready write it.
+// A READY task on the fast lane as an older release filed it: complete from the start, so no draft and no grill receipt.
 function fastLaneReady() {
   const p = fixtures.tasks(0);
   const text = renderTask(taskMeta('DH-1', { status: 'READY' }), STATE_SECTIONS);
   const V = taskVersion(parseTask(text));
   const at = new Date().toISOString();
-  const actor = (id, session = 'unknown') => ({ kind: id.startsWith('human:') ? 'human' : 'agent', id, host: id.split(':')[0], model: 'unknown', session });
-  const data = (type, who, role, fields) => JSON.stringify({ task: 'DH-1', type, at, actor: actor(who, who === 'codex:rev' ? 'r' : 'unknown'), role, harness: { release: 'unknown', scriptHash: 'test' }, ...fields });
+  const actor = (id) => ({ kind: id.startsWith('human:') ? 'human' : 'agent', id, host: id.split(':')[0], model: 'unknown', session: 'unknown' });
+  const data = (type, who, role, fields) => JSON.stringify({ task: 'DH-1', type, at, actor: actor(who), role, harness: { release: 'unknown', scriptHash: 'test' }, ...fields });
   const files = {
     [`tasks/${taskFileName('DH-1', 'Task 1')}`]: text,
     [`versions/${V}.json`]: JSON.stringify({ version: V, values: normativeValues(parseTask(text)) }),
     'hb.json': JSON.stringify({ leaseHours: 24, staleDays: 14, maxRunChars: 40000, integration: 'main', fastLane: { enabled: true } }),
-    'receipts/DH-1/00-draft.json': data('draft', 'claude:coord', 'drafter', { taskVersion: V }),
-    'receipts/DH-1/01-grill.json': data('grill', 'codex:rev', 'reviewer', { taskVersion: V, findings: [] }),
     'receipts/DH-1/02-po.json': data('po-decision', 'human:robert', 'po', { taskVersion: V, outcome: 'approve', channel: 'chat: approved' }),
     'receipts/DH-1/03-fast-lane.json': data('fast-lane', 'claude:coord', 'coordinator', { taskVersion: V, attestation: 'observable' }),
   };
@@ -166,6 +165,39 @@ describe('backlog path changes', () => {
     assert.equal(claimed.fastLane.selected, true);
     assert.deepEqual(claimOf(project, 'DH-1').paths, ['src/fast-b.mjs']);
     assert.equal(pathChanges(project, 'DH-1').length, 2);
+    assert.equal(drafts(project, 'DH-1').length, 0);
+  });
+
+  test('a fast-lane task without a draft record keeps its approval and claim when only a role changes', () => {
+    const { project } = fastLaneReady();
+    task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+    const file = taskPath(project, 'DH-1');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^implementer:.*$/m, "implementer: 'codex:w1'"));
+    task(project, ['save', 'DH-1'], { as: 'claude:coord' });
+    const after = status(project, 'DH-1');
+    assert.equal(after.stage, 'IMPLEMENTING');
+    assert.equal(after.fastLane.selected, true);
+    assert.equal(claimOf(project, 'DH-1').by, 'codex:w1');
+    assert.equal(drafts(project, 'DH-1').length, 0);
+    assert.equal(history(project, 'DH-1').filter((r) => r.type === 'role-change').length, 1);
+  });
+
+  test('a closed task without a draft record still gets the ordinary draft when only a role changes', () => {
+    const { project } = fastLaneReady();
+    task(project, ['close', 'DH-1', '--kind', 'declined', '--reason', 'Not needed'], { as: 'human:robert' });
+    const file = taskPath(project, 'DH-1');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^implementer:.*$/m, "implementer: 'codex:w1'"));
+    task(project, ['save', 'DH-1'], { as: 'claude:coord' });
+    assert.equal(status(project, 'DH-1').stage, 'CLOSED');
+    assert.deepEqual(history(project, 'DH-1').map((r) => r.type).filter((t) => t === 'draft' || t === 'role-change'), ['draft']);
+  });
+
+  test('an idea is refused as an idea, and nothing is written', () => {
+    const { project, remote } = fixtures.tasks(0);
+    task(project, ['new', 'An idea'], { as: 'claude:coord' });
+    const tip = ledgerTip(remote);
+    assert.equal(refused(project, ['paths', 'DH-1', 'src/x.mjs'], { as: 'claude:coord' }), 'task: DH-1 is IDEA; groom it before changing its paths\n');
+    assert.equal(ledgerTip(remote), tip);
   });
 
   test('a migrated READY task keeps its imported stage and admission through a path change', () => {
@@ -208,6 +240,8 @@ describe('backlog path changes', () => {
     const again = task(project, ['fast-lane-diff', 'DH-1', '--json']).digest;
     task(project, ['fast-lane-diff', 'DH-1', '--attest', 'eligible', '--digest', again], { as: 'human:robert' });
     assert.equal(status(project, 'DH-1').fastLane.eligible, true);
+    assert.equal(pathChanges(project, 'DH-1').length, 1);
+    assert.equal(drafts(project, 'DH-1').length, 0);
   });
 
   test('a claimed task keeps its claim across repeated changes, and the claim reports the new path snapshot', () => {

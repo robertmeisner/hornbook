@@ -39,9 +39,10 @@ const PATTERN = 'test/**/*.test.mjs';
 export const SCANS = ['hornbook-task-no-push', 'implement-fix-prompts', 'windows-hidden', 'workflows-doc'].map((name) => `test/${name}.test.mjs`);
 
 // Every run gets the limit right after --test; several runs add the cap, then any reporters, before the files: the named ones, or the pattern.
-export function suiteArgs({ cores, active, limit, workers, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN], reporters = [] }) {
+// part, such as 2/5, runs every fifth test file from the second on: Node sorts the files, so each falls into exactly one part (DH-2754).
+export function suiteArgs({ cores, active, limit, workers, timeoutMs = TEST_TIMEOUT_MS, files = [PATTERN], reporters = [], part }) {
   const cap = testConcurrency({ cores, active, limit, workers });
-  return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...reporters, ...files];
+  return ['--test', `--test-timeout=${timeoutMs}`, ...(cap === null ? [] : [`--test-concurrency=${cap}`]), ...(part ? [`--test-shard=${part}`] : []), ...reporters, ...files];
 }
 
 // The quick tier (DH-824): the four scans, the names below and the files of test/scan/, so a groom or an implement check runs
@@ -131,6 +132,7 @@ export function durationsFile({ env, args, root, now, pid }) {
 const FORM = 'npm test -- test/<file>.test.mjs';
 const QUICK_OPTION = '--quick';
 const CHANGED_OPTION = '--changed';
+const PART_OPTION = '--part=';
 const CHANGED_FILES = 'changed test files, direct importers of changed source modules and affected text readers';
 const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: `the quick tier plus ${CHANGED_FILES}` };
 
@@ -410,6 +412,10 @@ export function argumentProblem(args) {
   const tier = Object.keys(TIERS).find((o) => args.includes(o));
   if (tier && args.length > 1) return `npm test did not run: ${tier} runs ${TIERS[tier]} alone and takes no other argument. Name test files like this: ${FORM}`;
   if (tier) return null;
+  if (args.some((a) => a.startsWith(PART_OPTION))) {
+    const [, i, n] = args.length === 1 ? /^--part=([1-9]\d*)\/([1-9]\d*)$/.exec(args[0]) ?? [] : [];
+    return Number(i) <= Number(n) ? null : 'npm test did not run: --part=<i>/<n> runs part i of the whole suite in n parts, i from 1 to n, and takes no other argument, for example: npm test -- --part=2/5';
+  }
   const option = args.find((a) => a.startsWith('-'));
   if (option !== undefined) return `npm test takes test files only: ${option} is an option, and none is passed on. Name test files like this: ${FORM}`;
   // An extended glob can sit in a folder part too, so a path holding any of these characters anywhere is refused.
@@ -584,7 +590,10 @@ function realHome() {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // npm test -- test/<file>.test.mjs runs only the files it names (DH-364); with no argument it runs the whole suite.
-  const args = process.argv.slice(2);
+  const given = process.argv.slice(2);
+  // --part=<i>/<n> is a whole-suite run in everything but the files its main start takes (DH-2754).
+  const part = given.find((a) => a.startsWith(PART_OPTION))?.slice(PART_OPTION.length);
+  const args = part === undefined ? given : [];
   const quick = args[0] === QUICK_OPTION;
   // --changed: the quick tier (unless it already passed on this tree), changed test files, direct importers of changed
   // source modules and mapped text readers, or the whole suite when the base or diff is unusable or the whole union
@@ -606,7 +615,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
   }
   const files = quick ? quickFiles(process.cwd()) : selection === undefined ? args : ranWholeSuite(selection) ? [] : selection.union;
-  const problem = argumentProblem(args);
+  const problem = argumentProblem(given);
   // The tree is the base's own last proven result and its quick tier already passed: there is nothing to run, and the
   // whole-suite pattern must not stand in for an empty changed run (DH-1239).
   if (!problem && selection && !selection.capped && !files.length) {
@@ -711,7 +720,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else {
     // Node opens a reporter's destination without making its folder; a copy of this runner without the reporter file makes none.
     if (durations && reporters.includes('--test-reporter-destination=' + durations)) fs.mkdirSync(path.dirname(durations), { recursive: true });
-    const child = spawn(process.execPath, suiteArgs({ cores, active, limit, workers, files: files.length ? files : [PATTERN], reporters }), { stdio: 'inherit', env, windowsHide: true });
+    const child = spawn(process.execPath, suiteArgs({ cores, active, limit, workers, files: files.length ? files : [PATTERN], reporters, part }), { stdio: 'inherit', env, windowsHide: true });
     if (held && child.pid !== undefined) {
       try {
         const entry = registerSuite(dir, child.pid);

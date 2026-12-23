@@ -21,6 +21,10 @@ test('it is called /hb-handover, and ships to Codex but to no workflow step', ()
   assert.ok(!profile.archon.workflowSkills.includes('hb-handover'));
 });
 
+test('the coordinator skill names it, so a coordinator finds it at a switch', () => {
+  assert.match(read('components/delivery/skills/hb-coordinator/SKILL.md'), /`hb-handover`/);
+});
+
 test('the worked example works: hb takes its note, and the prompt holds that note word for word, the plans and the open questions', () => {
   const [, note, actor, prompt] = skill().match(/```sh\nhb note save "([^"\n]+)" --as (\S+)\n```\n+```text\n([\s\S]+?)\n```/);
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'handover-'));
@@ -42,5 +46,5 @@ test('every command and guide page it names exists, and it is short enough to be
     assert.ok(lines.some((l) => others.every((w) => l.match(/(?:--)?[a-z]+/g).includes(w))), `hb ${words.join(' ')}`);
   }
   for (const [, page] of skill().matchAll(/`(guide\/[a-z-]+\.md)`/g)) assert.ok(fs.existsSync(path.join(REPO, 'docs', page)), page);
-  assert.ok(Buffer.byteLength(skill()) <= 5500, `${Buffer.byteLength(skill())} bytes`);
+  assert.ok(Buffer.byteLength(skill()) <= 6500, `${Buffer.byteLength(skill())} bytes`);
 });

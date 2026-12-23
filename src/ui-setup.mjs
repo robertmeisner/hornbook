@@ -604,7 +604,7 @@ function rolesPart(project, { start, brief }) {
   if (start.value) {
     const named = obj(start.value.named);
     const rows = ['owner', 'po', 'coordinator', 'implementer'].map((role) => [`<strong>${role}</strong>`, list(named[role]).map((n) => `<code>${esc(plain(n))}</code>`).join(' ') || '<span class="none">nobody named</span>']);
-    body += `<h3>Role holders</h3>${table(['Role', 'Holders (task fields and role defaults)'], rows)}`;
+    body += `<h3>Role holders</h3>${table(['Role', 'Holders (open tasks and role defaults)'], rows)}`;
     if (plain(start.value.coordinatorDefault)) body += `<p class="note">Coordinator default for new tasks: <code>${esc(start.value.coordinatorDefault)}</code></p>`;
   }
   if (brief.value) {

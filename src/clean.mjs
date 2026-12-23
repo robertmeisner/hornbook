@@ -1163,10 +1163,7 @@ function archiveWorktree(project, item, tips, now) {
           fs.mkdirSync(path.dirname(to), { recursive: true });
           // A link takes no space, and the worktree's own name for the file goes right after.
           try { fs.linkSync(from, to); } catch { fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL); }
-        } catch (e) {
-          fs.rmSync(media, { recursive: true, force: true });
-          return { ok: false, stderr: `cannot save ${file} in ${media}: ${e.message}` };
-        }
+        } catch (e) { return { ok: false, stderr: `cannot save ${file} in ${media}: ${e.message}` }; }
       }
       if (whole.files.length) files.push(media);
     } finally { fs.rmSync(index, { force: true }); }

@@ -62,22 +62,25 @@ git(project, 'update-index', '--add', '--cacheinfo', `160000,${git(MODULE, 'rev-
 git(project, 'commit', '-q', '-m', 'media');
 git(project, 'push', '-q', 'origin', 'main');
 
-// A worktree of a finished run of DH-1, by the path git lists.
+// A worktree of a finished run of DH-1, by the path git lists. Archon lists the runs of every worktree made so far.
+const runs = [];
 function worktree(n) {
   const dir = path.join(TEST_TMP, 'wt', `task-${n}`);
   git(project, 'worktree', 'add', '-q', '-b', `hb/hornbook-task-${n}`, dir, 'main');
   const real = fs.realpathSync(dir);
   const listed = registeredPaths(project).find((l) => fs.realpathSync(l) === real);
   const run = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-  fs.writeFileSync(RUNS, JSON.stringify({ runs: [{ id: run, workflow_name: 'hornbook-task', status: 'completed', working_path: listed, user_message: `Backlog task DH-1 (version 0a147b3a180d): a task\nRun message: sha256 ${'0'.repeat(64)} at /tmp/hb-run-message-x/message.md` }], total: 1, scopeFallback: false }));
-  fs.writeFileSync(statePath(project, 'runs.jsonl'), `${JSON.stringify({ run, verdict: 'passed' })}\n`);
+  runs.push({ id: run, workflow_name: 'hornbook-task', status: 'completed', working_path: listed, user_message: `Backlog task DH-1 (version 0a147b3a180d): a task\nRun message: sha256 ${'0'.repeat(64)} at /tmp/hb-run-message-x/message.md` });
+  fs.writeFileSync(RUNS, JSON.stringify({ runs, total: runs.length, scopeFallback: false }));
+  fs.appendFileSync(statePath(project, 'runs.jsonl'), `${JSON.stringify({ run, verdict: 'passed' })}\n`);
   return listed;
 }
-function archive(dir) {
+// One archiving pass over every worktree there is; of(dir) gives what became of one.
+function archive() {
   const lines = [];
   const r = cleanRemove(project, { archive: true, now: NOW, print: (s) => lines.push(s) });
-  const own = (items) => items.find((i) => i.kind === 'worktree' && i.path === dir);
-  return { removed: own(r.removed), failed: own(r.failed), lines };
+  const own = (items, dir) => items.find((i) => i.kind === 'worktree' && i.path === dir);
+  return { lines, of: (dir) => ({ removed: own(r.removed, dir), failed: own(r.failed, dir) }) };
 }
 const saved = (dir, ext) => {
   const day = statePath(project, 'archive', '2026-01-02');
@@ -94,7 +97,8 @@ test('a new and a changed media file are saved whole beside the diff', () => {
   write(dir, 'notes.txt', 'text\n');
   fs.rmSync(path.join(dir, 'clips/outro/end.mp4'));
 
-  const { removed, failed, lines } = archive(dir);
+  const { of, lines } = archive();
+  const { removed, failed } = of(dir);
   assert.ok(removed, failed?.reason);
   assert.ok(!fs.existsSync(dir));
   const media = saved(dir, '.media');
@@ -111,7 +115,7 @@ test('a worktree that leaves out some media is still archived', () => {
   assert.ok(!fs.existsSync(path.join(dir, 'clips/outro/end.mp4')), 'the clip is left out');
   write(dir, 'clips/intro/new.mp4', clip('new'));
 
-  const { removed, failed } = archive(dir);
+  const { removed, failed } = archive().of(dir);
   assert.ok(removed, failed?.reason);
   assert.deepEqual(filesIn(saved(dir, '.media')), ['clips/intro/new.mp4']);
 });
@@ -122,7 +126,7 @@ test('a file changed outside the part of the project a worktree holds is saved w
   write(dir, 'clips/outro/end.mp4', clip('end 2'));
   write(dir, 'notes/outro.txt', 'v2\n');
 
-  const { removed, failed } = archive(dir);
+  const { removed, failed } = archive().of(dir);
   assert.ok(removed, failed?.reason);
   const media = saved(dir, '.media');
   assert.deepEqual(filesIn(media), ['clips/outro/end.mp4', 'notes/outro.txt']);
@@ -131,44 +135,42 @@ test('a file changed outside the part of the project a worktree holds is saved w
 });
 
 test('media is copied where it cannot be linked; when neither works the worktree stays with the reason', (t) => {
-  const dir = worktree(4);
-  write(dir, 'clips/new.mp4', clip('new'));
+  const [copied, full] = [worktree(4), worktree(5)];
+  write(copied, 'clips/new.mp4', clip('new'));
+  write(full, 'clips/full.mp4', clip('full'));
   t.mock.method(fs, 'linkSync', () => { throw new Error('no links here'); });
-  const copy = t.mock.method(fs, 'copyFileSync', () => { throw new Error('disk full'); });
+  const { copyFileSync } = fs;
+  t.mock.method(fs, 'copyFileSync', (from, ...rest) => {
+    if (path.basename(from) === 'full.mp4') throw new Error('disk full');
+    return copyFileSync(from, ...rest);
+  });
 
-  const { failed } = archive(dir);
-  assert.match(failed?.reason ?? '', /clips\/new\.mp4.*disk full/);
-  assert.deepEqual(fs.readFileSync(path.join(dir, 'clips/new.mp4')), clip('new'));
-
-  copy.mock.restore();
-  assert.ok(archive(dir).removed);
-  assert.deepEqual(fs.readFileSync(path.join(saved(dir, '.media'), 'clips/new.mp4')), clip('new'));
+  const { of } = archive();
+  assert.ok(of(copied).removed, of(copied).failed?.reason);
+  assert.deepEqual(fs.readFileSync(path.join(saved(copied, '.media'), 'clips/new.mp4')), clip('new'));
+  assert.match(of(full).failed?.reason ?? '', /clips\/full\.mp4.*disk full/);
+  assert.deepEqual(fs.readFileSync(path.join(full, 'clips/full.mp4')), clip('full'));
 });
 
 test('a worktree that holds a repository of its own stays', () => {
-  const dir = worktree(5);
-  const stays = (folder) => {
-    const { removed, failed } = archive(dir);
-    assert.ok(!removed, `${folder}: the worktree was removed`);
-    assert.ok(failed?.reason.includes(`"${folder}"`), failed?.reason);
-    assert.ok(fs.existsSync(path.join(dir, folder, '.git')));
-    assert.equal(saved(dir, ''), null, 'nothing is written for a worktree that stays');
-  };
-  // Without a commit git add refuses it; with one git records only the commit's id.
-  git(dir, 'init', '-q', 'tools/nested repo');
-  write(dir, 'tools/nested repo/work.txt', 'mine\n');
-  stays('tools/nested repo');
-  git(path.join(dir, 'tools/nested repo'), '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'mine');
-  stays('tools/nested repo');
-  assert.equal(fs.readFileSync(path.join(dir, 'tools/nested repo/work.txt'), 'utf8'), 'mine\n');
-  fs.rmSync(path.join(dir, 'tools'), { recursive: true });
+  const NESTED = 'tools/nested repo';
+  const [nested, empty, changed, unchanged] = [6, 7, 8, 9].map(worktree);
+  for (const dir of [nested, empty]) {
+    git(dir, 'init', '-q', NESTED);
+    write(dir, `${NESTED}/work.txt`, 'mine\n');
+  }
+  // With a commit git add records only its id; without one git add refuses the folder.
+  git(path.join(nested, NESTED), '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'mine');
+  for (const dir of [changed, unchanged]) git(dir, 'clone', '-q', MODULE, 'module');
+  write(changed, 'module/work.txt', 'mine\n');
+  write(unchanged, 'notes.txt', 'text\n');
 
-  git(dir, 'clone', '-q', MODULE, 'module');
-  write(dir, 'module/work.txt', 'mine\n');
-  stays('module');
-  // An unchanged submodule is on its own remote, so the worktree goes as before.
-  fs.rmSync(path.join(dir, 'module/work.txt'));
-  write(dir, 'notes.txt', 'text\n');
-  const { removed, failed } = archive(dir);
-  assert.ok(removed, failed?.reason);
+  const { of } = archive();
+  for (const [dir, folder] of [[nested, NESTED], [empty, NESTED], [changed, 'module']]) {
+    assert.ok(fs.existsSync(path.join(dir, folder, '.git')), `${dir}: the repository in ${folder} is gone`);
+    assert.equal(fs.readFileSync(path.join(dir, folder, 'work.txt'), 'utf8'), 'mine\n');
+    assert.ok(of(dir).failed?.reason.includes(`"${folder}"`), of(dir).failed?.reason);
+    assert.equal(saved(dir, ''), null, 'nothing is written for a worktree that stays');
+  }
+  assert.ok(of(unchanged).removed, of(unchanged).failed?.reason);
 });

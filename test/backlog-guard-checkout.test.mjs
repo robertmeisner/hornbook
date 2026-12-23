@@ -1,6 +1,7 @@
 // DH-40: writes never silently move a task back, --dry-run previews every write, and backlog/ follows the ledger.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { syncCheckout } from '../components/backlog/lib/ledger.mjs';
@@ -58,7 +59,8 @@ describe('checkout sync', () => {
     fs.writeFileSync(theirs, fs.readFileSync(theirs, 'utf8').replace('Do DH-2.', 'Do DH-2 their way.'));
     task(other, ['save', 'DH-2'], { as: 'claude:other' });
     const [one, two] = ['DH-1', 'DH-2'].map((id) => taskFile(project, id));
-    const mine = fs.readFileSync(two, 'utf8').replace('Do DH-2.', 'Do DH-2 my way.');
+    const before = fs.readFileSync(two, 'utf8');
+    const mine = before.replace('Do DH-2.', 'Do DH-2 my way.');
     fs.writeFileSync(two, mine);
     fs.writeFileSync(one, fs.readFileSync(one, 'utf8').replace('Do DH-1.', 'Do DH-1 too.'));
     const head = checkoutHead(project);
@@ -66,12 +68,18 @@ describe('checkout sync', () => {
     assert.equal(res.status, 0, res.stderr);
     const rel = `tasks/${path.basename(two)}`;
     assert.ok(res.stderr.includes(`because unsaved edits also changed on the ledger: ${rel}`), res.stderr);
-    assert.ok(res.stderr.includes(`git -C backlog checkout -- ${rel}`));
+    assert.ok(res.stderr.includes(`git -C backlog checkout -- "${rel}"`), res.stderr);
+    assert.match(res.stderr, /do not copy the old file over it/);
     assert.ok(res.stderr.includes('git -C backlog merge --ff-only refs/remotes/origin/hb/backlog'));
     assert.equal(checkoutHead(project), head);
     assert.equal(fs.readFileSync(two, 'utf8'), mine);
-    // Saving the conflicting task is refused with the same steps.
-    assert.ok(task(project, ['save', 'DH-2'], { as: 'claude:coord', fail: true }).includes(`git -C backlog checkout -- ${rel}`));
+    // Saving the conflicting task is refused with the same steps, and the checkout command runs as printed (DH-2677).
+    const refusal = task(project, ['save', 'DH-2'], { as: 'claude:coord', fail: true });
+    const [command] = refusal.match(/git -C backlog checkout -- .*?\.md"?/);
+    const copied = spawnSync(command, { cwd: project, shell: true, encoding: 'utf8', windowsHide: true });
+    assert.equal(copied.status, 0, `${command}\n${copied.stderr}`);
+    assert.equal(fs.readFileSync(two, 'utf8'), before);
+    assert.match(refusal, /do not copy the old file over it/);
   });
 
   test('a saved file edited again before the checkout moves counts as a conflict', () => {

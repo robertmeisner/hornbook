@@ -367,6 +367,15 @@ const REPAIR_NOT_REVIEWED = ended({ ...REPAIRED, 'review-head-r2': 'completed', 
 const NOT_BUILT = ended({ implement: 'failed', 'implement-result': 'failed', verify: 'failed' }, { implement: "Loop node 'implement' failed: provider reported unknown: not logged in" });
 const secondReview = (error) => ended({ ...REPAIRED, 'review-head-r2': 'completed', 'review-r2': 'completed', 'save-review-r2': 'failed' }, { 'save-review-r2': `Bash node 'save-review-r2' failed [exit 1]: ${error}` });
 const lastGate = (error) => ended({ ...REVIEWED, 'review-cycle': 'completed' }, { 'final-gate': `Bash node 'final-gate' failed [exit 1]: ${error}` });
+// The setup of the checks as the gate leaves it in the run's artifacts: a fix's in post-fix/<n>, the last gate's at the top.
+const withSetup = (source, dir, exitCode) => {
+  const artifacts = fs.mkdtempSync(path.join(TEST_TMP, 'setup-'));
+  fs.mkdirSync(path.join(artifacts, dir), { recursive: true });
+  fs.writeFileSync(path.join(artifacts, dir, 'check-setup.json'), JSON.stringify({ command: ['npm', 'ci'], exitCode, timedOut: false }));
+  return { ...source, artifacts };
+};
+// Archon keeps the last 2,000 characters of a failed step and the record the first 300 of those: a long setup loses its FAIL line.
+const LONG_SETUP = `review 2: approve, 0 finding(s)\nFAIL setup (npm ci)\n${'npm warn deprecated glob@7.2.3 '.repeat(100).slice(-2000)}`.slice(-2000).slice(0, 250);
 const red = (source) => ({ ...source, failedChecks: ['check test failed (log: check-test.log): failing test: adds'] });
 const RED_LAST_GATE = red(lastGate('no diagnostic output'));
 const OUT_OF_TRIES = "Loop node 'implement' exceeded max iterations (5) without a passing 'until_bash' check";
@@ -391,10 +400,13 @@ function meetings(source, { fastLane = { selected: true, eligible: false }, left
 }
 
 test('a finished build that nothing could judge goes on in the same run, on every path', async () => {
-  const cases = [[REVIEW_NOT_RUN, [], /review-r1 failed: the provider's configuration must be fixed .*: hb-read-guard@skills-dir\. Fix that, then run hb run --resume run-1 --as codex:worker:/],
+  const cases = [[withSetup(secondReview(LONG_SETUP), 'post-fix/1', 1), [finding({ severity: 'blocker' })],
+      /the setup of its checks failed \(log: .*post-fix.1.check-setup\.log\): save-review-r2 failed: .*npm warn deprecated .*\. Fix that, then run hb run --resume run-1 --as codex:worker:/],
+    [REVIEW_NOT_RUN, [], /review-r1 failed: the provider's configuration must be fixed .*: hb-read-guard@skills-dir\. Fix that, then run hb run --resume run-1 --as codex:worker:/],
     [REPAIR_NOT_REVIEWED, [finding({ severity: 'blocker' })], /review-r2 failed: provider reported unknown: not logged in\. Fix that, then run hb run --resume run-1 --as codex:worker:/],
-    [secondReview('review 2: approve, 0 finding(s) checks key 0f1e check limit 600 s FAIL setup (npm ci) npm error network ECONNRESET'), [finding({ severity: 'blocker' })],
-      /save-review-r2 failed: review 2: approve, .* network ECONNRESET\. Fix that, then run hb run --resume run-1 --as codex:worker:/]];
+    [withSetup(secondReview('review 2: approve, 0 finding(s) checks key 0f1e check limit 600 s FAIL setup (npm ci) npm error network ECONNRESET'), 'post-fix/1', 1), [finding({ severity: 'blocker' })],
+      /the setup of its checks failed \(log: .*post-fix.1.check-setup\.log\): save-review-r2 failed: review 2: approve, .* network ECONNRESET\. Fix that, then run hb run --resume run-1 --as codex:worker:/],
+    [withSetup(lastGate(LONG_SETUP), '.', null), [], /the setup of its checks failed \(log: .*check-setup\.log\): final-gate failed: .*\. Fix that, then run hb run --resume run-1 --as codex:worker:/]];
   for (const [source, left, reason] of cases) for (const fastLane of [{ selected: true, eligible: false }, null]) {
     for (const [name, f] of Object.entries(meetings(source, { fastLane, left }))) {
       const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
@@ -420,7 +432,7 @@ test('a build held for another account after a usage limit names the handoff, on
 test('a fast lane that is over names the full-route recovery', async () => {
   const sources = {
     'open findings after the second review': secondReview('review 2: changes, 1 finding(s) GATE FAILED: fast lane stopped by review, check failure or changed revision; use hb task fast-lane DH-1 --full'),
-    'a check red after the repair': secondReview(CUT),
+    'a check red after the repair': withSetup(secondReview(CUT), 'post-fix/1', 0),
     'a check red in the last gate': RED_LAST_GATE,
     'a check the change did not break': { ...ended({ 'implement-result': 'failed', verify: 'failed' }, { 'implement-result': `Bash node 'implement-result' failed [exit 1]: ${CUT}` }),
       problems: ['gate final-gate is failed', 'review not started: fast lane check failed; use hb task fast-lane DH-1 --full'] },

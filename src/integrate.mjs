@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { acquireHeavyCheckSync, ADMITTED_ENV, CUSTODY_ENV } from '../components/backlog/lib/heavy-checks.mjs';
 import { configEnv, git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { heldLock, heldLockRefusal, NET_RETRY_MS, pause } from '../components/backlog/lib/ref-lock.mjs';
 import { originRoute, pushWorkflowRefs, workflowPushRoute } from '../components/backlog/lib/remotes.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
@@ -834,22 +835,32 @@ function pushProofOf(j, candidate, runId, nonce, text) {
 
 // Runs this run's push of the candidate, with its output written to the attempt's own file. `j` gives the integration
 // branch and the pinned target; a lane passes its own. One atomic push to the route's remote moves the target and the
-// ledger fence together: origin, or the verified private remote with its bound one-use destination (DH-1075).
+// ledger fence together: origin, or the verified private remote with its bound one-use destination (DH-1075). A push that
+// found a ref locked in the remote wrote nothing and is sent again after a wait; the last attempt decides (DH-2776).
 export function push(project, j, candidate, runId, nonce, fence, ledger, route = originRoute) {
   const dst = `refs/heads/${j.integration}`;
   const file = attemptFile(project, nonce);
   const flags = ['--porcelain', '--atomic', `--force-with-lease=${dst}:${j.target}`, `--force-with-lease=refs/heads/hb/backlog:${ledger}`];
   const refs = [`${candidate}:${dst}`, `${fence}:refs/heads/hb/backlog`];
-  let res;
-  try {
-    res = pushWorkflowRefs(project, routeGit, flags, refs, { route: route.key ? route : undefined, run(cwd, args, options = {}) {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const fd = fs.openSync(file, 'w');
-      try { return spawnSync('git', args, { cwd, stdio: ['ignore', fd, fd], windowsHide: true, env: configEnv({ ...process.env, ...options.env }, options.config) }); }
-      finally { fs.closeSync(fd); }
-    } });
-  } catch (e) { return { error: e.message }; }
-  const text = fs.readFileSync(file, 'utf8');
+  let res, text;
+  for (let sent = 1; ; sent++) {
+    try {
+      res = pushWorkflowRefs(project, routeGit, flags, refs, { route: route.key ? route : undefined, run(cwd, args, options = {}) {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const fd = fs.openSync(file, 'w');
+        // The C locale keeps the text read below in English.
+        const env = configEnv({ ...process.env, ...options.env, LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' }, options.config);
+        try { return spawnSync('git', args, { cwd, stdio: ['ignore', fd, fd], windowsHide: true, env }); }
+        finally { fs.closeSync(fd); }
+      } });
+    } catch (e) { return { error: e.message }; }
+    text = fs.readFileSync(file, 'utf8');
+    const held = res.status ? heldLock(text) : null;
+    if (!held) break;
+    const wait = NET_RETRY_MS[sent - 1];
+    if (!wait) return { error: heldLockRefusal(held, sent, route), ledgerRace: false };
+    pause(wait);
+  }
   const { proof, flag, out } = pushProofOf(j, candidate, runId, nonce, text);
   if (res.status === 0 && proof) return { proof };
   if (flag === '=') return { ambiguous: out };

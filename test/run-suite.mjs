@@ -149,6 +149,8 @@ const QUICK_NAMES = [
   'workflow-about-plain',
   // DH-1819: the workflow description size limit lane 11 nearly crossed (DH-1789); it ran in 0.14 s wall solo at load 2 on 2026-12-10.
   'workflow-about-shipped', 'workflow-routing',
+  // DH-2674's upgrade cases use a stand-in engine and a stubbed fetch; 3.0 s solo at load 5, 3.6 s at load 12, on 2026-12-23.
+  'upgrade-engine',
 ];
 export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
 

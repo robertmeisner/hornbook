@@ -137,61 +137,57 @@ const complete = (meta, slot) => !!meta && typeof meta === 'object' && !Array.is
 
 // Cache only counted identities; a full scan is needed again before declaring custody settled.
 const custodyCache = new Map();
-// A full scan that lost a listed process or met a new zombie proves nothing, and under heavy process churn most scans
-// do. While a release is waiting, such a scan is repeated at once, each repeat a whole new scan under the same rules, so
-// the wait is not spent on one attempt per poll. The two clean scans, 100 ms apart, are still needed.
-// shortcut: 8 repeats per poll, upgrade if custody still cannot settle under the machine's real churn.
-const MAX_RESCANS = 8;
-function custodyState(token, env, rescans = 0) {
+// A full scan lists the processes again after a pass that lost one or first met an ended, uncollected one, since either
+// may have started another after the list was read. Each pass reads only the processes not read yet, so the scan settles
+// under heavy process churn; one that does not proves nothing. Two clean scans, 100 ms apart, are still needed.
+// shortcut: 30 passes per scan (2 to 10 measured at load 50 to 77), upgrade if scans reach it under real churn.
+const MAX_PASSES = 30;
+function custodyState(token, env) {
   const root = env.HB_TEST_PROC_ROOT || '/proc';
   const key = `${root}:${token}`;
   const previous = custodyCache.get(key);
   if (previous && performance.now() - previous.at < 100) return previous;
-  let result = scanCustody(root, key, token, previous);
-  for (let n = 0; n < rescans && result.interrupted; n++) result = scanCustody(root, key, token, result);
-  return result;
+  return scanCustody(root, key, token, previous);
 }
 
 function scanCustody(root, key, token, previous) {
-  let names;
-  // Read newer PIDs first to reduce interrupted scans during process churn.
-  try { names = fs.readdirSync(root).filter((name) => /^\d+$/.test(name)).sort((a, b) => Number(b) - Number(a)); }
-  catch { const result = { at: performance.now(), settled: false, live: [], why: 'process list unreadable' }; custodyCache.set(key, result); return result; }
   const full = !previous?.live?.length;
-  let incomplete = false, newZombie = false;
-  const zombies = new Set();
-  const candidates = full ? names : previous.live.map(({ pid }) => String(pid));
-  const processes = new Map();
-  for (const name of candidates) {
-    const pid = Number(name);
-    let matches = false, unreadable = false, empty = false;
-    try {
-      const environment = fs.readFileSync(path.join(root, name, 'environ')).toString();
-      empty = environment.length === 0;
-      matches = environment.split('\0').includes(`${CUSTODY_ENV}=${token}`);
-    } catch (e) { if (e.code === 'ENOENT' || e.code === 'ESRCH') { incomplete = true; continue; } unreadable = true; }
-    if (!matches && !unreadable && !empty) continue;
-    let fields;
-    try {
-      const stat = fs.readFileSync(path.join(root, name, 'stat'), 'utf8');
-      fields = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/);
-      if (fields.length < 20 || !Number.isSafeInteger(Number(fields[19])) || !Number.isInteger(Number(fields[1]))) throw new Error('invalid stat');
-    } catch (e) {
-      if (e.code === 'ENOENT' || e.code === 'ESRCH') { incomplete = true; continue; }
-      const result = { at: performance.now(), settled: false, live: [], why: 'process identity unreadable' }; custodyCache.set(key, result); return result;
+  const read = new Set(), processes = new Map();
+  let incomplete, found = false, passes = 0;
+  do {
+    incomplete = false;
+    let names;
+    // Read newer PIDs first to reduce lost processes during process churn.
+    try { names = fs.readdirSync(root).filter((name) => /^\d+$/.test(name) && !read.has(name)).sort((a, b) => Number(b) - Number(a)); }
+    catch { const result = { at: performance.now(), settled: false, live: [], why: 'process list unreadable' }; custodyCache.set(key, result); return result; }
+    for (const name of full ? names : previous.live.map(({ pid }) => String(pid))) {
+      const pid = Number(name);
+      let matches = false, unreadable = false, empty = false;
+      try {
+        const environment = fs.readFileSync(path.join(root, name, 'environ')).toString();
+        empty = environment.length === 0;
+        matches = environment.split('\0').includes(`${CUSTODY_ENV}=${token}`);
+      } catch (e) { if (e.code === 'ENOENT' || e.code === 'ESRCH') { incomplete = true; continue; } unreadable = true; }
+      if (!matches && !unreadable && !empty) { read.add(name); continue; }
+      let fields;
+      try {
+        const stat = fs.readFileSync(path.join(root, name, 'stat'), 'utf8');
+        fields = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/);
+        if (fields.length < 20 || !Number.isSafeInteger(Number(fields[19])) || !Number.isInteger(Number(fields[1]))) throw new Error('invalid stat');
+      } catch (e) {
+        if (e.code === 'ENOENT' || e.code === 'ESRCH') { incomplete = true; continue; }
+        const result = { at: performance.now(), settled: false, live: [], why: 'process identity unreadable' }; custodyCache.set(key, result); return result;
+      }
+      read.add(name);
+      const start = Number(fields[19]);
+      // An ended process cannot fork again; what it started before is in the next list.
+      if (fields[0] === 'Z' || fields[0] === 'X') { incomplete = true; continue; }
+      if (!matches && !unreadable) continue;
+      if (!full && !previous.live.some((p) => p.pid === pid && p.start === start)) continue;
+      found ||= matches;
+      processes.set(pid, { pid, start, parent: Number(fields[1]), matches, unreadable });
     }
-    const start = Number(fields[19]);
-    // A newly observed zombie may have forked after enumeration; a previously observed one cannot fork again.
-    if (fields[0] === 'Z' || fields[0] === 'X') {
-      const identity = `${pid}:${start}`;
-      zombies.add(identity);
-      if (!previous?.zombies?.has(identity)) { incomplete = true; newZombie = true; }
-      continue;
-    }
-    if (!matches && !unreadable) continue;
-    if (!full && !previous.live.some((p) => p.pid === pid && p.start === start)) continue;
-    processes.set(pid, { pid, start, parent: Number(fields[1]), matches, unreadable });
-  }
+  } while (full && incomplete && !found && ++passes < MAX_PASSES);
   const counted = new Set([...processes.values()].filter((p) => p.matches).map((p) => p.pid));
   let changed;
   do {
@@ -202,8 +198,8 @@ function scanCustody(root, key, token, previous) {
   // If the last known process went away, first take a full scan, not a clean cached scan.
   if (!full && !live.length) return scanCustody(root, key, token, { at: -Infinity, live: [] });
   const finished = performance.now();
-  const cleanAt = full && !live.length && !newZombie ? (previous?.cleanAt ?? (incomplete ? null : finished)) : null;
-  const result = { at: finished, live, zombies, cleanAt, interrupted: full && incomplete && !live.length, settled: !incomplete && cleanAt !== null && finished - cleanAt >= 100, ...(!live.length && incomplete ? { why: 'process list changed during scan' } : {}) };
+  const cleanAt = full && !live.length ? (previous?.cleanAt ?? (incomplete ? null : finished)) : null;
+  const result = { at: finished, live, cleanAt, settled: !incomplete && cleanAt !== null && finished - cleanAt >= 100, ...(!live.length && incomplete ? { why: 'process list changed during scan' } : {}) };
   custodyCache.set(key, result);
   return result;
 }
@@ -595,9 +591,9 @@ function idleHolder(waitedMs, fallback, log, heldBy) {
 
 // True once this run's supervisor and its process group are both confirmed gone. The wait is bounded: an unconfirmed
 // tree keeps the slot rather than freeing it while a check may still run.
-function treeStopped(supervisor, current, env, rescans) {
+function treeStopped(supervisor, current, env) {
   if (supervisor && (!ended(supervisor) || !groupGone(supervisor.pid))) return false;
-  return current.version !== 2 || custodyState(current.custody, env, rescans).settled;
+  return current.version !== 2 || custodyState(current.custody, env).settled;
 }
 
 const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
@@ -617,7 +613,7 @@ function release(h, stillMine) {
     let stopped = treeStopped(supervisor, current, h.env);
     while (!stopped && performance.now() < deadline) {
       sleepSync(Math.min(POLL_MS, Math.max(deadline - performance.now(), 1)));
-      stopped = treeStopped(supervisor, current, h.env, MAX_RESCANS);
+      stopped = treeStopped(supervisor, current, h.env);
     }
     if (!stopped) {
       let live = [], why = '';

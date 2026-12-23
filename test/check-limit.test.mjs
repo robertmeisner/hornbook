@@ -1369,7 +1369,7 @@ test('a slow custody scan is cached from completion and clean observations stay 
   }
 });
 
-test('a newly observed zombie invalidates a clean custody scan', linuxCustody, async () => {
+test('a newly observed zombie leads to a new process list and keeps a clean custody scan', linuxCustody, async () => {
   for (const unreadable of [true, false]) {
     const home = heavyHome('custody-zombie');
     const proc = path.join(home, 'proc');
@@ -1388,11 +1388,17 @@ test('a newly observed zombie invalidates a clean custody scan', linuxCustody, a
       else fs.writeFileSync(path.join(zombie, 'environ'), '');
       fs.writeFileSync(path.join(zombie, 'stat'), '12345 (fixture) Z 1 ' + Array(17).fill('0').join(' ') + ' 12345\n');
       clock += 100;
-      assert.equal(holder.releaseSync(), false, 'new zombie may have forked after enumeration');
+      const list = fs.readdirSync;
+      let lists = 0;
+      fs.readdirSync = function(folder, ...args) { if (folder === proc) lists++; return list.call(this, folder, ...args); };
+      try { assert.equal(holder.releaseSync(), true, 'the clean observation before the zombie still counts'); }
+      finally { fs.readdirSync = list; }
+      assert.equal(lists, 2, 'what the zombie may have forked after the first list is looked for in a second one');
+      const next = await acquireHeavyCheck({ env, log: () => {} });
+      assert.equal(next.supervise({ pid: 2147483647, start: 1 }), true);
+      assert.equal(next.releaseSync(), false, 'first clean observation beside the unchanged zombie');
       clock += 100;
-      assert.equal(holder.releaseSync(), false, 'an established zombie starts a new clean interval');
-      clock += 100;
-      assert.equal(holder.releaseSync(), true, 'an unchanged zombie does not block custody forever');
+      assert.equal(next.releaseSync(), true, 'an unchanged zombie does not block custody forever');
     } finally {
       if (descriptor) Object.defineProperty(performance, 'now', descriptor);
       else delete performance.now;
@@ -1423,6 +1429,72 @@ test('a release repeats a scan that lost a process, so churn does not use up its
     assert.equal(lost, 14);
     assert.equal(fs.existsSync(holder.file), false);
   } finally { fs.readFileSync = read; }
+});
+
+// DH-2710: a made-up process list that changes at every listing, as /proc does on a busy machine: `ends(next)` names the
+// process that ends right after the list was read, so a scan meets it gone, or ended and uncollected.
+function changingProcs(home, uncollected) {
+  const dir = path.join(home, 'proc');
+  fs.mkdirSync(dir);
+  let last = 20000;
+  const stat = (pid, state) => fs.writeFileSync(path.join(dir, String(pid), 'stat'), `${pid} (fixture) ${state} 1 ${Array(17).fill('0').join(' ')} ${pid}\n`);
+  return {
+    dir,
+    start(environ) {
+      const pid = ++last;
+      fs.mkdirSync(path.join(dir, String(pid)));
+      fs.writeFileSync(path.join(dir, String(pid), 'environ'), environ);
+      stat(pid, 'S');
+      return pid;
+    },
+    end(pid) {
+      if (!uncollected) return fs.rmSync(path.join(dir, String(pid)), { recursive: true });
+      fs.writeFileSync(path.join(dir, String(pid), 'environ'), '');
+      stat(pid, 'Z');
+    },
+    // Runs action with `change` called after every listing of the made-up folder.
+    during(change, action) {
+      const list = fs.readdirSync;
+      fs.readdirSync = function(folder, ...args) {
+        const names = list.call(this, folder, ...args);
+        if (folder === dir) change();
+        return names;
+      };
+      try { return action(); } finally { fs.readdirSync = list; }
+    },
+  };
+}
+
+test('a finished check gives its slot back while in every pass a process of the machine ends', linuxCustody, async (t) => {
+  for (const uncollected of [false, true]) await t.test(uncollected ? 'uncollected' : 'vanished', async () => {
+    const home = heavyHome('custody-busy');
+    const procs = changingProcs(home, uncollected);
+    const strangers = [1, 2, 3].map(() => procs.start('PATH=/usr/bin\0'));
+    const logs = [];
+    const holder = await acquireHeavyCheck({ env: heavyEnv(home, 'busy', { HB_TEST_PROC_ROOT: procs.dir, HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '2000' }), log: (s) => logs.push(s) });
+    assert.equal(holder.supervise({ pid: 2147483647, start: 1 }), true);
+    // The oldest process ends and a new one starts: a scan reads the oldest last, so it always meets it ended.
+    const churn = () => { procs.end(strangers.shift()); strangers.push(procs.start('PATH=/usr/bin\0')); };
+    assert.equal(procs.during(churn, () => holder.releaseSync()), true, logs.join('\n'));
+    assert.equal(fs.existsSync(holder.file), false);
+  });
+});
+
+test('a process of the check whose parent ends while the list is read keeps the slot', linuxCustody, async (t) => {
+  for (const uncollected of [false, true]) await t.test(uncollected ? 'uncollected' : 'vanished', async () => {
+    const home = heavyHome('custody-chain');
+    const procs = changingProcs(home, uncollected);
+    const logs = [];
+    const holder = await acquireHeavyCheck({ env: heavyEnv(home, 'chain', { HB_TEST_PROC_ROOT: procs.dir, HB_TEST_HEAVY_CHECK_STOP_WAIT_MS: '1000' }), log: (s) => logs.push(s) });
+    assert.equal(holder.supervise({ pid: 2147483647, start: 1 }), true);
+    const marked = `HB_HEAVY_CUSTODY=${holder.custody}\0`;
+    let living = procs.start(marked), left = 4;
+    const chain = () => { if (left-- > 0) { const parent = living; living = procs.start(marked); procs.end(parent); } };
+    assert.equal(procs.during(chain, () => holder.releaseSync()), false);
+    assert.ok(left < 0, 'the whole chain ran');
+    assert.match(logs.join('\n'), new RegExp(`slot 1 kept; .*; live: pid ${living}$`, 'm'));
+    assert.equal(fs.existsSync(holder.file), true);
+  });
 });
 
 test('host registration excludes reclaim until its slot update completes', preloadCustody, async () => {

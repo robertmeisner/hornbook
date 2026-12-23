@@ -451,10 +451,10 @@ table.ov-table td.ov-num a:hover{text-decoration:underline}
 .ov-cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
 .ov-card{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px 14px;background:var(--glass-2);border:1px solid var(--glass-line);border-left:3px solid var(--warn);border-radius:var(--radius);box-shadow:var(--shadow)}
 .ov-tag{padding:1px 8px;border-radius:var(--radius-pill);background:var(--chroma-soft);color:var(--text);font-size:var(--text-xs);font-weight:var(--weight-strong)}
-table.ov-table td.run-lead>.ov-tag{display:inline-block}
-table.ov-table.run-list tbody td.run-lead:has(>.ov-tag){white-space:normal}
-table.ov-table td.run-lead:has(>.ov-tag)~td.run-step{overflow-wrap:break-word}
-@media (min-width:761px){table.ov-table td.run-lead>.ov-tag{min-width:max-content}}
+table.ov-table td>.ov-tag{display:inline-block}
+:is(#running-now,#done) td:has(>.ov-tag){white-space:normal}
+#running-now td:has(>.ov-tag)~td:not(.ov-title){overflow-wrap:break-word}
+@media (min-width:761px){table.ov-table td>.ov-tag{min-width:max-content}}
 .ov-card .task-link{text-decoration:none}
 .ov-title{overflow-wrap:anywhere}
 .ov-title .media-kind{display:inline-flex;vertical-align:middle;margin-left:4px}

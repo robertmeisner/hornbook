@@ -237,13 +237,28 @@ function stateOf(file, slot, env) {
   return { state: 'reclaimable', meta };
 }
 
-function writeAtomic(file, meta) {
+const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+
+// Windows refuses a file that another process is removing or has open, for a few milliseconds (12 ms at most measured), so
+// one step on a slot's or waiter's own file is tried again for up to two seconds (DH-2803). Other systems mean a refusal.
+const REFUSALS = new Set(['EPERM', 'EACCES', 'EBUSY']);
+export function retryRefused(step) {
+  const deadline = performance.now() + 2000;
+  for (;;) {
+    try { return step(); }
+    catch (e) { if (process.platform !== 'win32' || !REFUSALS.has(e.code) || performance.now() >= deadline) throw e; }
+    sleepSync(10);
+  }
+}
+const remove = (file) => retryRefused(() => fs.rmSync(file, { force: true }));
+
+export function writeAtomic(file, meta) {
   const tmp = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
   try {
     fs.writeFileSync(tmp, JSON.stringify(meta, null, 2), { flag: 'wx' });
-    fs.renameSync(tmp, file);
+    retryRefused(() => fs.renameSync(tmp, file));
   } finally {
-    try { fs.rmSync(tmp, { force: true }); } catch {}
+    try { remove(tmp); } catch {}
   }
 }
 
@@ -262,10 +277,10 @@ function withGuard(marker, action, depth = 0) {
     const tmp = `${marker}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
     try {
       fs.writeFileSync(tmp, JSON.stringify({ pid: process.pid, start: processStart(process.pid), at: new Date().toISOString() }), { flag: 'wx' });
-      fs.linkSync(tmp, marker);
+      retryRefused(() => fs.linkSync(tmp, marker));
       return true;
     } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
-    finally { try { fs.rmSync(tmp, { force: true }); } catch {} }
+    finally { try { remove(tmp); } catch {} }
   };
   if (!take()) {
     // shortcut: 16 nested abandoned recovery guards are left for diagnosis, upgrade if this limit is reached.
@@ -276,12 +291,12 @@ function withGuard(marker, action, depth = 0) {
         try { previous = JSON.parse(fs.readFileSync(marker, 'utf8')); } catch (e) { if (e.code) throw e; }
         if (!previous || typeof previous !== 'object') {
           if (Date.now() - fs.statSync(marker).mtimeMs < MARKER_GRACE_MS) return false;
-          fs.rmSync(marker, { force: true });
+          remove(marker);
           return take();
         }
         const identity = Number.isInteger(previous.pid) ? { pid: previous.pid, start: previous.start } : null;
         if (!identity || identity.start === null || !identityGone(identity)) return false;
-        fs.rmSync(marker, { force: true });
+        remove(marker);
         return take();
       } catch {
         return false;
@@ -290,7 +305,7 @@ function withGuard(marker, action, depth = 0) {
     if (!recovered) return false;
   }
   try { return action(); }
-  finally { try { fs.rmSync(marker, { force: true }); } catch {} }
+  finally { try { remove(marker); } catch {} }
 }
 
 // The slot is read again under the marker; only a lock still confirmed reclaimable is removed.
@@ -299,7 +314,7 @@ function reclaim(file, slot, log, env, version) {
   return withGuard(marker, () => {
     const state = stateOf(file, slot, env);
     if (state.state !== 'reclaimable' || state.meta.version !== version) return false;
-    fs.rmSync(file, { force: true });
+    remove(file);
     if (state.meta.version === 2) custodyCache.delete(`${env.HB_TEST_PROC_ROOT || '/proc'}:${state.meta.custody}`);
     log(`reclaimed slot ${slot} from ${state.meta.project} (run ${state.meta.run})`);
     return true;
@@ -308,7 +323,7 @@ function reclaim(file, slot, log, env, version) {
 
 function create(file, slot, me) {
   try {
-    fs.writeFileSync(file, JSON.stringify({ version: me.custody ? 2 : 1, slot, ...me }), { flag: 'wx' });
+    retryRefused(() => fs.writeFileSync(file, JSON.stringify({ version: me.custody ? 2 : 1, slot, ...me }), { flag: 'wx' }));
     return true;
   } catch (e) {
     if (e.code === 'EEXIST') return false;
@@ -400,7 +415,7 @@ const gone = (owner) => Number.isSafeInteger(owner?.start) && owner.start >= 0
   && Number.isInteger(owner.pid) && owner.pid > 0 && owner.pid <= 0x7fffffff && identityGone(owner);
 
 function finishWait(mine, { reports, log }) {
-  if (mine) try { fs.rmSync(mine, { force: true }); } catch {}
+  if (mine) try { remove(mine); } catch {}
   for (const { run, targets } of reports.values()) {
     const stopped = [], signalled = [];
     for (const target of targets.values()) (gone(target) ? stopped : signalled).push(target.pid);
@@ -539,7 +554,7 @@ function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log, e
   const stillMine = () => {
     if (!file) return null;
     let current;
-    try { current = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+    try { current = JSON.parse(retryRefused(() => fs.readFileSync(file, 'utf8'))); } catch { return null; }
     if (!complete(current, slot)) return null;
     return current.pid === own.pid && current.start === own.start && current.custody === own.custody ? current : null;
   };
@@ -561,7 +576,7 @@ function holderFor({ slot, file, meta, waitedMs, waitLimitMs, stopWaitMs, log, e
     supervise(identity) {
       if (!file) return true;
       const drop = (why) => {
-        if (stillMine()) { try { fs.rmSync(file, { force: true }); } catch {} }
+        if (stillMine()) { try { remove(file); } catch {} }
         abandoned = fs.existsSync(file);
         log(`${why}${abandoned ? '; the slot was kept' : ''}; the check runs without a slot`);
         return false;
@@ -596,8 +611,6 @@ function treeStopped(supervisor, current, env) {
   return current.version !== 2 || custodyState(current.custody, env).settled;
 }
 
-const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
-
 // The stop wait is timed with performance.now(), which a wall-clock correction cannot move.
 function release(h, stillMine) {
   if (!h.file) return true;
@@ -629,7 +642,7 @@ function release(h, stillMine) {
     }
   }
   if (!stillMine()) return false;
-  fs.rmSync(h.file, { force: true });
+  remove(h.file);
   if (current.version === 2) custodyCache.delete(`${h.env.HB_TEST_PROC_ROOT || '/proc'}:${current.custody}`);
   return true;
 }

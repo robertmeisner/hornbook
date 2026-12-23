@@ -7,7 +7,7 @@ import { psGroupMembers } from './process-tree.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
-import { ADMITTED_ENV, CUSTODY_ENV, heavyCheckSettings, heavyWorkers, loadAverage, processIdentity, withSlotGuard, WORKERS_ENV } from './heavy-checks.mjs';
+import { ADMITTED_ENV, CUSTODY_ENV, heavyCheckSettings, heavyWorkers, loadAverage, processIdentity, retryRefused, withSlotGuard, WORKERS_ENV, writeAtomic } from './heavy-checks.mjs';
 
 const [lockFile, heldJson, handoff, command, watchJson] = process.argv.slice(2);
 if (typeof command !== 'string' || !handoff) process.exit(1);
@@ -33,20 +33,17 @@ function registerLock() {
   const slot = held.slot ?? '?';
   let meta;
   try {
-    meta = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+    meta = JSON.parse(retryRefused(() => fs.readFileSync(lockFile, 'utf8')));
   } catch (e) {
     if (e.code === 'ENOENT') return `slot ${slot} is no longer held by this run; the check runs without it`;
     throw new Error(`cannot read the heavy-check slot ${slot} (${e.message}); the check was not started`);
   }
   if (meta.pid !== held.pid || meta.start !== held.start || (held.custody && meta.custody !== held.custody)) return `slot ${slot} is no longer held by this run; the check runs without it`;
-  const tmp = `${lockFile}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
   try {
-    fs.writeFileSync(tmp, JSON.stringify({ ...meta, supervisor: processIdentity(process.pid) }, null, 2), { flag: 'wx' });
-    fs.renameSync(tmp, lockFile);
+    writeAtomic(lockFile, { ...meta, supervisor: processIdentity(process.pid) });
     return null;
   } catch (e) {
-    try { fs.rmSync(tmp, { force: true }); } catch {}
-    try { fs.rmSync(lockFile, { force: true }); } catch {}
+    try { retryRefused(() => fs.rmSync(lockFile, { force: true })); } catch {}
     if (!fs.existsSync(lockFile)) return `cannot record the check supervisor in slot ${slot} (${e.message}); the slot was removed, so the check runs without one`;
     if (held.custody) return `cannot record the check supervisor in slot ${slot} (${e.message}); the slot was kept, so the check runs without it`;
     throw new Error(`cannot record the check supervisor in slot ${slot} (${e.message}) and cannot remove the slot; the check was not started`);
@@ -76,7 +73,7 @@ delete process.env.BUN_BE_BUN;
 function hostKeepsSlot() {
   if (!lockFile || !held) return null;
   try {
-    const meta = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+    const meta = JSON.parse(retryRefused(() => fs.readFileSync(lockFile, 'utf8')));
     return meta.pid === held.pid && meta.start === held.start && (!held.custody || meta.custody === held.custody) ? meta : null;
   } catch { return null; }
 }

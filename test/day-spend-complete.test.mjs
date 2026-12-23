@@ -3,12 +3,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { archonJson, homeDay, prepareRecovery, prepareRun, todaySpend } from '../src/archon.mjs';
+import { appendRunsLine, archonJson, homeDay, prepareRecovery, prepareRun, todaySpend, writeDeliveryLine } from '../src/archon.mjs';
 import { taskLaunchInventory } from '../src/task-launch.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { brief } from '../src/brief.mjs';
 import { doctor } from '../src/doctor.mjs';
-import { LIMITS_FILE } from '../src/limits.mjs';
+import { dayRefusal, LIMITS_FILE } from '../src/limits.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { git, makeReady, setup, task } from './backlog-helpers.mjs';
 import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflows } from './release-fixture.mjs';
@@ -217,4 +217,77 @@ test('a resumed run that fails again between daily sums has a new cost', t => {
   assert.deepEqual(asked, ['a']);
   assert.deepEqual(sum(null, later, 9, 90), updated);
   assert.deepEqual(asked, []);
+});
+
+// Another checkout of the project: a linked worktree with the same release and a run journal of its own.
+function otherCheckout(name) {
+  const dir = path.join(fs.mkdtempSync(path.join(TEST_TMP, 'checkout-')), name);
+  git(project, 'worktree', 'add', '-q', '--detach', dir);
+  fs.cpSync(state, path.join(dir, '.harness'), { recursive: true, filter: (file) => path.basename(file) !== 'runs.jsonl' });
+  return dir;
+}
+const removeCheckout = (dir) => git(project, 'worktree', 'remove', '--force', dir);
+const sharedFile = path.join(project, '.git/hb/run-spend.jsonl');
+
+// The day each checkout counts when Archon lists these runs, id to list price, and whether a start is refused.
+function dayOf(checkout, prices) {
+  const runs = Object.entries(prices).map(([id, usd]) => ({ id, status: 'completed', started_at: new Date().toISOString(), metadata: { total_tokens_in: 1, total_cost_usd: usd } }));
+  const day = todaySpend(checkout, { listings: [{ listing: { runs, total: runs.length } }] });
+  return { charged: day.chargedUsd, estimate: day.estimateUsd, refused: dayRefusal(day, day) !== null };
+}
+
+test('a subscription run started in another checkout stays an estimate, also after that checkout is removed', () => {
+  limits(10, 2000);
+  const [other, third] = [otherCheckout('other'), otherCheckout('third')];
+  writeDeliveryLine(project, { run: 'sub-here', workflow, billing: 'estimate' });
+  writeDeliveryLine(other, { run: 'sub-there', workflow, billing: 'estimate' });
+  appendRunsLine(other, { run: 'sub-there', workflow, verdict: 'passed', usd: 8, tokens: 1 });
+  writeDeliveryLine(other, { run: 'sub-unknown', workflow });
+  const prices = { 'sub-here': 9, 'sub-there': 8, 'sub-unknown': 3 };
+  const want = { charged: 3, estimate: 17, refused: false };
+  assert.deepEqual(dayOf(project, prices), want);
+  assert.deepEqual(dayOf(other, prices), want);
+  removeCheckout(other);
+  assert.deepEqual(dayOf(project, prices), want);
+  assert.deepEqual(dayOf(third, prices), want);
+  removeCheckout(third);
+});
+
+test('a DeepSeek run started in another checkout keeps its table price, also after that checkout is removed', () => {
+  limits(10, 10_000_000);
+  const other = otherCheckout('other');
+  writeDeliveryLine(other, { run: 'ds-there', workflow, billing: 'charged', deepseek: true });
+  appendRunsLine(other, { run: 'ds-there', workflow, verdict: 'blocked', deepseek: true, usd: 0.25, tokens: 5 });
+  const prices = { 'ds-there': 20 };
+  const first = { charged: 0.25, estimate: 0, refused: false };
+  assert.deepEqual(dayOf(project, prices), first);
+  assert.deepEqual(dayOf(other, prices), first);
+  // Continued from this checkout: the copy that recorded the first result counts the new one too.
+  appendRunsLine(project, { run: 'ds-there', workflow, recovery: 'resume', billing: 'charged', deepseek: true });
+  appendRunsLine(project, { run: 'ds-there', workflow, verdict: 'passed', deepseek: true, usd: 0.5, tokens: 9 });
+  const continued = { ...first, charged: 0.5 };
+  assert.deepEqual(dayOf(project, prices), continued);
+  assert.deepEqual(dayOf(other, prices), continued);
+  removeCheckout(other);
+  assert.deepEqual(dayOf(project, prices), continued);
+});
+
+test('a run any checkout recorded as charged stays charged', () => {
+  limits(10, 2000);
+  const other = otherCheckout('other');
+  writeDeliveryLine(project, { run: 'paid-here', workflow, billing: 'charged' });
+  writeDeliveryLine(other, { run: 'paid-here', workflow, billing: 'estimate' });
+  assert.deepEqual(dayOf(project, { 'paid-here': 4 }), { charged: 4, estimate: 0, refused: false });
+  removeCheckout(other);
+});
+
+test('a launch goes on when the shared spend file can be neither written nor read', () => {
+  limits(10, 2000);
+  fs.rmSync(sharedFile, { force: true });
+  fs.mkdirSync(sharedFile, { recursive: true });
+  try {
+    writeDeliveryLine(project, { run: 'unshared', workflow, billing: 'estimate' });
+    assert.match(fs.readFileSync(path.join(state, 'runs.jsonl'), 'utf8'), /"run":"unshared"/);
+    assert.deepEqual(dayOf(project, { unshared: 4 }), { charged: 0, estimate: 4, refused: false });
+  } finally { fs.rmdirSync(sharedFile); }
 });

@@ -3002,7 +3002,7 @@ test('under admission auto, one call admits the build itself, goes on to the int
   assert.equal(result.integration.verdict, 'passed');
 });
 
-test('under admission auto, a typed --admission wins for the first new launch only; the integration after a build is admitted by the count', async () => {
+test('under admission auto, a typed --admission wins for the first new launch only; the integration after a build is admitted automatically', async () => {
   const f = fixture({ admission: 'typed instruction and capacity', status: AUTO, active: [{ id: 'other-run', status: 'running', workflow_name: 'hornbook-task', user_message: 'DH-9' }] });
   const entries = entriesOf(f);
   assert.equal((await deliver(f.project, 'DH-1', 'codex:worker', f.deps)).outcome, 'acceptance-required');

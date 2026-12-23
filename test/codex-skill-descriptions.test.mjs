@@ -10,8 +10,8 @@ import { statePath } from '../src/names.mjs';
 import { liveSkips, skipAdvice, syncLocal, uninstall } from '../src/project.mjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 
-const LINE = /^features\.omit_skill_descriptions = false # .*\[features\] table\? Set omit_skill_descriptions in it and delete this line\.\n/gm;
-const SKIP = '.codex/config.toml already has a features table; skill descriptions not switched on';
+const LINE = /^features\.omit_skill_descriptions = false # .*\[features\] table\? Run hb sync while this line says false.*\n/gm;
+const SKIP = '.codex/config.toml already has a features table; omit_skill_descriptions = false not added';
 const release = { agents: ['codex'], tools: {} };
 let n = 0;
 
@@ -90,4 +90,34 @@ test('a person who turns the line to true keeps the names only', () => {
     assert.match(p.text(), /^developer_instructions = "policy"\n# <<< hornbook\nfeatures\.omit_skill_descriptions = true .*\n$/m);
     assert.doesNotMatch(p.text(), LINE);
   }
+});
+
+test('hb doctor says why Codex does not start when a features table is added later, and hb sync keeps only that table', () => {
+  for (const [table, skipped] of [
+    ['[features]\nhooks = true\n', [SKIP]],
+    ['features = { omit_skill_descriptions = true }\n', []],
+  ]) {
+    const p = project('');
+    syncLocal(p.dir);
+    assert.deepEqual(liveSkips(p.dir, release), []);
+    writeFile(p.file, p.text() + table);
+    const [warning, ...more] = liveSkips(p.dir, release);
+    assert.match(warning ?? '', /^\.codex\/config\.toml .*Codex does not start.*hb sync/, table);
+    assert.deepEqual(more, []);
+
+    assert.deepEqual(syncLocal(p.dir).skipped, skipped);
+    assert.ok(p.text().endsWith(`"policy"\n# <<< hornbook\n${table}`), 'hb\'s line is gone, the table is as it was');
+    assert.deepEqual(liveSkips(p.dir, release), skipped);
+  }
+});
+
+test('a features entry inside another table, such as a profile, neither stops hb\'s line nor settles the choice for the project', () => {
+  const profile = '[profiles.a]\nfeatures = { omit_skill_descriptions = true }\n';
+  const p = project(profile);
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(syncLocal(p.dir).skipped, []);
+    assert.equal(p.text().match(LINE)?.length, 1);
+    assert.deepEqual(liveSkips(p.dir, release), []);
+  }
+  assert.deepEqual(syncLocal(project(`[features]\nhooks = true\n\n${profile}`).dir).skipped, [SKIP]);
 });

@@ -1,6 +1,6 @@
 name: hornbook-maintain
 # hb:about Finds what fills the disk and what upkeep is overdue, so people free space before it stops work. It proposes a fix per item, keeps those whose proofs pass, and its report leads with free disk, hours until full and the bytes the fixes free. Started by hand with hb run hornbook-maintain and no task; it writes only in the run's artifacts and changes nothing else.
-description: Maintenance review. Reads the disk, leftover folders, old releases, run records, stray processes, idle claims, overdue optimisation entries and overlapping tasks with read-only reads, a fresh-context node proposes a fix for each and source-fix tasks for the top writers, maintain-guard keeps only the proposals whose proofs pass, and maintenance-report.md lists them by tier. It needs no task and no message; it applies nothing and writes nothing outside its artifacts.
+description: Maintenance review. Reads the disk, leftover folders, old releases, run records, stray processes, idle claims, overdue optimisation entries and overlapping tasks, and writes maintenance-report.md with the fixes whose proofs pass. It needs no task and no message; it applies nothing and writes nothing outside its artifacts.
 provider: {{provider}}
 model: {{model}}
 effort: {{effort}}

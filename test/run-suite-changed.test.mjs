@@ -1,7 +1,7 @@
 // DH-1501: tests that start the UI exercise every view through src/ui.mjs or the startUi helper and import no view
 // module, so the changed tier selects them when a src/ui-*.mjs view module changes, and not for their UI start alone.
 // DH-1703: a change to a document the copied-documents rule reads selects test/backlog-documents.test.mjs.
-// DH-1777: a change to a shipped workflow file selects the workflow description tests.
+// DH-1777, DH-2664: a change to a shipped workflow file selects the workflow description tests, the guide size test included.
 // DH-1854: a change to a guide page or the guide index selects the opening-summary rule's test.
 // DH-1661: a change to a view module alone selects test/ui-drawn.test.mjs, the drawn-page check.
 // DH-1949: a change to one hb ui source file selects the ui guard tests, and the hb-testing skill states the rule.
@@ -52,6 +52,7 @@ write('components/workflows/demo/demo.yaml', 'name: demo\n');
 write('components/workflows/demo/notes.md', '# notes\n');
 write('test/workflow-about-shipped.test.mjs', '\n');
 write('test/workflow-about.test.mjs', '\n');
+write('test/dh-29-guide.test.mjs', '\n');
 write('components/backlog/task.mjs', '\n');
 write('components/backlog/lib/cache.mjs', '\n');
 write('test/backlog-overlap.test.mjs', '\n');
@@ -106,7 +107,7 @@ test('a change to a guide page or the guide index selects the opening-summary ru
   }
 });
 
-const ABOUT_TESTS = ['test/workflow-about-shipped.test.mjs', 'test/workflow-about.test.mjs'];
+const ABOUT_TESTS = ['test/dh-29-guide.test.mjs', 'test/workflow-about-shipped.test.mjs', 'test/workflow-about.test.mjs'];
 
 for (const action of ['modify', 'move', 'remove']) {
   test(`${action} the disk-write counter selects its test with or without a quick pass`, () => {

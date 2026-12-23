@@ -373,7 +373,7 @@ function withProjectsLock(file, fn) {
 // The project folder in the repository's primary checkout (DH-2248): the workflow route's primary, at the folder's place
 // below the worktree root, accepted only when it owns the shared Git directory, as the event feed proves it; null when
 // it cannot be proven (no git, a linked worktree of a bare repository, an unprovable separate Git directory).
-function primaryOf(project) {
+export function primaryOf(project) {
   try {
     const { primary, checkout } = workflowConfig(project, routeGit);
     const common = commonDir(checkout);

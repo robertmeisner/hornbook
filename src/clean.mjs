@@ -21,6 +21,7 @@ import { repositoryOf, taskIdInRun } from './task-launch.mjs';
 import { RELEASE_KINDS, releaseChanged, releasePlan, releaseRemove, runNeeds } from './clean-releases.mjs';
 import { COPY_KIND, copyChanged, copyPlan, copyRemove } from './clean-workflow-copies.mjs';
 import { engineLines, engineReport } from './clean-engines.mjs';
+import { primaryOf } from './changes.mjs';
 
 const CANDIDATE = /^hb\/(?:task\/([^/]+)|[a-z][a-z0-9-]*-\d+)$/;
 // The project's own convention for a commit head; a receipt head of another shape names a branch.
@@ -1110,6 +1111,16 @@ function wholeFiles(dir, env) {
   return { ok: true, files: changed.filter((m) => lfs.has(m[3]) || /^0+$/.test(m[2])).map((m) => m[3]) };
 }
 
+// DH-2768: the project's archive folder. It hides itself, as an older release's ignore list does not name it, and lies in
+// the main checkout where there is one: Git deletes a linked worktree together with the ignored files in it.
+function archiveFolder(project) {
+  const dir = statePath(primaryOf(project) ?? project, 'archive');
+  fs.mkdirSync(dir, { recursive: true });
+  const ignore = path.join(dir, '.gitignore');
+  if (!exists(ignore)) fs.writeFileSync(ignore, '*\n');
+  return dir;
+}
+
 // DH-1540: saves what only this worktree holds into <state>/archive/<date>/, then removes it by force; the branch stays.
 // The bundle holds the commits on no kept tip, verified with git bundle verify; the diff holds every uncommitted change,
 // untracked and binary files included, made through a temporary index so the worktree's own index is not touched. The
@@ -1123,8 +1134,11 @@ function archiveWorktree(project, item, tips, now) {
   // An untracked repository is listed as a folder, `? <path>/`; a changed submodule has mode 160000 in the worktree.
   const nested = st.stdout.split('\0').map((e) => /^(?:\? (.+)\/|1 (?:\S+ ){4}160000 (?:\S+ ){2}(.+)|u (?:\S+ ){5}160000 (?:\S+ ){3}(.+))$/s.exec(e)).find(Boolean);
   if (nested) return { ok: false, stderr: `it holds a Git repository of its own in "${nested[1] ?? nested[2] ?? nested[3]}", which the archive cannot save: move that folder out of the worktree (for a submodule, save its changes elsewhere and undo them here), then run hb clean --archive --yes again` };
-  const dir = statePath(project, 'archive', now.toISOString().slice(0, 10));
-  try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { return { ok: false, stderr: `cannot make the archive folder ${dir}: ${e.message}` }; }
+  let dir;
+  try {
+    dir = path.join(archiveFolder(project), now.toISOString().slice(0, 10));
+    fs.mkdirSync(dir, { recursive: true });
+  } catch (e) { return { ok: false, stderr: `cannot make the archive folder: ${e.message}` }; }
   const stem = `${path.basename(item.path)}-${(item.sha ?? 'unborn').slice(0, 12)}`;
   let base = stem;
   for (let n = 2; ['.bundle', '.diff', '.media'].some((ext) => exists(path.join(dir, base + ext))); n++) base = `${stem}-${n}`;

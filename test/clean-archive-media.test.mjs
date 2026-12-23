@@ -134,6 +134,38 @@ test('a file changed outside the part of the project a worktree holds is saved w
   assert.equal(fs.readFileSync(path.join(media, 'notes/outro.txt'), 'utf8'), 'v2\n');
 });
 
+test("what is archived stays out of git status, also under an older release's ignore list", () => {
+  const ignore = statePath(project, '.gitignore');
+  fs.writeFileSync(ignore, 'runs.jsonl\nrecords-archive/\n'); // as an older release wrote it: no archive entry
+  try {
+    const dir = worktree(10);
+    write(dir, 'notes.txt', 'text\n');
+    const { removed, failed } = archive().of(dir);
+    assert.ok(removed, failed?.reason);
+    assert.ok(saved(dir, '.diff'), 'the change is saved');
+    const shown = git(project, 'status', '--porcelain', '--untracked-files=all').split('\n').filter((l) => l.includes('/archive/'));
+    assert.deepEqual(shown, []);
+  } finally { fs.rmSync(ignore); }
+});
+
+test('started from a linked worktree, the archive lies in the main checkout', () => {
+  const from = path.join(TEST_TMP, 'wt', 'desk');
+  git(project, 'worktree', 'add', '-q', '-b', 'desk', from, 'main');
+  // The state folder of this project is not in Git, so the linked worktree gets a copy without the archive.
+  fs.cpSync(statePath(project), statePath(from), { recursive: true, filter: (f) => path.basename(f) !== 'archive' });
+  const dir = worktree(11);
+  fs.copyFileSync(statePath(project, 'runs.jsonl'), statePath(from, 'runs.jsonl'));
+  write(dir, 'notes.txt', 'text\n');
+
+  const { of, lines } = archive(from);
+  const { removed, failed } = of(dir);
+  assert.ok(removed, failed?.reason);
+  assert.equal(saved(dir, '.diff', from), null, 'nothing is saved in the linked worktree');
+  const diff = saved(dir, '.diff');
+  assert.ok(diff, 'the change is saved in the main checkout');
+  assert.ok(lines.some((l) => l.startsWith(`removed worktree ${dir}`) && l.includes(diff)), lines.join('\n'));
+});
+
 test('media is copied where it cannot be linked; when neither works the worktree stays with the reason', (t) => {
   const [copied, full] = [worktree(4), worktree(5)];
   write(copied, 'clips/new.mp4', clip('new'));
@@ -173,36 +205,4 @@ test('a worktree that holds a repository of its own stays', () => {
     assert.equal(saved(dir, ''), null, 'nothing is written for a worktree that stays');
   }
   assert.ok(of(unchanged).removed, of(unchanged).failed?.reason);
-});
-
-test("what is archived stays out of git status, also under an older release's ignore list", () => {
-  const ignore = statePath(project, '.gitignore');
-  fs.writeFileSync(ignore, 'runs.jsonl\nrecords-archive/\n'); // as an older release wrote it: no archive entry
-  try {
-    const dir = worktree(10);
-    write(dir, 'notes.txt', 'text\n');
-    const { removed, failed } = archive().of(dir);
-    assert.ok(removed, failed?.reason);
-    assert.ok(saved(dir, '.diff'), 'the change is saved');
-    const shown = git(project, 'status', '--porcelain', '--untracked-files=all').split('\n').filter((l) => l.includes('/archive/'));
-    assert.deepEqual(shown, []);
-  } finally { fs.rmSync(ignore); }
-});
-
-test('started from a linked worktree, the archive lies in the main checkout', () => {
-  const from = path.join(TEST_TMP, 'wt', 'desk');
-  git(project, 'worktree', 'add', '-q', '-b', 'desk', from, 'main');
-  // The state folder of this project is not in Git, so the linked worktree gets a copy without the archive.
-  fs.cpSync(statePath(project), statePath(from), { recursive: true, filter: (f) => path.basename(f) !== 'archive' });
-  const dir = worktree(11);
-  fs.copyFileSync(statePath(project, 'runs.jsonl'), statePath(from, 'runs.jsonl'));
-  write(dir, 'notes.txt', 'text\n');
-
-  const { of, lines } = archive(from);
-  const { removed, failed } = of(dir);
-  assert.ok(removed, failed?.reason);
-  assert.equal(saved(dir, '.diff', from), null, 'nothing is saved in the linked worktree');
-  const diff = saved(dir, '.diff');
-  assert.ok(diff, 'the change is saved in the main checkout');
-  assert.ok(lines.some((l) => l.startsWith(`removed worktree ${dir}`) && l.includes(diff)), lines.join('\n'));
 });

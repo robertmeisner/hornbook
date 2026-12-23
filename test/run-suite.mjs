@@ -304,6 +304,7 @@ const TEXT_READERS = [
   ['SECURITY.md', 'dh-1029-security-md'],
   // DH-2656: site reads the publishing workflow and runs the page's own check, importing neither; it also compares the page with the README, above.
   [/^(?:site\/|docs\/site\/|\.github\/workflows\/pages\.yml$)/, 'site'],
+  [/^src\/(?:ui-shell\.mjs|ui-assets\/trails-dark\.webp)$/, 'site'], // the page wears the Dark theme and its photo
   [/^(?:CONTRIBUTING\.md|CHANGELOG\.md|\.github\/ISSUE_TEMPLATE\/.+|docs\/guide\/maintainers\.md)$/, 'community-files'],
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],
   ['AGENTS.md', 'dh-837-integration-main dh-996-backlog-thinning groom-facts'],

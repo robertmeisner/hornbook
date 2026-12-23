@@ -4,11 +4,11 @@ One page for GitHub Pages, for a person who already gives work to an AI coding a
 
 | File | Place in the repository | What it is |
 |---|---|---|
-| `site/` | `site/` | The website: `index.html`, `style.css`, `img/`, `favicon.svg`, `share.png`, `404.html`, `.nojekyll`. |
+| `site/` | `site/` | The website: `index.html`, `style.css`, `img/`, `favicon.svg`, `share.jpg`, `404.html`, `.nojekyll`. |
 | `pages.yml` | `.github/workflows/pages.yml` | The GitHub Actions workflow that checks `site/` and publishes it. |
 | `check.py` | `docs/site/check.py` | Stops with an error when something is missing or does not belong on the page. |
 | `sources.md` | `docs/site/sources.md` | Each statement of the page with the file and line that proves it. |
-| `share.html` | `docs/site/share.html` | The source of `share.png`, the preview picture for links. |
+| `share.html` | `docs/site/share.html` | The source of `share.jpg`, the preview picture for links. |
 | `README.md` | `docs/site/README.md` | This file. |
 
 ## Look at it
@@ -17,7 +17,7 @@ One page for GitHub Pages, for a person who already gives work to an AI coding a
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-Run it in the folder that holds `site/` and open `http://127.0.0.1:8000/site/`. The page follows the light or dark setting of your system.
+Run it in the folder that holds `site/` and open `http://127.0.0.1:8000/site/`. The page is dark for everybody, like the app in its Dark theme.
 
 ## Check it
 
@@ -55,9 +55,11 @@ The first job may only read the repository. The second may only write to Pages. 
 | What the agents of a workflow may do, or whether they ask before a command | The limit about the agents' rights, the sentences above the start message, and the second point of the README's list |
 | Spending limits, or how work on a subscription or on Codex counts | The limit about tokens and the third point of the README's list |
 | Whether `hb upgrade` needs Claude Code | "What it needs" (Agent) and the fourth point of the README's list |
+| How a second, private workflow remote is set up, or what goes there | The limit about hiding your tasks, step 2 and "Run the commands yourself" in "Start with one message", and the sentence before `apply` in the README's Quickstart |
 | A heading of the guide that a link points to | The link. `check.py` does not open links to GitHub |
-| The look of `hb ui`, or the steps of `hornbook-task` | The pictures in `img/`, from demo projects only, light and dark, each at most 250 kB |
-| The title or the first sentences of the page | The `og:` lines at the top of `index.html`, `share.html` and `share.png` |
+| The look of `hb ui`, or the steps of `hornbook-task` | The pictures in `img/`, from demo projects only, in the Dark theme, each at most 250 kB |
+| The colours of the Dark theme, `DARK` in `src/ui-shell.mjs` | The same names in `:root` of `style.css`, which `test/site.test.mjs` compares, then the values in `404.html` and `share.html`, and `share.jpg` |
+| The title or the first sentences of the page | The `og:` lines at the top of `index.html`, `share.html` and `share.jpg` |
 | The address of the repository or of the website | All links, the start message, the clone command, the `og:` lines, `404.html`, and `SITE` and `PUBLIC` in `check.py` |
 
 After each change, correct the line in `sources.md` and run `check.py`.
@@ -65,7 +67,7 @@ After each change, correct the line in `sources.md` and run `check.py`.
 ## The look, in five lines
 
 - Purpose: read, understand in a minute, start with one message.
-- The page is a register: pale green ledger paper, ruled lines, the lettering of printed forms for headings, a book face for sentences.
-- Red ink is the reader's. Links, buttons and the lines that are theirs are red. What agents do is black.
+- The page wears the Dark theme of `hb ui`: ink ground, three colour fields, glass panels, the photo of the task pages behind the title. It is dark for everybody, so the page and its pictures of the app look like one thing. On paper it is black on white.
+- The bar in magenta, violet and cyan is the reader's. It marks the lines, the part and the message that are theirs. Amber marks what waits for them, as in the app. The dots of the agents' lines have the colours that the app gives the stages.
 - The thing to remember is one real task, line by line, with the last line open for the reader.
-- Fonts come from the reader's system, so headings look a little different on Windows, macOS and Linux.
+- Letters are larger than in the app, because the page is read and not worked in. Fonts come from the reader's system, so headings look a little different on Windows, macOS and Linux.

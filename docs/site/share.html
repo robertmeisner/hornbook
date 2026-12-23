@@ -1,20 +1,22 @@
 <!doctype html>
-<!-- The source of site/share.png, the preview picture for links. Show it in a window of 1280 by 640 pixels, take a picture of the
-     window and save it as site/share.png. The sentence also stands in og:image:alt in site/index.html.
-     This file may stand beside site/ or in docs/site/, therefore the two places for the logo. -->
+<!-- The source of site/share.jpg, the preview picture for links. Show it in a window of 1280 by 640 pixels, take a picture of the
+     window and save it as a JPEG file under 250 kB. The sentence also stands in og:image:alt in site/index.html. The colours are
+     those of site/style.css. Open it from docs/site/, because it takes the logo and the photo from ../../site/img/. -->
 <html lang="en">
 <meta charset="utf-8">
 <title>Preview picture</title>
 <style>
   * { box-sizing: border-box; margin: 0; }
-  body { width: 1280px; height: 640px; padding: 0 72px; overflow: hidden; background: #e6eee2; color: #14231b; }
-  h1 { display: flex; align-items: center; gap: 32px; height: 196px; font: 600 144px/1 Bahnschrift, "DIN Alternate", "Franklin Gothic Medium", sans-serif; letter-spacing: -.01em; }
+  body { position: relative; width: 1280px; height: 640px; padding: 56px 72px; overflow: hidden; background: radial-gradient(760px 520px at -4% 0, rgba(255, 46, 136, .4), transparent 72%), radial-gradient(700px 620px at 108% 70%, rgba(124, 92, 255, .45), transparent 72%), radial-gradient(900px 300px at 40% 112%, rgba(34, 211, 238, .3), transparent 72%), #07060e; color: #f4f1ff; font-family: "Inter Tight", Inter, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  body::before { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, #07060e 12%, rgba(7, 6, 14, .35) 60%, transparent), url(../../site/img/trails-dark.webp) 64% 0 / cover; opacity: .8; -webkit-mask-image: linear-gradient(#000 40%, transparent); mask-image: linear-gradient(#000 40%, transparent); }
+  h1, p { position: relative; }
+  h1 { display: flex; align-items: center; gap: 28px; font-size: 104px; line-height: 1.2; letter-spacing: -.02em; }
+  h1 span { background: linear-gradient(100deg, #ff7ac0, #c6aaff 50%, #67e8f9); -webkit-background-clip: text; background-clip: text; color: transparent; }
   img { height: 128px; }
-  p { height: 460px; background: #f6f9f3; border: 2px solid; font: 80px/112px Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif; }
-  span { display: block; height: 112px; padding: 0 36px; border-bottom: 2px solid #b0c4b1; }
-  span:last-child { border-bottom: 6px double #14231b; }
-  p::after { content: ""; display: block; height: 72px; margin: 0 36px; border-bottom: 5px dashed #a81c17; }
+  p { margin-top: 44px; padding-left: 36px; font-weight: 600; font-size: 72px; line-height: 104px; letter-spacing: -.02em; }
+  p::before { content: ""; position: absolute; inset: 8px auto 8px 0; width: 8px; border-radius: 4px; background: linear-gradient(#ff2e88, #7c5cff 48%, #22d3ee); }
+  p span { display: block; }
 </style>
-<h1><img src="site/img/logo.webp" onerror="this.onerror = null; this.src = '../../site/img/logo.webp'" alt="">Hornbook</h1>
+<h1><img src="../../site/img/logo.webp" alt=""><span>Hornbook</span></h1>
 <p><span>Each task is written down,</span><span>built by one AI agent</span><span>and reviewed by another.</span></p>
 </html>

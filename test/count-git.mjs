@@ -15,9 +15,11 @@ const waitForRelease = () => {
   for (const end = performance.now() + 60000; !fs.existsSync(release) && performance.now() < end;) Atomics.wait(cell, 0, 0, 10);
 };
 // HB_TEST_GIT_FAIL_ONCE names a git command and HB_TEST_GIT_FAIL_ERR its stderr: the first such git process is not run
-// and answers exit 128 with that stderr, as a lost connection does (DH-1495).
+// and answers exit 128 with that stderr, as a lost connection does (DH-1495). HB_TEST_GIT_FAIL_RESULT, JSON, replaces
+// fields of that answer, such as the signal that ended git or the error of a start that failed (DH-2638).
 let failOnce = process.env.HB_TEST_GIT_FAIL_ONCE;
-const failErr = process.env.HB_TEST_GIT_FAIL_ERR;
+const failErr = process.env.HB_TEST_GIT_FAIL_ERR ?? '';
+const failResult = JSON.parse(process.env.HB_TEST_GIT_FAIL_RESULT ?? '{}');
 if (log) {
   const original = cp.spawnSync;
   cp.spawnSync = function spawnSync(command, args, options) {
@@ -25,7 +27,7 @@ if (log) {
     const fake = command === 'git' && failOnce && args[0] === failOnce;
     if (fake) failOnce = undefined;
     const text = (t) => (options?.encoding && options.encoding !== 'buffer' ? t : Buffer.from(t));
-    const res = fake ? { pid: 0, status: 128, signal: null, stdout: text(''), stderr: text(`${failErr}\n`), output: [null, text(''), text(`${failErr}\n`)] }
+    const res = fake ? { pid: 0, status: 128, signal: null, stdout: text(''), stderr: text(`${failErr}\n`), output: [null, text(''), text(`${failErr}\n`)], ...failResult }
       : original.call(this, command, args, options);
     if (command === 'git') fs.appendFileSync(log, `${JSON.stringify({ args, status: res.status, ms: Math.round(performance.now() - start), pid: process.pid, cwd: options?.cwd ?? process.cwd() })}\n`);
     if (command === 'git' && hold && args[0] === hold && res.status !== 0) waitForRelease();

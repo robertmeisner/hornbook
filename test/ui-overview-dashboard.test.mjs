@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { T0, runObject } from './ui-workflow-helpers.mjs';
+import { T0, box, iso, runObject, writeJournal } from './ui-workflow-helpers.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 
 const run = (id, status) => ({ ...runObject({ id, workflow: 'hornbook-task', status, codebase: { id: 'cb1' }, message: `Backlog task DH-1 (version x): Task 1` }), current_step_name: 'implement' });
@@ -71,6 +71,31 @@ test('a paused run is counted apart: Running 1 and Paused 1, and Running now sti
   const [row] = summary(body).rows;
   assert.deepEqual(row.map(text).slice(1, 4), ['2', '1 run', '1'], 'Running 1 and Paused 1');
   assert.ok(body.includes('<span class="sign sign-paused"><span class="sign-icon" aria-hidden="true">⏸</span>Paused</span>'), 'the paused row keeps its paused sign');
+});
+
+// DH-2643: two projects can use the same task id, and a run can have no task, so each row names its project.
+test('on All projects every row of Running now, Done and Failed attempts names its project beside the task; a project page names none', async () => {
+  const names = { shop: 'Shop & Co', lab: 'Laboratory' };
+  const runs = {};
+  const projects = Object.keys(names).map((key) => {
+    const { root } = box('overview-names');
+    writeJournal(root, { root }, [
+      { run: `${key}-failed`, task: 'DH-1', verdict: 'failed', at: iso(-1000), record: false },
+      { run: `${key}-failed-no-task`, workflow: 'hornbook-groom', verdict: 'failed', at: iso(-2000), record: false },
+    ]);
+    runs[key] = [run(`${key}-run`, 'running'), { ...run(`${key}-run-no-task`, 'running'), user_message: 'Weekly check' }];
+    return { ...project(key, { done: [{ id: 'DH-1', at: iso(-3000) }] }), name: names[key], dir: root };
+  });
+  // Each list row as [its data-key, the project labels in the row, those in its Task cell].
+  const listed = (body) => [...body.matchAll(/<tr[^>]* data-key="((?:run|done|failed):[^"]*)"[^>]*>([\s\S]*?)<\/tr>/g)].map(([, key, row]) => {
+    const labels = (html) => [...html.matchAll(/<span class="ov-tag">([^<]*)<\/span>/g)].map((m) => m[1]);
+    return [key, labels(row), labels(/<td class="run-lead">([\s\S]*?)<\/td>/.exec(row)[1])];
+  });
+  const keys = (key) => [`run:${key}:${key}-run`, `run:${key}:${key}-run-no-task`, `done:${key}:DH-1`, `failed:${key}:${key}-failed`, `failed:${key}:${key}-failed-no-task`];
+  const byKey = (rows) => rows.sort(([a], [b]) => (a < b ? -1 : 1));
+  const expected = (key, label) => keys(key).map((k) => [k, label, label]);
+  assert.deepEqual(byKey(listed(await render(projects, { runs }))), byKey([...expected('shop', ['Shop &amp; Co']), ...expected('lab', ['Laboratory'])]));
+  assert.deepEqual(byKey(listed(await render(projects, { runs, one: true }))), byKey(expected('shop', [])), 'the page of one project shows no label');
 });
 
 // DH-1737: a project's own Overview counts its tasks per open stage, each count linking Tasks, in place of the summary.

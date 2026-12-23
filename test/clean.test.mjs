@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { git, importCommits, makeReady, refine, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 import { cleanPlan, cleanRemove, formatClean, worktrees } from '../src/clean.mjs';
 import { hashFile, walk } from '../src/util.mjs';
 
@@ -44,8 +45,6 @@ const RUNS = [
   ['W6', 6, 'completed', 'passed'], ['W7', 7, 'completed', 'passed'], ['W8', 8, 'completed', 'passed'], ['W8', 18, 'failed', 'blocked'],
   ['W9', 9, 'completed', 'passed'],
 ];
-// A pid a released child no longer holds: proof that an owner process is gone.
-const deadPid = spawnSync(process.execPath, ['-e', '0'], { windowsHide: true }).pid;
 function worktreesFixture() {
   const f = project();
   const p = f.project;
@@ -388,10 +387,10 @@ describe('hb clean retires failed runs and finished integrations', () => {
     owner({ host: 'elsewhere', pid: process.pid });
     assert.match(w8().reason, new RegExp(`^run ${runId(18)} is owned on elsewhere, not this host$`));
     if (process.getuid) {
-      owner({ host: os.hostname(), pid: deadPid, uid: process.getuid() + 1 });
+      owner({ host: os.hostname(), pid: DEAD_PID, uid: process.getuid() + 1 });
       assert.match(w8().reason, new RegExp(`^run ${runId(18)} is owned by uid ${process.getuid() + 1}, not ${process.getuid()}$`));
     }
-    owner({ host: os.hostname(), pid: deadPid, ...(process.getuid ? { uid: process.getuid() } : {}) });
+    owner({ host: os.hostname(), pid: DEAD_PID, ...(process.getuid ? { uid: process.getuid() } : {}) });
     assert.equal(byPath(plan(f).remove, f, 'W8').branch, 'hb/hornbook-task-2008');
     // The blocked verdict is required: a failed run without one keeps its worktree.
     writeRuns(f, [...base, ['W8', 18, 'failed']]);

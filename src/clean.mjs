@@ -1097,17 +1097,37 @@ export function retireRun(project, runId, workingPath, opts = {}) {
   return [...r.removed.map((i) => `retired ${i.kind} ${i.name}`), ...r.keep.map((i) => `kept ${i.kind} ${i.name}: ${i.reason}`), ...(r.gone ?? []).map((i) => line('gone', i)), ...r.failed.map((i) => `not retired ${i.kind} ${i.name}: ${i.reason}`)];
 }
 
+// The changed files of a worktree whose temporary index env names that its diff does not hold whole, deleted and left-out
+// ones not among them: Git LFS files, and files git add skipped (no new object id), changed outside a sparse checkout.
+function wholeFiles(dir, env) {
+  const raw = worktreeGit(dir, ['diff', '--raw', '-z', '--no-abbrev', '--no-renames', '--diff-filter=d', 'HEAD'], { env });
+  if (!raw.ok) return raw;
+  // `:<old mode> <new mode> <old id> <new id> <status>`, then the path; mode 100 is a regular file.
+  const changed = [...raw.stdout.matchAll(/:\d+ (\d+) \w+ (\w+) \w+\0([^\0]+)\0/g)].filter((m) => m[1].startsWith('100'));
+  const attr = worktreeGit(dir, ['check-attr', '-z', '--stdin', 'filter'], { env, input: changed.map((m) => `${m[3]}\0`).join('') });
+  if (!attr.ok) return attr;
+  const lfs = new Set([...attr.stdout.matchAll(/([^\0]+)\0filter\0([^\0]*)\0/g)].filter((m) => m[2] === 'lfs').map((m) => m[1]));
+  return { ok: true, files: changed.filter((m) => lfs.has(m[3]) || /^0+$/.test(m[2])).map((m) => m[3]) };
+}
+
 // DH-1540: saves what only this worktree holds into <state>/archive/<date>/, then removes it by force; the branch stays.
 // The bundle holds the commits on no kept tip, verified with git bundle verify; the diff holds every uncommitted change,
-// untracked and binary files included, made through a temporary index so the worktree's own index is not touched. An
-// existing archive file is never overwritten. Returns git's result, with files when the worktree went; nothing is
-// removed unless every write and the bundle check passed.
+// untracked and binary files included, made through a temporary index so the worktree's own index is not touched. The
+// .media folder holds whole the changed files the diff cannot: a Git LFS file is a pointer there (DH-2680). A worktree
+// that holds a changed Git repository of its own stays, as the archive cannot save one. An existing archive file is never
+// overwritten. Returns git's result, with files when the worktree went; nothing is removed unless every write and the
+// bundle check passed.
 function archiveWorktree(project, item, tips, now) {
+  const st = worktreeGit(item.path, ['--no-optional-locks', 'status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=none']);
+  if (!st.ok) return st;
+  // An untracked repository is listed as a folder, `? <path>/`; a changed submodule has mode 160000 in the worktree.
+  const nested = st.stdout.split('\0').map((e) => /^(?:\? (.+)\/|1 (?:\S+ ){4}160000 (?:\S+ ){2}(.+)|u (?:\S+ ){5}160000 (?:\S+ ){3}(.+))$/s.exec(e)).find(Boolean);
+  if (nested) return { ok: false, stderr: `it holds a Git repository of its own in "${nested[1] ?? nested[2] ?? nested[3]}", which the archive cannot save: move that folder out of the worktree (for a submodule, save its changes elsewhere and undo them here), then run hb clean --archive --yes again` };
   const dir = statePath(project, 'archive', now.toISOString().slice(0, 10));
   try { fs.mkdirSync(dir, { recursive: true }); } catch (e) { return { ok: false, stderr: `cannot make the archive folder ${dir}: ${e.message}` }; }
   const stem = `${path.basename(item.path)}-${(item.sha ?? 'unborn').slice(0, 12)}`;
   let base = stem;
-  for (let n = 2; ['.bundle', '.diff'].some((ext) => exists(path.join(dir, base + ext))); n++) base = `${stem}-${n}`;
+  for (let n = 2; ['.bundle', '.diff', '.media'].some((ext) => exists(path.join(dir, base + ext))); n++) base = `${stem}-${n}`;
   const files = [];
   const revs = `${item.branch ? `refs/heads/${item.branch}` : 'HEAD'}\n${tips.map((t) => `^${t}\n`).join('')}`;
   const count = run('git', ['rev-list', '--count', '--stdin'], { cwd: item.path, input: revs, allowFail: true });
@@ -1120,24 +1140,39 @@ function archiveWorktree(project, item, tips, now) {
     const checked = git(project, 'bundle', 'verify', '-q', bundle);
     if (!checked.ok) return { ok: false, stderr: `git bundle verify ${bundle} failed: ${tail(checked)}` };
   }
-  const st = worktreeGit(item.path, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
-  if (!st.ok) return st;
-  if (st.stdout.trim()) {
+  if (st.stdout) {
     const index = path.join(dir, `.${base}.index`);
     const env = { ...process.env, GIT_INDEX_FILE: index };
     try {
       for (const args of [['read-tree', 'HEAD'], ['add', '-A']]) {
         const r = worktreeGit(item.path, args, { env });
-        if (!r.ok) return r;
+        // Every line but the hints: the last one alone does not name the file git could not add.
+        if (!r.ok) return { ...r, stderr: r.stderr.split('\n').filter((l) => l && !l.startsWith('hint:')).join(' ') };
       }
       const d = worktreeGit(item.path, ['diff', '--cached', '--binary', 'HEAD'], { env, encoding: null });
       if (!d.ok) return { ok: false, stderr: `git diff failed: ${String(d.stderr).trim()}` };
       const diff = path.join(dir, `${base}.diff`);
       try { fs.writeFileSync(diff, d.stdout, { flag: 'wx' }); } catch (e) { return { ok: false, stderr: `cannot write ${diff}: ${e.message}` }; }
       files.push(diff);
+      const whole = wholeFiles(item.path, env);
+      if (!whole.ok) return whole;
+      const media = path.join(dir, `${base}.media`);
+      for (const file of whole.files) {
+        const [from, to] = [path.join(item.path, file), path.join(media, file)];
+        try {
+          fs.mkdirSync(path.dirname(to), { recursive: true });
+          // A link takes no space, and the worktree's own name for the file goes right after.
+          try { fs.linkSync(from, to); } catch { fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL); }
+        } catch (e) {
+          fs.rmSync(media, { recursive: true, force: true });
+          return { ok: false, stderr: `cannot save ${file} in ${media}: ${e.message}` };
+        }
+      }
+      if (whole.files.length) files.push(media);
     } finally { fs.rmSync(index, { force: true }); }
   }
-  // The one forced removal: every byte it drops is in the files above.
+  // The one forced removal. Every commit and every changed or untracked file is in the files above; what goes with the
+  // folder is what Git ignores, a version that was only staged, and a repository Git does not list as changed.
   const r = worktreeGit(project, ['worktree', 'remove', '--force', item.path]);
   return r.ok ? { ...r, files } : r;
 }

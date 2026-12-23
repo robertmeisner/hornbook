@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import test from 'node:test';
 import * as pageHelpers from './ui-page-helpers.mjs';
+import { detailFixture } from './ui-run-detail-helpers.mjs';
 import * as workflowHelpers from './ui-workflow-helpers.mjs';
 
 const HOUR = 3600000;
@@ -60,4 +61,9 @@ test('a page that cannot start ends its test at once and names its own reason', 
     assert.ok(e.message.startsWith(`${missing} is not a harness project`), e.message);
     return true;
   });
+});
+
+// The fixture also starts a stand-in console; left open after the failed start, it keeps this file from ending.
+test('a page started without a test context that cannot start names its own reason', async () => {
+  await assert.rejects(detailFixture({ port: -1 }), /^Error: usage: hb ui/);
 });

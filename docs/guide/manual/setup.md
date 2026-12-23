@@ -114,7 +114,7 @@ Who holds each role (owner, product owner, coordinator and implementer), the coo
 
 ### The rule
 
-The role holders come from `hb start --json`, read from the tasks' fields and the role defaults, and the delegations from `hb brief --json`, read from the backlog ledger's receipts. The ledger is the authority; this part only shows it.
+The role holders come from `hb start --json`, read from who holds each role of the open tasks now, handovers counted, and the role defaults, and the delegations from `hb brief --json`, read from the backlog ledger's receipts. The ledger is the authority; this part only shows it.
 
 ### How to use it
 

@@ -14,6 +14,7 @@ import { prepareRecovery, prepareRun } from '../src/archon.mjs';
 import { buildRelease, builderIdentity } from '../src/build.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { importHost } from '../src/host.mjs';
+import { runGitEnv } from '../src/integrate.mjs';
 import { laneCheck, lanePrep } from '../src/lane.mjs';
 import { loadManifest, validate } from '../src/manifest.mjs';
 import { writeJson } from '../src/util.mjs';
@@ -37,12 +38,15 @@ Object.assign(process.env, { HB_HEAVY_CHECKS: '0', HB_TEST_CHECK_GRACE_MS: '0' }
 const CONTENT = 'the LFS content\n';
 const POINTER = `version https://git-lfs.github.com/spec/v1\noid sha256:${createHash('sha256').update(CONTENT).digest('hex')}\nsize ${CONTENT.length}\n`;
 const slash = (p) => p.replaceAll('\\', '/');
-// The test's lfs filter: smudge writes the content unless GIT_LFS_SKIP_SMUDGE=1, as git-lfs does, and clean turns the
-// content back into its pointer, so a worktree holding either is clean.
+// The test's lfs filter: smudge writes the content unless GIT_LFS_SKIP_SMUDGE=1 or --skip, as git-lfs does, and clean
+// turns the content back into its pointer, so a worktree holding either is clean. The file LFS_MISSING names has no
+// content to give: its smudge fails, except where it is skipped.
 const FILTER = path.join(root, 'lfs-filter.cjs');
 fs.writeFileSync(FILTER, `const input = require('fs').readFileSync(0, 'utf8');
 const content = ${JSON.stringify(CONTENT)}, pointer = ${JSON.stringify(POINTER)};
-process.stdout.write(process.argv[2] === 'smudge' ? (process.env.GIT_LFS_SKIP_SMUDGE === '1' ? input : content) : input === content ? pointer : input);
+const skip = process.env.GIT_LFS_SKIP_SMUDGE === '1' || process.argv.includes('--skip');
+if (process.argv[2] === 'smudge' && !skip && process.argv.at(-1) === process.env.LFS_MISSING) process.exit(2);
+process.stdout.write(process.argv[2] === 'smudge' ? (skip ? input : content) : input === content ? pointer : input);
 `);
 // The setup and check command: records what it sees in its worktree (a.bin) and its environment.
 const PROBE = path.join(root, 'probe.cjs');
@@ -56,14 +60,15 @@ const newProbe = () => { process.env.LFS_PROBE = path.join(root, `probe-${++prob
 const probed = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
 
 // Commits .gitattributes and a.bin, which holds the pointer text, on the checked-out branch and pushes it to origin; then
-// the local config gets the test filter.
-function lfsFile(dir) {
+// the local config gets the test filter, with `skips` as `git lfs install --skip-smudge` writes it.
+function lfsFile(dir, skips = false) {
   fs.writeFileSync(path.join(dir, '.gitattributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n');
   fs.writeFileSync(path.join(dir, 'a.bin'), POINTER);
   git(dir, 'add', '.gitattributes', 'a.bin');
   git(dir, 'commit', '-qm', 'an LFS file');
   git(dir, 'push', '-q', 'origin', 'HEAD');
-  git(dir, 'config', 'filter.lfs.smudge', `"${slash(process.execPath)}" "${slash(FILTER)}" smudge`);
+  git(dir, 'config', 'filter.lfs.smudge', `"${slash(process.execPath)}" "${slash(FILTER)}" smudge${skips ? ' --skip' : ''} -- %f`);
+  git(dir, 'config', 'filter.lfs.required', 'true');
   git(dir, 'config', 'filter.lfs.clean', `"${slash(process.execPath)}" "${slash(FILTER)}" clean`);
 }
 const pointers = (release) => writeJson(path.join(release, 'archon/hornbook/.shared/lfs.json'), { runs: 'pointers' });
@@ -196,13 +201,24 @@ describe('AC 2: the environment of a new and a resumed run', () => {
   });
 });
 
+// Runs fn with one more variable in the shell's environment.
+const withVar = (key, value, fn) => { process.env[key] = value; try { return fn(); } finally { delete process.env[key]; } };
+
 describe('AC 3: the host-check worktrees', () => {
+  // `skips`: the machine's Git settings skip the content (DH-2682).
+  const CASES = [
+    { name: 'a pointers release', release: true, bin: POINTER, skip: '1' },
+    { name: 'a release without the setting', bin: CONTENT, skip: null },
+    { name: 'a release without the setting on a machine that skips', skips: true, bin: CONTENT, skip: null },
+  ];
+  const got = (bin) => (bin === POINTER ? 'the pointer text' : 'the content');
+
   // The integration fixture's release runs the probe as its setup and its check; DH-1 merges onto a main that holds a.bin.
-  for (const [name, release, bin, skip] of [['a pointers release', true, POINTER, '1'], ['a release without the setting', false, CONTENT, null]]) {
-    test(`integration host checks of ${name} get ${release ? 'the pointer text' : 'the content'}`, async () => {
+  for (const { name, release, skips, bin, skip } of CASES) {
+    test(`integration host checks of ${name} get ${got(bin)}`, async () => {
       const p = integrateFixture({ checkSetup: probeSetup, hostCheck: probeCheck, ...(release && { lfs: { runs: 'pointers' } }) });
       useArchon(p);
-      lfsFile(p.project);
+      lfsFile(p.project, skips);
       const file = newProbe();
       const result = await integrate(p);
       assert.equal(result.verdict, 'passed', JSON.stringify(result.problems));
@@ -210,24 +226,53 @@ describe('AC 3: the host-check worktrees', () => {
     });
   }
 
-  for (const [name, release, bin, skip] of [['a pointers release', true, POINTER, '1'], ['a release without the setting', false, CONTENT, null]]) {
-    test(`hb lane prep and check worktrees of ${name} get ${release ? 'the pointer text' : 'the content'}`, () => {
-      const p = laneFixture();
-      lfsFile(p.project);
-      const rel = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
-      fs.writeFileSync(path.join(rel, 'checks.json'), JSON.stringify({ test: probeCheck }));
-      writeJson(path.join(rel, 'check-setup.json'), probeSetup);
-      if (release) pointers(path.join(p.project, '.harness/releases/test'));
-      const file = newProbe();
-      const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
-      assert.equal(prep.ok, true, prep.lines.join('\n'));
-      const worktree = prep.lines[0].split('; worktree ')[1];
-      assert.equal(fs.readFileSync(path.join(worktree, 'a.bin'), 'utf8'), bin);
-      const checked = laneCheck(p.project);
-      assert.equal(checked.ok, true, checked.lines.join('\n'));
-      assert.deepEqual(probed(file), [{ step: 'setup', bin, skip }, { step: 'check', bin, skip }]);
+  function laneProject({ release, skips, adds } = {}) {
+    const p = laneFixture(adds && { adds });
+    lfsFile(p.project, skips);
+    const rel = path.join(p.project, '.harness/releases/test/archon/hornbook/.shared');
+    fs.writeFileSync(path.join(rel, 'checks.json'), JSON.stringify({ test: probeCheck }));
+    writeJson(path.join(rel, 'check-setup.json'), probeSetup);
+    if (release) pointers(path.join(p.project, '.harness/releases/test'));
+    return { p, file: newProbe() };
+  }
+  const laneSees = ({ bin, skip, ...options }) => {
+    const { p, file } = laneProject(options);
+    const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+    assert.equal(prep.ok, true, prep.lines.join('\n'));
+    const worktree = prep.lines[0].split('; worktree ')[1];
+    assert.equal(fs.readFileSync(path.join(worktree, 'a.bin'), 'utf8'), bin);
+    const checked = laneCheck(p.project);
+    assert.equal(checked.ok, true, checked.lines.join('\n'));
+    assert.deepEqual(probed(file), [{ step: 'setup', bin, skip }, { step: 'check', bin, skip }]);
+  };
+  for (const c of [...CASES, { name: 'a pointers release on a machine that skips', release: true, skips: true, bin: POINTER, skip: '1' }]) {
+    test(`hb lane prep and check worktrees of ${c.name} get ${got(c.bin)}`, () => laneSees(c));
+  }
+  test('hb lane prep and check worktrees keep the pointer text for GIT_LFS_SKIP_SMUDGE=1 in the shell on a machine that skips', () => {
+    withVar('GIT_LFS_SKIP_SMUDGE', '1', () => laneSees({ skips: true, bin: POINTER, skip: '1' }));
+  });
+
+  for (const [whose, missing, adds] of [['the lane starts with', 'a.bin', undefined], ['a task brings', 'clip.bin', { 'DH-1': { 'clip.bin': POINTER } }]]) {
+    test(`an LFS file ${whose} and nobody can deliver stops hb lane prep by name on a machine that skips, before any check`, () => {
+      const { p, file } = laneProject({ skips: true, adds });
+      withVar('LFS_MISSING', missing, () => assert.throws(() => lanePrep(p.project, ['DH-1', 'DH-2']), (e) => e.message.includes(`${missing}: smudge filter lfs failed`)));
+      assert.deepEqual(probed(file), []);
     });
   }
+});
+
+describe('DH-2682: the shared run environment on a machine that skips', () => {
+  test('both filter commands reach the child without --skip, after the inherited entries and otherwise unchanged', () => {
+    const dir = path.join(root, 'skips');
+    git(root, 'init', '-q', dir);
+    const program = '"C:/Program Files/Git LFS/git-lfs.exe"';
+    git(dir, 'config', 'filter.lfs.smudge', `${program} smudge --skip -- %f`);
+    git(dir, 'config', 'filter.lfs.process', `${program} filter-process --skip`);
+    const base = { ...process.env, GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'a.b', GIT_CONFIG_VALUE_0: '1', GIT_CONFIG_KEY_1: 'c.d', GIT_CONFIG_VALUE_1: '2' };
+    assert.deepEqual(runGitEnv(dir, 'plain', base, 'linux'), { ...base, GIT_CONFIG_COUNT: '4',
+      GIT_CONFIG_KEY_2: 'filter.lfs.smudge', GIT_CONFIG_VALUE_2: `${program} smudge -- %f`,
+      GIT_CONFIG_KEY_3: 'filter.lfs.process', GIT_CONFIG_VALUE_3: `${program} filter-process` });
+  });
 });
 
 describe('AC 4: the doctor line', () => {

@@ -72,11 +72,22 @@ const captured = (fn) => {
   return out.join('\n');
 };
 
-// The probe and the report share one memoized cli read, as doctor does.
-function report(env, cliTimeout) {
+// The probe and the report share one memoized cli read, as doctor does. Only the stalled case is about the limit, so
+// every other one gets a limit no busy computer reaches.
+function report(env, cliTimeout = 60000) {
   const probe = doctorProbe(PROJECT, env, { cliTimeout });
   const cli = probe.cli();
   return { cli, r: doctor(PROJECT, { probe, env, external: EXTERNAL }) };
+}
+
+// DH-2761: a probe that ran out of time gives one warning, which names the command and the check, and no install step.
+function assertLate(cli, r) {
+  const warnings = cliWarnings(r);
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0].includes(cli.command), warnings[0]);
+  assert.match(warnings[0], /did not answer in time.*version is not known.*hb --version/);
+  assert.doesNotMatch(warnings[0], /version unknown|npm install/);
+  assert.equal(r.nextSteps.some((i) => i.id === 'hb-cli'), false);
 }
 
 test('AC 4: an hb on PATH with the running builder fingerprint gives no warning and no step', () => {
@@ -159,7 +170,7 @@ test('AC 5: a stalled stand-in is ended by the bound and still warns', () => {
   const { cli, r } = report(env, 300);
   assert.equal(fs.existsSync(path.join(dir, 'expired')), false, 'worker reached its safety limit');
   assert.equal(cli.state, 'unverified');
-  assert.match(cliWarnings(r)[0], /version unknown revision unknown/);
+  assertLate(cli, r);
   assert.ok(performance.now() - began < 60000, 'the probe returns within its bound');
 });
 
@@ -181,8 +192,7 @@ if (process.platform === 'win32') test('DH-2556: doctor returns with the ready w
   }
   assert.equal(fs.existsSync(ready + '.expired'), false, 'worker reached its safety limit');
   assert.equal(cli.state, 'unverified');
-  const r = doctor(PROJECT, { probe, env, external: EXTERNAL });
-  assert.match(cliWarnings(r)[0], /version unknown revision unknown/);
+  assertLate(cli, doctor(PROJECT, { probe, env, external: EXTERNAL }));
 });
 
 test('AC 5: an hb that cannot be run gives one warning and returns normally', { skip: process.platform === 'win32' ? 'a missing shebang interpreter is a POSIX failure' : false }, () => {

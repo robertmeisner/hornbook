@@ -418,7 +418,7 @@ h3{font-size:var(--text-md)}
    hold the fixed menu inside it. */
 @media (max-width:760px){.app{--bar:52px;grid-template-columns:auto minmax(0,1fr);align-content:start}.content{display:contents}.release-banner,.main{grid-column:1/-1}.sidebar{z-index:3;height:var(--bar);overflow:visible;border-right:0;border-bottom:1px solid var(--glass-line);padding:0 0 0 14px;flex-direction:row;align-items:center;background:none;-webkit-backdrop-filter:none;backdrop-filter:none}.sidebar::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--glass);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5)}.menu-button{display:inline-flex}.project-switcher{padding:0}.side-body{display:none;position:fixed;top:var(--bar);right:0;bottom:0;left:0;overflow:auto;flex-direction:column;gap:14px;padding:14px;background:linear-gradient(var(--glass),var(--glass)),var(--bg)}.sidebar.open .side-body{display:flex}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{min-height:var(--bar);flex-wrap:nowrap;padding:0 14px 0 10px}.breadcrumb{display:none}.counters{flex:none;flex-wrap:nowrap;gap:6px}.counter::before{content:none}.main{padding:20px 18px}.view-photo{left:0;width:auto;height:210px;-webkit-mask-image:linear-gradient(to bottom,#000 30%,transparent);mask-image:linear-gradient(to bottom,#000 30%,transparent)}.view-photo img{opacity:calc(var(--photo-opacity) * .55)}.view-photo::after{background:var(--photo-veil-phone)}.help-inner{padding:16px}.doc{padding:16px}}
 @media (max-width:760px){
-  .counters:has(.dash,.stale,.upgrading){flex:0 1 auto;min-width:0;justify-content:flex-end;flex-wrap:wrap;row-gap:3px}
+  .counters:has(.dash,.stale,.upgrading,.aged){flex:0 1 auto;min-width:0;justify-content:flex-end;flex-wrap:wrap;row-gap:3px}
   .counter-link{min-width:0}
   .counter.running{white-space:normal;flex-wrap:wrap;row-gap:0}
 }
@@ -544,6 +544,14 @@ function runningCounter(running, to) {
   return link(`<span class="counter running${stale ? ' stale' : ''}">${count > 0 ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${runLabel(count)}${mark}${stale ? ' stale' : ''}${landingSuffix(landings)}</span>`) + (paused ? link(`<span class="counter paused">${paused} paused</span>`) : '');
 }
 
+// DH-2798: `{ ms }`, how long ago the shown backlog was last the newest; '' when it is not old.
+function agedCounter(backlog) {
+  if (!backlog) return '';
+  const min = Math.floor(backlog.ms / 60000);
+  const age = min < 60 ? `${min} min` : min < 1440 ? `${Math.floor(min / 60)} h` : `${Math.floor(min / 1440)} d`;
+  return `<span class="counter aged" title="The backlog has changed since. hb reads the changes in the background, then this page shows them">Backlog ${age} old</span>`;
+}
+
 // DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the
 // sidebar lays out as before. DH-1844: on a phone the button and the top bar share one header row and the brand, the
 // project switcher and the views open over the page; the button reads Close while the menu is open.
@@ -552,10 +560,12 @@ function runningCounter(running, to) {
 // ({ token, command }) renders the footer's Turn off button, its status line and script. DH-1979: `landing` (the open
 // landing's task ids, or null) puts the live dot beside Workflows (DH-2277). DH-1980: `hostLoad`, the last reading of how busy the
 // computer is (src/host-load.mjs), shows in the top bar from 1200 px, and narrower in the left menu (DH-1989).
-export function shell(projects, current, view, content, { views, pagePort, running, all = false, landing = null, notice = null, boot = null, stop = null, hostLoad = null }) {
+export function shell(projects, current, view, content, { views, pagePort, running, all = false, landing = null, notice = null, boot = null, stop = null, hostLoad = null, backlog = null }) {
   const key = encodeURIComponent(current.key);
   // DH-1687: a page holding a live part updates itself; its clocks tick, including those an update brings.
-  const live = isLive(content);
+  // DH-2798: the old-backlog mark makes a page without live parts one, named by the shown revision, so it loads itself again.
+  const ownParts = isLive(content);
+  const live = ownParts || Boolean(backlog);
   const menu = (current.menu ?? []).map((entry) => `<a class="menu-link" href="${escape(entry.url)}">${escape(entry.title)}</a>`).join('');
   // DH-1335: the open route starts the console on the first click or redirects to the one that runs. DH-1737: its
   // text says so and names the new tab, so it is the link's whole name and needs no aria-label. DH-1844: those words are
@@ -576,7 +586,8 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   const load = hostLoadHtml(hostLoad);
   const upgrading = (all ? projects : [current]).some(p => p.dir && upgradeBuilding(p.dir));
   const upgrade = upgrading ? '<span class="counter upgrading">Upgrading</span>' : '';
-  const counters = `<div class="counters" title="${all ? 'across all projects' : `in ${escape(current.name)}`}">${runningCounter(running, `${overview}#running-now`)}${upgrade}<a class="counter-link" href="${overview}#needs-you"><span class="counter${needYou > 0 ? ' amber' : ''}">${needYou} need you</span></a></div>`;
+  const aged = agedCounter(backlog);
+  const counters = `<div class="counters" title="${all ? 'across all projects' : `in ${escape(current.name)}`}">${runningCounter(running, `${overview}#running-now`)}${upgrade}${aged && !ownParts ? `<span data-live="backlog-${backlog.revision}">${aged}</span>` : aged}<a class="counter-link" href="${overview}#needs-you"><span class="counter${needYou > 0 ? ' amber' : ''}">${needYou} need you</span></a></div>`;
   // DH-1859: the view family names the scene: the backdrop's hue and the photo behind the title; All projects has its own.
   const family = all ? 'all' : views.find((v) => v.label && isOn(v, view))?.id ?? view;
   const scene = SCENES[family] ?? 'figure';

@@ -4,8 +4,8 @@
 // the others right after it listens) or on its first request, and kept in memory (src/ui-reads.mjs, DH-1285). It answers each path with the first registered view that owns it (src/ui-views.mjs, DH-1256),
 // inside the page frame (src/ui-shell.mjs). This file holds the server, the request handler and routing, the running
 // counter and the page start-up. The page records its own start in each named project's state folder (ui-page.json) and
-// removes it when it stops; once a minute it compares each project's local ledger tip with its pinned revision and reads
-// a newer one in the background (DH-1399), and once a minute it asks the Updates on GitHub check (src/ui-update-check.mjs,
+// removes it when it stops; once a minute it compares each project's local ledger tip with its pinned revision and, while
+// somebody looks at that project, reads a newer one in the background (DH-1399, DH-2798), and once a minute it asks the Updates on GitHub check (src/ui-update-check.mjs,
 // DH-1600) whether it is due. Archon's console and the Backlog.md board are links, not frames, and start only when their
 // link is opened (DH-1335, DH-1336). Every URL stays on 127.0.0.1
 // (DH-1012, DH-1037).
@@ -220,7 +220,7 @@ async function answer(state, project, parts, query, projects = state.projects) {
 
 // The frame options every framed answer shares: the page's views, address, release notice and Turn off control.
 // DH-1980: asking for the computer's load marks that a page asked; the frame shows the last reading and never waits.
-const frameOf = (state, running, all = false, project = null) => ({ views: state.views, pagePort: state.pagePort, running, all, landing: all || !project?.dir ? null : landingOf(project), notice: releaseNotice(state), boot: state.boot, stop: { token: state.restartToken, command: commandOf(state) }, hostLoad: state.hostLoad?.latest() ?? null });
+const frameOf = (state, running, all = false, project = null) => ({ views: state.views, pagePort: state.pagePort, running, all, landing: all || !project?.dir ? null : landingOf(project), notice: releaseNotice(state), boot: state.boot, stop: { token: state.restartToken, command: commandOf(state) }, hostLoad: state.hostLoad?.latest() ?? null, backlog: state.oldBacklog(all ? state.projects : [project]) });
 
 // DH-1829: what a stale address names, for `hb ui cannot find <what>.`: the run, task, decision or workflow it names
 // when its view says so (`message`, the error the view threw), else `this page`.
@@ -238,6 +238,7 @@ function missing(parts, message = '') {
 // to the view that owns the address (Tasks for a task page), else the project's Overview, else `/` for an unknown
 // project or an address outside `/p/`. `counting` is the frame's running count when the caller already started it.
 async function notFound(state, res, method, project, parts, what, counting = null) {
+  if (project) state.look([project]);
   const owner = project ? state.views.find((v) => (v.on ?? [v.id]).includes(parts[2] === 'task' ? 'tasks' : parts[2])) : null;
   const overview = state.views.find((v) => v.id === 'overview');
   const key = project && encodeURIComponent(project.key);
@@ -245,7 +246,7 @@ async function notFound(state, res, method, project, parts, what, counting = nul
   const body = `<h1>Not found</h1><p>hb ui cannot find ${escapeHtml(what)}.</p><p><a href="${escapeHtml(back[0])}">Back to ${escapeHtml(back[1])}</a></p>`;
   const frame = project ?? state.projects[0];
   const running = await (counting ?? runningCount([frame], state.ownRuns)).catch(() => null);
-  return send(res, 404, shell(state.projects, frame, owner?.id ?? 'overview', body, frameOf(state, running, false, frame)), method);
+  return send(res, 404, shell(state.projects, frame, owner?.id ?? 'overview', body, { ...frameOf(state, running, false, frame), ...(!project && { backlog: null }) }), method);
 }
 
 // The page's routes: `/` opens the Overview of All projects (of the project, when one is named) and `/p/<key>` the
@@ -288,8 +289,9 @@ function handler(state) {
       if (!parts.length) return redirect(projects.length > 1 ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`);
       if (combined && url.pathname === '/combined-runs') {
         const body = combined(url.searchParams, state.now().getTime());
+        state.look(projects);
         return send(res, 200, shell(projects, projects[0], 'Combined runs', body,
-          { views: state.views, pagePort: port, running: null, all: true }), method);
+          { views: state.views, pagePort: port, running: null, all: true, backlog: state.oldBacklog(projects) }), method);
       }
       const all = parts.length === 1 && parts[0] === 'overview';
       const link = all && combined ? '<p><a href="/combined-runs">Combined runs</a></p>' : '';
@@ -318,6 +320,8 @@ function handler(state) {
       }
       // DH-2277: the old `/pipeline` view's address opens Workflows, where an open landing heads the runs.
       if (parts[2] === 'pipeline' && parts.length === 3) return redirect(`/p/${encodeURIComponent(project.key)}/workflows`);
+      // DH-2798: a committed image is asked for by a page that already counted as a look.
+      if (parts[2] !== 'docs' || !project.docs?.images?.has(parts.slice(3).join('/'))) state.look(all ? projects : [project]);
       const loading = await started(state, project, parts);
       const ready = projects.filter((p) => !loading.includes(p));
       let waiting = '';
@@ -358,6 +362,10 @@ function handler(state) {
     }
   };
 }
+
+// DH-2798: how long after the last page a project's backlog is still read, and from which age the top bar names it.
+const REST_MS = 5 * 60000;
+const OLD_MS = 2 * 60000;
 
 // Opens the page and serves it until SIGINT or SIGTERM (resolving 0) or a failure (throwing). `named` holds the
 // --project values in command order; none means the current folder. `restart` holds the hb command's restart facts
@@ -452,14 +460,51 @@ export async function openUi(named = [], options = {}) {
   // DH-1399: one refresh per project at a time, from the tick or a task route; a failed one keeps the old views and the
   // next tick tries again. The new revision's list must read before it replaces the old one.
   const refreshing = new Map();
+  // DH-2798: per project, when a page last asked for it (the start counts), when its shown revision was last the newest,
+  // and the local tip last seen.
+  const watch = new Map(projects.map((p) => [p, { looked: release.at, newest: release.at, tip: p.ledger, tipAt: release.at }]));
+  // Both sides, so a clock set back does not keep a project awake for hours.
+  const inView = (project) => Math.abs(now().getTime() - watch.get(project).looked) <= REST_MS;
+  const seeTip = (project) => {
+    const w = watch.get(project);
+    const at = now().getTime();
+    w.newest = Math.min(w.newest, at);
+    const tip = tipOf(project);
+    if (tip) Object.assign(w, { tip, tipAt: at }, tip === project.ledger && { newest: at });
+    return tip;
+  };
+  const noteTip = (project) => { try { seeTip(project); } catch { /* the next tick looks again */ } };
+  // A revision that arrives was the newest when its tip was last seen, or when its reading began if the tip moved on since.
+  const arrived = (project, began) => {
+    const w = watch.get(project);
+    w.newest = w.tip === project.ledger ? w.tipAt : began;
+    noteTip(project);
+  };
+  state.look = (list) => {
+    for (const project of list) {
+      const rested = !inView(project);
+      watch.get(project).looked = now().getTime();
+      if (rested) state.refresh(project);
+    }
+  };
+  // The oldest shown backlog a newer one is known for: { ms, revision }, or null.
+  state.oldBacklog = (list) => list
+    .filter((p) => !p.error && watch.get(p).tip !== p.ledger)
+    .map((p) => ({ ms: now().getTime() - watch.get(p).newest, revision: p.ledger.slice(0, 12) }))
+    .filter(({ ms }) => ms > OLD_MS).sort((a, b) => b.ms - a.ms)[0] ?? null;
   state.refresh = (project) => {
     if (ended || state.starting.has(project)) return null;
     if (failedStart.has(project)) return start(project);
     if (project.error) return null;
     if (!refreshing.has(project)) {
       const warm = async (next) => { await warmViews(state, next); await Promise.all([read(next, listArgs(next)), read(next, allArgs(next))]); };
-      const run = refreshProject(project, { tipOf, read: tracked, now: now().toISOString(), warm, idle: () => idle(state) })
-        .then((ledger) => { if (ledger && !ended) say(`hb: ui: ${project.key} now reads ledger revision ${ledger.slice(0, 12)}`); }, () => {})
+      const began = now().getTime();
+      const run = refreshProject(project, { tipOf: seeTip, read: tracked, now: now().toISOString(), warm, idle: () => idle(state) })
+        .then((ledger) => {
+          if (!ledger || ended) return;
+          arrived(project, began);
+          say(`hb: ui: ${project.key} now reads ledger revision ${ledger.slice(0, 12)}`);
+        }, () => {})
         .finally(() => refreshing.delete(project));
       refreshing.set(project, run);
     }
@@ -476,8 +521,9 @@ export async function openUi(named = [], options = {}) {
       return report;
     };
     const warm = async (next) => { await warmViews(state, next); await Promise.all([read(next, listArgs(next)), read(next, allArgs(next))]); };
+    const began = now().getTime();
     const run = startReport(project, { read: reportOf, now: now().toISOString(), warm, idle: () => idle(state) })
-      .then(() => { project.error = null; failedStart.delete(project); }, (e) => { project.error = e.message; failedStart.add(project); })
+      .then(() => { project.error = null; failedStart.delete(project); if (!ended) arrived(project, began); }, (e) => { project.error = e.message; failedStart.add(project); })
       .finally(() => state.starting.delete(project));
     state.starting.set(project, run);
     return run;
@@ -515,7 +561,12 @@ export async function openUi(named = [], options = {}) {
     state.pagePort = page.address().port;
     // The start reads run in the background; a request for a view whose read is still running waits for that read.
     const warmed = Promise.all(projects.filter((p) => !p.error).map((p) => Promise.all([warmViews(state, p), state.starting.get(p)])));
-    ticker = setInterval(() => { for (const project of projects) state.refresh(project); }, refreshMs);
+    ticker = setInterval(() => {
+      for (const project of projects) {
+        if (inView(project) && !refreshing.has(project)) state.refresh(project);
+        else noteTip(project);
+      }
+    }, refreshMs);
     ticker.unref();
     updateTicker = setInterval(() => { updates.tick(projects).catch(() => {}); }, updateMs);
     updateTicker.unref();

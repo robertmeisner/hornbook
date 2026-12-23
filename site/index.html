@@ -9,12 +9,13 @@
 <meta property="og:url" content="https://robertmeisner.github.io/hornbook/">
 <meta property="og:title" content="Hornbook: written tasks and reviews for AI coding agents">
 <meta property="og:description" content="Hornbook (hb) is an open-source tool for Git projects. Each task is written down, built by one AI agent, reviewed by another and tested with your project’s own checks before hb merges it.">
-<meta property="og:image" content="https://robertmeisner.github.io/hornbook/share.png">
+<meta property="og:image" content="https://robertmeisner.github.io/hornbook/share.jpg">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta property="og:image:alt" content="Hornbook. Each task is written down, built by one AI agent and reviewed by another.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#07060e">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -44,16 +45,16 @@
 
   <section class="register" aria-labelledby="register-title">
     <h2 id="register-title">One task, line by line</h2>
-    <p>From the record of a demo project on 22 December 2026, shortened. Times are UTC. The red lines are yours.</p>
+    <p>From the record of a demo project on 22 December 2026, shortened. Times are UTC. The highlighted lines are yours.</p>
     <ol>
       <li class="you"><b>You</b> <span class="time">in the chat</span> <p>“Add a Download button to the editor. It saves the card as a square picture for chats, 1080 by 1080 pixels, filled edge to edge.”</p></li>
-      <li><b>Coordinator</b> <time datetime="2026-12-22T03:33Z">03:33</time> <p>Writes it down as task POST-2, with two results that can be checked.</p></li>
-      <li><b>Task review</b> <time datetime="2026-12-22T03:41Z">03:41</time> <p>Another agent reads the task before anything is built. To fill the square edge to edge, the card would have to be cut, and a rule of the project forbids that.</p></li>
-      <li><b>Coordinator</b> <time datetime="2026-12-22T03:43Z">03:43</time> <p>Weighs the remark and approves the task. The builder gets the rule too.</p></li>
-      <li><b>Builder</b> <time datetime="2026-12-22T03:49Z">03:49</time> <p>Takes the task and builds it on a branch of its own. The whole card fits in the square, and the sky of its picture fills the rest.</p></li>
-      <li><b>Code review</b> <time datetime="2026-12-22T04:05Z">04:05</time> <p>An agent that did not build it finds a fault that stops the merge: in a small laptop window, the message that follows a click is out of sight.</p></li>
-      <li><b>Second review</b> <time datetime="2026-12-22T05:21Z">05:21</time> <p>The fault is repaired. A small remark is left and becomes task POST-6.</p></li>
-      <li><b>Project checks</b> <time datetime="2026-12-22T05:24Z">05:24</time> <p><code>npm test</code> passes on the merged result, and the change goes to <code>main</code>.</p></li>
+      <li class="refining"><b>Coordinator</b> <time datetime="2026-12-22T03:33Z">03:33</time> <p>Writes it down as task POST-2, with two results that can be checked.</p></li>
+      <li class="refining"><b>Task review</b> <time datetime="2026-12-22T03:41Z">03:41</time> <p>Another agent reads the task before anything is built. To fill the square edge to edge, the card would have to be cut, and a rule of the project forbids that.</p></li>
+      <li class="ready"><b>Coordinator</b> <time datetime="2026-12-22T03:43Z">03:43</time> <p>Weighs the remark and approves the task. The builder gets the rule too.</p></li>
+      <li class="implementing"><b>Builder</b> <time datetime="2026-12-22T03:49Z">03:49</time> <p>Takes the task and builds it on a branch of its own. The whole card fits in the square, and the sky of its picture fills the rest.</p></li>
+      <li class="review"><b>Code review</b> <time datetime="2026-12-22T04:05Z">04:05</time> <p>An agent that did not build it finds a fault that stops the merge: in a small laptop window, the message that follows a click is out of sight.</p></li>
+      <li class="review"><b>Second review</b> <time datetime="2026-12-22T05:21Z">05:21</time> <p>The fault is repaired. A small remark is left and becomes task POST-6.</p></li>
+      <li class="verify"><b>Project checks</b> <time datetime="2026-12-22T05:24Z">05:24</time> <p><code>npm test</code> passes on the merged result, and the change goes to <code>main</code>.</p></li>
       <li class="you open"><b>You</b> <span class="time">open</span> <p>Accept the result, or send it back.</p></li>
     </ol>
   </section>
@@ -85,30 +86,24 @@
 
   <figure class="wide">
     <picture>
-      <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="img/overview-small-dark.webp" width="390" height="866">
-      <source media="(max-width: 640px)" srcset="img/overview-small-light.webp" width="390" height="866">
-      <source media="(prefers-color-scheme: dark)" srcset="img/overview-dark.webp" width="1280" height="554">
-      <img src="img/overview-light.webp" width="1280" height="554" alt="The Overview page of the app for the project postcard. Under Needs you stand two tasks, each with the words Accept result: POST-1, Show the whole card in the gallery and on the phone, and POST-2, Let people download their card as a square picture. Below, the tasks are counted by stage: four ideas, and two at acceptance.">
+      <source media="(max-width: 640px)" srcset="img/overview-small-dark.webp" width="390" height="866">
+      <img src="img/overview-dark.webp" width="1280" height="554" alt="The Overview page of the app for the project postcard. Under Needs you stand two tasks, each with the words Accept result: POST-1, Show the whole card in the gallery and on the phone, and POST-2, Let people download their card as a square picture. Below, the tasks are counted by stage: four ideas, and two at acceptance.">
     </picture>
     <figcaption>Two merged tasks wait for your answer, and one of them is the example above. Below, the tasks are counted by stage. The project is a demo, but the work on it is real.</figcaption>
   </figure>
 
   <figure>
     <picture>
-      <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="img/decision-small-dark.webp" width="390" height="662">
-      <source media="(max-width: 640px)" srcset="img/decision-small-light.webp" width="390" height="662">
-      <source media="(prefers-color-scheme: dark)" srcset="img/decision-dark.webp" width="632" height="468">
-      <img src="img/decision-light.webp" width="632" height="468" loading="lazy" alt="A decision in the app, dated 22 December 2026: Keep the whole card visible. It gives the decision, its consequences and the reason: three agents each built one page, two of the pages cut the card, and nobody had written down that a card must never be cut.">
+      <source media="(max-width: 640px)" srcset="img/decision-small-dark.webp" width="390" height="662">
+      <img src="img/decision-dark.webp" width="632" height="468" loading="lazy" alt="A decision in the app, dated 22 December 2026: Keep the whole card visible. It gives the decision, its consequences and the reason: three agents each built one page, two of the pages cut the card, and nobody had written down that a card must never be cut.">
     </picture>
     <figcaption>A decision with its reason. Tasks and decisions are kept in your project’s Git repository, so the next agent finds them after you close the chat.</figcaption>
   </figure>
 
   <figure>
     <picture>
-      <source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="img/plan-small-dark.webp" width="390" height="777">
-      <source media="(max-width: 640px)" srcset="img/plan-small-light.webp" width="390" height="777">
-      <source media="(prefers-color-scheme: dark)" srcset="img/plan-dark.webp" width="632" height="572">
-      <img src="img/plan-light.webp" width="632" height="572" loading="lazy" alt="Part of the step graph of the workflow hornbook-task: four boxes, joined by arrows. review: a reviewer who did not write the change reads it with its test results and approves it or asks for changes. save-review: saves the review and sends the run on to a fix or past it. fix, up to three times: the builder repairs what the reviewer asked to change. fix-check: makes sure the fix changed something before the next review.">
+      <source media="(max-width: 640px)" srcset="img/plan-small-dark.webp" width="390" height="777">
+      <img src="img/plan-dark.webp" width="632" height="572" loading="lazy" alt="Part of the step graph of the workflow hornbook-task: four boxes, joined by arrows. review: a reviewer who did not write the change reads it with its test results and approves it or asks for changes. save-review: saves the review and sends the run on to a fix or past it. fix, up to three times: the builder repairs what the reviewer asked to change. fix-check: makes sure the fix changed something before the next review.">
     </picture>
     <figcaption>A workflow has fixed steps. These four are from the one that builds a task: another agent reviews the change, and what it finds is repaired and checked. The full records of runs stay on your computer, and a short result goes into the task.</figcaption>
   </figure>
@@ -116,16 +111,17 @@
 
 <section class="start" id="start" aria-labelledby="start-title">
   <h2 id="start-title">Start with one message</h2>
-  <p>Open Claude Code or Codex in the folder of your project, on its main branch. The chat must be able to run commands there. A plain web chat cannot.</p>
-  <p>Before you paste this, read <a href="#limits">what hb does not do</a>: the agents that hb starts later work with your rights and do not ask before a command. Commit or put away your own unfinished changes, and check that Git ignores files with passwords.</p>
+  <p>Open Claude Code or Codex in the top folder of your Git repository. The chat must be able to run commands there. A plain web chat cannot.</p>
+  <p>Be on the branch that hb should merge into. Normally that is the main branch. If that one goes live by itself or takes changes only by pull request, first make another one, such as <code>staging</code>.</p>
+  <p>Before you paste this, read <a href="#limits">what hb does not do</a>: the agents that hb starts have your rights and run commands without asking you. Put your own unfinished changes away, for example with <code>git stash</code>, or commit them on another branch, because the setup pushes every commit of the branch you are on. Check that Git ignores files with passwords.</p>
   <div class="cols">
     <div class="message">
       <pre id="message">Set up Hornbook in this project from https://github.com/<wbr>robertmeisner/hornbook. Clone it next to this project, not inside it, then follow "Start here" in its docs/readme-reference.md. Act as my coordinator: run the commands yourself, explain each step in plain words, ask me only for decisions and for what only I can do, and ask me before the first AI run and before anything costs money.</pre>
       <p id="copy" hidden><button type="button">Copy the message</button> <span role="status"></span></p>
     </div>
     <ol class="then">
-      <li>The agent checks that Node.js and Git are installed. Then it asks you once where to keep hb, which names to use, and whether AI steps run on Claude Code only or on Codex too.</li>
-      <li>It sets up the project, shows you the test commands it found, and tells you if your Git remote could show the tasks to others. Then it commits the files that hb made and pushes your branch.</li>
+      <li>The agent checks that Node.js and Git are installed. Then it asks you once where to keep hb, which names it and you use in the records, what the project is for, and whether the AI steps run on Claude Code or on Codex.</li>
+      <li>It sets up the project, shows you the test commands it found, and asks you what to do if others can read your Git remote. Then it commits the files that hb made and pushes your branch.</li>
       <li>You do what only you can do, such as signing in. The message tells the agent to ask you before the first AI run and before anything costs money. hb itself does not ask.</li>
       <li>It writes down the goal and a first task, and offers to open the app. Other agents then refine the task: this first AI run alone can use millions of tokens. The coordinator approves the refined task and has it built. You decide about the finished work.</li>
       <li>On another day, open a new chat in the same folder and ask it to go on as your coordinator.</li>
@@ -133,11 +129,11 @@
   </div>
   <details>
     <summary>Run the commands yourself</summary>
-    <p>Start in the parent folder of your project. <code>codex:builder</code> is the name under which hb records your coordinator. Write <code>claude:</code> or <code>codex:</code> and a word of your choice, for example <code>claude:coordinator</code>. <code><span>--local-remote</span></code> makes a Git remote on your own computer and names the project’s only branch <code>main</code>. Leave it out if the project already has a remote. None of these commands starts an AI workflow.</p>
+    <p>Start in the parent folder of your project. <code>codex:builder</code> is the name under which hb records your coordinator. Write <code>claude:</code> or <code>codex:</code> and a word of your choice, for example <code>claude:coordinator</code>. <code><span>--local-remote</span></code> makes a Git remote on your own computer and renames the project’s only branch to <code>main</code>. Leave it out if the project already has a remote. None of these commands starts an AI workflow.</p>
     <pre tabindex="0" role="region" aria-label="Commands, first part">git clone https://github.com/robertmeisner/hornbook hornbook
 cd your-project
 node ../hornbook/bin/hb.mjs init --local-remote --as codex:builder</pre>
-    <p>Now open <code>hornbook.json</code>. Look at the commands under <code>checks</code> and at the choice of models under <code>modelSet</code>. If that line is missing, the AI steps run on Codex. To run them on Claude Code only, write <code>"modelSet": "sonnet-only"</code>. If your main branch has another name, put it in place of <code>main</code> in the line with <code>"target"</code>. Also find out who can read your Git remote, because <code>apply</code> puts the list of tasks there.</p>
+    <p>Now open <code>hornbook.json</code>. Look at the commands under <code>checks</code> and at the choice of models under <code>modelSet</code>. If that line is missing, the AI steps run on Codex. To run them on Claude Code only, write <code>"modelSet": "sonnet-only"</code>. If hb should merge into a branch that is not called <code>main</code>, put its name in place of <code>main</code> in the line with <code>"target"</code>. Also find out who can read your Git remote, because <code>apply</code> puts the list of tasks there. For a second, private remote, follow <a href="https://github.com/robertmeisner/hornbook/blob/main/docs/guide/getting-started.md#a-private-workflow-remote">the steps in the guide</a> first.</p>
     <pre tabindex="0" role="region" aria-label="Commands, second part">node ../hornbook/bin/hb.mjs apply --as codex:builder
 node ../hornbook/bin/hb.mjs start --as codex:builder
 node ../hornbook/bin/hb.mjs doctor</pre>
@@ -150,8 +146,8 @@ node ../hornbook/bin/hb.mjs doctor</pre>
   <dl>
     <div><dt>Your project</dt><dd>hb adds its files beside yours. In a trial with version 0.12.719 these were 783 files, nearly all of them in <code>.hornbook</code>, <code>.claude/skills</code>, <code>.agents/skills</code> and <code>.archon</code>. It does not touch your <code>AGENTS.md</code>, <code>CLAUDE.md</code> or <code>.claude/settings.json</code>. For Codex it also writes into <code>config.toml</code> and <code>hooks.json</code> in the <code>.codex</code> folder, unless Git tracks them.</dd></div>
     <div><dt>Every chat</dt><dd>From then on hb gives its rules to every Claude Code or Codex chat in this project, and they tell the agent to do its work through hb. After the push, this also holds for the Claude Code chats of your colleagues.</dd></div>
-    <div><dt>Your home folder</dt><dd>The first workflow on Codex marks the project as trusted in Codex’s settings. hb may also ask you to add RTK to Claude Code’s settings. That changes every project on this computer, and hb works without it.</dd></div>
-    <div><dt>Taking it out</dt><dd>First let the coordinator stop <code>hb pump</code> and <code>hb monitor</code>, because they go on by themselves. Then <code>hb uninstall</code> removes hb’s working files. What stays: the saved releases, <code>hornbook.json</code> and its lock file, the run records, the <code>backlog</code> folder, the downloaded programs, and the tasks and branches on your Git remote. <code>hb uninstall <span>--all</span></code> lists what is left.</dd></div>
+    <div><dt>Your home folder</dt><dd>The first workflow on Codex marks the project as trusted in Codex’s settings. hb may also ask you to add RTK, which shortens what commands print, to Claude Code’s settings. That changes every project on this computer, and hb works without it.</dd></div>
+    <div><dt>Taking it out</dt><dd>First let the coordinator stop <code>hb pump</code>, which starts new runs, and <code>hb monitor</code>, which records what happens, because they go on by themselves. Then <code>hb uninstall</code> removes hb’s working files. Commit and push that, so that it also holds for your colleagues. What stays: the saved releases, <code>hornbook.json</code> and its lock file, the run records, the <code>backlog</code> folder, the downloaded programs, the entries in the settings of Claude Code and Codex in your home folder, and the tasks and branches on your Git remote. <code>hb uninstall <span>--all</span></code> lists most of it.</dd></div>
   </dl>
 </section>
 
@@ -161,7 +157,7 @@ node ../hornbook/bin/hb.mjs doctor</pre>
     <div><dt>Computer</dt><dd>Windows or Linux with a 64-bit Intel or AMD processor, WSL included. Macs with Apple silicon are supported, but not verified yet: the first test run on a Mac <a href="https://github.com/robertmeisner/hornbook/blob/main/docs/investigations/dh-2432-macos-failures.md">failed 54 of 8,174 tests</a>. hb refuses any other computer, such as an Intel Mac.</dd></div>
     <div><dt>Programs</dt><dd>Node.js 22 or newer, and Git 2.36 or newer. On Windows, use Git Bash. hb downloads two more into your home folder: Archon, which runs the workflows, and RTK, which shortens what commands print for the agents.</dd></div>
     <div><dt>Agent</dt><dd>Claude Code or Codex, installed and signed in, or the coding agent Pi with the API key of a provider. <code>hb upgrade</code> also needs Claude Code installed, even if your agents run on another tool. It need not be signed in for that.</dd></div>
-    <div><dt>Project</dt><dd>A Git repository with at least one commit and a command that runs its tests.</dd></div>
+    <div><dt>Project</dt><dd>A Git repository with at least one commit and a command that runs its tests. Set hb up in the top folder of the repository, not in a subfolder.</dd></div>
     <div><dt>Memory and disk</dt><dd>hb and the programs it downloads take about 600 MB before the first run. The first setup, downloads included, took nine minutes in a trial. Each run works in its own full copy of the project’s files, in your home folder. By default up to three tasks are built at once, and up to two more can be refined beside them. You can lower both numbers. <code>hb clean</code> shows which old copies can go. We have no figure for memory yet.</dd></div>
   </dl>
 </section>
@@ -169,14 +165,14 @@ node ../hornbook/bin/hb.mjs doctor</pre>
 <section class="limits" id="limits" aria-labelledby="limits-title">
   <h2 id="limits-title">What it does not do</h2>
   <ul>
-    <li><b>It does not fence the agents in.</b> The steps of a workflow run with your rights and do not ask before a command. Their own copy of the project keeps the work apart, but it is not a sandbox: an agent can reach your other files too.</li>
+    <li><b>It does not fence the agents in.</b> The agents in a workflow have your rights and run commands without asking you. Their own copy of the project keeps the work apart, but it is not a sandbox: an agent can reach your other files too.</li>
     <li><b>It does not use fewer tokens.</b> A task passes through several agent sessions, so it uses more tokens than a plain chat. One run can use millions. In two measured first tasks of November 2026, with an older version, refining was counted at about 9 and 6 dollars, and building at about 1 dollar each. hb limits a new project to 10 dollars a run and 25 a day, but that is not a firm ceiling. By default work on a subscription does not count toward it, and work on Codex never does, because Codex reports no prices.</li>
     <li><b>It does not see what your tests leave out.</b> Its checks are the commands that test your project. What they miss has to be noticed by a reviewer or by you.</li>
     <li><b>It cannot make an agent follow a rule.</b> An agent can read a rule and still break it. A rule that must always hold belongs in a check.</li>
     <li><b>It does not guard every way into your main branch.</b> It guards its own merges. A plain <code>git push</code> gets past it.</li>
-    <li><b>It does not wait for you before the merge.</b> When you accept a task or send it back, the change is already on <code>main</code>. If that branch goes live by itself, or takes changes only by pull request, <a href="https://github.com/robertmeisner/hornbook/blob/main/docs/guide/landing.md#landing-on-a-protected-branch">let hb merge into another one</a>.</li>
-    <li><b>It does not stop when you close the chat.</b> A run goes on, and if the coordinator has started <code>hb pump</code>, new runs can start for hours. Tell the coordinator to stop it before you leave. Nothing runs while the computer is off, and a run that a shutdown cuts off may have to start again.</li>
-    <li><b>It does not hide your tasks.</b> hb pushes tasks, decisions with the words you used, and unfinished work to your Git remote. If that is public, everybody can read them. The agents’ commits carry the name and e-mail address that Git has for you. <a href="https://github.com/robertmeisner/hornbook/blob/main/docs/guide/getting-started.md#a-private-workflow-remote">A second, private remote</a> can hold them instead, if you set it up before hb.</li>
+    <li><b>It does not wait for you before the merge.</b> When you accept a task or send it back, the change is already on <code>main</code>. Sending it back does not take it out: it stays there until the repair is merged. If that branch goes live by itself, or takes changes only by pull request, <a href="https://github.com/robertmeisner/hornbook/blob/main/docs/guide/landing.md#landing-on-a-protected-branch">let hb merge into another one</a>.</li>
+    <li><b>It does not stop when you close the chat.</b> A run goes on, and if the coordinator has started <code>hb pump</code>, new runs can start for hours, or without an end if it was started with <code><span>--continuous</span></code>. Tell the coordinator to stop it before you leave. Nothing runs while the computer is off, and a run that a shutdown cuts off may have to start again.</li>
+    <li><b>It does not hide your tasks.</b> hb pushes tasks, decisions with the words you used, and unfinished work to your Git remote. If that is public, everybody can read them. <a href="https://github.com/robertmeisner/hornbook/blob/main/docs/guide/getting-started.md#a-private-workflow-remote">A second, private remote</a> can hold them instead. Tell the agent before the setup that you want one, because adding it in Git alone is not enough. Finished work then goes there too, and you publish it yourself. The agents’ commits carry the name and e-mail address that Git has for you.</li>
   </ul>
 </section>
 

@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Page not found: Hornbook</title>
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="dark">
 <style>
   /* In the page itself: this page is served at any depth, where a relative style sheet would not be found. */
-  body { max-width: 40rem; margin: 0 auto; padding: 18vh 1.25rem; background: #e6eee2; color: #14231b; font: 1.125rem/1.55 Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif; }
-  h1 { margin: 0 0 1rem; font: 600 2.5rem/1.1 Bahnschrift, "DIN Alternate", "Franklin Gothic Medium", sans-serif; }
-  a { color: #a81c17; }
-  :focus-visible { outline: 3px solid; outline-offset: 3px; }
-  @media (prefers-color-scheme: dark) { body { background: #0f1814; color: #e3ece3; } a { color: #ff9384; } }
+  :root { color-scheme: dark; }
+  body { min-height: 100vh; box-sizing: border-box; margin: 0; padding: 18vh max(1.25rem, calc(50% - 20rem)); background: radial-gradient(min(52rem, 100vw) 38rem at -6% -4%, rgba(255, 46, 136, .32), transparent 72%), radial-gradient(min(58rem, 95vw) 50rem at 106% 34%, rgba(124, 92, 255, .32), transparent 72%), #07060e; color: #f4f1ff; font: 1.125rem/1.6 Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+  h1 { margin: 0 0 1rem; font-size: 2.5rem; line-height: 1.1; letter-spacing: -.02em; }
+  a { color: #c6aaff; text-underline-offset: .2em; }
+  :focus-visible { outline: 2px solid; outline-offset: 3px; }
 </style>
 </head>
 <body>

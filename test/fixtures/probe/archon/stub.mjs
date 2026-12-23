@@ -3,6 +3,8 @@
 // probes run with the text of the installed 0.13.2, keeps one state file in ARCHON_HOME, and never calls a model.
 // Like Archon 0.18.0, `workflow run` refuses a workflow whose YAML names a provider ARCHON_HOME has not installed,
 // and the ignored-keys dry run echoes the step's script text in its JSON trace.
+// HB_TEST_ARCHON_CANCEL makes it speak the forms of the installed 0.20.2 for the cancel probe instead, and names its
+// answer to the cancel of a running run: stopped, refusal, error or ignored (a success that leaves the run going).
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -20,12 +22,32 @@ const save = () => {
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(stateFile, JSON.stringify(state));
 };
+const cancelAnswer = process.env.HB_TEST_ARCHON_CANCEL;
+// Only the process that runs the workflow writes the state file, so the 0.20 listings and the cancel keep their own.
+const listingsFile = path.join(home, 'stub-listings');
+const cancelledFile = path.join(home, 'stub-cancelled');
+const PENDING_LISTINGS = 2;
+const listings = () => (fs.existsSync(listingsFile) ? fs.statSync(listingsFile).size : 0);
 const out = (line) => process.stdout.write(`${line}\n`);
 const err = (line) => process.stderr.write(`${line}\n`);
 
 if (args[0] === '--version') {
-  out('archon 0.13.2-stub');
+  out(`archon ${cancelAnswer ? '0.20.2' : '0.13.2'}-stub`);
   process.exit(0);
+}
+
+const json = (data, code) => {
+  out(JSON.stringify(data, null, 2));
+  process.exit(code);
+};
+const flag = (name) => args[args.indexOf(name) + 1];
+
+if (cancelAnswer && args[0] === 'project' && args[1] === 'add' && args.includes('--path') && args.includes('--json')) {
+  json({ ok: true, project: { id: 'stub-project', name: 'repo', kind: 'repo', key: '_local/repo', path: flag('--path'), baseBranch: null }, registered: true }, 0);
+}
+if (cancelAnswer && args[0] === 'workflow' && args[1] === 'run' && !(args.includes('--workflow') && flag('--project') === 'stub-project')) {
+  err(`stub archon: 0.20 needs --workflow and the registered --project: ${args.join(' ')}`);
+  process.exit(2);
 }
 
 if (args[0] === 'validate' && args[1] === 'workflows') {
@@ -54,7 +76,7 @@ if (args[0] === 'validate' && args[1] === 'workflows') {
 }
 
 if (args[0] === 'workflow' && args[1] === 'run') {
-  const name = args[2];
+  const name = cancelAnswer ? flag('--workflow') : args[2];
   const yaml = path.join(process.cwd(), '.archon', 'workflows', 'probe', name, `${name}.yaml`);
   const source = fs.existsSync(yaml) ? fs.readFileSync(yaml, 'utf8') : '';
   const provider = source.match(/^provider:\s*(\S+)/m)?.[1];
@@ -84,8 +106,22 @@ if (args[0] === 'workflow' && args[1] === 'run') {
     process.exit(2);
   }
 } else if (args[0] === 'workflow' && args[1] === 'runs') {
+  if (cancelAnswer && state.runs.length) {
+    const status = fs.existsSync(cancelledFile) ? 'cancelled' : listings() < PENDING_LISTINGS ? 'pending' : 'running';
+    fs.appendFileSync(listingsFile, '.');
+    json({ runs: state.runs.map((run) => ({ ...run, status })) }, 0);
+  }
   out(JSON.stringify({ runs: state.runs }));
   process.exit(0);
+} else if (cancelAnswer && args[0] === 'workflow' && args[1] === 'cancel') {
+  const run = args.includes('--json') && state.runs.find((r) => r.id === flag('--run'));
+  if (!run) json({ ok: false, refusal: { code: 'unknown_run', message: `No run has id '${flag('--run')}'.` } }, 2);
+  // The run counts as running only after a listing has said so.
+  if (listings() <= PENDING_LISTINGS) json({ ok: false, refusal: { code: 'starting', message: 'The run is still starting.' } }, 2);
+  if (cancelAnswer === 'refusal') json({ ok: false, refusal: { code: 'cannot_stop', message: 'The run cannot be stopped.' } }, 2);
+  if (cancelAnswer === 'error') json({ ok: false, error: 'database disk image is malformed' }, 1);
+  if (cancelAnswer === 'stopped') fs.writeFileSync(cancelledFile, run.id);
+  json({ ok: true, runs: [{ runId: run.id, workflowName: run.workflow_name, cleanupWarnings: [], stop: 'stopped', pid: 1 }] }, 0);
 } else if (args[0] === 'workflow' && args[1] === 'cancel') {
   const run = state.runs.find((r) => r.id === args[2]);
   if (!run) {

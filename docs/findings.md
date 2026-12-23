@@ -11,8 +11,8 @@ The same rows live in the code registry in `src/probe.mjs`; `test/probe.test.mjs
 finding's id, service, version, evidence, probe ids or expected observation, in either direction, and when a finding
 has no probe. A probe result
 that differs from its expected observation is reported as **finding changed**: it exits 0, writes no backlog, and
-names the command that files it (`hb task new`, tracked by DH-32). A probe that cannot answer is an error or a
-refusal and exits 1. A probe whose own workflow Archon cannot load is such an error, not a changed finding: the
+says that it is for the maintainers of Hornbook, who file it there with `hb task new`; any other project has nothing
+to do. A probe that cannot answer is an error or a refusal and exits 1. A probe whose own workflow Archon cannot load is such an error, not a changed finding: the
 record names Archon's `failed to load` reason, because the probe never reached the behaviour it checks.
 
 Every attempt appends one JSON line to `.hornbook/probe-history.jsonl` in the project. The file is local and
@@ -34,7 +34,7 @@ remain visible either way, and doctor never calls a service itself.
 | F-DS-3 | deepseek | deepseek-flash | run 96080a6c: the Claude CLI reported 54.39 USD for a DeepSeek run whose recorded tokens DeepSeek prices at about 0.46 to 0.93 USD | deepseek-groom, deepseek-review | the run record's costUsd is positive and below its Claude CLI estimate | the run record no longer prices DeepSeek from the CLI's Anthropic rates, or the table price is no longer below that figure; re-read the price table and the run record |
 | F-ARCHON-1 | archon | 0.13.2 | a bash step names env, baseUrl and apiKey under workflow run --dry-run --json --exec-code | archon-ignored-keys | the dry run warns env, baseUrl and apiKey are ignored and prints the process ANTHROPIC_BASE_URL only when it is set | Archon now honours a step's own endpoint, key or environment; re-read the DeepSeek run environment |
 | F-ARCHON-2 | archon | 0.13.2 | a loop node names context.resume under validate workflows | archon-context-resume | validate workflows exits 1 with 'context.resume' is only supported on command and prompt nodes | context.resume becomes available on loop nodes; re-read the loop workflow guidance |
-| F-ARCHON-3 | archon | 0.13.2 | a foreground sleep 60 run under --no-worktree is cancelled from a second process | archon-cancel | workflow cancel says cannot be stopped from here and the run is still alive | a foreground run can be cancelled from another process; re-read run stop and recovery |
+| F-ARCHON-3 | archon | 0.20.2 | a foreground sleep 60 run under --no-worktree, once listed as running, is cancelled from a second process: 0.20.2 stops it, 0.19.0 refuses | archon-cancel | from 0.20 on workflow cancel stops the running run, which is then listed as cancelled; before 0.20 it says cannot be stopped from here and the run goes on | a foreground run can no longer be stopped from another process; re-read run stop and recovery |
 | F-ARCHON-4 | archon | 0.13.2 | validate workflows in an empty repository and home | archon-default-assistant | validate workflows exits 1 with No default provider: set 'defaultAssistant' | an empty project validates without a default provider; re-read the project setup checks |
 
 ## The recorded requests

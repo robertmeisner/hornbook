@@ -387,6 +387,24 @@ test('a recovered check never hides another failing check, a failure that does n
   assert.equal(classes.evidence.at(-1).classification, 'unknown');
 });
 
+// DH-2676: `exec` leaves no shell to turn the signal into an exit code, so the gate itself must record it.
+test('a killed check and a planned test without a result keep the check failed, and an old plan never counts', { skip: process.platform === 'win32' }, (t) => {
+  const files = { ...suiteFiles, 'planned.cjs': `const fs=require('fs'),out=process.env.HB_TEST_RESULTS,{PLAN,KILL}=process.env; if(PLAN)fs.writeFileSync(out+'.expected',JSON.stringify(PLAN.split(','))); fs.writeFileSync(out,JSON.stringify([{id:'t1',status:'failed'}])); if(KILL)process.kill(process.pid,'SIGKILL'); process.exit(1)` };
+  const s = scratch(t, 'hb-recover-killed-', { full: { full: 'exec node planned.cjs' } }, files);
+  const round = (env) => {
+    const { status, stdout, stderr } = s.gate('verify', env), [record] = s.read('checks.json');
+    return { status, out: stdout + stderr, record, reasons: s.read('classification/results.json').evidence.map((x) => x.reason ?? '').join('\n') };
+  };
+  const killed = round({ PLAN: 't1', KILL: '1' });
+  assert.deepEqual([killed.status, killed.record.exitCode, 'loadSensitive' in killed.record], [1, 137, false], killed.out);
+  assert.match(killed.reasons, /killed.*137/);
+  const missing = round({ PLAN: 't1,t2' });
+  assert.deepEqual([missing.status, missing.record.exitCode, 'loadSensitive' in missing.record], [1, 1, false], missing.out);
+  assert.match(missing.reasons, /1 planned test has no result: t2/);
+  const last = round({});
+  assert.deepEqual([last.status, last.record.exitCode, last.record.suiteExitCode], [0, 0, 1], last.out);
+});
+
 test('an isolated run that exits 0 without a passed entry of its own is unknown and keeps the check failing', (t) => {
   const s = scratch(t, 'hb-recover-noentry-', { full: { full: 'node suite.cjs A' } }, { ...suiteFiles, 'one.cjs': `if(!require('fs').existsSync('head'))require('fs').writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id:process.argv[2],status:'passed'}]))` });
   const result = s.gate('verify', { A: 't1' });

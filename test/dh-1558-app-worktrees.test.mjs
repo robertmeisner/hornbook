@@ -14,6 +14,8 @@ process.env.HB_FETCH_WINDOW = '0';
 const archon = { runs: () => ({ runs: [] }), get: () => ({}) };
 const TMP = path.join(TEST_TMP, 'injected-tmp');
 fs.mkdirSync(TMP, { recursive: true });
+// Time enough for a busy machine, where the limits are not the subject.
+const PATIENT = { tmpdir: TMP, statusMs: 60000, statusTotalMs: 240000 };
 const real = (p) => fs.realpathSync(p);
 const byPath = (entries, dir) => entries.find((e) => real(e.path) === real(dir));
 
@@ -42,7 +44,7 @@ before(() => {
 });
 
 test('states', () => {
-  const result = appWorktrees(p.project, { tmpdir: TMP });
+  const result = appWorktrees(p.project, PATIENT);
   assert.equal(result.ref, 'origin/main');
   const shape = result.entries.map((e) => [e.branch ?? 'detached', e.state, e.ahead, e.behind, e.dirty ?? null]).sort((a, b) => a[0].localeCompare(b[0]));
   assert.deepEqual(shape, [
@@ -55,7 +57,7 @@ test('states', () => {
 });
 
 test('guidance', () => {
-  const { entries } = appWorktrees(p.project, { tmpdir: TMP });
+  const { entries } = appWorktrees(p.project, PATIENT);
   const [clean, dirty, split] = ['clean', 'dirty', 'split'].map((n) => byPath(entries, p.wt[n]));
   for (const e of [clean, dirty]) assert.ok(e.line.includes(`git -C "${e.path}" merge --ff-only origin/main`), e.line);
   assert.ok(dirty.line.endsWith(`main checkout at ${git(p.project, 'rev-parse', '--show-toplevel')}`), dirty.line);
@@ -65,7 +67,7 @@ test('guidance', () => {
 });
 
 test('run-owned', () => {
-  const { entries } = appWorktrees(p.project, { tmpdir: TMP });
+  const { entries } = appWorktrees(p.project, PATIENT);
   for (const dir of [p.wt.run, p.wt.archon, p.wt.lane, p.project]) assert.equal(byPath(entries, dir), undefined, dir);
   assert.ok(entries.every((e) => !e.branch?.startsWith('hb/') && e.branch !== 'app/run'));
 });
@@ -81,7 +83,7 @@ test('read-only', () => {
     })),
   });
   const before = snapshot();
-  appWorktrees(p.project, { tmpdir: TMP });
+  appWorktrees(p.project, PATIENT);
   brief(p.project, { fetch: false, archon });
   doctor(p.project);
   assert.deepEqual(snapshot(), before);
@@ -93,14 +95,16 @@ test('surfaces', () => {
   const text = briefText(result);
   // Five entries here, so the section folds into one line (DH-1771); it still comes first.
   assert.match(text, /^app worktrees behind origin\/main: 5; /, text.slice(0, 200));
-  const own = byPath(appWorktrees(p.wt.clean, { tmpdir: TMP }).entries, p.wt.clean);
+  const own = byPath(appWorktrees(p.wt.clean, PATIENT).entries, p.wt.clean);
   assert.ok(own.current);
   assert.match(own.line, /\(this checkout\)/);
   const clean = byPath(result.appWorktrees.entries, p.wt.clean);
   assert.doesNotMatch(clean.line, /\(this checkout\)/);
   const report = doctor(p.project);
-  assert.ok(report.warnings.some((w) => w.includes(clean.line)), report.warnings.join('\n'));
-  assert.ok(byPath(report.appWorktrees.entries, p.wt.clean));
+  // Doctor's own entry: brief read the copy at another moment, and only one of the two may have been in time.
+  const listed = byPath(report.appWorktrees.entries, p.wt.clean);
+  assert.ok(listed);
+  assert.ok(report.warnings.some((w) => w.includes(listed.line)), report.warnings.join('\n'));
 
   // No linked worktree and a detached main worktree: no default can be read, and none is needed.
   const { project: bare } = makeProject();
@@ -109,6 +113,17 @@ test('surfaces', () => {
   assert.deepEqual(quiet.appWorktrees, { ref: null, entries: [] });
   assert.doesNotMatch(briefText(quiet), /app worktrees behind/);
   assert.ok(!doctor(bare).warnings.some((w) => /app worktree/.test(w)));
+});
+
+test('used-up shared time leaves the changes unknown', () => {
+  const { entries } = appWorktrees(p.project, { tmpdir: TMP, statusTotalMs: 0 });
+  const behind = entries.filter((e) => e.state === 'behind');
+  assert.equal(behind.length, 3);
+  for (const e of behind) {
+    assert.equal(e.dirty, null, e.line);
+    assert.match(e.line, /changes unknown \(status time limit reached\)$/);
+    assert.doesNotMatch(e.line, /merge/);
+  }
 });
 
 test('slow linked status stops with its helper and never gets merge advice', { skip: process.platform !== 'linux' }, (t) => {
@@ -129,7 +144,8 @@ PATH=\${PATH#*:} exec git "$@"
   let apps;
   try {
     Object.assign(process.env, { PATH: bin + ':' + original, SLOW_DIR: real(p.wt.clean), SLOW_PIDS: pids });
-    apps = appWorktrees(p.project, { tmpdir: TMP });
+    // Time for the helper to start and for the other copies, well below the 12 seconds the helper sleeps.
+    apps = appWorktrees(p.project, { ...PATIENT, statusMs: 5000 });
   } finally {
     process.env.PATH = original;
     delete process.env.SLOW_DIR;

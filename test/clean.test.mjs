@@ -614,7 +614,7 @@ describe('hb clean --yes removes exactly what it listed', () => {
     assert.deepEqual(records(b.f), recB);
     // The code passes one force flag, only to remove a worktree --archive has saved first (DH-1540); otherwise the
     // expected-commit lease of the origin delete is the only one. Its only file writes are origin's hb/backlog lock, its
-    // release and an archive's diff, which never overwrites.
+    // release, an archive's diff, which never overwrites, and the archive folder's own .gitignore (DH-2768).
     const src = fs.readFileSync(path.join(ROOT, 'src/clean.mjs'), 'utf8');
     for (const bad of ["'-f'", "'-D'", "'gc'", "'prune'", 'fs.append', 'fs.rename']) assert.ok(!src.includes(bad), bad);
     assert.deepEqual(src.split('\n').filter((l) => l.includes('isolation')).map((l) => l.trim()), ["? ['isolation', 'complete', '--branch', item.branch]"]);
@@ -627,10 +627,11 @@ describe('hb clean --yes removes exactly what it listed', () => {
     assert.match(sweep, /fs\.rmSync\(dir, \{ recursive: true, force: true \}\)/);
     assert.equal(src.match(/--force-with-lease/g).length, 1);
     const writes = src.split('\n').filter((l) => /fs\.(?:writeFileSync|unlinkSync)/.test(l));
-    assert.equal(writes.length, 3, writes.join('\n'));
+    assert.equal(writes.length, 4, writes.join('\n'));
     assert.match(writes[0], /fs\.writeFileSync\(lock/);
     assert.match(writes[1], /fs\.unlinkSync\(lock\)/);
-    assert.match(writes[2], /fs\.writeFileSync\(diff, d\.stdout, \{ flag: 'wx' \}\)/);
+    assert.match(writes[2], /fs\.writeFileSync\(ignore, '\*\\n'\)/);
+    assert.match(writes[3], /fs\.writeFileSync\(diff, d\.stdout, \{ flag: 'wx' \}\)/);
   });
 
   test('(e) an item that moved or changed checkout after the listing is reported failed and kept', () => {

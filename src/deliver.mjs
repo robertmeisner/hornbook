@@ -466,7 +466,7 @@ export async function deliver(project, id, actor, {
     // The effective ledger setting, carried by status --json with the limit it compares against.
     const auto = (state) => !state.status.admissionError && state.status.admission === 'auto';
     // One typed admission covers one launch: the first new launch of the call. The integration that follows a build
-    // under auto is admitted by the count, never by the build's typed text.
+    // under auto takes no build place and is never admitted by the build's typed text.
     let typed = typeof admission === 'string' ? admission.trim() : '';
     const admit = (workflow, state, inventory) => {
       let activeRuns, count;
@@ -481,7 +481,9 @@ export async function deliver(project, id, actor, {
       let limit = '';
       if (!basis && auto(state)) {
         const max = state.status.parallelMax;
-        if (Number.isInteger(max) && count < max) basis = `automatic (admission auto): active ${counted} ${count}, fewer than parallel.max ${max}`;
+        // The landing lock lets one landing run at a time and its checks queue as heavy checks, so parallel.max does not bound it.
+        if (workflow === 'hornbook-integrate') basis = `automatic (admission auto): a landing takes no build place; active builds ${count}, parallel.max ${max ?? 'unreadable'}`;
+        else if (Number.isInteger(max) && count < max) basis = `automatic (admission auto): active ${counted} ${count}, fewer than parallel.max ${max}`;
         else limit = `; admission auto does not admit it: ${count} ${counted} are active and parallel.max is ${max ?? 'unreadable'}`;
       }
       if (!basis) return stop(`new ${workflow} launch needs --admission with the applicable instruction and coordinator's capacity decision; inspect activeRuns and confirm the instruction before retrying${state.status.admissionError ? `; admission error: ${state.status.admissionError}` : ''}${limit}`, state, { activeRuns, ...left() });

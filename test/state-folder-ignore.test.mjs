@@ -18,3 +18,21 @@ test('the state folder .gitignore ignores the cost lock a finishing run holds', 
     assert.equal(out.status, 0, 'git check-ignore exits 0 for .hornbook/costs.lock');
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
 });
+
+// DH-2768: work hb clean --archive saved, and the mark a killed hb upgrade leaves, are private to the machine.
+test('the state folder .gitignore hides archived work and the mark of a running update', () => {
+  const repo = fs.mkdtempSync(path.join(TEST_TMP, 'state-ignore-'));
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: repo, windowsHide: true });
+    writeFile(path.join(repo, '.hornbook/.gitignore'), HARNESS_GITIGNORE);
+    const status = (file) => {
+      writeFile(path.join(repo, '.hornbook', file), '');
+      return spawnSync('git', ['check-ignore', '-q', `.hornbook/${file}`], { cwd: repo, windowsHide: true }).status;
+    };
+    const statuses = (files) => Object.fromEntries(files.map((f) => [f, status(f)]));
+    assert.deepEqual(statuses(['active.json', 'ledger.json', 'bin/task.mjs', 'rules/archive/rule.md']),
+      { 'active.json': 1, 'ledger.json': 1, 'bin/task.mjs': 1, 'rules/archive/rule.md': 1 }, 'files that belong into Git stay visible');
+    assert.deepEqual(statuses(['archive/2026-01-02/task-1.diff', 'upgrade-building.json']),
+      { 'archive/2026-01-02/task-1.diff': 0, 'upgrade-building.json': 0 });
+  } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+});

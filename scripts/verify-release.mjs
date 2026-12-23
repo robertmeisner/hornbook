@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const repo = 'robertmeisner/hornbook';
@@ -83,7 +84,9 @@ export function verify(args, execute = execFileSync) {
   return `eligible delivery=${delivery} main=${main} run=${run} attempt=${attempt}`;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Node resolves links in import.meta.url but not in argv[1], so compare resolved paths; one that does not resolve is no direct start.
+const isMain = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (isMain()) {
   try {
     console.log(verify(process.argv.slice(2)));
   } catch (error) {

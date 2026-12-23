@@ -8,6 +8,9 @@ import { withProgress } from '../src/progress.mjs';
 import { check, COORD, fixture, hb, refusal, ROOT, useArchon } from './integrate-helpers.mjs';
 import { ordinaryReuse } from './integrate-tier-reuse-helper.mjs';
 
+// No case here exercises heavy-slot admission, so the checks take no slot and print no line of it (docs/testing.md).
+process.env.HB_HEAVY_CHECKS = '0';
+
 function launch(p) {
   useArchon(p);
   const r = hb(p, ['run', 'hornbook-integrate', '--task', 'DH-1', '--as', COORD]);

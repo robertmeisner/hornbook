@@ -6,7 +6,7 @@ import { commonDir, forgetFetch, recordFetch } from './cache.mjs';
 import { parseTask, parseYaml } from './format.mjs';
 import { manifestPath } from './names.mjs';
 import { forgetRemoteMemo, originRoute, pushWorkflowRefs, remoteGitEnv } from './remotes.mjs';
-import { connectionLost, fetchFailure, isLockRace, LOCK_ATTEMPTS, lockRetry, NET_RETRY_MS, netRetry } from './ref-lock.mjs';
+import { connectionLost, fetchFailure, heldLock, heldLockRefusal, isLockRace, LOCK_ATTEMPTS, lockRetry, NET_RETRY_MS, netRetry } from './ref-lock.mjs';
 import { sweepRunRefs } from './run-refs.mjs';
 
 export { fetchFailure, isLockRace, lockRetry } from './ref-lock.mjs';
@@ -654,6 +654,7 @@ export const UNRELATED_ATTEMPTS = 20;
 // prepare(tip) returns { changes: Map<path, content|null>, message, extraRefs: [refspec], leases: [lease] } or throws.
 // A race lost to a change of the write's own records (ownRecord) counts against `attempts`; one lost only to unrelated
 // changes counts against `unrelatedAttempts`, with a longer wait. Every attempt prepares the write again on the new tip.
+// So does a push that found a ref locked in the remote, after a wait (DH-2776).
 export function casWrite(repo, prepare, { attempts = 5, unrelatedAttempts = UNRELATED_ATTEMPTS, trailers = {}, cache, route = originRoute, fetched: first = null } = {}) {
   let lastErr = '';
   // The tip the rejection check fetched, the next attempt's base: a lost race fetches once, not twice (DH-994).
@@ -662,6 +663,8 @@ export function casWrite(repo, prepare, { attempts = 5, unrelatedAttempts = UNRE
   // Pushes sent and server faults answered across the whole write, so a lost race does not reset the retry budget.
   let pushes = 0;
   let faults = 0;
+  // Waits for a lock another process holds in the remote, also across the whole write.
+  let locks = 0;
   let own = 0, unrelated = 0, last = null, i = 0;
   for (; ; i++) {
     const base = fetched ?? fetchLedger(repo, route);
@@ -708,7 +711,15 @@ export function casWrite(repo, prepare, { attempts = 5, unrelatedAttempts = UNRE
     }
     lastErr = `${res.err}\n${res.out}`;
     if (!Number.isInteger(res.status)) throw new Error(`push failed: ${route.detail(lastErr)}`);
-    const raced = rejectedLedger(lastErr) ? fetchLedger(repo, route) : base;
+    let raced = rejectedLedger(lastErr) ? fetchLedger(repo, route) : base;
+    const held = raced === base && heldLock(lastErr);
+    if (held) {
+      const wait = NET_RETRY_MS[locks++];
+      if (!wait) throw new Error(heldLockRefusal(held, pushes, route));
+      starter.sleep(wait);
+      raced = fetchLedger(repo, route);
+      if (raced === base) { fetched = raced; continue; }
+    }
     const ledgerRace = raced !== base;
     if (ledgerRace) fetched = raced;
     if (!ledgerRace && !leasedRefMoved(repo, lastErr, plan, route)) throw new Error(`push failed: ${route.detail(lastErr)}`);

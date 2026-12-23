@@ -410,6 +410,28 @@ test('the same run also removed the records, hb/ branches on the remote and the 
   assert.match(allYes().out, /^deleted origin branch hb\/backlog$/m);
 });
 
+// Archon 0.20.2 stores a run's workflow files read-only (DH-2721). Fails before the fix on Linux and macOS, not as root.
+test('--all --yes removes a workspace whose stored workflow files are read-only', (t) => {
+  const f = fixture();
+  const store = path.join(f.ws, 'workflow-source/store/0123abcd');
+  const inner = path.join(store, '.shared');
+  const own = path.join(f.p, 'read-only');
+  for (const file of [path.join(store, 'hornbook-task.yaml'), path.join(inner, 'gate.mjs')]) { writeFile(file, 'stored\n'); fs.chmodSync(file, 0o444); }
+  fs.mkdirSync(own);
+  const locked = [inner, store, own];
+  t.after(() => { for (const d of locked) if (fs.existsSync(d)) fs.chmodSync(d, 0o755); });
+  for (const d of locked) fs.chmodSync(d, 0o555);
+  const mode = () => fs.statSync(own).mode & 0o777;
+  const before = mode(); // 0o555, except on Windows, which keeps no such mode
+  const r = hb(f, { yes: true });
+  const out = clean(r.stdout);
+  assert.equal(r.status, 0, r.stderr + out);
+  assert.equal(fs.existsSync(f.ws), false, 'the workspace folder is gone');
+  assert.match(out, new RegExp(`^dropped \\d entr(y|ies) for ${esc(f.p)} from `, 'm'), 'the last step ran');
+  assert.equal(fs.readFileSync(path.join(f.p, 'app.txt'), 'utf8'), 'v1\n');
+  assert.equal(mode(), before, 'the link to the project was not followed');
+});
+
 // Criterion 5.
 test('--yes names Archon\'s registration with the Web UI step, each shared store folder with its size, and the person\'s own hooks as left in place', () => {
   // The shared folders other projects use; only those that exist are named. tools holds the stand-in Archon.

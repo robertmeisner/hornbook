@@ -1050,7 +1050,7 @@ const singleTestCommand = (tiers, id) => tiers.singleTest.map((x) => x === '{tes
 // test of the baseline one, so it is never run at the baseline (DH-926).
 const outsideCheckout = (id) => path.isAbsolute(id) || /^\.\.(?:[\\/]|$)/.test(path.normalize(id));
 
-// Baseline evidence of a failed full check (DH-924): each failing identity runs alone through singleTest in a disposable
+// Baseline evidence of a failed full check (DH-924): each failing identity classify asks for runs alone through singleTest in a disposable
 // checkout of the claim baseline, after the setups; the whole suite and the full tier never run there. An identity's
 // status is read only from the results file its own run wrote with an entry for it, so a test file the change adds, a
 // refused run or a timed-out run has none and stays unavailable. A saved record is reused when its key matches, the setup
@@ -1161,7 +1161,8 @@ function touchedBy(id, { diff, files }) {
 
 // baselineFor(failures) answers the baseline record for the failing identities that get a classification. `folder` is the gate
 // step's own folder under the run, so a later step or fix round never overwrites the evidence a recovered record names.
-// A check whose every named failing test passed at the claim baseline and passes alone counts as passed (DH-1240): the record
+// Every test runs alone at the head first; the baseline is asked only about what that leaves open (DH-2785).
+// A check whose every named failing test passes alone counts as passed (DH-1240): the record
 // keeps the suite's exit in suiteExitCode and the tests in loadSensitive. A failure whose fingerprint the project's record holds
 // (DH-1245) is `known` when the change touches neither the test, its imports nor a file they name: load-sensitive matches also require a fresh isolated pass.
 async function classify(root, tiers, results, seconds, env, baselineFor, { folder = 'required-check', owesSuite = false } = {}) {
@@ -1218,15 +1219,8 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
   }
   const rerun = failures.filter(x => stored.get(x)?.classification !== 'baseline');
   const bounded = rerun.slice(0, 20);
-  // Keep one baseline batch. When a match needs verification, run the bounded head list first in its usual order.
-  const verifyMatches = bounded.some(x => stored.has(x));
-  const needsBaseline = x => !stored.has(x) || (x.finished && x.isolated.exitCode !== 0);
-  const getBaseline = () => {
-    const asked = bounded.filter(x => !outsideCheckout(x.id) && needsBaseline(x));
-    return asked.length ? baselineFor(asked) : { reason: null, identities: [] };
-  };
-  let baseline;
-  if (!verifyMatches) baseline = await getBaseline();
+  const fileAt = (rev, id) => /^[0-9a-f]{40}$/.test(rev ?? '') && !outsideCheckout(id) && git('cat-file', '-t', `${rev}:${id}`).stdout?.trim() === 'blob';
+  const needsBaseline = x => stored.has(x) ? x.finished && x.isolated.exitCode !== 0 : !(x.passed && x.atBaseline);
   for (const [i, x] of bounded.entries()) {
     const { id, check } = x;
     const log = path.join(own, `${i}.log`), file = path.join(own, `${i}.json`);
@@ -1238,8 +1232,10 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
     retainTiming(root, { id: executionId, kind: 'rerun', source: 'head', check: check.name, durationMs, outcome: res.timedOut ? 'timed-out' : res.status === 0 ? 'passed' : 'failed' });
     x.finished = res.status !== null && !res.timedOut;
     x.passed = x.finished && res.status === 0 && testResults(file)?.find(y => y.id === id)?.status === 'passed';
+    x.atBaseline = x.passed && fileAt(claim, id);
   }
-  if (verifyMatches) baseline = await getBaseline();
+  const asked = bounded.filter(x => !outsideCheckout(x.id) && needsBaseline(x));
+  const baseline = asked.length ? await baselineFor(asked) : { reason: null, identities: [] };
   if (baseline.reason) console.log(`baseline evidence unavailable: ${baseline.reason}`);
   const items = [...unblamed];
   const now = new Date().toISOString();
@@ -1261,11 +1257,12 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
     if (item.isolated) {
       if (outsideCheckout(id)) item.reason = 'the identity is a path outside the baseline checkout, so it is not run at the baseline';
       if (x.finished) {
-        if (item.baseline === 'failed') item.classification = 'baseline';
-        else if ((entry || item.baseline === 'passed') && item.isolated.exitCode === 0) {
-          if (x.passed) item.classification = 'suite-only';
-          else item.reason = 'the isolated run exited 0 but its own results file has no passed entry for the test';
-        } else if (item.baseline === 'passed') {
+        // A result the old code gives for a file only the head has says nothing about that test, so it never lets it through.
+        if (x.passed && !x.atBaseline && fileAt(check.head, id)) item.reason = 'the change adds this test file, so passing alone does not excuse its failure in the full check';
+        else if (x.passed && (x.atBaseline || item.baseline)) item.classification = 'suite-only';
+        else if (item.baseline === 'failed') item.classification = 'baseline';
+        else if ((entry || item.baseline === 'passed') && item.isolated.exitCode === 0) item.reason = 'the isolated run exited 0 but its own results file has no passed entry for the test';
+        else if (item.baseline === 'passed') {
           touch ??= touchContext(claim);
           item.touched = touchedBy(id, touch);
           item.classification = item.touched === false ? 'flaky' : 'regression';
@@ -1279,7 +1276,7 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
     // Each label says whose failure it is (DH-148), so a builder does not repair a failure its change did not cause.
     item.guidance = {
       baseline: 'Failed at the claim baseline too: this change did not cause it. Do not repair it unless the task covers it; when it keeps the checks failing, report it as a coordinator: item that names the test.',
-      'suite-only': 'Passed at the claim baseline and passes when run alone: load-sensitive, or dependent on test order or shared state. Repair it only when this change added that state or load; otherwise leave the code as it is. When every failing test of a check passes alone, the check counts as passed and the test is recorded under loadSensitive.',
+      'suite-only': 'Passes when run alone on the new code: load-sensitive, or dependent on test order or shared state. The claim baseline may not have been asked. Repair it only when this change added that state or load; otherwise leave the code as it is. When every failing test of a check passes alone, the check counts as passed and the test is recorded under loadSensitive.',
       regression: 'Passed at the claim baseline and fails when run alone: caused by this change. Repair it first.',
       flaky: 'Passed at the claim baseline and fails when run alone, but this change does not touch the test, the modules it imports or a file they name. Do not repair it. Report a coordinator: item that names the test and asks for a retry, which runs the checks again.',
       unknown: 'Inspect logs and restore missing or ambiguous evidence.',
@@ -1319,7 +1316,7 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
       ...(x.classification === 'known' && { known: true, classification: x.stored, fingerprint: x.fingerprint }),
       ...(x.isolated && { log: x.isolated.log, results: x.isolated.results, durationMs: x.isolated.durationMs }),
     }));
-    console.log(`recovered ${check.name}: ${mine.length} failing test${mine.length === 1 ? '' : 's'} passed before this change and pass alone or are known, so the check counts as passed (suite exit ${check.suiteExitCode}); file them as flaky tests: ${mine.slice(0, 5).map((x) => oneLine(x.id)).join(', ')}${mine.length > 5 ? ` and ${mine.length - 5} more` : ''}`);
+    console.log(`recovered ${check.name}: ${mine.length} failing test${mine.length === 1 ? ' passes alone or is' : 's pass alone or are'} known, so the check counts as passed (suite exit ${check.suiteExitCode}); file them as flaky tests: ${mine.slice(0, 5).map((x) => oneLine(x.id)).join(', ')}${mine.length > 5 ? ` and ${mine.length - 5} more` : ''}`);
   }
 }
 
@@ -3731,7 +3728,7 @@ async function conflictChecks(outDir, c) {
       if (res.status !== 0) {
         console.log(text.slice(-2000));
         // DH-1510: 1 to 20 failing files inside the checkout each run once alone; when every one passes alone the check
-        // counts as passed and names them under loadSensitive. Weaker than the stop check: no claim-baseline run here.
+        // counts as passed and names them under loadSensitive. Unlike the stop check it never asks the claim baseline.
         const tests = testFile && res.status !== null && !res.timedOut ? testResults(testFile) : null, ids = tests?.filter((x) => x.status === 'failed').map((x) => x.id);
         const partial = testFile ? partialFailure(res.status, testFile, tests) : null;
         if (!partial && ids?.length && ids.length <= 20 && !ids.some(outsideCheckout)) {

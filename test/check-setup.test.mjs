@@ -65,15 +65,15 @@ test('setup runs before checks, baseline setup and reuse; failures stop checks',
   assert.equal(check(out, 'verify', '--reuse').status, 0); assert.equal(seen(), 'scscsc');
   assert.equal(fs.existsSync(path.join(out, 'baseline')), false);
   fs.writeFileSync(path.join(dir, 'fail'), '');
-  // The failed full check ('c' at the head) runs its failing test alone at the baseline after both setups ('sb' then 't'), then at the head ('t').
-  assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscscsbtt');
+  // The failed full check ('c' at the head) runs its failing test alone at the head ('t'), then at the baseline after both setups ('sb' then 't').
+  assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscsctsbt');
   let baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); assert.equal(baseline.checkSetup.exitCode, 0); assert.ok(fs.existsSync(baseline.checkSetup.log));
   assert.deepEqual(baseline.identities.map((x) => [x.id, x.status]), [['t', 'passed']]);
   // A failed full check reuses complete baseline evidence, but missing setup logs force a refresh.
-  assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscscsbttsct');
-  fs.unlinkSync(baseline.checkSetup.log); assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscscsbttsctscsbtt');
+  assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscsctsbtsct');
+  fs.unlinkSync(baseline.checkSetup.log); assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscsctsbtsctsctsbt');
   baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); fs.unlinkSync(baseline.setup.log);
-  assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscscsbttsctscsbttscsbtt');
+  assert.equal(check(out, 'verify').status, 1); assert.equal(seen(), 'scscscsctsbtsctsctsbtsctsbt');
   json(path.join(shared, 'check-setup.json'), ['node', '-e', `if(process.cwd()!==${JSON.stringify(repo)})process.exit(4);require('fs').writeFileSync('marker','ok')`]);
   baseline = JSON.parse(fs.readFileSync(path.join(out, 'baseline/results.json'))); fs.unlinkSync(baseline.checkSetup.log);
   assert.equal(check(out, 'verify').status, 1);

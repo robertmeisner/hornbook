@@ -483,8 +483,13 @@ export const MAX_NAMED = 12;
 export const REFUSAL = `npm test did not run: this is a model step of a workflow run. The workflow gate runs the project's checks once after your step, in a shared check slot, and names each failing test to you: with this repository's afterFix tier (npm run test:changed) the quick tier (unless its pass is proven on this tree) plus ${CHANGED_FILES}, using the run's last proven whole-suite head, else its last passing changed-tier head, else the newest merged integration commit, else the claim baseline, and the whole suite when the whole selection is more than two thirds of it, which landing runs again on the integrated result.\nRun only the test files of your change, at most ${MAX_NAMED} in one run, for example: ${FORM}`;
 
 // Whether this run asks for a short heavy-check slot (DH-2364): a builder's run of 1 to MAX_NAMED named test files may take
-// the top slot kept for short checks (DH-1667); the whole suite, --quick and --changed keep a long slot.
+// the top slot kept for short checks (DH-1667), or a small place (below); the whole suite, --quick and --changed keep a long slot.
 export const shortRun = (args) => args.length > 0 && args.length <= MAX_NAMED && !args.includes(QUICK_OPTION) && !args.includes(CHANGED_OPTION);
+
+// A run of 1 to MAX_SMALL named files takes a small place instead of a slot (DH-2808): one place per four processor threads.
+// The places are a slot folder of their own in the user's store, so waiting, release and taking back a killed run's place are the slots' code.
+const MAX_SMALL = 4;
+const smallPlaces = (cores) => ({ ...process.env, HB_HOME: path.join(storeDir(), 'named-tests'), HB_HEAVY_CHECKS: String(Math.max(1, Math.floor(cores / 4))) });
 
 // Why these arguments are not a named run, or null when they are one (DH-364). A named run is existing test files only:
 // an option, a pattern, a folder or another file could start the whole suite again, so none of them reaches node --test.
@@ -704,8 +709,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (selection !== undefined && ranWholeSuite(selection) && process.env.HB_CHANGED_WHOLE_SUITE) fs.writeFileSync(process.env.HB_CHANGED_WHOLE_SUITE, 'the whole suite ran\n');
   const cores = os.availableParallelism();
   // The worker budget of the admitted check this run belongs to, if any (DH-1644); the test process does not get it.
-  const workers = process.env.HB_HEAVY_WORKERS;
-  // One slot of the machine-wide heavy-check limit for the whole run, unless an admitted check already runs this one (DH-1241).
+  let workers = process.env.HB_HEAVY_WORKERS;
+  // One slot of the machine-wide heavy-check limit (or one small place) for the whole run, unless an admitted check already runs this one (DH-1241).
   const admission = await loadAdmission();
   let limit;
   let slot = null;
@@ -714,7 +719,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     try { limit = admission.heavyCheckSettings(process.env, process.cwd()).limit; } catch { limit = admission.DEFAULT_HEAVY_CHECKS; }
     admitted = Boolean(process.env[admission.ADMITTED_ENV] || process.env[admission.CUSTODY_ENV]);
     if (!admitted && limit > 0) {
-      try { slot = admission.acquireHeavyCheckSync({ project: process.cwd(), run: process.env.WORKFLOW_ID || `test-${process.pid}`, env: process.env, kind: 'test-command', short: shortRun(args) }); }
+      const small = shortRun(args) && args.length <= MAX_SMALL;
+      if (small) workers = 1;
+      try { slot = admission.acquireHeavyCheckSync({ project: process.cwd(), run: process.env.WORKFLOW_ID || `test-${process.pid}`, env: small ? smallPlaces(cores) : process.env, kind: 'test-command', short: shortRun(args) }); }
       catch (e) { console.error(`heavy checks: cannot use the slot store: ${e.message}; running without a slot`); }
     }
   }

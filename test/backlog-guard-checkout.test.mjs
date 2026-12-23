@@ -68,8 +68,6 @@ describe('checkout sync', () => {
     assert.equal(res.status, 0, res.stderr);
     const rel = `tasks/${path.basename(two)}`;
     assert.ok(res.stderr.includes(`because unsaved edits also changed on the ledger: ${rel}`), res.stderr);
-    assert.ok(res.stderr.includes(`git -C backlog checkout -- "${rel}"`), res.stderr);
-    assert.match(res.stderr, /do not copy the old file over it/);
     assert.ok(res.stderr.includes('git -C backlog merge --ff-only refs/remotes/origin/hb/backlog'));
     assert.equal(checkoutHead(project), head);
     assert.equal(fs.readFileSync(two, 'utf8'), mine);
@@ -79,7 +77,10 @@ describe('checkout sync', () => {
     const copied = spawnSync(command, { cwd: project, shell: true, encoding: 'utf8', windowsHide: true });
     assert.equal(copied.status, 0, `${command}\n${copied.stderr}`);
     assert.equal(fs.readFileSync(two, 'utf8'), before);
-    assert.match(refusal, /do not copy the old file over it/);
+    for (const text of [res.stderr, refusal]) {
+      assert.ok(text.includes(`git -C backlog checkout -- "${rel}"`), text);
+      assert.match(text, /do not copy the old file over it/);
+    }
   });
 
   test('a saved file edited again before the checkout moves counts as a conflict', () => {

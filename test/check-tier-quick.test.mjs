@@ -395,7 +395,7 @@ test('--changed omits quick files that already passed on this tree', () => {
 });
 
 const missedReaders = [
-  ['docs/guide/maintainers.md', 'hornbook-workflow-names', '\nFormerly harness-task.\n',
+  ['docs/guide/maintainers.md', 'scan/document-texts', '\nFormerly harness-task.\n',
     'active source and documentation use the current workflow names', /docs\/guide\/maintainers\.md/],
   ['bin/hb.mjs', 'next-step', ['Only the coordinator or PO of every task may land', 'Any actor may land'],
     'hb help <command> prints the usage and one example', /Only the coordinator or PO of every task may land/],

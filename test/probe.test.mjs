@@ -184,7 +184,8 @@ test('a differed observation is a changed finding: exit 0, the expected and obse
   assert.match(text, /finding changed: F-ARCHON-1/);
   assert.match(text, /expected: .*env, baseUrl and apiKey/);
   assert.match(text, /observed: the dry run ignored nothing/);
-  assert.match(text, /hb task new \(DH-32\)/);
+  assert.match(text, /for the maintainers of Hornbook, who file it there with hb task new; any other project has nothing to do/);
+  assert.doesNotMatch(text, /DH-\d/, 'no task number');
   assert.deepEqual(fs.readdirSync(dir), ['.hornbook'], 'nothing is written outside the history');
 });
 
@@ -557,6 +558,35 @@ test('the fixture git calls and the detached Archon spawn carry a finite timeout
   assert.ok(Number.isFinite(spawned[0].options.timeout) && spawned[0].options.timeout > 0, `the detached spawn has a finite timeout: ${JSON.stringify(spawned[0].options)}`);
 });
 
+// DH-2755: from 0.20 on Archon lists a new run as pending first and stops a running foreground run from a second process.
+async function cancelProbe(answer) {
+  const root = path.join(project(`cancel-${answer}`), 'root');
+  const dir = project(`cancel-${answer}-project`);
+  const ctx = createContext(dir, {
+    env: { ...process.env, HB_TEST_ARCHON: archonStub, HB_TEST_ARCHON_CANCEL: answer, HB_PROBE_ROOT: root },
+    now: fixedNow, print: () => {},
+  });
+  const { record } = await runProbe(probeOf('archon-cancel'), ctx);
+  return { record, cancelled: path.join(ctx.work('archon-cancel', 'home'), 'stub-cancelled') };
+}
+
+test('on Archon 0.20 the cancel probe waits for a pending run to be running, stops it and is unchanged', async () => {
+  const { record, cancelled } = await cancelProbe('stopped');
+  assert.equal(record.result, 'unchanged', record.detail);
+  assert.equal(record.version, '0.20.2');
+  assert.equal(fs.readFileSync(cancelled, 'utf8'), 'stub-run-1', 'the run was really cancelled');
+});
+
+test('on Archon 0.20 a run that a cancel leaves going is a changed finding that says what the engine answered', async () => {
+  const results = await Promise.all(['refusal', 'error', 'ignored'].map(cancelProbe));
+  for (const [i, answer] of [/cancel exited 2: refused with cannot_stop;/, /cancel exited 1: database disk image is malformed;/, /cancel exited 0: stopped;/].entries()) {
+    const { record } = results[i];
+    assert.equal(record.result, 'changed', record.detail);
+    assert.match(record.detail, answer);
+    assert.match(record.detail, /; the run is listed as running$/);
+  }
+});
+
 async function assertOverrun(name) {
   const dir = project(name);
   const stub = path.join(dir, 'hanging-archon.mjs');
@@ -629,7 +659,7 @@ test('hb probe --list prints every probe with its service, free or paid, finding
     assert.ok(found.includes(probe.findings.join(',')));
     assert.ok(found.endsWith(probe.expected));
   }
-  assert.ok(lines.some((l) => l.startsWith('archon-cancel archon free F-ARCHON-3 workflow cancel says cannot be stopped from here and the run is still alive')));
+  assert.ok(lines.some((l) => l.startsWith('archon-cancel archon free F-ARCHON-3 from 0.20 on workflow cancel stops the running run, which is then listed as cancelled; before 0.20 it says cannot be stopped from here and the run goes on')));
 });
 
 test('hb probe --list --json prints the registry and hb probe --help shows the four flags', () => {

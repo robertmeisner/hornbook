@@ -164,7 +164,7 @@ export function releaseTools(release, dir) {
       let actual;
       try { actual = sha256(fs.readFileSync(toolPath(name, tool))); } catch (e) {
         // The file lives in this computer's own store, not in the release, so a missing one is a download (DH-2703).
-        refuse(`${name} executable for ${platform} is missing or unreadable`, e.code === 'ENOENT' ? 'run hb tools, which downloads what the active release lacks on this computer, and try again' : undefined);
+        refuse(`${name} executable for ${platform} is missing or unreadable`, e.code === 'ENOENT' ? 'run hb tools, which downloads the tools of the active release only, and try again' : undefined);
       }
       if (actual !== expected) refuse(`${name} executable for ${platform} does not match the pinned asset bytes; restore the recorded executable (an archive digest cannot verify extracted bytes)`);
     }

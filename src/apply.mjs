@@ -367,7 +367,7 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
     if (warning()) console.error(warning());
     // The same error goes on: a failed download names only hb tools, which an agent session may not run yet (DH-2703).
     const as = actor ?? process.env.HB_ACTOR;
-    err.message += `; to finish the setup, run hb apply${as ? ` --as ${as}` : ''} again: that is enough, and hb tools is refused to an agent session before hb start`;
+    err.message += `; once that cause is gone, running hb apply${as ? ` --as ${as}` : ''} again is enough to finish the setup (hb tools is refused to an agent session before hb start)`;
     throw err;
   }
   const local = syncLocal(project);

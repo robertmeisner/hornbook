@@ -4,8 +4,9 @@ import path from 'node:path';
 import test from 'node:test';
 
 // DH-879: the guidance this repository ships to every project must make sense in any project, so its source text names none of
-// this repository's files, folders or reports. The repository's own rules live in AGENTS.md. These checks read the source
-// files with fs (no build) and check the sentences the task names, so a reworded line fails here and not in someone's project.
+// this repository's files, folders or reports. The repository's own rules live in AGENTS.md and docs/coordinator-rules.md. These
+// checks read the source files with fs (no build) and check the sentences the task names, so a reworded line fails here and not
+// in someone's project.
 const root = path.resolve(import.meta.dirname, '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
 const TESTING = 'components/delivery/skills/hb-testing/SKILL.md';
@@ -93,18 +94,28 @@ test('an inherited hb:default workflow is changed through a workflow of the proj
   present(sentence, ['`hb:default`', "adding a workflow of the project's own with `hb component add <id> workflows --local <dir>`", 'proposing the change upstream'], 'that sentence');
 });
 
-test('AGENTS.md keeps its documentation and cost rules and states this repository\'s two rules', () => {
+test('AGENTS.md fits what Codex reads, keeps its documentation rule and states this repository\'s two rules', () => {
   const text = read('AGENTS.md');
   present(text, [
     // DH-1783: a change updates its own topic page; the topic list in docs/guide.md is generated at release builds.
     'A change people can see updates its own topic page under `docs/guide/` (and `docs/guide/features.md` where it lists the feature) in the same change, never the topic list in `docs/guide.md`, which a release build generates from the pages; the README changes only when its value summary, its pictures or its Quickstart change.',
-    'the coordinator regenerates `docs/costs.md`',
     // DH-2177: a page removal or rename regenerates the list with the release build's generator, never by hand.
     "The one exception: a change that deletes or renames a topic page regenerates that list in the same change with the release build's own generator, never by hand, as docs/guide/maintainers.md says; a conflict in that list is resolved by running the same command again on the merged pages, never by merging the generated lines by hand.",
   ], 'AGENTS.md');
+  // Codex reads the first 32 KiB of the project's instruction file and drops the rest without a word.
+  assert.ok(Buffer.byteLength(text) <= 32768, `AGENTS.md is ${Buffer.byteLength(text)} bytes`);
+  present(read('docs/coordinator-rules.md'), ['the coordinator regenerates `docs/costs.md`'], 'the coordinator rules');
   const rules = section(text, '## Test files and shipped workflows');
   present(rules, ['only files named `*.test.mjs` under `test/` run as tests', 'docs/testing.md, "Which files run"', 'source of the shipped workflows is `components/workflows/`'], 'the AGENTS.md rules');
   assert.ok(read('docs/testing.md').includes('## Which files run'), 'docs/testing.md has the section AGENTS.md points to');
+});
+
+test('Claude Code imports both rule files, and AGENTS.md sends a coordinator in any other tool to the second one', () => {
+  const imports = read('CLAUDE.md').split('\n').filter((line) => line.startsWith('@'));
+  // hb doctor looks for @AGENTS.md alone on its line.
+  assert.deepEqual(imports, ['@AGENTS.md', '@docs/coordinator-rules.md']);
+  present(read('AGENTS.md').split('\n## ')[0], ['](docs/coordinator-rules.md)'], 'AGENTS.md before its first section');
+  section(read('docs/coordinator-rules.md'), '## Current owner reservation on publication');
 });
 
 test('the Guide rule names where a Pi step finds hb-guide, so a Pi step does not stop for a missing guide', () => {

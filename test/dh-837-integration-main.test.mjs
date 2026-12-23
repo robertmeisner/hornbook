@@ -1,4 +1,4 @@
-// DH-837: hornbook.json lets the coordinators integrate into main, and AGENTS.md states the legacy retirement rule (DH-185).
+// DH-837: hornbook.json lets the coordinators integrate into main, and the coordinator rules state the legacy retirement rule (DH-185).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -39,9 +39,9 @@ test('permission accepts a coordinator for main and hb/task/DH-2 and refuses an 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('AGENTS.md ends with the retirement section stating the frozen branch and the helper', () => {
-  const agents = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
-  const sections = agents.split(/^## /m);
+test('the coordinator rules end with the retirement section stating the frozen branch and the helper', () => {
+  const rules = fs.readFileSync(path.join(root, 'docs/coordinator-rules.md'), 'utf8');
+  const sections = rules.split(/^## /m);
   const last = sections.at(-1);
   assert.ok(last.startsWith('Legacy integration retirement (DH-185)\n'), 'the retirement section is the last one');
   const text = last.replace(/\s+/g, ' ').toLowerCase();
@@ -53,5 +53,5 @@ test('AGENTS.md ends with the retirement section stating the frozen branch and t
     'a plain `--apply` run still refuses while `legacyretiredhead` is set (dh-890)',
     'a settings read from an older release that lacks the key stops it as unreadable too',
   ]) assert.ok(text.includes(part.toLowerCase()), `missing: ${part}`);
-  assert.doesNotMatch(agents, /mirror/i, 'the temporary mirror rule is gone');
+  assert.doesNotMatch(rules, /mirror/i, 'the temporary mirror rule is gone');
 });

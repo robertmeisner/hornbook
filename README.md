@@ -35,7 +35,7 @@ In a full clone, run `git log main --reverse --grep=DH-2419 --format=%s` to foll
 
 ## Keeping open source safe
 
-[Our policy](AGENTS.md#weekly-dependency-review-for-hornbook-dh-2130) requires the coordinator to check dependencies, including optional components, for known vulnerabilities every week. We work privately with maintainers on fixes. When a project is abandoned, we remove the dependency and replace the parts we still need with code we maintain and test ourselves. See our [security policy](SECURITY.md).
+[Our policy](docs/coordinator-rules.md#weekly-dependency-review-for-hornbook-dh-2130) requires the coordinator to check dependencies, including optional components, for known vulnerabilities every week. We work privately with maintainers on fixes. When a project is abandoned, we remove the dependency and replace the parts we still need with code we maintain and test ourselves. See our [security policy](SECURITY.md).
 
 ## Before and after
 

@@ -103,10 +103,11 @@ export const lockedTools = (release, lock) => enabledTools(release).flatMap(([na
   return c?.kind === 'tool' && c.version ? [[name, { ...tool, version: c.version, tag: c.tag, assets: c.assets }]] : [];
 });
 
-export function providerPlan(project, release, version) {
+// `dir` is the release's folder; an upgrade plans for a release that is built and not installed yet.
+export function providerPlan(project, release, version, dir = statePath(project, 'releases', release.id)) {
   // The union of the conventional render's providers and every allowed profile's required providers (DH-1169), deduplicated
   // after the bundle is verified against its hashed authority.
-  const profiles = release.providerProfiles ? providerProfileFacts(release, statePath(project, 'releases', release.id), {}) : null;
+  const profiles = release.providerProfiles ? providerProfileFacts(release, dir, {}) : null;
   const profiled = (profiles?.profiles ?? []).flatMap((profile) => profile.providers ?? []);
   const configured = [...new Set([...(release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : [])), ...profiled])];
   return planProviderRegistration({ home: engineHome(version), version, configured });
@@ -185,10 +186,21 @@ export async function installRefTools(project, ref, { release, exec, announce = 
   return done;
 }
 
+// hb upgrade: the tools a built release pins and this machine lacks, announced and then downloaded into the same store.
+// A failure names the tool and its version, which a checksum or unpack error alone does not.
+export async function installMissing(release) {
+  const tools = enabledTools(release).filter(([name, tool]) => !toolInstalled(name, tool));
+  await announceDownloads(tools, (line) => console.error(line));
+  for (const [name, tool] of tools) {
+    try { await installTool(name, tool, 'hb upgrade'); }
+    catch (err) { throw new Error(`could not install ${name} ${tool.version}: ${err.message}`, { cause: err }); }
+  }
+}
+
 // The asset's bytes. A fetch that throws (a dropped or refused connection) is tried once more after a second; an HTTP
-// error answer is not. A failure names the tool, version, URL and cause, and says a second hb tools finishes the job.
-async function download(name, tool, url) {
-  const failed = (cause) => new Error(`could not download ${name} ${tool.version} from ${url}: ${cause}; nothing of ${name} was installed; run hb tools again, it downloads only what is missing`);
+// error answer is not. A failure names the tool, version, URL and cause, and says a second run of `command` finishes the job.
+async function download(name, tool, url, command) {
+  const failed = (cause) => new Error(`could not download ${name} ${tool.version} from ${url}: ${cause}; nothing of ${name} was installed; run ${command} again, it downloads only what is missing`);
   let res;
   try {
     res = await fetch(url).catch(async () => {
@@ -204,10 +216,10 @@ async function download(name, tool, url) {
 
 // Downloads go to a shared versioned store; PATH and global tools are left alone. The version folder is made only once
 // the bytes are in and their checksum matches, so a failed download leaves no empty folder behind.
-export async function installTool(name, tool) {
+export async function installTool(name, tool, command = 'hb tools') {
   const { asset, url, dir } = toolDownload(name, tool);
   if (toolInstalled(name, tool)) return toolPath(name, tool);
-  const bytes = await download(name, tool, url);
+  const bytes = await download(name, tool, url, command);
   if (sha256(bytes) !== asset.sha256) throw new Error(`${name}: checksum mismatch for ${asset.name}`);
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, asset.name);

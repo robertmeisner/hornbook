@@ -9,6 +9,7 @@ import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { preloadEnv } from './runtime-fakes.cjs';
 import { placeStandIn } from './stand-in-binary.mjs';
+import { engineHome, PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { lockPath, manifestPath, statePath } from '../src/names.mjs';
 import { readActive } from '../src/project.mjs';
 import { toolInstalled, toolPath } from '../src/tools.mjs';
@@ -150,6 +151,16 @@ test('the providers of the new engine are registered after the activation', asyn
   assert.deepEqual(bad.last, [`${f.release} is active, but the AI providers of its engine are not all registered: the registry answered 503; finish it with: hb tools`]);
   assert.deepEqual(f.providers, { registered: false, error: 'the registry answered 503' });
   assert.equal(upgradeExitCode(f), 0);
+  t.mock.restoreAll();
+
+  // A registration hb refuses is said too: here the engine's home names a claude provider that lies outside it.
+  const refusing = project(), no = world(t);
+  const receipt = path.join(engineHome(NEW), ...PROVIDER_RECEIPTS, 'provider-claude/receipt.json');
+  writeJson(receipt, { descriptor: { id: 'claude', protocol: 3 }, tag: `v${NEW}`, manifest: { name: 'provider-claude', kind: 'provider', executable: '../'.repeat(20) + 'elsewhere/claude' } });
+  const g = await upgrade(refusing, no.opts);
+  assert.equal(readActive(refusing).release, g.release);
+  assert.equal(no.log.some((line) => line.startsWith('exec')), false);
+  assert.match(no.last.join('\n'), /provider registration refused: .*finish it with: hb tools$/);
 });
 
 // The command itself prints what the release changes after the upgrade's own report, so its last line is read from a real run.

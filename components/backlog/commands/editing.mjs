@@ -174,13 +174,17 @@ export default {
         const prefix = model.config.task_prefix ?? 'TASK';
         const result = entries.map((_, i) => `${prefix}-${first + i}`);
         assertRemoteBranch(creationBranches(model).integration);
-        const changes = entries.map((entry, i) => {
+        const changes = entries.flatMap((entry, i) => {
           const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [], ordinal: ordinal + i, po: defaults.po ?? '', owner: defaults.owner ?? '', coordinator: defaults.coordinator ?? '', implementer: defaults.implementer ?? '', ...creationBranches(model), environment: '', paths: [], permissions: '' };
           if (entry.priority !== undefined) meta.priority = entry.priority;
           for (const key of BATCH_LINES) if (entry[key] !== undefined) meta[key] = entry[key].trim();
           if (entry.paths !== undefined) meta.paths = entry.paths.map((p) => p.trim());
           const given = Object.fromEntries([...BATCH_TEXT, 'acceptance', 'dod'].map((key) => [key, entry[key]]));
-          return [`tasks/${taskFileName(meta.id, meta.title)}`, renderSkeleton(meta, given)];
+          const text = renderSkeleton(meta, given);
+          const card = parseTask(text);
+          // A complete card needs no save before its review, so filing records its drafter; `filed` keeps it an idea.
+          const complete = card.sections.scope && card.sections.acceptance.length;
+          return [[`tasks/${taskFileName(meta.id, meta.title)}`, text], ...(complete ? [newReceipt('draft', meta.id, { taskVersion: taskVersion(card), filed: true }, actor, 'drafter')] : [])];
         });
         return { message: `New ${result.join(', ')}`, result, changes };
       });

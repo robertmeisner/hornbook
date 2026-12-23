@@ -1,10 +1,10 @@
-import { constants } from 'node:fs';
+import { constants, realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import { json } from 'node:stream/consumers';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 function parse(argv) {
   const [kind, ...args] = argv;
@@ -220,7 +220,9 @@ export async function run(argv, { cwd = process.cwd(), env = process.env, fetche
   return answer;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+// Node resolves links in import.meta.url but not in argv[1], so compare resolved paths; one that does not resolve is no direct start.
+const isMain = () => { try { return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (isMain()) {
   try {
     const answer = await run(process.argv.slice(2));
     if (process.argv[2] === 'bulk-read') process.stdout.write(`${answer}\n`);

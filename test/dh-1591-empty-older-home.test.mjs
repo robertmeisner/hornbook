@@ -194,6 +194,20 @@ test('a project that did use that older home still reads its fallback live, so a
   } finally { f.restore(); }
 });
 
+test('only an intact release on the older engine proves its use, and a release on another engine is not hashed', (t) => {
+  const f = fixture(OTHERS_ONLY);
+  try {
+    const change = (version) => writeFile(path.join(f.project, '.harness/releases', `project-${version}`, 'changed'), 'x');
+    const read = fs.readFileSync, hashed = [];
+    t.mock.method(fs, 'readFileSync', (file, ...args) => { if (path.basename(String(file)) === 'changed') hashed.push(file); return read(file, ...args); });
+    change(NEW);
+    assert.deepEqual(homes(f), [OLD, NEW]);
+    assert.deepEqual(hashed, []);
+    change(OLD);
+    assert.deepEqual(homes(f), [NEW], 'a release whose files do not match its hash proves nothing');
+  } finally { f.restore(); }
+});
+
 test('an older home read live again with the same answer does not rewrite the saved listings file', () => {
   const f = fixture({});
   try {
@@ -213,19 +227,5 @@ test('an older home read live again with the same answer does not rewrite the sa
     read();
     assert.notEqual(fs.statSync(file).mtimeMs, past.getTime(), 'a changed answer is written');
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8'))[f.base].listing.runs.map((r) => r.id), ['a-2', 'a-1']);
-  } finally { f.restore(); }
-});
-
-test('only an intact release on the older engine proves its use, and a release on another engine is not hashed', (t) => {
-  const f = fixture(OTHERS_ONLY);
-  try {
-    const change = (version) => writeFile(path.join(f.project, '.harness/releases', `project-${version}`, 'changed'), 'x');
-    const read = fs.readFileSync, hashed = [];
-    t.mock.method(fs, 'readFileSync', (file, ...args) => { if (path.basename(String(file)) === 'changed') hashed.push(file); return read(file, ...args); });
-    change(NEW);
-    assert.deepEqual(homes(f), [OLD, NEW]);
-    assert.deepEqual(hashed, []);
-    change(OLD);
-    assert.deepEqual(homes(f), [NEW], 'a release whose files do not match its hash proves nothing');
   } finally { f.restore(); }
 });

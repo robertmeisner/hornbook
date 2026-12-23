@@ -649,8 +649,87 @@ test('deepseek: a failed read leaves the snapshot and no key reaches the output'
   assert.ok(!render(data).includes('sk-test-never-printed'));
 });
 
-test('deepseek: an invalid response leaves the previous snapshot unchanged', async () => {
+// DH-2650: a project whose active release, rel-1, has the given steps, with these run log lines.
+function runsFixture(steps, lines = []) {
   const { project } = quiet();
+  releaseFixture(project, 'rel-1', { 'hornbook-task': steps });
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
+  return project;
+}
+const CODEX = { provider: 'codex', model: 'gpt-6.3-astra' };
+const CLAUDE = { provider: 'claude', model: 'opus' };
+const DEEPSEEK = { provider: 'claude', model: 'deepseek-flash' };
+const SCRIPT = { provider: null, model: null };
+// Writes a run's own record and gives the artifacts folder its result line names.
+function recordFixture(run, steps) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'report-run-'));
+  writeJson(dir, 'run-record.json', { run, steps });
+  return dir;
+}
+const result = (run, verdict, at, artifacts = null) => ({ run, workflow: 'hornbook-task', verdict, release: 'rel-1', artifacts, at });
+
+test('numbers: a finished run counts once, under the provider its own record names (DH-2650)', async () => {
+  const codex = recordFixture('r-1', { gate: SCRIPT, build: CODEX });
+  const project = runsFixture({ build: CODEX }, [
+    { launchPending: 'l-1', workflow: 'hornbook-task', at: AT(1) },
+    { launch: 'l-1', run: 'r-1', workflow: 'hornbook-task', at: AT(1, 1) },
+    result('r-1', 'paused', AT(2), codex), result('r-1', 'passed', AT(3), codex),
+    result('r-2', 'blocked', AT(4), recordFixture('r-2', { gate: SCRIPT, build: CLAUDE })),
+  ]);
+  const { numbers } = await panel(project, { runs: async () => ({ runs: [
+    { id: 'r-1', started_at: AT(1), metadata: { total_tokens_in: 1000, total_tokens_out: 200 } },
+    { id: 'r-2', started_at: AT(-1), metadata: { total_cost_usd: 0.5 } },
+  ] }) });
+  assert.deepEqual(numbers.slice(0, -1), [
+    { id: 'Runs', outcome: '2', result: '1 passed, 1 blocked, 0 paused, 0 interrupted' },
+    { id: 'Anthropic', outcome: '$0.50', result: '1' },
+    { id: 'Codex', outcome: '1k in / 200 out', result: '1' },
+  ]);
+});
+
+test('numbers: a run with no model step has no provider, one with no readable record has its release\'s (DH-2650)', async () => {
+  const project = runsFixture({ build: CODEX }, [
+    result('r-1', 'passed', AT(1), recordFixture('r-1', { gate: SCRIPT })),
+    result('r-2', 'passed', AT(2), path.join(TEST_TMP, 'report-run-gone')),
+  ]);
+  const { numbers } = await panel(project);
+  assert.deepEqual(numbers.slice(0, -1).map((i) => [i.id, i.id === 'Runs' ? i.outcome : i.result]), [['Runs', '2'], ['Codex', '1']]);
+});
+
+// The balance through the real request code, with a stand-in for the network: the requests made, the row and the snapshot.
+async function balanceOf(project) {
+  const asked = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => { asked.push(url); return { ok: true, json: async () => ({ balance_infos: [{ total_balance: '9.99', currency: 'USD' }] }) }; };
+  try {
+    const { numbers } = await report(project, { now: NOW(), since: SINCE(), runs: async () => ({ runs: [] }), env: KEYED });
+    return { asked, row: numbers.find((i) => [i.id, i.outcome].includes('DeepSeek')), saved: fs.existsSync(path.join(project, '.git/hb/report-balance.json')) };
+  } finally { globalThis.fetch = originalFetch; }
+}
+
+test('deepseek: a project that does not use it asks nothing, shows no row and saves nothing (DH-2650)', async () => {
+  const project = runsFixture({ build: CODEX, review: CLAUDE }, [
+    result('r-1', 'passed', AT(1), recordFixture('r-1', { build: CLAUDE })),
+    result('r-old', 'passed', AT(-1), recordFixture('r-old', { build: DEEPSEEK })),
+  ]);
+  assert.deepEqual(await balanceOf(project), { asked: [], row: undefined, saved: false });
+});
+
+test('deepseek: one step of the active release or of a run in the window is enough for the balance (DH-2650)', async () => {
+  for (const [name, project, runs] of [
+    ['a step of the active release', runsFixture({ build: CODEX, review: DEEPSEEK }), 0],
+    ['a finished run', runsFixture({ build: CODEX }, [result('r-1', 'passed', AT(1), recordFixture('r-1', { build: DEEPSEEK }))]), 1],
+    ['one step of a finished run', runsFixture({ build: CODEX }, [result('r-1', 'passed', AT(1), recordFixture('r-1', { build: CODEX, review: DEEPSEEK }))]), 0],
+    ['a run still going', runsFixture({ build: CODEX }, [{ launch: 'l-1', run: 'r-1', workflow: 'hornbook-task', deepseek: true, at: AT(1) }]), 0],
+  ]) {
+    assert.deepEqual(await balanceOf(project), {
+      asked: ['https://api.deepseek.com/user/balance'], row: { id: 'DeepSeek', outcome: '9.99 USD', result: `first report, ${runs} run(s)` }, saved: true,
+    }, name);
+  }
+});
+
+test('deepseek: an invalid response leaves the previous snapshot unchanged', async () => {
+  const project = runsFixture({ build: DEEPSEEK });
   const file = path.join(project, '.git/hb/report-balance.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const before = JSON.stringify({ at: AT(1), total: '10.41', currency: 'USD' });

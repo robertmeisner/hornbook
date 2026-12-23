@@ -42,3 +42,5 @@ A person at a terminal or a script has no agent session of its own, so its hb st
 ## Handing over
 
 Ask the person which chat goes on. The other chat writes nothing more and stops the watches it started (such as `hb watch` and `hb events wait`). hb does not contact, message or end the other chat or its process, and the pump, its lock and `hb ui` are unchanged.
+
+To move the work to a new chat, ask the old one for a handover first: it gives you a prompt for the new chat. See [hand over to the next coordinator](coordinator-note.md#hand-over-to-the-next-coordinator).

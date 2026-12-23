@@ -24,11 +24,12 @@ test('a review file without a base takes the batch baseline and counts', () => {
   for (const none of [{}, { base: '' }, { base: null }]) {
     const { project, batch, head } = merged();
     const note = `the file names no base, so it is recorded as a review of the whole change since ${batch}, the commit DH-1 was claimed on`;
-    const res = record(project, { ...none, head, findings: [] });
+    const json = 'base' in none;
+    const res = record(project, { ...none, head, findings: [] }, ...(json ? ['--json'] : []));
     assert.equal(res.status, 0, res.stderr);
-    assert.equal(res.stdout.split('\n')[0], `recorded review for DH-1: ${note}`);
+    if (json) assert.equal(JSON.parse(res.stdout).note, note);
+    else assert.equal(res.stdout.split('\n')[0], `recorded review for DH-1: ${note}`);
     assert.equal(stageOf(project, 'DH-1'), 'VERIFY', JSON.stringify(none));
-    assert.equal(JSON.parse(record(project, { ...none, head, findings: [] }, '--json').stdout).note, note);
   }
 });
 

@@ -265,7 +265,7 @@ const RECORD_EXAMPLES = {
   draft: { taskVersion: '0'.repeat(64) },
   grill: { taskVersion: '0'.repeat(64), findings: [] },
   run: { run: '<run-id>', head: '<run-head>', verdict: 'passed' },
-  review: { base: '<batch-baseline>', head: '<reviewed-head>', findings: [] },
+  review: { base: '<the batch baseline hb task status prints; leave base out only if you read the whole change of a claimed task>', head: '<reviewed-head>', findings: [] },
   verify: { integrated: '<integrated-commit>', integration: '<target-branch>', range: { base: '<base>', head: '<integrated-commit>' }, reviewedHead: '<reviewed-head>', checks: [] },
   adjudication: { subject: 'task', dispositions: [] },
   recheck: { subject: 'task', taskVersion: '0'.repeat(64), findings: [] },
@@ -294,6 +294,7 @@ export default {
     const actor = makeActor(opts, call.env);
     const fields = JSON.parse(fs.readFileSync(opts.file, 'utf8'));
     let note = '';
+    let filled = false;
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
       // The two types that are another role's decision take the same check as their own command, so record is no way round it.
@@ -302,8 +303,10 @@ export default {
       const extra = type === 'draft' || (type === 'grill' && !fields.taskVersion) || (type === 'recheck' && fields.subject === 'task' && !fields.taskVersion) ? { taskVersion: t.version } : {};
       // The VERIFY gate counts a review only from the batch baseline (state.mjs); a review of another range is kept for hb task direct.
       const batch = type === 'review' ? model.derived(id).batchBaseline : null;
-      const data = { ...(batch && { base: batch }), ...extra, ...fields };
-      note = batch && data.base !== batch ? `it does not count for this batch: its base is ${data.base}, and ${id} was claimed on ${batch}. If you read the whole change, record it again without a base; only hb task direct takes a review of another range` : '';
+      filled = Boolean(batch) && !fields.base;
+      const data = { ...extra, ...fields, ...(filled && { base: batch }) };
+      if (filled) note = `the file names no base, so it is recorded as a review of the whole change since ${batch}, the commit ${id} was claimed on`;
+      else note = batch && data.base !== batch ? `it does not count for this batch: its base is ${data.base}, and ${id} was claimed on ${batch}. If you read the whole change, record it again without a base; only hb task direct takes a review of another range` : '';
       if (type === 'verify') {
         const none = checksNoneDeclaration();
         if (none) throw refuse(`${id}: ${checksNoneRefusal(none)}`);
@@ -314,7 +317,7 @@ export default {
       if (data.coverage !== undefined && !(type === 'review' || (type === 'recheck' && data.subject === 'code'))) throw new Error('coverage requires a code review or recheck');
       return { message: `${type} ${id}`, changes: [newReceipt(type, id, attestCoverage(model, id, data, actor, [], type), actor, opts.role ?? fields.role ?? 'reviewer')] };
     });
-    print(opts, { id, type, ledger: res.commit, ...(note && { note }) }, `recorded ${type} for ${id}${note && `, but ${note}`}`);
+    print(opts, { id, type, ledger: res.commit, ...(note && { note }) }, `recorded ${type} for ${id}${note && `${filled ? ':' : ', but'} ${note}`}`);
     printNext(opts, [id], actor, res.after);
   },
 

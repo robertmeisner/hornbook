@@ -5,14 +5,14 @@ These are the rules for the Hornbook repository. The shipped policy (`components
 This file holds the rules for everyone. If you coordinate, or work with a person in an interactive session, first read [docs/coordinator-rules.md](docs/coordinator-rules.md) in full, in parts if your tool cuts long output, and again after your context was summarised: its rules bind you. Three of them concern every agent:
 
 - Every code change goes through a claimed task and hb's workflows. An interactive session starts with `hb brief`.
-- Public pushes, publication and upstream submissions require the owner’s explicit current authorization. Upstream proposals are small, name the root cause in the upstream source with a minimal reproduction, and never mention Hornbook, hb or its workarounds.
-- Every command that starts new model-backed work on Hornbook itself takes `--profile claude-subscription`. Never switch the profile or the model silently.
+- Public pushes, publication and upstream submissions require the owner’s explicit current authorization. Workflow state (the ledger, logs, receipts and task branches) is never pushed to GitHub. Upstream proposals are small, name the root cause in the upstream source with a minimal reproduction, and never mention Hornbook, hb or its workarounds.
+- Every command that starts new model-backed work on Hornbook itself takes `--profile claude-subscription`. Never switch the profile or the model silently. When the profile or its model is not available, the work stays pending: no older model, other provider or paid API route takes its place.
 
 ## Working on hb itself
 
 Hornbook (hb) gives a project one setup for AI agents: rules and skills, a task ledger, and workflows that build, review and land tasks. This repository is its own source. Change the shipped parts where they are written, in `components/`, `src/` and `docs/`; the copies in `.archon/workflows/hornbook/`, `.hornbook/` and the installed `hb-*` skills come from a built release, and the next one replaces them. Lines that say never to change a shipped workflow are for projects that use hb.
 
-hb must also work from a linked worktree, which has no run records of its own; in a project that keeps its tasks and branches on a private remote instead of origin; beside runs and projects on an older release; on Windows; and in projects that are not code. When you draft a task, name the ones the change touches and give the likeliest to break its own criterion.
+hb must also work from a linked worktree, which has no run records of its own; in a project that keeps its tasks and branches on a private remote instead of origin; beside runs and projects on an older release; on Windows; and in projects that are not code. When you draft a task, name the ones the change touches.
 
 ## Workflow nodes are bounded
 
@@ -100,7 +100,10 @@ Acceptance of a task that changes a view includes the coordinator's look at the 
 
 ## Standing facts about this machine and setup (DH-929)
 
-Two facts no file the groom generates can show; `facts.json` in a groom's artifacts folder carries the others (providers per workflow step, core count, the integration branch and its newest activation):
+Facts that no file the groom generates can show; `facts.json` in a groom's artifacts folder carries the others (providers per workflow step, core count, the integration branch and its newest activation):
 
+- A build works only from its claim baseline: it never merges, rebases, pulls or cherry-picks another branch during the run.
+- A release is activated while runs are in flight, and each run finishes on the release it started on.
+- This project runs hb from its own checkout (`node bin/hb.mjs`), not from the shared hb clone on this machine.
 - Release activations reach `main` by fast-forward, so its tip moves under tasks groomed or run on an older baseline.
 - On this machine several whole-suite runs execute at once at load 30 to 60, so a suite time or capacity estimate assumes that load.

@@ -128,7 +128,7 @@ test('the built groom runs groom-facts after load-task, and the draft and both g
   }
 });
 
-test('AGENTS.md states the two standing facts', () => {
+test('AGENTS.md states the standing facts', () => {
   const agents = fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8').replace(/\s+/g, ' ');
   assert.match(agents, /Release activations reach `main` by fast-forward/);
   assert.match(agents, /On this machine several whole-suite runs execute at once at load 30 to 60/);

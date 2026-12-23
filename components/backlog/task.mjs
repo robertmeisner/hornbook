@@ -1058,8 +1058,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        the value is defaulted or stored
   set keepQuotes true|false            on when unset: handover and role-default --person record the owner's exact words; false: they
                                        record the recorder's summary of the decision instead; who may: as parallel.max
-  set admission declared|auto          auto (the default when unset): hb deliver admits launches below parallel.max, checking again
-                                       for integration after VERIFY; declared: every new launch needs a typed --admission; opt out
+  set admission declared|auto          auto (the default when unset): hb deliver admits launches below parallel.max, and a landing
+                                       at any number of builds; declared: every new launch needs a typed --admission; opt out
                                        with hb task set admission declared; who may: as parallel.max
   role-default <role>=<value> --channel  the owner agent (or a ledger-wide owner delegate) changes and clears po, coordinator and implementer
   role-default <role>=<host>:<name>... --person human:<name> --words "<their words>" --source "<where and when>"

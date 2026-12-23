@@ -3,14 +3,14 @@
 // a home whose run-start marks moved, and a saved listing with an unfinished run are read live.
 //
 // Fake engines: this Node executable (under Bun the node on PATH) placed in the tool store per version, with a --require
-// shim that answers `workflow runs` from a file and counts each call per version.
+// shim that answers `workflow runs` from a file (`--all` from one of its own where a case writes it) and counts each call per version.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { engineListings, forgetSavedListing, startRunsListing } from '../src/archon.mjs';
+import { allRunsListing, engineListings, forgetSavedListing, otherEngineTaskRows, runMarks, startRunsListing } from '../src/archon.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { HARNESS_GITIGNORE, writeFile, writeJson } from '../src/util.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -26,7 +26,8 @@ if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
   const root = process.env.EL_ROOT;
   fs.appendFileSync(path.join(root, 'calls-' + version), 'x');
   if (path.basename(process.argv[1] || '') === 'workflow' && process.argv[2] === 'runs') {
-    process.stdout.write(fs.readFileSync(path.join(root, 'runs-' + version + '.json'), 'utf8')); process.exit(0);
+    const all = path.join(root, 'runs-' + version + '-all.json');
+    process.stdout.write(fs.readFileSync(process.argv.includes('--all') && fs.existsSync(all) ? all : path.join(root, 'runs-' + version + '.json'), 'utf8')); process.exit(0);
   }
   if (path.basename(process.argv[1] || '') === 'project' && process.argv[2] === 'list') {
     process.stdout.write(JSON.stringify({ projects: [{ id: 'cb-p', default_cwd: path.join(root, 'p') }] })); process.exit(0);
@@ -251,4 +252,97 @@ test('a project whose ignore file does not cover the saved listing gets no saved
     const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=all', '--', '.harness/engine-listings.json'], { cwd: f.project, encoding: 'utf8', windowsHide: true });
     assert.equal(status, '');
   } finally { f.restore(); }
+});
+
+// DH-2794: the engine writes every change of a run into archon.db or the log beside it, so while neither changed, a saved
+// list of that home also answers a start's question about the task's other runs, and any change there reads the home live.
+const put = (file, text, at = '2026-01-01T00:00:00Z') => { fs.writeFileSync(file, text); fs.utimesSync(file, new Date(at), new Date(at)); };
+const answerA = (f, list, all = '') => writeFile(path.join(path.dirname(f.base), `runs-${A}${all}.json`), JSON.stringify(list));
+const asked = (f, read) => { const before = f.calls(A); const rows = read(); return { rows, calls: f.calls(A) - before }; };
+const start = (f) => otherEngineTaskRows(f.project, null);
+const statusOf = (list) => list.find((r) => r.id === 'a-1')?.status;
+
+for (const known of [true, false]) {
+  test(`a start takes an unchanged older home that ${known ? 'knows' : 'no longer knows'} the project from the list hb brief saved`, () => {
+    const f = fixture();
+    try {
+      put(path.join(f.base, 'archon.db'), 'data');
+      const own = [...rows('a', 'completed', f.project), { ...rows('a', 'failed', f.project)[0], id: 'a-2' }];
+      const unplaced = { ...rows('x', 'completed', path.join(f.base, 'gone'))[0], codebase_id: 'cb-x' };
+      answerA(f, known ? { runs: own, total: 2 } : { runs: [], total: 0, scopeFallback: true });
+      answerA(f, { runs: [...own, unplaced], total: 3 }, '-all');
+      const live = asked(f, () => start(f));
+      assert.equal(live.calls, 2);
+      assert.deepEqual(live.rows.map((r) => [r.id, r.status, r.attributionUnknown]), [['a-1', 'completed', undefined], ['a-2', 'failed', undefined], ['x-1', 'completed', true]]);
+      allRunsListing(f.project);
+      assert.deepEqual(asked(f, () => start(f)), { rows: live.rows, calls: 0 });
+    } finally { f.restore(); }
+  });
+}
+
+test('a start asks an older home without a database file live, also after hb brief saved its list', () => {
+  const f = fixture();
+  try {
+    assert.equal(asked(f, () => start(f)).calls, 2);
+    allRunsListing(f.project);
+    assert.equal(asked(f, () => start(f)).calls, 2);
+  } finally { f.restore(); }
+});
+
+test('an empty log beside the database asks nothing, and a log that holds something asks only on Windows', () => {
+  const f = fixture();
+  try {
+    const both = () => asked(f, () => [allRunsListing(f.project), start(f)]).calls;
+    put(path.join(f.base, 'archon.db'), 'data');
+    allRunsListing(f.project);
+    put(path.join(f.base, 'archon.db-wal'), '');
+    assert.equal(both(), 0);
+    put(path.join(f.base, 'archon.db-wal'), 'log');
+    allRunsListing(f.project);
+    assert.equal(both(), process.platform === 'win32' ? 5 : 0);
+  } finally { f.restore(); }
+});
+
+test('on Windows a log that holds something leaves a home without marks, so no saved list answers for it', () => {
+  const home = fs.mkdtempSync(path.join(TEST_TMP, 'run-marks-'));
+  try {
+    const names = (platform) => runMarks(home, platform)?.map(([name]) => name);
+    assert.deepEqual(names('win32'), []);
+    put(path.join(home, 'archon.db'), 'data');
+    put(path.join(home, 'archon.db-wal'), '');
+    assert.deepEqual(names('win32'), ['archon.db']);
+    put(path.join(home, 'archon.db-wal'), 'log');
+    assert.equal(runMarks(home, 'win32'), null);
+    assert.deepEqual(names('linux'), ['archon.db', 'archon.db-wal']);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('a run that goes on in an older home shows as running at once, whichever way its database or log changed', () => {
+  const f = fixture();
+  let open;
+  try {
+    const db = path.join(f.base, 'archon.db'), log = `${db}-wal`;
+    const list = (status) => answerA(f, { runs: rows('a', status, f.project), total: 1 });
+    const changes = [db, log].flatMap((file) => [
+      [file, 'by size alone', () => put(file, 'longer')],
+      [file, 'by a later time alone', () => put(file, 'data', '2026-01-02T00:00:00Z')],
+      [file, 'by an earlier time alone', () => put(file, 'data', '2025-12-31T00:00:00Z')],
+    ]);
+    changes.push([log, 'by as many bytes written into the open log', () => fs.writeSync(open, 'more', 0)]);
+    for (const [file, how, change] of changes) {
+      const name = `${path.basename(file)} ${how}`;
+      put(db, 'data');
+      if (file === log) put(log, 'data');
+      open ??= file === log ? fs.openSync(log, 'r+') : undefined;
+      list('completed');
+      assert.equal(statusOf(allRunsListing(f.project).runs), 'completed', name);
+      list('running');
+      change();
+      assert.equal(statusOf(start(f)), 'running', `a start: ${name}`);
+      assert.equal(statusOf(allRunsListing(f.project).runs), 'running', `hb brief: ${name}`);
+    }
+  } finally {
+    if (open !== undefined) fs.closeSync(open);
+    f.restore();
+  }
 });

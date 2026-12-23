@@ -194,6 +194,20 @@ test('a project that did use that older home still reads its fallback live, so a
   } finally { f.restore(); }
 });
 
+// DH-2794: with a database file, its size and time and those of its log show any change of a run, a resume included.
+test('a home with a database that this project used and that no longer knows it is asked once, until its log changes', () => {
+  const f = fixture(OTHERS_ONLY);
+  try {
+    writeFile(path.join(f.base, 'archon.db'), 'data');
+    const read = (limit) => engineListings(f.project, { limit }).find((e) => e.version === OLD).listing.runs.map((r) => r.id);
+    for (const limit of [1000, 100000, 1000, 100000]) assert.deepEqual(read(limit), ['a-1']);
+    assert.equal(f.argv(OLD).length, 2, 'one read for this project and one with --all, for four lists');
+    writeFile(path.join(f.base, 'archon.db-wal'), 'log');
+    assert.deepEqual(read(1000), ['a-1']);
+    assert.equal(f.argv(OLD).length, 4, 'a changed log reads the home again');
+  } finally { f.restore(); }
+});
+
 test('only an intact release on the older engine proves its use, and a release on another engine is not hashed', (t) => {
   const f = fixture(OTHERS_ONLY);
   try {

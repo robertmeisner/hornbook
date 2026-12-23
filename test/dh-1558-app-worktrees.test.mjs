@@ -111,6 +111,17 @@ test('surfaces', () => {
   assert.ok(!doctor(bare).warnings.some((w) => /app worktree/.test(w)));
 });
 
+test('used-up shared time leaves the changes unknown', () => {
+  const { entries } = appWorktrees(p.project, { tmpdir: TMP, statusTotalMs: 0 });
+  const behind = entries.filter((e) => e.state === 'behind');
+  assert.equal(behind.length, 3);
+  for (const e of behind) {
+    assert.equal(e.dirty, null, e.line);
+    assert.match(e.line, /changes unknown \(status time limit reached\)$/);
+    assert.doesNotMatch(e.line, /merge/);
+  }
+});
+
 test('slow linked status stops with its helper and never gets merge advice', { skip: process.platform !== 'linux' }, (t) => {
   const bin = fs.mkdtempSync(path.join(TEST_TMP, 'slow-'));
   const original = process.env.PATH;

@@ -594,6 +594,7 @@ export async function deliver(project, id, actor, {
       const error = check || res.nodeErrors?.[step]?.replace(/^(?:\w+ )?node '[^']*' failed(?: \[exit -?\d+\])?: /i, '').replace(/[\s.]+$/, '');
       return step ? `${step} failed${error ? `: ${error}` : ''}` : '';
     };
+    const failure = (res) => { const failed = failedStep(res); return failed && `: ${failed}`; };
     // What closes a fast lane: its gate's check stop, running out of tries (an answered pause leaves one), the step that saves
     // a review, and a check red in the last gate. The step tells them apart, because the record keeps only a part of a long error.
     const laneEnded = (res) => isFastLaneStop(res, res.verdict)
@@ -851,7 +852,7 @@ export async function deliver(project, id, actor, {
         if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.stage === 'VERIFY') {
           if (!auto(state) && !buildOnly) return { outcome: 'admission-required', task: id, source, status: state.status,
             nextAction: `Assess current capacity, then continue with hb deliver ${id} --as ${actor} --admission "<instruction and current capacity decision>"` };
-        } else return stop(`continued source run ${continued.run} ${goingOn(source) ? `is still ${source.status ?? 'running'}` : `did not reach VERIFY${source.message ? `: ${source.message}` : ''}`}; inspect its existing evidence before retrying`, state,
+        } else return stop(`continued source run ${continued.run} ${goingOn(source) ? `is still ${source.status ?? 'running'}` : `did not reach VERIFY${source.message ? `: ${source.message}` : ''}${failure(source)}`}; inspect its existing evidence before retrying`, state,
           { source, nextAction: `hb run --${goingOn(source) ? 'wait' : 'check'} ${continued.run} --as ${actor}` });
       }
     }
@@ -885,11 +886,11 @@ export async function deliver(project, id, actor, {
         const ended = sameRun(source) ?? resumedFindings(source);
         if (ended) return ended;
         if (!goingOn(source) && state.status.stage === before.stage && state.show.version === before.version)
-          return startOver(`resumed source run ${source.run} changed nothing${source.message ? ` (${source.message})` : ''}`);
+          return startOver(`resumed source run ${source.run} changed nothing${source.message ? ` (${source.message})` : ''}${failure(source)}`);
         if (goingOn(source)) return stop(`source run ${source.run} is still ${source.status ?? 'running'}; finish it with hb run --wait ${source.run} --as ${actor}, then run hb deliver ${id} --as ${actor} again`, state, { source });
         if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome)) {
           if (!((auto(state) || buildOnly) && state.status.stage === 'VERIFY')) return stop(`source run ${source.run} is recorded; run hb deliver ${id} --as ${actor} again to continue`, state, { source });
-        } else return stop(`resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}; read its evidence, fix the cause, then run hb deliver ${id} again`, state, { source });
+        } else return stop(`resumed source run ${source.run} did not produce a reviewed task ready for integration${source.message ? ` (${source.message})` : ''}${failure(source)}; read its evidence, fix the cause, then run hb deliver ${id} again`, state, { source });
       }
     }
     // A REVIEW stage left here has no source attempt: a resumed one has reached VERIFY or stopped above.
@@ -923,8 +924,7 @@ export async function deliver(project, id, actor, {
       if (source.verdict === 'passed' && ['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) && state.status.open?.code?.length) return stop(`findings need coordinator adjudication; the weighing starts at the start of the next call: ${weighNext()}`, state, { source, nextAction: weighNext() });
       if (source.verdict !== 'passed' || !['pushed', 'unchanged'].includes(source.recorded?.delivery?.outcome) || state.status.stage !== 'VERIFY') {
         const over = state.status.fastLane?.selected && !goingOn(source) && source.verdict !== 'passed' && laneEnded(source);
-        const failed = over ? '' : failedStep(source);
-        const cause = failed && `: ${failed}`;
+        const cause = over ? '' : failure(source);
         const why = goingOn(source)
           ? `source run ${source.run} is still ${source.status ?? 'running'}; finish it with hb run --wait ${source.run} --as ${actor}`
           : attempt

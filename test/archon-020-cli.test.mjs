@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -8,7 +9,7 @@ import { standInSource } from './archon-stand-in.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
 import { writeFile, writeJson } from '../src/util.mjs';
-import { archonProjects, cancelRun } from '../src/archon.mjs';
+import { archonEnv, archonProjects, cancelRun } from '../src/archon.mjs';
 import { RUN_ID, spawnTaskArchon } from '../src/task-launch.mjs';
 
 const id = '01234567-0000-4000-8000-000000000001';
@@ -121,4 +122,33 @@ test('start refusal exits 2 and preserves its code', async t => {
   const { code, output } = await launch('run', 'demo', 'hello world');
   assert.equal(code, 2);
   assert.match(output, /Archon refused: not_permitted/);
+});
+
+// The three names Archon 0.20.2 looks for, in the process environment archonEnv reads.
+const NAMES = ['ARCHON_USER_ID', 'USER', 'USERNAME'];
+function withNames(t, names) {
+  const saved = NAMES.map(name => [name, process.env[name]]);
+  const set = (name, value) => { if (value === undefined) delete process.env[name]; else process.env[name] = value; };
+  t.after(() => saved.forEach(([name, value]) => set(name, value)));
+  for (const name of NAMES) set(name, names[name]);
+}
+
+test('without a user name Archon gets the account name', t => {
+  const account = t.mock.method(os, 'userInfo', () => ({ username: 'node' }));
+  for (const names of [{}, { ARCHON_USER_ID: '', USER: ' ', USERNAME: '' }]) {
+    withNames(t, names);
+    assert.equal(archonEnv('0.20.2').ARCHON_USER_ID, 'node');
+  }
+  account.mock.mockImplementation(() => { throw new Error('uv_os_get_passwd returned ENOENT'); });
+  const uid = process.getuid ? t.mock.method(process, 'getuid', () => 4321) : null;
+  assert.equal(archonEnv('0.20.2').ARCHON_USER_ID, uid ? 'uid-4321' : 'uid-unknown');
+});
+
+test('a name that is set is left alone', t => {
+  t.mock.method(os, 'userInfo', () => ({ username: 'node' }));
+  for (const name of NAMES) {
+    withNames(t, { [name]: 'ada' });
+    const env = archonEnv('0.20.2');
+    assert.deepEqual(NAMES.map(key => env[key]), NAMES.map(key => key === name ? 'ada' : undefined));
+  }
 });

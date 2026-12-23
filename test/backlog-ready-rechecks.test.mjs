@@ -462,9 +462,20 @@ test('the coordinator playbook names the recheck exemption of a PO\'s or PO dele
     edit(project, 'Do DH-1', 'Do DH-1 again', as);
     return !/recheck/.test(reasons(project));
   });
+  // Whether the PO's own edit still needs a recheck once the coordinator gave both blockers of a groom this disposition.
+  const waits = (disposition) => {
+    const p = grilled().project;
+    const dispositions = [['S1', 'grill-structure-r1'], ['R1', 'grill-risk-r1']].map(([finding, label]) => ({ receipt: ledgerRef(p, finding, label).split('#')[0], finding, disposition, note: 'weighed' }));
+    task(p, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(tmp(), 'a.json', { subject: 'task', dispositions })], { as: 'claude:coord' });
+    edit(p, 'Do DH-1', 'Do DH-1 again', 'human:robert');
+    return /recheck/.test(reasons(p));
+  };
   const playbook = fs.readFileSync(path.join(import.meta.dirname, '../components/delivery/skills/hb-delivery/coordinator-playbook.md'), 'utf8').split('\n');
-  for (const step of ['3. **Adjudicate.**', '4. **READY ']) {
-    const text = playbook.find((l) => l.startsWith(step));
-    assert.equal(/recheck.*unless the PO or a recorded PO delegate drafted .* and no blocker is open/.test(text), exempt, `${step}: ${text.slice(-200)}`);
-  }
+  const [adjudicate, ready] = ['3. **Adjudicate.**', '4. **READY '].map((step) => playbook.find((l) => l.startsWith(step)));
+  for (const [text, says, gate] of [
+    [adjudicate, /`recheck`.*unless the PO or a recorded PO delegate saved it under their own name and no blocker still waits for a decision/, exempt],
+    [adjudicate, /An accepted blocker counts as decided/, !waits('accepted')],
+    [adjudicate, /A deferred blocker still waits/, waits('deferred')],
+    [ready, /recheck where step 3 asks for one/, exempt],
+  ]) assert.equal(says.test(text), gate, `${says}: ${text.slice(-900)}`);
 });

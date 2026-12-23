@@ -8,6 +8,7 @@
 // DH-2656: a change to the website, to docs/site, to its publishing workflow, to the README, whose start message the page
 // repeats, or to the app's Dark theme and its photo, which the page wears, selects test/site.test.mjs.
 // DH-2745: a change to a guide page, document, policy or skill selects none of the seven files with slow setup for its text alone.
+// DH-2654: a change to a model set selects the tests that read the shipped sets, those that read one set by name included.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -66,6 +67,11 @@ const TEXTS = ['docs/guide/local-remote.md', 'docs/guide.md', 'docs/readme-refer
     .map((name) => `components/delivery/skills/${name}.md`)];
 const workflowFile = (name) => `components/workflows/${name}/${name}.yaml`;
 for (const file of [...SLOW, ...TEXTS, workflowFile('hornbook-groom'), workflowFile('hornbook-task')]) write(file, '\n');
+// DH-2654: two model sets, one of them read by name, and the tests that read the shipped sets.
+const SETS = ['model-sets/mix.yaml', 'model-sets/new-set.yaml'];
+const SET_READERS = ['deepseek', 'dh-785-init-model-set', 'metrics-cohorts', 'model-set-sonnet', 'model-sets', 'models', 'skill-text']
+  .map((name) => `test/${name}.test.mjs`);
+for (const file of [...SETS, ...SET_READERS]) write(file, '\n');
 // Two unrelated tests keep the three UI tests within the two-thirds cap.
 write('test/pad-a.test.mjs', '\n');
 write('test/pad-b.test.mjs', '\n');
@@ -131,6 +137,13 @@ test('a changed workflow still selects the slow file that tests it', () => {
   for (const [name, file] of [['hornbook-groom', 'test/groom-rounds.test.mjs'], ['hornbook-task', 'test/check-setup.test.mjs']]) {
     change(workflowFile(name), `name: ${name}\n`, `change ${name}`);
     assert.ok(changedSelection(base, dir).files.includes(file), file);
+  }
+});
+
+test('a change to a model set selects the tests that read the sets', () => {
+  for (const set of SETS) {
+    change(set, 'default: codex/some-model\n', `change ${set}`);
+    assert.deepEqual(changedSelection(base, dir).files, SET_READERS, set);
   }
 });
 

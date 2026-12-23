@@ -78,7 +78,7 @@ A resolved entry closes the finding like any repair, with the Git and the ledger
 
 To review a code contribution in confinement, select `--require-step-boundary` on a fresh recheck whose installed review step is Codex or Claude. The host resolves the same exact head and checks the authoritative selection before showing a digest and again when the coordinator confirms it. [Protected code rechecks](runs.md#protected-code-rechecks)
 
-A repaired task version that the PO or a recorded PO delegate drafted needs no recheck while no blocker finding is open. It does need a new READY decision.
+Whether a changed task text needs a recheck at all is said in [A task from idea to done](tasks.md#a-task-from-idea-to-done), in the paragraph "A text change reopens only what cites the changed section".
 
 A recheck is a workflow, so its provider, model and effort come from the same model configuration as every other step:
 

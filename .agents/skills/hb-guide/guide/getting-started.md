@@ -289,18 +289,19 @@ A public project can keep its plans and unfinished work off its public repositor
 hb init --as <host>:<name>
 git remote add hb-private <private repository URL>
 # add "workflowRemote": "hb-private" to hornbook.json
-git push hb-private main          # the integration branch, from the known code tip
+# <branch> is the integration branch: the one checked out in the project's main folder, which hb apply records
+git push hb-private <branch>      # from the known code tip
 hb apply --as <host>:<name>
 # Run the two commands listed under "Setup files to save". Then commit by the names they give, so that what you had
 # staged yourself stays staged and stays out.
 git commit -m "Add Hornbook" --pathspec-from-file=<the file the first command names> --pathspec-file-nul
 git commit -m "Add the Hornbook release" -- <the release folder the second command names>
 # When the second command names a file too, end that commit with --pathspec-from-file=<that file> --pathspec-file-nul.
-git push hb-private main
+git push hb-private <branch>
 ```
 
 - With `workflowRemote` in the manifest, `hb init` prints `private workflow route:` and the role of each remote, by alias only, instead of the warning about a public origin. It never prints a URL, which can carry credentials.
-- `hb apply` checks the route before it builds anything: the alias needs one fetch and one push destination for the same repository, distinct from `origin`'s, and the ledger is created only on top of the integration branch already on the private remote. An ambiguous, missing or unreadable route refuses before any ref is written anywhere. It prints `Remotes:` with each remote's role and ends with `next: commit the setup and push it to the private route only: git push hb-private main; hb and agents never push to origin: only the owner publishes there, by hand (guide: A private workflow remote)`.
+- `hb apply` checks the route before it builds anything: the alias needs one fetch and one push destination for the same repository, distinct from `origin`'s, and the ledger is created only on top of the integration branch already on the private remote. An ambiguous, missing or unreadable route refuses before any ref is written anywhere. It prints `Remotes:` with each remote's role and ends with `next: commit the setup and push it to the private route only: git push hb-private <branch>; hb and agents never push to origin: only the owner publishes there, by hand (guide: A private workflow remote)`.
 - Push the setup commit, and every later activation commit, to the private integration branch only.
 - In another clone, add the same remote (`git remote add hb-private <URL>`), check out the integration branch from it and run `hb sync`; it adopts the private ledger. Do not run setup again.
 

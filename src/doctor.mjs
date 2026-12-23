@@ -609,6 +609,7 @@ const identityText = (version, revision) => `version ${version ?? 'unknown'} rev
 
 // One warning for an hb on PATH that is not the running builder, and the person's step to replace it. Never run by an agent.
 export function cliWarning(cli, running) {
+  if (cli.timedOut) return `the hb on PATH (${cli.command}) did not answer in time, so its version is not known; to check it by hand, run hb --version`;
   return `the hb on PATH (${cli.command}) is ${identityText(cli.version, cli.revision)}; the running builder is ${identityText(running.version, running.revision)}`;
 }
 
@@ -822,7 +823,8 @@ export function nextSteps(project, { probe, env = process.env, manifestOnly = fa
   const cli = manifestOnly ? null : probe.cli?.();
   // A clone run by path updates by tag, never by a global install, so its next steps leave the shared step out (DH-1140).
   const origin = manifestOnly ? null : (probe.origin ? probe.origin() : hbOrigin(project, undefined, { cli: probe.cli }));
-  if ((cli?.state === 'different' || cli?.state === 'unverified') && origin?.kind !== 'path') steps.items.unshift(cliStep(builderIdentity()));
+  // An hb that only answered too late is no reason to install anything (DH-2761).
+  if ((cli?.state === 'different' || (cli?.state === 'unverified' && !cli.timedOut)) && origin?.kind !== 'path') steps.items.unshift(cliStep(builderIdentity()));
   return steps;
 }
 

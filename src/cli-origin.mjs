@@ -24,8 +24,26 @@ export function cliInvocation(command, { platform = process.platform, env = proc
 }
 
 export const CLI_TIMEOUT_MS = 5000;
+// How src/release-job.ps1 ends when the probe's time ran out; a command that failed ends it with 1.
+const JOB_TIMED_OUT = 124;
 
-// The hb on PATH, read from its `version` JSON.
+// The hb.cmd npm writes for hornbook (cmd-shim), with every run of white space as one space.
+const NPM_CMD = String.raw`@ECHO off GOTO start :find_dp0 SET dp0=%~dp0 EXIT /b :start SETLOCAL CALL :find_dp0 IF EXIST "%dp0%\node.exe" ( SET "_prog=%dp0%\node.exe" ) ELSE ( SET "_prog=node" SET PATHEXT=%PATHEXT:;.JS;=;% ) endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%" "%dp0%\node_modules\hornbook\bin\hb.mjs" %*`;
+
+// Whether the command is this builder's own entry file, told from real paths alone: a busy computer cannot delay that
+// answer (DH-2761). On Windows npm's hb.cmd is followed to the file it starts; one with any other text is asked instead.
+function isOwnEntry(command, windows) {
+  const real = fs.realpathSync.native;
+  try {
+    const own = real(compiled ? process.execPath : path.join(builderRoot, 'bin', 'hb.mjs'));
+    if (real(command) === own) return true;
+    return windows && /\.cmd$/i.test(command) && fs.readFileSync(command, 'utf8').trim().replace(/\s+/g, ' ') === NPM_CMD
+      && real(path.join(path.dirname(command), 'node_modules', 'hornbook', 'bin', 'hb.mjs')) === own;
+  } catch { return false; }
+}
+
+// The hb on PATH: this builder's own entry file is `same` without a start, any other is read from its `version` JSON.
+// `timedOut` marks an `unverified` one that did not answer within the limit.
 export function cliIdentity(env, timeout, { platform = process.platform, systemRoot = process.env.SystemRoot, runCommand = run, now = Date.now } = {}) {
   const windows = platform === 'win32';
   let command;
@@ -51,6 +69,7 @@ export function cliIdentity(env, timeout, { platform = process.platform, systemR
     }
   }
   if (!command) return { state: 'absent' };
+  if (isOwnEntry(command, windows)) return { state: 'same', command };
   const invocation = cliInvocation(command, { platform, env: probeEnv });
   let result;
   // A probe whose temporary output cannot be written is unknown, never a reason to fail the command that asked.
@@ -66,9 +85,10 @@ export function cliIdentity(env, timeout, { platform = process.platform, systemR
       result = runCommand(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
         { allowFail: true, timeout, input, env: { ...invocation.env, HB_VERSION_PROBE: '1' } });
     } else {
-      result = runCommand(invocation.file, invocation.args, { allowFail: true, timeout, env: probeEnv });
+      result = runCommand(invocation.file, invocation.args, { allowFail: true, timeout, env: { ...probeEnv, HB_VERSION_PROBE: '1' } });
     }
   } catch { return { state: 'unverified', command }; }
+  if (result.error?.code === 'ETIMEDOUT' || (windows && result.status === JOB_TIMED_OUT)) return { state: 'unverified', command, timedOut: true };
   let builder;
   try { builder = JSON.parse(result.stdout).builder; } catch { /* unreadable identity */ }
   if (!result.ok || typeof builder?.version !== 'string' || typeof builder?.fingerprint !== 'string') return { state: 'unverified', command };
@@ -95,13 +115,14 @@ export function hbOrigin(project, argv1 = compiled ? process.execPath : process.
   const own = entry && real(path.join(builderRoot, 'bin', 'hb.mjs'));
   const sameEntry = own && (own === entry || ((platform === 'win32' || platform === 'darwin') && own.toLowerCase() === entry.toLowerCase()));
   // shortcut: a clone with the same files as the PATH's hb reads as shared, since `hb version` cannot tell them apart.
-  if (sameEntry && cli().state !== 'same') kind = 'path';
+  const found = sameEntry ? cli() : null;
+  if (found && found.state !== 'same') kind = 'path';
   let pinned = null;
   try { const pkg = JSON.parse(fs.readFileSync(path.join(project, 'package.json'), 'utf8')); pinned = pkg.devDependencies?.hornbook ?? pkg.dependencies?.hornbook ?? null; } catch { /* no package.json: the central route */ }
   const chosen = kind === 'self' ? null : pinned ? 'project' : kind !== 'path' && exists(manifestPath(project)) ? 'central' : null;
   const ran = kind === 'path' ? `the hb at ${builderRoot} (run by path)` : `the shared hb at ${builderRoot}`;
   const warning = chosen === 'project' && (kind === 'shared' || kind === 'path')
     ? `this project keeps its own hb (package.json: hornbook ${pinned}), but ${ran} ran; run the project's own: npx hb <command> (or ./node_modules/.bin/hb)` : null;
-  return { path: builderRoot, kind, chosen, pinned, warning };
+  return { path: builderRoot, kind, chosen, pinned, warning, ...(found?.timedOut && { timedOut: true }) };
 }
-export const originLine = (o) => `hb from ${o.path} (${{ self: "this repository's own checkout", project: "this project's own", shared: 'shared: the hb on the PATH', path: "this project's own clone, run by path" }[o.kind]})${o.chosen === 'project' ? `; this project chose its own hb (package.json: hornbook ${o.pinned})` : o.chosen === 'central' ? '; this project chose the central hb' : ''}`;
+export const originLine = (o) => `hb from ${o.path} (${{ self: "this repository's own checkout", project: "this project's own", shared: 'shared: the hb on the PATH', path: o.timedOut ? 'run by path; the hb on the PATH did not answer in time' : "this project's own clone, run by path" }[o.kind]})${o.chosen === 'project' ? `; this project chose its own hb (package.json: hornbook ${o.pinned})` : o.chosen === 'central' ? '; this project chose the central hb' : ''}`;

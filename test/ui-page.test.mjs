@@ -1177,7 +1177,8 @@ test('DH-1399: a task newer than the page\'s ledger revision answers a notice th
   const signals = new EventEmitter();
   // No tick runs during the test: only the task route reads the tip, on demand.
   const run = startUi(t, [dir], optionsFor(box, out, { signals, extra: { ledgerTip: () => tipNow, refreshMs: 3600000 } }));
-  const url = await pageUrl(out);
+  // DH-2764: the page starts no refresh while its start reads run, and nothing here would ask again.
+  const url = await readyUrl(out);
   const same = await fetch(new URL('/p/shop/task/DH-2', url));
   assert.equal(same.status, 404, 'with the tip at the pinned revision a missing task stays 404');
   assert.match(await same.text(), /hb ui cannot find task DH-2\./);

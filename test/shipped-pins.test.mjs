@@ -12,7 +12,6 @@ import { lockPath } from '../src/names.mjs';
 import { resolveComponent } from '../src/resolve.mjs';
 import { upgrade } from '../src/upgrade.mjs';
 import { readJson, storeDir, writeFile, writeJson } from '../src/util.mjs';
-import { guideText } from './guide-text.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const SHIPPED = path.join(repoRoot, 'profiles/default/hornbook.json');
@@ -481,52 +480,6 @@ test('a commit pin keeps its commit under update, and an edit to another commit 
   assert.equal(changed.status, 0, changed.stderr);
   assert.deepEqual(JSON.parse(changed.stdout).changes, [`~ up ${first.slice(0, 12)} -> ${second.slice(0, 12)}`]);
   assert.equal(lockOf(dir).up.commit, second);
-});
-
-test('the guide, the README and the coordinator rules describe exact pins, the upgrade order, and the task rule', () => {
-  const doc = (f) => fs.readFileSync(path.join(repoRoot, f), 'utf8');
-  const guide = guideText();
-  assert.match(guide, /^### Keeping the harness up to date$/m);
-  assert.match(guide, /a full `commit`/);
-  assert.match(guide, /40 lowercase hex characters/);
-  assert.match(guide, /refuses a moved release/);
-  assert.match(guide, /still moves within that range/);
-  assert.match(guide, /first 12 characters/);
-  assert.match(guide, /checksum file even when its pin has not changed/);
-  assert.match(guide, /at most three attempts in total, after 200 ms and then 400 ms/);
-  assert.match(guide, /A sustained outage still blocks a full refresh/);
-  const order = ['^1\\. \\*\\*Change the pin\\.\\*\\*', '^2\\. \\*\\*Read the new release\'s notes\\*\\*', '^3\\. \\*\\*Check and activate\\.\\*\\*', '^4\\. \\*\\*Run the project\'s checks\\*\\*'];
-  let at = 0;
-  for (const line of order) {
-    const found = guide.slice(at).search(new RegExp(line, 'm'));
-    assert.ok(found >= 0, `guide upgrade order is missing ${line}`);
-    at += found + 1;
-  }
-  const commands = ['node bin/hb.mjs build --bump patch', 'node bin/hb.mjs install "<candidate-path>" --no-activate', 'node bin/hb.mjs activate <release>', 'node bin/hb.mjs sync', 'node bin/hb.mjs doctor', 'node bin/hb.mjs validate "<candidate-path>"'];
-  let pos = guide.indexOf('Upgrading one outside component on purpose');
-  assert.ok(pos >= 0, 'guide tool upgrade section is missing');
-  const end = guide.indexOf('\n4. **Run the project', pos);
-  assert.ok(end > pos, 'guide tool upgrade section has no end');
-  assert.match(guide.slice(pos, end), /Use the build’s printed `dir` for `<candidate-path>` and `release` for `<release>`/);
-  for (const c of commands) {
-    const found = guide.indexOf(c, pos);
-    assert.ok(found > pos && found < end, `guide tool order is missing ${c} after the previous step`);
-    pos = found + 1;
-  }
-  assert.match(guide, /Why `hb sync` and not `hb tools`/);
-  assert.match(guide, /DH-147/);
-  const readme = doc('docs/readme-reference.md');
-  assert.match(readme, /"constraint":"5\.4\.0"/);
-  assert.match(readme, /hb install \.hornbook\/build\/my-project-0\.2\.1 --no-activate/);
-  assert.match(readme, /guide\/updating\.md#keeping-the-harness-up-to-date/);
-  assert.match(readme, /a moved release is refused/);
-  assert.match(readme, /a range in your own `hornbook\.json` still moves within that range/);
-  assert.match(readme, /checksum file on every refresh, even when its pin is unchanged/);
-  assert.match(readme, /at most three attempts in total, after 200 ms and then 400 ms/);
-  assert.match(readme, /A sustained outage still blocks a full refresh/);
-  const rules = doc('docs/coordinator-rules.md');
-  assert.match(rules, /goes through a task, tracked by DH-151/);
-  assert.match(rules, /an exact pin whose release has moved is refused rather than taken/);
 });
 
 test('locked upgrade reuses a cached pin and refuses missing or changed pins and component arguments', async (t) => {

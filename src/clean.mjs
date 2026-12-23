@@ -462,13 +462,15 @@ function receiptRefs(list) {
 
 // Stages, each task file's baseline and integration, and the branches its receipts name, all at one ledger commit;
 // null when there is no backlog. L is origin/hb/backlog's commit as the fetch left it, from the same ref listing as
-// the branches. With a backlog ref but no usable task script the plan fails: the protected refs cannot be known.
-function backlog(project, L, taskCache) {
+// the branches. With a backlog ref but no usable task script the plan fails: the protected refs cannot be known. With
+// lazy the stages are read when first asked for, and that read fails the same way.
+function backlog(project, L, taskCache, lazy = false) {
   if (!L) return null;
   // Receipts first: a malformed one stops the plan before the task script reads, and so before a removal writes the task cache.
   const all = receipts(project, L);
   const files = taskFiles(project, L);
-  return { stages: stagesAt(project, L, taskCache), files, refs: receiptRefs(all), receipts: all };
+  let stages = lazy ? null : stagesAt(project, L, taskCache);
+  return { get stages() { return stages ??= stagesAt(project, L, taskCache); }, files, refs: receiptRefs(all), receipts: all };
 }
 
 // Each task's stage at ledger commit L, CLOSED tasks included (--all), from the task script; throws when it cannot be read.
@@ -571,11 +573,14 @@ export function cleanPlan(project, opts) {
 // The plan plus what the removal needs to re-verify: origin's path when it is a directory (null for a URL, which is
 // re-read), the ledger commit the plan read, and the view of that commit a recheck starts from (origin's refs, task
 // files and receipts).
-// progress receives one `clean: <phase> <seconds>s` line as each phase ends (DH-1612). releases false (a run's retirement)
-// leaves old releases and builds (DH-2317), the workflow copies of finished runs (DH-2320) and the report of
-// unused engine homes and programs (DH-2321, engines; it removes nothing) unread.
-function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {}, taskCache = 'read', releases = true, completedWorktreesOnly = false } = {}) {
+// progress receives one `clean: <phase> <seconds>s` line as each phase ends (DH-1612). only (a run's retirement) says which
+// items to plan, by kind and by name or path: no other item is examined, and the task stages are read when a planned task
+// branch first needs one (DH-2786). It also leaves old releases and builds (DH-2317), the workflow copies of finished runs
+// (DH-2320) and the report of unused engine homes and programs (DH-2321, engines; it removes nothing) unread.
+function completePlan(project, { cwd = process.cwd(), archive = false, now = new Date(), progress = () => {}, taskCache = 'read', only, completedWorktreesOnly = false } = {}) {
   if (completedWorktreesOnly && archive) throw new Error('completed worktrees cannot be combined with archive');
+  const releases = !only;
+  const planned = (kind, name) => !only || only({ kind, name, path: name });
   const phase = timer(progress);
   const url = git(project, 'remote', 'get-url', 'origin');
   if (!url.ok) throw new Error('no origin remote');
@@ -591,7 +596,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   const latest = !archive && releases ? new Map() : null;
   const checked = verdicts(project, latest);
   const ledger = origin.get('hb/backlog');
-  const tasks = backlog(project, ledger, taskCache);
+  const tasks = backlog(project, ledger, taskCache, Boolean(only));
   phase('backlog');
 
   // Kept names of rule (iii) with their reasons; a task's own stage wins over a baseline, integration or receipt reason.
@@ -605,7 +610,8 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     }
     return name === defaultBranch ? "origin's default branch" : kept.get(name) ?? null;
   };
-  const isKept = (name) => name === 'hb/backlog' || name.startsWith('hb/keep/') || keptReason(name) !== null;
+  // A task branch is kept at every stage, so this asks for none.
+  const isKept = (name) => name === 'hb/backlog' || name.startsWith('hb/keep/') || CANDIDATE.exec(name)?.[1] !== undefined || keptReason(name) !== null;
   const targets = [...origin].filter(([name]) => isKept(name));
 
   // Every hb ref tip some target contains, in one git call per 200 distinct target tips (repeated --merged lists the
@@ -688,7 +694,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   const gone = [];
   const removedBranches = new Set();
   const decidedBranches = new Set();
-  for (const wt of others.filter((w) => !w.bare)) {
+  for (const wt of others.filter((w) => !w.bare && planned('worktree', w.path))) {
     const hold = heldReason(holds, wt.path, wt.branch);
     if (hold) {
       keep.push({ kind: 'worktree', name: wt.path, reason: hold, path: wt.path, branch: wt.branch, sha: wt.sha, bytes: null });
@@ -793,7 +799,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
 
   // Baseline checkouts of runs that ended. The folder name is hb's own and git lists the checkout as this
   // repository's worktree, so it is hb's; it holds no branch, and its commit must be on a kept branch.
-  for (const wt of others.filter((w) => isBaseline(w) && !byPath.has(key(w.path)) && !heldReason(holds, w.path, w.branch))) {
+  for (const wt of others.filter((w) => isBaseline(w) && planned('baseline-checkout', w.path) && !byPath.has(key(w.path)) && !heldReason(holds, w.path, w.branch))) {
     const present = exists(wt.path);
     const reason = (inside(project, wt.path) || inside(cwd, wt.path) ? 'contains the project folder or the current directory' : null)
       ?? baselineInUse(wt.path, runs) ?? (mergedInto(wt.sha) ? null : `detached HEAD: ${unmerged}`) ?? (present ? dirty(wt.path) : null);
@@ -805,7 +811,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   }
 
   // Temporary worktrees a killed check left: detached, hb's own folder name, no run uses them.
-  for (const wt of others.filter((w) => isTemp(w) && !byPath.has(key(w.path)) && !heldReason(holds, w.path, w.branch))) {
+  for (const wt of others.filter((w) => isTemp(w) && planned('temp-worktree', w.path) && !byPath.has(key(w.path)) && !heldReason(holds, w.path, w.branch))) {
     const present = exists(wt.path);
     const reason = (inside(project, wt.path) || inside(cwd, wt.path) ? 'contains the project folder or the current directory' : null)
       ?? tempInUse(wt.path) ?? (present ? dirty(wt.path) : null);
@@ -819,7 +825,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   phase('worktrees');
   const holder = new Map(others.filter((w) => w.branch).map((w) => [w.branch, w.path]));
   for (const [name, sha] of [...local].sort()) {
-    if (!CANDIDATE.test(name) || removedBranches.has(name) || decidedBranches.has(name)) continue;
+    if (!CANDIDATE.test(name) || !planned('branch', name) || removedBranches.has(name) || decidedBranches.has(name)) continue;
     const why = heldReason(holds, holder.get(name), name) ?? mainRule(name) ?? (holder.has(name) ? `checked out by worktree ${holder.get(name)}${exists(holder.get(name)) ? '' : ', whose folder is gone'}` : branchRule(name, sha));
     (why ? keep : remove).push({ kind: 'branch', name, reason: why ?? `merged into ${mergedInto(sha)}`, sha });
   }
@@ -828,7 +834,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
   const isPath = !/^[a-z][a-z0-9+.-]*:\/\//i.test(originPath) && !/^[^/\\]{2,}:/.test(originPath);
   const localRemote = isPath && inside(path.resolve(project, originPath), path.join(storeDir(), 'remotes'));
   for (const [name, sha] of [...origin].sort()) {
-    if (!CANDIDATE.test(name)) continue;
+    if (!CANDIDATE.test(name) || !planned('origin-branch', name)) continue;
     const why = heldReason(holds, holder.get(name), name) ?? branchRule(name, sha) ?? (localRemote ? null : 'origin is not the local remote');
     (why ? keep : remove).push({ kind: 'origin-branch', name, reason: why ?? `merged into ${mergedInto(sha)}`, sha });
   }
@@ -1196,11 +1202,10 @@ function archiveWorktree(project, item, tips, now) {
 export function cleanRemove(project, { cwd, beforeRemove = () => {}, beforeLock = () => {}, afterLock = () => {}, print = () => {}, only, completedWorktreesOnly = false, archive = false, now = new Date(), progress = () => {} } = {}) {
   if (process.env.HB_READONLY) throw new Error('hb clean --yes cannot run inside a workflow run (HB_READONLY is set)');
   // A removal (hb clean --yes, --archive --yes, a run's retire) keeps the project's task cache as any task read does.
-  const plan = completePlan(project, { cwd, archive, completedWorktreesOnly, now, progress, taskCache: 'write', releases: !only });
+  const plan = completePlan(project, { cwd, archive, completedWorktreesOnly, now, progress, taskCache: 'write', only });
   const phase = timer(progress);
-  const { remote, estimates } = plan;
-  // only: the items one caller may touch (retireRun's one run); every other item is neither listed nor removed.
-  const [remove, keep, gone] = [plan.remove, plan.keep, plan.gone].map((items) => (only ? items.filter(only) : items));
+  // only: the items one caller may touch (retireRun's one run); every other item is neither examined, listed nor removed.
+  const { remote, estimates, remove, keep, gone } = plan;
   print(formatClean({ remove, keep, gone, estimates, engines: plan.engines }));
   beforeRemove({ remove, keep });
   const removed = [];

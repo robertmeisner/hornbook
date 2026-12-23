@@ -157,7 +157,7 @@ Several builds and grooms run at once as a rule, so the machine is busy: the who
 - **Shortened product timings** (`FAST` in the detached-run tests) keep the polling fast and still leave a launch 60 seconds to be confirmed.
 - **A performance requirement** keeps its bound when the bound is the requirement, as in the 30 seconds for 5,000 stale entries in `test/archon-gitconfig-stale.test.mjs`, which takes under a second.
 
-The product follows the same rule. A launch has 5 minutes to be confirmed (`CONFIRM_MS` in `src/detach.mjs`), a status read 60 seconds (`STATUS_READ_MS` in `src/archon.mjs`, and the supervisor's reads), a read inside `hb run --wait` 30 seconds, and the Archon queries of a foreground run 3 minutes. Each only guesses how fast a healthy Archon answers; an Archon process that exits still ends its wait at once.
+The product follows the same rule. A launch has five minutes to be confirmed (`CONFIRM_MS` in `src/detach.mjs`), a check started with `hb lane check --detach` has five minutes to report its start (`STARTUP_MS` in `src/lane-check-detach.mjs`), a status read 60 seconds (`STATUS_READ_MS` in `src/archon.mjs`, and the supervisor's reads), a read inside `hb run --wait` 30 seconds, and the Archon queries of a foreground run 3 minutes. Each only guesses how fast a healthy Archon answers; an Archon process that exits still ends its wait at once.
 
 ## Budgets and measuring
 

@@ -31,7 +31,7 @@ const PLAT = `${process.platform}-${process.arch}`;
 const NODE_BASE = path.basename(process.execPath);
 const ACTOR = 'claude:tester';
 const VERSION = 'f'.repeat(64);
-const FAST = { confirmMs: 20000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 5000 };
+const FAST = { confirmMs: 60000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 60000 };
 const READ_ALL = 'Task: $ARTIFACTS_DIR/message.md is the task as hb passed it. Read all of it before you act. If one read is refused or cut short, read it in consecutive line ranges until you reach its last line. If a line is shown shortened, read that line in full another way, for example with a shell command. Do not work from part of it.';
 
 const ROOT = fs.mkdtempSync(path.join(TEST_TMP, 'run-message-'));
@@ -105,7 +105,8 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
     fs.renameSync(pending, registration);
     fs.writeSync(1, 'run log logs/' + id + '.jsonl\\n');
     if (process.env.HB59_GATE_FILE) {
-      const until = Date.now() + 15000;
+      // Longer than the 60 s the launch has to be confirmed while this process is held.
+      const until = Date.now() + 120000;
       while (!fs.existsSync(process.env.HB59_GATE_FILE) && Date.now() < until) {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
       }
@@ -117,7 +118,7 @@ fs.writeFileSync(SHIM, `if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.exec
 process.env.NODE_OPTIONS = `--require="${SHIM.replaceAll('\\', '/')}"`;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const waitFor = async (predicate, ms = 15000) => {
+const waitFor = async (predicate, ms = 60000) => {
   const end = Date.now() + ms;
   while (!predicate() && Date.now() < end) await sleep(25);
   return predicate();
@@ -230,7 +231,7 @@ test('#1 the file route gives Archon two lines and the full message from a file,
   const marker = 'LONG-RUN-MESSAGE-MARKER-0123456789';
   const p = project('one', { workflow: ['hornbook-task'], task: true });
   stubTask(p, { title, description: `${marker}\n${'x'.repeat(100000)}` });
-  const result = await runWorkflow(p, 'hornbook-task', 'original words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50 });
+  const result = await runWorkflow(p, 'hornbook-task', 'original words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 120000, pollMs: 50 });
   assert.equal(result.exitCode, 0);
   const calls = stateRuns();
   assert.equal(calls.length, 1);
@@ -262,7 +263,7 @@ test('#1 the file route gives Archon two lines and the full message from a file,
   stubTask(p, { title, description: 'short description' });
   process.env.HB59_RUN_EXIT = '1';
   try {
-    const short = await runWorkflow(p, 'hornbook-task', 'short run', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50 });
+    const short = await runWorkflow(p, 'hornbook-task', 'short run', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 120000, pollMs: 50 });
     assert.equal(short.exitCode, 1);
     const again = stateRuns();
     assert.equal(again.length, 1);
@@ -278,7 +279,7 @@ test('onNamed is called once with the run id when Archon names the run, and an e
   resetState();
   const p = project('named', { workflow: ['hornbook-task'], task: true });
   const names = [];
-  const result = await runWorkflow(p, 'hornbook-task', 'words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50, onNamed: (id) => names.push(id) });
+  const result = await runWorkflow(p, 'hornbook-task', 'words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 120000, pollMs: 50, onNamed: (id) => names.push(id) });
   assert.equal(result.exitCode, 0);
   assert.equal(names.length, 1);
   assert.match(names[0], /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
@@ -286,7 +287,7 @@ test('onNamed is called once with the run id when Archon names the run, and an e
 
   // A hook that throws is kept like a launch binding error: raised when the run ends, never inside the stream handler.
   resetState();
-  await assert.rejects(runWorkflow(p, 'hornbook-task', 'words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 20000, pollMs: 50, onNamed: () => { throw new Error('the hook failed'); } }), /the hook failed/);
+  await assert.rejects(runWorkflow(p, 'hornbook-task', 'words', { task: 'DH-59', actor: ACTOR, noWorktree: true, queryTimeout: 120000, pollMs: 50, onNamed: () => { throw new Error('the hook failed'); } }), /the hook failed/);
 });
 
 test('#2 a detached run keeps the file until Archon exits, and flushes it on startup failures', async (t) => {
@@ -299,7 +300,7 @@ test('#2 a detached run keeps the file until Archon exits, and flushes it on sta
   const result = await launchDetached(p, 'hornbook-task', 'detached words', { task: 'DH-59', actor: ACTOR, noWorktree: true, timing: FAST });
   const alive = () => { try { process.kill(result.supervisorPid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
   const settleSupervisor = async () => {
-    await waitFor(() => !alive(), 15000);
+    await waitFor(() => !alive());
     assert.ok(!alive(), 'the supervisor must exit before the fixture is removed');
   };
   t.after(async () => {
@@ -321,7 +322,7 @@ test('#2 a detached run keeps the file until Archon exits, and flushes it on sta
   // The launcher has returned, the fake Archon is still running, and the file is still there.
   assert.ok(fs.existsSync(call.pointer.file), 'the file remains after the detached launcher returns');
   fs.writeFileSync(gateFile, 'go');
-  assert.ok(await waitFor(() => !fs.existsSync(call.pointer.file), 15000), 'the supervisor removes the folder when Archon exits');
+  assert.ok(await waitFor(() => !fs.existsSync(call.pointer.file)), 'the supervisor removes the folder when Archon exits');
   await settleSupervisor();
 
   // A launcher whose supervisor cannot start removes the folder itself.
@@ -347,7 +348,7 @@ test('#2 a detached run keeps the file until Archon exits, and flushes it on sta
     workflow: 'w', args: ['--no-worktree', 'hi'], limits: {}, dayBefore: 0, ledgerBefore: null,
     log: path.join(ROOT, 'supervisor.log'), timing: FAST, messageDir: dir,
   };
-  const supervisor = spawnSync(process.execPath, [detachScript, '--supervise'], { input: JSON.stringify(spec), encoding: 'utf8', timeout: 20000, windowsHide: true });
+  const supervisor = spawnSync(process.execPath, [detachScript, '--supervise'], { input: JSON.stringify(spec), encoding: 'utf8', timeout: 120000, windowsHide: true });
   assert.equal(supervisor.status, 1, supervisor.stderr);
   assert.match(supervisor.stdout, /hb: cannot start Archon:/);
   assert.equal(fs.existsSync(dir), false, 'the supervisor removes the folder when Archon cannot start');

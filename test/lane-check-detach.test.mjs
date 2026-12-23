@@ -14,6 +14,8 @@ import { treeHash, walk } from '../src/util.mjs';
 process.env.HB_HEAVY_CHECKS = '0';
 // This file's own waits keep the real timers while a case mocks the product's.
 const { setTimeout, clearTimeout } = globalThis;
+// A held program outlasts the waits it spans: a launch (120 s) and an event (60 s).
+const HELD_MS = 240000;
 const args = ['lane', 'check', '--detach', '--json'];
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
@@ -35,26 +37,26 @@ function prepare() {
       if (fs.existsSync(path.join(__dirname, 'release'))) process.exit(process.env.FAKE_CHECK_FAIL ? 4 : 0);
     };
     fs.watch(__dirname, finish);
-    setTimeout(() => process.exit(9), 30000);
+    setTimeout(() => process.exit(9), ${HELD_MS});
     finish();
   `);
   return p;
 }
 
-function wait(file, present) {
+function wait(file, present, ms = 60000) {
   return new Promise((resolve, reject) => {
     const done = () => { watcher.close(); clearTimeout(timer); };
     const check = () => { if (fs.existsSync(file) === present) { done(); resolve(); } };
     const watcher = fs.watch(path.dirname(file), check);
-    const timer = setTimeout(() => { done(); reject(new Error('waiting for ' + file + ' present=' + present)); }, 30000);
+    const timer = setTimeout(() => { done(); reject(new Error('waiting for ' + file + ' present=' + present)); }, ms);
     check();
   });
 }
 
-function launch(p, env = {}) {
+function launch(p, env = {}, timeout = 120000) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [path.join(ROOT, 'bin/hb.mjs'), ...args, '--project', p.project],
-      { timeout: 45000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
+      { timeout, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
     let stdout = '', stderr = '';
     child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
@@ -109,7 +111,7 @@ function held(p) {
       const gone = () => { fs.writeFileSync(import.meta.filename + '.gone', ''); process.exit(); };
       process.once('disconnect', gone);
       fs.writeFileSync(import.meta.filename + '.ready', '');
-      await wait(import.meta.filename + '.resume', true);
+      await wait(import.meta.filename + '.resume', true, ${HELD_MS});
       process.off('disconnect', gone);
     }
   `);
@@ -140,7 +142,8 @@ test('failure and custody: only a fresh request can retry after a competing chec
   const p = prepare();
   fs.writeFileSync(p.release, '');
   const { ready, resume, NODE_OPTIONS } = held(p);
-  const delayed = launch(p, { NODE_OPTIONS });
+  // This launcher waits for the held process, so its limit lies above that one's.
+  const delayed = launch(p, { NODE_OPTIONS }, HELD_MS + 120000);
   let late;
   try {
     await wait(ready, true);

@@ -203,6 +203,8 @@ test('an interrupted child coverage write preserves other modules and a real tes
   const cwd = fs.mkdtempSync(path.join(TEST_TMP, 'coverage-'));
   fs.mkdirSync(path.join(cwd, 'src'));
   fs.writeFileSync(path.join(cwd, 'src/valid.mjs'), 'export const value = 1;');
+  // DH-2328: a child whose umask leaves its raw coverage file readable by nobody, as test/dh-249-delegation.test.mjs starts. Windows has no such modes.
+  fs.writeFileSync(path.join(cwd, 'src/unreadable.mjs'), 'process.umask(0o777);');
   fs.writeFileSync(path.join(cwd, 'probe.test.mjs'), `
     import test from 'node:test';
     import { spawnSync } from 'node:child_process';
@@ -210,6 +212,10 @@ test('an interrupted child coverage write preserves other modules and a real tes
     test('probe', () => {
       const valid = spawnSync(process.execPath, ['src/valid.mjs'], { windowsHide: true });
       assert.equal(valid.status, 0, String(valid.stderr));
+      if (process.platform !== 'win32') {
+        const unreadable = spawnSync(process.execPath, ['src/unreadable.mjs'], { env: { PATH: process.env.PATH }, windowsHide: true });
+        assert.equal(unreadable.status, 0, String(unreadable.stderr));
+      }
       const stopped = spawnSync(process.execPath, ['-e', \`
         const file = require('node:path').join(process.env.NODE_V8_COVERAGE, 'coverage-' + process.pid + '-1700000000000-0.json');
         require('node:fs').writeFileSync(file, '');
@@ -232,7 +238,8 @@ test('an interrupted child coverage write preserves other modules and a real tes
   assert.match(log, /intentional probe failure/);
   const summary = fs.readFileSync(run.pending, 'utf8');
   assert.ok(summary, log);
-  assert.deepEqual(JSON.parse(summary).files.map(f => f.path), ['src/valid.mjs']);
+  const measured = process.platform === 'win32' ? ['src/valid.mjs'] : ['src/unreadable.mjs', 'src/valid.mjs'];
+  assert.deepEqual(JSON.parse(summary).files.map(f => f.path).sort(), measured, log);
 });
 
 test('a completed collection without a coverage event still spends the day', () => {

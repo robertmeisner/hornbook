@@ -322,7 +322,7 @@ const TEXT_READERS = [
   ['components/delivery/skills/hb-coordinator/SKILL.md', 'backlog-settings-owner dh-996-backlog-thinning next-step start-changes'],
   ['components/delivery/skills/hb-delivery/SKILL.md', 'backlog-settings-owner backlog-skeleton check-reuse dh-51-brief next-step'],
   ['components/delivery/skills/hb-delivery/backlog.md', 'backlog-settings-owner dh-996-backlog-thinning'],
-  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-skeleton check-reuse dh-1293-doc-lines dh-51-brief dh-996-backlog-thinning next-step'],
+  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-ready-rechecks backlog-skeleton check-reuse dh-1293-doc-lines dh-51-brief dh-996-backlog-thinning next-step'],
   ['components/delivery/skills/hb-owner/SKILL.md', 'backlog-settings-owner next-step'],
   [/^components\/delivery\/skills\/hb-(?:implementer|po)\/SKILL\.md$/, 'next-step'],
   ['components/delivery/skills/hb-report/SKILL.md', 'report'],

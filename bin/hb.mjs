@@ -166,8 +166,10 @@ const USAGE = `hb <command> [--project dir] [--help]
   cut <commit> [--release <release-id>] [--since <commit-or-tag>] [--work-fault <run-id>[,<run-id>...]] [--urgent "<reason>"]
     print the tag, push and GitHub release commands and the release notes that publish the release (default: the
     active one) as v<version> at <commit>: the commit is on origin's integration branch and holds the release in its
-    active.json, the release has soaked unless --urgent gives the reason, and the notes list the tasks delivered since
-    the newest v<x.y.z> tag on origin or --since. It tags, pushes and publishes nothing; exits 1 with every cause.
+    active.json, and the release has soaked unless --urgent gives the reason. The notes are the version's entry in
+    CHANGELOG.md at <commit>, or without one the tasks delivered since the newest v<x.y.z> tag on origin or --since;
+    the GitHub command names a file with them in the system's temporary folder. It tags, pushes and publishes nothing;
+    exits 1 with every cause.
     docs/guide/cut.md
   startup status | enable | disable [--yes]
     preview login after a restart, or confirm as a person with --yes

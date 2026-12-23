@@ -92,7 +92,9 @@ function main(argv) {
   return r.errors.length ? 2 : r.findings.length ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Node resolves links in import.meta.url but not in argv[1], so compare resolved paths; one that does not resolve is no direct start.
+const isMain = () => { try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } };
+if (isMain()) {
   try { process.exitCode = main(process.argv.slice(2)); }
   catch (e) { console.error(`scan-private-material: ${e.message}`); process.exitCode = 2; }
 }

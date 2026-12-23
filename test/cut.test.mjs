@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { cut } from '../src/cut.mjs';
 import { readsOnly } from '../src/session.mjs';
@@ -101,6 +102,9 @@ const ok = (p, opts = {}) => { const r = cut(p.project, { commit: p.commit, now:
 const causes = (p, opts = {}) => { const r = cut(p.project, { commit: p.commit, now: NOW, ...opts }); assert.equal(r.ok, false, JSON.stringify(r)); return r.causes; };
 // The notes: the lines between the version line and the line that introduces the commands.
 const notesOf = (lines) => lines.slice(lines.findIndex((l) => l.startsWith('version ')) + 2, lines.indexOf("on the owner's current instruction to publish, run:") - 1).join('\n');
+// The printed GitHub command, and the notes file it names: an absolute path in single quotes, with forward slashes.
+const ghOf = (lines) => lines.find((l) => l.startsWith('gh release create '));
+const fileOf = (lines) => ghOf(lines).match(/ --notes-file '([^'\\]+)'$/)?.[1];
 // The arguments a POSIX shell reads from a printed command.
 const words = (command) => execFileSync('sh', ['-c', 'eval "set -- $1"; for a in "$@"; do printf "%s\\0" "$a"; done', 'sh', command], { encoding: 'utf8', windowsHide: true }).split('\0').slice(0, -1);
 
@@ -114,8 +118,14 @@ describe('hb cut', () => {
 
     onGithub(p);
     lines = ok(p);
-    const gh = lines.join('\n').slice(lines.join('\n').indexOf('gh release create'), lines.join('\n').indexOf('\n\nnot checked here'));
-    if (process.platform !== 'win32') assert.deepEqual(words(gh), ['gh', 'release', 'create', 'v1.2.0', '--verify-tag', '--title', 'v1.2.0', '--notes', notesOf(lines)]);
+    const gh = ghOf(lines), file = fileOf(lines);
+    assert.ok(file, gh);
+    if (process.platform !== 'win32') assert.deepEqual(words(gh), ['gh', 'release', 'create', 'v1.2.0', '--verify-tag', '--title', 'v1.2.0', '--notes-file', file]);
+    assert.equal(fs.readFileSync(file, 'utf8'), notesOf(lines));
+    assert.match(notesOf(lines), /^Delivered since v1\.1\.0:\n- DH-2 Task 2\n/);
+    assert.ok(path.resolve(file).startsWith(path.resolve(os.tmpdir()) + path.sep), file);
+    assert.ok(lines[0].includes(file), 'the first line names the one file written');
+    assert.ok(!lines.some((l) => l.includes('CHANGELOG.md')), 'a project without a change list hears nothing about one');
     // Each git command runs without a prompt: no editor and no terminal.
     const env = { ...process.env, GIT_EDITOR: 'false', GIT_TERMINAL_PROMPT: '0' };
     for (const command of [`git tag -a v1.2.0 ${p.commit} -m v1.2.0`, 'git push origin v1.2.0']) execFileSync('sh', ['-c', command], { cwd: p.project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
@@ -127,6 +137,42 @@ describe('hb cut', () => {
     assert.match(help.stdout, /^example: hb cut /m);
     assert.match(spawnSync(process.execPath, [CLI, '--help'], { encoding: 'utf8', windowsHide: true }).stdout, /^ {2}cut <commit> /m);
     assert.equal(spawnSync(process.execPath, [CLI, 'cut'], { encoding: 'utf8', windowsHide: true }).status, 2);
+
+    // A change list without this version: one line says so, and the notes stay the list of tasks.
+    git(p.project, 'push', '-q', 'origin', ':refs/tags/v1.2.0');
+    git(p.project, 'tag', '-d', 'v1.2.0');
+    const commit = commitMain(p, 'a change list', { 'CHANGELOG.md': '# Changelog\n\n## [1.1.0]\n\nOlder words.\n' });
+    lines = ok(p, { commit });
+    assert.deepEqual(lines.filter((l) => l.includes('CHANGELOG.md')), [`CHANGELOG.md at ${commit.slice(0, 12)} has no text for 1.2.0; the notes are the list of tasks`]);
+    assert.match(fs.readFileSync(fileOf(lines), 'utf8'), /^Delivered since v1\.1\.0:\n- DH-2 Task 2\n/);
+  });
+
+  test('the entry of this version in the change list is the notes, and its links lead somewhere', () => {
+    const p = built();
+    const body = Array.from({ length: 300 }, (_, i) => `- "Quoted" and 'single' \`code ${i}\` in $HOME, see [use](docs/use.md#n${i})`);
+    const list = ['# Changelog', '', '## [1.2.0] - 2026-02-28', '', ...body, '', '## [1.2.0-beta]', '', 'Beta words.', '', '## [1.1.0]', '', 'Older words.', ''];
+    const commit = commitMain(p, 'a change list', { 'CHANGELOG.md': list.join('\n') });
+    fs.writeFileSync(path.join(p.project, 'CHANGELOG.md'), '## [1.2.0]\n\nNot committed.\n');
+    // The remote carries a user name and a token, which no address may repeat.
+    const url = 'https://someone:s3cret@github.com/acme/app.git';
+    git(p.project, 'config', `url.${p.remote}.insteadOf`, url);
+    git(p.project, 'remote', 'set-url', 'origin', url);
+    const lines = ok(p, { commit }), out = lines.join('\n');
+    assert.ok(fileOf(lines), ghOf(lines));
+    const entry = body.join('\n').replaceAll('](docs/', '](https://github.com/acme/app/blob/v1.2.0/docs/');
+    assert.equal(fs.readFileSync(fileOf(lines), 'utf8'), entry);
+    assert.ok(out.includes(entry));
+    assert.doesNotMatch(out, /s3cret|someone/);
+    assert.ok(ghOf(lines).length < 1000);
+    const tasks = lines.findIndex((l) => l.startsWith('not part of the notes'));
+    assert.ok(tasks > lines.indexOf(entry) && lines.indexOf('- DH-2 Task 2') > tasks, out);
+    // Each call writes a file of its own, and the urgent reason opens the notes.
+    const urgent = ok(p, { commit, urgent: 'fixes a data loss' });
+    assert.notEqual(fileOf(urgent), fileOf(lines));
+    assert.equal(fs.readFileSync(fileOf(urgent), 'utf8'), `Urgent: fixes a data loss\n\n${entry}`);
+    // Elsewhere than on GitHub the links stay as written.
+    git(p.project, 'remote', 'set-url', 'origin', p.remote);
+    assert.ok(ok(p, { commit }).join('\n').includes(body.join('\n')));
   });
 
   test('refusals', () => {

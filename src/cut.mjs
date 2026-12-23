@@ -1,17 +1,22 @@
 // hb cut: the commands and release notes that publish a soaked version. It checks the soak, lists the tasks delivered since
 // the previous published version (the newest v<x.y.z> tag on origin) and prints the tag, push and GitHub release commands.
-// It tags, pushes and publishes nothing; its fetches move only origin's remote-tracking refs, as every hb read does. A
-// refusal names every cause and prints no command to run.
+// The notes are the version's entry in CHANGELOG.md at the commit, else that list of tasks; the GitHub command names a file
+// with them in the system's temporary folder. It tags, pushes and publishes nothing; its fetches move only origin's
+// remote-tracking refs, as every hb read does. A refusal names every cause and prints no command to run.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fetchBranch, taskScript } from './archon.mjs';
 import { showState, statePath } from './names.mjs';
 import { readActive, readRelease } from './project.mjs';
-import { holds, quote } from './promote.mjs';
+import { holds } from './promote.mjs';
 import { soak, soakLines } from './soak.mjs';
 import { exists, git, run } from './util.mjs';
+import { versionNotes } from './version-notes.mjs';
 
 const FULL = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/;
 const VERSION = /^v(\d+)\.(\d+)\.(\d+)$/;
-const GITHUB = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]+\/?$/;
+const GITHUB = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/;
 const short = (sha) => String(sha).slice(0, 12);
 const why = (r) => r.stderr.trim() || `git exited ${r.status}`;
 export const NOT_CHECKED = [
@@ -66,6 +71,14 @@ function followingNoTags(fn) {
   try { return fn(); } finally {
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
+}
+
+// Writes the notes to a file of their own in the system's temporary folder; returns its path with forward slashes, which
+// Bash and PowerShell both take on Windows.
+function notesFile(notes) {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-cut-')), 'notes.md');
+  fs.writeFileSync(file, notes);
+  return file.split(path.sep).join('/');
 }
 
 // { ok: true, lines, notes } for a version that can be published, or { ok: false, causes } naming every reason it cannot.
@@ -145,25 +158,32 @@ function cutting(project, { commit, release, since, workFault = [], urgent, now 
     else if (inRange.has(integrated)) delivered.push(task);
   });
 
-  const notes = [
-    ...(urgent !== undefined ? [`Urgent: ${String(urgent).trim()}`, ''] : []),
+  const tasks = [
     `Delivered since ${from.label}:`,
     ...(delivered.length ? delivered.map((t) => `- ${t} ${titles.get(t) ?? '(title not on the ledger)'}`) : ['- no task']),
   ].join('\n');
+  const repository = git(project, 'config', '--get', 'remote.origin.url').stdout.trim().match(GITHUB)?.[1];
+  const changelog = git(project, 'show', `${commit}:CHANGELOG.md`);
+  const entry = changelog.ok ? versionNotes(changelog.stdout, version, repository) : null;
+  const notes = `${urgent !== undefined ? `Urgent: ${String(urgent).trim()}\n\n` : ''}${entry ?? tasks}`;
+  const file = repository && notesFile(notes);
   const commands = [
     `git tag -a ${tag} ${commit} -m ${tag}`,
     `git push origin ${tag}`,
-    ...(GITHUB.test(git(project, 'config', '--get', 'remote.origin.url').stdout.trim()) ? [`gh release create ${tag} --verify-tag --title ${tag} --notes ${quote(notes)}`] : []),
+    // Bash and PowerShell both read either quoted form as written; double quotes only for a path with an apostrophe.
+    ...(file ? [`gh release create ${tag} --verify-tag --title ${tag} --notes-file ${file.includes("'") ? `"${file}"` : `'${file}'`}`] : []),
   ];
   return {
     ok: true,
     notes,
     lines: [
-      `hb cut ${commit}: read only; nothing was tagged, pushed or published`, '',
+      `hb cut ${commit}: read only${file ? `, apart from the notes file ${file}` : ''}; nothing was tagged, pushed or published`, '',
       ...soakLines(soaked),
       ...(soaked.ok ? [] : [`publishing before the soak for the urgent reason given: ${String(urgent).trim()}`]), '',
-      `version ${tag} of release ${id}, notes from ${from.label} (${short(from.commit)}) to ${short(commit)}:`, '', notes, '',
-      ...(unreadable.length ? [`warning: not in the notes, their last verify or direct receipt names no readable integrated commit: ${unreadable.join(', ')}`, ''] : []),
+      ...(changelog.ok && !entry ? [`CHANGELOG.md at ${short(commit)} has no text for ${version}; the notes are the list of tasks`, ''] : []),
+      `version ${tag} of release ${id}, notes from ${entry ? `CHANGELOG.md at ${short(commit)}:` : `${from.label} (${short(from.commit)}) to ${short(commit)}:`}`, '', notes, '',
+      ...(entry ? ['not part of the notes, for comparison:', ...tasks.split('\n'), ''] : []),
+      ...(unreadable.length ? [`warning: not in the list of tasks, their last verify or direct receipt names no readable integrated commit: ${unreadable.join(', ')}`, ''] : []),
       "on the owner's current instruction to publish, run:",
       ...commands, '',
       'not checked here; the coordinator does these before publishing:',

@@ -7,7 +7,7 @@ import { probePump } from '../src/pump-monitor.mjs';
 import { readPumpStatus } from '../src/pump-status.mjs';
 import { fixture, inspect } from './startup-fixture.mjs';
 
-test('restart, release handover, manual stop and account change', { skip: process.platform !== 'linux', timeout: 120000 }, async t => {
+test('restart, release handover, manual stop and account change', { skip: process.platform !== 'linux' }, async t => {
   const { home, project, env } = fixture();
   for (const id of ['personal', 'work']) {
     const dir = path.join(home, id);

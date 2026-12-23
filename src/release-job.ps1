@@ -152,6 +152,8 @@ public static class ReleaseJob {
 if ($request.deadline) {
     $result = [ReleaseJob]::Run(($request.args -join ' '), 0, $request.deadline, $request.ready)
     if ($result -eq '0') { exit 0 }
+    # The time ran out, whether or not the job was seen to end; cli-origin.mjs reads this code.
+    if ($result -in 'timeout', 'unresolved') { exit 124 }
     exit 1
 }
 $result = [ReleaseJob]::Run($request.command, $request.limit, 0, $null)

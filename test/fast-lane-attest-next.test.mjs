@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixtures, task, tmp, writeJsonFile, commitOnTaskBranch } from './backlog-helpers.mjs';
+import { DEAD_PID } from './dead-pid.mjs';
 import { statePath } from '../components/backlog/lib/names.mjs';
 import { pumpLanding } from '../components/backlog/lib/pump-landing.mjs';
 
@@ -41,7 +41,6 @@ function attest(project) {
 }
 
 const live = { schema: 1, pid: process.pid, land: true, endedReason: null };
-const endedPid = () => spawnSync(process.execPath, ['-e', ''], { windowsHide: true }).pid;
 
 test('with a landing pump running the attest says the pump lands the task, names no hb deliver step, and --json has next "pump"', () => {
   const project = reviewedFastLaneTask();
@@ -56,7 +55,7 @@ test('with a landing pump running the attest says the pump lands the task, names
 for (const [name, status] of [
   ['no status file', null],
   ['a status with land false', { ...live, land: false }],
-  ['a status whose process has ended', { ...live, pid: endedPid() }],
+  ['a status whose process has ended', { ...live, pid: DEAD_PID }],
 ]) {
   test(`with ${name} the attest says continue with hb deliver, and --json has next "deliver"`, () => {
     const project = reviewedFastLaneTask();

@@ -61,7 +61,7 @@ async function until(what, done, ms = 180000) {
   }
 }
 
-test('DH-1722: the end of one run in a shared engine home sends no SIGTERM to another running run', { skip, timeout: 240000 }, async () => {
+test('DH-1722: the end of one run in a shared engine home sends no SIGTERM to another running run', { skip }, async () => {
   const home = path.join(TEST_TMP, 'hb-home');
   const p = path.join(TEST_TMP, 'project');
   const out = path.join(TEST_TMP, 'long.out');

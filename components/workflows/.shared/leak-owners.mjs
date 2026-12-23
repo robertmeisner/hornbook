@@ -1,4 +1,5 @@
-// The leak attribution of the suite's process-leak guard (DH-1000, DH-1810): which test files a failed guard entry blames.
+// What a failed check's results list proves: the leak attribution of the suite's process-leak guard (DH-1000, DH-1810), which
+// names the test files a failed guard entry blames, and whether the list can stand for the whole failure (DH-2676).
 // Shipped byte-identical in components/backlog/lib/ (hb lane check and the integrate host check) and components/workflows/.shared/
 // (the build's checks gate), so the lane and the build keep one rule. Node built-ins only.
 import fs from 'node:fs';
@@ -50,4 +51,23 @@ export function leakOwners(log, cwd, results) {
   const summary = summaries.length > 1 ? summaries.at(-1) : '';
   if (/^leaked Node process from /m.test(summary || plain)) return { descendant: true, owners: [], rejected: new Set(), complete: false };
   return { descendant: false, ...directLeakOwners(summary, cwd, results) };
+}
+
+// The plan a check command may write beside its results list: the names of the tests it means to run.
+export const planOf = (results) => `${results}.expected`;
+
+// Why the failed entries of a failed check's results `list` (null when it has none) cannot be the whole reason for the failure,
+// as { killed, reason }; null when they can. Such a check never counts as passed, whatever its failed files do alone (DH-2676).
+export function partialFailure(exitCode, results, list) {
+  if (exitCode >= 128) return { killed: true, reason: `the check was killed (exit code ${exitCode}), so its results list may lack failures` };
+  if (!list) return null;
+  let plan;
+  try { plan = JSON.parse(fs.readFileSync(planOf(results), 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; }
+  if (!Array.isArray(plan) || !plan.length || plan.some((id) => typeof id !== 'string' || !id.trim()) || new Set(plan).size !== plan.length) {
+    return { killed: false, reason: `the check's plan ${path.basename(planOf(results))} is not a nonempty JSON array of unique names` };
+  }
+  const listed = new Set(list.map((x) => x.id)), missing = plan.filter((id) => !listed.has(id));
+  if (!missing.length) return null;
+  const names = missing.slice(0, 5).map((id) => id.replace(/\r?\n/g, '\\n')).join(', ');
+  return { killed: false, reason: `${missing.length} planned test${missing.length === 1 ? ' has' : 's have'} no result: ${names}${missing.length > 5 ? ` and ${missing.length - 5} more` : ''}` };
 }

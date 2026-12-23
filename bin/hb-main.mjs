@@ -1,10 +1,3 @@
-import { adoptBacklog, applyNext, applyProject, printApply, syncNext } from '../src/apply.mjs';
-import { bench } from '../src/bench.mjs';
-import { replaySetText, selectReplaySet } from '../src/bench-replay-select.mjs';
-import { gradeAttempt, gradeText, validateSet, validateText } from '../src/bench-replay-grade.mjs';
-import { replayRun, replayRunText } from '../src/bench-replay-run.mjs';
-import { replayPlan, replayPlanText } from '../src/bench-replay-plan.mjs';
-import { replayReport } from '../src/bench-replay-report.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,7 +5,6 @@ import { createHash } from 'node:crypto';
 import { ACTIVE, activeRelease, allRunsJson, answerRun, archonEnv, archonJson, checkRun, checkTimingLine, groomCheckLine, groomRunTarget, installTools, positionalTaskHint, preflightReport, proposalRouteLine, recordedFullMessage, refuseObsoleteWorkflow, retireSettledRun, reviewContract, TERMINAL_RUN, runArtifacts, runArtifactsOf, runHomeFor, staleReport, taskScript, untilStarted, updateCostRecord, waitCommand, waitRun } from '../src/archon.mjs';
 import { journalLines, operatorStopResult, operatorStops, runBillings, settledRunLine, storedRunVerdict, withRecordLock } from '../src/archon.mjs';
 import { quotaLine } from '../src/quota-stop.mjs';
-import { openUi } from '../src/ui.mjs';
 import { readHostLoad } from '../src/host-load.mjs';
 import { readPump } from '../src/ui-pump.mjs';
 import { inspectCommand } from '../src/ui-inspect.mjs';
@@ -49,33 +41,25 @@ import { stepTable } from '../src/costs.mjs';
 import { report, formatReport } from '../src/runs.mjs';
 import { replayRuns, replayText } from '../src/replay.mjs';
 import { ablationItems, ablationListText, ablationPlanText, ablationReport, ablationText, writeVariants } from '../src/ablation.mjs';
-import { compareReport, formatChange, parseChange } from '../src/metrics-compare.mjs';
-import { formatView, parseView, viewReport } from '../src/metrics-cohorts.mjs';
 import { readLedgerHistory } from '../components/backlog/lib/flow-history.mjs';
 import { flowPerTask, formatFlowPerTask } from '../src/metrics-flow.mjs';
-import { formatMetrics, iso, metricsReport, metricWindows, NS_PER_MS, readMetricActivations, readMetricSources, timestamp } from '../src/metrics.mjs';
-import { formatProfile, formatSince, profileSince, profileTask } from '../src/profile.mjs';
-import { formatShape, shapeReport } from '../src/shape.mjs';
 import { buildRelease, builderIdentity, builderRoot, dryRunBuild, recoverRelease, versionLine } from '../src/build.mjs';
 import { startEnv } from '../src/identity.mjs';
+import { hbOrigin, originLine } from '../src/cli-origin.mjs';
 import { refuseShared } from '../src/source-release.mjs';
 import { installRefTools, platformLine } from '../src/tools.mjs';
-import { addComponent, hasUnmanagedOriginPushTarget, initProject, localBareOriginFolders, modelsLine, newProjectLimitsLine, setComponent } from '../src/edit.mjs';
 import { activationLimitsLine, capsLine, releaseLimits, stopNext, stopNotice } from '../src/limits.mjs';
 import { modelPlanLines } from '../src/start-models.mjs';
 import { savePreview } from '../src/clean-preview.mjs';
 import { cleanPlan, cleanRemove, formatClean, retireRun } from '../src/clean.mjs';
 import { archiveRecords, formatRecords, publicRuns, recordsPlan } from '../src/records-archive.mjs';
-import { agentAuth, checkForceTaken, doctor, hbOrigin, nextSteps, originLine, printDoctor, printNextSteps } from '../src/doctor.mjs';
 import { noteWarnings } from '../src/doctor-warnings.mjs';
-import { initNextSteps } from '../src/init-next-steps.mjs';
 import { diffReleases, printDiff } from '../src/diff.mjs';
 import { extractRoute } from '../src/extract.mjs';
 import { extractIntoRoute } from '../src/extract-into.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { activate, install, readActive, readRelease, releasePath, rollback, syncLocal, uninstall, verify } from '../src/project.mjs';
-import { apply as applyAll, format as formatAll, plan as planAll } from '../src/uninstall-all.mjs';
 import { readGuide } from '../src/guide.mjs';
 import { hostPath, hostRelease, importHost, recoveryBinding, releaseFacts, releaseTools, retainedToolsRefusal, verifyHost } from '../src/host.mjs';
 import { MODELS_FILE } from '../src/models.mjs';
@@ -86,17 +70,12 @@ import { createContext, printRecord, probeAfterUpgrade, probeExit, registry, run
 import { readQueue } from '../src/suggestions.mjs';
 import { intakeGithub } from '../src/intake.mjs';
 import { retroFile, retroList, retroText } from '../src/retro-file.mjs';
-import { optimiseReview, reviewText } from '../src/optimise-review.mjs';
-import { calibrate, calibrateText } from '../src/judge.mjs';
 import { acceptanceLookup, acceptanceOutput } from '../src/acceptance-checks.mjs';
-import { trustReport } from '../src/trust.mjs';
 import { report as buildReport, render as renderReport, flowOf, flowText } from '../src/report.mjs';
 import { manifestName, manifestPath, statePath, stateRel, currentWorkflow, workflowFile } from '../src/names.mjs';
 import { economyOptions } from '../src/pump-economy.mjs';
 import { exists, run } from '../src/util.mjs';
 import { closeCommittedMemo, openCommittedMemo } from '../src/committed-state.mjs';
-import { formatRelease, release as releaseProject } from '../src/release.mjs';
-import { formatUpgrade, updateReport, upgrade, upgradeExitCode } from '../src/upgrade.mjs';
 import { validateRelease } from '../src/validate.mjs';
 import { validateDomain } from '../src/domain-validate.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
@@ -510,88 +489,103 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
 
   let recovery = null;
 
+  // A handler loads the large parts only it uses before it does any work, so an hb update during a long command does not
+  // mix two versions (DH-2789).
   const commands = {
     host() {
       if (args.length !== 1 || args[0] !== 'import') throw new Error('usage: hb host import [--path source] [--check run-id]');
       const { builder } = opts.check ? hostForRun(opts.check).bound : hostRelease(project);
       show({ host: importHost(path.resolve(opts.path ?? builderRoot), builder) });
     },
-    metrics: () => withLocalGit(() => {
-      if (args.length || Object.keys(opts).some(key => !['since', 'until', 'by', 'project', 'json', 'change', 'window-days', 'view', 'step', 'class', 'model'].includes(key))) throw new Error(`usage: ${HELP.metrics}`);
-      const spec = parseView(opts);
-      const named = opts.change !== undefined;
-      if (!named && opts['window-days'] !== undefined) throw new Error('--window-days needs --change');
-      if (named && (opts.since !== undefined || opts.until !== undefined)) throw new Error('--change cannot be combined with --since or --until');
-      if (named && opts.by !== undefined && !['day', 'week', 'release'].includes(opts.by)) throw new Error('--by must be day, week or release');
-      const change = named ? parseChange(opts.change, opts['window-days']) : null;
-      const windows = named ? null : metricWindows(opts, invocationStarted);
-      const projects = new Map();
-      let me;
-      const identity = () => me ??= thisHb({ writeCache: false });
-      guardStagedGitContext();
-      for (const dir of namedProjects.length ? namedProjects : ['.']) {
-        let checkout;
-        try {
-          if (!dir) throw new Error();
-          checkout = fs.realpathSync.native(dir);
-          if (!fs.statSync(checkout).isDirectory()) throw new Error();
-        } catch { throw new Error(`invalid project directory ${JSON.stringify(dir)}`); }
-        if (projects.has(checkout)) continue;
-        guardProject(checkout);
-        if (noHarnessProject(checkout) && !exists(statePath(checkout, 'runs.jsonl'))) {
-          throw new Error(`no Hornbook project or retained run journal in ${JSON.stringify(checkout)}`);
+    async metrics() {
+      // Loaded before withLocalGit, which puts the environment back as soon as its action awaits.
+      const { compareReport, formatChange, parseChange } = await import('../src/metrics-compare.mjs');
+      const { formatView, parseView, viewReport } = await import('../src/metrics-cohorts.mjs');
+      const { formatMetrics, iso, metricsReport, metricWindows, readMetricActivations, readMetricSources } = await import('../src/metrics.mjs');
+      return withLocalGit(() => {
+        if (args.length || Object.keys(opts).some(key => !['since', 'until', 'by', 'project', 'json', 'change', 'window-days', 'view', 'step', 'class', 'model'].includes(key))) throw new Error(`usage: ${HELP.metrics}`);
+        const spec = parseView(opts);
+        const named = opts.change !== undefined;
+        if (!named && opts['window-days'] !== undefined) throw new Error('--window-days needs --change');
+        if (named && (opts.since !== undefined || opts.until !== undefined)) throw new Error('--change cannot be combined with --since or --until');
+        if (named && opts.by !== undefined && !['day', 'week', 'release'].includes(opts.by)) throw new Error('--by must be day, week or release');
+        const change = named ? parseChange(opts.change, opts['window-days']) : null;
+        const windows = named ? null : metricWindows(opts, invocationStarted);
+        const projects = new Map();
+        let me;
+        const identity = () => me ??= thisHb({ writeCache: false });
+        guardStagedGitContext();
+        for (const dir of namedProjects.length ? namedProjects : ['.']) {
+          let checkout;
+          try {
+            if (!dir) throw new Error();
+            checkout = fs.realpathSync.native(dir);
+            if (!fs.statSync(checkout).isDirectory()) throw new Error();
+          } catch { throw new Error(`invalid project directory ${JSON.stringify(dir)}`); }
+          if (projects.has(checkout)) continue;
+          guardProject(checkout);
+          if (noHarnessProject(checkout) && !exists(statePath(checkout, 'runs.jsonl'))) {
+            throw new Error(`no Hornbook project or retained run journal in ${JSON.stringify(checkout)}`);
+          }
+          const activation = readMetricActivations(checkout);
+          localOrientationGate(checkout, cmd, args, opts, process.argv.slice(2), false, { active: activation.active, identity });
+          guardStagedWorkflow(checkout, cmd);
+          projects.set(checkout, activation);
         }
-        const activation = readMetricActivations(checkout);
-        localOrientationGate(checkout, cmd, args, opts, process.argv.slice(2), false, { active: activation.active, identity });
-        guardStagedWorkflow(checkout, cmd);
-        projects.set(checkout, activation);
-      }
-      // Wait for piped output before the executable exits. hb.mjs handles stdout errors.
-      const print = (result, format) => new Promise(resolve => {
-        const text = opts.json ? JSON.stringify(result, null, 2) : format(result);
-        process.stdout.write(text + '\n', resolve);
-      });
-      if (named) {
-        const result = compareReport([...projects].map(([project, activation]) => ({ project, activation })), change, opts.by, invocationStarted);
-        return print(result, formatChange);
-      }
-      // DH-1331: include older builds for completions in either report window; progress goes to stderr, never stdout.
-      const since = windows.previous[0];
-      const progress = (read, total) => {
-        if (!read) console.error(`hb metrics: reading ${total} runs finished since ${iso(since)}`);
-        else if (read % 100 === 0) console.error(`hb metrics: read ${read} of ${total} runs`);
-      };
-      const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation, { since, progress, until: spec ? undefined : windows.current[1] }) }));
-      if (spec) {
-        const result = viewReport(sources, windows, spec);
-        return print(result, formatView);
-      }
-      const result = metricsReport(sources, windows, opts.by);
-      return print(result, formatMetrics);
-    }, true),
-    profile: () => withLocalGit(() => {
-      if (Object.keys(opts).some((key) => !['since', 'project', 'json'].includes(key)) || namedProjects.length > 1
-        || args.length !== (opts.since === undefined ? 1 : 0)) throw new Error(`usage: ${HELP.profile}`);
-      const since = opts.since === undefined ? null : timestamp(opts.since);
-      if (opts.since !== undefined && since === null) throw new Error('--since must be a UTC date or an ISO timestamp with a zone and up to nine fractional digits');
-      guardStagedGitContext();
-      guardProject(project);
-      if (noHarnessProject(project) && !exists(statePath(project, 'runs.jsonl'))) throw new Error(`no Hornbook project or retained run journal in ${JSON.stringify(project)}`);
-      const activation = readMetricActivations(project);
-      localOrientationGate(project, cmd, args, opts, process.argv.slice(2), false, { active: activation.active, identity: () => thisHb({ writeCache: false }) });
-      guardStagedWorkflow(project, cmd);
-      const sources = readMetricSources(project, activation);
-      const now = BigInt(invocationStarted) * NS_PER_MS;
-      const result = since === null ? profileTask(sources, args[0], now) : profileSince(sources, since, now);
-      if (opts.json) show(result);
-      else console.log(since === null ? formatProfile(result) : formatSince(result));
-    }, true),
-    shape: () => withLocalGit(() => {
-      if (args.length || Object.keys(opts).some((key) => key !== 'project')) throw new Error(`usage: ${HELP.shape}`);
-      // Progress goes to stderr, as hb metrics writes it: 30 days of run records can take minutes to read.
-      const progress = (read, total) => { if (!read) console.error(`hb shape: reading ${total} runs of the last 30 days`); else if (read % 100 === 0) console.error(`hb shape: read ${read} of ${total} runs`); };
-      console.log(formatShape(shapeReport(project, { now: invocationStarted, progress })));
-    }, true),
+        // Wait for piped output before the executable exits. hb.mjs handles stdout errors.
+        const print = (result, format) => new Promise(resolve => {
+          const text = opts.json ? JSON.stringify(result, null, 2) : format(result);
+          process.stdout.write(text + '\n', resolve);
+        });
+        if (named) {
+          const result = compareReport([...projects].map(([project, activation]) => ({ project, activation })), change, opts.by, invocationStarted);
+          return print(result, formatChange);
+        }
+        // DH-1331: include older builds for completions in either report window; progress goes to stderr, never stdout.
+        const since = windows.previous[0];
+        const progress = (read, total) => {
+          if (!read) console.error(`hb metrics: reading ${total} runs finished since ${iso(since)}`);
+          else if (read % 100 === 0) console.error(`hb metrics: read ${read} of ${total} runs`);
+        };
+        const sources = [...projects].map(([project, activation]) => ({ project, sources: readMetricSources(project, activation, { since, progress, until: spec ? undefined : windows.current[1] }) }));
+        if (spec) {
+          const result = viewReport(sources, windows, spec);
+          return print(result, formatView);
+        }
+        const result = metricsReport(sources, windows, opts.by);
+        return print(result, formatMetrics);
+      }, true);
+    },
+    async profile() {
+      const { formatProfile, formatSince, profileSince, profileTask } = await import('../src/profile.mjs');
+      const { NS_PER_MS, readMetricActivations, readMetricSources, timestamp } = await import('../src/metrics.mjs');
+      return withLocalGit(() => {
+        if (Object.keys(opts).some((key) => !['since', 'project', 'json'].includes(key)) || namedProjects.length > 1
+          || args.length !== (opts.since === undefined ? 1 : 0)) throw new Error(`usage: ${HELP.profile}`);
+        const since = opts.since === undefined ? null : timestamp(opts.since);
+        if (opts.since !== undefined && since === null) throw new Error('--since must be a UTC date or an ISO timestamp with a zone and up to nine fractional digits');
+        guardStagedGitContext();
+        guardProject(project);
+        if (noHarnessProject(project) && !exists(statePath(project, 'runs.jsonl'))) throw new Error(`no Hornbook project or retained run journal in ${JSON.stringify(project)}`);
+        const activation = readMetricActivations(project);
+        localOrientationGate(project, cmd, args, opts, process.argv.slice(2), false, { active: activation.active, identity: () => thisHb({ writeCache: false }) });
+        guardStagedWorkflow(project, cmd);
+        const sources = readMetricSources(project, activation);
+        const now = BigInt(invocationStarted) * NS_PER_MS;
+        const result = since === null ? profileTask(sources, args[0], now) : profileSince(sources, since, now);
+        if (opts.json) show(result);
+        else console.log(since === null ? formatProfile(result) : formatSince(result));
+      }, true);
+    },
+    async shape() {
+      const { formatShape, shapeReport } = await import('../src/shape.mjs');
+      return withLocalGit(() => {
+        if (args.length || Object.keys(opts).some((key) => key !== 'project')) throw new Error(`usage: ${HELP.shape}`);
+        // Progress goes to stderr, as hb metrics writes it: 30 days of run records can take minutes to read.
+        const progress = (read, total) => { if (!read) console.error(`hb shape: reading ${total} runs of the last 30 days`); else if (read % 100 === 0) console.error(`hb shape: read ${read} of ${total} runs`); };
+        console.log(formatShape(shapeReport(project, { now: invocationStarted, progress })));
+      }, true);
+    },
     runs: () => {
       if (args.length === 1 && args[0] === 'recent') {
         if (opts.limit !== undefined && !/^[1-9]\d*$/.test(opts.limit)) throw new Error(`--limit needs a positive whole number, not "${opts.limit}"`);
@@ -623,7 +617,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const r = ablationReport({ full: opts.full, variants: opts.variants, arm: opts.arm });
       return opts.json ? show(r) : console.log(ablationText(r));
     },
-    init: () => {
+    async init() {
+      const { hasUnmanagedOriginPushTarget, initProject, localBareOriginFolders, modelsLine, newProjectLimitsLine } = await import('../src/edit.mjs');
+      const { nextSteps, printNextSteps } = await import('../src/doctor.mjs');
+      const { initNextSteps } = await import('../src/init-next-steps.mjs');
       const result = initProject(project, { localRemote: opts['local-remote'], as: opts.as });
       const { items, note } = nextSteps(project, { manifestOnly: true });
       // A validated private route gets its setup steps; the default route keeps the warning about a public origin.
@@ -664,6 +661,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       console.log(r.text);
     },
     async apply() {
+      const { applyNext, applyProject, printApply } = await import('../src/apply.mjs');
+      const { printNextSteps } = await import('../src/doctor.mjs');
       refuseShared(project, 'apply', retryArgs());
       const result = await applyProject(project, { force: opts.force, actor: opts.as, ignoreUnreadableRuns: unreadOk });
       const write = opts.json ? toStderr : (line) => console.log(line);
@@ -682,6 +681,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       show({ release: b.id, dir: b.dir, unchanged: b.unchanged, modelSource: b.modelSource, sessionFallbacks: b.sessionFallbacks, lockDiff: b.diff });
     },
     async upgrade() {
+      const { formatUpgrade, upgrade, upgradeExitCode } = await import('../src/upgrade.mjs');
       refuseShared(project, 'upgrade', retryArgs());
       const acceptReplay = opts['accept-replay'] !== undefined || opts.reason !== undefined ? { fingerprint: opts['accept-replay'], reason: opts.reason } : null;
       const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked, ignoreUnreadableRuns: unreadOk, actor: opts.as ?? process.env.HB_ACTOR, acceptReplay });
@@ -697,6 +697,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       for (const result of results) printRecord(result, print);
     },
     async release() {
+      const { formatRelease, release: releaseProject } = await import('../src/release.mjs');
       refuseShared(project, 'release', retryArgs());
       // The shared parser accepts these for other commands; ignored here, --no-activate would still release and push.
       if (args.length) throw new Error('hb release takes no arguments; nothing written');
@@ -707,6 +708,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (failed) process.exitCode = 1;
     },
     async update() {
+      const { updateReport } = await import('../src/upgrade.mjs');
       show(await updateReport(project, { only: args }));
     },
     diff() {
@@ -733,9 +735,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     install: () => { show(install(project, path.resolve(args[0]), { activateNow: !opts['no-activate'], force: opts.force, ignoreUnreadableRuns: unreadOk })); if (!opts['no-activate']) afterActivation(toStderr); },
     activate: () => { show(activate(project, args[0], { force: opts.force, ignoreUnreadableRuns: unreadOk })); afterActivation(toStderr); },
     rollback: () => { show(rollback(project, { to: opts.to, force: opts.force, ignoreUnreadableRuns: unreadOk })); toStderr(`Rollback changes active state and release-owned files, including ${stateRel(project, '.gitignore')}; the manifest and the lock remain as they were. Inspect git status and git diff, including your edits, before deciding what to keep.`); afterActivation(toStderr); },
-    uninstall() {
+    async uninstall() {
       if (opts.yes && !opts.all) throw new Error('--yes goes with --all: hb uninstall --all lists what it would remove, hb uninstall --all --yes removes it; nothing was changed');
       if (opts.all) {
+        const { apply: applyAll, format: formatAll, plan: planAll } = await import('../src/uninstall-all.mjs');
         const p = planAll(project);
         console.log(formatAll(p));
         if (!opts.yes) return;
@@ -749,6 +752,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     async doctor() {
       // Read only: the lines to append to AGENTS.md, and nothing else, so they can be redirected into the file.
       if (opts.pointer) return console.log(POINTER_LINES.join('\n'));
+      const { checkForceTaken, doctor, printDoctor } = await import('../src/doctor.mjs');
       let recovery;
       try { if (await recoverRelease(project)) recovery = 'active release rebuilt successfully'; }
       catch (err) { recovery = `active release rebuild failed: ${err.message}`; }
@@ -764,7 +768,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     },
     // Read only: the trust steps a person takes in each named project folder, and the Claude config folder they apply to.
     // It prints them and performs none: no prompt, no setting, no process.
-    trust() {
+    async trust() {
+      const { trustReport } = await import('../src/trust.mjs');
       const { text, refused } = trustReport(args);
       if (text) console.log(text);
       for (const { folder, reason } of refused) console.error(`hb: ${folder} ${reason}`);
@@ -824,7 +829,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       } else if (sub === 'prune' && !rest.length) storePrune(project, { yes: !!opts.yes, print: (line) => console.log(line) });
       else throw new Error(`usage: ${HELP.store}`);
     },
-    bench() {
+    async bench() {
+      const { bench } = await import('../src/bench.mjs');
       const result = bench(project, {
         dataset: opts.dataset, datasetFile: opts['dataset-file'], instances: opts.instances, sample: opts.sample,
         resume: opts.resume, batch: opts.batch, seed: opts.seed,
@@ -832,7 +838,12 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       });
       console.log(result.report);
     },
-    'bench-replay'() {
+    async 'bench-replay'() {
+      const { replaySetText, selectReplaySet } = await import('../src/bench-replay-select.mjs');
+      const { gradeAttempt, gradeText, validateSet, validateText } = await import('../src/bench-replay-grade.mjs');
+      const { replayRun, replayRunText } = await import('../src/bench-replay-run.mjs');
+      const { replayPlan, replayPlanText } = await import('../src/bench-replay-plan.mjs');
+      const { replayReport } = await import('../src/bench-replay-report.mjs');
       if (args.length !== 1 || !['select', 'validate', 'grade', 'run', 'report'].includes(args[0]) || (opts.plan && args[0] !== 'run')) throw new Error(`usage: ${HELP['bench-replay']}`);
       if (args[0] === 'report') {
         const { text, ...r } = replayReport({ work: opts.work });
@@ -908,6 +919,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       show(opts.ref === undefined ? await installTools(project) : await installRefTools(project, opts.ref, { release: activeRelease(project) }));
     },
     async sync() {
+      const { adoptBacklog, syncNext } = await import('../src/apply.mjs');
       await recoverRelease(project);
       const tools = await installTools(project);
       const backlog = adoptBacklog(project);
@@ -950,13 +962,15 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       if (r.kind === 'bug') toStderr(`next: offer ${r.task} to a person in chat; file the GitHub issue only on their approval and record the link and their words in ${r.task}`);
     },
     // The optimisation log's due entries measured and settled, and a new drop's action filed (DH-1742).
-    optimise() {
+    async optimise() {
+      const { optimiseReview, reviewText } = await import('../src/optimise-review.mjs');
       if (args.length !== 1 || args[0] !== 'review') throw Object.assign(new Error(`usage: ${HELP.optimise}`), { exitCode: 2 });
       const r = optimiseReview(project, { actor: opts.as ?? process.env.HB_ACTOR });
       if (opts.json) show(r); else console.log(reviewText(r));
     },
     // The judge's agreement trial (DH-1975): judge runs on accepted tasks of known outcome; never a gate, no ledger write.
     async judge() {
+      const { calibrate, calibrateText } = await import('../src/judge.mjs');
       if (args.length !== 1 || args[0] !== 'calibrate') throw Object.assign(new Error(`usage: ${HELP.judge}`), { exitCode: 2 });
       const r = await calibrate(project, { count: opts.count, profile: opts.profile, sameModel: Boolean(opts['same-model']), actor: opts.as ?? process.env.HB_ACTOR }, { print: toStderr });
       if (opts.json) show(r); else console.log(calibrateText(r));
@@ -973,7 +987,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const rows = projectsList();
       if (opts.json) show({ projects: rows }); else console.log(projectsText(rows));
     },
-    component() {
+    async component() {
+      const { addComponent, setComponent } = await import('../src/edit.mjs');
       const [sub, id, ...rest] = args;
       if (sub === 'add') addComponent(project, id, rest[0], { git: opts.git, local: opts.local, path: opts.path });
       else if (sub === 'remove') setComponent(project, id, null);
@@ -1217,6 +1232,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       // A groom named by a plain word launches as its --task groom, the rest of the message its notes (DH-2251).
       const target = groomRunTarget(args[0], opts.task, fileMessage ?? args.slice(1).join(' '));
       if (opts.preflight) {
+        const { agentAuth } = await import('../src/doctor.mjs');
         // Read only: the release's rendered workflows and shipped estimate, the injected sign-in probe and the same
         // launch checks a real run makes. No Archon process, run record or model call is started here. A release folder
         // missing from this checkout (a worktree holds tracked files only) is rebuilt locally, as a run would rebuild it.
@@ -1432,6 +1448,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       process.stdout.write(readGuide(found.dir));
     },
     async ui() {
+      const { openUi } = await import('../src/ui.mjs');
       // DH-1599: the restart facts let the page's Restart dashboard button replace this process with the same hb program.
       const restart = { execve: process.execve, execPath: process.execPath, execArgv: process.execArgv, entry: process.argv[1] };
       process.exitCode = await openUi(namedProjects, { port: opts.port === undefined ? 3090 : Number(opts.port), legacyConsole: Boolean(opts['legacy-console']), restart, startWaitMs: 1000, hostLoad: readHostLoad, pump: readPump });

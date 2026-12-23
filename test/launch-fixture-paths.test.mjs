@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join, posix, win32 } from 'node:path';
 import fs from 'node:fs';
 import { TEST_TMP } from './temp-root.mjs';
-import { launchMarkers, onMarker } from './launch-fixture.mjs';
+import { fixture, launchMarkers, onMarker } from './launch-fixture.mjs';
 
 for (const [platform, root] of [[posix, '/scratch space'], [win32, 'C:/scratch space']]) {
   for (const [marker, target, unrelated] of [
@@ -85,3 +85,20 @@ for (const outcome of ['immediate', 'notification', 'recheck', 'cancel', 'final 
     assert.equal(missing.mock.callCount(), outcome === 'missing' ? 1 : 0);
   });
 }
+
+test('a slow launch is waited for while its launcher still runs', async t => {
+  const { start, mark } = fixture(t, 0);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const run = start(1, undefined, { env: { STOP_BEFORE: '1' } });
+  const reached = run.reached('stop');
+  t.mock.timers.tick(299000); // Just under the five minutes hb gives a launch.
+  t.mock.timers.reset(); // The cleanup's waits need the real clock.
+  try { await reached; } finally { mark('resume'); }
+});
+
+test('a launcher that ended without the marker fails at once with its own output', async t => {
+  const { start } = fixture(t, 0);
+  t.mock.timers.enable({ apis: ['setTimeout'] }); // No limit can pass, so only the launcher's end settles the wait.
+  await assert.rejects(start(99).reached('stop'), /DH-99/);
+  t.mock.timers.reset();
+});

@@ -5,11 +5,20 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git, makeProject } from './backlog-helpers.mjs';
+import { appWorktrees, recentFirst } from '../src/app-worktrees.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 
 process.env.HB_FETCH_WINDOW = '0';
 const archon = { runs: () => ({ runs: [] }), get: () => ({}) };
 const merge = (dir) => `git -C "${dir}" merge --ff-only origin/main`;
+
+// The brief with its worktrees read again without a tight time limit, so a busy machine still learns their changes.
+function patientBrief() {
+  const result = brief(p.project, { fetch: false, archon });
+  const apps = recentFirst(appWorktrees(p.project, { statusMs: 60000, statusTotalMs: 240000 }));
+  assert.deepEqual(result.appWorktrees.entries.map((e) => e.path), apps.entries.map((e) => e.path), 'brief lists the same copies in the same order');
+  return { ...result, appWorktrees: apps };
+}
 
 let p;
 before(() => {
@@ -25,7 +34,7 @@ before(() => {
 });
 
 test('one worktree behind keeps its row', () => {
-  const result = brief(p.project, { fetch: false, archon });
+  const result = patientBrief();
   const [entry] = result.appWorktrees.entries;
   assert.equal(result.appWorktrees.entries.length, 1);
   assert.ok(entry.line.includes(merge(entry.path)), entry.line);
@@ -40,7 +49,7 @@ test('five worktrees behind fold into one line, the most recently changed first'
     const index = path.resolve(dir, git(dir, 'rev-parse', '--git-path', 'index'));
     fs.utimesSync(index, times[path.basename(dir)], times[path.basename(dir)]);
   }
-  const result = brief(p.project, { fetch: false, archon });
+  const result = patientBrief();
   assert.equal(result.appWorktrees.entries.length, 5);
   const [first, second] = briefText(result).split('\n');
   const recent = ['w3', 'w1', 'w5'].map((name) => {

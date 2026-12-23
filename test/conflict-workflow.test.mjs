@@ -20,11 +20,12 @@ const ID = { name: 't', email: 't@t' };
 // The afterFix check fails, naming the file, only on a tree whose a.txt or moved.txt holds BROKEN; the quick tier must
 // not be used when an afterFix tier exists, so it always fails. It also fails when out.test.txt exists and does not pin
 // out.txt's text, as a task test pinning exact output does (DH-1508). When .hornbook/suite-fails names a test file, the afterFix
-// check also fails naming that file in its HB_TEST_RESULTS, as a suite with one load-sensitive test does (DH-1510).
+// check also fails naming that file in its HB_TEST_RESULTS, as a suite with one load-sensitive test does (DH-1510),
+// after it wrote .hornbook/suite-plan, when that file exists, as its plan (DH-2676).
 // Each run appends one line to .hornbook/count when that file exists, so a test counts the check's runs (DH-1776).
 const TIERS = JSON.stringify({
   quick: { quick: 'node -e "process.exit(1)"' }, full: { test: 'node -e "process.exit(1)"' },
-  afterFix: { changed: `node -e "const fs=require('fs');if(fs.existsSync('.hornbook/count'))fs.appendFileSync('.hornbook/count','run\\n');const b=['a.txt','moved.txt'].filter(f=>{try{return /BROKEN/.test(fs.readFileSync(f,'utf8'))}catch{return false}});if(b.length){console.error('BROKEN in '+b);process.exit(1)}try{if(fs.readFileSync('out.test.txt','utf8')!==fs.readFileSync('out.txt','utf8')){console.error('out.test.txt pins another output');process.exit(1)}}catch{}let t;try{t=fs.readFileSync('.hornbook/suite-fails','utf8').trim()}catch{}if(t){fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id:t,status:'failed'}]));console.error('suite fails '+t);process.exit(1)}"` },
+  afterFix: { changed: `node -e "const fs=require('fs');if(fs.existsSync('.hornbook/count'))fs.appendFileSync('.hornbook/count','run\\n');const b=['a.txt','moved.txt'].filter(f=>{try{return /BROKEN/.test(fs.readFileSync(f,'utf8'))}catch{return false}});if(b.length){console.error('BROKEN in '+b);process.exit(1)}try{if(fs.readFileSync('out.test.txt','utf8')!==fs.readFileSync('out.txt','utf8')){console.error('out.test.txt pins another output');process.exit(1)}}catch{}let t;try{t=fs.readFileSync('.hornbook/suite-fails','utf8').trim()}catch{}if(t){try{fs.copyFileSync('.hornbook/suite-plan',process.env.HB_TEST_RESULTS+'.expected')}catch{}fs.writeFileSync(process.env.HB_TEST_RESULTS,JSON.stringify([{id:t,status:'failed'}]));console.error('suite fails '+t);process.exit(1)}"` },
   singleTest: ['node', '{test}'],
 });
 const REF_LOCK = path.join(root, 'components/backlog/lib/ref-lock.mjs');
@@ -342,6 +343,26 @@ test('a check that fails on one file and passes when that file runs alone', () =
   assert.deepEqual(check.loadSensitive.map((x) => x.id), [ALONE]);
   assert.ok(fs.existsSync(check.loadSensitive[0].log));
   assert.equal(typeof check.loadSensitive[0].durationMs, 'number');
+});
+
+test('a planned test without a result keeps the check failed and is named; a plan an earlier round left does not count (DH-2676)', () => {
+  const r = run('DH-2');
+  assert.equal(r.prepare().stdout.trim(), 'clean');
+  failInSuite(r, true);
+  r.write('.hornbook/suite-plan', JSON.stringify([ALONE, 'lost.test.cjs']));
+  const check = r.first();
+  assert.equal(check.status, 0, check.stderr);
+  assert.ok(fs.existsSync(path.join(r.out, 'conflict-build.json')), check.stdout);
+  assert.match(buildOf(r).reason, /check changed failed .*1 planned test has no result: lost\.test\.cjs/);
+  assert.equal(checksOf(r)[0].exitCode, 1);
+  const [plan] = fs.readdirSync(r.out).filter((f) => f.endsWith('.expected'));
+  const later = run('DH-2');
+  assert.equal(later.prepare().stdout.trim(), 'clean');
+  failInSuite(later, true);
+  fs.copyFileSync(path.join(r.out, plan), path.join(later.out, plan));
+  const fin = later.finish();
+  assert.equal(fin.status, 0, fin.stderr + fin.stdout);
+  assert.match(fin.stdout, /recovered changed: /);
 });
 
 test('a file that fails again alone refuses the check, commits nothing and hands off', () => {

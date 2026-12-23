@@ -62,6 +62,19 @@ test('no setup text tells anyone to stage a whole folder', () => {
   assert.deepEqual(found, []);
 });
 
+test('the first setup stops in a subfolder, offers a private remote before hb apply, commits by name and asks before the first AI run', () => {
+  const start = fs.readFileSync(path.join(REPO, 'docs/readme-reference.md'), 'utf8').split('## Start here\n')[1].split('\n## ')[0];
+  const at = (text) => { const i = start.indexOf(text); assert.ok(i >= 0, text); return i; };
+  assert.ok(at('`git rev-parse --show-prefix`') < at('`hb init`'), 'the top folder is checked before hb init');
+  assert.ok(at('`workflowRemote`') < at('- `hb apply --as'), 'the private remote is offered before hb apply');
+  assert.ok(at('git push --set-upstream hb-private') > at('- `hb apply --as'), 'the push of the setup has a private form');
+  assert.ok(!start.includes('git restore --staged'), 'nobody is told to take staged work of the person out of the index');
+  const commits = [...start.matchAll(/`(git commit [^`]*)`/g)].map((m) => m[1]);
+  assert.ok(commits.length >= 3, commits.join(' | '));
+  assert.deepEqual(commits.filter((c) => !/ -- \S| --pathspec-from-file=/.test(c)), [], 'every commit names its files');
+  assert.ok(at('May I start it?') < at('`hb deliver <id>'), 'the person is asked before the first AI run');
+});
+
 test('the guide says a preflight run ends with the hb brief hint', () => {
   assert.ok(!guideDoc.includes('`--preflight` ends with an `unmet:` line'));
   assert.match(guideDoc, /last line is the `hb brief` hint/);

@@ -1,5 +1,5 @@
 // DH-2656: the website goes online only when a person starts its workflow on main, the page passes its own check, and its
-// start message and clone command are the README's.
+// start message and clone command are the README's. It wears the Dark theme of hb ui, for everybody.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -82,4 +82,18 @@ test("the page's start message and clone command are the README's", () => {
   const clone = page.match(/git clone .+/)?.[0];
   assert.ok(clone, 'the page has a clone command');
   assert.equal(quickstart.match(/^git clone .+/m)?.[0], clone);
+});
+
+test("the page's colours have the names and the values of the app's Dark theme, whatever the reader's setting is", () => {
+  const read = (file) => fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+  const tokens = (css) => new Map([...css.matchAll(/(--[\w-]+):\s*([^;}]+)/g)].map(([, name, value]) => [name, value.replace(/,\s+/g, ',').trim()]));
+  const app = tokens(read('src/ui-shell.mjs').match(/^const DARK = '(.*)';$/m)[1]);
+  const block = read('site/style.css').match(/The Dark theme of hb ui([\s\S]*?)\/\* The page's own \*\//);
+  assert.ok(block, 'site/style.css holds the colours of the app\'s Dark theme');
+  const page = tokens(block[1]);
+  assert.ok(page.size > 20, `${page.size} colours of the app stand in site/style.css`);
+  for (const [name, value] of page) assert.equal(value, app.get(name), name);
+  for (const file of ['site/style.css', 'site/index.html', 'site/404.html']) assert.doesNotMatch(read(file), /prefers-color-scheme/, file);
+  const photo = (file) => fs.readFileSync(new URL(`../${file}/trails-dark.webp`, import.meta.url));
+  assert.ok(photo('site/img').equals(photo('src/ui-assets')), 'the photo behind the title is the app\'s');
 });

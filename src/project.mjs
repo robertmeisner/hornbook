@@ -185,6 +185,16 @@ function plan(project, desired, ledger, force, pending, release) {
 
 const sameBytes = (a, b) => fs.readFileSync(a).equals(fs.readFileSync(b));
 
+// Codex (0.177.3) lists skills by name only unless this is off, so an agent cannot see when to load one.
+const SHOW_SKILLS = 'features.omit_skill_descriptions = false # false: agents see when to use each skill, true: names only. Added a [features] table? Run hb sync while this line says false; if it says true, move that choice into the table and delete this line.';
+// hb's own line, wherever it stands: an hb that does not know it leaves it below the block, like a line of the person's.
+const dropShowSkills = (text) => text.replace(/^features\.omit_skill_descriptions = false # false: agents see.*(?:\r?\n|$)/gm, '');
+// Codex does not start on that line next to a features table of the person's own, or next to their own choice for the same key.
+// Only the keys above the first table header and a [features] table can be it: a features entry in a profile is another key.
+const featuresText = (text) => text.split(/^(?=[ \t]*\[)/m).filter((part) => !/^[ \t]*\[(?![ \t]*["']?features["']?[ \t]*\])/.test(part)).join('');
+const ownFeatures = (text) => /^[ \t]*(?:\[[ \t]*["']?features["']?[ \t]*\]|["']?features["']?[ \t]*(?:=|\.[ \t]*["']?omit_skill_descriptions\b))/m.test(featuresText(text));
+const skillsUndecided = (text) => ownFeatures(text) && !/^[^#\n]*omit_skill_descriptions/m.test(featuresText(text));
+
 function applyCodexConfig(project, policy, skipped) {
   const file = path.join(project, '.codex/config.toml');
   const text = exists(file) ? fs.readFileSync(file, 'utf8') : '';
@@ -194,19 +204,20 @@ function applyCodexConfig(project, policy, skipped) {
     return null;
   }
   // Root keys must precede any TOML table, so the block goes first.
-  const block = `${BLOCK_START}\ndeveloper_instructions = ${JSON.stringify(policy)}\n${BLOCK_END}\n`;
+  const block = `${BLOCK_START}\ndeveloper_instructions = ${JSON.stringify(policy)}\n${ownFeatures(body) ? '' : `${SHOW_SKILLS}\n`}${BLOCK_END}\n`;
   if (git(project, 'ls-files', '--error-unmatch', '.codex/config.toml').ok) {
     skipped.push(SKIP_CONFIG_TRACKED);
     return null;
   }
+  if (skillsUndecided(body)) skipped.push(SKIP_FEATURES);
   writeFile(file, block + body);
   setGitExclude(project, '.codex/config.toml', true);
   return { file: '.codex/config.toml', kind: 'toml-block', created: !text };
 }
 
 function stripBlock(text) {
-  return text.replace(/^# >>> (dev-harness|hornbook) \(managed, regenerated on activation\)\r?\n([\s\S]*?)^# <<< \1\r?\n?/gm,
-    (_, name, body) => body.replace(/^[ \t]*developer_instructions[ \t]*=.*(?:\r?\n|$)/gm, ''));
+  return dropShowSkills(text.replace(/^# >>> (dev-harness|hornbook) \(managed, regenerated on activation\)\r?\n([\s\S]*?)^# <<< \1\r?\n?/gm,
+    (_, name, body) => body.replace(/^[ \t]*developer_instructions[ \t]*=.*(?:\r?\n|$)/gm, '')));
 }
 
 // One handler merged into .codex/hooks.json under its event; hb never writes a tracked file (the caller names its skip)
@@ -284,8 +295,9 @@ function revertEntries(project, entries, warnings, skipHook = false) {
     if (skipHook && HOOK_KINDS.has(e.kind)) continue;
     if (!exists(file) || git(project, 'ls-files', '--error-unmatch', e.file).ok) continue;
     if (e.kind === 'toml-block') {
-      const rest = stripBlock(fs.readFileSync(file, 'utf8'));
-      if (/^\s*developer_instructions\s*=/m.test(rest)) continue;
+      const text = fs.readFileSync(file, 'utf8');
+      const rest = stripBlock(text);
+      if (/^\s*developer_instructions\s*=/m.test(rest)) { fs.writeFileSync(file, dropShowSkills(text)); continue; }
       if (rest.trim() || !e.created) fs.writeFileSync(file, rest);
       else fs.rmSync(file);
       setGitExclude(project, e.file, false);
@@ -336,17 +348,21 @@ function hookInvalid(project, events = hookEvents(project)) {
 // release does not know (an entry kind it no longer handles) is replayed as recorded.
 const SKIP_DEV_INSTRUCTIONS = '.codex/config.toml already sets developer_instructions; policy not added';
 const SKIP_CONFIG_TRACKED = '.codex/config.toml is tracked; policy not added';
+const SKIP_FEATURES = '.codex/config.toml already has a features table; omit_skill_descriptions = false not added';
+// Never recorded, because a sync repairs it: read from the file when hb doctor asks.
+const FEATURES_TWICE = '.codex/config.toml has a features table next to hb\'s omit_skill_descriptions line, and Codex does not start on both; run hb sync to repair it';
 const SKIP_HOOK_TRACKED = '.codex/hooks.json is tracked; machine-local RTK hook not added';
 const SKIP_HOOK_JSON = '.codex/hooks.json is invalid JSON; hook not added';
 const SKIP_HOOK_SHAPE = '.codex/hooks.json is invalid JSON or has invalid shape; hook not added';
 const SKIP_COMPONENT_HOOK_TRACKED = '.codex/hooks.json is tracked; component Codex hooks not added';
 export const RTK_SKIP = 'RTK tool not installed; Codex hook not added (run hb tools)';
-const FILE_SKIPS = new Set([SKIP_DEV_INSTRUCTIONS, SKIP_CONFIG_TRACKED, SKIP_HOOK_TRACKED, SKIP_HOOK_JSON, SKIP_HOOK_SHAPE, SKIP_COMPONENT_HOOK_TRACKED]);
+const FILE_SKIPS = new Set([SKIP_DEV_INSTRUCTIONS, SKIP_CONFIG_TRACKED, SKIP_FEATURES, SKIP_HOOK_TRACKED, SKIP_HOOK_JSON, SKIP_HOOK_SHAPE, SKIP_COMPONENT_HOOK_TRACKED]);
 
 // One plain action per skip above; a skip recorded by another release has none and is printed alone.
 const SKIP_ADVICE = new Map([
-  [SKIP_DEV_INSTRUCTIONS, 'Add the hb policy to your developer_instructions yourself, or leave it as it is.'],
-  [SKIP_CONFIG_TRACKED, 'Untrack .codex/config.toml and run hb sync, or add the hb policy to it yourself.'],
+  [SKIP_DEV_INSTRUCTIONS, 'Add the hb policy to your developer_instructions yourself, or leave it as it is. Set omit_skill_descriptions = false under [features] so that Codex shows agents when to use each skill.'],
+  [SKIP_CONFIG_TRACKED, 'Untrack .codex/config.toml and run hb sync, or add the hb policy to it yourself and set omit_skill_descriptions = false under [features] so that Codex shows agents when to use each skill.'],
+  [SKIP_FEATURES, 'Add omit_skill_descriptions = false to that table so that Codex shows agents when to use each skill, or true to keep names only.'],
   [SKIP_HOOK_TRACKED, 'Untrack .codex/hooks.json and run hb sync, or add the RTK hook to it yourself.'],
   [SKIP_HOOK_JSON, 'Repair .codex/hooks.json, then run hb sync.'],
   [SKIP_COMPONENT_HOOK_TRACKED, 'Untrack .codex/hooks.json and run hb sync, or add the component hooks to it yourself.'],
@@ -360,17 +376,21 @@ export const isConfigBlockSkip = (skip) => skip === SKIP_DEV_INSTRUCTIONS || ski
 export function liveSkips(project, release, local = readLocal(project)) {
   const live = new Set();
   const config = path.join(project, '.codex/config.toml');
-  if (exists(config) && /^\s*developer_instructions\s*=/m.test(stripBlock(fs.readFileSync(config, 'utf8')))) live.add(SKIP_DEV_INSTRUCTIONS);
+  const text = exists(config) ? fs.readFileSync(config, 'utf8') : '';
+  const own = stripBlock(text);
+  if (/^\s*developer_instructions\s*=/m.test(own)) live.add(SKIP_DEV_INSTRUCTIONS);
+  if (skillsUndecided(own)) live.add(SKIP_FEATURES);
   if (git(project, 'ls-files', '--error-unmatch', '.codex/config.toml').ok) live.add(SKIP_CONFIG_TRACKED);
   // A tracked file that already holds the RTK entry has nothing left to report.
   if (trackedCodexHook(project)?.present === false) live.add(SKIP_HOOK_TRACKED);
   if (git(project, 'ls-files', '--error-unmatch', '.codex/hooks.json').ok) live.add(SKIP_COMPONENT_HOOK_TRACKED);
   if (hookInvalid(project, hookEvents(project, release))) { live.add(SKIP_HOOK_JSON); live.add(SKIP_HOOK_SHAPE); }
   const rtk = pinnedRtk(release);
-  return (local.skipped ?? []).filter((skip) => {
+  const twice = dropShowSkills(text) !== text && ownFeatures(own) ? [FEATURES_TWICE] : [];
+  return twice.concat((local.skipped ?? []).filter((skip) => {
     if (skip === RTK_SKIP) return Boolean(rtk) && (!toolInstalled('rtk', rtk) || !local.entries.some((e) => e.kind === 'codex-hook'));
     return FILE_SKIPS.has(skip) ? live.has(skip) : true;
-  });
+  }));
 }
 
 function applyLocal(project, release, dir, skipHook = hookInvalid(project, hookEvents(project, release, dir))) {

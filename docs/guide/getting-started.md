@@ -210,7 +210,7 @@ For a new project, commit the following paths.
 - `.agents/skills/hb-delivery/`, `hb-testing/` and `ponytail/`.
 - With the optional `authoring` component on (`hb component enable authoring`, then `hb upgrade`), `hb-archon/` for people who create or change harness workflows, in both `.claude/skills/` and `.agents/skills/`.
 
-Machine-local, kept out of git through `.git/info/exclude`: `.codex/config.toml` (the policy block at its top) and `.codex/hooks.json` (the RTK hook and any Codex hooks a plugin component ships, see [Codex hooks from a plugin](customising.md#codex-hooks-from-a-plugin)).
+Machine-local, kept out of git through `.git/info/exclude`: `.codex/config.toml` (the block at its top, with the policy and the setting that makes Codex show agents when to use each skill) and `.codex/hooks.json` (the RTK hook and any Codex hooks a plugin component ships, see [Codex hooks from a plugin](customising.md#codex-hooks-from-a-plugin)).
 
 Reused, not copied: a component whose `reuse` is `user-if-identical` writes no project copy of a skill when your home folder already holds an identical one. The default profile sets `ds` to `"reuse": "none"`, so hb wrote all 12 `ds` skills on both surfaces in the test copy and reused none; the doctor row read `installed=12 skills, 0 surface copies reused from user`. When `HB_HOME` is set, hb reads that folder instead of your home folder.
 
@@ -386,7 +386,8 @@ Warn lines a new project can meet:
 - `warn  set checks in hornbook.json`: `checks` is empty. The code's line covers a release with an undeclared empty map; a new project does not reach it because `hb apply` refuses an empty map first, and a release that declares `"checks": "none"` ships an empty map but prints no such warning ([Checks judged outside the harness](checks.md#checks-judged-outside-the-harness)). See [No tests](#no-tests).
 - `warn  project instruction file not committed: AGENTS.md exist only in this checkout; ...`: the project's own `AGENTS.md` or `CLAUDE.md` exists but is not committed, so workflow worktrees and other machines do not see it; doctor's `next:` line names the `git add` that stages it. A project without these files gets no warning.
 - `warn  hb-* plugins are not loading: accept the Claude Code workspace trust dialog in this folder`: open the project in Claude Code and accept its trust dialog.
-- `warn  .codex/config.toml is tracked; policy not added` and `warn  .codex/hooks.json is invalid JSON or has invalid shape; hook not added`: the entries `hb sync` prints in its `skipped` array (and `hb apply --json` under `local.skipped`), repeated by doctor. The code's `RTK tool not installed; Codex hook not added (run hb tools)` line covers a release without the RTK tool; a normal apply installs RTK before it writes the hook. See [Projects with files of their own](#projects-with-files-of-their-own).
+- `warn  .codex/config.toml is tracked; policy not added`, `warn  .codex/config.toml already has a features table; omit_skill_descriptions = false not added` and `warn  .codex/hooks.json is invalid JSON or has invalid shape; hook not added`: the entries `hb sync` prints in its `skipped` array (and `hb apply --json` under `local.skipped`), repeated by doctor. The code's `RTK tool not installed; Codex hook not added (run hb tools)` line covers a release without the RTK tool; a normal apply installs RTK before it writes the hook. See [Projects with files of their own](#projects-with-files-of-their-own).
+- `warn  .codex/config.toml has a features table next to hb's omit_skill_descriptions line, and Codex does not start on both; run hb sync to repair it`: a `[features]` table was added after hb wrote its line. Doctor may also say that Codex is not signed in, because Codex cannot read the file. `hb sync` takes hb's line out and leaves the table as it is.
 - `warn  Archon project <folder> is in a temporary folder: remove it in the Archon Web UI; agents: find the probe or scratch run that registered it and give it its own ARCHON_HOME`: the code's line covers a project registered in a temporary folder; it appears only after a run has registered the project, so no doctor run taken before the first task printed it. Copy A2's doctor, run after its walkthrough, printed it for its scratch project; every scratch run set its own `ARCHON_HOME`, which kept the registration in the scratch home.
 
 ### Your first task
@@ -446,7 +447,7 @@ The second run printed `ledger bd7f29aa191e; checkout current`. Git then shows t
 ```
 Skipped machine-local entries:
   .codex/config.toml is tracked; policy not added
-    Untrack .codex/config.toml and run hb sync, or add the hb policy to it yourself.
+    Untrack .codex/config.toml and run hb sync, or add the hb policy to it yourself and set omit_skill_descriptions = false under [features] so that Codex shows agents when to use each skill.
 ```
 
 `hb apply --json` carries the entries under `local.skipped`, and `hb sync` prints them in its `skipped` array; `hb doctor` repeats them as warn lines. In the test copy, with a tracked `.codex/config.toml` and an invalid `.codex/hooks.json`, `hb sync` printed:
@@ -458,7 +459,13 @@ Skipped machine-local entries:
 ]
 ```
 
-- A tracked `.codex/config.toml` is left as it is: hb adds the Codex policy block only to an untracked file. The project's Codex sessions then do not get the hb policy. If the file already sets `developer_instructions`, the skipped entry is `.codex/config.toml already sets developer_instructions; policy not added` (from the code) and nothing changes.
+- A tracked `.codex/config.toml` is left as it is: hb adds the Codex policy block only to an untracked file. The project's Codex sessions then do not get the hb policy, nor the setting in the next point. If the file already sets `developer_instructions`, the skipped entry is `.codex/config.toml already sets developer_instructions; policy not added` (from the code) and nothing changes.
+- Codex (checked on 0.177.3 and 0.179.0) lists skills by name only unless its feature `omit_skill_descriptions` is `false`. hb's block sets that, so agents see when to use each skill.
+  - **What it costs.** The list then holds the description of every skill Codex knows, your own ones too, in every session and every subagent: about 80 tokens for each skill, measured as 3,650 to 4,050 tokens in the recorded app sessions of one computer.
+  - **How to turn it off.** Change `false` to `true` in hb's line; hb keeps that choice. In a `[features]` table of your own, set `omit_skill_descriptions = true`.
+  - **With a `[features]` table of your own.** hb's line counts as a features table, and Codex does not start on two. hb therefore adds only the policy, and the skipped entry is `.codex/config.toml already has a features table; omit_skill_descriptions = false not added`. Add that line to your table, or `omit_skill_descriptions = true` to keep the names only; the entry then clears by itself.
+  - **When you add such a table later.** Codex then refuses to start with `duplicate key`, `codex login status` fails too, and `hb doctor` prints `.codex/config.toml has a features table next to hb's omit_skill_descriptions line, and Codex does not start on both; run hb sync to repair it`. While hb's line says `false`, `hb sync` takes it out and leaves your table as it is. A line you turned to `true` is yours and hb does not touch it: move `omit_skill_descriptions = true` into the table and delete the line.
+  - **Older Codex.** Codex 0.165.0 and older says at its start that it ignores the setting. That is harmless.
 - An invalid `.codex/hooks.json` is left as it is, and the skipped entry says so; no RTK hook is added. Repair the file, then run `hb sync`: the RTK hook is added. In the test copy, the repaired `{"hooks": {}}` gained a Bash hook that runs RTK, and the next `hb sync` printed only the tracked-config entry.
 - A tracked `.codex/hooks.json` gives the skipped entry `.codex/hooks.json is tracked; machine-local RTK hook not added` (from the code).
 

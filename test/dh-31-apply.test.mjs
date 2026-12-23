@@ -514,6 +514,7 @@ test('apply prints the skipped entries of a result that changed nothing, one act
   const skipped = [
     '.codex/config.toml already sets developer_instructions; policy not added',
     '.codex/config.toml is tracked; policy not added',
+    '.codex/config.toml already has a features table; omit_skill_descriptions = false not added',
     '.codex/hooks.json is tracked; machine-local RTK hook not added',
     '.codex/hooks.json is invalid JSON; hook not added',
     '.codex/hooks.json is invalid JSON or has invalid shape; hook not added',

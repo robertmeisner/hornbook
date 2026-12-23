@@ -163,6 +163,16 @@ test('silent: a monitor that accepts and never answers within answerMs is named 
   assert.deepEqual(result, { code: 1, line: 'the monitor holds its socket but did not answer within 0.3 seconds; nothing was stopped' });
 });
 
+// DH-2675: a connection that neither opens nor fails, as a busy holder's full Windows pipe leaves it.
+test('a monitor that takes no more questions on Windows is busy', async (t) => {
+  const { project } = fixtures.tasks(0);
+  const ask = (platform) => askMonitor(project, { timeoutMs: 50, socketOptions: { platform } });
+  assert.equal(await ask('win32'), null, 'without a pipe no monitor runs');
+  t.mock.method(net, 'createConnection', () => new net.Socket());
+  assert.deepEqual(await ask('win32'), { busy: true, error: 'no answer within 50 ms' });
+  assert.deepEqual(await ask('linux'), { error: 'no answer within 50 ms' });
+});
+
 test('busy: status and the brief call a silent monitor busy, and a start starts none', async () => {
   const { project } = fixtures.tasks(0);
   await standIn(project, () => {}, async () => {

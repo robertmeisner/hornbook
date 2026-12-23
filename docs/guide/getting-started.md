@@ -84,6 +84,8 @@ Every command explains itself: `hb --help` lists every command, and `hb <command
 
 An unknown command exits 2 with the one line `hb: unknown command 'nope'; run: hb --help` on stderr (a near match adds `; did you mean task?`) and no usage text. An unknown option or malformed command line exits 2 with one `hb: ...; run: hb --help` line on stderr; any other usage error exits 1 with one `hb: ...` line, except a command missing its required folder argument: `hb validate` and `hb install` without a release folder print `hb: usage: <their usage line>` and exit 2, as `hb lane` and `hb promote` do with a missing argument. Neither prints a Node stack trace, and output piped to a program that closes early (`hb task list | head`) ends quietly with the command’s existing status. Other stdout write errors report one line and exit nonzero.
 
+A backlog command (`hb task ...`) reads its own options and exits 1 for a mistake. An option it does not know, such as `--priorty`, a second task given to a command that works on one, or a stray word is refused before anything is written, and the message names that word; for an option it also lists the ones the command takes. An option may be written as `--task=APP-1`. A switch such as `--dry-run` takes no value, so `--dry-run=true` is refused. A separate `--` ends the options: everything after it is text, even when it begins with dashes.
+
 Two one-time steps happen in the tools themselves:
 
 - Accept Claude Code's "trust this folder" prompt, so its plugins load.

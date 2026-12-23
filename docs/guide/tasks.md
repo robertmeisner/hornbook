@@ -151,6 +151,12 @@ The coordinator sets priority at creation and reviews it before each batch and a
    hb task save APP-1 --as claude:me
    ```
 
+   One command saves one task; a second task number is refused and nothing is saved. A text that begins with dashes goes after a separate `--`, with `--as` and every other option before it:
+
+   ```bash
+   hb task lesson --task APP-1 --as claude:me -- "--json prints no totals"
+   ```
+
    If a section's heading has no marker line, or only one of its two, `save` prints one `note:` line on stderr that names the section and the line it lacks, such as `note: section Scope lacks <!-- SECTION:HB_SCOPE:BEGIN --> under its heading, so its text may not be read`. Add that line and save again. A complete file prints no note.
 
    `save` also prints one `note: <id>:` line on stderr for the title and one for the Description's opening paragraph (its text before the first blank line) when either holds backticked code, a file path (such as `src/export.mjs`, or a file name ending in `.mjs`, `.js`, `.ts`, `.json`, `.md`, `.yaml`, `.yml` or `.py`) or a function call (such as `save()` or `parseCommand(text)`), naming every kind it holds, for example `note: APP-1: the title holds a file path; write it in plain words for a person and keep technical detail after the opening`. It is a warning for the people who read the task: the task is saved as written and the exit status stays 0. Technical detail after the opening paragraph gets no note. The note backs three rules for writing a task for people: a plain title (see `title` above), a Description that opens with two to four plain sentences a newcomer understands, and acceptance criteria that state the outcome a person can see before the check that proves it. The shipped hb-po, hb-coordinator and hb-delivery skills and the groom's field meanings ask for all three, and a grill reports a breach as a should finding, never a blocker.

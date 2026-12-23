@@ -68,17 +68,51 @@ test('the source task script keeps the frozen task help answer', () => {
   assert.deepEqual(taskHelp(path.join(root, 'components/backlog/task.mjs')), answers['help task new']);
 });
 
-test('forwarded task help stays light while ordinary tasks load the full CLI before project checks', () => {
+// The dashboard, the health report, the metrics and the benchmark tools: only the commands that use them load them.
+const onUse = modules => [...modules].filter(p => /^src\/(?:ui|doctor|metrics|bench[^/]*)\.mjs$/.test(p));
+
+test('forwarded task help and ordinary task commands stay light', () => {
   for (const args of [['help', 'new'], ['new', '--help']]) {
     const { stdout, stderr, status, ui, bench } = trace(root, ['task', ...args]);
     assert.deepEqual({ stdout, stderr, status }, pinned);
     assert.equal(ui + bench, 0);
   }
   // An empty project exercises startup without depending on the checkout's live backlog.
-  const { status, stderr, ui, bench } = trace(root, ['task', 'list', '--no-fetch', '--project', TEST_TMP]);
+  const { status, stderr, modules } = trace(root, ['task', 'list', '--no-fetch', '--project', TEST_TMP]);
   assert.equal(status, 1, stderr);
   assert.match(stderr, /this project has no harness yet/);
-  assert.ok(ui && bench, `ordinary task loaded ${ui} UI and ${bench} benchmark modules`);
+  console.log(`hb task list: ${modules.size} modules`);
+  assert.deepEqual([...onUse(modules), ...modules.has('bin/hb-main.mjs') ? ['bin/hb-main.mjs'] : []], []);
+  assert.ok(modules.size <= 150, `hb task list loaded ${modules.size} modules`);
+});
+
+test('everyday commands start without the dashboard, the health report and the benchmarks', () => {
+  for (const args of [['brief'], ['run', 'hornbook-task'], ['lane', 'status']]) {
+    const command = `hb ${args.join(' ')}`;
+    const { modules } = trace(root, [...args, '--project', TEST_TMP]);
+    console.log(`${command}: ${modules.size} modules`);
+    assert.ok(modules.has('bin/hb-main.mjs'), command);
+    assert.deepEqual(onUse(modules), [], command);
+    assert.ok(modules.size <= 200, `${command} loaded ${modules.size} modules`);
+  }
+});
+
+test('every part a command loads on use exists and has the names taken from it', async () => {
+  const missing = [];
+  let found = 0;
+  for (const file of ['bin/hb-main.mjs', 'bin/hb-project.mjs']) {
+    const source = fs.readFileSync(path.join(root, file), 'utf8');
+    // Both forms in use: `const { a, b: c } = await import('x')` and `(await import('x')).a`.
+    for (const [, taken, target, member] of source.matchAll(/(?:\{([^{}]*)\}\s*=\s*)?await import\('([^']+)'\)(?:\)\.(\w+))?/g)) {
+      found++;
+      const names = member ? [member] : (taken ?? '').split(',').map(name => name.split(':')[0].trim()).filter(Boolean);
+      if (!names.length) missing.push(`${file}: no name read from the import of ${target}`);
+      const part = await import(new URL(target, pathToFileURL(path.join(root, file)))).catch(e => { missing.push(`${file}: ${target}: ${e.message}`); });
+      if (part) for (const name of names) if (!(name in part)) missing.push(`${file}: ${target} has no ${name}`);
+    }
+  }
+  assert.ok(found >= 25, `found ${found} imports on use`);
+  assert.deepEqual(missing, []);
 });
 
 test('help and version keep their answers without loading dashboard or benchmarks', () => {

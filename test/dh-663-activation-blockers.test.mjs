@@ -271,6 +271,13 @@ test('apply, upgrade, install, activate and rollback all meet the guard; --force
   assert.equal(noRuns.status, 0, noRuns.stderr);
   assert.match(noRuns.stderr, /limits: dayUsd \$300\.00 -> \$60\.00/);
   assert.doesNotMatch(noRuns.stderr, /run r-(?:new|old)/);
+  // DH-2648: the charge mode of a run of another checkout is known here, but that run reads its own checkout's limits.
+  fs.writeFileSync(runs, JSON.stringify({ runs: [worktree('r-there', 'running')], total: 1 }));
+  fs.mkdirSync(path.join(p, '.git/hb'), { recursive: true });
+  fs.writeFileSync(path.join(p, '.git/hb/run-spend.jsonl'), `${JSON.stringify({ run: 'r-there', billing: 'estimate' })}\n`);
+  const elsewhere = hb(['activate', 'shop-3.1.0']);
+  assert.equal(elsewhere.status, 0, elsewhere.stderr);
+  assert.match(elsewhere.stderr, /limits: dayUsd \$60\.00 -> \$300\.00; run r-there started before this release and keeps the old limit/);
 });
 
 // DH-1152 AC 4: with 0.17.1 selected, a paused integration run that the legacy 0.14.0 home still holds blocks an

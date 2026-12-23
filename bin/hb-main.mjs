@@ -261,7 +261,8 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       const before = releaseLimits(releasePath(project, active.previous));
       const after = releaseLimits(releasePath(project, active.release));
       if (!activationLimitsLine(before, after, [])) return;
-      const billings = runBillings(project);
+      // Only this checkout's own runs: a run of another checkout keeps that checkout's limits.
+      const billings = runBillings(project, journalLines(project));
       const { ids, unreadable } = runsHolding(project);
       if (unreadable) return;
       const line = activationLimitsLine(before, after, ids.map((id) => ({ id, live: billings.has(id) })));

@@ -11,7 +11,8 @@ import { TEST_TMP } from './temp-root.mjs';
 const HB = path.join(import.meta.dirname, '..', 'bin/hb.mjs');
 const home = path.join(TEST_TMP, 'init-local-bare-origin-home');
 const sh = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe', windowsHide: true }).trim();
-const publicOrigin = /^warn: origin could be public[.]/m;
+// The way out: a private remote, set up before hb apply, and the guide section that explains it (DH-2684).
+const publicOrigin = /^warn: origin could be public[.].* private remote before hb apply.*"A private workflow remote"/m;
 const neutral = /^origin is a bare repository on this machine: (.*)[.] Hornbook keeps the hb\/backlog ledger and hb\/task\/\* branches there, as on any origin[.]$/m;
 let n = 0;
 

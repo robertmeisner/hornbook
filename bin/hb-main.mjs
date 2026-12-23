@@ -642,7 +642,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         const folders = localBareOriginFolders(project);
         toStderr(folders
           ? `origin is a bare repository on this machine: ${folders.join(', ')}. Hornbook keeps the hb/backlog ledger and hb/task/* branches there, as on any origin.`
-          : 'warn: origin could be public. Hornbook uses origin for the hb/backlog ledger and hb/task/* branches. Check access to its push destinations before hb apply or ledger setup.');
+          : 'warn: origin could be public. Hornbook uses origin for the hb/backlog ledger and hb/task/* branches. Check access to its push destinations before hb apply or ledger setup. To keep the tasks private, set up a second, private remote before hb apply: see "A private workflow remote" in the Hornbook guide (docs/guide/getting-started.md).');
       }
       if (typeof result.checksNote === 'string') toStderr(result.checksNote);
       toStderr(platformLine(result.platforms));

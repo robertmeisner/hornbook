@@ -1,20 +1,19 @@
-// DH-2674: hb upgrade downloads the tools the new release pins and this computer lacks before it checks the release, and
-// registers the AI providers of a new engine once the release is active, so one command finishes the upgrade.
+// DH-2674: before hb upgrade checks a release, it downloads the tools the release pins and this computer lacks and
+// registers the AI providers its engine lacks, so one command finishes the upgrade and the checks see the real engine.
 // Projects are plain folders with a hand-made lock; the engine is a few bytes, fetch is a stub and no test asks the network.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { preloadEnv } from './runtime-fakes.cjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { engineHome, PROVIDER_RECEIPTS } from '../src/archon-home.mjs';
 import { lockPath, manifestPath, statePath } from '../src/names.mjs';
 import { readActive } from '../src/project.mjs';
 import { toolInstalled, toolPath } from '../src/tools.mjs';
-import { readJson, runAsync, sha256, writeJson } from '../src/util.mjs';
+import { readJson, sha256, writeJson } from '../src/util.mjs';
 import { formatUpgrade, upgrade, upgradeExitCode } from '../src/upgrade.mjs';
+import { validateRelease } from '../src/validate.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const plat = `${process.platform}-${process.arch}`;
@@ -22,6 +21,23 @@ const BIN = process.platform === 'win32' ? 'archon.exe' : 'archon';
 const OLD = '0.20.1', NEW = '0.20.2';
 const BYTES = Buffer.from('engine-bytes');
 const URL_NEW = `https://github.com/someone/engine/releases/download/v${NEW}/${BIN}`;
+const ADVICE = 'run hb upgrade again, it fetches only what is missing';
+const FLOW = `# hb:about Ships it.
+name: ship
+description: ship it
+provider: codex
+model: m
+effort: high
+nodes:
+  - id: gate # hb:gate
+    # hb:about Starts.
+    bash: echo ok
+  - id: draft
+    # hb:about Writes it.
+    depends_on: [gate]
+    context: fresh
+    prompt: write it
+`;
 const replay = () => ({ ok: true, changes: [], fingerprint: null });
 let template, n = 0;
 
@@ -43,11 +59,17 @@ before(async () => {
   process.env.HB_HOME = path.join(TEST_TMP, 'home-template');
   template = path.join(TEST_TMP, 'template');
   fs.cpSync(path.join(root, 'components/policy'), path.join(template, 'policy'), { recursive: true });
+  fs.mkdirSync(path.join(template, 'flows/ship'), { recursive: true });
+  fs.writeFileSync(path.join(template, 'flows/ship/ship.yaml'), FLOW);
   writeJson(path.join(template, 'package.json'), { name: 'engine', version: '1.0.0' });
   writeJson(manifestPath(template), {
     name: 'engine', version: '1.0.0', agents: ['claude'], checks: { test: 'true' },
+    archon: { provider: 'codex', model: 'm', effort: 'high' },
+    // A profile's providers are read from the release's own files, which are only built when the providers are registered.
+    providerProfiles: { profiles: { sub: { mapping: { default: 'claude/m high' }, accounts: { claude: { claudeConfigDir: path.join(TEST_TMP, 'claude-sub') } } } }, allowed: ['sub'] },
     components: {
       policy: { kind: 'policy', source: { type: 'local', path: 'policy' } },
+      workflows: { kind: 'workflows', source: { type: 'local', path: 'flows' } },
       archon: { kind: 'tool', source: { type: 'github-release', repo: 'someone/engine', constraint: OLD }, assets: { [plat]: BIN }, bin: { [plat]: BIN } },
     },
   });
@@ -72,26 +94,37 @@ function project() {
 const FILES = (dir) => [manifestPath(dir), lockPath(dir), path.join(dir, 'package.json'), statePath(dir, 'active.json')];
 const snap = (dir) => FILES(dir).map((f) => fs.readFileSync(f, 'utf8'));
 
-// One ordered log of what hb said, what it fetched and which checks and engine calls ran.
-function world(t, { status = 200, body = BYTES, failAdd = false } = {}) {
+// What Archon 0.20.2 answered for a Codex step with a spend limit, without its provider and with it.
+const missing = (id) => ({ level: 'warning', field: 'provider', nodeId: 'draft', message: `Provider '${id}' is not installed. Add it with: archon provider add ${id}`, hint: 'Install the provider, or point the tier, `@alias` or `provider:` the node uses at an installed one.' });
+const REFUSED = { level: 'error', nodeId: 'draft', field: 'maxBudgetUsd', message: "Node 'draft' (provider 'codex') names maxBudgetUsd, but that provider cannot honour what the node names. Remove the field from the node or use a provider whose capability is true (see the provider capability matrix)." };
+
+// One ordered log of what hb said, what it fetched and which engine calls ran. The checks are hb's own; only the engine
+// they start is a stand-in, which knows the providers the home it is given holds.
+function world(t, { status = 200, body = BYTES, broken = null, failAdd = false } = {}) {
   const log = [];
   t.mock.method(console, 'error', (line) => log.push(`said: ${line}`));
   t.mock.method(globalThis, 'fetch', async (url, { method = 'GET' } = {}) => {
     log.push(`${method} ${url}`);
-    return { ok: status === 200, status, headers: { get: () => String(body.length) }, arrayBuffer: async () => new Uint8Array(body).buffer };
+    return { ok: status === 200, status, headers: { get: () => String(body.length) }, arrayBuffer: async () => { if (broken) throw new Error(broken); return new Uint8Array(body).buffer; } };
   });
-  // Answers as validateRelease does for a release whose engine is not in the store.
-  const validate = () => {
-    const ok = toolInstalled('archon', engine(NEW));
-    log.push(`checks: engine ${ok ? 'installed' : 'missing'}`);
-    return { ok, results: [{ name: 'archon validate', ok, detail: ok ? '' : 'Archon is not installed; run hb tools' }] };
-  };
-  const exec = (bin, args) => {
+  const receipt = (home, id) => path.join(home, ...PROVIDER_RECEIPTS, `provider-${id}`, 'receipt.json');
+  const exec = (bin, args, { env }) => {
     log.push(`exec: ${args.join(' ')}`);
-    if (failAdd) throw new Error('the registry\nanswered 503');
+    assert.equal(bin, toolPath('archon', engine(NEW)));
+    if (failAdd) throw new Error('the registry answered 503');
+    for (const id of args.slice(2)) writeJson(receipt(env.ARCHON_HOME, id), { tag: `v${NEW}`, manifest: { name: `provider-${id}`, kind: 'provider', executable: id }, files: [], descriptor: { id, protocol: 8 } });
   };
-  const last = [];
-  return { log, last, opts: { locked: true, bump: 'patch', validate, replay, exec, lastLine: (line) => last.push(line) } };
+  const check = async (bin, args, { env }) => {
+    log.push('checks');
+    assert.equal(bin, toolPath('archon', engine(NEW)));
+    const cwd = args[args.indexOf('--cwd') + 1];
+    const id = path.basename(cwd).startsWith('hb-validate-variant-') ? 'claude' : 'codex';
+    const flow = fs.readFileSync(path.join(cwd, '.archon/workflows/hornbook/ship/ship.yaml'), 'utf8');
+    const issues = !fs.existsSync(receipt(env.ARCHON_HOME, id)) ? [missing(id)] : id === 'codex' && flow.includes('maxBudgetUsd') ? [REFUSED] : [];
+    const valid = !issues.some((i) => i.level === 'error');
+    return { ok: valid, status: valid ? 0 : 1, stdout: JSON.stringify({ results: [{ workflowName: 'ship', valid, issues }] }), stderr: '' };
+  };
+  return { log, opts: { locked: true, bump: 'patch', validate: (dir) => validateRelease(dir, check), replay, exec } };
 }
 
 test('an upgrade downloads the engine the new release pins before it checks it', async (t) => {
@@ -100,111 +133,87 @@ test('an upgrade downloads the engine the new release pins before it checks it',
     const w = world(t);
     const r = await upgrade(dir, { ...w.opts, activateNow });
     assert.deepEqual(r.failed ?? [], []);
-    assert.deepEqual(w.log.slice(0, 4), [
+    assert.deepEqual(w.log.slice(0, 3), [
       `HEAD ${URL_NEW}`,
       `said: hb: fetching archon ${NEW}: ${BIN}, ${BYTES.length} bytes, from ${URL_NEW} to ${path.dirname(toolPath('archon', engine(NEW)))}`,
       `GET ${URL_NEW}`,
-      'checks: engine installed',
     ]);
+    assert.ok(w.log.includes('checks'), 'the new engine checked the workflows');
     assert.equal(fs.readFileSync(toolPath('archon', engine(NEW)), 'utf8'), String(BYTES));
     assert.equal(r.activated, activateNow, r.message);
     assert.equal(readActive(dir).release, activateNow ? r.release : was);
-    if (!activateNow) {
-      assert.deepEqual(w.log.slice(4), [], 'a release that is not active registers nothing');
-      assert.match(r.message, /hb activate \S+ switches to it.*then hb tools registers its AI providers \(claude, codex, pi\)/);
-    }
     t.mock.restoreAll();
   }
 });
 
+// The upgrade stopped before the checks, says why with the advice to run it again, and left the project as it was.
+async function stops(dir, w, ...said) {
+  const files = snap(dir), was = readActive(dir).release;
+  const r = await upgrade(dir, w.opts);
+  const text = formatUpgrade(r);
+  for (const part of [...said, `${was} stays active`]) assert.ok(text.includes(part), `${part} is missing in:\n${text}`);
+  assert.equal(text.split(ADVICE).length, 2, `the advice is given once:\n${text}`);
+  assert.doesNotMatch(text, /hb tools/);
+  assert.equal(r.activated, false);
+  assert.equal(upgradeExitCode(r), 1);
+  assert.equal(w.log.includes('checks'), false, 'no check ran');
+  assert.deepEqual(snap(dir), files, 'manifest, lock, package metadata and the active release are byte-equal');
+}
+
 test('a failed download activates nothing and says why', async (t) => {
-  for (const [answer, cause] of [[{ status: 404 }, 'HTTP 404'], [{ body: Buffer.from('other bytes') }, `checksum mismatch for ${BIN}`]]) {
-    const dir = project(), files = snap(dir), was = readActive(dir).release;
-    const w = world(t, answer);
-    const r = await upgrade(dir, w.opts);
-    const text = formatUpgrade(r);
-    assert.ok(text.includes(`could not install archon ${NEW}: `) && text.includes(cause), text);
-    assert.ok(r.message.includes(`${was} stays active`), r.message);
-    assert.equal(r.activated, false);
-    assert.equal(upgradeExitCode(r), 1);
-    assert.equal(w.log.some((line) => /^(checks|exec)/.test(line)), false, 'no check ran and nothing was registered');
-    assert.deepEqual(snap(dir), files, 'manifest, lock, package metadata and the active release are byte-equal');
+  for (const [answer, cause] of [
+    [{ status: 404 }, 'HTTP 404'],
+    [{ body: Buffer.from('other bytes') }, `checksum mismatch for ${BIN}`],
+    [{ broken: 'terminated' }, 'terminated'],
+  ]) {
+    const dir = project(), w = world(t, answer);
+    await stops(dir, w, `could not install archon ${NEW}: `, cause);
+    assert.equal(w.log.some((line) => line.startsWith('exec')), false, 'nothing was registered');
     assert.equal(toolInstalled('archon', engine(NEW)), false);
     t.mock.restoreAll();
   }
 });
 
-test('the providers of the new engine are registered after the activation', async (t) => {
+test('a failed registration activates nothing and says why', async (t) => {
   const dir = project();
-  const ok = world(t);
-  let activeAtAdd = null;
-  const r = await upgrade(dir, { ...ok.opts, exec: (bin, args) => { activeAtAdd = readActive(dir).release; return ok.opts.exec(bin, args); } });
-  assert.deepEqual(ok.log.filter((line) => line.startsWith('exec')), ['exec: provider add claude codex pi']);
-  assert.equal(activeAtAdd, r.release, 'the release was active before the engine was asked');
-  assert.deepEqual(ok.last, []);
+  await stops(dir, world(t, { failAdd: true }), `could not register the AI providers codex, claude, pi with archon ${NEW}: the registry answered 503`);
   t.mock.restoreAll();
 
-  const failing = project(), bad = world(t, { failAdd: true });
-  const f = await upgrade(failing, bad.opts);
-  assert.equal(f.activated, true, f.message);
-  assert.equal(readActive(failing).release, f.release, 'the new release stays active');
-  assert.deepEqual(bad.last, [`${f.release} is active, but the AI providers of its engine are not all registered: the registry answered 503; finish it with: hb tools`]);
-  assert.deepEqual(f.providers, { registered: false, error: 'the registry answered 503' });
-  assert.equal(upgradeExitCode(f), 0);
+  // The advice holds: the next run downloads nothing again and finishes.
+  const again = world(t);
+  const r = await upgrade(dir, again.opts);
+  assert.equal(r.activated, true, formatUpgrade(r));
+  assert.equal(again.log.some((line) => /^(HEAD|GET)/.test(line)), false);
   t.mock.restoreAll();
 
-  // A registration hb refuses is said too: here the engine's home names a claude provider that lies outside it.
+  // A registration hb itself refuses stops the upgrade too: here the engine's home names a claude provider outside it.
   const refusing = project(), no = world(t);
-  const receipt = path.join(engineHome(NEW), ...PROVIDER_RECEIPTS, 'provider-claude/receipt.json');
-  writeJson(receipt, { descriptor: { id: 'claude', protocol: 3 }, tag: `v${NEW}`, manifest: { name: 'provider-claude', kind: 'provider', executable: '../'.repeat(20) + 'elsewhere/claude' } });
-  const g = await upgrade(refusing, no.opts);
-  assert.equal(readActive(refusing).release, g.release);
+  writeJson(path.join(engineHome(NEW), ...PROVIDER_RECEIPTS, 'provider-claude/receipt.json'),
+    { descriptor: { id: 'claude', protocol: 3 }, tag: `v${NEW}`, manifest: { name: 'provider-claude', kind: 'provider', executable: '../'.repeat(20) + 'elsewhere/claude' } });
+  await stops(refusing, no, `could not register the AI providers with archon ${NEW}: provider registration refused: provider claude's receipt`);
   assert.equal(no.log.some((line) => line.startsWith('exec')), false);
-  assert.match(no.last.join('\n'), /provider registration refused: .*finish it with: hb tools$/);
 });
 
-// The command itself prints what the release changes after the upgrade's own report, so its last line is read from a real run.
-test('hb upgrade ends with the line that names hb tools when the engine refuses to add a provider', { skip: !!process.env.HB_TEST_BIN && 'fakes the engine through a preload, which a compiled hb does not read' }, () => {
-  const dir = project();
-  placeStandIn(toolPath('archon', engine(NEW)));
-  const shim = path.join(path.dirname(dir), 'engine.cjs');
-  fs.writeFileSync(shim, `
-    const path = require('node:path');
-    globalThis.fetch = () => { throw new Error('unexpected network request'); };
-    if (path.basename(process.env.HB_STAND_IN ?? process.execPath) === ${JSON.stringify(BIN)}) {
-      const args = process.argv.slice(1).map((arg) => path.basename(arg));
-      if (args[0] === 'workflow') console.log('{"runs":[],"total":0}');
-      else if (args[0] === 'project') console.log('{"projects":[]}');
-      else { console.error('no provider today'); process.exit(3); }
-      process.exit(0);
-    }
-  `);
-  const both = path.join(path.dirname(dir), 'output.txt');
-  const out = fs.openSync(both, 'a');
-  try {
-    const run = spawnSync(process.execPath, [path.join(root, 'bin/hb.mjs'), 'upgrade', '--locked', '--bump', 'patch', '--no-probe', '--project', dir], {
-      cwd: TEST_TMP, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, ...preloadEnv(shim, process.env) },
-    });
-    const text = fs.readFileSync(both, 'utf8');
-    assert.equal(run.status, 0, text);
-    assert.match(text.trimEnd().split(/\r?\n/).at(-1), /^engine-1\.\d+\.\d+ is active, but .*no provider today.*; finish it with: hb tools$/, text);
-  } finally { fs.closeSync(out); }
-});
+test('the providers of the new engine are registered before the checks', async (t) => {
+  const steps = (w) => w.log.filter((line) => /^(exec|checks)/.test(line));
+  // One check for the workflows and one for the provider profile's copy of them.
+  const order = ['exec: provider add codex claude pi', 'checks', 'checks'];
+  for (const activateNow of [true, false]) {
+    const w = world(t);
+    const r = await upgrade(project(), { ...w.opts, activateNow });
+    assert.deepEqual(steps(w), order, formatUpgrade(r));
+    assert.equal(r.activated, activateNow, formatUpgrade(r));
+    t.mock.restoreAll();
+  }
 
-test('the checks accept only the missing providers the upgrade is about to register', async (t) => {
-  const dir = project(), w = world(t);
-  const issue = (id, level = 'warning') => ({ level, field: 'provider', message: `Provider '${id}' is not installed. Add it with: archon provider add ${id}` });
-  const kept = [issue('someone-else'), issue('codex', 'error'), { level: 'warning', field: 'model', message: 'unknown model' }];
-  // A file named validate, so the stand-in is called with the arguments validateRelease gives the engine.
-  fs.writeFileSync(path.join(path.dirname(dir), 'validate'), `console.log(${JSON.stringify(JSON.stringify({ results: [{ workflowName: 'a', valid: true, issues: [issue('codex'), ...kept] }] }))})`);
-  let seen;
-  const validate = async (release, runCommand = runAsync) => {
-    const res = await runCommand(process.execPath, ['validate', 'workflows', '--json'], { cwd: path.dirname(dir), allowFail: true });
-    seen = JSON.parse(res.stdout).results[0].issues;
-    return w.opts.validate(release);
-  };
-  await upgrade(dir, { ...w.opts, validate });
-  assert.deepEqual(seen, kept);
+  const dir = project(), files = snap(dir), w = world(t);
+  fs.writeFileSync(path.join(dir, 'flows/ship/ship.yaml'), FLOW.replace('    prompt:', '    maxBudgetUsd: 2\n    prompt:'));
+  const r = await upgrade(dir, w.opts);
+  assert.deepEqual(steps(w), order, formatUpgrade(r));
+  assert.deepEqual(r.failed.map((f) => [f.name, f.detail]), [['archon validate ship', `ERROR [maxBudgetUsd] ${REFUSED.message}`]]);
+  assert.ok(formatUpgrade(r).includes(REFUSED.message));
+  assert.equal(upgradeExitCode(r), 1);
+  assert.deepEqual(snap(dir), files);
 });
 
 test('a landing release downloads and registers nothing', async (t) => {
@@ -212,5 +221,6 @@ test('a landing release downloads and registers nothing', async (t) => {
   const r = await upgrade(dir, { ...w.opts, fetchTools: false });
   assert.equal(r.activated, false);
   assert.equal(readActive(dir).release, was);
-  assert.deepEqual(w.log, ['checks: engine missing']);
+  assert.match(formatUpgrade(r), /Archon is not installed; run hb tools/);
+  assert.deepEqual(w.log, []);
 });

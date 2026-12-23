@@ -12,10 +12,11 @@ import { releaseOrder } from './changes.mjs';
 import { localRemotePath } from './edit.mjs';
 import { readyIntegrations } from './integrate.mjs';
 import { ensureIntegrationAllow } from './manifest.mjs';
+import { providerProfileFacts } from './models.mjs';
 import { manifestName, OLD_WORKFLOW_LAYOUT, stateRel, WORKFLOW_LAYOUT, workflowLayout, workflowMigration, statePath } from './names.mjs';
 import { activate, install, needsStateReconciliation, readActive, releasePath } from './project.mjs';
-import { enabledTools, installMissing, providerPlan, toolPath } from './tools.mjs';
-import { exists, git, readJson, run, runAsync, treeHash } from './util.mjs';
+import { enabledTools, installMissing, providerPlan, releaseProviders, toolPath } from './tools.mjs';
+import { exists, git, readJson, run, treeHash } from './util.mjs';
 import { validateRelease } from './validate.mjs';
 import { replayRuns, replayText } from './replay.mjs';
 import { markUpgrade } from './upgrade-mark.mjs';
@@ -201,41 +202,28 @@ function guardPluginMigrations(project, previousId, candidate, activateNow) {
   return notices;
 }
 
-// The engine an upgrade prepares: the enabled Archon the release pins, or null.
-const pinnedEngine = (release) => enabledTools(release).find(([name]) => name === 'archon')?.[1] ?? null;
-
-// The providers the upgrade registers once the release is active. A plan that cannot be made or is refused names none, so
-// the checks then judge the release as they always did.
-function providersToAdd(project, release, dir) {
-  const engine = pinnedEngine(release);
-  try { return engine ? providerPlan(project, release, engine.version, dir).add : []; } catch { return []; }
+// Registers the AI providers the engine of a built release still lacks. The release is not installed yet, so its provider
+// profiles are read from the build folder and handed on as one list of every provider the checks look for.
+function registerEngine(project, built, dir, exec) {
+  const engine = enabledTools(built).find(([name]) => name === 'archon')?.[1];
+  if (!engine) return;
+  const release = { ...built, providerProfiles: null, archon: { ...built.archon, providers: releaseProviders(built, providerProfileFacts(built, dir)) } };
+  try { registerProviders(project, release, engine.version, toolPath('archon', engine), exec); }
+  catch (err) {
+    // The ones still missing; none when hb refused the registration, whose cause then names the provider.
+    const { add } = providerPlan(project, release, engine.version);
+    throw new Error(`could not register the AI providers ${add.length ? `${add.join(', ')} ` : ''}with archon ${engine.version}: ${err.message}`, { cause: err });
+  }
 }
-
-// The checks run before those providers are registered, and the engine warns about each one a workflow uses, which would
-// fail every release with a new engine. This runs the engine's workflow check and leaves out exactly those warnings.
-const withoutMissing = (ids) => async (cmd, args, opts) => {
-  const res = await runAsync(cmd, args, opts);
-  if (args[0] !== 'validate' || !args.includes('--json')) return res;
-  const expected = (i) => i?.level === 'warning' && i.field === 'provider' && ids.some((id) => String(i.message).startsWith(`Provider '${id}' is not installed.`));
-  try {
-    const report = JSON.parse(res.stdout);
-    for (const r of report.results) r.issues = r.issues.filter((i) => !expected(i));
-    return { ...res, stdout: JSON.stringify(report) };
-  } catch { return res; }
-};
-
-// shortcut: hb prints what the release changes after the upgrade's report, so this line waits for the end of the process;
-// print it in bin/hb-main.mjs after that list instead once no other task holds that file.
-const atExit = (line) => process.once('exit', () => fs.writeSync(2, `${line}\n`));
 
 // One step from "is there anything newer?" to an activated, validated release. Nothing is activated
 // unless validation passes, a failed upgrade leaves the manifest and the lock as they were, and the
 // previous release stays one `hb rollback` away.
 // acceptReplay ({ fingerprint, reason }, the --accept-replay and --reason pair) lets an activation through whose replay of
 // recent runs (DH-1269) differs with exactly that fingerprint; build and replay stand in for buildRelease and replayRuns.
-// fetchTools: download the tools the new release pins and register its engine's providers (DH-2674); exec stands in for
-// the engine and lastLine for the end of the process.
-export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, build = buildRelease, replay = replayRuns, acceptReplay = null, plan = releasePlan, locked = false, health, ignoreUnreadableRuns, actor = null, stageSetup = true, fetchTools = true, exec = run, lastLine = atExit } = {}) {
+// fetchTools: before the checks, download the tools the new release pins and register its engine's providers (DH-2674);
+// exec stands in for that engine.
+export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, build = buildRelease, replay = replayRuns, acceptReplay = null, plan = releasePlan, locked = false, health, ignoreUnreadableRuns, actor = null, stageSetup = true, fetchTools = true, exec = run } = {}) {
   if (acceptReplay) {
     if (!acceptReplay.fingerprint || acceptReplay.reason === undefined) throw new Error('--accept-replay <fingerprint> and --reason <text> go together; nothing written');
     if (typeof acceptReplay.reason !== 'string' || !acceptReplay.reason.trim()) throw new Error('--reason must say why the replay difference is accepted; nothing written');
@@ -307,11 +295,14 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
         message: `${replaced}${failure}; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
     };
     if (fetchTools) {
-      try { await installMissing(candidate); }
-      catch (err) { return await stopped(`${built.id} was not checked`, [{ name: 'download', ok: false, detail: err.message }]); }
+      try {
+        await installMissing(candidate);
+        registerEngine(project, candidate, built.dir, exec);
+      } catch (err) {
+        return await stopped(`${built.id} was not checked`, [{ name: 'tools and providers', ok: false, detail: `${err.message}; run hb upgrade again, it fetches only what is missing` }]);
+      }
     }
-    const adding = fetchTools ? providersToAdd(project, candidate, built.dir) : [];
-    const validation = await validate(built.dir, adding.length ? withoutMissing(adding) : undefined);
+    const validation = await validate(built.dir);
     if (!validation.ok) return await stopped(`${built.id} failed validation`, validation.results?.filter((r) => !r.ok) ?? []);
     await checkLedger(project, active, built.dir);
     // The candidate's gates judge the project's recent runs again; a difference stops the activation unless its exact
@@ -345,7 +336,7 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       active: ui.active ?? (activateNow ? built.id : active.release), pin: ui.pin, ui,
       message: activateNow
         ? `${replaced}${why ?? ''}${built.id} is active${accepted ? ` with the accepted replay difference ${accepted.fingerprint}, recorded in ${statePath(project, 'replay-accepted.jsonl')}` : ''}. Review the changes, commit and push them; hb rollback returns to ${active.release ?? 'nothing'}.`
-        : `${replaced}${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it (direct activation is outside the source version-record guarantee)${adding.length ? `, and then hb tools registers its AI providers (${adding.join(', ')})` : ''}.`,
+        : `${replaced}${why ?? ''}${built.id} is installed but not active; hb activate ${built.id} switches to it (direct activation is outside the source version-record guarantee).`,
       ...(pluginMigrations.length && { pluginMigrations }),
       ...(workflowMigrations.length && { workflowMigrations }),
     };
@@ -355,17 +346,6 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
       const ready = readiness(project, actor, { stage: stageSetup });
       out.setup = ready.setup;
       out.readiness = ready.lines;
-    }
-    const engine = activateNow && fetchTools ? pinnedEngine(candidate) : null;
-    if (engine) {
-      try {
-        registerProviders(project, candidate, engine.version, toolPath('archon', engine), exec);
-        out.providers = { registered: true, added: adding };
-      } catch (err) {
-        const error = err.message.replace(/\s*\n\s*/g, ' ');
-        out.providers = { registered: false, error };
-        lastLine(`${built.id} is active, but the AI providers of its engine are not all registered: ${error}; finish it with: hb tools`);
-      }
     }
     // The installed release is not the active one: its pin is a plan, never the pinned CLI this project runs.
     if (!activateNow) out.planned = { status: 'planned', release: built.id, pin: candidate?.tools?.archon?.version ?? null, activated: false };

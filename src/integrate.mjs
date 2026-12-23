@@ -327,7 +327,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
   return preflight ? check() : withLock(path.join(lockDir(project), `task-${sha256(task).slice(0, 16)}.lock`), check);
 }
 
-// Bind as soon as Archon names the run; its base remains until the run settles.
+// Bind as soon as Archon names the run; its base remains until the run has ended (dropBase).
 export function bindLaunch(project, launch, runId) {
   if (!/^[\w-]+$/.test(runId ?? '') || !/^[\w-]+$/.test(launch.launch ?? '')) throw new Refusal('ambiguous-launch', 'invalid launch or run id');
   const from = fileOf(project, launch.launch);
@@ -396,8 +396,11 @@ function loadJournal(project, runId, message) {
   if (exists(file)) return { file, j: readJson(file) };
   const launch = journals(project).find((x) => !x.j.run && x.j.message === message && x.j.phase !== 'refused');
   if (!launch) throw new Refusal('no-journal', `no integration journal names run ${runId}; only a run started by hb run ${INTEGRATE} can finish`);
-  return { file: settleLaunch(project, launch.j, runId), j: readJson(fileOf(project, runId)) };
+  return { file: bindLaunch(project, launch.j, runId), j: readJson(fileOf(project, runId)) };
 }
+
+// Archon may cut the workspace from the base branch long after it named the run, so only an ended run loses it (DH-2711).
+const dropBase = (project, j, status) => { if (j.base && status && !UNFINISHED_RUN.includes(status)) git(project, 'branch', '-D', j.base); };
 
 // --- finish ---
 
@@ -909,6 +912,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
   return withLock(targetLock(project, first.j.integration, route), () => {
     const at = { file: first.file, j: readJson(first.file) };
     const { j } = at;
+    dropBase(project, j, detail.status);
     const fail = (code, text) => refuse(code, text, at);
     if (j.phase === 'refused' && j.refusal.kind === 'final') throw new Refusal(j.refusal.code, j.refusal.message, at.file);
     const from = j.phase === 'refused' ? j.refusal.from : j.phase;
@@ -1099,6 +1103,7 @@ export function closeIntegrate(project, runId, actor) {
     const from = j.phase === 'refused' ? j.refusal.from : j.phase;
     if (PHASES.indexOf(from) >= PHASES.indexOf('intent')) throw new Refusal('close-refused', `${runId} reached ${from}, so it may have moved ${j.integration}; finish it with hb run --check, or reconcile it, instead of closing it`, at.file);
     if (UNFINISHED_RUN.includes(detail.status)) throw new Refusal('run-active', `run ${runId} is still ${detail.status}; close it once it has ended`, at.file);
+    dropBase(project, j, detail.status);
     mark('closed', `closed by ${actor} at ${from}; ${j.integration} was not changed and no receipt was written`, at);
     return { run: runId, task: j.task, integration: j.integration, closedAt: from, journal: at.file };
   });

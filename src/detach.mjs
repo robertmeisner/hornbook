@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, gone, goneAnswer, lastAttemptOf, launchLine, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, statusAsker, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
 import { withArchonHome } from './archon-home.mjs';
 import { retireRun } from './clean.mjs';
-import { INTEGRATE, settleLaunch } from './integrate.mjs';
+import { INTEGRATE, bindLaunch, settleLaunch } from './integrate.mjs';
 import { DETACHED, endTree } from '../components/backlog/lib/process-tree.mjs';
 import { currentWorkflow, statePath } from './names.mjs';
 import { lockBaseView, restoreBaseView } from './archon-gitconfig.mjs';
@@ -440,7 +440,8 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
       if (detail.workflow_name !== workflow) return fail(`the run named is a different workflow (${detail.workflow_name}, not ${workflow})`, line.run);
       if (prep.launch && detail.user_message !== prep.message) return fail('the integration run does not carry the pinned launch message', line.run);
       if (!namesTask(detail, opts.task)) return fail(`the run named does not carry task ${opts.task}`, line.run);
-      if (prep.launch) settleLaunch(project, prep.launch, line.run);
+      // Archon may name a run before it has cut the workspace from the base branch, so the branch stays (DH-2711).
+      if (prep.launch) bindLaunch(project, prep.launch, line.run);
       const ms = (from, to) => Math.max(0, Math.round(to - from));
       const confirmed = performance.now();
       return { started: { run: line.run, workflow, status: detail.status, launch, log, ...(prep.boundary && { stepBoundary: true }),

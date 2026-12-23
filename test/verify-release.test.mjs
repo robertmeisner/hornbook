@@ -10,12 +10,14 @@ const success = { status: 'completed', conclusion: 'success' };
 
 function fixture() {
   const run = { ...success, id: 42, run_attempt: 2, repository: { full_name: repo },
-    path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_branch: branch, head_sha: delivery };
-  const jobs = ['ubuntu', 'windows', 'macos'].map((os, i) => ({
-    ...success, id: i + 1, run_id: 42, run_attempt: 2, head_sha: delivery, name: `test (${os}-latest)`,
+    path: '.github/workflows/ci.yml', event: 'workflow_dispatch', head_branch: branch, head_sha: delivery,
+    run_started_at: '2026-12-23T10:00:00Z' };
+  const names = ['ubuntu', 'windows', 'macos'].flatMap(os => ['1/2', '2/2'].map(part => `test (${os}-latest, ${part})`));
+  const jobs = names.map((name, i) => ({
+    ...success, id: i + 1, run_id: 42, run_attempt: 2, head_sha: delivery, name, started_at: '2026-12-23T10:00:05Z',
     steps: ['npm test', 'smoke'].map(name => ({ name, ...success })),
   }));
-  const pages = [{ total_count: 3, jobs: jobs.slice(0, 2) }, { total_count: 3, jobs: jobs.slice(2) }];
+  const pages = [{ total_count: 6, jobs: jobs.slice(0, 4) }, { total_count: 6, jobs: jobs.slice(4) }];
   const compare = { status: 'ahead', merge_base_commit: { sha: main } };
   const last = { ...run }, finalMain = { commit: { sha: main } }, finalDelivery = { commit: { sha: delivery } };
   const calls = [
@@ -67,6 +69,15 @@ test('uncertain evidence refuses promotion with the cause', () => {
     [f => f.pages[1].total_count++, /coverage/],
     [f => f.pages[0].jobs = null, /page/],
     [f => f.pages.splice(0, 2, { total_count: 1, jobs: [f.jobs[2]] }), /coverage/],
+    [f => { f.pages[1].jobs.pop(); f.pages.forEach(p => p.total_count--); }, /coverage/],
+    [f => f.jobs[5].name = 'test (macos-latest, 2/3)', /unexpected.*part/],
+    [f => f.jobs.forEach(j => j.name = j.name.replace(/, .*\)/, ')')), /without a .*part/],
+    [f => f.jobs[3].conclusion = 'failure', /windows-latest, 2\/2/],
+    // GitHub lists a job that was not repeated again under the new attempt number; only its start time is older.
+    [f => f.jobs[4].started_at = '2026-12-23T09:59:59Z', /macos-latest, 1\/2.*before/],
+    [f => delete f.jobs[4].started_at, /macos-latest, 1\/2.*start time/],
+    [f => f.jobs[4].started_at = 'soon', /macos-latest, 1\/2.*start time/],
+    [f => delete f.run.run_started_at, /run start time/],
     [f => f.jobs[1].id = 1, /duplicate/],
     [f => f.jobs[1].name = f.jobs[0].name, /platform/],
     [f => f.jobs[0].run_attempt++, /attempt/],

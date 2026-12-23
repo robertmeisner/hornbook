@@ -127,3 +127,35 @@ test('--quick runs the quick tier alone: with a file or another option it is ref
   }
   assert.equal(argumentProblem(['--quick']), null);
 });
+
+test('the parts of a suite run every test file once between them, and a part that does not exist is refused', () => {
+  const names = ['a', 'b', 'c', 'd', 'e'].map((n) => `${n}.test.mjs`);
+  const dir = fixture(Object.fromEntries(names.map((n) => [`test/${n}`, true])));
+  const ran = [];
+  for (const part of ['1/3', '2/3', '3/3']) {
+    const r = run(dir, `--part=${part}`);
+    assert.equal(r.status, 0, r.out);
+    assert.ok(r.ran.length > 0, `part ${part} ran no file`);
+    ran.push(...r.ran);
+    fs.rmSync(path.join(dir, 'ran.txt'));
+  }
+  assert.deepEqual(ran.sort(), names);
+  for (const args of [['--part=0/3'], ['--part=4/3'], ['--part=1'], ['--part=1/3', 'test/a.test.mjs']]) {
+    const r = run(dir, ...args);
+    assert.equal(r.status, 2, r.out);
+    assert.match(r.out, /npm test did not run: --part=<i>\/<n> /);
+    assert.deepEqual(r.ran, []);
+  }
+  for (const args of [['--part'], ['--part', '1/3'], ['--part=01/3'], ['--part=1/3', '--part=2/3'], ['--quick', '--part=1/3']]) assert.ok(argumentProblem(args), args.join(' '));
+});
+
+test('every part runs the quick scans first and stops when one fails', () => {
+  const dir = fixture({ [SCANS[0]]: false, 'test/other.test.mjs': true });
+  for (const part of ['1/2', '2/2']) {
+    const r = run(dir, `--part=${part}`);
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /npm test stopped: a quick scan of the source failed/);
+    assert.deepEqual(r.ran, [path.basename(SCANS[0])]);
+    fs.rmSync(path.join(dir, 'ran.txt'));
+  }
+});

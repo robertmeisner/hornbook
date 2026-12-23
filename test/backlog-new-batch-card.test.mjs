@@ -127,6 +127,7 @@ test('the refusal names the command that records the draft', () => {
   const res = approve(id);
   assert.equal(res.status, 1, res.stdout);
   assert.match(res.stderr, new RegExp(`no draft receipt for the grilled version: .*hb task record ${id} draft`));
+  assert.match(task(p.project, ['status', id]), /no draft receipt/);
   record(id, 'draft', CO, {});
   assert.doesNotMatch(task(p.project, ['status', id]), /no draft receipt/);
 });

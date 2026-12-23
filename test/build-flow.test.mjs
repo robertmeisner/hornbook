@@ -235,10 +235,39 @@ test('a checkpoint takes a paths entry exactly as written: a pattern never widen
   r.write('scratch/secret.txt', 'not mine');
   const made = checkpointWork(r.repo, 'run-5', 'hb/hornbook-task-11', { paths: ['*.md'] });
   assert.deepEqual([r.git('show', '--name-only', '--format=', 'HEAD'), made.left], ['README.md', ['scratch/secret.txt']]);
-  // The message is pushed with the branch, so it says where to look for the file without naming a folder of this computer.
-  const message = r.git('log', '-1', '--format=%B');
-  assert.ok(!message.includes(path.basename(r.repo)), message);
-  for (const part of ['run-5', 'hb/hornbook-task-11', '- scratch/secret.txt', '`git worktree list`']) assert.ok(message.includes(part), `no ${part} in: ${message}`);
+});
+
+// A stopped run in its own linked worktree, with one edit inside the task's paths and one outside, after its checkpoint.
+function checkpointedWorktree(name, branch) {
+  const r = mkRepo(name);
+  r.git('config', 'user.name', 't');
+  r.git('config', 'user.email', 't@t');
+  const wt = fs.mkdtempSync(path.join(TEST_TMP, `${name}-wt-`));
+  r.git('worktree', 'add', '-q', '-b', branch, wt);
+  fs.writeFileSync(path.join(wt, 'README.md'), 'mine');
+  fs.writeFileSync(path.join(wt, 'left-out.txt'), 'not mine');
+  const made = checkpointWork(wt, 'run-6', branch, { paths: ['README.md'] });
+  assert.deepEqual([made?.path, made?.left], [wt, ['left-out.txt']], JSON.stringify(made));
+  return { ...r, wt, message: r.git('log', '-1', '--format=%B', branch) };
+}
+
+test('a checkpoint message names the run and the files it left out, and no folder of this computer', () => {
+  const { wt, message } = checkpointedWorktree('checkpoint-message', 'hb/hornbook-task-12');
+  assert.ok(!message.includes(path.basename(wt)), `the worktree's folder is in: ${message}`);
+  assert.doesNotMatch(message, /(^|[\s`'"(])(\/|~|[A-Za-z]:[\\/])/, 'an absolute path');
+  assert.match(message, /^hb checkpoint: uncommitted work of run run-6$/m);
+  assert.match(message, /^- left-out\.txt$/m);
+});
+
+test('the branch a checkpoint message names leads to the files it left out', () => {
+  const { git, message } = checkpointedWorktree('checkpoint-branch', 'hb/hornbook-task-13');
+  const branch = message.match(/on branch (\S+)/)?.[1];
+  assert.ok(branch, `no branch in: ${message}`);
+  assert.match(message, /`git worktree list`/);
+  const row = git('worktree', 'list').split('\n').find((l) => l.endsWith(` [${branch}]`));
+  assert.ok(row, `no worktree on ${branch}`);
+  const folder = row.replace(/\s+[0-9a-f]+ \[[^\]]+\]$/, '');
+  assert.equal(fs.readFileSync(path.join(folder, 'left-out.txt'), 'utf8'), 'not mine');
 });
 
 test('a checkpoint reads names with spaces whole, and a folder named like a declared one is not inside it', () => {

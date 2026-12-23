@@ -6,7 +6,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { COORD, checksRun, fixture, originMain } from './lane-fixture.mjs';
-import { laneStatus } from '../src/lane.mjs';
 
 // The fixture installs no release that bin/hb.mjs accepts, so the process calls the lane step itself.
 const STEP = `import * as lane from ${JSON.stringify(new URL('../src/lane.mjs', import.meta.url).href)};
@@ -33,7 +32,7 @@ test('another node on PATH runs the checks again', { skip: process.platform === 
     assert.equal(r.status, 0, r.text);
     return r.text;
   };
-  const recorded = () => laneStatus(p.project).result.records.map((c) => c.execution.node);
+  const recorded = () => JSON.parse(fs.readFileSync(path.join(p.project, '.harness/integration/lane/current.json'), 'utf8')).result.records.map((c) => c.execution.node);
 
   passes('v98.0.0', 'lanePrep', ['DH-1', 'DH-2']);
   passes('v98.0.0', 'laneCheck');

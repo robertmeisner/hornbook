@@ -2948,19 +2948,47 @@ test('under admission auto, as many active builds as parallel.max launch nothing
 test('under admission auto, grooms take no build place: only active builds count against parallel.max, as for hb run', async () => {
   const row = (workflow, i, status = 'running') => ({ id: `run-${workflow}-${i}`, status, workflow_name: workflow, user_message: `Backlog task DH-${i + 2} (version v): other` });
   const grooms = [0, 1].map((i) => row('hornbook-groom', i));
-  for (const active of [grooms, [...grooms, row('hornbook-task', 2), row('hornbook-task', 3, 'paused')]]) {
-    const f = fixture({ stage: 'VERIFY', admission: null, active, status: { admission: 'auto', parallelMax: 2 } });
-    const entries = entriesOf(f);
-    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
-    assert.equal(result.outcome, 'acceptance-required', JSON.stringify(result));
-    assert.deepEqual(f.calls, ['hornbook-integrate']);
-    assert.deepEqual(entries[0].activeRuns.map((r) => r.id), active.map((r) => r.id), 'the record still names every active run');
+  for (const [stage, calls] of [['VERIFY', ['hornbook-integrate']], ['IMPLEMENTING', ['hornbook-task', 'hornbook-integrate']]]) {
+    for (const active of [grooms, [...grooms, row('hornbook-task', 2), row('hornbook-task', 3, 'paused')]]) {
+      const f = fixture({ stage, admission: null, active, status: { admission: 'auto', parallelMax: 2 } });
+      const entries = entriesOf(f);
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+      assert.equal(result.outcome, 'acceptance-required', `${stage} ${JSON.stringify(result)}`);
+      assert.deepEqual(f.calls, calls);
+      for (const e of entries) assert.deepEqual(e.activeRuns.map((r) => r.id), active.map((r) => r.id), 'the record still names every active run');
+    }
   }
   const full = fixture({ stage: 'VERIFY', admission: null, active: [...grooms, row('hornbook-task', 2), row('hornbook-task', 3)], status: { admission: 'auto', parallelMax: 2 } });
   const refused = await deliver(full.project, 'DH-1', 'codex:worker', full.deps);
   assert.equal(refused.outcome, 'blocked');
   assert.match(refused.reason, /2 builds are active and parallel\.max is 2/);
   assert.deepEqual(full.calls, []);
+});
+
+test('under admission auto, a groom or a weighing counts every active or paused run against parallel.max, not only builds', async () => {
+  const row = (workflow, i, status = 'running') => ({ id: `run-${i}`, status, workflow_name: workflow, user_message: `Backlog task DH-${i + 2} (version v): other` });
+  const grooms = [0, 1, 2].map((i) => row('hornbook-groom', i));
+  const auto = { admission: 'auto', parallelMax: 3 };
+  const starts = {
+    'hornbook-groom': (active) => unready({ admission: null, runs: active, setting: auto }),
+    'hornbook-adjudicate': (active) => weighingFixture({ admission: null, active, status: { ...OPEN_CODE, ...auto } }),
+  };
+  for (const [workflow, start] of Object.entries(starts)) {
+    for (const active of [grooms, [grooms[0], row('hornbook-groom', 1, 'paused'), row('hornbook-task', 2)]]) {
+      const f = start([...active]);
+      const entries = entriesOf(f);
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+      assert.equal(result.outcome, 'blocked', `${workflow} ${JSON.stringify(result)}`);
+      assert.match(result.reason, new RegExp(`new ${workflow} launch needs --admission.*3 runs are active and parallel\\.max is 3`));
+      assert.deepEqual(result.activeRuns.map((r) => r.id), ['run-0', 'run-1', 'run-2']);
+      assert.deepEqual([f.calls, entries], [[], []]);
+    }
+    const room = start(grooms.slice(0, 2));
+    const entries = entriesOf(room);
+    await deliver(room.project, 'DH-1', 'codex:worker', room.deps);
+    assert.deepEqual(room.calls, [workflow]);
+    assert.match(entries[0].basis, /^automatic.*active runs 2\b.*parallel\.max 3\b/);
+  }
 });
 
 test('under admission auto, the integration is refused when the build filled the limit, and the rerun resumes at VERIFY', async () => {

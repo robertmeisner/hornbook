@@ -235,11 +235,21 @@ export const lfsEnv = (project, release) => {
 // variable and, on Windows, the process-scoped core.longpaths=true (DH-1551), added even when lfs.json cannot be read.
 // A pointers release also gets checkout.workers=0 after it, so large worktrees check out on every core (DH-1554); a value
 // the base or a Git config the project reads already sets is kept, and no Git config file is written.
+// Any other release promises the content, so a skip in the Git settings (`git lfs install --skip-smudge` writes --skip into
+// both filter commands) is set aside by the same commands without it (DH-2682); GIT_LFS_SKIP_SMUDGE in the base still skips.
 export const runGitEnv = (project, release, base = process.env, platform = process.platform) => {
   const lfs = lfsEnv(project, release);
-  const env = { ...withLongPaths(base, platform), ...lfs };
+  let env = { ...withLongPaths(base, platform), ...lfs };
   delete env.CLAUDE_PROJECT_DIR;
-  if (!lfs.GIT_LFS_SKIP_SMUDGE || inherited(base, 'checkout.workers') !== undefined) return env;
+  if (!lfs.GIT_LFS_SKIP_SMUDGE) {
+    for (const key of ['filter.lfs.smudge', 'filter.lfs.process']) {
+      const command = run('git', ['config', '--get', key], { cwd: project, env: base, allowFail: true }).stdout.trim();
+      const content = command.replace(/\s+--skip(?=\s|$)/g, '');
+      if (content !== command) env = withConfigEntry(env, key, content);
+    }
+    return env;
+  }
+  if (inherited(base, 'checkout.workers') !== undefined) return env;
   if (run('git', ['config', '--get', 'checkout.workers'], { cwd: project, env: base, allowFail: true }).ok) return env;
   return withConfigEntry(env, 'checkout.workers', '0');
 };
@@ -477,12 +487,10 @@ export function integrationReuse(record, { tree, head, release, checks, tiers = 
   return record.checks.map((c) => ({ name: c.name, command: c.command, exitCode: 0, reused: true, sourceRun: record.run, sourceHead: head, tree, key, ...sourceSetup }));
 }
 
-// The `node` that runs the workflow gate and the project's checks. Under Node that is this runtime; under Bun (a compiled
-// hb) it is the `node` on PATH, read once per process (DH-1119). When it cannot be read the contract keeps hb's own
-// version, so reuse is refused rather than granted on a guess.
+// The `node` that runs the workflow gate and the project's checks: the one on PATH, whatever runs hb itself (DH-1119,
+// DH-2692), read once per process. When it cannot be read the contract keeps hb's own version.
 let pathNode;
-const nodeVersion = (bun) => {
-  if (!bun) return process.version;
+const nodeVersion = () => {
   if (pathNode === undefined) {
     const r = spawnSync('node', ['--version'], { encoding: 'utf8', timeout: 30000, windowsHide: true });
     pathNode = r.status === 0 && /^v\d+\.\d+\.\d+\S*$/.test(r.stdout.trim()) ? r.stdout.trim() : null;
@@ -490,14 +498,20 @@ const nodeVersion = (bun) => {
   return pathNode ?? process.version;
 };
 
-// The execution contract recorded with each host check (DH-678): the runtime and the release's check limit, by the same
-// check-limit.json/test-budget.json rule sourceChecks() applies, so a groom gate can hold a reused check to it.
-export function checkExecution(project, release, { bun = !!process.versions.bun } = {}) {
+// The release's check limit in seconds, by the check-limit.json/test-budget.json rule; null when it is not a positive number.
+export function checkLimit(project, release) {
   const shared = sharedWorkflowFile(releasePath(project, release), '');
   const limitFile = path.join(shared, 'check-limit.json');
   const budget = readJson(path.join(shared, 'test-budget.json'), {});
   const seconds = exists(limitFile) ? readJson(limitFile).seconds : Math.max(3600, 15 * (Number.isFinite(budget.suiteSeconds) && budget.suiteSeconds > 0 ? budget.suiteSeconds : 0));
-  return Number.isFinite(seconds) && seconds > 0 ? { node: nodeVersion(bun), platform: process.platform, arch: process.arch, limitSeconds: seconds } : null;
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
+}
+
+// The execution contract recorded with each host check (DH-678): the runtime and the release's check limit, by the same
+// rule sourceChecks() applies, so a groom gate can hold a reused check to it.
+export function checkExecution(project, release) {
+  const limitSeconds = checkLimit(project, release);
+  return limitSeconds === null ? null : { node: nodeVersion(), platform: process.platform, arch: process.arch, limitSeconds };
 }
 
 // The one-minute load a check ran under, for its failure text (DH-1452): one decimal, none when the record holds none.

@@ -5,9 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { maskValue } from '../lib/private-email.mjs';
-import { CHECKLIST, appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, openQuestions, parseTask, runBudget, taskCheckFinding, taskVersion } from '../lib/format.mjs';
+import { appendNote, NORMATIVE_FIELDS, NORMATIVE_SECTIONS, SECTIONS, canonical, openQuestions, parseTask, runBudget, taskCheckFinding, taskVersion } from '../lib/format.mjs';
 import { dirtyFiles, git } from '../lib/ledger.mjs';
 import { expectedChildren, loadRules, parallelSettings, pausedRuns, refuse, startHoldText } from '../lib/groom.mjs';
+import { addSection, isAsked, mergeCard, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { lastGroomSplit } from '../lib/split.mjs';
 import { CLOSED, STAGE, countedReceipts, decider, liveBranch, makeActor, pumpConfirmSetting, rejectsAll, recordEvidenceProblem, snapshotFile, taskObservations, continuingVersions, versionContinues } from '../lib/state.mjs';
 import { DIGEST, checkProposal, evidenceProblems, selectSubject, selectionOf } from '../lib/adjudicate.mjs';
@@ -138,37 +139,6 @@ function recheckCoverage(model, id, findings, selected, head) {
 
 // --- applying a groomed proposal ---
 
-// The text between one section's marker lines, exactly as the file holds it; null when the file has no such section.
-function sectionInner(text, key) {
-  const s = SECTIONS[key];
-  const begin = `<!-- ${s.marker}:BEGIN -->`;
-  const end = `<!-- ${s.marker}:END -->`;
-  const a = text.indexOf(begin);
-  const b = a < 0 ? -1 : text.indexOf(end, a);
-  return a >= 0 && b > a ? text.slice(a + begin.length, b) : null;
-}
-
-const sectionBlock = (key, inner) => {
-  const s = SECTIONS[key];
-  return `## ${s.title}\n\n<!-- ${s.marker}:BEGIN -->${inner ?? '\n'}<!-- ${s.marker}:END -->`;
-};
-
-// A section the task file lacks is appended; its markers are what the parser reads, so its place does not matter.
-function addSection(raw, key, inner) {
-  return `${raw.replace(/\s*$/, '')}\n\n${sectionBlock(key, inner)}\n`;
-}
-
-// Replaces one section's content, or adds the section when the file has no complete markers for it.
-function setSection(raw, key, inner) {
-  const s = SECTIONS[key];
-  const begin = `<!-- ${s.marker}:BEGIN -->`;
-  const end = `<!-- ${s.marker}:END -->`;
-  const a = raw.indexOf(begin);
-  const b = a < 0 ? -1 : raw.indexOf(end, a);
-  if (a < 0 || b <= a) return addSection(raw, key, inner);
-  return raw.slice(0, a + begin.length) + inner + raw.slice(b);
-}
-
 // Appends checklist lines to a section, keeping the lines already there.
 function appendSection(raw, key, content) {
   const inner = sectionInner(raw, key);
@@ -186,14 +156,11 @@ function applyProposal(raw, proposalText) {
   return text;
 }
 
-// The proposal's open questions the task does not have yet.
-function applyQuestions(raw, proposalText) {
-  const have = new Set();
-  for (const line of parseTask(raw).sections.questions.split('\n')) {
-    const m = line.match(CHECKLIST);
-    if (m) have.add(m[2].trim());
-  }
-  const add = openQuestions(parseTask(proposalText)).map((q) => q.text.trim()).filter((text) => !have.has(text));
+// The proposal's open questions the task does not have yet, answered ones included. A question the run loaded is not the
+// drafter's: when its line reads differently now, a person wrote on it or took it off.
+function applyQuestions(raw, proposalText, loaded) {
+  const have = [raw, loaded].filter(Boolean).flatMap((text) => parseTask(text).sections.questions.split('\n'));
+  const add = openQuestions(parseTask(proposalText)).map((q) => q.text.trim()).filter((text) => !isAsked(have, text));
   return add.length ? appendSection(raw, 'questions', add.map((text) => `- [ ] ${text}`).join('\n')) : raw;
 }
 
@@ -402,11 +369,15 @@ export default {
         const t = task(model, batch.proposal.task);
         const content = batch.proposal.content.replace(/\r\n/g, '\n');
         const final = taskVersion(parseTask(content));
+        // The card as the run loaded it; a proposal of an older hb has none and is recorded without the join.
+        const { loaded } = batch.proposal;
         if (t.version === final) {
-          if (batch.note) {
-            const text = applyNote(applyQuestions(t.raw, content), batch.note);
-            if (text !== t.raw) changes.push([t.file, text]);
-          }
+          // A first recording can find the final version when the refinement changed only questions, notes or other fields.
+          const first = loaded && !(batch.receipts ?? []).some(exists);
+          let text = t.raw;
+          if (batch.note) text = applyNote(applyQuestions(t.raw, content, loaded), batch.note);
+          else if (first) text = mergeCard(loaded, t.raw, content);
+          if (text !== t.raw) changes.push([t.file, text]);
         } else if (t.version === batch.proposal.expectVersion) {
           // A groomed proposal changes the version of a task someone holds a claim on only when hb admitted the run with
           // --claimed from the task's coordinator or PO (the run message names who); otherwise the whole batch is refused.
@@ -422,10 +393,10 @@ export default {
           if (batch.note) {
             const applied = applyProposal(t.raw, content);
             if (taskVersion(parseTask(applied)) !== final) throw new Error(`${t.id}: applying the proposal would not reproduce version ${final}; proposal refused`);
-            const text = noted(applyNote(applyQuestions(applied, content), batch.note));
+            const text = noted(applyNote(applyQuestions(applied, content, loaded), batch.note));
             if (text !== t.raw) changes.push([t.file, text]);
           } else {
-            changes.push([t.file, noted(content)]);
+            changes.push([t.file, noted(loaded ? mergeCard(loaded, t.raw, content) : content)]);
           }
         } else {
           throw new Error(`${t.id} changed since the run loaded it; proposal refused`);

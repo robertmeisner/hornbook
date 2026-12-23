@@ -469,13 +469,15 @@ export function mergeListings(listings) {
 
 const LIST_CAP = 100000;
 // A list read with a larger limit until it is whole: { listing }, or { problem } for a failed or short read. `listing`
-// is the answer already read with `limit`.
+// is the answer already read with `limit`. Without a total only an answer shorter than its limit is whole: a full one may
+// have been cut off.
 function untilWhole(listing, limit, read) {
   for (;;) {
     if (!Array.isArray(listing?.runs)) return { problem: 'could not list its runs' };
     const count = listing.runs.length;
-    if (!Number.isInteger(listing.total) || listing.total === count) return { listing };
-    if (count < limit || limit >= LIST_CAP) return { problem: `listed ${count} of ${listing.total} runs` };
+    const total = Number.isInteger(listing.total) ? listing.total : null;
+    if (total === null ? count < limit : total === count) return { listing };
+    if (count < limit || limit >= LIST_CAP) return { problem: `listed ${count} of ${total ?? 'an unknown number of'} runs` };
     limit = Math.min(limit * 10, LIST_CAP);
     listing = read(limit);
   }
@@ -1460,9 +1462,31 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
 }
 
 const RUNS = (project) => statePath(project, 'runs.jsonl');
-export const appendRunsLine = (project, line) => appendJournal(RUNS(project), line);
+export function appendRunsLine(project, line) {
+  appendJournal(RUNS(project), line);
+  shareSpendLine(project, line);
+}
 // Intent and identity must survive a crash in the order in which they were observed.
-export const writeDeliveryLine = (project, line) => appendJournal(RUNS(project), line, true);
+export function writeDeliveryLine(project, line) {
+  appendJournal(RUNS(project), line, true);
+  shareSpendLine(project, line);
+}
+
+// What a run's spend counts as, in the Git folder every checkout of the project shares, so the others count the run the same
+// way and the lines outlive the checkout that wrote them. Null for a project that is not the top of a checkout.
+function sharedSpendFile(project) {
+  const common = commonDir(project);
+  return common && path.join(common, 'hb/run-spend.jsonl');
+}
+function shareSpendLine(project, { run, billing, deepseek, verdict, usd, tokens }) {
+  if (typeof run !== 'string' || !run || (typeof billing !== 'string' && deepseek !== true)) return;
+  const file = sharedSpendFile(project);
+  if (!file) return;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    appendJournal(file, { run, billing, deepseek, verdict, usd, tokens });
+  } catch { /* The other checkouts then count the run as charged; the run itself goes on. */ }
+}
 
 // The delivery launch a managed run started with, from the state folder's runs.jsonl: the last line that names it.
 export function deliveryLaunchOf(project, runId, workflow = 'hornbook-task') {
@@ -1551,19 +1575,26 @@ export function settledRunLine(row) {
 }
 
 // Every well-formed journal line, in the order it was written.
-export function journalLines(project) {
-  const file = RUNS(project);
+export const journalLines = (project) => jsonLines(RUNS(project));
+function jsonLines(file) {
   if (!exists(file)) return [];
   return fs.readFileSync(file, 'utf8').split('\n').flatMap((line) => {
     try { const r = JSON.parse(line); return r && typeof r === 'object' && !Array.isArray(r) ? [r] : []; } catch { return []; }
   });
 }
 
-// The charge mode each run's launch recorded, newest line winning. A run with none (started from hb ui or the Archon
-// command line) is absent here and counts as charged, the conservative default.
-export function runBillings(project) {
+// This checkout's journal, then the lines all checkouts share. A shared file that cannot be read adds nothing.
+function spendLines(project) {
+  const own = journalLines(project);
+  const file = sharedSpendFile(project);
+  try { return file ? [...own, ...jsonLines(file)] : own; } catch { return own; }
+}
+
+// The charge mode each run's launch recorded; a line that says charged wins, else the last one. A run with none (started
+// from hb ui or the Archon command line) is absent here and counts as charged, the conservative default.
+export function runBillings(project, lines = spendLines(project)) {
   const billings = new Map();
-  for (const row of journalLines(project)) if (typeof row?.run === 'string' && typeof row.billing === 'string') billings.set(row.run, row.billing);
+  for (const row of lines) if (typeof row?.run === 'string' && typeof row.billing === 'string' && billings.get(row.run) !== 'charged') billings.set(row.run, row.billing);
   return billings;
 }
 export const billingFor = (project, runId) => runBillings(project).get(runId) ?? 'charged';
@@ -1572,7 +1603,7 @@ export const billingFor = (project, runId) => runBillings(project).get(runId) ??
 // A run may name the marker on any of its lines, so a plain later line does not erase it.
 export function runModes(project) {
   const modes = new Map();
-  for (const row of journalLines(project)) {
+  for (const row of spendLines(project)) {
     if (typeof row?.run !== 'string' || !row.run) continue;
     if (row.deepseek === true || !modes.has(row.run)) modes.set(row.run, row.deepseek === true ? 'deepseek' : null);
   }
@@ -1583,7 +1614,7 @@ export function runModes(project) {
 // `paused` line is not final, so a paused DeepSeek run is still running and read from Archon until a final line prices it.
 export function deepseekSpend(project) {
   const spent = new Map();
-  for (const r of journalLines(project)) {
+  for (const r of spendLines(project)) {
     if (typeof r.run === 'string' && r.run && r.deepseek === true && typeof r.verdict === 'string' && r.verdict !== 'paused'
       && Number.isFinite(r.usd) && r.usd >= 0) spent.set(r.run, { usd: r.usd, tokens: Number.isFinite(r.tokens) ? r.tokens : 0 });
   }
@@ -6157,7 +6188,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
       return { id, batch: null, refusal: `round ${last}'s question evidence is missing, invalid or does not match its saved synthesis` };
     }
     questions = expected;
-    batch.proposal = { task: id, expectVersion: task.version, content: withQuestions(content, questions), run: record.run };
+    batch.proposal = { task: id, expectVersion: task.version, content: withQuestions(content, questions), loaded: task.raw, run: record.run };
     if (exhausted) {
       // The final synthesis's findings join the receipts so every material one, SIZE included, is adjudicated at READY;
       // the earlier findings it repeats with their `ref` stay open on their own receipts, so they are not copied;

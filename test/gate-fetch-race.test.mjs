@@ -2,7 +2,7 @@
 // as hb task does (DH-90). End-to-end: these start the real gate with the git counter and hold real lock files.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as ledger from '../components/backlog/lib/ledger.mjs';
@@ -166,4 +166,31 @@ describe('gate fetch race', () => {
     }
     assert.equal(git(p.project, 'rev-parse', REF), ledgerTip(p.remote));
   });
+
+  // DH-2638: test/count-git.mjs answers each gate's first fetch as a git that printed nothing. A second try would pass.
+  for (const [how, result, ending] of [
+    ['was ended by a signal', { status: null, signal: 'SIGKILL' }, 'Git printed nothing; it was ended by signal SIGKILL'],
+    ['ended with status 128', { status: 128 }, 'Git printed nothing; exit status 128'],
+    ['could not start', { status: null, stdout: null, stderr: null, output: null, error: { code: 'ENOENT', syscall: 'spawnSync git', message: 'spawnSync git ENOENT' } }, 'Git could not run (ENOENT: spawnSync git ENOENT)'],
+  ]) {
+    const silent = { HB_TEST_GIT_FAIL_ONCE: 'fetch', HB_TEST_GIT_FAIL_RESULT: JSON.stringify(result) };
+    test(`a gate whose silent git ${how} says so and does not fetch again`, async () => {
+      for (const res of await startGates(race().project, null, null, silent)) {
+        assert.equal(res.status, 1, res.stderr);
+        assert.equal(res.stderr.trim(), `GATE FAILED: ${FAIL[res.cmd]}: ${ending}`);
+        assert.equal(fetchesOf(res.log).length, 1);
+      }
+    });
+
+    test(`the task notes of a run whose silent git ${how} say so`, () => {
+      const { art, log, env } = gateArgs('load-task');
+      writeJsonFile(art, 'provenance.json', { criteriaSnapshot: { id: 'DH-1', version: '' } });
+      writeJsonFile(art, 'implement-status.json', { complete: false, remaining: ['run: finish'] });
+      const res = spawnSync(process.execPath, [...COUNTER, GATE, 'implement-complete', art], { cwd: race().project, env: { ...env, ...silent }, encoding: 'utf8', windowsHide: true });
+      const notes = path.join(art, 'task-notes.md');
+      assert.ok(fs.existsSync(notes), res.stderr);
+      assert.ok(fs.readFileSync(notes, 'utf8').includes(`\n\ncannot fetch the ledger: ${ending}\n\n`), fs.readFileSync(notes, 'utf8'));
+      assert.equal(fetchesOf(log).length, 1);
+    });
+  }
 });

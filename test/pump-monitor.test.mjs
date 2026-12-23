@@ -6,8 +6,10 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import { once } from 'node:events';
 import path from 'node:path';
 import test from 'node:test';
+import { Worker } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pumpLock } from '../src/pump.mjs';
 import { pumpLockAddress } from '../src/pump-status.mjs';
@@ -135,6 +137,42 @@ test('busy probe: a listener that accepts and says nothing is a holder with pid 
   const release = await pumpLock(dir);
   try { assert.deepEqual(await probePump(dir), { pid: process.pid }); } finally { await release(); }
   assert.equal(await probePump(dir), null);
+});
+
+// DH-2675: a Windows pipe takes four unanswered connections; the next one neither opens nor fails while the holder is busy.
+test('a pump that takes no more questions on Windows counts as busy', async (t) => {
+  const dir = project();
+  const ask = (platform) => probePump(dir, { timeoutMs: 50, socketOptions: { platform } });
+  assert.equal(await probePump(dir, { socketOptions: { platform: 'win32' } }), null, 'without a pipe nobody holds the lock');
+  t.mock.method(net, 'createConnection', () => new net.Socket());
+  assert.deepEqual(await ask('win32'), { pid: null });
+  const other = await ask('linux');
+  assert.ok(other instanceof Error);
+  assert.equal(other.message, 'the pump lock did not answer within 50 ms');
+});
+
+test('a pump with a blocked loop is a busy holder for every one of six questions', async () => {
+  const dir = project();
+  const gate = new Int32Array(new SharedArrayBuffer(4));
+  // The real lock in a thread of its own, which blocks until the gate opens and then ends.
+  const holder = new Worker(`
+    const { parentPort, workerData } = require('node:worker_threads');
+    import(workerData.pump).then(({ pumpLock }) => pumpLock(workerData.dir)).then(() => {
+      parentPort.postMessage('held');
+      Atomics.wait(workerData.gate, 0, 0);
+      process.exit();
+    });`, { eval: true, workerData: { dir, gate, pump: pathToFileURL(path.join(ROOT, 'src/pump.mjs')).href } });
+  const ended = once(holder, 'exit');
+  try {
+    await Promise.race([once(holder, 'message'), ended.then(() => { throw new Error('the holder ended before it held the lock'); })]);
+    for (let question = 1; question <= 6; question++) {
+      assert.deepEqual(await probePump(dir, { timeoutMs: 300 }), { pid: null }, `question ${question}`);
+    }
+  } finally {
+    Atomics.store(gate, 0, 1);
+    Atomics.notify(gate, 0);
+    await ended;
+  }
 });
 
 // Every file under dir with its size and modification time, so a write anywhere shows.

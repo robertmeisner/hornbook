@@ -1,6 +1,6 @@
 {
   "name": "hornbook",
-  "version": "0.12.721",
+  "version": "0.12.722",
   "extends": "hb:default",
   "checks": {
     "test": "npm test"
@@ -30,21 +30,6 @@
     ]
   },
   "heavyChecks": 3,
-  "agentPool": {
-    "total": 5,
-    "roles": {
-      "build": 2,
-      "small-fix": 2,
-      "review": 1,
-      "refine": 2
-    },
-    "continue": {
-      "codex": {
-        "idleSeconds": 240,
-        "contextTokens": 64000
-      }
-    }
-  },
   "testBudget": {
     "suiteSeconds": 600,
     "fileSeconds": 180

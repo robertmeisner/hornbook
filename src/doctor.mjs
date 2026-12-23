@@ -16,7 +16,7 @@ import { lfsEnv } from './integrate.mjs';
 import { checkSetupLine, lastCheckSetup } from './lfs-setup.mjs';
 import { longPathsState } from './git-longpaths.mjs';
 import { runsInProgress } from './activation.mjs';
-import { claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
+import { HB_VAR, claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
 import { missingPointer, pointerAdvice } from './brief.mjs';
 import { partsOf, thisHb, versionsOf } from './changes.mjs';
 import { integrationBranch, pendingIntegrationRelease } from './session.mjs';
@@ -170,9 +170,10 @@ export function agentAuth(env = process.env, claudeEnv = env) {
   return { claude: loggedIn, codex: codexSignedIn(codex) === true };
 }
 
-function claudePlugins(project, env = process.env) {
-  const res = run('claude', ['plugin', 'list', '--json'], { allowFail: true, cwd: project, env });
-  try { return JSON.parse(res.stdout); } catch { return null; }
+// The plugins Claude Code lists here, or null when the list is unknown: the command failed, ran past `timeout` or printed no list.
+function claudePlugins(project, env = process.env, timeout) {
+  const res = run('claude', ['plugin', 'list', '--json'], { allowFail: true, cwd: project, env, ...(timeout && { timeout }) });
+  try { const list = JSON.parse(res.stdout); return res.ok && Array.isArray(list) ? list : null; } catch { return null; }
 }
 
 // true: the user's Codex config lists the project; false: no file, or the project is not listed; null: the file cannot be
@@ -559,8 +560,9 @@ function installedWorkflows(project) {
 }
 
 // The checks the next steps ask for, bound to one project and environment. `home`, `versionOf` and `cliTimeout` are the
-// user's home, the RTK version reader and the bound on the hb on PATH, injected by tests.
-export function doctorProbe(project, env = process.env, { home = userHome(env), versionOf = rtkVersion, cliTimeout = CLI_TIMEOUT_MS, platform = hostPlatform() } = {}) {
+// user's home, the RTK version reader and the bound on the hb on PATH, injected by tests, as is `pluginTimeout`, the bound
+// on the plugin list of one further account folder.
+export function doctorProbe(project, env = process.env, { home = userHome(env), versionOf = rtkVersion, cliTimeout = CLI_TIMEOUT_MS, pluginTimeout = 15000, platform = hostPlatform() } = {}) {
   const once = (fn) => { let done = false; let value; return () => (done ? value : ((done = true), (value = fn()))); };
   const paths = new Map();
   // The Claude config folder a run of this project uses (src/claude-config.mjs), with the env its claude calls get. Nothing
@@ -585,6 +587,7 @@ export function doctorProbe(project, env = process.env, { home = userHome(env), 
     claude,
     auth: once(() => agentAuth(env, claude().error ? null : claude().env)),
     plugins: once(() => (claude().error ? null : claudePlugins(project, claude().env))),
+    pluginsIn: (chosen) => claudePlugins(project, chosen, pluginTimeout),
     codexTrusted: once(() => codexTrusted(project, env)),
     claudeHook: once(() => (claude().error ? null : claudeRtk(claude().dir, versionOf))),
     local: once(() => readLocal(project)),
@@ -662,6 +665,38 @@ function platformStep(tools, probe) {
 export const claudeTrustStep = (named) => named ? `start claude in this folder with CLAUDE_CONFIG_DIR=${shellFolder(named)} and accept its workspace trust prompt` : "accept Claude Code's workspace trust prompt in this folder";
 export const codexTrustStep = 'accept the Codex trust prompt and approve the hooks with /hooks';
 
+const trusts = (list) => list.some((p) => p.id === 'hb-core@skills-dir');
+
+// DH-2652: Claude Code asks its trust question once per account folder, so the plugins are listed once under each folder a
+// selectable profile's Claude steps use, in the environment a run on it gets. Sets `trust` on each such route and returns one
+// step per folder still open; the folder in force is not read again and keeps its own claude-trust step.
+function profileTrustSteps(status, release, probe, env) {
+  if (!status?.selectable || !release?.plugins?.length) return [];
+  const folderOf = (e) => (e.CLAUDE_CONFIG_DIR ? path.resolve(e.CLAUDE_CONFIG_DIR) : null);
+  const inForce = probe.claude?.().env;
+  const withClaude = new Set(release.providerProfiles.profiles.filter((p) => hasClaudeStep(p)).map((p) => p.id));
+  const folders = new Map();
+  for (const { id, routes } of status.profiles.filter((p) => withClaude.has(p.id))) {
+    for (const route of routes.filter((r) => r.provider === 'claude' && r.mode === 'config-dir')) {
+      const chosen = claudeEnv({ dir: route.reference, source: HB_VAR }, env).env;
+      const key = folderOf(chosen);
+      if (!folders.has(key)) {
+        const own = Boolean(inForce) && folderOf(inForce) === key;
+        // Claude would create a missing folder, so it is not started there.
+        const list = !probe.onPath('claude') || !exists(route.reference) ? null : own ? probe.plugins() : probe.pluginsIn?.(chosen);
+        folders.set(key, { dir: route.reference, named: chosen.CLAUDE_CONFIG_DIR, own, trust: !list ? 'unknown' : trusts(list) ? 'trusted' : 'open', ids: [] });
+      }
+      const folder = folders.get(key);
+      folder.ids.push(id);
+      route.trust = folder.trust;
+    }
+  }
+  return [...folders.values()].filter((f) => f.trust === 'open' && !f.own).map(({ dir, named, ids }) => nextStep(`claude-trust-${ids[0]}`,
+    `Claude Code has not been trusted in this folder under ${dir} (profile ${ids.join(', ')})`, 'a run on this profile is refused while the hb-* plugins do not load there', 'person',
+    // The default folder's trust is read only without the variable (claudeEnv), which this shell may have set.
+    named ? claudeTrustStep(named) : `with CLAUDE_CONFIG_DIR unset (env -u CLAUDE_CONFIG_DIR claude), ${claudeTrustStep(null)}`, `hb doctor no longer lists claude-trust-${ids[0]}`));
+}
+
 // Rules 6-11: the pinned tools, Jev, and the Claude and Codex trust and RTK hooks. Only a release records these.
 function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex }) {
   const items = [];
@@ -678,7 +713,7 @@ function releaseSteps(release, { tools, agents, plugins, jev, probe, env, codex 
   if (jevItem) items.push(jevItem);
   if (plugins.length && probe.onPath('claude')) {
     const list = probe.plugins();
-    if (list && !list.some((p) => p.id === 'hb-core@skills-dir')) {
+    if (list && !trusts(list)) {
       const named = probe.claude?.().named;
       items.push(nextStep('claude-trust', 'Claude Code has not been trusted in this folder', 'without the trust dialog the hb-* plugins do not load', 'person', claudeTrustStep(named), 'the "hb-* plugins are not loading" warning is gone'));
     }
@@ -932,6 +967,7 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // The approved provider profiles of a profiled active release and their local route status (DH-1174); no key otherwise.
   try { const profiles = profileStatus(project, { env }); if (profiles) report.profiles = profiles; }
   catch (e) { report.profiles = { status: 'unavailable', reason: e.message.split('\n')[0].trim() }; }
+  report.nextSteps.push(...profileTrustSteps(report.profiles, manualRelease, probe, env));
   try { const warning = loadWarning({ ...load(), running }); if (warning) keyWarning(report, warning, 'load'); } catch { /* no load sample: no warning */ }
   // DH-2355: a live pump running lowered, and (DH-2430) one that cannot find a command its checks need; a status file that cannot be read, or none, adds nothing.
   try {

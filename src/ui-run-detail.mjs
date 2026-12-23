@@ -329,12 +329,11 @@ const clock = (at) => (at === null ? 'no time' : `<span title="${new Date(at).to
 const runBase = (project, id) => `/p/${encodeURIComponent(project.key)}/workflows/run/${encodeURIComponent(id)}`;
 const artifactHref = (project, id, rel) => `${runBase(project, id)}/artifact/${rel.split('/').map(encodeURIComponent).join('/')}`;
 
-// One value as the record binds it and as the step reports it: one value when they agree, else both, each unrecorded
-// value named and a difference labelled.
+// One value per cell: the bound one, or what the step holds when nothing is bound. Both show only when they differ.
 function pair(bound, said, extra = '') {
-  if (bound && said && bound === said) return `${esc(bound)}${extra}`;
-  const differs = bound && said ? ` ${chip('differs', 'chip differs')}` : '';
-  return `<span class="pair">bound ${bound ? esc(bound) : dash('the run record binds no value')}${extra}</span><span class="pair">reported ${said ? esc(said) : dash('the step reported no value')}</span>${differs}`;
+  if (bound && said && bound !== said) return `<span class="pair">bound ${esc(bound)}${extra}</span><span class="pair">reported ${esc(said)}</span> ${chip('differs', 'chip differs')}`;
+  const value = bound ?? said;
+  return value ? `${esc(value)}${extra}` : dash('the run record holds no value');
 }
 
 function modelCell(b, s) {

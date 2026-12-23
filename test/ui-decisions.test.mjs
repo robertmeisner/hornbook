@@ -10,7 +10,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { git, refine, setup, snapshot, task, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { noMetrics, noSetup } from './ui-page-helpers.mjs';
+import { noMetrics, noRuns, noSetup } from './ui-page-helpers.mjs';
 import { stateName, statePath } from '../src/names.mjs';
 import { toolPath } from '../src/tools.mjs';
 import { DECISIONS_VIEW } from '../src/ui-decisions.mjs';
@@ -65,6 +65,8 @@ async function withPage(dirs, fn) {
     port: 0, cwd: root, signals, consoleEnv: {}, archonHome: path.join(root, 'archon-home'), consolePort: async () => 6600,
     health: async () => null, consoleSpawn: () => Object.assign(new EventEmitter(), { pid: 70001 }), endImpl: async () => {},
     say: (line) => said.push(line), note: () => {}, consoleWaitMs: 5, pollMs: 2, metrics: noMetrics, setup: noSetup,
+    // A real run list read slower than 3 s on a busy computer changes the counter's text between two reads of a page.
+    runList: noRuns,
   };
   const run = openUi(dirs, options);
   run.catch(() => {});

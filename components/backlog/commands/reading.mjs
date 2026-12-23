@@ -11,7 +11,7 @@ import { lastGroomSplit } from '../lib/split.mjs';
 import { endedStore } from '../lib/brief-ended.mjs';
 import { buildSplits, splitText } from '../lib/build-split.mjs';
 import { gapText, landingGaps, landingLists, unknownText } from '../lib/landing-gap.mjs';
-import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, ended, keepQuotesSetting, landed, liveBranch, makeActor, matchesResponsibility, projectOwner, pumpConfirmSetting, repairDue, roleDefaults, taskDecisions, continuingVersions } from '../lib/state.mjs';
+import { CLOSED, NO_OWNER, admissionSetting, countedReceipts, effectiveRoles, ended, keepQuotesSetting, landed, liveBranch, makeActor, matchesResponsibility, projectOwner, pumpConfirmSetting, repairDue, roleDefaults, taskDecisions, continuingVersions, withOwner } from '../lib/state.mjs';
 import { APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, ROLES, firstTask, nextStep, ownerLines, resumePerson, takeoverLines, unsettledLines, wordsForm } from '../lib/next-step.mjs';
 import { acceptedChangeOf, decisionOf } from '../lib/acceptance.mjs';
 import { manifestName, statePath } from '../lib/names.mjs';
@@ -77,6 +77,17 @@ const linkText = (d) => [
 ].map((l) => `${l}\n`).join('');
 
 const gateText = (d) => d.gates.map((g) => `  ${g.ok ? 'ok  ' : 'todo'} ${g.into}${g.legacy ? ' (legacy, unverified)' : ''}${g.direct ? ' (direct)' : ''}${g.reasons.length ? `: ${g.reasons.join('; ')}` : ''}`).join('\n');
+
+// The line under the stage for roles a handover moved (DH-2647): each holder with its roles and the handover's receipt;
+// empty while every field, or the project default behind an empty owner field, still holds.
+function movedRoles(model, t, roles) {
+  const { meta } = withOwner(model, t);
+  const moved = new Map();
+  for (const [role, { holder, via }] of Object.entries(roles)) {
+    if (holder !== (meta[role] ?? '')) moved.set(via[holder], { holder, roles: [...(moved.get(via[holder])?.roles ?? []), role] });
+  }
+  return moved.size ? `roles now: ${[...moved].map(([receipt, m]) => `${m.holder} is ${m.roles.join(', ')} by ${receipt}; `).join('')}for these roles the handover counts, not the fields above\n` : '';
+}
 
 // The fields of a task that name the retired branch, read as the project's integration branch (DH-1301): its stored
 // fields stay, and claim, groom and build use `liveBaseline` and `liveIntegration`, each set only when it differs.
@@ -389,11 +400,13 @@ function startOf(loaded, actor, store) {
   // The roles new tasks get (config.yml role_defaults) name the project's coordinator even before any task is open.
   let defaults = {};
   try { defaults = roleDefaults(model.files); } catch { /* an invalid setting names nobody */ }
-  const named = Object.fromEntries(['coordinator', 'po', 'owner', 'implementer'].map((role) => [role, [...new Set([...open.map((t) => t.meta[role]), defaults[role]].filter(Boolean))]]));
-  const noneNamed = Object.values(named).every((names) => !names.length);
+  const namesIn = (list) => Object.fromEntries(['coordinator', 'po', 'owner', 'implementer'].map((role) => [role, [...new Set([...list.map((x) => x[role]), defaults[role]].filter(Boolean))]]));
+  // The screen names the holders in force; what else the answer says still reads the tasks' own fields (DH-2647).
+  const named = namesIn(views), fields = namesIn(open.map((t) => t.meta));
+  const noneNamed = Object.values(fields).every((names) => !names.length);
   // The owner is a person, often named after the first setup; until then the coordinator default asks for the name.
   const base = { project: projectFacts(), ledger: model.commit, actor: actor?.id ?? null, named, noneNamed, never: NEVER,
-    ownerNamed: named.owner.length > 0, coordinatorDefault: defaults.coordinator ?? null, openTasks: open.length };
+    ownerNamed: fields.owner.length > 0, coordinatorDefault: defaults.coordinator ?? null, openTasks: open.length };
   if (!actor) return { ...base, roles: null, next: null, also: [], required: ['hb-guide'], missingSkills: [], load: ['hb-delivery (the stages and gates)'] };
   const settings = parallelSettings(model.hb);
   const holders = pathHolders(model);
@@ -431,10 +444,10 @@ function startOf(loaded, actor, store) {
   // DH-2394: an agent no role field, default, claim, delegation or appointment names by its own id (a pool: value alone
   // does not) has no settled role, though a pool may let it claim; it is not handed the builder's skill as its own.
   const unsettled = actor.kind === 'agent' && !noneNamed && !roles.claims.length && !roles.delegations.length && !roles.appointmentOwners.length
-    && !Object.values(named).flat().some((field) => String(field).split(',').map((s) => s.trim()).includes(actor.id));
+    && !Object.values(fields).flat().some((field) => String(field).split(',').map((s) => s.trim()).includes(actor.id));
   // An agent that holds none of the three roles reads how to take them over once a person says so (DH-2565). The person is
   // the project's human owner, else the one person the open tasks name as owner.
-  const people = named.owner.filter((id) => /^human:/.test(id));
+  const people = fields.owner.filter((id) => /^human:/.test(id));
   const takeover = actor.kind === 'agent' && !noneNamed && !['coordinator', 'po', 'owner'].some(holds) && {
     person: projectOwner(model) ?? (people.length === 1 ? people[0] : 'human:<name>'), form: keepQuotesSetting(model).value === false ? 'summary' : 'words',
     tasks: model.tasks.size > 0, landing: landingLists(model, open), ...(defaults.coordinator && !/^(human|pool):|,/.test(defaults.coordinator) && { recorder: defaults.coordinator }) };
@@ -737,7 +750,7 @@ export default {
     const related = opts.related ? relatedTasks(model, t) : null;
     const relatedLines = (related ?? []).map((r) => `related ${r.id} ${r.stage}${r.claim ? ` (claimed by ${r.claim})` : ''}: ${r.title} [${r.why.join(', ')}${r.overlap ? `: ${r.overlap} ${r.paths.join(', ')}` : ''}]`);
     // Keep the original contract beside the current, receipt-derived authority.
-    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, ...liveTargets(model, t), owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, accepted: accepted ?? null, acceptedChange: acceptedChangeOf(model, t.id), ...((v) => v.length ? { continuesFrom: v.map((x) => x.slice(0, 12)) } : {})(continuingVersions(model, t.id)), ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...((list) => list.length ? { declines: list } : {})(declinesOf(model, t.id)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
+    print(opts, { ledger: model.commit, id: t.id, file: t.file, version: t.version, meta: t.meta, ...liveTargets(model, t), owner: roles.owner.holder || null, roles, coordinators: roles.coordinator.actors.filter((id) => id !== t.meta.coordinator || roles.coordinator.via[id]), sections: t.sections, derived: d, size, raw: t.raw, landings, accepted: accepted ?? null, acceptedChange: acceptedChangeOf(model, t.id), ...((v) => v.length ? { continuesFrom: v.map((x) => x.slice(0, 12)) } : {})(continuingVersions(model, t.id)), ...((decisions) => decisions.length ? { interpretations: decisions } : {})(countedReceipts(model, t.id).valid.filter((r) => r.type === 'interpretation' && r.taskVersion === t.version)), ...((list) => list.length ? { declines: list } : {})(declinesOf(model, t.id)), ...(related ? { related } : {}) }, () => `${t.raw}\n${t.id} ${d.stage}\n${movedRoles(model, t, roles)}${linkText(d)}${gateText(d)}${relatedLines.map((l) => `\n${l}`).join('')}`);
   },
 
   status(opts) {

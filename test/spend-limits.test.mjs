@@ -740,11 +740,12 @@ nodes:
       return { r, errors, stopped: errors.filter((e) => /stopped:/.test(e)) };
     }
 
-    // Each run below reuses one run id, so its stand-in state and runs.jsonl start empty.
+    // Each run below reuses one run id, so its stand-in state, runs.jsonl and the checkouts' shared run-spend.jsonl start empty.
     const fresh = () => {
       fs.rmSync(STATE, { recursive: true, force: true });
       fs.mkdirSync(STATE);
       fs.rmSync(path.join(p, '.harness/runs.jsonl'), { force: true });
+      fs.rmSync(path.join(p, '.git/hb/run-spend.jsonl'), { force: true });
     };
     beforeEach(() => {
       fresh();

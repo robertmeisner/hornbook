@@ -1,6 +1,5 @@
 import path from 'node:path';
 import fs from 'node:fs';
-import { listRuns } from '../src/pump.mjs';
 import { noHarnessProject, NO_HARNESS_LINE } from '../src/brief.mjs';
 import { hbId, thisHb, touchProject } from '../src/changes.mjs';
 import { activatedAt, orientation, readsOnly, releaseGate, wayOut } from '../src/session.mjs';
@@ -14,7 +13,7 @@ import { manifestName, STATE_DIRS, statePath, stateRel } from '../src/names.mjs'
 import { exists } from '../src/util.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardSplitRouting, guardWorkflowGitContext, guardWorkflowRemote, guardWorkflowWrite, unroutedCommand, workflowConfig } from '../components/backlog/lib/remotes.mjs';
-import { parseTaskArgs, taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
+import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs';
 import { guardActor, guardProject, withLocalGit } from './hb-gates.mjs';
 
 // On a private workflow route every command runs except the ones that cannot tell the two remotes apart (unroutedCommand
@@ -109,13 +108,6 @@ export async function forwardTask(taskAt) {
   const flag = process.argv.indexOf('--project');
   const projectDir = path.resolve(flag > 1 ? process.argv[flag + 1] : '.');
   if (flag > taskAt) process.argv.splice(flag, 2);
-  // The installed script owns usage errors. Only a parsed help request skips ordinary startup.
-  let help = false;
-  try {
-    const opts = parseTaskArgs(process.argv.slice(taskAt + 1));
-    help = opts.help || opts._[0] === 'help';
-  } catch { /* Leave malformed arguments to the installed script. */ }
-  if (!help) await import('./hb-main.mjs');
   guardProject(projectDir);
   const staged = !['help', '--help'].includes(process.argv[taskAt + 1]);
   if (staged) guardStagedGitContext();
@@ -140,6 +132,7 @@ export async function forwardTask(taskAt) {
   // hb task direct refuses a task in a run that has not ended, which only Archon knows. The list goes to the verified
   // script in this process, as an option no environment variable can set.
   if (process.argv[taskAt + 1] === 'direct' && !process.argv.includes('--help')) {
+    const { listRuns } = await import('../src/pump.mjs');
     let live;
     try { live = [...new Set(listRuns(projectDir).filter((r) => !['completed', 'failed', 'cancelled'].includes(r.status)).map((r) => r.task).filter(Boolean))]; }
     catch (e) { console.error(`hb: cannot read this project's runs from Archon (${e.message}); nothing recorded`); process.exit(1); }

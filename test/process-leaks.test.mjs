@@ -193,3 +193,50 @@ test('ps identifies a live leak and ignores a reused or ended pid', { skip: proc
     await exited;
   }
 });
+
+// Runs one test file under the guard, on the platform it is told, and gives its result. Only `node --test` exits 1 on a leak.
+function guarded(platform, body) {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'guarded-'));
+  const file = path.join(dir, 'ended.test.mjs');
+  const url = (name) => pathToFileURL(path.join(here, name)).href;
+  // The guard reads the platform when it loads; the file sees the real one again.
+  fs.writeFileSync(path.join(dir, 'guard.mjs'), `
+    const real = process.platform;
+    Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} });
+    await import(${JSON.stringify(url('process-leaks.mjs'))});
+    Object.defineProperty(process, 'platform', { value: real });`);
+  fs.writeFileSync(file, `import test from 'node:test';
+    import { spawn } from 'node:child_process';
+    import { psStat } from ${JSON.stringify(url('ps-stat.mjs'))};
+    const listed = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; } };
+    test('fixture', async () => {
+      const child = spawn(process.execPath, ['-e', ''], { stdio: 'ignore', windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
+      ${body}
+    });`);
+  const env = { ...process.env, NODE_OPTIONS: '', HB_TEST_PROCESS_REGISTRY: dir };
+  delete env.NODE_TEST_CONTEXT;
+  delete env.HB_TEST_PROCESS_OWNER;
+  return spawnSync(process.execPath, ['--test', '--import', pathToFileURL(path.join(dir, 'guard.mjs')).href, file], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 120000 });
+}
+
+test('a child that ended while its test was blocked is not reported', () => {
+  // The loop never turns before the child has ended, so Node delivers the exit event only after the test.
+  const run = guarded(process.platform, `
+      const ended = () => (process.platform === 'win32' ? !listed(child.pid) : psStat(child.pid)?.zombie);
+      for (const end = performance.now() + 60000; !ended();) {
+        if (performance.now() > end) throw new Error('the child did not end');
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      }`);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test('on Windows a child the system no longer lists is not reported, though its exit event is still due', () => {
+  // The event never comes here, so the outcome does not hang on how soon Node delivers it.
+  const run = guarded('win32', `
+      child._handle.onexit = () => {};
+      for (const end = performance.now() + 60000; listed(child.pid);) {
+        if (performance.now() > end) throw new Error('the child did not end');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }`);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});

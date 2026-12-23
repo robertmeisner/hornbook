@@ -10,6 +10,7 @@ import { psStat } from './ps-stat.mjs';
 const registry = process.env.HB_TEST_PROCESS_REGISTRY;
 const MAC = process.platform === 'darwin';
 const LINUX = process.platform === 'linux';
+const WINDOWS = process.platform === 'win32';
 // A /proc/<pid>/stat line: the start time in clock ticks (field 22) and whether it is a zombie; null when it does not read.
 // The comm field may hold spaces and parentheses, so the fields after it start at the last ')'.
 export function parseStat(stat) {
@@ -23,11 +24,12 @@ function procStat(pid) {
 // The clock a record's time and a start time are compared on, in ms. On Linux it is the one since boot, because setting the
 // time there would move a start time worked out from /proc; Windows keeps the time of day a process started at.
 const clock = () => (LINUX ? Number(process.hrtime.bigint()) / 1e6 : Date.now());
+const gone = (pid) => { try { process.kill(pid, 0); return false; } catch (error) { return error.code === 'ESRCH'; } };
 // Node may still be waiting to deliver the child's exit event. A failed ps alone does not prove exit.
 function macEnded(pid, start) {
   const stat = psStat(pid);
   if (stat) return stat.zombie || (start !== undefined && stat.startTime !== start);
-  try { process.kill(pid, 0); return false; } catch (error) { return error.code === 'ESRCH'; }
+  return gone(pid);
 }
 if (!isMainThread && workerData?.leakGuard) {
   // The control endpoint stays responsive even when the owned process's main event loop is blocked.
@@ -76,7 +78,7 @@ if (!isMainThread && workerData?.leakGuard) {
     after(async () => {
       await new Promise((resolve) => setImmediate(resolve));
       const leaked = [...children].filter((child) => child.pid && child.exitCode === null && child.signalCode === null
-        && !(MAC && macEnded(child.pid)));
+        && !(MAC && macEnded(child.pid)) && !(WINDOWS && gone(child.pid)));
       if (!leaked.length) return;
       const { endTree } = await import('../components/backlog/lib/process-tree.mjs');
       await Promise.all(leaked.map(async (child) => {

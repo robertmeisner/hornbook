@@ -254,6 +254,9 @@ const TEXT_READERS = [
   ['test/fixtures/legacy-review-workflow.yaml', 'review-contract'],
   [/^components\/authoring\/hb-archon\//, 'hb-archon'],
   ['profiles/default/hornbook.json', 'hb-archon plugin-prefix'],
+  // DH-2654: metrics-cohorts, model-sets and skill-text read every shipped set, the others one set by name. recheck, which
+  // reads mix, is too slow for this tier and runs at the landing.
+  [/^model-sets\//, 'deepseek dh-785-init-model-set metrics-cohorts model-set-sonnet model-sets models skill-text'],
   ['.gitignore', 'dh-1048-gitignore-keys'],
 ];
 

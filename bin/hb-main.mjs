@@ -1522,6 +1522,14 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
     },
     // Read only: the one screen that starts work, printed by the release's own task script (hb task start).
     start() {
+      // What leads on from a failed start, by the cause the task script printed (noLedger in task.mjs, configured in remotes.mjs; DH-2703).
+      const startWayOut = (cause) => {
+        const again = `run hb start --as ${opts.as} again`;
+        if (/^.*no ledger: .*; run hb task init$/m.test(cause)) return `; there is no backlog yet: run hb apply --as ${opts.as}, which creates or adopts it and finishes the setup, then ${again}`;
+        const remote = cause.match(/workflowRemote routing refused: configure the (\S+) remote with readable fetch and push destinations/)?.[1];
+        if (remote && remote !== 'origin') return `; the backlog is kept on the private remote ${remote}, which this clone lacks: with access to it, run git remote add ${remote} <URL>, then hb sync, then ${again}; hb guide, hb changes and the project's own files and tests work without it`;
+        return `${opts['no-fetch'] ? '' : '; offline, add --no-fetch'}; ${again}`;
+      };
       if (noHarnessProject(project)) return console.log(NO_HARNESS_TEXT);
       const script = statePath(project, 'bin/task.mjs');
       if (!exists(script)) throw new Error(`this project has no backlog component; add it to ${manifestName(project)} and activate`);
@@ -1571,7 +1579,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       process.exitCode = res.status ?? 1;
       if (!opts.as) return;
       if (res.status === 0) roleCard(script, opts.json ? toStderr : (text) => console.log(text), plan, mark);
-      else toStderr(`hb: this session was NOT marked as knowing release ${readActive(project).release}: the start screen failed (exit ${res.status ?? 'none'}, above)${opts['no-fetch'] ? '' : '; offline, add --no-fetch'}; run hb start --as ${opts.as} again`);
+      else toStderr(`hb: this session was NOT marked as knowing release ${readActive(project).release}: the start screen failed (exit ${res.status ?? 'none'}, above)${startWayOut(res.stderr ?? '')}`);
     },
     version: () => show({ builder: builderIdentity({ writeCache: false }), activeHarness: readActive(project).release }),
   };

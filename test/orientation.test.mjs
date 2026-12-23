@@ -727,11 +727,11 @@ const failedStart = (project) => {
   assert.match(hbIn(project, env)('task', 'new', 'X', '--as', 'claude:coord').stderr, GATES);
   const last = res.stderr.trim().split('\n').at(-1);
   assert.match(last, /^hb: this session was NOT marked as knowing release fx-1\.0\.0: the start screen failed \(exit 1, above\)/);
-  return { last, stderr: res.stderr };
+  return last;
 };
 
 test('a start without a backlog names hb apply', () => {
-  const { last } = failedStart(releasedProject(thisHb(), thisHb(), makeProject()).project);
+  const last = failedStart(releasedProject(thisHb(), thisHb(), makeProject()).project);
   assert.match(last, /hb apply --as claude:coord\b/);
   assert.doesNotMatch(last, /--no-fetch/);
 });
@@ -739,14 +739,14 @@ test('a start without a backlog names hb apply', () => {
 test('a start without the private remote names it', () => {
   const { project } = releasedProject(thisHb(), thisHb(), makeProject());
   fs.writeFileSync(path.join(project, 'harness.json'), JSON.stringify({ name: 'fx', version: '1.0.0', checks: 'none', workflowRemote: 'hb-private' }));
-  const { last } = failedStart(project);
+  const last = failedStart(project);
   assert.match(last, /git remote add hb-private <URL>.*hb sync.*hb start --as claude:coord/);
   assert.match(last, /hb guide, hb changes and the project's own files and tests work without it/);
   assert.doesNotMatch(last, /--no-fetch/);
   // A missing origin gives the same refusal under its own name: it is not the remote the backlog is kept on.
   gitIn(project)('remote', 'add', 'hb-private', gitIn(project)('remote', 'get-url', 'origin'));
   gitIn(project)('remote', 'remove', 'origin');
-  assert.match(failedStart(project).last, /offline, add --no-fetch/);
+  assert.match(hbIn(project, withAgent())('start', '--as', 'claude:coord').stderr, /offline, add --no-fetch; run hb start --as claude:coord again$/m);
 });
 
 test('hb changes reads the install ledger and its history: each surface, the full guide, the rules and the policy text', () => {

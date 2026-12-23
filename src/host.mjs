@@ -134,7 +134,7 @@ export function importHost(source, builder, env = process.env) {
 export function releaseTools(release, dir) {
   const id = release?.id ?? '(unknown)';
   const artifact = dir;
-  const refuse = (why) => { throw new Error(`release ${id} tools cannot be verified from its pinned lock (${why}); nothing was started and no receipt was written; restore ${artifact} from the recorded local release and retry`); };
+  const refuse = (why, next = `restore ${artifact} from the recorded local release and retry`) => { throw new Error(`release ${id} tools cannot be verified from its pinned lock (${why}); nothing was started and no receipt was written; ${next}`); };
   const tools = release?.tools ?? {};
   const names = Object.keys(tools);
   if (!names.length) return {};
@@ -162,7 +162,10 @@ export function releaseTools(release, dir) {
       const file = tool.bin[platform];
       if (!file || !/^[a-f0-9]{64}$/.test(expected ?? '')) refuse(`${name} executable for ${platform} has no pinned asset digest`);
       let actual;
-      try { actual = sha256(fs.readFileSync(toolPath(name, tool))); } catch { refuse(`${name} executable for ${platform} is missing or unreadable`); }
+      try { actual = sha256(fs.readFileSync(toolPath(name, tool))); } catch (e) {
+        // The file lives in this computer's own store, not in the release, so a missing one is a download (DH-2703).
+        refuse(`${name} executable for ${platform} is missing or unreadable`, e.code === 'ENOENT' ? 'run hb tools, which downloads what the active release lacks on this computer, and try again' : undefined);
+      }
       if (actual !== expected) refuse(`${name} executable for ${platform} does not match the pinned asset bytes; restore the recorded executable (an archive digest cannot verify extracted bytes)`);
     }
     out[name] = { ...tool, version: entry.version };

@@ -17,6 +17,15 @@ Add `agentPool` to the project's `hornbook.json`:
 
 Without `agentPool` nothing changes: the launch keeps the environment it had before. The pool is read from the project's own `hornbook.json` when a run is launched, resumed, adopted or answered, so a change takes effect on the next of these.
 
+## Choosing the numbers
+
+No numbers are best for every project: they depend on the computer, the plan with the provider and the tests. When agents wait, change one number at a time:
+
+- **Which number to raise.** A waiting agent's [line](#waiting-and-reclaiming) names its role, and the files in the [pool's folder](#where-places-live) show which roles hold places now. When one role waits while other places stand free, its own cap holds it back: raise that role's number in `roles`. When all places are taken, raise `total`; a higher role cap would not help then.
+- **What keeps a place taken.** An agent holds its place from its start to its end, also while the tests it runs itself are running or waiting for a check slot. The project's configured checks that run after the agent has ended hold no place. A pump in [Economy mode](pump-economy.md) counts differently: a build, small fix or groom it counts takes its place from the start of the run to its end, those checks included.
+- **Whether it helped.** Compare the periods before and after the change in `hb metrics` ([how to](measuring.md#comparing-before-and-after-a-recorded-change)): the [pool wait by role](#seeing-the-waits-and-what-fresh-starts-cost) and `timing.wait.ms`, the [wait for a check slot](measuring.md#time-spent-on-checks-and-workflow-steps). Read both, because more agents start more tests, and the wait can move from the pool to the [check slots](checks.md#check-tiers). If it only moved, the higher number gained little.
+- **What the comparison cannot tell.** The two periods also differ in their tasks and in the load on the computer, so a few runs show a direction, not a size.
+
 ## Roles
 
 Each agent step takes a place under one role, read from its workflow and step name (a round suffix such as `-r2` is dropped):

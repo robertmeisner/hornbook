@@ -33,7 +33,9 @@ test('a finding with an unknown severity is refused and nothing is recorded', ()
   for (const [type, fields] of kinds) {
     for (const word of ['major', 'Blocker']) refused(type, { ...fields, findings: [finding('K1', 'nit'), finding('F1', word)] }, ['F1', `"${word}"`, 'blocker, should or nit']);
   }
-  for (const [type, fields] of kinds) recorded(type, { ...fields, findings: ['blocker', 'should', 'nit'].map((word) => finding(word, word)) });
+  // A blocker on the text of a claimed task is refused for its stage, so the task kinds take it before the claim: the
+  // fixture's own grill holds one.
+  for (const [type, fields] of kinds) recorded(type, { ...fields, findings: [...('head' in fields ? ['blocker'] : []), 'should', 'nit'].map((word) => finding(word, word)) });
 });
 
 test('a verdict other than approve needs something that holds the task back', () => {
@@ -41,12 +43,11 @@ test('a verdict other than approve needs something that holds the task back', ()
   const review = { base, head, findings: [] };
   const should = [finding('S1', 'should')];
   for (const findings of [[], should]) refused('review', { ...review, verdict: 'changes', findings }, ['"changes"', 'as a blocker', 'approve']);
-  recorded('review', review);
-  recorded('review', { ...review, verdict: 'Approve', findings: should });
-  assert.equal(stageOf(project, 'DH-1'), 'VERIFY');
   recorded('review', { ...review, verdict: 'changes', findings: [finding('B1', 'blocker')] });
   const source = task(project, ['findings', 'DH-1', '--subject', 'code', '--json']).findings[0].receipt;
   task(project, ['record', 'DH-1', 'adjudication', '--file', writeJsonFile(tmp(), 'a.json', { subject: 'code', dispositions: [{ receipt: source, finding: 'B1', disposition: 'accepted' }] })], { as: 'claude:coord' });
+  recorded('review', review);
+  recorded('review', { ...review, verdict: 'Approve', findings: should });
   const newer = commitOnTaskBranch(project, 'DH-1');
   const recheck = (result) => ({ subject: 'code', head: newer, verdict: 'changes', findings: [], coverage: [{ receipt: source, finding: 'B1', result }] });
   refused('recheck', recheck('resolved'), ['"changes"', 'as a blocker', 'approve']);

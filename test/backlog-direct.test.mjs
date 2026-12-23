@@ -10,7 +10,7 @@ import { runSync } from '../components/backlog/task.mjs';
 import { ensureCheckout } from '../components/backlog/lib/ledger.mjs';
 import { normativeValues, parseTask, renderTask, taskFileName, taskVersion } from '../components/backlog/lib/format.mjs';
 import { buildModel, countedReceipts, directGaps } from '../components/backlog/lib/state.mjs';
-import { commitOnTaskBranch, fixtures, git, importCommits, link, makeReady, refine, run, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { commitOnTaskBranch, fixtures, git, importCommits, link, makeReady, receiptFile, refine, run, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 // Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
 Object.assign(process.env, { GIT_CONFIG_COUNT: '4', GIT_CONFIG_KEY_0: 'gc.auto', GIT_CONFIG_VALUE_0: '0', GIT_CONFIG_KEY_1: 'maintenance.auto', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.fsync', GIT_CONFIG_VALUE_2: 'none', GIT_CONFIG_KEY_3: 'core.looseCompression', GIT_CONFIG_VALUE_3: '0' });
@@ -120,10 +120,13 @@ test('direct preserves case-compatible review and code-recheck receipts and miss
 
 test('explicit nonapproving review and code-recheck verdicts refuse direct without a write', () => {
   const p = project(1);
+  let n = 0;
   for (const type of ['review', 'recheck']) {
     for (const verdict of ['reject', 'unknown', '', ' approve ', false, true, 0, ['approve'], { toLowerCase: 'approve' }]) {
       const payload = { base: p.commits[0], head: p.commits[1], findings: [], verdict, ...(type === 'recheck' ? { subject: 'code' } : {}) };
-      task(p.project, ['record', 'DH-1', type, '--file', p.json('nonapproving.json', payload)], { as: REVIEWER });
+      // Put straight on the ledger, as an older release recorded it: hb task record refuses it now (DH-2701).
+      const [file, text] = receiptFile('DH-1', type, REVIEWER, n++, payload, 'reviewer');
+      importCommits(p.remote, 'refs/heads/hb/backlog', [{ files: { [file]: text } }]);
       const before = ledgerCommits(p);
       const result = direct(p, ['DH-1', ...range(p, 1)]);
       assert.equal(result.status, 1, type + ' ' + JSON.stringify(verdict) + ': ' + result.stdout);
@@ -304,7 +307,7 @@ test('direct refuses an accepted code finding with no repair evidence and a depe
 });
 
 function twoHeadFinding(p, severity, modern = {}) {
-  p.review('DH-1', 1, REVIEWER, { verdict: 'request changes', findings: [{ id: 'F1', severity, text: 'breaks' }], ...modern });
+  p.review('DH-1', 1, REVIEWER, { verdict: severity === 'blocker' ? 'request changes' : 'approve', findings: [{ id: 'F1', severity, text: 'breaks' }], ...modern });
   return read(p, ['history', 'DH-1', '--json']).history.findLast((r) => r.type === 'review').receipt;
 }
 

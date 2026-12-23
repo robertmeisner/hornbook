@@ -105,7 +105,7 @@ test('a note one side reworded or removed stays so, and a note both sides reword
   });
   edit(p, (t) => { t.sections.notes = t.sections.notes.replace('The first note.', 'The first note, by a person.').replace('The second note.', 'The second note, by a person.'); });
   record(p, batchOf(card, content));
-  assert.deepEqual(lines(p, 'notes'), ['- The first note, by a person.', '- The second note, by the drafter.', '- The second note, by a person.', '- The drafter\'s note.']);
+  assert.deepEqual(lines(p, 'notes'), ['- The first note, by a person.', '- The second note, by a person.', '- The second note, by the drafter.', '- The drafter\'s note.']);
 });
 
 test('a drafter\'s question that only begins like an answered one is still asked', () => {

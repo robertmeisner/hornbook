@@ -257,6 +257,21 @@ test('hb run --check on a settled run with questions adds one material line per 
   assert.deepEqual(parseTask(fs.readFileSync(taskPath(asked.p.project, 'DH-1'), 'utf8')).sections.questions.split('\n').filter(Boolean), lines);
 });
 
+test('the recorded proposal carries the card as the run loaded it', () => {
+  const c = reviewed();
+  const outputs = { 'save-synthesis-r1': ok(synthesize(c)) };
+  const loaded = readJson(path.join(c.art, 'task.json'));
+  outputs.load = `DH-1 version ${loaded.version.slice(0, 12)} at ledger ${'c'.repeat(12)}`;
+  outputs['check-proposal-r1'] = `round 1: proposal version ${readJson(path.join(c.art, 'rounds/1/round.json')).version} sha256 ${hash(path.join(c.art, 'rounds/1/proposal.md'))}`;
+  outputs['save-grills-r1'] = ['grill-structure', 'grill-risk'].map((g) => `${g} round 1 sha256 ${hash(path.join(c.art, `rounds/1/${g}.json`))}`).join('\n');
+  const nodes = Object.fromEntries(['provenance', 'load', 'draft-r1', 'check-proposal-r1', 'grill-structure-r1', 'grill-risk-r1', 'save-grills-r1', 'synthesis-route-r1', 'save-synthesis-r1', 'refine-cycle', 'integrity', 'final-gate'].map((id) => [id, 'completed']));
+  const built = buildBatch({ run: RUN, workflow: 'hornbook-groom', status: 'completed', problems: [], provenance: { task: 'DH-1' }, nodes, outputs }, { actor: 'claude:coord', artifacts: c.art, status: {} });
+  assert.equal(built.refusal, undefined);
+  assert.equal(built.batch.proposal.content, c.proposal);
+  assert.ok(loaded.raw);
+  assert.equal(built.batch.proposal.loaded, loaded.raw);
+});
+
 test('a run whose round 1 was refused and whose round 2 ran on fresh twins passes the host checks and applies its proposal', () => {
   const c = fresh();
   // Round 1: the draft was refused, so nothing after it ran and no round folder exists; refusals/1.txt is the evidence.

@@ -6163,7 +6163,7 @@ export function buildBatch(record, { actor, artifacts, status, head, tree, deliv
       return { id, batch: null, refusal: `round ${last}'s question evidence is missing, invalid or does not match its saved synthesis` };
     }
     questions = expected;
-    batch.proposal = { task: id, expectVersion: task.version, content: withQuestions(content, questions), run: record.run };
+    batch.proposal = { task: id, expectVersion: task.version, content: withQuestions(content, questions), loaded: task.raw, run: record.run };
     if (exhausted) {
       // The final synthesis's findings join the receipts so every material one, SIZE included, is adjudicated at READY;
       // the earlier findings it repeats with their `ref` stay open on their own receipts, so they are not copied;

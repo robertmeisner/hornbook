@@ -8,8 +8,8 @@ The simplest start is the one prompt in the [README Quickstart](../../README.md#
 
 You need:
 
-- Node 22 or later, Git, and Git Bash on Windows. The programs Hornbook starts run without a command window on Windows.
-- A git repository with at least one commit.
+- Node 22 or later, Git 2.36 or later, and Git Bash on Windows. The programs Hornbook starts run without a command window on Windows.
+- A git repository with at least one commit. Set hb up in its top folder, not in a subfolder.
 
 Using Claude Code or Codex as your editor is optional: the harness installs the same skills and policy into both. Running workflows needs the provider the active mapping names. The shipped default runs its AI steps on Codex, so it needs Codex installed and signed in; a DeepSeek mapping, such as `deepseek-only`, needs `DEEPSEEK_API_KEY` in your environment instead of a Codex login. `hb validate` needs Claude Code, whose `claude` command checks a candidate release. When `claude` cannot be started, `hb upgrade` and `hb validate` name the missing program and the fix (install it, or run `hb` from a shell that has it on the PATH); `hb upgrade` prints that cause once with the failed steps listed under it, while `hb validate` prints JSON with a `cause` field per step. On a handled failure before activation, `hb upgrade` restores its saved manifest, lock and `.hornbook/.gitignore`; incomplete restoration is reported with the original error. An error after the active switch can leave changes. Archon and RTK are pinned downloads handled by `hb apply`, `hb sync` or `hb tools`.
 
@@ -45,7 +45,7 @@ Using Claude Code or Codex as your editor is optional: the harness installs the 
 
 3. Open the project manifest and check `checks`, the commands that test your project, such as `pnpm test`. `hb init` derives them from the package manager your project uses and the ecosystems it finds, then prints `checks were derived ...; review them in hornbook.json before hb apply` on stderr; correct them if the derivation is wrong. Every workflow gate runs these checks, and with no checks every gate fails. A project whose checks are judged outside the harness declares `"checks": "none"`, and each gate records that it does not apply instead ([Checks judged outside the harness](checks.md#checks-judged-outside-the-harness)).
 
-4. Commit and push what was added: run the commands that `hb apply` printed under "Setup files to save", add by name any other file you changed for this setup, then `git commit` and `git push`. Never stage the whole folder. Workflows only see what has been pushed.
+4. Commit and push what was added: run the commands that `hb apply` printed under "Setup files to save", then make the two commits by name that [Commit and push](#commit-and-push) shows, and `git push`. What you had staged yourself stays staged and stays out. Never stage the whole folder. Workflows only see what has been pushed.
 
 5. Check everything:
 
@@ -139,16 +139,16 @@ This is the path for a repository that already has code, tests and its own AI se
 
 You need:
 
-- Node 22 or later, and Git. On Windows, Git Bash.
-- A repository with at least one commit and a remote. With no remote, `hb init --local-remote --as <host>:<name>` creates a local bare one whose default branch is `main` and publishes the current commit there as `main`; in a project that uses Git LFS, read [Projects that use Git LFS](#projects-that-use-git-lfs) first.
+- Node 22 or later, and Git 2.36 or later. On Windows, Git Bash.
+- A repository with at least one commit and a remote. Set hb up in its top folder, not in a subfolder. With no remote, `hb init --local-remote --as <host>:<name>` creates a local bare one whose default branch is `main` and publishes the current commit there as `main`; in a project that uses Git LFS, read [Projects that use Git LFS](#projects-that-use-git-lfs) first.
 - Claude Code or Codex, installed and signed in (or, for steps on Pi, an API key such as `OPENAI_API_KEY` set in your environment; see [Choosing the model for each step](models.md#choosing-the-model-for-each-step)). Codex is the default workflow provider: the workflows run their AI steps on Codex. `hb init` picks the model set from the tools signed in and prints a `models:` line saying what it chose: only Claude Code gives `"modelSet": "sonnet-only"` in `hornbook.json`; Codex signed in (alone or with Claude Code), or neither tool, keeps the default Codex profile. On that default the line also names the model and effort that will build and that will review, before any AI step runs, and says that hb classes this model as light. If the list of models that Codex saves in its own folder names `gpt-6.3-astra` with low and medium effort, the line recommends `"modelSet": "codex-astra"`, which builds at low effort and reviews at medium. Otherwise it says that hb cannot tell whether the account offers a newer model, and recommends nothing. hb asks no provider and switches nothing by itself. To change it later, edit `modelSet` in the project manifest, then run `hb build --bump patch` and `hb apply`; a build from the `sonnet-only` file reports `"modelSource": "set:sonnet-only"`. See [Choosing the model for each step](models.md#choosing-the-model-for-each-step).
-- The dev-harness builder, installed once per machine. It is not published to npm, so get a checkout of its repository from the team that maintains it, then run `npm install -g <path-to>/dev-harness`. To keep hb for this project only, use [a clone of hb for one project](#a-clone-of-hb-for-one-project) instead.
+- hb itself, installed once per machine. It is not published to npm, so clone https://github.com/robertmeisner/hornbook, then run `npm install -g <path-to>/hornbook`. To keep hb for this project only, use [a clone of hb for one project](#a-clone-of-hb-for-one-project) instead.
 
 You do not install Archon or RTK. `hb apply` and `hb sync` download the pinned versions of both before they write the machine-local files, and `hb tools` downloads them and prints their paths. RTK is optional; the RTK effects are under [Install and initialise](#install-and-initialise).
 
 ### Before you start
 
-- Commit or stash your own work first. Read `git status`: hb adds files and never commits them. Check that Git ignores files with keys or passwords, such as `.env`.
+- Stash your own unfinished work first, or commit it on another branch, because the push at the end takes along every commit of the branch you are on. Read `git status`: hb adds files and never commits them. Check that Git ignores files with keys or passwords, such as `.env`.
 - Commit your `AGENTS.md` or `CLAUDE.md` if you have them. Workflow worktrees and other machines see only committed files.
 - If the project has a `backlog/` folder or a Backlog.md board, read [Projects with files of their own](#projects-with-files-of-their-own) before you run `hb apply`.
 
@@ -266,9 +266,12 @@ Run `npm test -- test/fixtures-build.test.mjs` from the Hornbook checkout. The c
 ### Commit and push
 
 ```bash
-# Run the commands that hb apply printed under "Setup files to save", add by name any other file
-# you changed for this setup, and never stage the whole folder.
-git commit -m "Add dev harness"
+# Run the two commands that hb apply printed under "Setup files to save". Then commit by the names they give, so that
+# what you had staged yourself stays staged and stays out. Never stage the whole folder.
+git commit -m "Add Hornbook" --pathspec-from-file=<the file the first command names> --pathspec-file-nul
+git commit -m "Add the Hornbook release" -- <the release folder the second command names>
+# When the second command names a file too, end that commit with --pathspec-from-file=<that file> --pathspec-file-nul.
+# Any other file you changed for this setup: git add <file>, then git commit -m "<what changed>" -- <file>
 git push
 ```
 
@@ -288,8 +291,11 @@ git remote add hb-private <private repository URL>
 # add "workflowRemote": "hb-private" to hornbook.json
 git push hb-private main          # the integration branch, from the known code tip
 hb apply --as <host>:<name>
-# run the commands listed under "Setup files to save", then:
-git commit -m "Add Hornbook"
+# Run the two commands listed under "Setup files to save". Then commit by the names they give, so that what you had
+# staged yourself stays staged and stays out.
+git commit -m "Add Hornbook" --pathspec-from-file=<the file the first command names> --pathspec-file-nul
+git commit -m "Add the Hornbook release" -- <the release folder the second command names>
+# When the second command names a file too, end that commit with --pathspec-from-file=<that file> --pathspec-file-nul.
 git push hb-private main
 ```
 

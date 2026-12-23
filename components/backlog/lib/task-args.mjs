@@ -39,7 +39,8 @@ const READS = {
   // setup
   docs: [1, 'commit'], init: [0, 'prefix initialPrefix adopt'], 'role-default': [ANY, `clear channel ${DECIDED} summary`],
   set: [2, 'channel minRelease'], redact: [0, 'strings yes'], verify: [0, ''], rejoin: [0, 'trustedSource trustedDestination integration confirm'],
-  migrate: [1, 'manifest stage claim po owner coordinator integration date'],
+  // no word limit: the import line hb brief prints holds a literal ... for further --stage pairs
+  migrate: [ANY, 'manifest stage claim po owner coordinator integration date'],
   // editing
   new: [ANY, 'batch sourceTask priority po owner coordinator implementer description ordinal channel'], split: [1, 'run'],
   improvement: [0, 'title body cause run sourceTask judge'], intake: [0, 'events'], lesson: [ANY, 'task sourceTask answers'],

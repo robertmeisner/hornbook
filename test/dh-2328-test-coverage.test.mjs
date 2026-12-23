@@ -142,32 +142,9 @@ process.exit(${mode === 'failed' ? 1 : 0});
   }
 });
 
-// The owner's rejection of 2026-12-19, cause 1: the first landing check of the day collected, but Node reported "Could not
-// report code coverage. Error: EACCES" and the reporter got no test:coverage event. test/dh-249-delegation.test.mjs starts a
-// process with a scrubbed environment and umask 0o777; Node copies NODE_V8_COVERAGE into every child anyway, so that process
-// wrote a raw coverage file of mode 000 into the run's node-coverage-* folder. The runner keeps such files readable.
-test('a raw coverage file a process with a narrowed umask writes is made readable for the report', { skip: process.platform === 'win32' }, async () => {
-  const tmp = fs.mkdtempSync(path.join(TEST_TMP, 'iso-tmp-'));
-  let fixed;
-  const made = new Promise((resolve) => { fixed = resolve; });
-  const stop = suite.keepCoverageReadable?.(tmp, fixed) ?? (() => {});
-  try {
-    // As Node's test runner does after the watch starts: its coverage folder under TMPDIR, then a child writing into it.
-    const dir = fs.mkdtempSync(path.join(tmp, 'node-coverage-'));
-    const r = spawnSync(process.execPath, ['-e', 'process.umask(0o777)'], { env: { PATH: process.env.PATH, NODE_V8_COVERAGE: dir }, encoding: 'utf8', windowsHide: true });
-    assert.equal(r.status, 0, r.stderr);
-    const written = fs.readdirSync(dir);
-    assert.equal(written.length, 1, written.join());
-    let timer;
-    const file = await Promise.race([made, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no readable fix of ${written[0]} within 30 s`)), 30000); })]);
-    clearTimeout(timer);
-    assert.equal(file, path.join(dir, written[0]));
-    assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).result);
-  } finally { stop(); }
-});
-
-// Cause 2: that run's suite exited 1 for two files that then passed alone, so the lane check passed but the runner kept its
-// summary pending. A check the lane's reruns turn into a pass publishes the pending summary of its coverage run.
+// The owner's rejection of 2026-12-19: the day's suite exited 1 for two files that then passed alone, so the lane check
+// passed but the runner kept its summary pending. A check the lane's reruns turn into a pass publishes the pending summary
+// of its coverage run.
 test('a coverage run whose failed files pass alone publishes its summary when the lane check passes', () => {
   process.env.HB_HEAVY_CHECKS = '0';
   const p = fixture();

@@ -7,6 +7,7 @@
 //   'claimant' | 'implementer', lead: whether the actor is the task's own coordinator or PO field, which hb deliver,
 //   hb lane land and hornbook-integrate require (a delegation does not do), canResume: whether a resume by the actor
 //   counts, advice (the count of should task findings, which do not block), po, owner, coordinator, implementer, claimant, waits, openTask, openCode, onlyPo, goalFit, reviewNeed,
+//   batchBaseline and taskHead (the base and head a review has to name, or null),
 //   integration, version, verify, integrated, afterLanding (the after-landing wait still running at ACCEPTANCE,
 //   lib/after-landing-wait.mjs, or null), handoverOwner (the human owner an accepted handover names while agents hold po
 //   and owner, state.mjs handoverResumeOwner; on a paused task without one, the project's human owner, state.mjs
@@ -232,7 +233,7 @@ function stepFor(v) {
       const compare = v.route?.key
         ? `compares the Git refs ${JSON.stringify(workflowRef(v, v.integration))} and ${JSON.stringify(workflowRef(v, taskBranch))}`
         : `reads git diff origin/${v.integration}...origin/${taskBranch}`;
-      return wait(`${id} needs an independent review (${v.reviewNeed ?? 'no review yet'}); a reviewer who did not build it ${compare} and records: hb task record ${id} review --file <review.json> --as <reviewer>`);
+      return wait(`${id} needs an independent review (${v.reviewNeed ?? 'no review yet'}); a reviewer who did not build it ${compare} and records: hb task record ${id} review --file <review.json> --as <reviewer>${v.batchBaseline && v.taskHead ? `; base ${v.batchBaseline}, head ${v.taskHead}` : ''}`);
     }
     case 'VERIFY':
       if (!has('coordinator', 'po')) return wait(`${id} waits for its coordinator (${v.coordinator || 'none'}) to integrate it`);

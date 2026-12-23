@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DETACHED, endTree, runTimed, whenReady } from '../components/backlog/lib/process-tree.mjs';
-import { LEAK_GUARD, leakOwners, unrunnable } from '../components/backlog/lib/leak-owners.mjs';
+import { LEAK_GUARD, leakOwners, partialFailure, unrunnable } from '../components/backlog/lib/leak-owners.mjs';
 import { readJson, sha256 } from './util.mjs';
 
 // The results list a check writes to HB_TEST_RESULTS, in the format the build gate reads: unique {id, status} entries; null when it is not one.
@@ -84,8 +84,8 @@ export async function soloRunAsync({ argv, options, finish }, signal, state, { g
 }
 
 // Each selected file runs alone through singleTest in the check's worktree, with its own results file and the check's
-// time limit; keepOutput(project, run, bytes) keeps its output. Recovery requires every selected file to pass and every
-// guard hook failure to have a usable owner.
+// time limit; keepOutput(project, run, bytes) keeps its output. Recovery requires every selected file to pass, every
+// guard hook failure to have a usable owner and a results list that stands for the whole failure (partialFailure).
 export function rerunAlone(project, run, record, { results, singleTest, cwd, execution, notes, log, keepOutput, env = process.env, progress }) {
   if (!singleTest) return record;
   const early = new Map(progress?.retries);
@@ -98,18 +98,19 @@ export function rerunAlone(project, run, record, { results, singleTest, cwd, exe
   if (early.size) record = { ...record, reruns };
   if (progress?.interrupted || progress?.cleanupConfirmed === false) return record;
   if (progress?.confirmed) return { ...record, failedAlone: progress.confirmed };
-  const list = resultsList(results);
-  if (!list) return record;
+  const list = resultsList(results), partial = partialFailure(record.exitCode, results, list);
+  if (partial) notes.push(`  ${partial.reason}; this check stays failed`);
+  if (partial?.killed || !list) return record;
   let failed = list.filter((x) => x.status === 'failed').map((x) => x.id);
-  let complete = true;
+  let complete = !partial;
   if (failed.includes(LEAK_GUARD)) {
     const attribution = leakOwners(log, cwd, list);
     if (attribution.descendant) {
       notes.push('  an after-suite descendant leak keeps this check failed');
       return record;
     }
-    complete = attribution.complete;
-    if (!complete) notes.push('  direct-child leak attribution is incomplete; this check stays failed');
+    complete &&= attribution.complete;
+    if (!attribution.complete) notes.push('  direct-child leak attribution is incomplete; this check stays failed');
     failed = [...new Set(failed.flatMap((id) => id === LEAK_GUARD ? attribution.owners : [id]))]
       .filter((id) => !attribution.rejected.has(id));
   }

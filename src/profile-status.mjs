@@ -138,6 +138,9 @@ export function profileStatus(project, { env = process.env, timeoutMs = PROBE_TI
   return { status: 'ok', release: id, selectable: roster.runtime === 'profile-selection', default: profiles[0]?.id ?? null, allowed: profiles.map((p) => p.id), profiles };
 }
 
+// What hb doctor adds beside a route whose plugin list it read (DH-2652); hb brief reads none, so its routes carry no trust.
+const TRUST_TEXT = { open: '; project not trusted here', unknown: '; project trust unknown' };
+
 // The plain lines for the status, or [] for none. Names variables and folders, never a value.
 export function profileLines(status) {
   if (!status) return [];
@@ -145,7 +148,7 @@ export function profileLines(status) {
   const lines = [`Provider profiles (release ${status.release}): ${status.allowed.map((id, i) => (i === 0 ? `${id} (default)` : id)).join(', ') || 'none'}`];
   for (const profile of status.profiles) {
     for (const r of profile.routes) {
-      lines.push(`  ${profile.id}: ${r.provider} ${r.mode} ${r.reference}${r.vendor ? ` (${r.vendor})` : ''}: ${r.state} (${r.detail}); reset ${r.reset ?? 'unknown'}`);
+      lines.push(`  ${profile.id}: ${r.provider} ${r.mode} ${r.reference}${r.vendor ? ` (${r.vendor})` : ''}: ${r.state} (${r.detail}); reset ${r.reset ?? 'unknown'}${TRUST_TEXT[r.trust] ?? ''}`);
     }
     if (!profile.routes.length) lines.push(`  ${profile.id}: no account route`);
   }

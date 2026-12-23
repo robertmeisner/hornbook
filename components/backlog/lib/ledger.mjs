@@ -752,7 +752,8 @@ export function dirtyFiles(dir) {
   return files;
 }
 
-export const RECOVERY = (file, route = originRoute) => `copy your edit of backlog/${file} aside, run git -C backlog checkout -- ${file} and git -C backlog merge --ff-only ${route.ref(BRANCH)}, then reapply the edit and save`;
+// A task's file name holds spaces; double quotes keep it one argument in Bash and in PowerShell.
+export const RECOVERY = (file, route = originRoute) => `copy your edit of backlog/${file} aside, run git -C backlog checkout -- "${file}" and git -C backlog merge --ff-only ${route.ref(BRANCH)}, then make the same change again in the new file (do not copy the old file over it) and save`;
 
 // Moves backlog/ to the ledger tip past this write's own changes and keeps every other unsaved edit.
 // `saved` maps checkout paths to the content this write committed (null for a deletion). Another unsaved file the

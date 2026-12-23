@@ -378,8 +378,8 @@ function saveListing(project, entry, limit, marks, listing) {
   } catch { /* a state folder that cannot be written only loses the saving */ }
 }
 // DH-1524: drops the saved listing of the selected home, the one a resume works in. A resumed run appends to files that
-// already exist, so the marks of a home without a database file may not move, and its old saved entry would answer once the home is unselected
-// again. A missing, unreadable or non-object file, or one without the entry, is left as it is.
+// already exist, so the marks of a home without a database file may not move, and its old saved entry would answer once
+// the home is unselected again. A missing, unreadable or non-object file, or one without the entry, is left as it is.
 export function forgetSavedListing(project) {
   for (const name of [SAVED_LISTINGS, SAVED_WHOLE]) {
     try {

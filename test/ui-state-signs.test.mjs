@@ -6,9 +6,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { openUi } from '../src/ui.mjs';
 import { shell } from '../src/ui-shell.mjs';
 import * as components from '../src/ui-components.mjs';
+import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, MIN, T0, box, definition, eventsFor, install, iso, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -26,9 +26,7 @@ async function start(t, { list } = {}) {
   t.after(() => stub.close());
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: '0.17.1', extra: { now: () => new Date(T0 + 12 * MIN), ...(list && { runList: list }) } }));
-  promise.catch(() => {});
-  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
+  startUi(t, [dir], optionsFor(b, out, { signals, port: stub.port, version: '0.17.1', extra: { now: () => new Date(T0 + 12 * MIN), ...(list && { runList: list }) } }));
   const url = await pageUrl(out);
   await openConsole(url);
   return { b, dir, checkout, stub, cb: stub.codebases[0], url, add: (run, events, defs) => { stub.runs.set(run.id, { run, events }); if (defs) stub.definitions.push(defs); } };

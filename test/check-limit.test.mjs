@@ -1369,7 +1369,7 @@ test('a slow custody scan is cached from completion and clean observations stay 
   }
 });
 
-test('a newly observed zombie invalidates a clean custody scan', linuxCustody, async () => {
+test('a newly observed zombie leads to a new process list and keeps a clean custody scan', linuxCustody, async () => {
   for (const unreadable of [true, false]) {
     const home = heavyHome('custody-zombie');
     const proc = path.join(home, 'proc');
@@ -1388,11 +1388,17 @@ test('a newly observed zombie invalidates a clean custody scan', linuxCustody, a
       else fs.writeFileSync(path.join(zombie, 'environ'), '');
       fs.writeFileSync(path.join(zombie, 'stat'), '12345 (fixture) Z 1 ' + Array(17).fill('0').join(' ') + ' 12345\n');
       clock += 100;
-      assert.equal(holder.releaseSync(), false, 'new zombie may have forked after enumeration');
+      const list = fs.readdirSync;
+      let lists = 0;
+      fs.readdirSync = function(folder, ...args) { if (folder === proc) lists++; return list.call(this, folder, ...args); };
+      try { assert.equal(holder.releaseSync(), true, 'the clean observation before the zombie still counts'); }
+      finally { fs.readdirSync = list; }
+      assert.equal(lists, 2, 'what the zombie may have forked after the first list is looked for in a second one');
+      const next = await acquireHeavyCheck({ env, log: () => {} });
+      assert.equal(next.supervise({ pid: 2147483647, start: 1 }), true);
+      assert.equal(next.releaseSync(), false, 'first clean observation beside the unchanged zombie');
       clock += 100;
-      assert.equal(holder.releaseSync(), false, 'an established zombie starts a new clean interval');
-      clock += 100;
-      assert.equal(holder.releaseSync(), true, 'an unchanged zombie does not block custody forever');
+      assert.equal(next.releaseSync(), true, 'an unchanged zombie does not block custody forever');
     } finally {
       if (descriptor) Object.defineProperty(performance, 'now', descriptor);
       else delete performance.now;

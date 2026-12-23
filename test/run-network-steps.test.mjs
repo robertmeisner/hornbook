@@ -196,7 +196,8 @@ const preflight = (env) => spawnSync(process.execPath, [CLI, 'run', 'hornbook-gr
 });
 
 test('hb run --preflight with a zero threshold prints still-working lines to stderr and the same stdout as without', () => {
-  const quiet = preflight({ HB_STILL_WORKING_MS: '10000' });
+  // A day: a busy machine can take longer than ten seconds, and hb then rightly says so.
+  const quiet = preflight({ HB_STILL_WORKING_MS: '86400000' });
   assert.equal(quiet.status, 0, quiet.stderr);
   assert.match(quiet.stdout, /^preflight hornbook-groom for DH-1$/m);
   assert.equal(quiet.stderr, '', 'a command that ends sooner than the threshold prints none');
@@ -206,7 +207,10 @@ test('hb run --preflight with a zero threshold prints still-working lines to std
   assert.equal(loud.stdout, quiet.stdout);
   const unset = preflight({});
   assert.equal(unset.status, 0, unset.stderr);
-  assert.equal(unset.stderr, '', 'ten seconds is the default');
+  for (const line of unset.stderr.split(/\r?\n/).filter(Boolean)) {
+    const seconds = /^hb: still working: .+ \((\d+) s so far(; \d+ s since .+ began)?\)$/.exec(line)?.[1];
+    assert.ok(Number(seconds) >= 10, `ten seconds is the default: ${line}`);
+  }
   assert.equal(unset.stdout, quiet.stdout);
 });
 

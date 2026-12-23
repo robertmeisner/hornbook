@@ -110,6 +110,14 @@ test('AGENTS.md fits what Codex reads, keeps its documentation rule and states t
   assert.ok(read('docs/testing.md').includes('## Which files run'), 'docs/testing.md has the section AGENTS.md points to');
 });
 
+test('Claude Code imports both rule files, and AGENTS.md sends a coordinator in any other tool to the second one', () => {
+  const imports = read('CLAUDE.md').split('\n').filter((line) => line.startsWith('@'));
+  // hb doctor looks for @AGENTS.md alone on its line.
+  assert.deepEqual(imports, ['@AGENTS.md', '@docs/coordinator-rules.md']);
+  present(read('AGENTS.md').split('\n## ')[0], ['](docs/coordinator-rules.md)'], 'AGENTS.md before its first section');
+  section(read('docs/coordinator-rules.md'), '## Current owner reservation on publication');
+});
+
 test('the Guide rule names where a Pi step finds hb-guide, so a Pi step does not stop for a missing guide', () => {
   const bullet = read(POLICY).split('\n').find((l) => l.startsWith('- Guide: '));
   present(bullet, ['Claude Code `.claude/skills/hb-guide/SKILL.md`', 'Codex `.agents/skills/hb-guide/SKILL.md`, which is also where a Pi step finds it'], 'the Guide rule');

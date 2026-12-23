@@ -143,7 +143,7 @@ test('busy probe: a listener that accepts and says nothing is a holder with pid 
 test('a pump that takes no more questions on Windows counts as busy', async (t) => {
   const dir = project();
   const ask = (platform) => probePump(dir, { timeoutMs: 50, socketOptions: { platform } });
-  assert.equal(await ask('win32'), null, 'without a pipe nobody holds the lock');
+  assert.equal(await probePump(dir, { socketOptions: { platform: 'win32' } }), null, 'without a pipe nobody holds the lock');
   t.mock.method(net, 'createConnection', () => new net.Socket());
   assert.deepEqual(await ask('win32'), { pid: null });
   const other = await ask('linux');

@@ -194,7 +194,7 @@ test('ps identifies a live leak and ignores a reused or ended pid', { skip: proc
   }
 });
 
-// Runs one test file under the guard, on the platform it is told, and gives its result.
+// Runs one test file under the guard, on the platform it is told, and gives its result. Only `node --test` exits 1 on a leak.
 function guarded(platform, body) {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'guarded-'));
   const file = path.join(dir, 'ended.test.mjs');
@@ -216,7 +216,7 @@ function guarded(platform, body) {
   const env = { ...process.env, NODE_OPTIONS: '', HB_TEST_PROCESS_REGISTRY: dir };
   delete env.NODE_TEST_CONTEXT;
   delete env.HB_TEST_PROCESS_OWNER;
-  return spawnSync(process.execPath, ['--import', pathToFileURL(path.join(dir, 'guard.mjs')).href, file], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 120000 });
+  return spawnSync(process.execPath, ['--test', '--import', pathToFileURL(path.join(dir, 'guard.mjs')).href, file], { cwd: dir, env, encoding: 'utf8', windowsHide: true, timeout: 120000 });
 }
 
 test('a child that ended while its test was blocked is not reported', () => {

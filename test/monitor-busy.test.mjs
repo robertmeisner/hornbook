@@ -167,7 +167,7 @@ test('silent: a monitor that accepts and never answers within answerMs is named 
 test('a monitor that takes no more questions on Windows is busy', async (t) => {
   const { project } = fixtures.tasks(0);
   const ask = (platform) => askMonitor(project, { timeoutMs: 50, socketOptions: { platform } });
-  assert.equal(await ask('win32'), null, 'without a pipe no monitor runs');
+  assert.equal(await askMonitor(project, { socketOptions: { platform: 'win32' } }), null, 'without a pipe no monitor runs');
   t.mock.method(net, 'createConnection', () => new net.Socket());
   assert.deepEqual(await ask('win32'), { busy: true, error: 'no answer within 50 ms' });
   assert.deepEqual(await ask('linux'), { error: 'no answer within 50 ms' });

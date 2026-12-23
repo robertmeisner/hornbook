@@ -464,6 +464,24 @@ test('any other end names the failed step with its error, and neither the full r
   }
 });
 
+test('a call that takes a build further at REVIEW names the failed step with its error and keeps its next step', async () => {
+  const failed = 'implement failed: provider reported unknown: not logged in';
+  const { 'a later call at REVIEW': unchanged, 'an answered stop': answered } = meetings(NOT_BUILT);
+  const status = reviewStatus();
+  const moved = fixture({ stage: 'REVIEW', status, resume: () => { status.stage = 'IMPLEMENTING'; return NOT_BUILT; },
+    deliveryRuns: [{ run: 'run-1', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-1' } }] });
+  for (const [f, reason, nextAction] of [
+    [unchanged, `resumed source run run-1 changed nothing: ${failed}; delivery does not`, /^hb run hornbook-task --task DH-1 --as codex:worker$/],
+    [answered, `continued source run run-1 did not reach VERIFY: ${failed}; inspect`, /^hb run --check run-1 --as codex:worker$/],
+    [moved, `resumed source run run-1 did not produce a reviewed task ready for integration: ${failed}; read its evidence`, /hb deliver DH-1 --as codex:worker again/],
+  ]) {
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked');
+    assert.ok(result.reason.includes(reason), result.reason);
+    assert.match(result.nextAction, nextAction);
+  }
+});
+
 test('waits for host integration and returns the packet the acting delegate assesses', async () => {
   const f = fixture();
   const result = await completeDelivery(f);

@@ -235,6 +235,31 @@ test('a failure already at the lane\'s base names the broken integration branch 
   assert.deepEqual(p.lanes(), ['lane prep DH-1 DH-2', 'lane check', 'lane land']);
 });
 
+// DH-2802: a file that also passed where it failed shows no broken branch or task, so the request asks for a new check of
+// the same tasks; they are held as for a failure at the base.
+test('an unsteady file asks for another check of the same tasks, not for a repair', async () => {
+  const base = 'b'.repeat(40), head = 'd'.repeat(40), file = 'test/unsteady.test.mjs';
+  for (const [commit, where] of [[base, "the lane's base"], [head, 'the lane head']]) {
+    const p = project({ verify: ['DH-1', 'DH-2'], checks: [{ ok: false, suspects: [], bisect: { file, base, unsteady: { commit, passed: 1, runs: 2 } }, lines: [] }] });
+    let tip = base;
+    p.io.integrationHead = () => tip;
+    await p.cycle(true);
+    assert.equal(p.needs().length, 1, p.lines.join('\n'));
+    const [line] = p.needs();
+    assert.ok(line.includes(file) && line.includes('unsteady') && line.includes(`${where} ${commit.slice(0, 12)}`) && line.includes('1 of 2 runs'), line);
+    assert.doesNotMatch(line, /itself fails|needs a repair task|already fails/);
+    const at = ['hb lane prep DH-1 DH-2', 'hb lane check', `hb lane land --as ${PO}`].map((c) => line.indexOf(c));
+    assert.ok(at[0] >= 0 && at[1] > at[0] && at[2] > at[1], line);
+    p.calls.length = 0;
+    await p.cycle(true);
+    assert.deepEqual(p.lanes(), [], p.lines.join('\n'));
+    assert.equal(p.needs().length, 1, p.lines.join('\n'));
+    tip = 'c'.repeat(40);
+    await p.cycle(true);
+    assert.deepEqual(p.lanes(), ['lane prep DH-1 DH-2', 'lane check', 'lane land'], p.lines.join('\n'));
+  }
+});
+
 // DH-2350: a check whose bisect did not run gives its reason in place of "no single task is named".
 test('a failed check with a skipped bisect gives the reason it did not run', async () => {
   const reason = 'the check process cleanup is unconfirmed, so nothing more runs in its worktree';

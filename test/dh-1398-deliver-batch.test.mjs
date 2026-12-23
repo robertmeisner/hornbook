@@ -3,8 +3,10 @@
 // one case runs the real deliver on the integration fixture to show the build-only option stops at VERIFY.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { TEST_TMP } from './temp-root.mjs';
 import { COORD, fixture, ROOT, untilSupervisorsEnd, useArchon } from './integrate-helpers.mjs';
 import { builderIdentity } from '../src/build.mjs';
@@ -146,6 +148,33 @@ test('a supervisor that never ends fails the wait by name and is stopped', async
   await assert.rejects(untilSupervisorsEnd(archon, async () => { child = supervisor('setInterval(() => {}, 1000)'); }, { limitMs: 1000 }),
     (error) => error.message.includes(`pid ${child.pid} still ran`) && error.message.endsWith('stopped now'));
   assert.notEqual(child.exitCode ?? child.signalCode, null, 'it was stopped');
+});
+
+// Windows records no start time and soon gives the number of an ended program to a new one (DH-2787).
+test('a supervisor that ended is not taken for the program that got its number', async (t) => {
+  const archon = useArchon();
+  const pids = () => archon.running().map((s) => s.pid);
+  archon.hold();
+  let child, sign;
+  await untilSupervisorsEnd(archon, async () => {
+    child = supervisor('');
+    const record = path.join(archon.state, `supervisor-${child.pid}.json`);
+    sign = path.join(archon.state, `supervisor-${child.pid}.ended`);
+    while (!fs.statSync(record, { throwIfNoEntry: false })?.size) {
+      assert.equal(child.exitCode, null, 'the supervisor ended before it recorded itself');
+      await delay(20);
+    }
+    fs.writeFileSync(record, JSON.stringify({ pid: child.pid, startTime: null }));
+    assert.deepEqual([pids(), fs.existsSync(sign)], [[child.pid], false], 'a held supervisor counts and has not signed off');
+  });
+  assert.equal(child.exitCode, 0, 'it ended by itself');
+  t.mock.method(process, 'kill', () => true); // Another program has the number now.
+  assert.deepEqual(pids(), [child.pid], 'a fresh sign does not end the wait: hb may still be at its exit work');
+  const hourAgo = new Date(Date.now() - 3600 * 1000);
+  if (fs.existsSync(sign)) fs.utimesSync(sign, hourAgo, hourAgo);
+  assert.deepEqual(pids(), [], 'the ended supervisor counts as running');
+  fs.rmSync(sign);
+  assert.deepEqual(pids(), [child.pid], 'without a sign the number counts');
 });
 
 test('the CLI', () => {

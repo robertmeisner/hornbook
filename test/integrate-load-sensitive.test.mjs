@@ -77,6 +77,15 @@ test('a file that also fails alone still refuses check-failed, leaves main uncha
   assert.equal(verifies(p).length, 0);
 });
 
+test('a killed host check refuses check-failed, runs no file alone and leaves main unchanged (DH-2676)', async () => {
+  const { p } = prepared();
+  const before = originMain(p);
+  assert.equal(await refusal(run(p, { ...failing(FLAKY), exit: 137 })), 'check-failed');
+  const j = onlyJournal(p);
+  assert.equal(j.refusal.message, `check test exited 137${atLoad(j.hostChecks[0].loadAverage)}`);
+  assert.deepEqual([alone(), originMain(p), verifies(p).length], [[], before, 0]);
+});
+
 test('no singleTest, an invalid results list or more than 20 failed files start no rerun and refuse check-failed', async () => {
   const many = Array.from({ length: 21 }, (_, i) => `test/f${i}.test.mjs`);
   for (const [tiers, suite] of [[false, failing(FLAKY)], [true, { results: 'not a list', flaky: [FLAKY] }], [true, { results: [{ id: FLAKY }], flaky: [FLAKY] }], [true, failing(...many)]]) {

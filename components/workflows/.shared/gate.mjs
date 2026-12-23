@@ -11,7 +11,7 @@ import { isTestPath } from './test-changes.mjs';
 import { workspaceLfs } from './lfs-bytes.mjs';
 import { PROSE, wordMergeFile } from './wordmerge.mjs';
 import writes from './test-writes.cjs';
-import { LEAK_GUARD, leakOwners } from './leak-owners.mjs';
+import { LEAK_GUARD, leakOwners, partialFailure, planOf } from './leak-owners.mjs';
 import { failureLine, fingerprintOf, readRecord, recoverable, WINDOW_DAYS, writeRecord } from './fingerprints.mjs';
 import { assertStoreSeparate, DIGEST_STATE, manifestName, showState, STATE_DIRS, stateName, statePath, stateRel, currentWorkflow } from './names.mjs';
 
@@ -326,7 +326,7 @@ async function superviseCheck(command) {
     });
     // A check that could not be started is reported as such, not as a check that ran and exited 1.
     child.on('error', (e) => finish(1, typeof e.code === 'string' ? e.code : 'error'));
-    child.on('exit', (code) => finish(code, undefined, true));
+    child.on('exit', (code, signal) => finish(code ?? 128 + (os.constants.signals[signal] ?? 0), undefined, true));
   };
   process.on('disconnect', () => finish(1));
   for (const signal of STOP_SIGNALS) process.on(signal, () => finish(128 + os.constants.signals[signal]));
@@ -594,6 +594,8 @@ function sidecarSubtotals(file) {
   } catch { return {}; }
 }
 const durationsOf = (results) => `${results.replace(/\.json$/, '')}-durations.json`;
+// A round's results file name comes back in the next round, so what an earlier one left there never counts for a later one.
+const clearResults = (results) => { for (const file of [results, durationsOf(results), planOf(results)]) fs.rmSync(file, { force: true }); };
 
 // A log is evidence only as a readable regular file (DH-55): a missing path, a directory or an unreadable file is not
 // proof the check ran, so a result that names one is run again.
@@ -1168,7 +1170,7 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
   fs.mkdirSync(own, { recursive: true });
   const evidence = [];
   const failures = [];
-  // Unknown leak-guard items: run nowhere, yet they count among their check's items when recovery is decided.
+  // Unknown items that name no test to run (a leak guard, a partial failure): they count among their check's items when recovery is decided.
   const unblamed = [];
   const logs = new Map();
   const logOf = (check) => { if (!logs.has(check.name)) { try { logs.set(check.name, fs.readFileSync(check.log, 'utf8')); } catch { logs.set(check.name, null); } } return logs.get(check.name); };
@@ -1186,6 +1188,13 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
           guidance: 'Read the leak guard\'s failure in the full check log: it keeps this check failed until the test that left the process is found and fixed.' };
         evidence.push(item); unblamed.push(item);
       }
+    }
+    const partial = partialFailure(check.exitCode, check.testResults, list);
+    if (partial) {
+      const item = { check: check.name, classification: 'unknown', baseline: null, isolated: null, reason: partial.reason,
+        guidance: 'This keeps the check failed even when every listed failure passes alone. Read the full check log for why the check did not run to its end.' };
+      evidence.push(item); unblamed.push(item);
+      console.log(`${check.name}: ${partial.reason}; this check stays failed`);
     }
     if (!ids.length && !unblamed.some((x) => x.check === check.name)) evidence.push({ check: check.name, classification: 'unknown', reason: 'no identifiable failed tests', guidance: 'Inspect the full check log and restore valid test results.' });
     for (const id of ids) failures.push({ check, id });
@@ -1582,7 +1591,7 @@ async function checks(outDir, step = null, flag) {
     try { machine = machineSnapshot({ env: process.env, project: process.cwd() }); } catch { /* diagnostic only */ }
     const t = performance.now();
     const testFile = tiers && step !== 'implement' ? path.resolve(outDir, `test-results-${sha256(name).slice(0, 16)}.json`) : null;
-    if (testFile) { fs.rmSync(testFile, { force: true }); fs.rmSync(durationsOf(testFile), { force: true }); }
+    if (testFile) clearResults(testFile);
     // A marker or runner context inherited from an outer test file would hide the check's own test files from the preload.
     const writesFile = measuring ? path.resolve(outDir, `test-writes-${sha256(name).slice(0, 16)}.jsonl`) : null;
     if (writesFile) fs.rmSync(writesFile, { force: true });
@@ -3711,7 +3720,7 @@ async function conflictChecks(outDir, c) {
     for (const [name, command] of list) {
       // Each check of a tiered contract names its failing test files in its own results file, as the stop check's do.
       const testFile = tiers ? path.resolve(outDir, `conflict-test-results-${sha256(name).slice(0, 16)}.json`) : null;
-      if (testFile) { fs.rmSync(testFile, { force: true }); fs.rmSync(durationsOf(testFile), { force: true }); }
+      if (testFile) clearResults(testFile);
       const slot = await admitHeavyCheck(outDir, false, 'conflict');
       const recorded = await runRecorded(name, command, { ...env, ...(testFile && { HB_TEST_RESULTS: testFile }) }, seconds, path.join(outDir, `conflict-check-${name}.log`), { slot, exclusive: true, stopAware: true });
       if (!recorded) return { reason: `check ${name} was stopped` };
@@ -3723,8 +3732,9 @@ async function conflictChecks(outDir, c) {
         console.log(text.slice(-2000));
         // DH-1510: 1 to 20 failing files inside the checkout each run once alone; when every one passes alone the check
         // counts as passed and names them under loadSensitive. Weaker than the stop check: no claim-baseline run here.
-        const ids = testFile && res.status !== null && !res.timedOut ? testResults(testFile)?.filter((x) => x.status === 'failed').map((x) => x.id) : null;
-        if (ids?.length && ids.length <= 20 && !ids.some(outsideCheckout)) {
+        const tests = testFile && res.status !== null && !res.timedOut ? testResults(testFile) : null, ids = tests?.filter((x) => x.status === 'failed').map((x) => x.id);
+        const partial = testFile ? partialFailure(res.status, testFile, tests) : null;
+        if (!partial && ids?.length && ids.length <= 20 && !ids.some(outsideCheckout)) {
           const passedAlone = [];
           for (const id of ids) {
             const n = alone++, file = path.resolve(outDir, `conflict-alone-${n}.json`);
@@ -3741,7 +3751,7 @@ async function conflictChecks(outDir, c) {
           }
         }
         failed = {
-          reason: `check ${name} failed${res.timedOut ? ` (timed out after ${seconds} s)` : ''} on the merged tree; see ${path.basename(log)}`,
+          reason: `check ${name} failed${res.timedOut ? ` (timed out after ${seconds} s)` : ''} on the merged tree; see ${path.basename(log)}${partial ? `; ${partial.reason}` : ''}`,
           check: { name, command, log: path.basename(log) }, output: text.trimEnd().split('\n').slice(-40).join('\n'),
           repairable: res.status !== null && !res.timedOut, ...(ids?.length && { tests: ids }),
         };

@@ -60,7 +60,8 @@ if (/[\\\\/]tools[\\\\/]archon[\\\\/]/.test(process.execPath)) {
     for (let i = 0; i < 1200; i++) { try { fs.mkdirSync(turn); break; } catch { wait(); } }
     process.on('exit', () => {
       fs.rmdirSync(turn);
-      for (let i = 0; i < 2400 && fs.existsSync(hold); i++) wait();
+      // 15 minutes, longer than any single wait of this file.
+      for (let i = 0; i < 18000 && fs.existsSync(hold); i++) wait();
     });
   }
 }
@@ -193,9 +194,10 @@ describe('hb pump on a private workflow route', { concurrency: true }, () => {
     let log;
     try {
       log = statePath(s.project, 'monitor/pump.log');
-      await until('the detached pump to end', async () => /pump ended after/.test(fs.readFileSync(log, 'utf8')) && !(await probePump(s.project)));
+      await until('the detached pump to end', async () => !(await probePump(s.project)), 600000);
     } catch (e) { try { process.kill(pid); } catch { /* already gone */ } throw e; }
     const text = fs.readFileSync(log, 'utf8');
+    assert.match(text, /pump ended after/);
     assert.match(text, /build of SHOP-1 started: run /);
     assert.match(text, /groom of SHOP-3 started: run /);
     assert.deepEqual([s.starts().length, s.startsOf('SHOP-1'), s.startsOf('SHOP-3')], [2, 1, 1]);

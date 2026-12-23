@@ -172,12 +172,12 @@ describe('backlog path changes', () => {
     const { project } = fastLaneReady();
     task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
     const file = taskPath(project, 'DH-1');
-    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^implementer:.*$/m, "implementer: 'codex:w1'"));
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^implementer:.*$/m, "implementer: 'human:robert'"));
     task(project, ['save', 'DH-1'], { as: 'claude:coord' });
     const after = status(project, 'DH-1');
     assert.equal(after.stage, 'IMPLEMENTING');
     assert.equal(after.fastLane.selected, true);
-    assert.equal(claimOf(project, 'DH-1').by, 'codex:w1');
+    assert.equal(claimOf(project, 'DH-1').actor.id, 'codex:w1');
     assert.equal(drafts(project, 'DH-1').length, 0);
     assert.equal(history(project, 'DH-1').filter((r) => r.type === 'role-change').length, 1);
   });

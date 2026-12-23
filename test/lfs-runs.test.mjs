@@ -15,7 +15,7 @@ import { buildRelease, builderIdentity } from '../src/build.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { importHost } from '../src/host.mjs';
 import { runGitEnv } from '../src/integrate.mjs';
-import { laneCheck, lanePrep } from '../src/lane.mjs';
+import { laneCheck, lanePrep, laneSplit } from '../src/lane.mjs';
 import { loadManifest, validate } from '../src/manifest.mjs';
 import { writeJson } from '../src/util.mjs';
 import { publishStandInState, resetStandInDirectory, standInSource } from './archon-stand-in.mjs';
@@ -244,21 +244,27 @@ describe('AC 3: the host-check worktrees', () => {
     const checked = laneCheck(p.project);
     assert.equal(checked.ok, true, checked.lines.join('\n'));
     assert.deepEqual(probed(file), [{ step: 'setup', bin, skip }, { step: 'check', bin, skip }]);
+    return p;
   };
   for (const c of [...CASES, { name: 'a pointers release on a machine that skips', release: true, skips: true, bin: POINTER, skip: '1' }]) {
     test(`hb lane prep and check worktrees of ${c.name} get ${got(c.bin)}`, () => laneSees(c));
   }
-  test('hb lane prep and check worktrees keep the pointer text for GIT_LFS_SKIP_SMUDGE=1 in the shell on a machine that skips', () => {
-    withVar('GIT_LFS_SKIP_SMUDGE', '1', () => laneSees({ skips: true, bin: POINTER, skip: '1' }));
-  });
 
-  for (const [whose, missing, adds] of [['the lane starts with', 'a.bin', undefined], ['a task brings', 'clip.bin', { 'DH-1': { 'clip.bin': POINTER } }]]) {
+  const named = (missing, fn) => withVar('LFS_MISSING', missing, () => assert.throws(fn, (e) => e.message.includes(`${missing}: smudge filter lfs failed`)));
+  const clip = { 'DH-1': { 'before.txt': 'checked out before the clip\n', 'clip.bin': POINTER } };
+  for (const [whose, missing, adds] of [['the lane starts with', 'a.bin', undefined], ['a task brings', 'clip.bin', clip]]) {
     test(`an LFS file ${whose} and nobody can deliver stops hb lane prep by name on a machine that skips, before any check`, () => {
       const { p, file } = laneProject({ skips: true, adds });
-      withVar('LFS_MISSING', missing, () => assert.throws(() => lanePrep(p.project, ['DH-1', 'DH-2']), (e) => e.message.includes(`${missing}: smudge filter lfs failed`)));
+      named(missing, () => lanePrep(p.project, ['DH-1', 'DH-2']));
       assert.deepEqual(probed(file), []);
     });
   }
+  // Without the variable, the rebuilt lane first moves to the merge it already has, which stops on the clip after it wrote
+  // before.txt.
+  test('GIT_LFS_SKIP_SMUDGE=1 in the shell keeps the pointer text on a machine that skips, and a later hb lane split without it names a missing file', () => {
+    const p = withVar('GIT_LFS_SKIP_SMUDGE', '1', () => laneSees({ skips: true, adds: clip, bin: POINTER, skip: '1' }));
+    named('clip.bin', () => laneSplit(p.project, ['DH-2']));
+  });
 });
 
 describe('DH-2682: the shared run environment on a machine that skips', () => {

@@ -1,6 +1,6 @@
-// DH-2175: the rule tests that most owner send-backs failed (DH-2170) run in the build's own checks. Four fast ones join the
-// quick tier, and the changed tier selects a test that names a scripts/<name>.mjs file when that script, or a src/, bin/ or
+// DH-2175: the changed tier selects a test that names a scripts/<name>.mjs file when that script, or a src/, bin/ or
 // components/ module the script imports directly, changes: such a test runs the script as a process and imports none of it.
+// DH-2796: the first check stage holds only checks of texts and source, so its named list may only get shorter.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -58,8 +58,25 @@ test('a change to a module no script imports leaves the script test out', () => 
   assert.deepEqual(selection.files, ['test/other.test.mjs']);
 });
 
-test('the quick tier runs the four fast send-back tests', () => {
-  for (const name of ['backlog-overlap', 'ui-run-header', 'ui-own-runs', 'dh-1432-central-files']) {
-    assert.ok(QUICK.includes(`test/${name}.test.mjs`), name);
+// DH-2796: 31 is the four scans and the 27 names left in the list. Lower it with every name taken out; never raise it.
+const QUICK_LIMIT = 31;
+
+// The test/ files a test file loads, itself included: a program can also be started by a shared helper.
+const loaded = (file, seen = new Set()) => {
+  if (seen.has(file)) return seen;
+  seen.add(file);
+  for (const [, to] of fs.readFileSync(file, 'utf8').matchAll(/(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g)) {
+    const next = path.resolve(path.dirname(file), to);
+    if (next.startsWith(import.meta.dirname + path.sep)) loaded(next, seen);
   }
+  return seen;
+};
+
+test('the quick list only shrinks, and a file of test/scan/ starts no program', () => {
+  assert.ok(QUICK.length <= QUICK_LIMIT, `${QUICK.length} files in QUICK, over ${QUICK_LIMIT}`);
+  const scan = path.join(import.meta.dirname, 'scan');
+  const files = fs.readdirSync(scan).filter((name) => name.endsWith('.test.mjs'));
+  assert.ok(files.length > 0, 'test/scan/ holds test files');
+  const starts = files.filter((name) => [...loaded(path.join(scan, name))].some((f) => fs.readFileSync(f, 'utf8').includes('child_process')));
+  assert.deepEqual(starts, []);
 });

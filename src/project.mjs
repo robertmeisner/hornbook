@@ -13,7 +13,7 @@ import { hbOrigin } from './cli-origin.mjs';
 import { shellArg } from '../components/backlog/lib/format.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardSplitRouting, workflowConfig } from '../components/backlog/lib/remotes.mjs';
-import { assertStoreSeparate, RELEASE_LOCK, STATE_DIRS, stateName, statePath, stateRel, workflowLayout, sharedWorkflowFile } from './names.mjs';
+import { assertStoreSeparate, lockName, RELEASE_LOCK, STATE_DIRS, stateName, statePath, stateRel, workflowLayout, sharedWorkflowFile } from './names.mjs';
 
 // The hb that activates: version, code fingerprint, commit and source; null when it cannot be told (a copy without
 // package.json).
@@ -148,6 +148,8 @@ function plan(project, desired, ledger, force, pending, release) {
   const ownRoot = ownRoots(project);
   const preexisting = {};
   const conflicts = [];
+  const refused = new Set();
+  const refuse = (rel, why) => { refused.add(rel); conflicts.push(why); };
   const adopt = new Set();
   const rewrite = new Set();
   const roots = new Set();
@@ -167,8 +169,8 @@ function plan(project, desired, ledger, force, pending, release) {
       if (ledger.preexisting?.[rel] || (!ledger.files[rel] && !pending?.files?.[rel])) preexisting[rel] = want;
       continue;
     }
-    if (!owned.has(rel)) conflicts.push(`collision: ${rel} exists and is not owned by the harness${skillCollisionNote(release, rel)}`);
-    else if (!matches(rel, have) && !force) conflicts.push(`modified: ${rel} was edited after activation`);
+    if (!owned.has(rel)) refuse(rel, `collision: ${rel} exists and is not owned by the harness${skillCollisionNote(release, rel)}`);
+    else if (!matches(rel, have) && !force) refuse(rel, `modified: ${rel} was edited after activation`);
   }
   for (const root of roots) {
     for (const f of walk(path.join(project, root))) {
@@ -178,9 +180,105 @@ function plan(project, desired, ledger, force, pending, release) {
   }
   const stale = [...owned].filter((rel) => !desired.has(rel) && exists(path.join(project, rel)));
   for (const rel of stale) {
-    if (!matches(rel, hashFile(path.join(project, rel))) && !force) conflicts.push(`modified: ${rel} was edited after activation`);
+    if (!matches(rel, hashFile(path.join(project, rel))) && !force) refuse(rel, `modified: ${rel} was edited after activation`);
   }
-  return { conflicts, stale, adopt, rewrite, preexisting };
+  return { conflicts, refused, stale, adopt, rewrite, preexisting };
+}
+
+// What activating a release would do to the project's files, read only: activate acts on it and setupPreview counts it.
+function planActivation(project, release, dir, force = false) {
+  const state = stateName(project);
+  const ledger = readLedger(project);
+  ledger.files = reconcilePaths(ledger.files, state, 'ledger.json files');
+  ledger.preexisting = reconcilePaths(ledger.preexisting, state, 'ledger.json preexisting');
+  const { files: desired, reused } = desiredFiles(release, dir, project);
+  const prior = readPending(project);
+  if (prior) prior.files = reconcilePaths(prior.files, state, 'pending.json files');
+  return { ledger, desired, reused, prior, ...plan(project, desired, ledger, force, prior, release) };
+}
+
+const nextLedger = (ledger, id, files, { preexisting, reused }) => ({ ...ledger, release: id, files, preexisting, reused });
+
+// activatedBy: the hb that made this release active. A rollback activates an older release on purpose; the release
+// gate takes the hb that did it as current, so the project's own recovery step does not lock the project.
+// stepCaps is the release's derived step-cap record, which a recovery rebuild reproduces instead of deriving again (DH-1051).
+// providerProfileCaps records the per-profile caps the variants were rendered with, so a recovery rebuild reproduces
+// them instead of deriving again after the run history changes (DH-1169).
+function nextActive(active, release, { by, action = 'activate', unreadRuns }) {
+  const { id } = release;
+  const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}), ...(unreadRuns && { unreadableRuns: unreadRuns }) }];
+  const providerProfileCaps = release.providerProfiles?.profiles ? Object.fromEntries(release.providerProfiles.profiles.map((p) => [p.id, p.stepCaps])) : null;
+  return { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, ...(release.stepCaps && { stepCaps: release.stepCaps }), ...(providerProfileCaps && { providerProfileCaps }), ...(by && { activatedBy: by }), previous: active.release === id ? active.previous ?? null : active.release, history };
+}
+
+// The line of the setup list a path belongs to, first match wins; the last one takes the rest, so no file goes uncounted.
+const SETUP_PLACES = [
+  ['Claude skills', /^\.claude\//], ['Codex skills', /^\.agents\//], ['Workflows', /^\.archon\//],
+  ['Release copy', /^[^/]+\/releases\//], ['Build copy', /^[^/]+\/build\//], ["hb's own scripts", /^[^/]+\/[^/]+\//], ['Manifest and state files', /^/],
+];
+
+function setupLines(files) {
+  if (!files.length) return ['Nothing would change.'];
+  const place = ({ rel }) => SETUP_PLACES.find(([, match]) => match.test(rel))[0];
+  const counts = (list) => ['add', 'change', 'remove'].flatMap((kind) => {
+    const some = list.filter((f) => f.kind === kind);
+    const n = (x) => x.toLocaleString('en-US');
+    return some.length ? [`${kind} ${n(some.length)} file${some.length === 1 ? '' : 's'} (${n(some.reduce((sum, f) => sum + f.bytes, 0))} bytes)`] : [];
+  }).join(', ');
+  const lines = SETUP_PLACES.flatMap(([name]) => {
+    const list = files.filter((f) => place(f) === name);
+    const folders = [...new Set(list.map(({ rel }) => rel.split('/').slice(0, 2).join('/')))].join(', ');
+    return list.length ? [`${name} (${folders}): ${counts(list)}; ${name === 'Build copy' ? 'they stay on this computer' : 'Git saves them'}`] : [];
+  });
+  return [...lines, `All together: ${counts(files)}`, 'Not counted: tools hb downloads, the backlog checkout and settings only this computer uses, such as .codex/ and local.json; Git saves none of them with the setup.'];
+}
+
+// What hb apply would write for a release built in a scratch folder (hb build --dry-run, DH-2567), read only: each file with its
+// bytes (the new ones, or those that go), the same as lines for a person, and what makes hb apply refuse; refused files are not counted.
+export function setupPreview(project, built) {
+  const { id, content } = readJson(path.join(built, 'release.json'));
+  const [installed, build] = [releasePath(project, id), statePath(project, 'build', id)];
+  const same = (dir) => readJson(path.join(dir, 'release.json'), null)?.content === content;
+  // As hb apply: a release no state names is built again, a recorded one keeps its files, and its id never gets other content.
+  const fresh = neverActivated(project, id);
+  const taken = !fresh && [installed, build].some((dir) => exists(dir) && !same(dir));
+  const dir = (!fresh && [installed, build].find(same)) || built;
+  const release = readJson(path.join(dir, 'release.json'));
+  const active = readActive(project);
+  const drift = verify(project);
+  const noop = !taken && active.release === id && !drift.length;
+  const next = planActivation(project, release, dir);
+  const files = [];
+  const count = (rel, data) => {
+    const file = path.join(project, rel);
+    const had = exists(file) ? fs.readFileSync(file) : null;
+    if (data === null) files.push({ rel, kind: 'remove', bytes: had.length });
+    else if (!had?.equals(data)) files.push({ rel, kind: had ? 'change' : 'add', bytes: data.length });
+  };
+  for (const [rel, src] of next.desired) {
+    if (noop ? next.rewrite.has(rel) : !next.adopt.has(rel) && !next.refused.has(rel)) count(rel, fs.readFileSync(src));
+  }
+  if (!noop) for (const rel of next.stale) if (!next.refused.has(rel)) count(rel, null);
+  for (const [to, from] of [[installed, dir], [build, built]]) {
+    if (!fresh && same(to)) continue;
+    const rel = (f) => `${path.relative(project, to).replaceAll('\\', '/')}${taken ? ' (new version)' : ''}/${f}`;
+    const all = walk(from);
+    for (const f of all) count(rel(f), fs.readFileSync(path.join(from, f)));
+    if (!taken) for (const f of walk(to)) if (!all.includes(f)) count(rel(f), null);
+  }
+  const json = (data) => Buffer.from(`${JSON.stringify(data, null, 2)}\n`);
+  count(lockName(project), fs.readFileSync(path.join(built, RELEASE_LOCK)));
+  if (!noop || !same(build)) count(stateRel(project, '.gitignore'), Buffer.from(HARNESS_GITIGNORE));
+  if (!noop) {
+    const owned = Object.fromEntries([...next.desired].filter(([rel]) => !next.preexisting[rel]).map(([rel, src]) => [rel, hashFile(src)]));
+    count(stateRel(project, 'ledger.json'), json(nextLedger(next.ledger, id, owned, next)));
+    count(stateRel(project, 'active.json'), json(nextActive(active, release, { by: activatingHb() })));
+  }
+  const refused = [...new Set([
+    ...(taken ? [`${id} already exists with different content; give the change a new version with hb build --bump patch, then run hb apply`] : []),
+    ...drift.filter((line) => line.startsWith('modified:')).map((line) => `${line} was edited after activation`), ...next.conflicts,
+  ])];
+  return { files, lines: setupLines(files), refused };
 }
 
 const sameBytes = (a, b) => fs.readFileSync(a).equals(fs.readFileSync(b));
@@ -591,14 +689,7 @@ export function activate(project, id, { force = false, action = 'activate', igno
   try {
   const unreadRuns = guardActivation(project, { ignoreUnreadableRuns });
   const { release, dir } = found;
-  const state = stateName(project);
-  const ledger = readLedger(project);
-  ledger.files = reconcilePaths(ledger.files, state, 'ledger.json files');
-  ledger.preexisting = reconcilePaths(ledger.preexisting, state, 'ledger.json preexisting');
-  const { files: desired, reused } = desiredFiles(release, dir, project);
-  const prior = readPending(project);
-  if (prior) prior.files = reconcilePaths(prior.files, state, 'pending.json files');
-  const { conflicts, stale, adopt, rewrite, preexisting } = plan(project, desired, ledger, force, prior, release);
+  const { ledger, desired, reused, prior, conflicts, stale, adopt, rewrite, preexisting } = planActivation(project, release, dir, force);
   if (conflicts.length) throw new Error(`activation refused, nothing written:\n  ${conflicts.join('\n  ')}`);
 
   const active = readActive(project);
@@ -636,15 +727,8 @@ export function activate(project, id, { force = false, action = 'activate', igno
 
   const { skipped } = applyLocal(project, release, dir, skipHook);
 
-  writeJson(ledgerFile(project), { ...ledger, release: id, files: owned, preexisting, reused });
-  const history = [...active.history, { release: id, action, from: active.release, at: new Date().toISOString(), ...(release.backlog ? { scriptHash: release.backlog.scriptHash } : {}), ...(unreadRuns && { unreadableRuns: unreadRuns }) }];
-  // activatedBy: the hb that made this release active. A rollback activates an older release on purpose; the release
-  // gate takes the hb that did it as current, so the project's own recovery step does not lock the project.
-  // stepCaps is the release's derived step-cap record, which a recovery rebuild reproduces instead of deriving again (DH-1051).
-  // providerProfileCaps records the per-profile caps the variants were rendered with, so a recovery rebuild reproduces
-  // them instead of deriving again after the run history changes (DH-1169).
-  const providerProfileCaps = release.providerProfiles?.profiles ? Object.fromEntries(release.providerProfiles.profiles.map((p) => [p.id, p.stepCaps])) : null;
-  writeJsonAtomic(activeFile(project), { release: id, content: release.content, lockFingerprint: release.lockFingerprint, builder: release.builder, ...(release.stepCaps && { stepCaps: release.stepCaps }), ...(providerProfileCaps && { providerProfileCaps }), ...(by && { activatedBy: by }), previous: active.release === id ? active.previous ?? null : active.release, history });
+  writeJson(ledgerFile(project), nextLedger(ledger, id, owned, { preexisting, reused }));
+  writeJsonAtomic(activeFile(project), nextActive(active, release, { by, action, unreadRuns }));
   onSwitch(id);
   fs.rmSync(pendingFile(project));
   return { id, written: desired.size - adopt.size, adopted: adopt.size, removed: stale.length, reused: Object.keys(reused).length, skipped, ignored: ignoredPaths(project, Object.keys(owned)),

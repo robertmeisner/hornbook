@@ -29,12 +29,14 @@ Using Claude Code or Codex as your editor is optional: the harness installs the 
    ```bash
    git init   # only if the folder is not a git repository yet; make a first commit
    hb init --local-remote --as <host>:<name>
+   hb build --dry-run   # what setup would add; writes nothing
    # Check who can access origin's push destinations before applying.
    hb apply --as <host>:<name>
    ```
 
    If `hb init` warns about an existing `origin`, check who can access its push destinations before continuing. That is where the `hb/backlog` ledger and `hb/task/*` branches can go.
 
+   - `hb build --dry-run` shows what `hb apply` would do to the project before it does it; see [See what setup adds first](#see-what-setup-adds-first).
    - `hb init --local-remote` is only needed if the repository has no git remote; it creates a local bare one whose default branch is `main`, publishes the current commit as `main` on it, renames the checkout's only branch to `main` when it is otherwise named, and tracks `origin/main`, so a plain `git push` keeps publishing there. It refuses a detached HEAD before it creates anything, naming `git switch -c main` (or `git switch -c <branch>`) to run first. It refuses outside a git work tree (`not a git work tree; run git init, then hb init --local-remote`) before it writes anything, so run `git init` first; a rerun after `git init` works. In a folder inside another git work tree that is not that tree's root it refuses naming `git init` in the folder, and adds no remote to the outer repository. An origin that already exists is neither re-created nor pushed to.
    - `--as <host>:<name>` records the setup actor in `integration.allow` for `main` in the `hornbook.json` that `hb init` creates, with or without `--local-remote`, so the first integration does not refuse; an existing manifest is left unchanged, and an `--as` that is not `<host>:<name>` is refused before anything is written. An `hb apply --as`, after activation, records the same entry when the manifest has no `integration` entry yet, and prints one line saying so before the setup list.
    - `hb init` creates `hornbook.json` for a new project and derives `checks` from the package manager the project uses (`packageManager` in `package.json`, else the first lockfile, else npm) and from `pyproject.toml`, `Cargo.toml` or `go.mod`; it prints one line on stderr asking you to review the derived checks before `hb apply`. An existing manifest is left unchanged. `hb apply` proves before activation that each check it can judge can run here, without running any project test: a `python`/`python3 -m <module>` check proves the module importable (the module is the first word after `-m`; later words are arguments, so `python -m pytest -q` is judged), `npm test` and `npm run test` prove `package.json` declares a `test` script, and `npx <tool>` proves a plain tool name is in `node_modules/.bin` or on PATH. A missing runner refuses with the check name, the command, the missing part and the fix; a shell pipeline, a script path and a tool name with `@` or `/` are left alone. `hb apply` also prints one line with the exact command that accepts the Claude workspace trust for the project folder (`CLAUDE_CONFIG_DIR=<folder> claude`, or `claude` for the default folder) when Claude Code's plugin list for the config folder in force can be read and lacks `hb-core@skills-dir`, and prints none when the plugin is listed or the list cannot be read. `hb apply` activates the release, installs tools and providers into the selected Archon engine's home, and creates the backlog. If the project keeps its own Markdown task list in a non-empty `backlog/` folder, move that folder aside before `hb apply`: it is not imported. After activation, the person imports the task list once, as themselves, since it writes their names into roles (an agent shows them the line): `hb task migrate <file> --stage <ID>=<status> ... --po <po> --coordinator <coordinator> --as human:<name>`.
@@ -197,14 +199,27 @@ A project that keeps large files in Git LFS pays for them at setup and in every 
 
 Which checkouts, worktrees, clones and bare repositories share LFS objects, and the commands that measure them: [Local remotes](local-remote.md#git-lfs-data-checkouts-worktrees-clones-and-bares).
 
-### What hb adds and never touches
+### See what setup adds first
 
-**Legacy setup transcript.** In a test copy with its own tests, `AGENTS.md`, `CLAUDE.md` and `.claude/settings.json`, `hb apply` added 181 owned files; its setup list named 186 paths, the extra five being `harness.json`, `harness.lock.json`, `.harness/.gitignore`, `.harness/active.json` and `.harness/ledger.json`, plus the ignored release folder.
+Run `hb build --dry-run` before the first `hb apply`, or before any later one. It builds the release in a scratch folder, writes nothing in the project and prints a `setup` list with one line per destination: Claude skills, Codex skills, workflows, hb's own scripts, the release copy, the build copy, and the manifest and state files. For example:
+
+```text
+Claude skills (.claude/skills): add 12 files (48,210 bytes); Git saves them
+Build copy (.hornbook/build): add 95 files (1,204,332 bytes); they stay on this computer
+```
+
+- **What a line says.** It gives the files to add, to change and to remove, with their size: the new size for a file that is added or changed, and the present size for one that goes. A destination where nothing differs has no line.
+- **What Git saves.** Git saves the copy of the active release, `.hornbook/releases/<id>`, with the setup, because workflow runs work from the files Git tracks. That copy is a large part of the total. The same files under `.hornbook/build/` stay on this computer.
+- **In a project that already runs hb.** The list holds only what differs from the active release, or says `Nothing would change.` Older release copies stay on your disk; when Git still tracks one, `hb apply` lists the command that takes it out of Git, which the preview does not show.
+- **What stops setup.** A `refused` list names each file of yours that setup would not overwrite, and a changed release that still needs a new version. `hb apply` writes none of the files in the list until these are solved, and the counts leave the refused files out.
+- **What is not counted.** Tools hb downloads, the `backlog/` checkout and settings only this computer uses, such as `.codex/` and `.hornbook/local.json`. `hb apply --as` also adds an `integration` entry to a `hornbook.json` that has none.
+
+### What hb adds and never touches
 
 For a new project, commit the following paths.
 
 - `hornbook.json` (yours to edit) and `hornbook.lock.json` (the exact pin of each component).
-- `.hornbook/`: `active.json`, `ledger.json`, `bin/`, and `.gitignore`, which keeps `build/`, `releases/`, `local.json` and the run log out of git.
+- `.hornbook/`: `active.json`, `ledger.json`, `bin/`, and `.gitignore`, which keeps `build/`, `releases/`, `local.json` and the run log out of git. The active release's copy in `releases/` is saved in Git all the same: the setup command `hb apply` prints adds it by name.
 - `.archon/workflows/hornbook/`: the workflows and `.shared/checks.json`.
 - `.claude/skills/hb-core/`, `hb-delivery/`, `hb-egm/`, `hb-ponytail/` and `hb-read-guard/`. Claude loads the read guard as `hb-read-guard@skills-dir` and the optional shell guard as `hb-shell-guard@skills-dir`.
 - `.agents/skills/hb-delivery/`, `hb-testing/` and `ponytail/`.

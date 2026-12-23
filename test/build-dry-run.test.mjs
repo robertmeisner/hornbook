@@ -50,11 +50,13 @@ test('node provider: a dry run refuses a step with its own provider line and nam
   assert.match(r.stderr, /workflow-models\.yaml/);
 });
 
-test('clean: a dry run of a clean project prints dryRun and the release and leaves the project as it was', () => {
+test('clean: a dry run of a clean project prints dryRun, the release and the setup list and leaves the project as it was', () => {
   const dir = project();
   const r = hb(dir, '--dry-run');
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(JSON.parse(r.stdout), { dryRun: true, release: 'models-fixture-1.0.0' });
+  const { setup, ...answer } = JSON.parse(r.stdout);
+  assert.deepEqual(answer, { dryRun: true, release: 'models-fixture-1.0.0' });
+  assert.match(setup.join('\n'), /^Workflows \(\.archon\/workflows\): add \d+ files \([\d,]+ bytes\); Git saves them$/m);
   assert.ok(!fs.existsSync(path.join(dir, 'hornbook.lock.json')) && !fs.existsSync(path.join(dir, '.hornbook')));
 });
 

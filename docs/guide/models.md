@@ -208,7 +208,7 @@ hornbook-recheck.review: codex/gpt-6.1-sol high
 
 This list is refused, instead of shown with runs missing, in two cases. `hb brief` and `hb deliver` then name the home, the reason and what to do:
 
-- The home could not list its runs or its projects, or returned fewer runs than its own total. Try again.
+- The home could not list its runs or its projects, or returned fewer runs than its own total, or gave no total and still filled the largest list hb asks for. Try again.
 - The home does not recognise this project and holds an unfinished run that hb cannot place: the run names no project, or one the home does not list, or one whose folder no longer exists. Have a person check that run, which is given by its id. If nobody needs it, they end it with the command shown, which removes the run's worktree with any uncommitted files. A finished run like that is only left out, and it blocks nothing in a home that does recognise this project.
 
 For the list that `hb brief`, `hb deliver`, the reports and `hb ui` show, hb saves each older home's whole list with its registered folders in `engine-listings.json.whole`, beside the saved listing above and under the same rules, except that it also saves and reuses the list of a home that this project used but that no longer recognises it. It looks up where each folder leads at every read.

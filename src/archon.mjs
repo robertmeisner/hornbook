@@ -469,13 +469,15 @@ export function mergeListings(listings) {
 
 const LIST_CAP = 100000;
 // A list read with a larger limit until it is whole: { listing }, or { problem } for a failed or short read. `listing`
-// is the answer already read with `limit`.
+// is the answer already read with `limit`. Without a total only an answer shorter than its limit is whole: a full one may
+// have been cut off.
 function untilWhole(listing, limit, read) {
   for (;;) {
     if (!Array.isArray(listing?.runs)) return { problem: 'could not list its runs' };
     const count = listing.runs.length;
-    if (!Number.isInteger(listing.total) || listing.total === count) return { listing };
-    if (count < limit || limit >= LIST_CAP) return { problem: `listed ${count} of ${listing.total} runs` };
+    const total = Number.isInteger(listing.total) ? listing.total : null;
+    if (total === null ? count < limit : total === count) return { listing };
+    if (count < limit || limit >= LIST_CAP) return { problem: `listed ${count} of ${total ?? 'an unknown number of'} runs` };
     limit = Math.min(limit * 10, LIST_CAP);
     listing = read(limit);
   }

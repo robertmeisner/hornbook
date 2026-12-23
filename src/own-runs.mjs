@@ -19,8 +19,9 @@ export function ownRuns({ runs, projects, own, scoped }) {
     return [id, own && repositoryOf(folder) === own ? 'ours' : 'other'];
   }));
   const placeOf = (run) => places.get(run.codebase_id) ?? 'unknown';
+  const listed = new Set(scoped);
   return {
-    runs: runs.filter((r) => scoped?.includes(r.id) || placeOf(r) === 'ours'),
+    runs: runs.filter((r) => listed.has(r.id) || placeOf(r) === 'ours'),
     registered: [...places.values()].includes('ours'),
     unplaced: scoped ? undefined : runs.find((r) => !FINISHED.has(r.status) && placeOf(r) === 'unknown'),
   };

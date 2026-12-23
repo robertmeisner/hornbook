@@ -251,14 +251,14 @@ const CHANGED_FILES = 'changed test files, direct importers of changed source mo
 const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: `the quick tier plus ${CHANGED_FILES}` };
 
 // Repository-relative inputs for text assertions outside QUICK. Directory rules mirror a reader's walk, not import dependencies.
+// DH-2745: a test file with slow setup is named only where one of its cases checks what the text says; cases that only read
+// text sit in test/scan/. No rule names hornbook-workflow-names: a changed bin/ or src/archon.mjs reaches it at the landing.
 const TEXT_READERS = [
-  // hornbook-workflow-names scans active source and docs; its history exclusions also apply to removed and moved paths.
-  [/^(?!.*\/(?:\.git|node_modules)\/)(?!(?:src\/groom-proof-command\.mjs|docs\/guide\/updating\.md|docs\/(?:costs|evidence|optimisation-review|decision-record)\.md)$|docs\/(?:designs|incidents|investigations|upstream)\/)(?:README\.md$|(?:src|bin|scripts|components|model-sets|profiles|\.github|fixtures\/shop-api|docs)\/)/, 'hornbook-workflow-names'],
   // guideText reads the index and every linked topic and checks for missing or unlinked topics. dh-29-guide also checks installed copies.
   // DH-1854: guide-index checks each topic page's opening summary.
-  [/^docs\/(?:guide\.md|guide\/[^/]+\.md)$/, 'backlog-landed backlog-settings-owner backlog-skeleton check-setup deepseek dh-29-guide ' +
-    'dh-509-workflow-skill-component dh-51-brief dh-776-node-policy dh-787-required-fields dh-996-backlog-thinning groom-rounds ' +
-    'guide-architecture guide-index guide-links guide-text model-sets models next-step no-harness-guidance platform-support shipped-pins spend-limits suggestions uninstall-records'],
+  [/^docs\/(?:guide\.md|guide\/[^/]+\.md)$/, 'backlog-landed backlog-settings-owner backlog-skeleton deepseek dh-29-guide ' +
+    'dh-509-workflow-skill-component dh-776-node-policy dh-787-required-fields dh-996-backlog-thinning ' +
+    'guide-architecture guide-index guide-links guide-text model-sets models no-harness-guidance platform-support suggestions uninstall-records'],
   // DH-1703: backlog-documents refuses lines in the documents components/backlog/lib/documents.mjs copies.
   [/^(?:README\.md|docs\/(?:guide|workflows|backlog|testing|capabilities|evidence|agent-guide|decision-record)\.md|docs\/guide\/[a-z0-9-]+\.md)$/, 'backlog-documents'],
   // guide-architecture also compares the diagram with the component and workflow directory names.
@@ -284,15 +284,14 @@ const TEXT_READERS = [
   // DH-1536: the README's former feature list, whose hb ui item two tests read, and whose links readme-shape checks.
   [/^docs\/guide(?:\.md|\/features\.md)$/, 'readme-shape'],
   ['docs/guide/features.md', 'dh-1293-doc-lines ui-connections'],
-  ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-1293-doc-lines dh-29-guide dh-509-workflow-skill-component dh-51-brief ' +
-    'dh-776-node-policy dh-787-required-fields dh-965-personal-instructions dh-996-backlog-thinning groom-rounds ' +
-    'model-sets models next-step no-harness-guidance shipped-pins spend-limits step-cap suggestions uninstall-records'],
-  ['docs/workflows.md', 'check-setup dh-787-required-fields dh-996-backlog-thinning groom-rounds integrate-runs model-sets models step-cap suggestions'],
-  ['docs/capabilities.md', 'dh-509-workflow-skill-component dh-776-node-policy dh-965-personal-instructions platform-support spend-limits step-cap'],
-  ['docs/agent-guide.md', 'dh-29-guide next-step'],
+  ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-1293-doc-lines dh-29-guide dh-509-workflow-skill-component ' +
+    'dh-776-node-policy dh-787-required-fields dh-965-personal-instructions dh-996-backlog-thinning ' +
+    'model-sets models no-harness-guidance step-cap suggestions uninstall-records'],
+  ['docs/workflows.md', 'dh-787-required-fields dh-996-backlog-thinning integrate-runs model-sets models step-cap suggestions'],
+  ['docs/capabilities.md', 'dh-509-workflow-skill-component dh-776-node-policy dh-965-personal-instructions platform-support step-cap'],
+  ['docs/agent-guide.md', 'dh-29-guide'],
   // DH-2402: skill-condition reads every shipped SKILL.md description through a folder walk, importing none.
   [/^(?:components\/.+\/SKILL\.md|docs\/agent-guide\.md|profiles\/default\/hornbook\.json)$/, 'skill-condition'],
-  ['docs/cold-start.md', 'next-step'],
   ['docs/costs.md', 'run-preflight-readiness'],
   ['docs/findings.md', 'probe'],
   ['docs/goals.md', 'dh-1019-policy-vision'],
@@ -310,7 +309,7 @@ const TEXT_READERS = [
   [/^(?:CONTRIBUTING\.md|CHANGELOG\.md|\.github\/ISSUE_TEMPLATE\/.+|docs\/guide\/maintainers\.md)$/, 'community-files'],
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],
   ['AGENTS.md', 'dh-996-backlog-thinning groom-facts'],
-  ['docs/coordinator-rules.md', 'dh-837-integration-main groom-split-state hb-coordinator shipped-pins'],
+  ['docs/coordinator-rules.md', 'dh-837-integration-main groom-split-state hb-coordinator'],
   [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session|identity|cli-origin|session|dashboard-status|brief))\.mjs$/, 'hb-help-light'],
   ['test/fixtures/hb-help-light.json', 'hb-help-light'],
   [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session))\.mjs$/, 'delivery-entry dh-455-cli-identity dh-787-cli-first-run hornbook-store next-step person-name probe promote readme-quickstart release-command run-message run-settled-check trust uninstall-records'],
@@ -318,15 +317,14 @@ const TEXT_READERS = [
   // import no command module; each caused a landing send-back (DH-2291, DH-2298). Solo 7.5 s and 41 s at load 27 to 30 on 2026-12-18.
   [/^components\/backlog\/(?:task|commands\/[^/]+)\.mjs$/, 'backlog-invariants backlog-landed backlog-overlap backlog-result-cache backlog-run ' +
     'backlog-settings-owner next-step'],
-  ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-51-brief dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report'],
+  ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report'],
   [/^components\/(?:authoring|delivery\/skills)\/hb-archon\/SKILL\.md$/, 'dh-776-node-policy'],
   ['components/delivery/skills/hb-batch/SKILL.md', 'backlog-settings-owner'],
-  ['components/delivery/skills/hb-coordinator/SKILL.md', 'backlog-settings-owner dh-996-backlog-thinning next-step start-changes'],
-  ['components/delivery/skills/hb-delivery/SKILL.md', 'backlog-settings-owner backlog-skeleton check-reuse dh-51-brief next-step'],
+  ['components/delivery/skills/hb-coordinator/SKILL.md', 'backlog-settings-owner dh-996-backlog-thinning start-changes'],
+  ['components/delivery/skills/hb-delivery/SKILL.md', 'backlog-settings-owner backlog-skeleton check-reuse'],
   ['components/delivery/skills/hb-delivery/backlog.md', 'backlog-settings-owner dh-996-backlog-thinning'],
-  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-ready-rechecks backlog-skeleton check-reuse dh-1293-doc-lines dh-51-brief dh-996-backlog-thinning next-step'],
-  ['components/delivery/skills/hb-owner/SKILL.md', 'backlog-settings-owner next-step'],
-  [/^components\/delivery\/skills\/hb-(?:implementer|po)\/SKILL\.md$/, 'next-step'],
+  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-ready-rechecks backlog-skeleton check-reuse dh-1293-doc-lines dh-996-backlog-thinning'],
+  ['components/delivery/skills/hb-owner/SKILL.md', 'backlog-settings-owner'],
   ['components/delivery/skills/hb-report/SKILL.md', 'report'],
   ['components/workflows/.shared/task-fields.md', 'groom-rounds run-suggestions'],
   ['components/workflows/.shared/test-writes.cjs', 'dh-1244-check-writes'],

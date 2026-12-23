@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { applySetup, setupLines, stageSetup as runStageSetup } from './apply.mjs';
-import { observeUi, runRoute, taskScript, uiLine } from './archon.mjs';
+import { observeUi, registerProviders, runRoute, taskScript, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, lockProject } from './build.mjs';
 import { bumpThenForce, forceTaken } from './doctor.mjs';
 import { planLines, projectPlan, releasePlan } from './diff.mjs';
@@ -12,8 +12,10 @@ import { releaseOrder } from './changes.mjs';
 import { localRemotePath } from './edit.mjs';
 import { readyIntegrations } from './integrate.mjs';
 import { ensureIntegrationAllow } from './manifest.mjs';
+import { providerProfileFacts } from './models.mjs';
 import { manifestName, OLD_WORKFLOW_LAYOUT, stateRel, WORKFLOW_LAYOUT, workflowLayout, workflowMigration, statePath } from './names.mjs';
 import { activate, install, needsStateReconciliation, readActive, releasePath } from './project.mjs';
+import { enabledTools, installMissing, providerPlan, releaseProviders, toolPath } from './tools.mjs';
 import { exists, git, readJson, run, treeHash } from './util.mjs';
 import { validateRelease } from './validate.mjs';
 import { replayRuns, replayText } from './replay.mjs';
@@ -200,12 +202,30 @@ function guardPluginMigrations(project, previousId, candidate, activateNow) {
   return notices;
 }
 
+// Registers the AI providers the engine of a built release still lacks; a release that runs on none needs none. The release
+// is not installed yet, so its provider profiles are read from the build folder and handed on as one list of every
+// provider the checks look for.
+function registerEngine(project, built, dir, exec) {
+  const engine = enabledTools(built).find(([name]) => name === 'archon')?.[1];
+  const providers = releaseProviders(built, providerProfileFacts(built, dir));
+  if (!engine || !providers.length) return;
+  const release = { ...built, providerProfiles: null, archon: { ...built.archon, providers } };
+  try { registerProviders(project, release, engine.version, toolPath('archon', engine), exec); }
+  catch (err) {
+    // The ones still missing; none when hb refused the registration, whose cause then names the provider.
+    const { add } = providerPlan(project, release, engine.version);
+    throw new Error(`could not register the AI providers ${add.length ? `${add.join(', ')} ` : ''}with archon ${engine.version}: ${err.message}`, { cause: err });
+  }
+}
+
 // One step from "is there anything newer?" to an activated, validated release. Nothing is activated
 // unless validation passes, a failed upgrade leaves the manifest and the lock as they were, and the
 // previous release stays one `hb rollback` away.
 // acceptReplay ({ fingerprint, reason }, the --accept-replay and --reason pair) lets an activation through whose replay of
 // recent runs (DH-1269) differs with exactly that fingerprint; build and replay stand in for buildRelease and replayRuns.
-export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, build = buildRelease, replay = replayRuns, acceptReplay = null, plan = releasePlan, locked = false, health, ignoreUnreadableRuns, actor = null, stageSetup = true } = {}) {
+// fetchTools: before the checks, download the tools the new release pins and register its engine's providers (DH-2674);
+// exec stands in for that engine.
+export async function upgrade(project, { only = [], bump = 'minor', activateNow = true, validate = validateRelease, build = buildRelease, replay = replayRuns, acceptReplay = null, plan = releasePlan, locked = false, health, ignoreUnreadableRuns, actor = null, stageSetup = true, fetchTools = true, exec = run } = {}) {
   if (acceptReplay) {
     if (!acceptReplay.fingerprint || acceptReplay.reason === undefined) throw new Error('--accept-replay <fingerprint> and --reason <text> go together; nothing written');
     if (typeof acceptReplay.reason !== 'string' || !acceptReplay.reason.trim()) throw new Error('--reason must say why the replay difference is accepted; nothing written');
@@ -269,17 +289,24 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     // A release left built by a refused activation, and never active, is replaced rather than refused as taken (DH-1537).
     const built = await build(project, { bump, replaceUnactivated: true });
     const replaced = built.replaced ? `Replaced never-activated ${built.replaced}.\n` : '';
-    const validation = await validate(built.dir);
-    const failed = validation.results?.filter((r) => !r.ok) ?? [];
-    if (!validation.ok) {
-      const failure = `${built.id} failed validation`;
+    const candidate = readJson(path.join(built.dir, 'release.json'), null);
+    const stopped = async (failure, failed) => {
       restore(new Error([failure, ...validationLines(failed)].join('; ')));
       const ui = await observeUi(project, { health });
       return { release: built.id, lockDiff: diff, activated: false, failed, active: ui.active, pin: ui.pin, ui,
         message: `${replaced}${failure}; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
+    };
+    if (fetchTools) {
+      try {
+        await installMissing(candidate);
+        registerEngine(project, candidate, built.dir, exec);
+      } catch (err) {
+        return await stopped(`${built.id} was not checked`, [{ name: 'tools and providers', ok: false, detail: `${err.message}; run hb upgrade again, it fetches only what is missing` }]);
+      }
     }
+    const validation = await validate(built.dir);
+    if (!validation.ok) return await stopped(`${built.id} failed validation`, validation.results?.filter((r) => !r.ok) ?? []);
     await checkLedger(project, active, built.dir);
-    const candidate = readJson(path.join(built.dir, 'release.json'), null);
     // The candidate's gates judge the project's recent runs again; a difference stops the activation unless its exact
     // fingerprint was accepted with a reason. Restored like a failed validation: the candidate stays built.
     let accepted = null;

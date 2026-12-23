@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { changedNames, usesNames } from './changed-names.mjs';
 import { changedSelection } from './run-suite.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -120,4 +121,23 @@ test('a change that cannot be tied to names, or a module at the limit, keeps eve
   const { files } = changedSelection(atLimit, dir);
   assert.equal(files.length, 100);
   assert.deepEqual(files, ALL.filter((file) => !plainTests.slice(0, 4).includes(file)));
+});
+
+test('the names a change touches are read from whole statements, and an unusual form is unknown', () => {
+  const names = (before, after) => { const touched = changedNames(before, after); return touched && [...touched].sort(); };
+  // A template literal with a line at the margin that looks like a declaration belongs to the function around it.
+  const page = (word) => `export function page() {\n  return \`\nconst plain = '${word}';\n\`;\n}\nconst plain = 1;\n`;
+  assert.deepEqual(names(page('a'), page('b')), ['page']);
+  assert.deepEqual(names('const { a, b: [c] } = load();\n', 'const { a, b: [c] } = load(1);\n'), ['a', 'c']);
+  assert.deepEqual(names('// old\nconst a = 1;\n', '/* new\ntext */\nconst a = 1;\r\n'), []);
+  assert.deepEqual(names('const a = 1;\n', 'const a = 1;\nconst b = 2;\n'), ['b']);
+  assert.deepEqual(names("import { a, b } from './x.mjs';\n", "import { a, c as b } from './x.mjs';\n"), ['b']);
+  for (const [why, before, after] of [
+    ['an export list that uses a changed name', 'const a = 1;\nexport { a as z };\n', 'const a = 2;\nexport { a as z };\n'],
+    ['a default export', 'export default function a() {}\n', 'export default function a() { return 1; }\n'],
+    ['constants in another order', 'const a = f();\nconst b = g();\n', 'const b = g();\nconst a = f();\n'],
+    ['text that does not parse', 'const a = 1;\n', 'const a = ;\n'],
+  ]) assert.equal(names(before, after), null, why);
+  assert.equal(usesNames("import { /* first */ a as b } from '../src/m.mjs';\n", 'test/x.test.mjs', 'src/m.mjs', new Set(['a'])), true);
+  assert.equal(usesNames("import { a as b } from '../src/m.mjs';\r\n", 'test/x.test.mjs', 'src/m.mjs', new Set(['b'])), false);
 });

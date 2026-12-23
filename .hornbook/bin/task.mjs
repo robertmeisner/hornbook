@@ -191,8 +191,10 @@ function wrap(model, commit, opts, memo = new Map()) {
   return model;
 }
 
-function modelAt(files, order, opts) {
-  return wrap(buildModel(files, order), null, opts);
+// The model a write would leave (DH-2715): `blobs` names only the files the write leaves alone, so a changed one is worked
+// out afresh and enters no store.
+function modelAt(files, order, blobs, opts) {
+  return wrap(buildModel(files, order, cache().parsed(), blobs), null, opts);
 }
 
 // The size of a ledger task's run message against the ledger's budget.
@@ -347,7 +349,7 @@ export function write(opts, actor, prepare, saved, fetched) {
     const changes = new Map(plan.changes);
     const next = new Map(files);
     for (const [f, c] of changes) if (c === null) next.delete(f); else next.set(f, c);
-    const after = modelAt(next, order, opts);
+    const after = modelAt(next, order, new Map([...blobs].filter(([f]) => !changes.has(f))), opts);
     // A command's own check of the model it would leave; a throw writes nothing, as a refusal does.
     plan.check?.(after);
     // Snapshot every version a new receipt names, and keep the status copy current.
@@ -1058,8 +1060,8 @@ const HELP = `usage: task.mjs <command> [args]
                                        the value is defaulted or stored
   set keepQuotes true|false            on when unset: handover and role-default --person record the owner's exact words; false: they
                                        record the recorder's summary of the decision instead; who may: as parallel.max
-  set admission declared|auto          auto (the default when unset): hb deliver admits launches below parallel.max, checking again
-                                       for integration after VERIFY; declared: every new launch needs a typed --admission; opt out
+  set admission declared|auto          auto (the default when unset): hb deliver admits launches below parallel.max, and a landing
+                                       at any number of builds; declared: every new launch needs a typed --admission; opt out
                                        with hb task set admission declared; who may: as parallel.max
   role-default <role>=<value> --channel  the owner agent (or a ledger-wide owner delegate) changes and clears po, coordinator and implementer
   role-default <role>=<host>:<name>... --person human:<name> --words "<their words>" --source "<where and when>"

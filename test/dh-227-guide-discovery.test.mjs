@@ -43,6 +43,7 @@ test('AC1 and AC2: the installed policy names the guide paths, the own-surface r
   assert.equal(policy, fs.readFileSync(path.join(release.dir, 'policy.md'), 'utf8'), 'the workflow policy is the built policy');
   const bullet = policy.split('\n').find((l) => l.startsWith('- Guide: '));
   assert.match(bullet, /load the `hb-guide` skill/);
+  assert.match(bullet, /In a workflow step, or if skill discovery omits it, read the installed `SKILL\.md` for the surface you run on/, 'a workflow step reads the file at once');
   assert.match(bullet, /Claude Code `\.claude\/skills\/hb-guide\/SKILL\.md`/);
   assert.match(bullet, /Codex `\.agents\/skills\/hb-guide\/SKILL\.md`/);
   assert.match(bullet, /surface you run on/);
@@ -69,7 +70,7 @@ test('AC3: the installed implement prompt holds the node core and names no polic
 test('AC4: README and docs/guide.md explain the same fallback and missing-guide stop', () => {
   for (const file of ['docs/readme-reference.md', 'docs/guide.md']) {
     const text = file === 'docs/guide.md' ? guideText() : fs.readFileSync(path.join(repoRoot, file), 'utf8');
-    assert.match(text, /skill discovery omits `hb-guide`, read the installed `SKILL\.md` for the surface you run on/, `${file} gives the fallback`);
+    assert.match(text, /In a workflow step, or if skill discovery omits `hb-guide`, read the installed `SKILL\.md` for the surface you run on/, `${file} sends a workflow step to the file and gives the fallback`);
     assert.match(text, /Claude Code uses `\.claude\/skills\/hb-guide\/SKILL\.md`/, `${file} names the Claude path`);
     assert.match(text, /Codex uses `\.agents\/skills\/hb-guide\/SKILL\.md`/, `${file} names the Codex path`);
     assert.match(text, /does not configure that surface need not have it/, `${file} does not require an unconfigured surface`);

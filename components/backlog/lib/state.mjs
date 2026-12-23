@@ -1505,7 +1505,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       const grill = last(counted);
       open.task = taskOpen;
       if (!grills.length) reasons.push('no grill receipt');
-      else if (!grill) reasons.push(draftActors(last(grills).taskVersion).length ? 'no independent grill: grill by the drafter' : 'no draft receipt for the grilled version');
+      else if (!grill) reasons.push(draftActors(last(grills).taskVersion).length ? 'no independent grill: grill by the drafter'
+        : `no draft receipt for the grilled version${reaches(last(grills).taskVersion) ? `: whoever wrote the card records it with hb task record ${id} draft --file <a file that holds {}> --as <the writer>` : ''}`);
       else {
         if (!reaches(grill.taskVersion)) {
           if (!draftActors(V).length) reasons.push('no draft receipt for the current version');
@@ -1817,8 +1818,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   }
 
   const passed = gates.filter((g, i) => gates.slice(0, i + 1).every((x) => x.ok));
-  // Changing role holders, or holding the groom, is administrative and does not start refinement of an idea.
-  const worked = list.some((r) => !['migrated', 'handover', 'role-change', 'groom-hold'].includes(r.type)) || (legacy && legacy.legacyStage !== 'IDEA');
+  // Changing role holders, or holding the groom, is administrative and does not start refinement of an idea; nor does
+  // the draft receipt that filing a complete card writes (`filed`), or hb pump would groom it before its goal fit.
+  const worked = list.some((r) => !['migrated', 'handover', 'role-change', 'groom-hold'].includes(r.type) && !(r.type === 'draft' && r.filed === true)) || (legacy && legacy.legacyStage !== 'IDEA');
   const stage = passed.length ? passed[passed.length - 1].into : worked || (!legacy && task.meta.status !== 'IDEA') ? 'REFINING' : 'IDEA';
   let fastLane = null;
   const laneSettings = fastLaneSettings(model.hb);

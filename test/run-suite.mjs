@@ -7,6 +7,7 @@ import Module from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { changedNames, usesNames } from './changed-names.mjs';
 import { collectLeaks } from './process-leaks.mjs';
 import { diskRoot, fixturesFolder, prepareTestRoot, STAND_INS, standInKey, testRoot } from './test-root.mjs';
 import { storeDir } from '../src/util.mjs';
@@ -382,14 +383,26 @@ export function importersOf(cwd) {
 // The tests a changed src/, bin/ or components/ module selects directly: the test files whose own text names it in a
 // relative import or export ... from specifier (DH-1239). A test that reaches it only through another module is not
 // selected, and a deleted module still selects its direct importers, because their text still names it.
-function directTests(cwd, roots, graph = importersOf(cwd)) {
+// DH-2746: of a module that more than WIDE_MODULE test files import, only the importers that use what changed since the
+// base commit, or all of them when names cannot settle it. `narrowed` holds each such module with all its importers.
+// src/ui.mjs is never narrowed: the rule for views adds it without a change of its own.
+const WIDE_MODULE = 100;
+function directTests(cwd, roots, graph, base) {
+  const blob = (commit, file) => spawnSync('git', ['cat-file', 'blob', `${commit}:${file}`], { cwd, encoding: 'utf8', maxBuffer: 2 ** 28, windowsHide: true });
   const tests = new Set();
-  for (const root of roots) {
-    for (const importer of graph.get(root) ?? []) {
-      if (testFile(importer) && fs.statSync(path.join(cwd, importer), { throwIfNoEntry: false })?.isFile()) tests.add(importer);
+  const narrowed = [];
+  for (const root of new Set(roots)) {
+    const importers = [...graph.get(root) ?? []].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile());
+    let kept = importers;
+    if (importers.length > WIDE_MODULE && root !== 'src/ui.mjs') {
+      const [before, after] = [blob(base, root), blob('HEAD', root)];
+      const touched = before.status === 0 && after.status === 0 ? changedNames(before.stdout, after.stdout) : null;
+      if (touched) kept = importers.filter((f) => usesNames(fs.readFileSync(path.join(cwd, f), 'utf8'), f, root, touched));
+      if (kept.length < importers.length) narrowed.push({ module: root, importers });
     }
+    for (const file of kept) tests.add(file);
   }
-  return tests;
+  return { tests, narrowed };
 }
 
 // The changed suite files and affected text readers (DH-931, DH-1070) plus the direct importers of changed source modules
@@ -431,7 +444,8 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   const viewChanged = roots.some((f) => /^src\/ui(?:-[^/]+)?\.mjs$/.test(f));
   if (viewChanged) roots.push('src/ui.mjs');
   const graph = roots.length ? importersOf(cwd) : null;
-  const imported = roots.length ? [...directTests(cwd, roots, graph)].sort() : [];
+  const direct = roots.length ? directTests(cwd, roots, graph, commit.stdout.trim()) : { tests: [], narrowed: [] };
+  const imported = [...direct.tests].sort();
   for (const file of imported) selected.add(file);
   for (const root of roots) for (const importer of graph.get(root) ?? []) if (/^scripts\/[^/]+\.mjs$/.test(importer)) scripts.add(importer);
   if (scripts.size) {
@@ -448,11 +462,14 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   const files = [...selected].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
   const skippedQuick = Boolean(quickPassTree && quickPassTree === tree);
-  const quick = skippedQuick ? [] : quickFiles(cwd);
-  const union = [...new Set([...quick, ...files])].sort();
+  const quickTier = quickFiles(cwd);
+  const union = [...new Set([...(skippedQuick ? [] : quickTier), ...files])].sort();
+  // A quick-tier file that already passed on this tree counts as run.
+  const runs = new Set([...quickTier, ...files]);
+  const narrowed = direct.narrowed.map(({ module, importers }) => ({ module, importers: importers.length, run: importers.filter((f) => runs.has(f)).length }));
   const suite = mjsFiles(cwd, 'test').filter(testFile).length;
   // 3 * union > 2 * suite is "the whole selection exceeds two thirds", in whole numbers so an exact two thirds is not capped.
-  return { files, union, imported, suite, skippedQuick, capped: union.length * 3 > suite * 2 };
+  return { files, union, imported, narrowed, suite, skippedQuick, capped: union.length * 3 > suite * 2 };
 }
 
 // Whether --changed runs the whole suite for a changedSelection value: an unusable base or diff, or a capped selection.
@@ -668,13 +685,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     else if (selection.capped) console.log(`${CHANGED_OPTION}: the whole selection is ${selection.union.length} of ${selection.suite} test files, more than two thirds of the suite, so the whole suite runs since ${base}`);
     else if (selection.skippedQuick) console.log(`${CHANGED_OPTION}: the quick tier already passed on this tree, so it is not run again; ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
     else console.log(`${CHANGED_OPTION}: the quick tier plus ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
+    for (const { module, importers, run } of selection && !selection.capped ? selection.narrowed : []) {
+      console.log(`${CHANGED_OPTION}: ${module}: ${run} of the ${importers} test files that import it run; ${importers - run} are left to the landing, which runs the whole suite`);
+    }
   }
   const files = quick ? quickFiles(process.cwd()) : selection === undefined ? args : ranWholeSuite(selection) ? [] : selection.union;
   const problem = argumentProblem(args);
   // The tree is the base's own last proven result and its quick tier already passed: there is nothing to run, and the
   // whole-suite pattern must not stand in for an empty changed run (DH-1239).
   if (!problem && selection && !selection.capped && !files.length) {
-    console.log(`${CHANGED_OPTION}: nothing changed since ${base} and the quick tier already passed on this tree, so no test runs`);
+    console.log(`${CHANGED_OPTION}: ${selection.narrowed.length ? 'no test is selected' : 'nothing changed'} since ${base} and the quick tier already passed on this tree, so no test runs`);
     if (process.env.HB_TEST_RESULTS) fs.writeFileSync(process.env.HB_TEST_RESULTS, '[]');
     process.exit(0);
   }

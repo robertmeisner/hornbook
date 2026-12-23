@@ -355,12 +355,143 @@ test('a failed source stops before integration', async () => {
   assert.deepEqual(f.calls, ['hornbook-task']);
 });
 
-test('a failed fast lane source names the full-route recovery', async () => {
-  const f = fixture({ sourceVerdict: 'blocked', fastLane: { selected: true, eligible: false } });
-  const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
-  assert.equal(result.outcome, 'blocked');
-  assert.match(result.reason, /hb task fast-lane DH-1 --full/);
-  assert.deepEqual(f.calls, ['hornbook-task']);
+// How a build ends in its run record: the steps by state in their order, and what Archon says each failed one died of.
+const ended = (nodes, nodeErrors) => ({ run: 'run-1', status: 'failed', verdict: 'blocked', problems: ['gate final-gate is failed'], recorded: { task: 'DH-1', receipts: 2, delivery: { outcome: 'pushed' } },
+  nodes: { provenance: 'completed', implement: 'completed', 'implement-continue': 'skipped', 'implement-continue-check': 'skipped', 'implement-result': 'completed', verify: 'completed', ...nodes, 'review-cycle': nodes['review-cycle'] ?? 'failed', 'final-gate': 'failed' }, nodeErrors });
+const REVIEWED = { 'review-head-r1': 'completed', 'review-r1': 'completed', 'save-review-r1': 'completed' };
+const REPAIRED = { ...REVIEWED, 'fix-r1': 'completed', 'fix-check-r1': 'completed' };
+const REVIEW_NOT_RUN = ended({ 'review-head-r1': 'completed', 'review-r1': 'failed' }, {
+  'review-r1': "Node 'review-r1' failed: the provider's configuration must be fixed before it can run; retrying will not help: Claude plugin not installed: hb-read-guard@skills-dir.",
+  'review-cycle': "Bash node 'review-cycle' failed [exit 1]: round 1 failed: review-r1 failed" });
+const REPAIR_NOT_REVIEWED = ended({ ...REPAIRED, 'review-head-r2': 'completed', 'review-r2': 'failed' }, { 'review-r2': "Node 'review-r2' failed: provider reported unknown: not logged in" });
+const NOT_BUILT = ended({ implement: 'failed', 'implement-result': 'failed', verify: 'failed' }, { implement: "Loop node 'implement' failed: provider reported unknown: not logged in" });
+const secondReview = (error) => ended({ ...REPAIRED, 'review-head-r2': 'completed', 'review-r2': 'completed', 'save-review-r2': 'failed' }, { 'save-review-r2': `Bash node 'save-review-r2' failed [exit 1]: ${error}` });
+const lastGate = (error) => ended({ ...REVIEWED, 'review-cycle': 'completed' }, { 'final-gate': `Bash node 'final-gate' failed [exit 1]: ${error}` });
+// The setup of the checks as the gate leaves it in the run's artifacts: a fix's in post-fix/<n>, the last gate's at the top.
+const withSetup = (source, dir, exitCode) => {
+  const artifacts = fs.mkdtempSync(path.join(TEST_TMP, 'setup-'));
+  fs.mkdirSync(path.join(artifacts, dir), { recursive: true });
+  fs.writeFileSync(path.join(artifacts, dir, 'check-setup.json'), JSON.stringify({ command: ['npm', 'ci'], exitCode, timedOut: false }));
+  return { ...source, artifacts };
+};
+// Archon keeps the last 2,000 characters of a failed step and the record the first 300 of those: a long setup loses its FAIL line.
+const LONG_SETUP = `review 2: approve, 0 finding(s)\nFAIL setup (npm ci)\n${'npm warn deprecated glob@7.2.3 '.repeat(100).slice(-2000)}`.slice(-2000).slice(0, 250);
+const red = (source) => ({ ...source, failedChecks: ['check test failed (log: check-test.log): failing test: adds'] });
+const RED_LAST_GATE = red(lastGate('no diagnostic output'));
+const OUT_OF_TRIES = "Loop node 'implement' exceeded max iterations (5) without a passing 'until_bash' check";
+// The record keeps 300 characters of an error: a long one can show passing tests alone.
+const CUT = '.183805ms) ✔ notPlain catches each kind (2ms) ✔ another test (1ms)';
+
+// The ways hb deliver meets a build that ended: the call that launched it, a later call, and the call after an answered stop.
+// `left` are the findings its reviews leave open once it is recorded.
+function meetings(source, { fastLane = { selected: true, eligible: false }, left = [] } = {}) {
+  const meet = (over) => {
+    const open = { task: [], code: [] };
+    const record = () => { open.code = left; return source; };
+    const f = fixture({ fastLane, resume: record, ...over, status: { ...over.status, open } });
+    f.deps.launch = async (_project, workflow) => { f.calls.push(workflow); return record(); };
+    return f;
+  };
+  const deliveryRuns = [{ run: 'run-1', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-1' } }];
+  const answered = meet({ stage: 'REVIEW', deliveryRuns });
+  answered.deps.continuation = () => ({ action: 'resume', run: 'run-1', reason: 'all exact items answered' });
+  answered.deps.continueRun = async () => ({ started: { run: 'run-1' } });
+  return { launched: meet({}), 'a later call': meet({ deliveryRuns }), 'a later call at REVIEW': meet({ stage: 'REVIEW', status: reviewStatus(), deliveryRuns }), 'an answered stop': answered };
+}
+
+test('a finished build that nothing could judge goes on in the same run, on every path', async () => {
+  const cases = [[withSetup(secondReview(LONG_SETUP), 'post-fix/1', 1), [finding({ severity: 'blocker' })],
+      /the setup of its checks failed \(log: .*post-fix.1.check-setup\.log\): save-review-r2 failed: .*npm warn deprecated .*\. Fix that, then run hb run --resume run-1 --as codex:worker:/],
+    [REVIEW_NOT_RUN, [], /review-r1 failed: the provider's configuration must be fixed .*: hb-read-guard@skills-dir\. Fix that, then run hb run --resume run-1 --as codex:worker:/],
+    [REPAIR_NOT_REVIEWED, [finding({ severity: 'blocker' })], /review-r2 failed: provider reported unknown: not logged in\. Fix that, then run hb run --resume run-1 --as codex:worker:/],
+    [withSetup(secondReview('review 2: approve, 0 finding(s) checks key 0f1e check limit 600 s FAIL setup (npm ci) npm error network ECONNRESET'), 'post-fix/1', 1), [finding({ severity: 'blocker' })],
+      /the setup of its checks failed \(log: .*post-fix.1.check-setup\.log\): save-review-r2 failed: review 2: approve, .* network ECONNRESET\. Fix that, then run hb run --resume run-1 --as codex:worker:/],
+    [withSetup(lastGate(LONG_SETUP), '.', null), [], /the setup of its checks failed \(log: .*check-setup\.log\): final-gate failed: .*\. Fix that, then run hb run --resume run-1 --as codex:worker:/]];
+  for (const [source, left, reason] of cases) for (const fastLane of [{ selected: true, eligible: false }, null]) {
+    for (const [name, f] of Object.entries(meetings(source, { fastLane, left }))) {
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+      assert.equal(result.outcome, 'blocked', name);
+      assert.match(result.reason, reason, name);
+      assert.equal(result.nextAction, 'hb run --resume run-1 --as codex:worker', name);
+      assert.doesNotMatch(result.reason, /--full|hb deliver|hb run hornbook-task/, name);
+    }
+  }
+});
+
+test('a build held for another account after a usage limit names the handoff, on every path', async () => {
+  const held = 'run run-1 is held in hb custody after its quota stop';
+  for (const stopped of [REVIEW_NOT_RUN, NOT_BUILT]) {
+    const source = { ...stopped, recorded: { held, custody: true, delivery: { outcome: 'pending', reason: held } } };
+    for (const [name, f] of Object.entries(meetings(source))) {
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+      assert.deepEqual([result.outcome, result.reason, result.nextAction], ['blocked', held, 'hb run --handoff run-1 --as codex:worker'], name);
+    }
+  }
+});
+
+test('a fast lane that is over names the full-route recovery', async () => {
+  const sources = {
+    'open findings after the second review': secondReview('review 2: changes, 1 finding(s) GATE FAILED: fast lane stopped by review, check failure or changed revision; use hb task fast-lane DH-1 --full'),
+    'a check red after the repair': withSetup(secondReview(CUT), 'post-fix/1', 0),
+    'a check red in the last gate': RED_LAST_GATE,
+    'a check the change did not break': { ...ended({ 'implement-result': 'failed', verify: 'failed' }, { 'implement-result': `Bash node 'implement-result' failed [exit 1]: ${CUT}` }),
+      problems: ['gate final-gate is failed', 'review not started: fast lane check failed; use hb task fast-lane DH-1 --full'] },
+    'a check that still fails after the last try': ended({ implement: 'failed', 'implement-result': 'failed', verify: 'failed' }, { implement: OUT_OF_TRIES, 'implement-result': `Bash node 'implement-result' failed [exit 1]: ${CUT}` }),
+    'a check that still fails after an answered question': ended({ 'implement-continue': 'completed', 'implement-continue-check': 'failed', 'implement-result': 'failed', verify: 'failed' }, { 'implement-continue-check': `Bash node 'implement-continue-check' failed [exit 1]: ${CUT}` }),
+  };
+  const recovery = '; use hb task fast-lane DH-1 --full --as <coordinator-or-po>, then hb deliver DH-1 --as codex:worker for repair, independent re-review and fresh checks';
+  for (const [end, source] of Object.entries(sources)) {
+    const { launched, 'a later call': later } = meetings(source);
+    const built = await deliver(launched.project, 'DH-1', 'codex:worker', launched.deps);
+    assert.deepEqual([built.outcome, built.reason], ['blocked', `source run did not produce a reviewed task ready for integration${recovery}`], end);
+    const again = await deliver(later.project, 'DH-1', 'codex:worker', later.deps);
+    assert.deepEqual([again.outcome, again.reason], ['blocked', `resumed source run run-1 did not produce a reviewed task ready for integration; read its evidence, fix the cause, then run hb deliver DH-1 again${recovery}`], end);
+    assert.deepEqual([launched.calls, later.calls], [['hornbook-task'], []], end);
+  }
+});
+
+test('any other end names the failed step with its error, and neither the full route nor a resume that cannot help', async () => {
+  const sources = {
+    'the build did not finish': [NOT_BUILT, 'implement failed: provider reported unknown: not logged in'],
+    'a check red before the review': [red(ended({ verify: 'failed' }, { verify: "Bash node 'verify' failed [exit 1]: no diagnostic output" })), 'verify failed: check test failed (log: check-test.log): failing test: adds'],
+    'checks that cannot start': [ended({ 'implement-result': 'failed', verify: 'failed' }, { 'implement-result': "Bash node 'implement-result' failed [exit 1]: GATE FAILED: checks cannot start (test): the database is down" }), 'implement-result failed: GATE FAILED: checks cannot start (test): the database is down'],
+    'the repair did not finish': [red(ended({ ...REVIEWED, 'fix-r1': 'failed' }, { 'fix-r1': "Node 'fix-r1' failed: provider reported unknown: not logged in" })), 'fix-r1 failed: provider reported unknown: not logged in'],
+    'the repair may not be reviewed': [ended({ ...REPAIRED, 'review-head-r2': 'failed' }, { 'review-head-r2': "Bash node 'review-head-r2' failed [exit 1]: GATE FAILED: this branch holds a merge" }), 'review-head-r2 failed: GATE FAILED: this branch holds a merge'],
+    'an approved build failed its last gate': [lastGate('connection reset'), 'final-gate failed: connection reset'],
+    'a check red in the last gate, on the full route': [RED_LAST_GATE, 'final-gate failed: check test failed (log: check-test.log): failing test: adds', null],
+    'a review the provider refused': [{ ...REVIEW_NOT_RUN, nodeErrors: { 'review-r1': "Node 'review-r1' failed: API Error: 400 Content Exists Risk" }, providerRefusal: { step: 'review-r1' } }, 'review-r1 failed: API Error: 400 Content Exists Risk'],
+    'a spend stop at the review': [{ ...REVIEW_NOT_RUN, stopped: 'review-r1 reached its cap' }, 'review-r1 failed: the provider'],
+    'a run cancelled at the review': [{ ...REVIEW_NOT_RUN, status: 'cancelled' }, 'review-r1 failed: the provider'],
+    'a run stopped from outside, whose record has no steps': [{ ...ended({}, {}), nodes: undefined, nodeErrors: undefined }, ''],
+  };
+  for (const [end, [source, cause, fastLane]] of Object.entries(sources)) {
+    const { launched, 'a later call': later } = meetings(source, { fastLane });
+    for (const f of [launched, later]) {
+      const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+      assert.equal(result.outcome, 'blocked', end);
+      assert.ok(result.reason.includes(`did not produce a reviewed task ready for integration${cause && `: ${cause}`}`), `${end}: ${result.reason}`);
+      assert.doesNotMatch(`${result.reason} ${result.nextAction}`, /--full|--resume/, end);
+      assert.match(result.nextAction, /hb deliver DH-1 --as codex:worker again/, end);
+    }
+  }
+});
+
+test('a call that takes a build further at REVIEW names the failed step with its error and keeps its next step', async () => {
+  const failed = 'implement failed: provider reported unknown: not logged in';
+  const { 'a later call at REVIEW': unchanged, 'an answered stop': answered } = meetings(NOT_BUILT);
+  const status = reviewStatus();
+  const moved = fixture({ stage: 'REVIEW', status, resume: () => { status.stage = 'IMPLEMENTING'; return NOT_BUILT; },
+    deliveryRuns: [{ run: 'run-1', workflow: 'hornbook-task', deliveryLaunch: { task: 'DH-1', branch: 'hb/hornbook-task-1' } }] });
+  for (const [f, reason, nextAction] of [
+    [unchanged, `resumed source run run-1 changed nothing: ${failed}; delivery does not`, /^hb run hornbook-task --task DH-1 --as codex:worker$/],
+    [answered, `continued source run run-1 did not reach VERIFY: ${failed}; inspect`, /^hb run --check run-1 --as codex:worker$/],
+    [moved, `resumed source run run-1 did not produce a reviewed task ready for integration: ${failed}; read its evidence`, /hb deliver DH-1 --as codex:worker again/],
+  ]) {
+    const result = await deliver(f.project, 'DH-1', 'codex:worker', f.deps);
+    assert.equal(result.outcome, 'blocked');
+    assert.ok(result.reason.includes(reason), result.reason);
+    assert.match(result.nextAction, nextAction);
+  }
 });
 
 test('waits for host integration and returns the packet the acting delegate assesses', async () => {

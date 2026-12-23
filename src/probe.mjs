@@ -81,10 +81,10 @@ export const FINDINGS = [
     expected: "validate workflows exits 1 with 'context.resume' is only supported on command and prompt nodes",
   },
   {
-    id: 'F-ARCHON-3', service: 'archon', version: ARCHON_VERSION,
-    evidence: 'a foreground sleep 60 run under --no-worktree is cancelled from a second process',
+    id: 'F-ARCHON-3', service: 'archon', version: '0.20.2',
+    evidence: 'a foreground sleep 60 run under --no-worktree, once listed as running, is cancelled from a second process: 0.20.2 stops it, 0.19.0 refuses',
     probes: ['archon-cancel'],
-    expected: 'workflow cancel says cannot be stopped from here and the run is still alive',
+    expected: 'from 0.20 on workflow cancel stops the running run, which is then listed as cancelled; before 0.20 it says cannot be stopped from here and the run goes on',
   },
   {
     id: 'F-ARCHON-4', service: 'archon', version: ARCHON_VERSION,
@@ -117,7 +117,7 @@ export const PROBES = [
   },
   {
     id: 'archon-cancel', service: 'archon', paid: false, findings: ['F-ARCHON-3'],
-    expected: 'workflow cancel says cannot be stopped from here and the run is still alive',
+    expected: 'from 0.20 on workflow cancel stops the running run, which is then listed as cancelled; before 0.20 it says cannot be stopped from here and the run goes on',
     run: archonCancel,
   },
   {
@@ -308,7 +308,7 @@ export function printRecord(result, print = console.log) {
     print(`finding changed: ${failed.finding}`);
     print(`  expected: ${failed.expected}`);
     print(`  observed: ${failed.observed}`);
-    print('  file it: hb task new (DH-32)');
+    print('  for the maintainers of Hornbook, who file it there with hb task new; any other project has nothing to do');
   }
   if (['error', 'refused'].includes(record.result)) print(`  cause: ${record.detail}`);
 }
@@ -632,6 +632,15 @@ function listedRuns(ctx, id, dir) {
   return Array.isArray(runs) ? runs : [];
 }
 
+// An Archon answer in words: a JSON answer spans lines, so its first line is only a brace.
+function answerWords(res) {
+  let data;
+  try { data = JSON.parse(res.stdout); } catch { return firstLines(res.output); }
+  if (data?.refusal?.code) return `refused with ${data.refusal.code}`;
+  if (typeof data?.error === 'string') return firstLines(data.error);
+  return data?.runs?.[0]?.stop ?? JSON.stringify(data);
+}
+
 async function archonCancel(ctx) {
   const dir = prepareArchon(ctx, 'archon-cancel', 'cancel');
   const version = ctx.archon.version();
@@ -642,23 +651,28 @@ async function archonCancel(ctx) {
   }, dir);
   const start = ['workflow', 'run', 'probe-cancel', '--no-worktree'];
   if (project) start.push('');
+  const listed = () => listedRuns(ctx, 'archon-cancel', dir).find((r) => r && typeof r.id === 'string' && (r.workflow_name === 'probe-cancel' || r.workflow === 'probe-cancel'));
+  const limit = probeTimeout(ctx.env);
+  const deadline = Date.now() + limit;
   const handle = ctx.archon.spawn('archon-cancel', workflowArgs(version, start, project), { cwd: dir });
   try {
-    let id = null;
-    const deadline = Date.now() + 20_000;
-    while (!id && handle.alive() && Date.now() < deadline) {
-      const run = listedRuns(ctx, 'archon-cancel', dir).find((r) => r && typeof r.id === 'string' && (r.workflow_name === 'probe-cancel' || r.workflow === 'probe-cancel'));
-      if (run) id = run.id;
-      else await sleep(250);
+    // 0.20 lists a run as pending first and refuses to stop it then, so only a running run answers the question.
+    let run;
+    while (run?.status !== 'running' && handle.alive() && Date.now() < deadline) {
+      run = listed() ?? run;
+      if (run?.status !== 'running') await sleep(250);
     }
-    if (!id) throw new Error('the foreground run was never listed by workflow runs');
-    const res = ctx.archon.run('archon-cancel', workflowArgs(version, ['workflow', 'cancel', id]), { cwd: dir });
-    const refused = /cannot be stopped from here/i.test(res.output) && res.status !== 0;
+    if (run?.status !== 'running') throw new Error(`the foreground run was not listed as running by workflow runs (${run ? `last listed as ${run.status}` : 'never listed'}; limit ${limit} ms)`);
+    const res = ctx.archon.run('archon-cancel', workflowArgs(version, ['workflow', 'cancel', run.id]), { cwd: dir });
     const alive = handle.alive();
+    const status = listed()?.status;
+    const holds = operatorCli(version)
+      ? res.status === 0 && status === 'cancelled'
+      : res.status !== 0 && /cannot be stopped from here/i.test(res.output) && alive;
     return {
-      version: ctx.archon.version(),
+      version,
       requests: 0,
-      checks: [check('F-ARCHON-3', refused && alive, `cancel exited ${res.status}: ${firstLines(res.output)}; the run is ${alive ? 'still alive' : 'not alive'}`)],
+      checks: [check('F-ARCHON-3', holds, `cancel exited ${res.status}: ${answerWords(res)}; the run is ${status ? `listed as ${status}` : 'not listed'}${alive ? '' : ' and its process has ended'}`)],
     };
   } finally {
     await handle.stop();

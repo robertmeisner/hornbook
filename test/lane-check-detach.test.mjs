@@ -7,10 +7,13 @@ import { preloadEnv } from './runtime-fakes.cjs';
 import { fixture, hb, originMain, ROOT, useArchon } from './integrate-helpers.mjs';
 import { git } from './backlog-helpers.mjs';
 import { laneCheck, lanePrep } from '../src/lane.mjs';
+import { startLaneCheck } from '../src/lane-check-detach.mjs';
 import { importHost } from '../src/host.mjs';
 import { treeHash, walk } from '../src/util.mjs';
 
 process.env.HB_HEAVY_CHECKS = '0';
+// This file's own waits keep the real timers while a case mocks the product's.
+const { setTimeout, clearTimeout } = globalThis;
 const args = ['lane', 'check', '--detach', '--json'];
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
@@ -95,20 +98,49 @@ test('disconnect and custody: racing launchers close before one check finishes, 
   assert.equal(originMain(p), before);
 });
 
-test('failure and custody: only a fresh request can retry after a competing check fails', async t => {
-  const p = prepare();
-  fs.writeFileSync(p.release, '');
-  const gate = path.join(p.root, 'gate.mjs'), ready = gate + '.ready', resume = gate + '.resume';
+// Holds the background process before it runs, until the resume file exists or its launcher has gone.
+function held(p) {
+  const gate = path.join(p.root, 'gate.mjs');
   fs.writeFileSync(gate, `
     import fs from 'node:fs';
     import path from 'node:path';
     ${wait}
     if (process.argv[1]?.endsWith('lane-check-detach.mjs')) {
+      const gone = () => { fs.writeFileSync(import.meta.filename + '.gone', ''); process.exit(); };
+      process.once('disconnect', gone);
       fs.writeFileSync(import.meta.filename + '.ready', '');
       await wait(import.meta.filename + '.resume', true);
+      process.off('disconnect', gone);
     }
   `);
-  const delayed = launch(p, { NODE_OPTIONS: preloadEnv(gate, process.env).NODE_OPTIONS });
+  return { ready: gate + '.ready', resume: gate + '.resume', gone: gate + '.gone', NODE_OPTIONS: preloadEnv(gate, process.env).NODE_OPTIONS };
+}
+
+test('slow start: a check held for a minute is reported as started, and after five minutes the outcome is unknown', async t => {
+  const p = prepare(), options = process.env.NODE_OPTIONS;
+  fs.writeFileSync(p.release, '');
+  const { ready, resume, gone, NODE_OPTIONS } = held(p);
+  process.env.NODE_OPTIONS = NODE_OPTIONS;
+  t.after(() => { process.env.NODE_OPTIONS = options; });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const late = startLaneCheck(p.project);
+  await wait(ready, true);
+  t.mock.timers.tick(300000);
+  await assert.rejects(late, /lane check startup timed out, outcome unknown\. Check hb lane status/);
+  await wait(gone, true);
+  const slow = startLaneCheck(p.project);
+  t.mock.timers.tick(60000);
+  fs.writeFileSync(resume, '');
+  assert.equal((await slow).started, true);
+  await wait(p.lock, false);
+  assert.equal(status(t, p).checks, 'passed');
+});
+
+test('failure and custody: only a fresh request can retry after a competing check fails', async t => {
+  const p = prepare();
+  fs.writeFileSync(p.release, '');
+  const { ready, resume, NODE_OPTIONS } = held(p);
+  const delayed = launch(p, { NODE_OPTIONS });
   let late;
   try {
     await wait(ready, true);

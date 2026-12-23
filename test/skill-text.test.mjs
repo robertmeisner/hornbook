@@ -148,21 +148,21 @@ test('DH-984: every built review round names its round and holds the round-3 par
   assert.match(workflows['hornbook-task'], /required: \[policy, blockers, advice, coverage\]/);
 });
 
-test('AC 2: every built node on Claude that names a skill holds its rules, or declares the skill in a skills line', () => {
-  let checked = 0;
+test('AC 2: no built node on Claude names a rule skill as a skill that its skills line does not allow', () => {
+  const refused = [];
   for (const [set, build] of Object.entries(builds)) {
     for (const w of WORKFLOWS) {
       for (const [id, text] of Object.entries(nodesOf(yamlOf(build.dir, w)))) {
         if (providerOf(text) !== 'claude') continue;
+        // Holding the rules is not enough: a step told to use a skill it does not allow pays for a refused call.
         const declared = skillsLine(text) ?? [];
-        for (const name of mentions(text)) {
-          checked++;
-          assert.ok(declared.includes(name) || contains(text, bodies[name]), `${set} ${w} ${id} names ${name} without its rules or a skills line`);
-        }
+        for (const name of mentions(text)) if (!declared.includes(name)) refused.push(`${set} ${w} ${id}: ${name}`);
       }
     }
   }
-  assert.ok(checked > 0, 'some node on Claude names a skill');
+  assert.deepEqual(refused, []);
+  // The search finds a skill named in either form, so the empty list above is not a search that finds nothing.
+  assert.deepEqual([...mentions('Use the ponytail skill and $hb-testing, then the hb-engineering rules below.')], ['ponytail', 'hb-testing']);
 });
 
 const allowedNames = [...JSON.parse(fs.readFileSync(path.join(REPO, 'profiles/default/hornbook.json'), 'utf8')).archon.workflowSkills, 'hb-guide'];

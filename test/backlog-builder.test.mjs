@@ -172,15 +172,16 @@ test('built hornbook-groom and hornbook-task pass each gate call its round numbe
   assert.match(fs.readFileSync(path.join(built.dir, 'policy.md'), 'utf8'), language);
   assert.match(fs.readFileSync(shared('policy.md'), 'utf8'), language);
   for (const [yaml, id] of [[task, 'review-r1'], [groom, 'draft-r1']]) assert.ok(node(yaml, id).includes('in the language of the task and repository you work in'), `${id} carries the Language rule`);
-  // The nodes that write or check tests name the hb-testing skill, rendered for each provider.
+  // The nodes that write or check tests point to the testing rules in their own prompt, for each provider.
   m.archon.provider = 'claude';
   writeJson(path.join(b, 'harness.json'), m);
   const claude = await buildRelease(b, { outDir: fs.mkdtempSync(path.join(TEST_TMP, 'o-')) });
   const claudeTask = fs.readFileSync(path.join(claude.dir, 'archon/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
   const block = (yaml, id) => yaml.slice(yaml.indexOf(`- id: ${id}\n`)).split(/\n *- id: /)[0];
-  for (const [yaml, skill] of [[task, '$hb-testing'], [claudeTask, 'the hb-testing skill']]) {
+  for (const yaml of [task, claudeTask]) {
     for (const id of ['implement', 'fix-r1', 'review-r1']) {
-      assert.ok(block(yaml, id).includes(skill), `${id} names ${skill}`);
+      assert.match(block(yaml, id), /(follow|against) the testing rules below/, `${id} points to the testing rules`);
+      assert.doesNotMatch(block(yaml, id), /\$hb-testing|the hb-testing skill/, `${id} names no skill to load`);
       assert.ok(!block(yaml, id).includes('{{skill:'), `${id} renders every skill token`);
     }
   }

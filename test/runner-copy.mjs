@@ -1,10 +1,10 @@
-// DH-1754: the one list of the modules test/run-suite.mjs needs through src/util.mjs, for fixtures that copy the runner.
-// A new import of src/util.mjs is added here once, not in each fixture.
+// DH-1754: the one list of the modules test/run-suite.mjs needs, through src/util.mjs and beside it, for fixtures that copy the runner.
+// A new import of either is added here once, not in each fixture.
 import fs from 'node:fs';
 import path from 'node:path';
 
 const repo = path.resolve(import.meta.dirname, '..');
-const FILES = ['test/ps-stat.mjs', 'src/util.mjs', 'src/committed-state.mjs', 'src/names.mjs', 'components/backlog/lib/process-tree.mjs', 'components/backlog/lib/run-refs.mjs', 'components/backlog/lib/cache.mjs', 'components/backlog/lib/remotes.mjs', 'components/backlog/lib/names.mjs'];
+const FILES = ['test/ps-stat.mjs', 'test/changed-names.mjs', 'src/util.mjs', 'src/committed-state.mjs', 'src/names.mjs', 'components/backlog/lib/process-tree.mjs', 'components/backlog/lib/run-refs.mjs', 'components/backlog/lib/cache.mjs', 'components/backlog/lib/remotes.mjs', 'components/backlog/lib/names.mjs'];
 
 // Copies those modules into a fixture project at the paths the repository uses.
 export function copyRunnerImports(project) {

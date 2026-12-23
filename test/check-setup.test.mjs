@@ -11,7 +11,6 @@ import { buildRelease } from '../src/build.mjs';
 import { keptSetup } from '../src/integrate.mjs';
 import { sha256 } from '../src/util.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { guideText } from './guide-text.mjs';
 import { preloadEnv } from './runtime-fakes.cjs';
 const FAKES = path.join(import.meta.dirname, 'runtime-fakes.cjs');
 
@@ -143,31 +142,6 @@ test('setup instruction checks reject moving either instruction into the other p
     assert.equal(moved.split(SETUP_SENTENCE).length - 1, 3, 'whole-YAML count still passes');
     assert.throws(() => assertPromptSetup(moved, id), new RegExp(id));
   }
-});
-
-test('task and selftest artifact descriptions keep their own setup artifacts and nodes', () => {
-  const page = sourceText('docs/workflows.md');
-  const artifacts = (name) => page.split('## `' + name + '`:')[1].split('\n## ')[0]
-    .split('### Artifacts and hb ui\n')[1].split('\n### ')[0];
-  const task = artifacts('hornbook-task'), selftest = artifacts('hornbook-selftest');
-  for (const body of [task, selftest]) {
-    assert.equal(body.split("In the run's artifacts folder:").length - 1, 1);
-    assert.ok(body.includes('check-setup.json') && body.includes('check-setup.log'));
-  }
-  assert.doesNotMatch(task, /required-check/);
-  assert.match(task, /post-fix\/<round>/);
-  assert.doesNotMatch(selftest, /\bimplement\b|\bverify\b|post-fix|baseline\//);
-  assert.match(selftest, /required-check/);
-});
-
-test('setup guide distinguishes dirty checks evidence from later clean-tree gates', () => {
-  const guide = guideText().replace(/\r\n/g, '\n');
-  const note = guide.split('\n').find((line) => line.startsWith('This assumes the worktrees'));
-  assert.match(note, /checks key none/);
-  assert.match(note, /key: null/);
-  assert.match(note, /implement-complete/);
-  assert.match(note, /clean/);
-  assert.doesNotMatch(note, /the next check or/);
 });
 
 

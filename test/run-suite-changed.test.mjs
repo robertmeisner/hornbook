@@ -7,6 +7,7 @@
 // DH-1949: a change to one hb ui source file selects the ui guard tests, and the hb-testing skill states the rule.
 // DH-2656: a change to the website, to docs/site, to its publishing workflow, to the README, whose start message the page
 // repeats, or to the app's Dark theme and its photo, which the page wears, selects test/site.test.mjs.
+// DH-2745: a change to a guide page, document, policy or skill selects none of the seven files with slow setup for its text alone.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -56,6 +57,15 @@ write('test/dh-29-guide.test.mjs', '\n');
 write('components/backlog/task.mjs', '\n');
 write('components/backlog/lib/cache.mjs', '\n');
 write('test/backlog-overlap.test.mjs', '\n');
+// DH-2745: the seven test files with slow setup, the texts whose rules named them, and the two workflows they still test.
+const SLOW = ['check-setup', 'dh-51-brief', 'groom-rounds', 'hornbook-workflow-names', 'next-step', 'shipped-pins', 'spend-limits']
+  .map((name) => `test/${name}.test.mjs`);
+const TEXTS = ['docs/guide/local-remote.md', 'docs/guide.md', 'docs/readme-reference.md', 'docs/workflows.md', 'docs/capabilities.md',
+  'docs/agent-guide.md', 'docs/coordinator-rules.md', 'docs/cold-start.md', 'components/policy/policy.md',
+  ...['hb-coordinator/SKILL', 'hb-owner/SKILL', 'hb-implementer/SKILL', 'hb-po/SKILL', 'hb-delivery/SKILL', 'hb-delivery/coordinator-playbook']
+    .map((name) => `components/delivery/skills/${name}.md`)];
+const workflowFile = (name) => `components/workflows/${name}/${name}.yaml`;
+for (const file of [...SLOW, ...TEXTS, workflowFile('hornbook-groom'), workflowFile('hornbook-task')]) write(file, '\n');
 // Two unrelated tests keep the three UI tests within the two-thirds cap.
 write('test/pad-a.test.mjs', '\n');
 write('test/pad-b.test.mjs', '\n');
@@ -104,6 +114,23 @@ test('a change to a guide page or the guide index selects the opening-summary ru
   for (const doc of ['docs/guide/local-remote.md', 'docs/guide.md']) {
     change(doc, '# changed\n', `change ${doc}`);
     assert.ok(changedSelection(base, dir).files.includes('test/guide-index.test.mjs'), doc);
+  }
+});
+
+test('a changed text selects no test file with slow setup for its text alone', () => {
+  const slow = {};
+  for (const text of TEXTS) {
+    change(text, '# changed\n', `change ${text}`);
+    const found = changedSelection(base, dir).files.filter((file) => SLOW.includes(file));
+    if (found.length) slow[text] = found;
+  }
+  assert.deepEqual(slow, {});
+});
+
+test('a changed workflow still selects the slow file that tests it', () => {
+  for (const [name, file] of [['hornbook-groom', 'test/groom-rounds.test.mjs'], ['hornbook-task', 'test/check-setup.test.mjs']]) {
+    change(workflowFile(name), `name: ${name}\n`, `change ${name}`);
+    assert.ok(changedSelection(base, dir).files.includes(file), file);
   }
 });
 

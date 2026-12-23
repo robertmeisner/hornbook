@@ -235,11 +235,21 @@ export const lfsEnv = (project, release) => {
 // variable and, on Windows, the process-scoped core.longpaths=true (DH-1551), added even when lfs.json cannot be read.
 // A pointers release also gets checkout.workers=0 after it, so large worktrees check out on every core (DH-1554); a value
 // the base or a Git config the project reads already sets is kept, and no Git config file is written.
+// Any other release promises the content, so a skip in the Git settings (`git lfs install --skip-smudge` writes --skip into
+// both filter commands) is set aside by the same commands without it (DH-2682); GIT_LFS_SKIP_SMUDGE in the base still skips.
 export const runGitEnv = (project, release, base = process.env, platform = process.platform) => {
   const lfs = lfsEnv(project, release);
-  const env = { ...withLongPaths(base, platform), ...lfs };
+  let env = { ...withLongPaths(base, platform), ...lfs };
   delete env.CLAUDE_PROJECT_DIR;
-  if (!lfs.GIT_LFS_SKIP_SMUDGE || inherited(base, 'checkout.workers') !== undefined) return env;
+  if (!lfs.GIT_LFS_SKIP_SMUDGE) {
+    for (const key of ['filter.lfs.smudge', 'filter.lfs.process']) {
+      const command = run('git', ['config', '--get', key], { cwd: project, env: base, allowFail: true }).stdout.trim();
+      const content = command.replace(/\s+--skip(?=\s|$)/g, '');
+      if (content !== command) env = withConfigEntry(env, key, content);
+    }
+    return env;
+  }
+  if (inherited(base, 'checkout.workers') !== undefined) return env;
   if (run('git', ['config', '--get', 'checkout.workers'], { cwd: project, env: base, allowFail: true }).ok) return env;
   return withConfigEntry(env, 'checkout.workers', '0');
 };

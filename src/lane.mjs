@@ -340,9 +340,10 @@ function addTask(project, lane, task, lines, earlier = []) {
     return { task, waiting: waits.map((w) => ({ task, ...w })) };
   }
   const old = earlier.find((s) => s.task === task);
+  let forwarded = null;
   // The old worktree is gone, so its merge is unreachable but still stored until git collects it.
   if (old?.base === base && old.reviewedHead === rh && sideOf(old) === bh && git(project, 'cat-file', '-e', `${old.merge}^{commit}`).ok
-    && out(project, 'rev-list', '--parents', '-n', '1', old.merge) === `${old.merge} ${base} ${bh}` && gitLfs('merge', '--ff-only', '-q', old.merge).ok) {
+    && out(project, 'rev-list', '--parents', '-n', '1', old.merge) === `${old.merge} ${base} ${bh}` && (forwarded = gitLfs('merge', '--ff-only', '-q', old.merge)).ok) {
     lane.conflicts = (lane.conflicts ?? []).filter((c) => c.task !== task);
     return addStep(project, lane, { task, base, reviewedHead: rh, branchHead: bh, how: old.how, files: old.files }, lines, true);
   }
@@ -353,11 +354,14 @@ function addTask(project, lane, task, lines, earlier = []) {
   const message = path.join(folder(project, lane), `merge-${task}.txt`);
   fs.writeFileSync(message, `Integrate ${task} (${short(rh)})${suffix.suffix ? ` ${suffix.suffix}` : ''}\n\nIntegrated in a batch of several tasks, with one run of the checks on the head of the batch.\n`);
   let how = 'clean merge', files = [];
-  if (!gitLfs('merge', '--no-ff', '-q', '-F', message, bh).ok) {
+  const merged = gitLfs('merge', '--no-ff', '-q', '-F', message, bh);
+  if (!merged.ok) {
     files = out(wt, '-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=U').split('\n').filter(Boolean);
     if (!files.length) {
       gitLfs('merge', '--abort');
-      throw new Error(`${task}: git could not merge ${short(bh)} and reports no conflicted file; the lane stays at ${short(base)}`);
+      // A fast-forward that stopped on a file leaves others behind, so the merge after it names only those (DH-2682).
+      const why = [forwarded, merged].map((r) => r?.stderr.trim()).filter(Boolean).join('\n') || `exit ${merged.status}`;
+      throw new Error(`${task}: git could not merge ${short(bh)} and reports no conflicted file; the lane stays at ${short(base)}: ${why}`);
     }
     const left = [];
     const lock = lockName(project);

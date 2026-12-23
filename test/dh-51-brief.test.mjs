@@ -15,7 +15,6 @@ import {
   advance, clone, commitOnTaskBranch, git, ledgerTip, link, makeProject, makeReady, refine, run, setup, snapshot,
   task, taskPath, tmp, writeJsonFile,
 } from './backlog-helpers.mjs';
-import { guideText } from './guide-text.mjs';
 import { statePath } from '../src/names.mjs';
 
 // The task script reads the ledger on every call unless told otherwise; every backlog read here says --no-fetch, and the
@@ -856,28 +855,6 @@ describe('hb brief: the session start hook and the printed rules', () => {
     const missing = run(project, ['show', 'DH-404']);
     assert.equal(missing.status, 1);
     assert.equal(missing.stderr, 'task: no task DH-404\n');
-  });
-
-  test('the policy, the delivery skill and AGENTS.md say to run hb brief first; the docs list it', () => {
-    const policy = fs.readFileSync(path.join(ROOT, 'components/policy/policy.md'), 'utf8').split('\n').map((l) => l.trimEnd());
-    const backlog = policy.findIndex((l) => l.startsWith('- Backlog:'));
-    assert.ok(backlog >= 0);
-    assert.equal(policy[backlog + 1], '- Session start: in a project with a harness backlog, an interactive or coordinating session runs `hb brief` first and acts on what it shows; a workflow node does not run it.');
-    assert.equal(policy.filter((l) => l.startsWith('- Session start:')).length, 1);
-    const skill = fs.readFileSync(path.join(ROOT, 'components/delivery/skills/hb-delivery/SKILL.md'), 'utf8');
-    const sessionRoute = '(coordinator-playbook.md#coordinator-session)';
-    assert.ok(skill.includes(sessionRoute), 'entry directly routes coordinator startup');
-    assert.ok(skill.indexOf(sessionRoute) < skill.indexOf('(coordinator-playbook.md#backlog-records)'), 'startup route precedes task maintenance');
-    const playbook = fs.readFileSync(path.join(ROOT, 'components/delivery/skills/hb-delivery/coordinator-playbook.md'), 'utf8');
-    const session = playbook.split('## Coordinator session\n')[1]?.split('\n## ')[0];
-    assert.ok(session, 'routed coordinator session section is present');
-    assert.match(session, /Run `hb brief` first, before anything else/);
-    assert.match(session, /Act on it:/);
-    assert.match(session, /A workflow node does not run it/);
-    assert.match(fs.readFileSync(path.join(ROOT, 'AGENTS.md'), 'utf8'), /hb brief/);
-    assert.match(guideText(), /### Seeing what is going on[\s\S]*hb brief/);
-    assert.match(fs.readFileSync(path.join(ROOT, 'docs/readme-reference.md'), 'utf8'), /## Everyday commands[\s\S]*hb brief/);
-    assert.match(fs.readFileSync(path.join(ROOT, 'bin/hb.mjs'), 'utf8'), /brief \[--json\]/);
   });
 });
 

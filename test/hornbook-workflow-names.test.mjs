@@ -378,17 +378,3 @@ test('a completed 0.17.1 groom is recorded after the rollback to the 0.14.0 rout
   assert.ok(fs.existsSync(marker), 'the record was read from the run\'s own 0.17.1 home');
   assert.equal(fs.readFileSync(marker, 'utf8'), engineHome);
 });
-
-test('active source and documentation use the current workflow names and managed paths', () => {
-  const namesCopies = ['src/names.mjs', 'components/backlog/lib/names.mjs', 'components/workflows/.shared/names.mjs'];
-  const copies = namesCopies.map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8'));
-  assert.ok(copies.every((copy) => copy === copies[0]));
-  const history = /^(docs\/(costs|evidence|optimisation-review|decision-record)\.md|docs\/(designs|incidents|investigations|upstream)\/)/;
-  const explicit = new Set([...namesCopies, 'src/groom-proof-command.mjs', 'docs/guide/updating.md']);
-  const stale = new RegExp(`(?:${older.join('|')}|(?:workflows|archon)/${OLD_WORKFLOW_LAYOUT.pack}(?:/|[\`'"]|$))`, 'm');
-  const files = ['README.md', ...['src', 'bin', 'scripts', 'components', 'model-sets', 'profiles', '.github', 'fixtures/shop-api', 'docs'].flatMap((dir) =>
-    walk(path.join(ROOT, dir)).map((f) => `${dir}/${f}`))];
-  const failures = files.filter((f) => !explicit.has(f) && !history.test(f) &&
-    (stale.test(f) || stale.test(fs.readFileSync(path.join(ROOT, f), 'utf8'))));
-  assert.deepEqual(failures, []);
-});

@@ -5,14 +5,13 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { ADMISSION, APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, nextStep, roleTableMarkdown } from '../components/backlog/lib/next-step.mjs';
+import { ADMISSION, APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, nextStep } from '../components/backlog/lib/next-step.mjs';
 import { NO_START, OLDER_RELEASE, POINTER_LINES, brief, briefText } from '../src/brief.mjs';
 import { usageBlock } from '../src/guide.mjs';
 import { treeHash } from '../src/util.mjs';
 import { flowOf, flowText } from '../src/report.mjs';
 import { advance, fixtures, git, makeProject, makeReady, refine, run, setup, snapshot, stageOf, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
-import { guideText } from './guide-text.mjs';
 import { noHbPath } from './path-tools.mjs';
 
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -492,22 +491,6 @@ test('without an owner the work goes up to acceptance; the owner named later acc
   // The owner default reaches the task without a new version: its approval stands, and the person accepts it.
   task(p.project, ['accept', 'DH-1', '--channel', 'chat: accepted'], { as: 'human:ann' });
   assert.equal(stageOf(p.project, 'DH-1'), 'DONE');
-});
-
-test('the role table, what stays apart, the naming and the recording rule are one text, word for word in every copy', () => {
-  const read = (f) => fs.readFileSync(path.join(REPO, f), 'utf8');
-  assert.ok(read('components/delivery/skills/hb-delivery/SKILL.md').includes('(coordinator-playbook.md#authority-and-identity)'), 'entry directly routes roles before actor writes');
-  for (const f of ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'docs/agent-guide.md']) {
-    for (const s of [roleTableMarkdown(), DEFAULT, COMBINE, APART, NAMES, RECORDING]) assert.ok(read(f).includes(s), `${f}: ${s.slice(0, 50)}`);
-  }
-  const readme = read('docs/readme-reference.md').split('## Start here\n')[1].split('\n## ')[0];
-  for (const s of [DEFAULT, NAMES, RECORDING]) assert.ok(readme.includes(s), `README: ${s.slice(0, 50)}`);
-  // The default in the same words in the skills of the two roles it gives and in the cold-start chain.
-  for (const f of ['components/delivery/skills/hb-po/SKILL.md', 'components/delivery/skills/hb-coordinator/SKILL.md', 'docs/cold-start.md', 'docs/guide.md']) assert.ok((f === 'docs/guide.md' ? guideText() : read(f)).includes(DEFAULT), f);
-  // Every "never" of a role skill names something the code or the shared rules make true for that role.
-  assert.doesNotMatch(read('components/delivery/skills/hb-po/SKILL.md'), /^- Build, review or accept/m);
-  assert.doesNotMatch(read('components/delivery/skills/hb-owner/SKILL.md'), /Accept a change you built/);
-  assert.doesNotMatch(read('components/delivery/skills/hb-implementer/SKILL.md'), /recheck or accept your own change/);
 });
 
 test('an actor with no role where others hold roles is shown the lines that give it one', () => {

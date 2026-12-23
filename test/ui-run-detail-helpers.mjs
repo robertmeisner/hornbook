@@ -188,7 +188,8 @@ export async function detailFixture(extra = {}) {
   const art2 = path.join(f.ws, 'artifacts', 'runs', ID(2));
   writeJson(path.join(art2, 'run-record.json'), { run: ID(2), workflow: 'hornbook-task', workingPath: path.join(f.ws, 'worktrees', ID(2)), claudeConfig: { dir: claudeDir },
     bindings: { implement: { provider: 'claude', requestedModel: 'opus', sessions: [S(2)] }, review: { provider: 'codex', requestedModel: 'gpt-6.2-sol' } },
-    steps: { implement: { provider: 'claude', model: 'opus', state: 'completed', sessionIds: [S(2)], origin: 'fresh', resumeFrom: null } } });
+    steps: { implement: { provider: 'claude', model: 'opus', state: 'completed', sessionIds: [S(2)], origin: 'fresh', resumeFrom: null },
+      verify: { provider: 'codex', model: 'gpt-6.1', state: 'completed', sessionIds: [], origin: 'fresh', resumeFrom: null } } });
   fs.mkdirSync(path.join(f.ws, 'logs', `${ID(2)}.jsonl`));
   // A run whose artifacts lie outside the Archon home, and one in a workspace of another checkout.
   const outside = path.join(b.root, 'elsewhere', 'artifacts', 'runs', ID(3));

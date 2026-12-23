@@ -235,7 +235,7 @@ The binary holds hb's code but reads hb's other files beside it: `components/`, 
 
 A compiled hb is identified by the source it was built from: the build computes that identity with Node and records it in the binary, so `hb-linux-x64 --version` prints the line `node bin/hb.mjs --version` printed at that commit, and the release gate compares that source with the release's builder. It does not hash the files beside it. After a pull or an edit of those files, rebuild the binary before using it, or the gate compares the old build's identity while hb installs the newer files.
 
-Under Bun the execution contract recorded with each host check names, as `node`, the version that the `node` on PATH prints, read once per process, because that `node` runs the workflow gate and the project's checks; when it cannot be read, the contract keeps the binary's own version and a run's checks are run again rather than reused (DH-1119).
+The execution contract recorded with each host check names, as `node`, the version that the `node` on PATH prints, read once per process, because that `node` runs the workflow gate and the project's checks. This is the same for a compiled hb and for hb under Node (DH-1119, DH-2692). When it cannot be read, the contract keeps hb's own version, which for a compiled hb is the binary's, so a run's checks are run again rather than reused.
 
 To run the tests with the binary in place of `node bin/hb.mjs`, see [The suite under a compiled hb](../testing.md#the-suite-under-a-compiled-hb). docs/evidence.md, section DH-1112, records the sizes and the runs, and section DH-1119 the runs after the stand-in and the contract changed.
 

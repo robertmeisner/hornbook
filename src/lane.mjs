@@ -1105,7 +1105,7 @@ export function laneLand(project, { actor }) {
       if (!result || result.head !== T) throw new Error(`the checks have not run on ${at}; run hb lane check`);
       const stale = result.release !== release ? `the active release changed to ${release} since the checks ran on ${result.release}; run hb lane check again`
         : !lanePass(project, lane, T, release, checkExecution(project, release))
-          ? `the checks did not pass on ${at}, the release's check commands changed, or a retained log no longer matches its record; run hb lane check` : null;
+          ? `the checks did not pass on ${at}, the release's check commands changed, the \`node\` on PATH or the check time limit changed, or a retained log no longer matches its record; run hb lane check` : null;
       if (stale) {
         // Origin holds the head now, and this lane's own push proof names it: the pass that push stood on (checked
         // under this lock before it) stays the evidence, so a release or a retained log changed later asks for no new run.

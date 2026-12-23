@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { engineListings, mergeListings, taskOf } from './archon.mjs';
 import { runList } from './brief.mjs';
 import { builderIdentity, compiled, hbId, startEnv } from './identity.mjs';
-import { checkExecution } from './integrate.mjs';
+import { checkLimit } from './integrate.mjs';
 import { laneWaiting } from './lane.mjs';
 import { statePath } from './names.mjs';
 import { readActive } from './project.mjs';
@@ -229,8 +229,7 @@ const activeReleaseOf = (project) => { try { return readActive(project).release 
 const primaryRelease = (project) => { try { return activeReleaseOf(primaryOf(project)); } catch { return null; } };
 // The release's check limit, or an hour when it cannot be read.
 export function pumpLimits(project) {
-  // Only the limit is needed. Skip the Node version subprocess on Bun.
-  try { return { checkSeconds: checkExecution(project, activeReleaseOf(project), { bun: false })?.limitSeconds ?? 3600 }; } catch { return { checkSeconds: 3600 }; }
+  try { return { checkSeconds: checkLimit(project, activeReleaseOf(project)) ?? 3600 }; } catch { return { checkSeconds: 3600 }; }
 }
 // The runs and the lane as the monitor needs them: each run's own Archon status from every known home's run list, read
 // without saving a listing and without any run's detail, and the lane's stage. { runs, lane, unavailable } as

@@ -10,7 +10,7 @@ import http from 'node:http';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { inspect as drawShots, inspectCommand } from '../src/ui-inspect.mjs';
+import { inspect as drawShots, inspectCommand, withPage } from '../src/ui-inspect.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
@@ -132,6 +132,15 @@ test('close removes a profile recreated by a late write and preserves its neighb
   assert.ok(recreated);
   assert.equal(fs.existsSync(browser.profile), false, 'late profile survived shutdown');
   assert.equal(fs.readFileSync(marker, 'utf8'), 'unrelated');
+});
+
+// DH-2753: only the browser's own report tells; a page without WebGL can still have waited for the drivers.
+test('no graphics driver: the browser draws a page without a 3D renderer, so its first picture does not wait for one', { skip }, async (t) => {
+  const browser = await openBrowser(browserEnv().HB_UI_BROWSER);
+  t.after(() => browser.close());
+  assert.equal(await withPage(browser, `${base}/clean`, { width: 1440 }, ({ evaluate }) => evaluate("document.querySelector('h1').textContent")), 'A clean page');
+  const { gpu } = await browser.send('SystemInfo.getInfo');
+  assert.equal(gpu.auxAttributes.glRenderer, '', 'the browser started a 3D renderer');
 });
 
 test('failed drawing leaves no inspection profile', { skip }, async () => {

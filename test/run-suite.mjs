@@ -7,6 +7,7 @@ import Module from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { changedNames, usesNames } from './changed-names.mjs';
 import { collectLeaks } from './process-leaks.mjs';
 import { diskRoot, fixturesFolder, prepareTestRoot, STAND_INS, standInKey, testRoot } from './test-root.mjs';
 import { storeDir } from '../src/util.mjs';
@@ -149,6 +150,8 @@ const QUICK_NAMES = [
   'workflow-about-plain',
   // DH-1819: the workflow description size limit lane 11 nearly crossed (DH-1789); it ran in 0.14 s wall solo at load 2 on 2026-12-10.
   'workflow-about-shipped', 'workflow-routing',
+  // DH-2674's upgrade cases use a stand-in engine and a stubbed fetch; 9.2 s in node --test at load 39 on 2026-12-23.
+  'upgrade-engine',
 ];
 export const QUICK = [...SCANS, ...QUICK_NAMES.map((name) => `test/${name}.test.mjs`)];
 
@@ -251,14 +254,14 @@ const CHANGED_FILES = 'changed test files, direct importers of changed source mo
 const TIERS = { [QUICK_OPTION]: 'the quick tier', [CHANGED_OPTION]: `the quick tier plus ${CHANGED_FILES}` };
 
 // Repository-relative inputs for text assertions outside QUICK. Directory rules mirror a reader's walk, not import dependencies.
+// DH-2745: a test file with slow setup is named only where one of its cases checks what the text says; cases that only read
+// text sit in test/scan/. No rule names hornbook-workflow-names: a changed bin/ or src/archon.mjs reaches it at the landing.
 const TEXT_READERS = [
-  // hornbook-workflow-names scans active source and docs; its history exclusions also apply to removed and moved paths.
-  [/^(?!.*\/(?:\.git|node_modules)\/)(?!(?:src\/groom-proof-command\.mjs|docs\/guide\/updating\.md|docs\/(?:costs|evidence|optimisation-review|decision-record)\.md)$|docs\/(?:designs|incidents|investigations|upstream)\/)(?:README\.md$|(?:src|bin|scripts|components|model-sets|profiles|\.github|fixtures\/shop-api|docs)\/)/, 'hornbook-workflow-names'],
   // guideText reads the index and every linked topic and checks for missing or unlinked topics. dh-29-guide also checks installed copies.
   // DH-1854: guide-index checks each topic page's opening summary.
-  [/^docs\/(?:guide\.md|guide\/[^/]+\.md)$/, 'backlog-landed backlog-settings-owner backlog-skeleton check-setup deepseek dh-29-guide ' +
-    'dh-509-workflow-skill-component dh-51-brief dh-776-node-policy dh-787-required-fields dh-996-backlog-thinning groom-rounds ' +
-    'guide-architecture guide-index guide-links guide-text model-sets models next-step no-harness-guidance platform-support shipped-pins spend-limits suggestions uninstall-records'],
+  [/^docs\/(?:guide\.md|guide\/[^/]+\.md)$/, 'backlog-landed backlog-settings-owner backlog-skeleton deepseek dh-29-guide ' +
+    'dh-509-workflow-skill-component dh-776-node-policy dh-787-required-fields dh-996-backlog-thinning ' +
+    'guide-architecture guide-index guide-links guide-text model-sets models no-harness-guidance platform-support suggestions uninstall-records'],
   // DH-1703: backlog-documents refuses lines in the documents components/backlog/lib/documents.mjs copies.
   [/^(?:README\.md|docs\/(?:guide|workflows|backlog|testing|capabilities|evidence|agent-guide|decision-record)\.md|docs\/guide\/[a-z0-9-]+\.md)$/, 'backlog-documents'],
   // guide-architecture also compares the diagram with the component and workflow directory names.
@@ -284,15 +287,14 @@ const TEXT_READERS = [
   // DH-1536: the README's former feature list, whose hb ui item two tests read, and whose links readme-shape checks.
   [/^docs\/guide(?:\.md|\/features\.md)$/, 'readme-shape'],
   ['docs/guide/features.md', 'dh-1293-doc-lines ui-connections'],
-  ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-1293-doc-lines dh-29-guide dh-509-workflow-skill-component dh-51-brief ' +
-    'dh-776-node-policy dh-787-required-fields dh-965-personal-instructions dh-996-backlog-thinning groom-rounds ' +
-    'model-sets models next-step no-harness-guidance shipped-pins spend-limits step-cap suggestions uninstall-records'],
-  ['docs/workflows.md', 'check-setup dh-787-required-fields dh-996-backlog-thinning groom-rounds integrate-runs model-sets models step-cap suggestions'],
-  ['docs/capabilities.md', 'dh-509-workflow-skill-component dh-776-node-policy dh-965-personal-instructions platform-support spend-limits step-cap'],
-  ['docs/agent-guide.md', 'dh-29-guide next-step'],
+  ['docs/readme-reference.md', 'backlog-settings-owner backlog-skeleton deepseek dh-1293-doc-lines dh-29-guide dh-509-workflow-skill-component ' +
+    'dh-776-node-policy dh-787-required-fields dh-965-personal-instructions dh-996-backlog-thinning ' +
+    'model-sets models no-harness-guidance step-cap suggestions uninstall-records'],
+  ['docs/workflows.md', 'dh-787-required-fields dh-996-backlog-thinning integrate-runs model-sets models step-cap suggestions'],
+  ['docs/capabilities.md', 'dh-509-workflow-skill-component dh-776-node-policy dh-965-personal-instructions platform-support step-cap'],
+  ['docs/agent-guide.md', 'dh-29-guide'],
   // DH-2402: skill-condition reads every shipped SKILL.md description through a folder walk, importing none.
   [/^(?:components\/.+\/SKILL\.md|docs\/agent-guide\.md|profiles\/default\/hornbook\.json)$/, 'skill-condition'],
-  ['docs/cold-start.md', 'next-step'],
   ['docs/costs.md', 'run-preflight-readiness'],
   ['docs/findings.md', 'probe'],
   ['docs/goals.md', 'dh-1019-policy-vision'],
@@ -310,7 +312,7 @@ const TEXT_READERS = [
   [/^(?:CONTRIBUTING\.md|CHANGELOG\.md|\.github\/ISSUE_TEMPLATE\/.+|docs\/guide\/maintainers\.md)$/, 'community-files'],
   [/^(?:LICENSE|THIRD-PARTY-NOTICES\.md)$/, 'package-licence'],
   ['AGENTS.md', 'dh-996-backlog-thinning groom-facts'],
-  ['docs/coordinator-rules.md', 'dh-837-integration-main groom-split-state hb-coordinator shipped-pins'],
+  ['docs/coordinator-rules.md', 'dh-837-integration-main groom-split-state hb-coordinator'],
   [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session|identity|cli-origin|session|dashboard-status|brief))\.mjs$/, 'hb-help-light'],
   ['test/fixtures/hb-help-light.json', 'hb-help-light'],
   [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session))\.mjs$/, 'delivery-entry dh-455-cli-identity dh-787-cli-first-run hornbook-store next-step person-name probe promote readme-quickstart release-command run-message run-settled-check trust uninstall-records'],
@@ -318,15 +320,14 @@ const TEXT_READERS = [
   // import no command module; each caused a landing send-back (DH-2291, DH-2298). Solo 7.5 s and 41 s at load 27 to 30 on 2026-12-18.
   [/^components\/backlog\/(?:task|commands\/[^/]+)\.mjs$/, 'backlog-invariants backlog-landed backlog-overlap backlog-result-cache backlog-run ' +
     'backlog-settings-owner next-step'],
-  ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-51-brief dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report'],
+  ['components/policy/policy.md', 'backlog-builder dh-1019-policy-vision dh-776-node-policy dh-777-session-start-size dh-996-backlog-thinning orientation report'],
   [/^components\/(?:authoring|delivery\/skills)\/hb-archon\/SKILL\.md$/, 'dh-776-node-policy'],
   ['components/delivery/skills/hb-batch/SKILL.md', 'backlog-settings-owner'],
-  ['components/delivery/skills/hb-coordinator/SKILL.md', 'backlog-settings-owner dh-996-backlog-thinning next-step start-changes'],
-  ['components/delivery/skills/hb-delivery/SKILL.md', 'backlog-settings-owner backlog-skeleton check-reuse dh-51-brief next-step'],
+  ['components/delivery/skills/hb-coordinator/SKILL.md', 'backlog-settings-owner dh-996-backlog-thinning start-changes'],
+  ['components/delivery/skills/hb-delivery/SKILL.md', 'backlog-settings-owner backlog-skeleton check-reuse'],
   ['components/delivery/skills/hb-delivery/backlog.md', 'backlog-settings-owner dh-996-backlog-thinning'],
-  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-ready-rechecks backlog-skeleton check-reuse dh-1293-doc-lines dh-51-brief dh-996-backlog-thinning next-step'],
-  ['components/delivery/skills/hb-owner/SKILL.md', 'backlog-settings-owner next-step'],
-  [/^components\/delivery\/skills\/hb-(?:implementer|po)\/SKILL\.md$/, 'next-step'],
+  ['components/delivery/skills/hb-delivery/coordinator-playbook.md', 'backlog-ready-rechecks backlog-skeleton check-reuse dh-1293-doc-lines dh-996-backlog-thinning'],
+  ['components/delivery/skills/hb-owner/SKILL.md', 'backlog-settings-owner'],
   ['components/delivery/skills/hb-report/SKILL.md', 'report'],
   ['components/workflows/.shared/task-fields.md', 'groom-rounds run-suggestions'],
   ['components/workflows/.shared/test-writes.cjs', 'dh-1244-check-writes'],
@@ -380,14 +381,26 @@ export function importersOf(cwd) {
 // The tests a changed src/, bin/ or components/ module selects directly: the test files whose own text names it in a
 // relative import or export ... from specifier (DH-1239). A test that reaches it only through another module is not
 // selected, and a deleted module still selects its direct importers, because their text still names it.
-function directTests(cwd, roots, graph = importersOf(cwd)) {
+// DH-2746: of a module that more than WIDE_MODULE test files import, only the importers that use what changed since the
+// base commit, or all of them when names cannot settle it. `narrowed` holds each such module with all its importers.
+// src/ui.mjs is never narrowed: the rule for views adds it without a change of its own.
+const WIDE_MODULE = 100;
+function directTests(cwd, roots, graph, base) {
+  const blob = (commit, file) => spawnSync('git', ['cat-file', 'blob', `${commit}:${file}`], { cwd, encoding: 'utf8', maxBuffer: 2 ** 28, windowsHide: true });
   const tests = new Set();
-  for (const root of roots) {
-    for (const importer of graph.get(root) ?? []) {
-      if (testFile(importer) && fs.statSync(path.join(cwd, importer), { throwIfNoEntry: false })?.isFile()) tests.add(importer);
+  const narrowed = [];
+  for (const root of new Set(roots)) {
+    const importers = [...graph.get(root) ?? []].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile());
+    let kept = importers;
+    if (importers.length > WIDE_MODULE && root !== 'src/ui.mjs') {
+      const [before, after] = [blob(base, root), blob('HEAD', root)];
+      const touched = before.status === 0 && after.status === 0 ? changedNames(before.stdout, after.stdout) : null;
+      if (touched) kept = importers.filter((f) => usesNames(fs.readFileSync(path.join(cwd, f), 'utf8'), f, root, touched));
+      if (kept.length < importers.length) narrowed.push({ module: root, importers });
     }
+    for (const file of kept) tests.add(file);
   }
-  return tests;
+  return { tests, narrowed };
 }
 
 // The changed suite files and affected text readers (DH-931, DH-1070) plus the direct importers of changed source modules
@@ -429,7 +442,8 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   const viewChanged = roots.some((f) => /^src\/ui(?:-[^/]+)?\.mjs$/.test(f));
   if (viewChanged) roots.push('src/ui.mjs');
   const graph = roots.length ? importersOf(cwd) : null;
-  const imported = roots.length ? [...directTests(cwd, roots, graph)].sort() : [];
+  const direct = roots.length ? directTests(cwd, roots, graph, commit.stdout.trim()) : { tests: [], narrowed: [] };
+  const imported = [...direct.tests].sort();
   for (const file of imported) selected.add(file);
   for (const root of roots) for (const importer of graph.get(root) ?? []) if (/^scripts\/[^/]+\.mjs$/.test(importer)) scripts.add(importer);
   if (scripts.size) {
@@ -446,11 +460,14 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   const files = [...selected].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
   const skippedQuick = Boolean(quickPassTree && quickPassTree === tree);
-  const quick = skippedQuick ? [] : quickFiles(cwd);
-  const union = [...new Set([...quick, ...files])].sort();
+  const quickTier = quickFiles(cwd);
+  const union = [...new Set([...(skippedQuick ? [] : quickTier), ...files])].sort();
+  // A quick-tier file that already passed on this tree counts as run.
+  const runs = new Set([...quickTier, ...files]);
+  const narrowed = direct.narrowed.map(({ module, importers }) => ({ module, importers: importers.length, run: importers.filter((f) => runs.has(f)).length }));
   const suite = mjsFiles(cwd, 'test').filter(testFile).length;
   // 3 * union > 2 * suite is "the whole selection exceeds two thirds", in whole numbers so an exact two thirds is not capped.
-  return { files, union, imported, suite, skippedQuick, capped: union.length * 3 > suite * 2 };
+  return { files, union, imported, narrowed, suite, skippedQuick, capped: union.length * 3 > suite * 2 };
 }
 
 // Whether --changed runs the whole suite for a changedSelection value: an unusable base or diff, or a capped selection.
@@ -666,13 +683,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     else if (selection.capped) console.log(`${CHANGED_OPTION}: the whole selection is ${selection.union.length} of ${selection.suite} test files, more than two thirds of the suite, so the whole suite runs since ${base}`);
     else if (selection.skippedQuick) console.log(`${CHANGED_OPTION}: the quick tier already passed on this tree, so it is not run again; ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
     else console.log(`${CHANGED_OPTION}: the quick tier plus ${selection.files.length} selected test file(s) (${CHANGED_FILES}) since ${base}`);
+    for (const { module, importers, run } of selection && !selection.capped ? selection.narrowed : []) {
+      console.log(`${CHANGED_OPTION}: ${module}: ${run} of the ${importers} test files that import it run; ${importers - run} are left to the landing, which runs the whole suite`);
+    }
   }
   const files = quick ? quickFiles(process.cwd()) : selection === undefined ? args : ranWholeSuite(selection) ? [] : selection.union;
   const problem = argumentProblem(args);
   // The tree is the base's own last proven result and its quick tier already passed: there is nothing to run, and the
   // whole-suite pattern must not stand in for an empty changed run (DH-1239).
   if (!problem && selection && !selection.capped && !files.length) {
-    console.log(`${CHANGED_OPTION}: nothing changed since ${base} and the quick tier already passed on this tree, so no test runs`);
+    console.log(`${CHANGED_OPTION}: ${selection.narrowed.length ? 'no test is selected' : 'nothing changed'} since ${base} and the quick tier already passed on this tree, so no test runs`);
     if (process.env.HB_TEST_RESULTS) fs.writeFileSync(process.env.HB_TEST_RESULTS, '[]');
     process.exit(0);
   }

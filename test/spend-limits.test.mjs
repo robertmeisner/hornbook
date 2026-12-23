@@ -20,7 +20,6 @@ import { installWorkflows, ledgerFiles, releaseContent, writeLock, writeWorkflow
 import { statePath } from '../src/names.mjs';
 import { transcriptFolder } from '../src/evidence.mjs';
 import { deepseekPrice } from '../src/deepseek.mjs';
-import { guideText } from './guide-text.mjs';
 import { engineHome } from '../src/archon-home.mjs';
 import { preparedProviderReceipt, requirePrepared } from './archon-fixtures.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
@@ -638,16 +637,6 @@ describe('builds beside runs', { concurrency: true }, () => {
         assert.ok(!/WARN|maxBudgetUsd/.test(output), `${w}: ${output}`);
       }
     });
-  });
-
-  test('DH-786: the guide, the reference and the capabilities quote Archon 0.14.0 on a loop cap, and the guide describes the spend line', () => {
-    const doc = (f) => (f === 'guide.md' ? guideText() : fs.readFileSync(path.join(ROOT, 'docs', f), 'utf8'));
-    for (const f of ['guide.md', 'readme-reference.md', 'capabilities.md']) {
-      assert.ok(doc(f).includes("'maxBudgetUsd' is not supported on this node type (loop) — it is ignored at run time"), `${f} quotes the validate message`);
-      assert.doesNotMatch(doc(f), /\b[35] iterations\b|max_iterations: 5/, `${f} gives no fixed 3 or 5 iterations for the implement loop`);
-    }
-    assert.match(doc('guide.md'), /One line starting `spend:`.*`worst case: no ceiling`/, 'the guide describes the preflight line');
-    assert.ok(!fs.readFileSync(path.join(ROOT, 'src/build.mjs'), 'utf8').includes('cap each iteration'), 'capSteps no longer says a loop would be capped per iteration');
   });
 
   // --- hb run with the stand-in ---

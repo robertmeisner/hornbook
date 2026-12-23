@@ -333,8 +333,9 @@ export async function release(project, { actor, bump = 'patch', push = true, acc
   };
 
   let result;
-  // The release stages and commits once in commit(); a staged setup here would break its rollback paths.
-  try { result = await x.upgrade(project, { bump, locked: true, stageSetup: false }); } catch (e) { abandon('upgrade', e.message); return steps; }
+  // The release stages and commits once in commit(); a staged setup here would break its rollback paths. The pump runs
+  // this after a landing, which never downloads, so a tool this machine lacks fails the checks instead.
+  try { result = await x.upgrade(project, { bump, locked: true, stageSetup: false, fetchTools: false }); } catch (e) { abandon('upgrade', e.message); return steps; }
   if (result?.upToDate) { step('upgrade', 'unchanged', `nothing was released: ${result.message}`); return steps; }
   if (result?.activated !== true) {
     abandon('upgrade', [result?.message ?? 'the upgrade activated no release', ...validationLines(result?.failed)].join('\n'));

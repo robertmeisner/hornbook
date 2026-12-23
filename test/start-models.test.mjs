@@ -20,7 +20,7 @@ const FOLDER = path.join(TEST_TMP, 'private-claude-folder');
 const STALE = { provider: 'codex', model: 'stale-generic', effort: 'xhigh' };
 
 // The `ready` project with one active release, hashed as a build records it. `change` damages the release afterwards.
-function released({ profiles, runtime = 'profile-selection', models, change } = {}) {
+function released({ profiles, runtime = 'profile-selection', models, workflows = {}, change } = {}) {
   const { project } = fixtures.ready();
   const dir = path.join(project, '.harness/releases/fx-1.0.0');
   fs.mkdirSync(dir, { recursive: true });
@@ -36,6 +36,7 @@ function released({ profiles, runtime = 'profile-selection', models, change } = 
     roster.profiles[0].models.demo = { plan: OPUS };
     writeJson(path.join(dir, 'provider-profiles.json'), roster);
   }
+  for (const [name, text] of Object.entries(workflows)) writeFile(path.join(dir, 'archon/hornbook', name, `${name}.yaml`), text);
   const release = { id: 'fx-1.0.0', archon: { ...STALE, ...(models && { models }) }, ...(roster && { providerProfiles: roster }) };
   writeJson(path.join(dir, 'release.json'), { ...release, content: treeHash(dir, walk(dir)) });
   writeJson(path.join(project, '.harness/active.json'), { release: 'fx-1.0.0' });
@@ -99,6 +100,38 @@ test('a release that cannot select a profile shows its own steps, and names what
     '  build: claude claude-opus-5-6, effort not recorded',
     '  review: model not recorded',
   ]);
+});
+
+// A workflow as a build without a model map writes it: one choice at the top, and an effort only on a step with its own.
+const written = (name, steps) => [
+  `name: ${name}`, 'provider: codex', 'model: gpt-6.1-terra', 'effort: high', 'nodes:',
+  '  - id: provenance', '    bash: |', '      true',
+  ...steps.flatMap(([id, effort]) => [`  - id: ${id}`, ...(effort ? [`    effort: ${effort}`] : []), '    prompt: |', '      model: not-a-setting']),
+  '',
+].join('\n');
+
+test('a release without a model map shows the choice its workflows were written with', () => {
+  const workflows = {
+    'hornbook-task': written('hornbook-task', [['implement'], ['implement-continue'], ['review-r1'], ['fix-r1'], ['review-r2'], ['fix-r2']]),
+    'hornbook-recheck': written('hornbook-recheck', [['review']]),
+    'hornbook-groom': written('hornbook-groom', [['draft-r1'], ['grill-risk-r1'], ['synthesize-r1', 'medium'], ['draft-r2'], ['grill-risk-fresh-r2'], ['synthesize-fresh-r2', 'medium']]),
+  };
+  const windows = Object.fromEntries(Object.entries(workflows).map(([name, text]) => [name, text.replaceAll('\n', '\r\n')]));
+  for (const files of [workflows, windows]) {
+    const lines = modelPlanLines(released({ workflows: files }));
+    assert.deepEqual(lines, [
+      'model plan (release fx-1.0.0; the default, not confirmed by a run): no provider profile',
+      '  build, fix, review, recheck, groom draft, groom grill-risk: codex gpt-6.1-terra, high effort',
+      '  groom synthesize: codex gpt-6.1-terra, medium effort',
+      '  in your first message, tell the person this plan and the model you run on yourself; say when either changes',
+    ]);
+  }
+});
+
+test('workflow files that name no model leave the plan unavailable', () => {
+  const bare = written('hornbook-task', [['implement'], ['review-r1']]).replace(/^(?:provider|model|effort): .*\n/gm, '');
+  const lines = modelPlanLines(released({ workflows: { 'hornbook-task': bare } }));
+  assert.deepEqual(lines, ['model plan: unavailable (release fx-1.0.0 records no model per step); tell the person the planned models are unknown']);
 });
 
 test('every unreadable case is one plain line that names no folder and never the generic manifest model', () => {

@@ -1,0 +1,86 @@
+# Hornbook guide: The agent pool
+
+The `agentPool` setting caps how many Claude Code and Codex agents of one project work at once, in all, and by role; this page says how places are taken, queued, reclaimed and recorded.
+
+## The setting
+
+Add `agentPool` to the project's `hornbook.json`:
+
+```json
+"agentPool": { "total": 5, "roles": { "build": 2, "small-fix": 1, "review": 1, "refine": 1 } }
+```
+
+- `total` is a whole number from 1 to 64: at most that many agent steps of this project run at once.
+- `roles` is optional. Each of its keys, `build`, `small-fix`, `review` and `refine`, is a whole number from 1 to `total` and caps that role on its own; a role without a key waits only on `total`.
+- `continue` is optional and lets a Codex agent continue another run's idle conversation of the same step; see [continuing an idle Codex conversation](agent-pool-continue.md).
+- Any other key, `other` included, a `total` of 0 or a value that is not a whole number is refused with a message that names `agentPool`, and nothing is launched.
+
+Without `agentPool` nothing changes: the launch keeps the environment it had before. The pool is read from the project's own `hornbook.json` when a run is launched, resumed, adopted or answered, so a change takes effect on the next of these.
+
+## Choosing the numbers
+
+No numbers are best for every project: they depend on the computer, the plan with the provider and the tests. When agents wait, change one number at a time:
+
+- **Which number to raise.** A waiting agent's [line](#waiting-and-reclaiming) names its role, and the files in the [pool's folder](#where-places-live) show which roles hold places now. When one role waits while other places stand free, its own cap holds it back: raise that role's number in `roles`. When all places are taken, raise `total`; a higher role cap would not help then.
+- **What keeps a place taken.** An agent holds its place from its start to its end, also while the tests it runs itself are running or waiting for a check slot. The project's configured checks that run after the agent has ended hold no place. A pump in [Economy mode](pump-economy.md) counts differently: a build, small fix or groom it counts takes its place from the start of the run to its end, those checks included.
+- **Whether it helped.** Compare the periods before and after the change in `hb metrics` ([how to](measuring.md#comparing-before-and-after-a-recorded-change)): the [pool wait by role](#seeing-the-waits-and-what-fresh-starts-cost) and `timing.wait.ms`, the [wait for a check slot](measuring.md#time-spent-on-checks-and-workflow-steps). Read both, because more agents start more tests, and the wait can move from the pool to the [check slots](checks.md#check-tiers). If it only moved, the higher number gained little.
+- **What the comparison cannot tell.** The two periods also differ in their tasks and in the load on the computer, so a few runs show a direction, not a size.
+
+## Roles
+
+Each agent step takes a place under one role, read from its workflow and step name (a round suffix such as `-r2` is dropped):
+
+| Role | Steps |
+|---|---|
+| `build` | hornbook-task `implement`, `implement-continue` and `fix`; hornbook-conflict `resolve` and `repair` |
+| `small-fix` | the same build steps when the task is on the [fast lane](tasks.md) |
+| `review` | hornbook-task `review`, hornbook-recheck `review`, hornbook-adjudicate `propose`, hornbook-judge `judge` |
+| `refine` | every agent step of hornbook-groom |
+| `other` | every other agent step; it waits only on `total` |
+
+A loop step gives its place back at the end of each iteration and takes one again for the next.
+
+## What is not pooled
+
+- Pi steps: only the Claude Code and Codex executables are wrapped.
+- Protected runs started with `--require-step-boundary`.
+- Helper calls that start no agent session run at once, without taking a place and without a line in `agent-pool.jsonl`: Claude Code's `plugin`, `mcp`, `config`, `doctor` and `update` commands, Codex's `version`, `help`, `login` and `mcp` commands, and any call with `--version`, `--help` or `-h`. Archon runs `claude plugin list --json` before every Claude step, so this probe never waits behind a full role.
+- Windows: turning the pool on prints one warning line naming the platform, and the pool stays off for that run. The pool works on Linux and macOS.
+
+## Where places live
+
+Places and waiters are small files under `<git common dir>/hb/agent-pool/`, so every worktree of one repository shares one pool, and two repositories each have their own. Each file names the agent's process id, its start identity, the run, the step and the role. There is no machine-wide pool, and Archon's own global limit and database are untouched.
+
+Each launch points Archon at a small wrapper in place of the real Claude Code and Codex executables. The wrapper takes a place, runs the real executable with the same arguments, input and output, passes signals on, gives the place back when the agent exits and exits with the agent's own status.
+
+With the pool on, hb gives Archon the largest first-output limit a timer takes and hands the real one (your `ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS`, else 180000 ms) to the wrapper, so the time a Claude step spends waiting for a place is never counted. The wrapper counts that limit from the moment it starts the real Claude Code agent and passes the agent's standard output on unchanged; an agent that writes nothing on it within the limit is stopped, the wrapper writes one `hb agent pool:` line naming the limit to its standard error, and the step fails. The agent and the processes it starts see the limit you set, not Archon's. Codex steps are not timed this way.
+
+## Waiting and reclaiming
+
+- Waiters are served in arrival order across all roles. A freed place goes to the earliest waiter whose role has room; a waiter held back by its role cap is skipped and never blocks the waiters behind it.
+- A waiter waits with no time limit, and a wait never fails a step: Archon's first-output limit, `ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS`, counts for a Claude step from the moment its agent starts, not from the start of the wait (see below). A pool that never frees a place therefore holds its waiters until it does, and their waiting lines show it. A waiter writes one line to its standard error when it starts waiting and every 5 minutes after, for example `hb agent pool: waiting for a build place (total 5, build 2), run <run> node implement`.
+- A place whose process is gone is reclaimed by the next agent that looks. On Linux a place whose process id now belongs to another process (a different start time) is reclaimed too; elsewhere only a process that is not alive frees its place.
+- A waiter whose process is gone is dropped from the queue.
+- The pool recovers from an abandoned lock by itself. Each look holds a short-lived lock file, `queue.custody-reclaim`, that is always written whole. If a process dies while holding it, the next agent that looks clears it: on Linux once its process is confirmed gone, and on every platform once it is empty or unreadable and more than 5 seconds old. The machine's check slots use the same lock and recover the same way.
+- A live agent keeps its place even when its run has ended; such a place is freed only when that process exits.
+
+## The record of each place
+
+Each agent step that took a place appends one line to `agent-pool.jsonl` in its run's artifacts folder: `role`, `node`, `provider`, `taken` and `given` (times), `waitMs`, `givenBack` (`exit N`, `signal NAME`, `no output in time` or `start failed`) and `start` (`fresh`, `resumed` or `carried`, see [continuing an idle Codex conversation](agent-pool-continue.md#the-record-of-each-place)). A launch whose workspace folder does not exist yet writes no line.
+
+## Seeing the waits and what fresh starts cost
+
+`hb metrics` and `hb metrics --json` read these lines and report, for each model cohort and never across cohorts (DH-2143):
+
+- **Pool wait by role**: the places given out, the median wait and the total wait of each role, each row labelled by its role.
+- **Starts**: a step whose pool line reads `start: carried` was carried from another run's conversation. It counts as `carried`, never as fresh, even though Archon's run record calls it fresh, and Archon's own `resumed` steps are never counted as carried (DH-2266).
+- **First-request cache of fresh steps**: by workflow and step, the tokens the first request of each fresh session read from the prompt cache and wrote to it. A Claude step's figures come from its own transcript; a Codex step's come from the first usage event of the session log its session id names, under `sessions` in `CODEX_HOME` or in `~/.codex/sessions`, and only the day folders of the run are looked at. A Codex log without a cache write figure reads `not reported`, and a log that cannot be found reads `unknown`.
+- **Spend per completed task**: the reported USD of the cohort's runs over the tasks of that cohort completed in the window; with no completed task there is no figure.
+- **Carried beside fresh starts**: by workflow and step, how many steps were carried and how many started fresh (`pool.start.count`), and the input tokens they read from the cache (`pool.start.cached_input`) and did not (`pool.start.uncached_input`) over the whole step, labelled `Start carried` or `Start fresh`. A step only Archon resumed is in neither.
+- **Tasks with a carried step beside those without**: the cohort's tasks completed in the window, split into those with at least one carried step and the rest (a resumed step does not move a task into the first group). Each group shows its completed tasks, the reported USD of its runs in this cohort per completed task (`not reported` when none of them reported USD, as on a ChatGPT login), the median review rounds of its builds and how many of its builds passed first time. This is the figure that shows whether continuing conversations lowers the cost of a delivered task.
+
+A run's page shows the same figures for each AI step: its pool wait or `not pooled`, whether it started `fresh`, `continued` (Archon resumed it), `carried from another run` or `unknown`, and the first request of each fresh session (see [the Workflows view](ui-workflows.md)). Only numbers are read from the logs; no message text. The measures are listed in [runs](measuring.md#time-spent-on-checks-and-workflow-steps).
+
+## Claude Code named only in Archon's files
+
+The wrapper needs to know which Claude Code executable to run. When `CLAUDE_BIN_PATH` is unset in the environment that starts hb and the executable is named only in Archon's own files, a launch with the pool on is refused, nothing is launched, and the message asks you to set `CLAUDE_BIN_PATH` to that executable in the environment that starts hb. When neither names it, the `claude` found on `PATH` is used. Codex is wrapped when `CODEX_BIN_PATH` names it.

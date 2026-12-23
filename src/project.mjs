@@ -186,12 +186,14 @@ function plan(project, desired, ledger, force, pending, release) {
 const sameBytes = (a, b) => fs.readFileSync(a).equals(fs.readFileSync(b));
 
 // Codex (0.177.3) lists skills by name only unless this is off, so an agent cannot see when to load one.
-const SHOW_SKILLS = 'features.omit_skill_descriptions = false # false: agents see when to use each skill, true: names only. Adding a [features] table? Set omit_skill_descriptions in it and delete this line.';
+const SHOW_SKILLS = 'features.omit_skill_descriptions = false # false: agents see when to use each skill, true: names only. Added a [features] table? Run hb sync while this line says false; if it says true, move that choice into the table and delete this line.';
 // hb's own line, wherever it stands: an hb that does not know it leaves it below the block, like a line of the person's.
 const dropShowSkills = (text) => text.replace(/^features\.omit_skill_descriptions = false # false: agents see.*(?:\r?\n|$)/gm, '');
 // Codex does not start on that line next to a features table of the person's own, or next to their own choice for the same key.
-const ownFeatures = (text) => /^[ \t]*(?:\[[ \t]*["']?features["']?[ \t]*\]|["']?features["']?[ \t]*(?:=|\.[ \t]*["']?omit_skill_descriptions\b))/m.test(text);
-const skillsUndecided = (text) => ownFeatures(text) && !/^[^#\n]*omit_skill_descriptions/m.test(text);
+// Only the keys above the first table header and a [features] table can be it: a features entry in a profile is another key.
+const featuresText = (text) => text.split(/^(?=[ \t]*\[)/m).filter((part) => !/^[ \t]*\[(?![ \t]*["']?features["']?[ \t]*\])/.test(part)).join('');
+const ownFeatures = (text) => /^[ \t]*(?:\[[ \t]*["']?features["']?[ \t]*\]|["']?features["']?[ \t]*(?:=|\.[ \t]*["']?omit_skill_descriptions\b))/m.test(featuresText(text));
+const skillsUndecided = (text) => ownFeatures(text) && !/^[^#\n]*omit_skill_descriptions/m.test(featuresText(text));
 
 function applyCodexConfig(project, policy, skipped) {
   const file = path.join(project, '.codex/config.toml');
@@ -346,7 +348,9 @@ function hookInvalid(project, events = hookEvents(project)) {
 // release does not know (an entry kind it no longer handles) is replayed as recorded.
 const SKIP_DEV_INSTRUCTIONS = '.codex/config.toml already sets developer_instructions; policy not added';
 const SKIP_CONFIG_TRACKED = '.codex/config.toml is tracked; policy not added';
-const SKIP_FEATURES = '.codex/config.toml already has a features table; skill descriptions not switched on';
+const SKIP_FEATURES = '.codex/config.toml already has a features table; omit_skill_descriptions = false not added';
+// Never recorded, because a sync repairs it: read from the file when hb doctor asks.
+const FEATURES_TWICE = '.codex/config.toml has a features table next to hb\'s omit_skill_descriptions line, and Codex does not start on both; run hb sync to repair it';
 const SKIP_HOOK_TRACKED = '.codex/hooks.json is tracked; machine-local RTK hook not added';
 const SKIP_HOOK_JSON = '.codex/hooks.json is invalid JSON; hook not added';
 const SKIP_HOOK_SHAPE = '.codex/hooks.json is invalid JSON or has invalid shape; hook not added';
@@ -372,7 +376,8 @@ export const isConfigBlockSkip = (skip) => skip === SKIP_DEV_INSTRUCTIONS || ski
 export function liveSkips(project, release, local = readLocal(project)) {
   const live = new Set();
   const config = path.join(project, '.codex/config.toml');
-  const own = exists(config) ? stripBlock(fs.readFileSync(config, 'utf8')) : '';
+  const text = exists(config) ? fs.readFileSync(config, 'utf8') : '';
+  const own = stripBlock(text);
   if (/^\s*developer_instructions\s*=/m.test(own)) live.add(SKIP_DEV_INSTRUCTIONS);
   if (skillsUndecided(own)) live.add(SKIP_FEATURES);
   if (git(project, 'ls-files', '--error-unmatch', '.codex/config.toml').ok) live.add(SKIP_CONFIG_TRACKED);
@@ -381,10 +386,11 @@ export function liveSkips(project, release, local = readLocal(project)) {
   if (git(project, 'ls-files', '--error-unmatch', '.codex/hooks.json').ok) live.add(SKIP_COMPONENT_HOOK_TRACKED);
   if (hookInvalid(project, hookEvents(project, release))) { live.add(SKIP_HOOK_JSON); live.add(SKIP_HOOK_SHAPE); }
   const rtk = pinnedRtk(release);
-  return (local.skipped ?? []).filter((skip) => {
+  const twice = dropShowSkills(text) !== text && ownFeatures(own) ? [FEATURES_TWICE] : [];
+  return twice.concat((local.skipped ?? []).filter((skip) => {
     if (skip === RTK_SKIP) return Boolean(rtk) && (!toolInstalled('rtk', rtk) || !local.entries.some((e) => e.kind === 'codex-hook'));
     return FILE_SKIPS.has(skip) ? live.has(skip) : true;
-  });
+  }));
 }
 
 function applyLocal(project, release, dir, skipHook = hookInvalid(project, hookEvents(project, release, dir))) {

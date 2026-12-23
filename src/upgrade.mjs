@@ -202,12 +202,14 @@ function guardPluginMigrations(project, previousId, candidate, activateNow) {
   return notices;
 }
 
-// Registers the AI providers the engine of a built release still lacks. The release is not installed yet, so its provider
-// profiles are read from the build folder and handed on as one list of every provider the checks look for.
+// Registers the AI providers the engine of a built release still lacks; a release that runs on none needs none. The release
+// is not installed yet, so its provider profiles are read from the build folder and handed on as one list of every
+// provider the checks look for.
 function registerEngine(project, built, dir, exec) {
   const engine = enabledTools(built).find(([name]) => name === 'archon')?.[1];
-  if (!engine) return;
-  const release = { ...built, providerProfiles: null, archon: { ...built.archon, providers: releaseProviders(built, providerProfileFacts(built, dir)) } };
+  const providers = releaseProviders(built, providerProfileFacts(built, dir));
+  if (!engine || !providers.length) return;
+  const release = { ...built, providerProfiles: null, archon: { ...built.archon, providers } };
   try { registerProviders(project, release, engine.version, toolPath('archon', engine), exec); }
   catch (err) {
     // The ones still missing; none when hb refused the registration, whose cause then names the provider.

@@ -127,6 +127,10 @@ function world(t, { status = 200, body = BYTES, broken = null, failAdd = false }
   return { log, opts: { locked: true, bump: 'patch', validate: (dir) => validateRelease(dir, check), replay, exec } };
 }
 
+// The engine calls in order: one check for the workflows and one for the provider profile's copy of them.
+const steps = (w) => w.log.filter((line) => /^(exec|checks)/.test(line));
+const ORDER = ['exec: provider add codex claude pi', 'checks', 'checks'];
+
 test('an upgrade downloads the engine the new release pins before it checks it', async (t) => {
   for (const activateNow of [true, false]) {
     const dir = project(), was = readActive(dir).release;
@@ -138,7 +142,7 @@ test('an upgrade downloads the engine the new release pins before it checks it',
       `said: hb: fetching archon ${NEW}: ${BIN}, ${BYTES.length} bytes, from ${URL_NEW} to ${path.dirname(toolPath('archon', engine(NEW)))}`,
       `GET ${URL_NEW}`,
     ]);
-    assert.ok(w.log.includes('checks'), 'the new engine checked the workflows');
+    assert.deepEqual(steps(w), ORDER, 'the new engine got its providers and checked the workflows');
     assert.equal(fs.readFileSync(toolPath('archon', engine(NEW)), 'utf8'), String(BYTES));
     assert.equal(r.activated, activateNow, r.message);
     assert.equal(readActive(dir).release, activateNow ? r.release : was);
@@ -195,21 +199,10 @@ test('a failed registration activates nothing and says why', async (t) => {
 });
 
 test('the providers of the new engine are registered before the checks', async (t) => {
-  const steps = (w) => w.log.filter((line) => /^(exec|checks)/.test(line));
-  // One check for the workflows and one for the provider profile's copy of them.
-  const order = ['exec: provider add codex claude pi', 'checks', 'checks'];
-  for (const activateNow of [true, false]) {
-    const w = world(t);
-    const r = await upgrade(project(), { ...w.opts, activateNow });
-    assert.deepEqual(steps(w), order, formatUpgrade(r));
-    assert.equal(r.activated, activateNow, formatUpgrade(r));
-    t.mock.restoreAll();
-  }
-
   const dir = project(), files = snap(dir), w = world(t);
   fs.writeFileSync(path.join(dir, 'flows/ship/ship.yaml'), FLOW.replace('    prompt:', '    maxBudgetUsd: 2\n    prompt:'));
   const r = await upgrade(dir, w.opts);
-  assert.deepEqual(steps(w), order, formatUpgrade(r));
+  assert.deepEqual(steps(w), ORDER, formatUpgrade(r));
   assert.deepEqual(r.failed.map((f) => [f.name, f.detail]), [['archon validate ship', `ERROR [maxBudgetUsd] ${REFUSED.message}`]]);
   assert.ok(formatUpgrade(r).includes(REFUSED.message));
   assert.equal(upgradeExitCode(r), 1);

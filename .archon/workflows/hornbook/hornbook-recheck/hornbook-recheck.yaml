@@ -1,6 +1,6 @@
 name: hornbook-recheck
 # hb:about Has a fresh reviewer look again at a repaired task or code change, so a repair is judged by someone who did not make it. One read-only reviewer checks the repaired task version or code head. Started with hb run hornbook-recheck after a repair, a conflict resolution, or when the VERIFY gate asks; it produces a proposal confirmed by its sha256 and edits no task, code or ledger.
-description: Recheck one task version or one code commit with a fresh, read-only reviewer. The reviewer reads the whole task or change, marks each selected finding it still finds unresolved, and proposes any new blocker or should finding. It records nothing; the coordinator inspects the proposal with hb run --check and confirms its sha256 with --digest, and hb records one recheck receipt. Message is "<task id> <task|code> <version|commit>", for example "DH-3 code <commit>"; hb run sets it.
+description: Recheck one task version or one code commit with a fresh, read-only reviewer, who says which accepted findings are not fixed and proposes new ones. The coordinator reads the proposal with hb run --check and confirms its sha256 with --digest, and hb records one recheck receipt. Start with --task <task id> --subject <task|code>; code takes the head of the task branch, or --head <full commit>.
 provider: codex
 model: gpt-6.2-sol
 effort: high
@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.720 ddcdbb72479ad54ba6acee67f54dbb1242fafe01a2e5933d328b23d6759ffaef
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.721 18f846aa1bd2c89d8396214cccd9adb467e1e8960e68c159f5aa62572b7bb74e
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-recheck "$ARGUMENTS"
 
   - id: load
@@ -147,7 +147,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.720 ddcdbb72479ad54ba6acee67f54dbb1242fafe01a2e5933d328b23d6759ffaef
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.721 18f846aa1bd2c89d8396214cccd9adb467e1e8960e68c159f5aa62572b7bb74e
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/gate.mjs check-recheck "$ARTIFACTS_DIR" "$ARGUMENTS"
       test -z "$(git status --porcelain)"

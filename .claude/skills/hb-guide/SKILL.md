@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.720`.
-- Lock fingerprint: `d175fa36028cb372901af55a61b31d9d929663c69dd650bc4006099ebac3a388`.
-- Builder version: `0.12.720`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.721`.
+- Lock fingerprint: `fe76e5874761946862c93bfa06208af82625b0dd43e6156a829b04f0d8106f5c`.
+- Builder version: `0.12.721`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -90,28 +90,28 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-3c7f4b6b3366, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-964f85b372ea, enabled.
-- `backlog`: backlog, version local-2e1f1f5e2acd, enabled.
-- `delivery`: plugin, version local-4a655b3c0071, enabled.
-- `workflows`: workflows, version local-24ba0fb4778d, enabled.
+- `backlog`: backlog, version local-29372c8c6915, enabled.
+- `delivery`: plugin, version local-d98675c5038e, enabled.
+- `workflows`: workflows, version local-04527b2b8947, enabled.
 - `authoring`: skills, version local-a90427074332, enabled.
 
 ### Workflows
 
-- `hornbook-adjudicate`: Propose dispositions for one task's open findings selected for adjudication. A fresh-context node weighs each finding against its evidence and proposes accepted, rejected or deferred with a reason. The proposal is not a decision; the coordinator inspects it with hb run --check and confirms its sha256 with --digest. Message is "<task id> <task|code>", for example "DH-3 code"; hb run --task sets it.
+- `hornbook-adjudicate`: Weigh one task's open findings. A fresh agent proposes accepted, rejected or deferred for each, with a reason; the coordinator reads the proposal with hb run --check and confirms its sha256 with --digest. Start with --task <task id> [--subject <task|code>].
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-adjudicate`.
-- `hornbook-conflict`: Merge the task's integration branch into its claimed task branch when the two conflict. The prepare gate fetches origin/<integration>, starts the merge, lists the files git left conflicted, merges each conflicted Markdown or YAML file word by word as the batch landing does and lists those it fully merged as wordMerged, as carried the files the integration side renamed or copied their lines into, and as taskChanged the files the task branch changed since the merge base; only when a conflicted file is left does one fresh agent resolve the conflict in those files. The finish gate refuses a resolution that leaves conflict markers, changes a file not conflicted, carried nor changed by the task, leaves a merged tree that does not hold the release origin/<integration> holds or fails the project's checks (the afterFix tier, else the quick tier), writes a coordinator hand-off (naming a failed check and the end of its output) and commits nothing; otherwise it commits the two-parent merge. The check gate runs these checks first; when the agent's resolution fails only a check, not timed out, the merge stays in progress and one more fresh agent repairs it from that check's output, then the final gate runs them again and commits a repaired merge that still fails a check, not timed out, for a build; conflict-build.json names both failures, the first as earlier, and the pump starts a hornbook-task build that fixes the check and is reviewed again. hb run publishes the branch as it does a build's. A clean merge, or one whose conflicts the word merge resolved, is committed with no agent call. Message is "<task id>"; hb run sets it.
+- `hornbook-conflict`: Merge the integration branch into a claimed task branch that conflicts with it. Markdown and YAML are merged word by word first; a fresh agent resolves the rest, and another repairs its merge if a check fails. A merge that still fails is committed for hornbook-task to fix; a timeout or other problem commits nothing and goes to the coordinator. Start with --task <task id> --as <you>.
   Gates: `provenance`, `check`, `final-gate`. Run: `hb run hornbook-conflict`.
 - `hornbook-groom`: Draft and review in rounds; adjudicate, then PO decides READY. Message is the task ID, e.g. "DH-3".
   Gates: `provenance`, `baseline-check`, `split-state`, `integrity`, `final-gate`. Run: `hb run hornbook-groom`.
 - `hornbook-integrate`: Merges a reviewed task branch into the pinned integration target in an isolated worktree, without any model. The run only prepares and gates the candidate; hb run checks it again on the host, updates the target and records the verify receipt.
   Gates: `provenance`, `candidate`, `final-gate`. Run: `hb run hornbook-integrate`.
-- `hornbook-judge`: Judge one accepted task. The evidence step reads the task's acceptance criteria that name no test file and the change its owner first accepted (base to head of the range that acceptance names); one fresh, read-only judge answers met, partly met or not met for each, with the evidence it saw; the final gate refuses an answer that leaves out a criterion, uses another word or gives no evidence. It records no receipt and changes nothing. Message is the task id; hb run sets it.
+- `hornbook-judge`: Judge one task's first accepted change. A fresh, read-only judge says met, partly met or not met, with evidence, for each acceptance criterion that names no test file. It records no receipt and changes nothing. Start with --task <accepted task id> --as <you>.
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-judge`.
-- `hornbook-maintain`: Maintenance review. Reads the disk, leftover folders, old releases, run records, stray processes, idle claims, overdue optimisation entries and overlapping tasks with read-only reads, a fresh-context node proposes a fix for each and source-fix tasks for the top writers, maintain-guard keeps only the proposals whose proofs pass, and maintenance-report.md lists them by tier. It needs no task and no message; it applies nothing and writes nothing outside its artifacts.
+- `hornbook-maintain`: Maintenance review. Reads the disk, leftover folders, old releases, run records, stray processes, idle claims, overdue optimisation entries and overlapping tasks, and writes maintenance-report.md with the fixes whose proofs pass. It needs no task and no message; it applies nothing and writes nothing outside its artifacts.
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-maintain`.
-- `hornbook-recheck`: Recheck one task version or one code commit with a fresh, read-only reviewer. The reviewer reads the whole task or change, marks each selected finding it still finds unresolved, and proposes any new blocker or should finding. It records nothing; the coordinator inspects the proposal with hb run --check and confirms its sha256 with --digest, and hb records one recheck receipt. Message is "<task id> <task|code> <version|commit>", for example "DH-3 code <commit>"; hb run sets it.
+- `hornbook-recheck`: Recheck one task version or one code commit with a fresh, read-only reviewer, who says which accepted findings are not fixed and proposes new ones. The coordinator reads the proposal with hb run --check and confirms its sha256 with --digest, and hb records one recheck receipt. Start with --task <task id> --subject <task|code>; code takes the head of the task branch, or --head <full commit>.
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-recheck`.
-- `hornbook-retro`: Delivery retrospective. Reads the run journal and the ledger through read-only hb commands (hb runs report, hb metrics, hb task list, hb task history) for the last seven UTC days and the seven before, and a fresh-context node writes retro-report.md (Delivered, Not delivered and why, Time and money) and proposals.json (optimisation, task and bug proposals). It needs no task and no message; it writes nothing outside its artifacts.
+- `hornbook-retro`: Delivery retrospective. Compares the last seven UTC days with the seven before and writes retro-report.md (Delivered, Not delivered and why, Time and money) and proposals.json (optimisations, tasks, bugs). It needs no task and no message; it writes nothing outside its artifacts.
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-retro`.
 - `hornbook-selftest`: Proves the harness gates without any model. A message containing FAIL fails the required check; a message containing REJECT fails the verdict gate. Either must block every later stage.
   Gates: `provenance`, `required-check`, `verdict-gate`, `final-gate`. Run: `hb run hornbook-selftest`.

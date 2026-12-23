@@ -48,3 +48,18 @@ If the file is damaged, too large or not a plain file, `hb start` and `hb brief`
 The note is the file `hb/coordinator-note.json` in the repository's Git common directory (usually `.git`). It stays on this computer: Git does not track it, no commit, push or clone carries it, and it leaves no backlog entry or event. Where the system has file permissions, only your user account can read the file.
 
 It is still plain text that every agent chat on this repository sees, and hb does not scan it. Never put secrets, private quotes, personal data or raw logs in it.
+
+## Hand over to the next coordinator
+
+When a chat gets long, or another chat or model should go on, type `/hb-handover` in Claude Code or `$hb-handover` in Codex, or ask the coordinator for a handover. You get one short prompt to paste into a new chat in the project. It says how the next coordinator starts, repeats the note, lists the next plans with their task IDs and names what waits for you.
+
+Before that the coordinator reads the live state, ends its own watches, moves what only the chat knew into the tasks and saves the note. Work that is not saved yet is named there with its branch or worktree, and a lasting rule for the project's instructions becomes a task. The coordinator also tells you whether you can close the old chat, or what keeps it open. A workflow step never uses this skill.
+
+Builds and the monitor go on, and a run that is paused on purpose stays paused, with its reason. A pump that the old chat started without [`--detach`](pump-detach.md) would end with that chat, so the coordinator starts it again with that option. Every other pump, such as one you started in your own terminal, is left running.
+
+The prompt passes on knowledge, not roles or approvals. Two moves need more, so name them when you ask, for example `/hb-handover codex:desk`:
+
+- **To another agent name**, as from Claude Code to Codex. You decide in the new chat which [roles](handover-summary.md#taking-a-project-over-step-by-step) it takes. The old name keeps the tasks it is building. It or the new coordinator can release one once hb has recorded its build; an unfinished task then needs approval again.
+- **To another computer.** The new chat gets only what is pushed to a remote that both computers reach. The note, the runs, their records, the files runs made for you (`hb-deliverables/`) and anything not pushed stay, so let the active runs end first and copy what you need. A paused run stays paused on the old computer, and the prompt names it.
+
+In both cases the coordinator stops the pump that the old chat started, and the next coordinator starts its own. A pump that anyone else started goes on under the old name. hb allows one pump for each project, so the prompt names that pump and asks you whether to stop it.

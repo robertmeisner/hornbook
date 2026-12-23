@@ -8,8 +8,8 @@ The simplest start is the one prompt in the [README Quickstart](../../README.md#
 
 You need:
 
-- Node 22 or later, Git, and Git Bash on Windows. The programs Hornbook starts run without a command window on Windows.
-- A git repository with at least one commit.
+- Node 22 or later, Git 2.36 or later, and Git Bash on Windows. The programs Hornbook starts run without a command window on Windows.
+- A git repository with at least one commit. Set hb up in its top folder, not in a subfolder.
 
 Using Claude Code or Codex as your editor is optional: the harness installs the same skills and policy into both. Running workflows needs the provider the active mapping names. The shipped default runs its AI steps on Codex, so it needs Codex installed and signed in; a DeepSeek mapping, such as `deepseek-only`, needs `DEEPSEEK_API_KEY` in your environment instead of a Codex login. `hb validate` needs Claude Code, whose `claude` command checks a candidate release. When `claude` cannot be started, `hb upgrade` and `hb validate` name the missing program and the fix (install it, or run `hb` from a shell that has it on the PATH); `hb upgrade` prints that cause once with the failed steps listed under it, while `hb validate` prints JSON with a `cause` field per step. On a handled failure before activation, `hb upgrade` restores its saved manifest, lock and `.hornbook/.gitignore`; incomplete restoration is reported with the original error. An error after the active switch can leave changes. Archon and RTK are pinned downloads handled by `hb apply`, `hb sync` or `hb tools`.
 
@@ -45,7 +45,7 @@ Using Claude Code or Codex as your editor is optional: the harness installs the 
 
 3. Open the project manifest and check `checks`, the commands that test your project, such as `pnpm test`. `hb init` derives them from the package manager your project uses and the ecosystems it finds, then prints `checks were derived ...; review them in hornbook.json before hb apply` on stderr; correct them if the derivation is wrong. Every workflow gate runs these checks, and with no checks every gate fails. A project whose checks are judged outside the harness declares `"checks": "none"`, and each gate records that it does not apply instead ([Checks judged outside the harness](checks.md#checks-judged-outside-the-harness)).
 
-4. Commit and push what was added: run the commands that `hb apply` printed under "Setup files to save", add by name any other file you changed for this setup, then `git commit` and `git push`. Never stage the whole folder. Workflows only see what has been pushed.
+4. Commit and push what was added: run the commands that `hb apply` printed under "Setup files to save", then make the two commits by name that [Commit and push](#commit-and-push) shows, and `git push`. What you had staged yourself stays staged and stays out. Never stage the whole folder. Workflows only see what has been pushed.
 
 5. Check everything:
 
@@ -139,16 +139,16 @@ This is the path for a repository that already has code, tests and its own AI se
 
 You need:
 
-- Node 22 or later, and Git. On Windows, Git Bash.
-- A repository with at least one commit and a remote. With no remote, `hb init --local-remote --as <host>:<name>` creates a local bare one whose default branch is `main` and publishes the current commit there as `main`; in a project that uses Git LFS, read [Projects that use Git LFS](#projects-that-use-git-lfs) first.
+- Node 22 or later, and Git 2.36 or later. On Windows, Git Bash.
+- A repository with at least one commit and a remote. Set hb up in its top folder, not in a subfolder. With no remote, `hb init --local-remote --as <host>:<name>` creates a local bare one whose default branch is `main` and publishes the current commit there as `main`; in a project that uses Git LFS, read [Projects that use Git LFS](#projects-that-use-git-lfs) first.
 - Claude Code or Codex, installed and signed in (or, for steps on Pi, an API key such as `OPENAI_API_KEY` set in your environment; see [Choosing the model for each step](models.md#choosing-the-model-for-each-step)). Codex is the default workflow provider: the workflows run their AI steps on Codex. `hb init` picks the model set from the tools signed in and prints a `models:` line saying what it chose: only Claude Code gives `"modelSet": "sonnet-only"` in `hornbook.json`; Codex signed in (alone or with Claude Code), or neither tool, keeps the default Codex profile. On that default the line also names the model and effort that will build and that will review, before any AI step runs, and says that hb classes this model as light. If the list of models that Codex saves in its own folder names `gpt-6.3-astra` with low and medium effort, the line recommends `"modelSet": "codex-astra"`, which builds at low effort and reviews at medium. Otherwise it says that hb cannot tell whether the account offers a newer model, and recommends nothing. hb asks no provider and switches nothing by itself. To change it later, edit `modelSet` in the project manifest, then run `hb build --bump patch` and `hb apply`; a build from the `sonnet-only` file reports `"modelSource": "set:sonnet-only"`. See [Choosing the model for each step](models.md#choosing-the-model-for-each-step).
-- The dev-harness builder, installed once per machine. It is not published to npm, so get a checkout of its repository from the team that maintains it, then run `npm install -g <path-to>/dev-harness`. To keep hb for this project only, use [a clone of hb for one project](#a-clone-of-hb-for-one-project) instead.
+- hb itself, installed once per machine. It is not published to npm, so clone https://github.com/robertmeisner/hornbook, then run `npm install -g <path-to>/hornbook`. To keep hb for this project only, use [a clone of hb for one project](#a-clone-of-hb-for-one-project) instead.
 
 You do not install Archon or RTK. `hb apply` and `hb sync` download the pinned versions of both before they write the machine-local files, and `hb tools` downloads them and prints their paths. RTK is optional; the RTK effects are under [Install and initialise](#install-and-initialise).
 
 ### Before you start
 
-- Commit or stash your own work first. Read `git status`: hb adds files and never commits them. Check that Git ignores files with keys or passwords, such as `.env`.
+- Stash your own unfinished work first, or commit it on another branch, because the push at the end takes along every commit of the branch you are on. Read `git status`: hb adds files and never commits them. Check that Git ignores files with keys or passwords, such as `.env`.
 - Commit your `AGENTS.md` or `CLAUDE.md` if you have them. Workflow worktrees and other machines see only committed files.
 - If the project has a `backlog/` folder or a Backlog.md board, read [Projects with files of their own](#projects-with-files-of-their-own) before you run `hb apply`.
 
@@ -210,7 +210,7 @@ For a new project, commit the following paths.
 - `.agents/skills/hb-delivery/`, `hb-testing/` and `ponytail/`.
 - With the optional `authoring` component on (`hb component enable authoring`, then `hb upgrade`), `hb-archon/` for people who create or change harness workflows, in both `.claude/skills/` and `.agents/skills/`.
 
-Machine-local, kept out of git through `.git/info/exclude`: `.codex/config.toml` (the policy block at its top) and `.codex/hooks.json` (the RTK hook and any Codex hooks a plugin component ships, see [Codex hooks from a plugin](customising.md#codex-hooks-from-a-plugin)).
+Machine-local, kept out of git through `.git/info/exclude`: `.codex/config.toml` (the block at its top, with the policy and the setting that makes Codex show agents when to use each skill) and `.codex/hooks.json` (the RTK hook and any Codex hooks a plugin component ships, see [Codex hooks from a plugin](customising.md#codex-hooks-from-a-plugin)).
 
 Reused, not copied: a component whose `reuse` is `user-if-identical` writes no project copy of a skill when your home folder already holds an identical one. The default profile sets `ds` to `"reuse": "none"`, so hb wrote all 12 `ds` skills on both surfaces in the test copy and reused none; the doctor row read `installed=12 skills, 0 surface copies reused from user`. When `HB_HOME` is set, hb reads that folder instead of your home folder.
 
@@ -266,9 +266,12 @@ Run `npm test -- test/fixtures-build.test.mjs` from the Hornbook checkout. The c
 ### Commit and push
 
 ```bash
-# Run the commands that hb apply printed under "Setup files to save", add by name any other file
-# you changed for this setup, and never stage the whole folder.
-git commit -m "Add dev harness"
+# Run the two commands that hb apply printed under "Setup files to save". Then commit by the names they give, so that
+# what you had staged yourself stays staged and stays out. Never stage the whole folder.
+git commit -m "Add Hornbook" --pathspec-from-file=<the file the first command names> --pathspec-file-nul
+git commit -m "Add the Hornbook release" -- <the release folder the second command names>
+# When the second command names a file too, end that commit with --pathspec-from-file=<that file> --pathspec-file-nul.
+# Any other file you changed for this setup: git add <file>, then git commit -m "<what changed>" -- <file>
 git push
 ```
 
@@ -288,8 +291,11 @@ git remote add hb-private <private repository URL>
 # add "workflowRemote": "hb-private" to hornbook.json
 git push hb-private main          # the integration branch, from the known code tip
 hb apply --as <host>:<name>
-# run the commands listed under "Setup files to save", then:
-git commit -m "Add Hornbook"
+# Run the two commands listed under "Setup files to save". Then commit by the names they give, so that what you had
+# staged yourself stays staged and stays out.
+git commit -m "Add Hornbook" --pathspec-from-file=<the file the first command names> --pathspec-file-nul
+git commit -m "Add the Hornbook release" -- <the release folder the second command names>
+# When the second command names a file too, end that commit with --pathspec-from-file=<that file> --pathspec-file-nul.
 git push hb-private main
 ```
 
@@ -380,7 +386,8 @@ Warn lines a new project can meet:
 - `warn  set checks in hornbook.json`: `checks` is empty. The code's line covers a release with an undeclared empty map; a new project does not reach it because `hb apply` refuses an empty map first, and a release that declares `"checks": "none"` ships an empty map but prints no such warning ([Checks judged outside the harness](checks.md#checks-judged-outside-the-harness)). See [No tests](#no-tests).
 - `warn  project instruction file not committed: AGENTS.md exist only in this checkout; ...`: the project's own `AGENTS.md` or `CLAUDE.md` exists but is not committed, so workflow worktrees and other machines do not see it; doctor's `next:` line names the `git add` that stages it. A project without these files gets no warning.
 - `warn  hb-* plugins are not loading: accept the Claude Code workspace trust dialog in this folder`: open the project in Claude Code and accept its trust dialog.
-- `warn  .codex/config.toml is tracked; policy not added` and `warn  .codex/hooks.json is invalid JSON or has invalid shape; hook not added`: the entries `hb sync` prints in its `skipped` array (and `hb apply --json` under `local.skipped`), repeated by doctor. The code's `RTK tool not installed; Codex hook not added (run hb tools)` line covers a release without the RTK tool; a normal apply installs RTK before it writes the hook. See [Projects with files of their own](#projects-with-files-of-their-own).
+- `warn  .codex/config.toml is tracked; policy not added`, `warn  .codex/config.toml already has a features table; omit_skill_descriptions = false not added` and `warn  .codex/hooks.json is invalid JSON or has invalid shape; hook not added`: the entries `hb sync` prints in its `skipped` array (and `hb apply --json` under `local.skipped`), repeated by doctor. The code's `RTK tool not installed; Codex hook not added (run hb tools)` line covers a release without the RTK tool; a normal apply installs RTK before it writes the hook. See [Projects with files of their own](#projects-with-files-of-their-own).
+- `warn  .codex/config.toml has a features table next to hb's omit_skill_descriptions line, and Codex does not start on both; run hb sync to repair it`: a `[features]` table was added after hb wrote its line. Doctor may also say that Codex is not signed in, because Codex cannot read the file. `hb sync` takes hb's line out and leaves the table as it is.
 - `warn  Archon project <folder> is in a temporary folder: remove it in the Archon Web UI; agents: find the probe or scratch run that registered it and give it its own ARCHON_HOME`: the code's line covers a project registered in a temporary folder; it appears only after a run has registered the project, so no doctor run taken before the first task printed it. Copy A2's doctor, run after its walkthrough, printed it for its scratch project; every scratch run set its own `ARCHON_HOME`, which kept the registration in the scratch home.
 
 ### Your first task
@@ -440,7 +447,7 @@ The second run printed `ledger bd7f29aa191e; checkout current`. Git then shows t
 ```
 Skipped machine-local entries:
   .codex/config.toml is tracked; policy not added
-    Untrack .codex/config.toml and run hb sync, or add the hb policy to it yourself.
+    Untrack .codex/config.toml and run hb sync, or add the hb policy to it yourself and set omit_skill_descriptions = false under [features] so that Codex shows agents when to use each skill.
 ```
 
 `hb apply --json` carries the entries under `local.skipped`, and `hb sync` prints them in its `skipped` array; `hb doctor` repeats them as warn lines. In the test copy, with a tracked `.codex/config.toml` and an invalid `.codex/hooks.json`, `hb sync` printed:
@@ -452,7 +459,13 @@ Skipped machine-local entries:
 ]
 ```
 
-- A tracked `.codex/config.toml` is left as it is: hb adds the Codex policy block only to an untracked file. The project's Codex sessions then do not get the hb policy. If the file already sets `developer_instructions`, the skipped entry is `.codex/config.toml already sets developer_instructions; policy not added` (from the code) and nothing changes.
+- A tracked `.codex/config.toml` is left as it is: hb adds the Codex policy block only to an untracked file. The project's Codex sessions then do not get the hb policy, nor the setting in the next point. If the file already sets `developer_instructions`, the skipped entry is `.codex/config.toml already sets developer_instructions; policy not added` (from the code) and nothing changes.
+- Codex (checked on 0.177.3 and 0.179.0) lists skills by name only unless its feature `omit_skill_descriptions` is `false`. hb's block sets that, so agents see when to use each skill.
+  - **What it costs.** The list then holds the description of every skill Codex knows, your own ones too, in every session and every subagent: about 80 tokens for each skill, measured as 3,650 to 4,050 tokens in the recorded app sessions of one computer.
+  - **How to turn it off.** Change `false` to `true` in hb's line; hb keeps that choice. In a `[features]` table of your own, set `omit_skill_descriptions = true`.
+  - **With a `[features]` table of your own.** hb's line counts as a features table, and Codex does not start on two. hb therefore adds only the policy, and the skipped entry is `.codex/config.toml already has a features table; omit_skill_descriptions = false not added`. Add that line to your table, or `omit_skill_descriptions = true` to keep the names only; the entry then clears by itself.
+  - **When you add such a table later.** Codex then refuses to start with `duplicate key`, `codex login status` fails too, and `hb doctor` prints `.codex/config.toml has a features table next to hb's omit_skill_descriptions line, and Codex does not start on both; run hb sync to repair it`. While hb's line says `false`, `hb sync` takes it out and leaves your table as it is. A line you turned to `true` is yours and hb does not touch it: move `omit_skill_descriptions = true` into the table and delete the line.
+  - **Older Codex.** Codex 0.165.0 and older says at its start that it ignores the setting. That is harmless.
 - An invalid `.codex/hooks.json` is left as it is, and the skipped entry says so; no RTK hook is added. Repair the file, then run `hb sync`: the RTK hook is added. In the test copy, the repaired `{"hooks": {}}` gained a Bash hook that runs RTK, and the next `hb sync` printed only the tracked-config entry.
 - A tracked `.codex/hooks.json` gives the skipped entry `.codex/hooks.json is tracked; machine-local RTK hook not added` (from the code).
 

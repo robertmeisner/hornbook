@@ -1,6 +1,6 @@
 name: hornbook-retro
 # hb:about Looks back over the last seven days of delivery against the seven before, so people see what went well, what did not and what to change. It covers what was and was not delivered and why, and the time and money spent, with proposals. Started by hand with hb run hornbook-retro and no task; it writes evidence.json, retro-report.md and proposals.json in the run's artifacts and changes nothing else.
-description: Delivery retrospective. Reads the run journal and the ledger through read-only hb commands (hb runs report, hb metrics, hb task list, hb task history) for the last seven UTC days and the seven before, and a fresh-context node writes retro-report.md (Delivered, Not delivered and why, Time and money) and proposals.json (optimisation, task and bug proposals). It needs no task and no message; it writes nothing outside its artifacts.
+description: Delivery retrospective. Compares the last seven UTC days with the seven before and writes retro-report.md (Delivered, Not delivered and why, Time and money) and proposals.json (optimisations, tasks, bugs). It needs no task and no message; it writes nothing outside its artifacts.
 provider: codex
 model: gpt-6.2-sol
 effort: high
@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.720 ddcdbb72479ad54ba6acee67f54dbb1242fafe01a2e5933d328b23d6759ffaef
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.721 18f846aa1bd2c89d8396214cccd9adb467e1e8960e68c159f5aa62572b7bb74e
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-retro "$ARGUMENTS"
 
   - id: evidence
@@ -83,7 +83,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.720 ddcdbb72479ad54ba6acee67f54dbb1242fafe01a2e5933d328b23d6759ffaef
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.721 18f846aa1bd2c89d8396214cccd9adb467e1e8960e68c159f5aa62572b7bb74e
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/retro-evidence.mjs check "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

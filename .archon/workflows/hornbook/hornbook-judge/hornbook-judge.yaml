@@ -1,6 +1,6 @@
 name: hornbook-judge
 # hb:about Has a fresh AI judge read one accepted task and say, for each acceptance criterion no test checks, whether it was met, partly met or not met, with the evidence it saw. Started with hb run hornbook-judge --task <id>; it writes answer.json in the run's artifacts and records nothing on the ledger.
-description: Judge one accepted task. The evidence step reads the task's acceptance criteria that name no test file and the change its owner first accepted (base to head of the range that acceptance names); one fresh, read-only judge answers met, partly met or not met for each, with the evidence it saw; the final gate refuses an answer that leaves out a criterion, uses another word or gives no evidence. It records no receipt and changes nothing. Message is the task id; hb run sets it.
+description: Judge one task's first accepted change. A fresh, read-only judge says met, partly met or not met, with evidence, for each acceptance criterion that names no test file. It records no receipt and changes nothing. Start with --task <accepted task id> --as <you>.
 provider: codex
 model: gpt-6.2-sol
 effort: high
@@ -10,7 +10,7 @@ nodes:
     # hb:lane Prepare
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.720 ddcdbb72479ad54ba6acee67f54dbb1242fafe01a2e5933d328b23d6759ffaef
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.721 18f846aa1bd2c89d8396214cccd9adb467e1e8960e68c159f5aa62572b7bb74e
       node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-judge "$ARGUMENTS"
 
   - id: evidence
@@ -71,7 +71,7 @@ nodes:
     trigger_rule: all_done
     bash: |
       set -euo pipefail
-      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.720 ddcdbb72479ad54ba6acee67f54dbb1242fafe01a2e5933d328b23d6759ffaef
+      node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.721 18f846aa1bd2c89d8396214cccd9adb467e1e8960e68c159f5aa62572b7bb74e
       node .archon/workflows/hornbook/.shared/gate.mjs untouched "$ARTIFACTS_DIR"
       node .archon/workflows/hornbook/.shared/judge-evidence.mjs check "$ARTIFACTS_DIR"
       test -z "$(git status --porcelain)"

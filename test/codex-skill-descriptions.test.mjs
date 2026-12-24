@@ -121,3 +121,42 @@ test('a features entry inside another table, such as a profile, neither stops hb
   }
   assert.deepEqual(syncLocal(project(`[features]\nhooks = true\n\n${profile}`).dir).skipped, [SKIP]);
 });
+
+test('a byte order mark stays the one first character, so Codex starts, and a file an earlier hb broke is right after the next sync', () => {
+  const MARK = '\uFEFF';
+  const sample = project('');
+  syncLocal(sample.dir);
+  const [line] = sample.text().match(LINE);
+  for (const [rest, skipped, lines] of [
+    ['model = "x"\n', [], 1],
+    ['[features]\nhooks = true\n', [SKIP], 0],
+    ['[profiles.a]\nfeatures = { omit_skill_descriptions = true }\n', [], 1],
+  ]) {
+    const syncs = (p) => {
+      assert.deepEqual(syncLocal(p.dir).skipped, skipped, rest);
+      assert.ok(p.text().startsWith(`${MARK}# >>> hornbook`), `the mark is first: ${JSON.stringify(p.text().slice(0, 40))}`);
+      assert.equal(p.text().lastIndexOf(MARK), 0, 'one mark');
+      assert.equal(p.text().match(/^\uFEFF?# >>> hornbook/gm).length, 1, 'one block');
+      assert.equal(p.text().match(LINE)?.length ?? 0, lines, rest);
+      assert.ok(p.text().endsWith(`# <<< hornbook\n${rest}`));
+      assert.deepEqual(liveSkips(p.dir, release), skipped);
+    };
+    const uninstalls = (p) => { uninstall(p.dir); assert.equal(p.text(), MARK + rest); };
+    const p = project(MARK + rest);
+    syncs(p);
+    syncs(p);
+    uninstalls(p);
+
+    // An earlier hb wrote its block, always with its features line, above the mark.
+    const broken = project(MARK + rest);
+    syncLocal(broken.dir);
+    writeFile(broken.file, `# >>> hornbook (managed, regenerated on activation)\ndeveloper_instructions = "policy"\n${line}# <<< hornbook\n${MARK}${rest}`);
+    syncs(broken);
+    uninstalls(broken);
+  }
+
+  const mine = `${MARK}developer_instructions = "mine"\n`;
+  const p = project(mine);
+  assert.deepEqual(syncLocal(p.dir).skipped, ['.codex/config.toml already sets developer_instructions; policy not added']);
+  assert.equal(p.text(), mine);
+});

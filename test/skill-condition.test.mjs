@@ -21,6 +21,14 @@ test('shipped: every SKILL.md under components/ and the hb-guide source say when
   assert.deepEqual(failing, []);
 });
 
+test('the hb-guide description, all that a chat in the Codex app gets of the rules, names Hornbook and says the rule in the words of the policy', () => {
+  const source = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+  const description = skillDescription(source('docs/agent-guide.md'));
+  assert.match(description, /Hornbook \(hb\)/);
+  assert.ok(description.includes('work goes through hb and the installed workflows'), description);
+  assert.match(source('components/policy/policy.md'), /^- Use hb: Work goes through hb and the installed workflows\./m);
+});
+
 test('check: a use or load verb needs a condition word after it in the same sentence', () => {
   assert.ok(statesWhenToUse('Required: load this skill whenever you act as coordinator.'));
   assert.ok(statesWhenToUse('Report in a panel. Use for every progress update.'));

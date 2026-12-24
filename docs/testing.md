@@ -79,17 +79,17 @@ Only the Windows `npm test` step requests `HB_HEAVY_WORKERS=3`. The previous fou
 
 In the suite log of each Windows job, look for `# hb-test-concurrency` and check for `"value":3`, `"runningSuites":1` and `"cores":4`. Compare test counts, failures and elapsed suite time with a two-worker log of the same part on the same runner size. More workers can increase contention, so a speedup is uncertain.
 
-**Before migration only.** For a large batch that needs a real Mac (three distinct private integration lanes successfully pushed to the remote), run `gh workflow run ci.yml --repo robertmeisner/hornbook --ref codex/hornbook-delivery -f macos=true` or select “Run a large macOS batch” in Actions. This starts five advisory `macos-latest` jobs, one per part.
+### Checking a version before it is published
 
-### Checking a private release candidate
+To publish a version of Hornbook, follow [Publishing a version](guide/maintainers.md#publishing-a-version). It names every step in order, and which ones need the owner's word.
 
-Use the five steps below only before migration of `robertmeisner/hornbook` starts.
+One of its steps is the release check, `node scripts/verify-release.mjs --run <run-id> --commit <commit>`. It reads GitHub directly through `gh`, even without a GitHub origin, and changes nothing there. It accepts only:
 
-1. Finish local batch checks and repair known platform failures before spending hosted minutes. An activation on isolated filesystem staging `main` is a development build. The coordinator transfers checked work only to private GitHub `codex/hornbook-delivery`. Record the full 40-character commit IDs of that branch and private GitHub `main` from GitHub.
-2. With separate owner authorization, dispatch once with `gh workflow run ci.yml --repo robertmeisner/hornbook --ref codex/hornbook-delivery -f full=true` (historically about 430 billed minutes with one job per system; 12 more jobs each add about one to two minutes of preparation and smoke). Save the numeric run ID from the Actions run URL.
-3. From the repository root with `gh` authenticated to github.com, substitute the saved values in `node scripts/verify-release.mjs --run <run-id> --delivery <delivery-sha> --main <main-sha>`. This reads GitHub directly, even without a GitHub origin. Require exit zero and record the eligible SHA, main SHA, run and attempt. It accepts only the full matrix: every part of Linux, Windows and macOS with successful `npm test` and `smoke` steps, all started in the one completed attempt.
-4. Stop on any refusal, moved tip or changed attempt. Missing, stale, skipped, cancelled, failed and advisory results cannot qualify. Investigate and repair locally. After a failure, a new run or a repeat of all jobs is needed, never of the failed jobs alone. A changed candidate needs a fresh authorized full run.
-5. With separate promotion approval, repeat the verifier immediately before the private fast-forward. Require the same output and guard the update against a moved main tip. Advance GitHub `main` only to the verified delivery SHA. Do not merge in other changes, rebuild, tag, publish or update shared installations.
+- a completed, successful full run, started by hand on `main` at exactly that commit, while `main` on GitHub still stands there;
+- every part of Linux, Windows and macOS, with successful `npm test` and `smoke` steps, all started in the run's current attempt;
+- a version that has neither of its two tags yet and has an entry in `CHANGELOG.md` at that commit.
+
+On any refusal it names the reason. Otherwise it writes the release notes to a temporary file and prints the two commands that publish the version. It runs neither.
 
 **From migration start**, stop private transfers, advisory dispatches and private promotion. Keep all workflow state on private local filesystem storage. Never push it to GitHub. Follow the [backup, independent review and visibility rules](guide/maintainers.md#making-a-public-copy-of-mains-history). Only the coordinator with explicit owner approval may publish reviewed sanitized `main` and release tags to the existing repository.
 

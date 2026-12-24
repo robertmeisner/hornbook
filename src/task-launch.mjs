@@ -460,14 +460,21 @@ export function spawnGated(bin, args, { stdio = 'pipe', ...opts } = {}) {
   const io = typeof stdio === 'string' ? [stdio, stdio, stdio] : stdio;
   const child = spawn('/bin/sh', ['-c', GATE, 'hb-launch', bin, ...args], { ...opts, stdio: [...io.slice(0, 3), 'pipe'], windowsHide: true });
   child.stdio[3]?.on('error', () => {});
+  child.ownSession = opts.detached === true;
   return child;
 }
 
 // Workflow runs give way to hb's own checks (DH-2354): the gated child runs 10 niceness steps below hb, at most 19, before
 // its program's own code runs. Lowering only ever lowers; a child that is gone or refuses still starts at hb's priority.
+// Linux with session groups weighs whole sessions, so a child in a session of its own gets the niceness as session value too
+// (DH-2852); 'r+' never makes the file where the kernel has none.
 export function startLowered(child) {
   if (process.platform !== 'win32' && validPid(child.pid)) {
-    try { os.setPriority(child.pid, Math.min(os.getPriority() + 10, 19)); } catch { /* starts at hb's own priority */ }
+    const nice = Math.min(os.getPriority() + 10, 19);
+    try {
+      os.setPriority(child.pid, nice);
+      if (child.ownSession) fs.writeFileSync(path.join(process.env.HB_TEST_PROC_ROOT || '/proc', String(child.pid), 'autogroup'), String(nice), { flag: 'r+' });
+    } catch { /* starts at hb's own priority, or without a session value */ }
   }
   child.stdio[3]?.end('start\n');
 }

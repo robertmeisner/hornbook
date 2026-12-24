@@ -8,7 +8,7 @@ A project with no hosting service can keep its shared copy in a bare repository 
 
 On Windows, Hornbook checks the project root during local setup and the checkout when choosing the workflow remote. It accepts differences in drive letter case, folder case or slash direction only when Windows confirms that both paths identify the same directory. The primary checkout chooses the workflow remote for linked worktrees. If Hornbook cannot verify which repository owns the checkout, it refuses to choose a route. By the time `hb init --local-remote` reports a routing warning, it may already have created `origin`.
 
-`hb doctor` prints one `origin:` line beside the `remotes` line, and `hb doctor --json` the same data as `localRemote` (`status`, `actual`, `canonical`):
+`hb doctor` prints one `origin:` line beside the `remotes` line, and `hb doctor --json` the same data as `localRemote` (`status`, `actual`, `canonical`). On a private workflow route the text line says instead whether a push to `origin` is off in this clone ([Pushing to origin on a private route](origin-push.md)), and `localRemote` stays as described here:
 
 | Status | Meaning |
 |---|---|

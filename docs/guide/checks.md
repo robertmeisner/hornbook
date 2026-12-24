@@ -1,6 +1,6 @@
 # Hornbook guide: checks
 
-This page covers check tiers, check setup, Git LFS content in run worktrees, a link check for a project of texts, projects graded outside the harness and the searches the read guard refuses.
+This page covers check tiers, check setup, checks that fall silent, Git LFS content in run worktrees, a link check for a project of texts, projects graded outside the harness and the searches the read guard refuses.
 
 ## Check tiers
 
@@ -104,6 +104,36 @@ if (!existsSync('node_modules')) {
 This assumes the worktrees are on the same filesystem and that `node_modules` is ignored by the pattern `node_modules` or `/node_modules`, with no trailing slash: Git treats the link as a file, so `node_modules/` does not match it, the setup would leave the worktree dirty. Running `checks` directly can still execute setup and checks: it prints `checks key none` and records `key: null`, which cannot be reused. Task completion (`implement-complete`) and post-fix gates still require a clean, current tree. If your `.gitignore` uses the trailing-slash form, change it or add the link name to `.git/info/exclude`. When a task changes dependencies, use an offline install instead, such as `pnpm install --frozen-lockfile --offline --silent`, or the project's equivalent.
 
 A check or `checkSetup` can also run a script a domain harness ships in a skills component; see [Checking a domain harness before tagging](customising.md#checking-a-domain-harness-before-tagging) for its installed path and for projects that disable or replace that component.
+
+## Checks that fall silent
+
+Some checks never end: a test waits for a reply that does not come, and the check stands still until its time limit, 60 minutes by default. With `checkQuietSeconds` in `hornbook.json`, hb ends a check that has printed nothing for that long, and keeps a picture of what it was waiting for. It is off until you set it. One number holds for every check:
+
+```json
+"checkQuietSeconds": 600
+```
+
+An object gives single checks a time of their own; a check it does not name has none:
+
+```json
+"checkQuietSeconds": { "test": 600, "lint": 120 }
+```
+
+The names are those in `checks` and in every tier of `checkTiers`, including `checkTiers.reportOnly.checks`. A name the project does not have, or a value that is not a number above 0, is refused when hb reads the file. The setting takes effect with the next `hb apply`.
+
+**Choose a time well above the longest silent part of a healthy run.** Some test tools print only when they end, so a healthy run of them is silent from start to finish. Only printing counts: a check that works hard without printing is ended too.
+
+**Where it holds.** For every named check in a build, in the check a groom runs first, in a conflict run, in `hb lane check` and in the merge of a single task. The silent time starts with the check, not while the check waits for its slot, and starts again with everything the check prints. `checkLimitSeconds` stays the limit for the whole check. The check setup, a test file run alone and the commands of `hb release` and `hb validate --domain` have only that limit.
+
+**What you see.** The check fails, and is not run again on its own. Its record, the run page, the landing page, the lines of `hb lane check` and the refusal of a merge say `stood still for <n> s`. The check's record holds `quiet`, `{ seconds, picture }`, beside `timedOut: true`.
+
+**The picture** is a text file beside the check's log, ending in `quiet.txt`. hb takes it before it ends the check. It holds:
+
+- the check's own processes as a tree, each with its command line;
+- the state and the processor time of each of their threads, where the system tells them;
+- the end of what the check printed.
+
+A part that cannot be read says so in one line. Taking the picture has a time limit of its own, and the check is ended even when the picture fails. The picture stays on the computer that ran the check: records name only its place and the seconds. It holds full command lines, so read it before you share it if your checks take a password or a key as an argument. It never lists environment variables.
 
 ## Git LFS content in run worktrees
 

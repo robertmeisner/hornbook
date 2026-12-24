@@ -1,5 +1,5 @@
-// DH-2328: once a UTC day one landing check records how much of each hb module the tests ran, and hb brief shows it.
-// The day marker uses an injected clock, the runner's choice is the pure coverageRun, the reporter gets a recorded
+// DH-2328: once a UTC week one landing check records how much of each hb module the tests ran, and hb brief shows it.
+// The week marker uses an injected clock, the runner's choice is the pure coverageRun, the reporter gets a recorded
 // test:coverage event, and the brief reads a saved summary in a disposable project: no test starts a whole suite.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,15 +21,18 @@ import { fixture } from './lane-fixture.mjs';
 process.env.HB_FETCH_WINDOW = '0';
 const archon = { runs: () => ({ runs: [] }), get: () => ({}) };
 
-test('only the first call of a UTC day asks for coverage, and the next day asks again', () => {
-  const project = fs.mkdtempSync(path.join(TEST_TMP, 'cov-day-'));
+test('only the first call of a UTC week asks for coverage, and the next week asks again', () => {
+  const project = fs.mkdtempSync(path.join(TEST_TMP, 'cov-week-'));
   const latest = path.join(statePath(project, 'integration', 'coverage'), 'latest.json');
-  const day = Date.parse('2026-12-17T00:00:01Z');
-  assert.deepEqual(coverageEnv(project, { now: day }), { HB_TEST_COVERAGE: latest });
-  assert.deepEqual(coverageEnv(project, { now: day + 20 * 3600e3 }), {});
-  assert.deepEqual(coverageEnv(project, { now: Date.parse('2026-12-18T00:00:00Z') }), { HB_TEST_COVERAGE: latest });
-  // The earlier day's marker is gone, so the folder holds one marker.
-  assert.deepEqual(fs.readdirSync(path.dirname(latest)), ['started-2026-12-18']);
+  const asks = (at) => coverageEnv(project, { now: Date.parse(at) });
+  assert.deepEqual(asks('2026-12-24T09:00:00Z'), { HB_TEST_COVERAGE: latest }, 'Thursday, the first call of its week');
+  assert.deepEqual(asks('2026-12-25T09:00:00Z'), {}, 'Friday');
+  assert.deepEqual(asks('2026-12-27T23:59:59Z'), {}, 'the last second of Sunday');
+  assert.deepEqual(asks('2026-12-28T00:00:00Z'), { HB_TEST_COVERAGE: latest }, 'Monday starts a new week');
+  assert.deepEqual(asks('2027-01-01T09:00:00Z'), {}, 'the same week in the new year');
+  assert.deepEqual(asks('2027-01-04T09:00:00Z'), { HB_TEST_COVERAGE: latest }, 'the next Monday');
+  // The earlier weeks' markers are gone, so the folder holds one marker.
+  assert.deepEqual(fs.readdirSync(path.dirname(latest)), ['started-2027-01-04']);
 });
 
 test('the runner collects coverage only for a whole-suite run that asks for it, on the disk root', () => {
@@ -106,11 +109,11 @@ test('hb brief shows a test coverage section only when a summary is saved', () =
 
 // The owner's rejection of 2026-12-18: the day's request went to a command that wrote no summary, the marker stayed and no
 // later landing check that day asked again. A landing check whose afterFix command never collected (a run of named changed
-// files) gives the day back; one whose coverage run collected keeps it spent, whether it passed or failed. Fixture evidence:
+// files) gives the week back; one whose coverage run collected keeps it spent, whether it passed or failed. Fixture evidence:
 // the afterFix command is a script that runs the runner's own coverageRun, coverageStart and coverageSettle, so it leaves
 // what test/run-suite.mjs leaves, with the reporter's summary written by hand and no suite started.
 const runner = pathToFileURL(path.join(import.meta.dirname, 'run-suite.mjs')).href;
-test('a landing check whose afterFix command never collected gives the day back; a collecting run keeps it, passed or failed', () => {
+test('a landing check whose afterFix command never collected gives the week back; a collecting run keeps it, passed or failed', () => {
   process.env.HB_HEAVY_CHECKS = '0';
   for (const mode of ['named', 'failed', 'passed']) {
     const p = fixture();
@@ -219,7 +222,7 @@ test('an interrupted child coverage write preserves other modules and a real tes
   assert.deepEqual(JSON.parse(summary).files.map(f => f.path).sort(), measured, log);
 });
 
-test('a completed collection without a coverage event still spends the day', () => {
+test('a completed collection without a coverage event still spends the week', () => {
   const home = fs.mkdtempSync(path.join(TEST_TMP, 'coverage-empty-'));
   const env = { HB_TEST_COVERAGE: path.join(home, 'latest.json') };
   const run = suite.coverageRun({ env, files: [], home });

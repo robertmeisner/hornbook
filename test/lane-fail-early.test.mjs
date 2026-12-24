@@ -137,8 +137,9 @@ test('the real runner drains a registered detached child before the first bisect
       await new Promise(resolve => {
         const ready = ${JSON.stringify(pid)};
         const watcher = fs.watch(${JSON.stringify(p.root)}, check);
+        const recheck = setInterval(check, 250); // Watches can miss a change.
         const deadline = setTimeout(done, 10000);
-        function done() { watcher.close(); clearTimeout(deadline); resolve(); }
+        function done() { watcher.close(); clearInterval(recheck); clearTimeout(deadline); resolve(); }
         function check() { if (fs.existsSync(ready) && fs.statSync(ready).size) done(); }
         check();
       });
@@ -216,14 +217,16 @@ test('SIGTERM stops the suite and the held live retry before its deadline', live
   let stderr = '';
   child.stderr.on('data', chunk => { stderr += chunk; });
   const watcher = fs.watch(cwd, checkReady);
+  const recheck = setInterval(checkReady, 250); // Watches can miss a change.
+  const stopLooking = () => { watcher.close(); clearInterval(recheck); };
   function checkReady() {
     if (!fs.statSync(path.join(cwd, 'ready'), { throwIfNoEntry: false })?.size) return;
-    watcher.close();
+    stopLooking();
     child.kill('SIGTERM');
   }
   checkReady();
   const [code] = await once(child, 'close');
-  watcher.close();
+  stopLooking();
   assert.equal(fs.existsSync(path.join(cwd, 'expired')), false, 'retry or suite had to expire before cancellation');
   assert.equal(code, 143, stderr);
   const state = JSON.parse(fs.readFileSync(handoff));

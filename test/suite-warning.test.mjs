@@ -20,6 +20,7 @@ function assertWarns(res) {
   assert.equal(out.hookEventName, 'PreToolUse');
   assert.match(out.additionalContext, /landing lane/);
   assert.match(out.additionalContext, /singleTest/);
+  assert.match(out.additionalContext, /`hb slot --short --`/);
 }
 function assertSilent(res) {
   assert.equal(res.status, 0, res.stderr);
@@ -29,6 +30,11 @@ function assertSilent(res) {
 test('a whole-suite command warns once and exits 0', () => {
   assertWarns(run('{"tool_input":{"command":"npm test"}}'));
   for (const command of ['  npm test  ', 'npm run test', 'pnpm test', 'yarn test', 'npx jest', 'npx vitest', 'npm test -- --silent']) assertWarns(call(command));
+});
+
+test('a whole-suite command behind hb slot warns too', () => {
+  for (const front of ['hb slot --short --', 'hb slot --', 'hb slot', 'node bin/hb.mjs slot  --short --']) assertWarns(call(`${front} npm test`));
+  assertSilent(call('hb slot --short -- npm test -- test/a.test.mjs'));
 });
 
 test('a named-file command, any other command and bad input print nothing and exit 0', () => {
@@ -52,6 +58,7 @@ test('a configured checks command warns too', () => {
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'checks-'));
   fs.writeFileSync(path.join(project, 'hornbook.json'), JSON.stringify({ checks: { test: 'cargo test' } }));
   assertWarns(call('cargo test', project));
+  assertWarns(call('hb slot -- cargo test', project));
   assertSilent(call('cargo test one', project));
 });
 

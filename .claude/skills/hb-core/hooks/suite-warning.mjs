@@ -7,6 +7,9 @@ import { dirname, join, resolve } from 'node:path';
 // The built-in whole-suite forms: the base command with nothing after it but options (no file argument).
 const BUILT_IN = /^(npm (run )?test|pnpm test|yarn test|npx (jest|vitest))( -\S*)*$/;
 
+// `hb slot` in front of a command (DH-2867) starts the same command.
+const SLOT = /^(node )?(\S*[\\/])?hb(\.mjs)?\s+slot(\s+--short)?(\s+--)?\s+/;
+
 // The nearest hornbook.json from the call's folder upward, or null.
 function manifest(dir) {
   for (let at = resolve(dir), up; ; at = up) {
@@ -19,12 +22,12 @@ try {
   const call = JSON.parse(readFileSync(0, 'utf8'));
   const command = call?.tool_input?.command;
   if (typeof command === 'string') {
-    const text = command.trim();
+    const text = command.trim().replace(SLOT, '');
     const m = manifest(typeof call.cwd === 'string' ? call.cwd : process.cwd());
     const configured = [m?.checkTiers?.full, m?.checks].flatMap((c) => (c && typeof c === 'object' ? Object.values(c) : []));
     if (BUILT_IN.test(text.replace(/\s+/g, ' ')) || configured.some((c) => typeof c === 'string' && c.trim() === text)) {
       const single = Array.isArray(m?.checkTiers?.singleTest) ? m.checkTiers.singleTest.join(' ').replace('{test}', '<file>') : 'npm test -- <file>';
-      const additionalContext = `hb: this starts the whole test suite. Only the landing lane runs the whole suite; a task's named test files are enough. Run them with the project's singleTest form (checkTiers.singleTest in hornbook.json): \`${single}\`. This is a warning only; the command runs.`;
+      const additionalContext = `hb: this starts the whole test suite. Only the landing lane runs the whole suite; a task's named test files are enough. Run them with the project's singleTest form (checkTiers.singleTest in hornbook.json): \`${single}\`, with \`hb slot --short --\` in front so that the run waits for a free place, unless the test command waits by itself. This is a warning only; the command runs.`;
       process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext } })}\n`);
     }
   }

@@ -1468,12 +1468,14 @@ export function closedLanes(project) {
 // When each closed lane landed (DH-1459): the delivery retrospective counts them as landed lanes.
 export const landedLaneTimes = (project) => closedLanes(project).filter((l) => l?.outcome === 'landed' && typeof l.closed === 'string').map((l) => l.closed);
 
+// The tasks one landed lane brought in: its landed steps and those it found already on the branch, without a given-up one.
+export function landedTasks(l) {
+  const given = new Set((l.givenUp ?? []).map((g) => g?.task));
+  return [...(l.steps ?? []).slice(0, l.landedSteps ?? l.steps?.length), ...(l.contained ?? [])].map((s) => s?.task).filter((t) => t && !given.has(t));
+}
+
 function laneLanded(project, state) {
-  const lanes = [...closedLanes(project).filter((l) => l?.outcome === 'landed'), ...(state?.recorded ? [state] : [])];
-  return new Set(lanes.flatMap((l) => {
-    const given = new Set((l.givenUp ?? []).map((g) => g.task));
-    return [...(l.steps ?? []).slice(0, l.landedSteps ?? l.steps?.length), ...(l.contained ?? [])].map((s) => s.task).filter((t) => !given.has(t));
-  }));
+  return new Set([...closedLanes(project).filter((l) => l?.outcome === 'landed'), ...(state?.recorded ? [state] : [])].flatMap(landedTasks));
 }
 
 // The conflicts hb pump repairs, read in every cycle (DH-1365, DH-1849): [{ task, at, landed?, files? }], the newest per task no older than windowMs,

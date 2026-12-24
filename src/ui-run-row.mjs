@@ -23,8 +23,8 @@ export const counts = (r) => Boolean(r?.active) && Number.isFinite(r.started) &&
 const LIVE = '<span class="live-dot" aria-hidden="true"></span>';
 
 // DH-1683: a thin bar of the time so far against the workflow's usual time, amber past it with by how much; none without
-// a usual time. Its accessible text and tooltip name the usual time.
-function usualBar(spent, usualMs) {
+// a usual time. Its accessible text and tooltip name the usual time. The landing page shows it for a running check too.
+export function usualBar(spent, usualMs) {
   if (!(usualMs > 0) || !Number.isFinite(spent)) return '';
   const label = `usual ${duration(usualMs)}`;
   const over = spent > usualMs ? `over usual by ${duration(spent - usualMs)}` : '';

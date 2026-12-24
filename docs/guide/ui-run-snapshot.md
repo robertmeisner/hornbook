@@ -83,7 +83,9 @@ and `status`. Identify an attempt by system, project, run and attempt together.
 A validated task ID such as `DH-1` and a recognized Hornbook workflow name
 may appear as `task` and `workflow`. No titles, commands or logs are included.
 
-The last verdict recorded with a time wins for each attempt. Recognized
+The last verdict recorded with a time wins for each attempt. An attempt somebody
+cancelled is reported as `cancelled` whatever its verdict, as the journal or its
+run record tells it. Recognized
 verdicts are `passed`, `blocked`, `failed`, `cancelled`, `continued`,
 `interrupted`, `launch-failed` and `paused`. For the latest launch without
 such a verdict, only a fresh owner database record matching the run and

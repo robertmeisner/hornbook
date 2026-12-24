@@ -26,7 +26,7 @@ The Cohort line above the tiles says which runs the numbers cover: it names one 
 
 ### The rule
 
-A cohort is the provider, model, model class and effort of every step of a run. Figures are reported per cohort and never pooled, so two models are never mixed by accident. The dashboard opens on the known setup with the most runs in the period, unless the address names another group with `?cohort=`. When no known setup ran it opens on Model setup unknown, and on the runs without model work only when nothing else ran. A group without a run count ran nothing in this period and is neither offered nor counted. Runs without a readable record are not counted at all. When nothing ran, the page says so in one line.
+A cohort is the provider, model, model class and effort of every step of a run. Figures are reported per cohort and never pooled, so two models are never mixed by accident. The dashboard opens on the known setup with the most runs in the period, unless the address names another group with `?cohort=`. When no known setup ran it opens on Model setup unknown, and on the runs without model work only when nothing else ran. A group without a run count ran nothing in this period and is neither offered nor counted. Runs without a readable record are not counted at all. When nothing ran, the page says so in one line. When runs are recorded but their records cannot be read on this computer, one line says that instead and links Workflows, and the panel that compares models is left out.
 
 A setup is unknown when a run names no release, when its release is no longer kept or its models cannot be read, when the profile it ran with is not recorded or the records conflict, or when a step ran another model or effort than its release sets. The figures of that group are real, but they can mix models.
 
@@ -52,11 +52,11 @@ Read the four `was` lines first. A worse word is a reason to look at the step ch
 
 ### What it shows
 
-One closed line under the tiles gives the number of builds of the shown group and period that did not pass at first, with up to three most frequent reasons and their number, such as checks failed (12). Open it to see the builds by reason, each linking to its run.
+One closed line under the tiles gives the number of builds of the shown group and period that did not pass at first, with up to three most frequent reasons and their number, such as checks failed (12), and the number of all others, so the numbers add up. Open it to see the builds by reason, each linking to its run.
 
 ### The rule
 
-These are the builds the First-pass build rate leaves out. A build that passed after a repair round is one of them. The reasons come from the run records of this checkout and appear a moment after the number. A build without a recorded reason is listed without one, and nothing is guessed; when the report counts builds without a readable record here, the fold says how many cannot be listed. Without any run records the number stands alone.
+These are the builds the First-pass build rate leaves out. A build that passed after a repair round is one of them, and a build somebody cancelled is named cancelled, as on Workflows. The reasons come from the run records of this checkout and appear a moment after the number. A build without a recorded reason is listed without one, and nothing is guessed; when the report counts builds without a readable record here, the fold says how many cannot be listed. Without any run records the number stands alone.
 
 ### How to use it
 

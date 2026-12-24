@@ -147,17 +147,17 @@ test('a task started on the reviewed branch of another task lists only what it r
     return [base, findings.filter((x) => x.kind === 'removed-test').map((x) => `${x.path} ${x.text}`)];
   };
   git('init', '-q', '-b', 'main');
-  const main = commit('base', { 'test/a.test.mjs': body('one', 'two', 'three'), 'test/m.test.mjs': body('kept', 'gone') });
+  const main = commit('base', { 'test/a.test.mjs': body('one', 'three'), 'test/f.test.mjs': body('stays', 'two'), 'test/m.test.mjs': body('kept', 'gone') });
   git('update-ref', 'refs/remotes/origin/main', main);
   git('checkout', '-q', '-b', 'second');
-  const start = commit('the first task removes a test', { 'test/a.test.mjs': body('one', 'three') });
+  const start = commit('the first task removes a test', { 'test/f.test.mjs': body('stays') });
   commit('the second task removes another', { 'test/a.test.mjs': body('one') });
   assert.deepEqual(listed(start), [start, ["test/a.test.mjs test('three', () => {"]]);
 
   // The first task lands squashed after a removal on the integration branch, which then comes into the second task.
   git('checkout', '-q', 'main');
   commit('main removes a test', { 'test/m.test.mjs': body('kept') });
-  const squashed = commit('the first task, squashed', { 'test/a.test.mjs': body('one', 'three') });
+  const squashed = commit('the first task, squashed', { 'test/f.test.mjs': body('stays') });
   git('update-ref', 'refs/remotes/origin/main', squashed);
   git('checkout', '-q', 'second');
   git('merge', '-q', '--no-edit', 'main');

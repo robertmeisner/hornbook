@@ -4,7 +4,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isTestPath } from './test-changes.mjs';
+import { isTestPath, ownBase } from './test-changes.mjs';
 
 // `isTestPath` goes by folder or name, so it also matches texts and data such as specs/plan.md; these alone need no record.
 const TEXT = /\.(md|mdx|markdown|txt|rst|adoc|csv|tsv|json|jsonl|ya?ml|toml|xml)$/i;
@@ -56,10 +56,10 @@ function recordFault(file, claimBaseline, integrationRef) {
   return fault;
 }
 
-// The refusal for a build whose own change (merge base with the integration branch to HEAD) touches test code without a
+// The refusal for a build whose own change (from ownBase to HEAD) touches test code without a
 // usable record; null when the build may go on.
 export function reproductionFault(outDir, claimBaseline, integrationRef) {
-  const own = changed(mergeBase('HEAD', integrationRef), 'HEAD');
+  const own = changed(ownBase(git, mergeBase('HEAD', integrationRef), claimBaseline), 'HEAD');
   if (!own?.some((p) => isTestPath(p) && !TEXT.test(p))) return null;
   const fault = recordFault(path.join(outDir, 'reproduction.json'), claimBaseline, integrationRef);
   return fault && `this change touches test code and reproduction.json ${fault}. ${WAY_OUT}`;

@@ -593,7 +593,7 @@ test('the review range of a task started on another task begins at its start com
   const file = path.join(project, '.harness/stub.json');
   const stub = JSON.parse(fs.readFileSync(file, 'utf8'));
   const message = (startedOn) => {
-    stub.status = { ...stub.status, batchBaseline: b, claim: { ...stub.status.claim, baseline: b }, startedOn };
+    Object.assign(stub.show.derived, { batchBaseline: b, claim: { ...stub.show.derived.claim, baseline: b }, startedOn });
     fs.writeFileSync(file, JSON.stringify(stub));
     return stale(project).message;
   };

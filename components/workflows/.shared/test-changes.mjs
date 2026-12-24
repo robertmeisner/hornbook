@@ -81,9 +81,16 @@ export function testChanges(diff) {
   return out;
 }
 
+// Where the run's own change begins: at its claim baseline while the merge base is a true ancestor of it, which only a
+// task claimed on another task's reviewed branch has (hb task claim --on, DH-2850), and otherwise at the merge base. The
+// same rule as `ownBase` in the ledger's state.mjs. `git` returns a spawnSync result.
+export function ownBase(git, mergeBase, claimBaseline) {
+  return mergeBase && claimBaseline && claimBaseline !== mergeBase && git('merge-base', '--is-ancestor', mergeBase, claimBaseline).status === 0 ? claimBaseline : mergeBase;
+}
+
 // node test-changes.mjs <artifacts dir>: writes test-changes.json there for the range the review reads, the merge base of
-// HEAD and origin/$HB_INTEGRATION_BRANCH (or $HB_WORKFLOW_REFS/$HB_INTEGRATION_BRANCH on a private route) to HEAD, and
-// prints one line for each finding.
+// HEAD and origin/$HB_INTEGRATION_BRANCH (or $HB_WORKFLOW_REFS/$HB_INTEGRATION_BRANCH on a private route) to HEAD, or
+// from the claim baseline provenance.json names where ownBase says so, and prints one line for each finding.
 function main(outDir) {
   if (!outDir) { console.error('usage: node test-changes.mjs <artifacts dir>'); process.exit(2); }
   const git = (...args) => spawnSync('git', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, windowsHide: true });
@@ -93,11 +100,14 @@ function main(outDir) {
   // A private workflow route's run reads its integration branch under HB_WORKFLOW_REFS (DH-1074).
   const refs = process.env.HB_WORKFLOW_REFS;
   const base = integration ? git('merge-base', 'HEAD', refs ? `${refs}/${integration}` : `origin/${integration}`) : null;
+  let claimBaseline;
+  try { claimBaseline = JSON.parse(fs.readFileSync(path.join(outDir, 'provenance.json'), 'utf8')).claimBaseline; } catch { /* no record: the merge base */ }
+  const own = base?.status === 0 ? ownBase(git, base.stdout.trim(), claimBaseline) : null;
   const head = git('rev-parse', 'HEAD');
-  const diff = base?.status === 0 ? git('diff', '--no-color', '--no-ext-diff', '-M', '-U0', base.stdout.trim(), 'HEAD') : null;
+  const diff = own ? git('diff', '--no-color', '--no-ext-diff', '-M', '-U0', own, 'HEAD') : null;
   if (diff?.status !== 0 || head.status !== 0) return console.log(`test changes: not read (${!integration ? 'HB_INTEGRATION_BRANCH is not set' : (base.status !== 0 ? base : diff).stderr.trim().split('\n')[0] || 'git failed'}); the reviewer reads the test diff unaided`);
   const findings = testChanges(diff.stdout);
-  fs.writeFileSync(file, `${JSON.stringify({ v: 1, base: base.stdout.trim(), head: head.stdout.trim(), findings }, null, 2)}\n`);
+  fs.writeFileSync(file, `${JSON.stringify({ v: 1, base: own, head: head.stdout.trim(), findings }, null, 2)}\n`);
   console.log(`test changes: ${findings.length ? `${findings.length} to justify or repair, in ${file}` : 'nothing removed from the tests'}`);
   for (const x of findings) console.log(`${x.id} ${x.kind} ${x.path}:${x.line} ${x.text}`);
 }

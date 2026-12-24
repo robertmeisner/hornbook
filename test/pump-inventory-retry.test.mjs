@@ -8,14 +8,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { pumpCycle, pumpStartResult } from '../src/pump.mjs';
-import { taskLaunchInventory } from '../src/task-launch.mjs';
+import { inventoryRefusal, taskLaunchInventory } from '../src/task-launch.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 
 const NOW = Date.parse('2026-12-15T12:00:00Z');
 const ACTOR = 'claude:coordinator';
 const NEEDS = 'NEEDS COORDINATOR: ';
 const REFUSAL = 'cannot establish complete Archon run inventory; nothing launched';
-const HINT = `${REFUSAL}; Archon does not list this project yet; any first run registers it, for a task still being refined: hb run hornbook-groom --task DH-1`;
+const HINT = inventoryRefusal({ scopeFallback: true }, 'DH-1');
 const refused = (text = REFUSAL) => pumpStartResult({ ok: false, status: 1, stdout: '', stderr: `hb: ${text}\nRun hb brief to see the current claims, runs and next steps.\n` });
 const startedRun = (task) => pumpStartResult({ ok: true, status: 0, stderr: '', stdout: JSON.stringify({ run: `run-${task}` }) });
 

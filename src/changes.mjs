@@ -228,6 +228,8 @@ export const countLine = (c) => `${c.n} policy rules, skills, workflow files, ho
 
 export const READ_NOW = 'read each of these in full now, before your next write';
 export const CAP = 15000;
+// hb start stays below this as a whole: Claude Code's shell tool shows an agent only the first 2 KB of a longer output.
+export const OUTPUT_LIMIT = 30000;
 
 // The screen after the role card: the changed text (within the cap, a file whole or not at all, in order), then the
 // reading list: what was not printed in full, for a coordinator the workflows and the guide skill, the required skills,

@@ -1,6 +1,6 @@
 ---
 name: hb-guide
-description: How to work in a dev-harness project. Covers task delivery, release, workflows, checks, commands, roles and recovery. Load before work and after a refusal or blocked run.
+description: This project uses Hornbook (hb), and work goes through hb and the installed workflows. Covers task delivery, release, workflows, checks, commands, roles and recovery. Load before work and after a refusal or blocked run.
 ---
 
 # Working in a dev-harness project

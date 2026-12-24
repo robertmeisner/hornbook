@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
 import { OFFLINE_COMPONENTS } from './offline-components.mjs';
-import { setupSandbox, cleanupSandbox } from '../src/trial-sandbox.mjs';
+import { setupSandbox, cleanupSandbox, sameRelease } from '../src/trial-sandbox.mjs';
 import { statePath } from '../src/names.mjs';
 
 // A complete offline project: local policy and backlog components and no remote pins, so a build never reaches the network.
@@ -49,7 +49,7 @@ async function externalCandidate(inputs, { checks } = {}) {
 function taskJson(project, env, ...args) {
   return JSON.parse(execFileSync(process.execPath, [statePath(project, 'bin/task.mjs'), ...args, '--json'], { cwd: project, env, encoding: 'utf8', windowsHide: true }));
 }
-
+const delegations = (sandbox, id) => taskJson(sandbox.project, sandbox.env, 'history', '--task', id).history.filter((row) => row.type === 'delegation').length;
 
 test('setup fails closed and removes its partial root', async () => {
   const tempRoot = await fs.mkdtemp(path.join(TEST_TMP, 'sandboxes-'));
@@ -138,8 +138,11 @@ test('setup refuses a candidate without its original project manifest', async ()
 test('external candidate uses the matching source manifest and lock', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'external-'));
   const { source, candidate, version } = await externalCandidate(inputs, { checks: { first: 'one', second: 'two' } });
-  const fixture = path.resolve('fixtures/shop-api');
-  const args = () => ({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs });
+  // The fixture brings its own workflow models, which must not reach the trial project.
+  const fixture = path.join(inputs, 'fixture');
+  await fs.cp(path.resolve('fixtures/shop-api'), fixture, { recursive: true });
+  await fs.writeFile(path.join(fixture, 'workflow-models.yaml'), 'default: codex/fixture high\n');
+  const args = { candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs };
 
   // Equivalent manifest keys in another order still permit setup.
   const manifestFile = path.join(source, 'hornbook.json');
@@ -148,7 +151,8 @@ test('external candidate uses the matching source manifest and lock', async () =
     .map(([key, value]) => [key, key === 'checks' ? { second: value.second, first: value.first } : value]));
   await fs.writeFile(manifestFile, JSON.stringify(reordered));
 
-  const sandbox = await setupSandbox(args());
+  const guideFile = path.join(candidate, 'skills/hb-guide/guide.md');
+  const sandbox = await setupSandbox(args);
   try {
     assert.notEqual(sandbox.parent.id, sandbox.derived.id);
     assert.equal(sandbox.parent.id, `shop-${version}`);
@@ -159,37 +163,46 @@ test('external candidate uses the matching source manifest and lock', async () =
     assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/hornbook/planted-gate/planted-gate.yaml'), 'utf8'), /^provider: codex$/m);
     assert.equal(taskJson(sandbox.project, sandbox.env, 'status', 'SHOP-1').stage, 'READY');
     for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.ok(sandbox.env[key].startsWith(sandbox.root + path.sep));
+    await assert.rejects(fs.access(path.join(sandbox.project, 'workflow-models.yaml')), { code: 'ENOENT' });
+    const derived = JSON.parse(await fs.readFile(path.join(sandbox.project, '.hornbook/releases', sandbox.derived.id, 'release.json'), 'utf8'));
+    assert.notEqual(derived.archon.modelSource, 'workflow-models.yaml');
+
+    // A second trial beside the first, refused after its rebuild: it had a folder of its own and removed only that one.
+    const guide = await fs.readFile(guideFile);
+    await fs.writeFile(guideFile, 'changed guide content');
+    await assert.rejects(setupSandbox(args), /scratch rebuild metadata or lock mismatch/);
+    await fs.writeFile(guideFile, guide);
+    const left = (await fs.readdir(inputs)).filter((name) => name.startsWith('hb-trial-'));
+    assert.deepEqual(left, [path.basename(sandbox.root)], 'the first trial stands alone');
+    for (const dir of [sandbox.project, sandbox.origin, sandbox.env.HOME, sandbox.env.HB_HOME, sandbox.env.ARCHON_HOME]) await fs.access(dir);
   } finally { await cleanupSandbox(sandbox); }
   await assert.rejects(fs.access(sandbox.root), { code: 'ENOENT' });
 
-  const guideFile = path.join(candidate, 'skills/hb-guide/guide.md');
-  const originalGuide = await fs.readFile(guideFile);
-  await fs.writeFile(guideFile, 'changed guide content');
-  await assert.rejects(setupSandbox(args()), /scratch rebuild metadata or lock mismatch/);
-  await fs.writeFile(guideFile, originalGuide);
-  const extraGuide = path.join(candidate, 'skills/hb-guide/extra.md');
-  await fs.writeFile(extraGuide, 'extra guide content');
-  await assert.rejects(setupSandbox(args()), /scratch rebuild metadata or lock mismatch/);
-  await fs.rm(extraGuide);
-  await fs.rm(guideFile);
-  await assert.rejects(setupSandbox(args()), /scratch rebuild metadata or lock mismatch/);
-  await fs.writeFile(guideFile, originalGuide);
-  const releaseFile = path.join(candidate, 'release.json');
-  const release = JSON.parse(await fs.readFile(releaseFile, 'utf8'));
-  release.tools.unhashed = { bin: 'changed' };
-  await fs.writeFile(releaseFile, JSON.stringify(release));
-  await assert.rejects(setupSandbox(args()), /scratch rebuild metadata or lock mismatch/);
-  delete release.tools.unhashed;
-  await fs.writeFile(releaseFile, JSON.stringify(release));
-  await fs.writeFile(manifestFile, JSON.stringify({ ...reordered, checks: { ...reordered.checks, first: 'changed' } }));
-  await assert.rejects(setupSandbox(args()), /scratch rebuild metadata or lock mismatch/);
-  await fs.writeFile(manifestFile, JSON.stringify(reordered));
+  // The comparison every set-up asks after its rebuild, on a copy of the candidate: one difference at a time.
+  const release = JSON.parse(await fs.readFile(path.join(candidate, 'release.json'), 'utf8'));
   const lockFile = path.join(source, 'hornbook.lock.json');
   const lock = JSON.parse(await fs.readFile(lockFile, 'utf8'));
-  lock.name = 'different';
-  await fs.writeFile(lockFile, JSON.stringify(lock));
-  await assert.rejects(setupSandbox(args()), /source checkout lock mismatch/);
-  assert.deepEqual((await fs.readdir(inputs)).sort(), ['external-release', 'source']);
+  const rebuilt = path.join(inputs, 'rebuilt');
+  await fs.cp(candidate, rebuilt, { recursive: true });
+  const same = (other = {}) => sameRelease(rebuilt, { candidate, release, lock, ...other });
+  assert.equal(await same(), true, 'an equal rebuild');
+  const extraGuide = path.join(candidate, 'skills/hb-guide/extra.md');
+  await fs.writeFile(extraGuide, 'extra guide content');
+  assert.equal(await same(), false, 'a guide file more');
+  await fs.rm(extraGuide);
+  await fs.rm(guideFile);
+  assert.equal(await same(), false, 'a guide file less');
+  await fs.cp(path.join(rebuilt, 'skills/hb-guide/guide.md'), guideFile);
+  assert.equal(await same({ release: { ...release, tools: { ...release.tools, unhashed: { bin: 'changed' } } } }), false, 'other metadata');
+  assert.equal(await same({ lock: { ...lock, name: 'different' } }), false, 'another lock');
+  assert.equal(await same(), true, 'the candidate as it was');
+
+  await fs.writeFile(manifestFile, JSON.stringify({ ...reordered, checks: { ...reordered.checks, first: 'changed' } }));
+  await assert.rejects(setupSandbox(args), /scratch rebuild metadata or lock mismatch/);
+  await fs.writeFile(manifestFile, JSON.stringify(reordered));
+  await fs.writeFile(lockFile, JSON.stringify({ ...lock, name: 'different' }));
+  await assert.rejects(setupSandbox(args), /source checkout lock mismatch/);
+  assert.deepEqual((await fs.readdir(inputs)).sort(), ['external-release', 'fixture', 'rebuilt', 'source']);
 });
 
 test('setup rejects a changed inherited local component', async () => {
@@ -221,7 +234,7 @@ test('cleanup refuses a filesystem root', async () => {
   await assert.rejects(cleanupSandbox({ root: path.parse(path.resolve('.')).root }), /filesystem root/);
 });
 
-test('setup rejects an unknown fixture scenario before an arm can start', async () => {
+test('setup rejects an unknown fixture scenario or a missing tasks.json before the rebuild, and removes its partial root', async () => {
   const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'scenario-'));
   const project = path.join(inputs, 'project');
   const candidate = statePath(project, 'build', 'shop-1.0.0');
@@ -235,8 +248,11 @@ test('setup rejects an unknown fixture scenario before an arm can start', async 
   await fs.writeFile(path.join(project, 'harness.lock.json'), JSON.stringify(lock));
   await fs.writeFile(path.join(candidate, 'harness.lock.json'), JSON.stringify(lock));
   await fs.writeFile(path.join(candidate, 'release.json'), JSON.stringify(release));
-  await fs.writeFile(path.join(inputs, 'scenarios.json'), JSON.stringify({ version: 3, scenarios: [] }));
-  await assert.rejects(setupSandbox({ candidate, source: path.resolve('.'), fixture: inputs, scenario: 'missing', arm: 'codex', tempRoot: inputs }), /unknown scenario or arm/);
+  await fs.writeFile(path.join(inputs, 'scenarios.json'), JSON.stringify({ version: 3, scenarios: [{ id: 'deliver', actors: { codex: 'codex:shop-arm' } }] }));
+  const args = { candidate, source: path.resolve('.'), fixture: inputs, scenario: 'deliver', arm: 'codex', tempRoot: inputs };
+  await assert.rejects(setupSandbox({ ...args, scenario: 'missing' }), /unknown scenario or arm/);
+  // This candidate is no real build, so a set-up that rebuilt it first would report the rebuild instead.
+  await assert.rejects(setupSandbox(args), (error) => error.message.includes(`fixture tasks.json is missing: ${path.join(inputs, 'tasks.json')}`));
   assert.deepEqual((await fs.readdir(inputs)).sort(), ['project', 'scenarios.json']);
 });
 
@@ -371,7 +387,7 @@ test('absolute inherited manifest is rebuilt within the isolated sandbox', async
   await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({ extends: base }));
   const { buildRelease } = await import('../src/build.mjs');
   const candidate = (await buildRelease(project)).dir;
-  const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'deliver', arm: 'codex', tempRoot: inputs });
+  const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'workflow', arm: 'claude', tempRoot: inputs });
   try {
     assert.notEqual(sandbox.parent.id, sandbox.derived.id);
     // The derived project's manifest chain, including the inherited layer, resolves inside the isolated root.
@@ -385,24 +401,13 @@ test('absolute inherited manifest is rebuilt within the isolated sandbox', async
     const { loadManifest } = await import('../src/manifest.mjs');
     const policy = loadManifest(sandbox.project).components.policy.source;
     assert.ok(path.resolve(policy.baseDir, policy.path).startsWith(sandbox.root + path.sep));
-    assert.equal(taskJson(sandbox.project, sandbox.env, 'status', 'SHOP-1').stage, 'READY');
+    assert.match(await fs.readFile(path.join(sandbox.project, '.archon/workflows/hornbook/planted-gate/planted-gate.yaml'), 'utf8'), /^provider: claude$/m);
+    assert.equal(taskJson(sandbox.project, sandbox.env, 'status', 'SHOP-4').stage, 'READY');
+    assert.equal(delegations(sandbox, 'SHOP-4'), 1);
+    assert.equal(delegations(sandbox, 'SHOP-1'), 0);
   } finally { await cleanupSandbox(sandbox); }
   await assert.rejects(fs.access(sandbox.root), { code: 'ENOENT' });
   assert.deepEqual((await fs.readdir(inputs)).sort(), ['base', 'project']);
-});
-
-test('setup reports a missing fixture tasks.json and removes its partial root', async () => {
-  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'missing-tasks-'));
-  const { source, candidate } = await externalCandidate(inputs);
-  const fixture = path.join(inputs, 'fixture');
-  await fs.cp(path.resolve('fixtures/shop-api'), fixture, { recursive: true });
-  const missing = path.join(fixture, 'tasks.json');
-  await fs.rm(missing);
-  await assert.rejects(
-    setupSandbox({ candidate, source, fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs }),
-    error => error.message.includes(missing) && /tasks\.json/.test(error.message),
-  );
-  assert.deepEqual((await fs.readdir(inputs)).sort(), ['external-release', 'fixture', 'source']);
 });
 
 test('setup rebuilds a candidate whose local component is an absolute path inside the builder checkout', async () => {
@@ -422,9 +427,13 @@ test('setup rebuilds a candidate whose local component is an absolute path insid
   }));
   const { buildRelease } = await import('../src/build.mjs');
   const candidate = (await buildRelease(project)).dir;
-  const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'deliver', arm: 'codex', tempRoot: inputs });
+  const sandbox = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'gap', arm: 'codex', tempRoot: inputs });
   try {
     assert.notEqual(sandbox.parent.id, sandbox.derived.id);
+    assert.equal(taskJson(sandbox.project, sandbox.env, 'status', 'SHOP-5').stage, 'READY');
+    // The gap scenario seeds SHOP-1 to SHOP-3 and SHOP-5 (src/trial-sandbox.mjs); SHOP-4 is not a task there.
+    assert.throws(() => delegations(sandbox, 'SHOP-4'), /no task SHOP-4/);
+    assert.equal(delegations(sandbox, 'SHOP-5'), 1);
   } finally { await cleanupSandbox(sandbox); }
 });
 
@@ -486,40 +495,6 @@ test('setup creates and seeds a disposable trial project', async () => {
     }
     assert.equal(task('next', '--parallel', '1', '--as', 'codex:shop-arm').tasks[0].id, 'SHOP-1');
     for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.ok(sandbox.env[key].startsWith(sandbox.root + path.sep));
-    const other = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'workflow', arm: 'claude', tempRoot: inputs });
-    try {
-      assert.match(await fs.readFile(path.join(other.project, '.archon/workflows/hornbook/planted-gate/planted-gate.yaml'), 'utf8'), /^provider: claude$/m);
-      assert.notEqual(other.root, sandbox.root);
-      assert.notEqual(other.origin, sandbox.origin);
-      for (const key of ['HOME', 'HB_HOME', 'ARCHON_HOME']) assert.notEqual(other.env[key], sandbox.env[key]);
-      const otherTask = (...args) => JSON.parse(execFileSync(process.execPath, [statePath(other.project, 'bin/task.mjs'), ...args, '--json'], { cwd: other.project, env: other.env, encoding: 'utf8', windowsHide: true }));
-      assert.equal(otherTask('status', 'SHOP-4').stage, 'READY');
-      assert.equal(otherTask('history', '--task', 'SHOP-4').history.filter(row => row.type === 'delegation').length, 1);
-      assert.equal(otherTask('history', '--task', 'SHOP-1').history.filter(row => row.type === 'delegation').length, 0);
-    } finally { await cleanupSandbox(other); }
-    const gap = await setupSandbox({ candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'gap', arm: 'codex', tempRoot: inputs });
-    try {
-      const gapTask = (...args) => JSON.parse(execFileSync(process.execPath, [statePath(gap.project, 'bin/task.mjs'), ...args, '--json'], { cwd: gap.project, env: gap.env, encoding: 'utf8', windowsHide: true }));
-      assert.equal(gapTask('status', 'SHOP-5').stage, 'READY');
-      // The gap scenario seeds SHOP-1 to SHOP-3 and SHOP-5 (src/trial-sandbox.mjs); SHOP-4 is not a task there.
-      assert.throws(() => gapTask('history', '--task', 'SHOP-4'), /no task SHOP-4/);
-      assert.equal(gapTask('history', '--task', 'SHOP-5').history.filter(row => row.type === 'delegation').length, 1);
-    } finally { await cleanupSandbox(gap); }
-    await fs.rm(path.join(project, 'workflow-models.yaml'));
-    const manifest = JSON.parse(await fs.readFile(path.join(project, 'harness.json'), 'utf8'));
-    manifest.version = '1.0.1';
-    await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify(manifest));
-    const unmappedCandidate = (await buildRelease(project)).dir;
-    const fixture = path.join(inputs, 'fixture');
-    await fs.cp(path.resolve('fixtures/shop-api'), fixture, { recursive: true });
-    await fs.writeFile(path.join(fixture, 'workflow-models.yaml'), 'default: codex/fixture high\n');
-    const unmapped = await setupSandbox({ candidate: unmappedCandidate, source: path.resolve('.'), fixture, scenario: 'deliver', arm: 'codex', tempRoot: inputs });
-    try {
-      await assert.rejects(fs.access(path.join(unmapped.project, 'workflow-models.yaml')), { code: 'ENOENT' });
-      const release = JSON.parse(await fs.readFile(path.join(unmapped.project, '.hornbook', 'releases', unmapped.derived.id, 'release.json'), 'utf8'));
-      assert.notEqual(release.archon.modelSource, "workflow-models.yaml");
-    } finally { await cleanupSandbox(unmapped); }
-
   } finally { await cleanupSandbox(sandbox); }
 });
 

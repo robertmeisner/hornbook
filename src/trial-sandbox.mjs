@@ -77,6 +77,26 @@ async function verifyRemotePins(manifest, lock, env) {
   }
 }
 
+// Whether the scratch rebuild in `dir` is the candidate again: the same files, guide, lock and release record. The guide's
+// project checks may be listed in another order. Exported so a test can compare many differences without a build for each.
+export async function sameRelease(dir, { candidate, release, lock }) {
+  const rebuilt = JSON.parse(await fs.readFile(path.join(dir, 'release.json'), 'utf8'));
+  const rebuiltLock = JSON.parse(await fs.readFile(path.join(dir, RELEASE_LOCK), 'utf8'));
+  const builtInGuide = rebuilt.skills?.['hb-guide'] && !rebuilt.skills['hb-guide'].component;
+  const files = walk(dir).filter(f => f !== 'release.json' && f !== RELEASE_LOCK && !isLicenceFile(f) && !(builtInGuide && f.startsWith(GUIDE_DIR)));
+  const guide = path.join(GUIDE_DIR, 'SKILL.md');
+  const normalizeGuide = text => text.replace(/(### Project checks\n\n)([\s\S]*?)(\n### Backlog and task roles)/, (_, before, checks, after) => before + checks.trimEnd().split('\n').sort().join('\n') + '\n' + after);
+  let guideMatches = true;
+  if (builtInGuide) {
+    const rebuiltGuide = path.join(dir, GUIDE_DIR), candidateGuide = path.join(candidate, GUIDE_DIR);
+    const rebuiltFiles = walk(rebuiltGuide, new Set()), candidateFiles = walk(candidateGuide, new Set());
+    guideMatches = isDeepStrictEqual(rebuiltFiles, candidateFiles) && rebuiltFiles.includes('SKILL.md') &&
+      treeHash(rebuiltGuide, rebuiltFiles.filter(f => f !== 'SKILL.md')) === treeHash(candidateGuide, candidateFiles.filter(f => f !== 'SKILL.md')) &&
+      normalizeGuide(await fs.readFile(path.join(dir, guide), 'utf8')) === normalizeGuide(await fs.readFile(path.join(candidate, guide), 'utf8'));
+  }
+  return guideMatches && treeHash(dir, files) === rebuilt.content && isDeepStrictEqual(rebuiltLock, lock) && isDeepStrictEqual(rebuilt, release);
+}
+
 async function rebuildCandidate({ root, source, parentProject, candidate, manifest, release, lock, env }) {
   const mirror = path.join(root, 'scratch');
   const mapped = file => path.join(mirror, path.resolve(file).slice(path.parse(path.resolve(file)).root.length));
@@ -146,21 +166,7 @@ async function rebuildCandidate({ root, source, parentProject, candidate, manife
   try {
     result = JSON.parse((await execFileAsync(process.execPath, ['--input-type=module', '-e', script, project, output], { env, ...startEnv(env) })).stdout);
   } catch (error) { throw new Error(`sandbox: candidate scratch rebuild failed: ${error.message}`, { cause: error }); }
-  const rebuilt = JSON.parse(await fs.readFile(path.join(result.dir, 'release.json'), 'utf8'));
-  const rebuiltLock = JSON.parse(await fs.readFile(path.join(result.dir, RELEASE_LOCK), 'utf8'));
-  const builtInGuide = rebuilt.skills?.['hb-guide'] && !rebuilt.skills['hb-guide'].component;
-  const files = walk(result.dir).filter(f => f !== 'release.json' && f !== RELEASE_LOCK && !isLicenceFile(f) && !(builtInGuide && f.startsWith(GUIDE_DIR)));
-  const guide = path.join(GUIDE_DIR, 'SKILL.md');
-  const normalizeGuide = text => text.replace(/(### Project checks\n\n)([\s\S]*?)(\n### Backlog and task roles)/, (_, before, checks, after) => before + checks.trimEnd().split('\n').sort().join('\n') + '\n' + after);
-  let guideMatches = true;
-  if (builtInGuide) {
-    const rebuiltGuide = path.join(result.dir, GUIDE_DIR), candidateGuide = path.join(candidate, GUIDE_DIR);
-    const rebuiltFiles = walk(rebuiltGuide, new Set()), candidateFiles = walk(candidateGuide, new Set());
-    guideMatches = isDeepStrictEqual(rebuiltFiles, candidateFiles) && rebuiltFiles.includes('SKILL.md') &&
-      treeHash(rebuiltGuide, rebuiltFiles.filter(f => f !== 'SKILL.md')) === treeHash(candidateGuide, candidateFiles.filter(f => f !== 'SKILL.md')) &&
-      normalizeGuide(await fs.readFile(path.join(result.dir, guide), 'utf8')) === normalizeGuide(await fs.readFile(path.join(candidate, guide), 'utf8'));
-  }
-  if (!guideMatches || treeHash(result.dir, files) !== rebuilt.content || !isDeepStrictEqual(rebuiltLock, lock) || !isDeepStrictEqual(rebuilt, release)) {
+  if (!await sameRelease(result.dir, { candidate, release, lock })) {
     throw new Error('sandbox: candidate scratch rebuild metadata or lock mismatch');
   }
   return project;
@@ -353,10 +359,11 @@ export async function setupSandbox({ candidate, source, fixture, scenario, arm, 
     if (!selected || !['claude', 'codex'].includes(arm) || selected.actors?.[arm] !== `${arm}:shop-arm`) {
       throw new Error('sandbox: unknown scenario or arm');
     }
-    const scratch = await rebuildCandidate({ root, source, parentProject, candidate, manifest, release, lock, env });
+    // Before the rebuild, which takes seconds.
     const tasksFile = path.join(fixture, 'tasks.json');
     try { await fs.access(tasksFile); }
     catch (error) { throw new Error(`sandbox: fixture tasks.json is missing: ${tasksFile}`, { cause: error }); }
+    const scratch = await rebuildCandidate({ root, source, parentProject, candidate, manifest, release, lock, env });
     const prepared = await prepareProject({ root, source, fixture, manifest, lock, parentProject: scratch, env, arm, selected });
     return { root, ...prepared, env, parent: { id: release.id, content: release.content, builder: release.builder } }; 
   } catch (error) {

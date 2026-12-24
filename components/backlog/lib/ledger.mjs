@@ -931,7 +931,7 @@ export function assertNotElsewhere(repo, route = originRoute) {
   const lines = ok ? out.split(/\r?\n/) : [];
   const dir = lines.map((line, i) => (line === `branch refs/heads/${route.branch}` ? lines.slice(0, i).findLast((l) => l.startsWith('worktree '))?.slice(9) : null))
     .find((d) => d && path.basename(d) === 'backlog' && fs.existsSync(path.join(d, '.git')));
-  if (dir) throw new Error(`no backlog/ checkout here: this project's task files are in "${dir}", because only one of its worktrees can hold them; edit them there, and from here add --project "${path.dirname(dir)}" to the hb command`);
+  if (dir) throw new Error(`no backlog/ checkout here: this project's task files are in "${dir}", because only one of its worktrees can hold them; edit them there, and from here add --project "${path.dirname(dir)}" to the hb command, or change parts of one card from here with hb task edit <id> --file changes.json --as <actor>`);
 }
 
 export function assertCheckoutFree(repo, route = originRoute) {

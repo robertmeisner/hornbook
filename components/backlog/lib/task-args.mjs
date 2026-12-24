@@ -44,7 +44,7 @@ const READS = {
   // editing
   new: [ANY, 'batch sourceTask priority po owner coordinator implementer description ordinal channel'], split: [1, 'run'],
   improvement: [0, 'title body cause run sourceTask judge'], intake: [0, 'events'], lesson: [ANY, 'task sourceTask answers'],
-  answer: [1, `question decision ${DECIDED}`], 'goal-fit': [ANY, ''], fixes: [ANY, ''], save: [1, 'channel'], paths: [ANY, ''], 'path-ownership': [ANY, ''],
+  answer: [1, `question decision ${DECIDED}`], 'goal-fit': [ANY, ''], fixes: [ANY, ''], save: [1, 'channel'], edit: [1, 'file expectVersion'], paths: [ANY, ''], 'path-ownership': [ANY, ''],
   // grooming and review
   record: [2, 'file example role'], 'record-batch': [0, 'file'], findings: [1, 'subject'], 'jev-check': [1, 'for subject image'],
   adjudicate: [1, 'run subject proposal digest artifacts'], 'fast-lane': [1, 'full attest'], 'fast-lane-diff': [1, 'attest digest reason'],
@@ -96,7 +96,7 @@ export function checkTaskArgs(opts) {
 
 const LEDGER_WRITES = new Set([
   'accept', 'adjudicate', 'answer', 'appoint-coordinator', 'backfill-acceptance', 'claim', 'close', 'confirm-recheck',
-  'delegate', 'direct', 'fast-lane', 'fixes', 'goal-fit', 'handover', 'heartbeat', 'improvement', 'intake', 'interpret',
+  'delegate', 'direct', 'edit', 'fast-lane', 'fixes', 'goal-fit', 'handover', 'heartbeat', 'improvement', 'intake', 'interpret',
   'landed', 'lesson', 'migrate', 'new', 'override', 'paths', 'pause', 'ready', 'record-batch', 'reject',
   'release', 'reopen', 'resume', 'role-default', 'save', 'scope-change', 'set', 'split',
 ]);

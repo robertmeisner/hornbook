@@ -44,8 +44,8 @@ const fixed = commit(red, 'src/a.mjs');
 const both = commit(claim, 'test/a.test.mjs', 'src/a.mjs');
 // The integration branch moves on, with a test of its own, and comes into the task branch after the claim.
 const integration = commit(claim, 'src/b.mjs', 'test/b.test.mjs');
-commit(claim, 'src/c.mjs');
-git('merge', '-q', '--no-edit', integration);
+git('checkout', '-q', '--detach', claim);
+git('merge', '-q', '--no-ff', '--no-edit', integration);
 const merged = git('rev-parse', 'HEAD');
 
 const good = { commit: red, tests: ['test/a.test.mjs'], command: 'node --test test/a.test.mjs', red: 'not ok 1 - a', green: 'ok 1 - a' };

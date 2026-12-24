@@ -1,4 +1,4 @@
-import { operatorCli, refusal, runSelector, toolVersion, workflowArgs } from './archon-cli.mjs';
+import { operatorCli, refusal, refusalCode, runSelector, toolVersion, workflowArgs } from './archon-cli.mjs';
 import { piCatalog } from './pi-catalog.mjs';
 import { readRunJournal } from '../components/backlog/lib/run-journal.mjs';
 import { appendJournal } from './run-journal-append.mjs';
@@ -700,7 +700,7 @@ export function archonTry(bin, project, args, timeout, env = archonEnv()) {
   stillWorking(`archon ${args.slice(0, 2).join(' ')}`);
   const argv = workflowArgs(toolVersion(bin), args);
   const result = run(bin, argv, { env, cwd: project, allowFail: true, timeout, killSignal: 'SIGKILL' });
-  if (argv !== args && result.status === 2) return { refused: refusal(result) };
+  if (argv !== args && result.status === 2) return { refused: refusal(result), code: refusalCode(result) };
   return tryAnswer(result, argv);
 }
 function tryAnswer(r, args) {
@@ -4368,7 +4368,7 @@ function deliverBeforeAbandon(project, id, detail, task, status, timeout, claimU
 // that the task branch lacks are delivered, what a hornbook-task builder left uncommitted inside the task's claimed paths
 // becomes a checkpoint on the run's own branch, and what stays unsaved is listed. Never throws. safe is true only when
 // nothing is undelivered and the worktree is gone or a fresh git status of it, after the checkpoint, succeeds and shows
-// it clean; a run, claim or status that cannot be read is unsafe. Another workflow's worktree is never checkpointed; an explicit cancel checks it for unsaved files on pause.
+// it clean; a run, claim or status that cannot be read is unsafe. Another workflow's worktree is never checkpointed; a cancel that asks with `paused` checks it for unsaved files.
 export function abandonAdvice(bin, project, id, env, timeout, { paused = false } = {}) {
   const lead = [];
   let wt = '';
@@ -4424,7 +4424,9 @@ export function abandonAdvice(bin, project, id, env, timeout, { paused = false }
 // still keeps the finished work; a delivery that fails never blocks or fails the cancel. Archon 0.13.2 refuses both for a
 // foreground run whose own process still lives. Returns { status, text }: the status Archon then reports, or null, the
 // advice text while the run is still active and only the delivery note once it is cancelled.
-export function cancelRun(bin, project, id, env, timeout, { explicit = false } = {}) {
+// Archon 0.20 answers not_stopped while an ended process is still listed, so that cancel is asked once more. Its
+// no_owner_answered leads to the abandon only when the run's owner was on this machine and is gone (DH-2699).
+export function cancelRun(bin, project, id, env, timeout, { explicit = false, wait = pauseMs } = {}) {
   let note = '';
   try {
     const before = archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env);
@@ -4437,15 +4439,23 @@ export function cancelRun(bin, project, id, env, timeout, { explicit = false } =
       : before;
     if (managed) note = deliverBeforeAbandon(project, id, detail, task, undefined, timeout).delivery;
   } catch { /* a cancel never waits on the delivery */ }
-  const cancel = archonTry(bin, project, ['workflow', 'cancel', id], timeout, env);
+  const ask = () => archonTry(bin, project, ['workflow', 'cancel', id], timeout, env);
+  let cancel = ask();
+  if (cancel?.code === 'not_stopped') {
+    wait(2000);
+    // A second ask without an answer leaves the first refusal standing.
+    cancel = ask() ?? cancel;
+  }
   const read = () => archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
   let status = read();
+  const ownerless = cancel?.code === 'no_owner_answered' && ACTIVE.includes(status)
+    && ownerGone(archonTry(bin, project, ['workflow', 'get', id, '--verbose', '--json'], timeout, env));
   // Archon 0.20 refuses to cancel a paused run and points to abandon, so a person's cancel goes on to it.
-  if (cancel?.refused && !(explicit && status === 'paused')) return { status, text: appendAdvice(cancel.refused, note) };
+  if (cancel?.refused && !ownerless && !(explicit && status === 'paused')) return { status, text: appendAdvice(cancel.refused, note) };
   let text = '';
   const unresolved = (state) => ACTIVE.includes(state) || (explicit && state === 'paused');
   if (unresolved(status)) {
-    const advice = abandonAdvice(bin, project, id, env, timeout, { paused: status === 'paused' });
+    const advice = abandonAdvice(bin, project, id, env, timeout, { paused: ownerless || status === 'paused' });
     text = advice.text;
     if (advice.delivery) note = advice.delivery;
     if (advice.safe) {

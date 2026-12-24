@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { TEST_TMP } from './temp-root.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { statePath } from '../src/names.mjs';
+import { walk } from '../src/util.mjs';
 import {
   PROBES, appendHistory, createContext, probeAfterUpgrade, probeReminder, readHistory, runProbes,
 } from '../src/probe.mjs';
@@ -41,6 +42,15 @@ test('an upgrade that activated or found its release current re-checks Archon wh
     assert.equal(result.record.service, 'archon');
   }
   assert.equal(readHistory(dir).length, 4, 'one line per Archon probe, once');
+});
+
+test('the installed package carries the files the checks need', () => {
+  const r = spawnSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: repoRoot, encoding: 'utf8', windowsHide: true, shell: process.platform === 'win32', maxBuffer: 1 << 26 });
+  assert.equal(r.status, 0, r.stderr);
+  const packed = new Set(JSON.parse(r.stdout)[0].files.map((f) => f.path));
+  const needed = walk(fixtureDir).map((f) => `test/fixtures/probe/${f}`);
+  assert.ok(needed.length > 5);
+  assert.deepEqual(needed.filter((f) => !packed.has(f)), []);
 });
 
 test('one line says what the Archon checks do before the first result, and no line comes when none runs', async () => {

@@ -32,6 +32,7 @@ import { ownTestsTogether, ownVerdict } from './own-tests.mjs';
 import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { composedLines, wordMergeFile } from './wordmerge.mjs';
+import { dropBacklog } from './task-reads.mjs';
 import { toolWaitLine, toolWaits } from './tools.mjs';
 import { lockName, sharedWorkflowFile, statePath } from './names.mjs';
 import { upgradeBuilding } from './upgrade-mark.mjs';
@@ -871,6 +872,7 @@ export function laneCheck(project, request = null) {
         if (failure === null) {
           timing.queuedAt = now();
           save(project, lane);
+          dropBacklog(); // the wait for a slot can be as long as a check
           slot = acquireHeavyCheckSync({ project, run: lane.id, env, kind: 'lane' });
           timing.runningAt = now();
           save(project, lane);

@@ -28,13 +28,13 @@ Each shot's row names its width, its theme, the `data-theme` the page set (so yo
 
 ## Rules
 
-A finding names its shot, its rule, the element and a short detail. Only visible elements count: a box larger than 2 x 2 px that is not hidden, transparent or inside a closed fold.
+A finding names its shot, its rule, the element and a short detail. Only visible elements count: a box larger than 2 x 2 px that is not hidden, transparent or inside a closed fold. The picture shows the window, but the rules judge the whole page: a panel further down that fades in only as you scroll to it is judged as it looks once you are there.
 
 - `sideways-scroll`: the page is wider than the window.
-- `cut-off`: text ends past the window's edge outside a box that scrolls sideways, or overflows its own box where that box hides the overflow without an ellipsis. hb ui shortens some text with an ellipsis on purpose, so that is not a finding, and a decoration the box clips, such as a glow, is not text.
+- `cut-off`: text ends past the window's edge outside a box that scrolls sideways, or overflows its own box where that box hides the overflow without an ellipsis. hb ui shortens some text with an ellipsis on purpose, so that is not a finding, and a decoration the box clips, such as a glow, is not text. A table wider than the box it stands in counts too, with both widths, because its last columns are out of view: on a desktop window also when the box scrolls sideways, at phone width only when the box hides the rest, since a person can swipe a box that scrolls. A table inside a written document, such as a page of the Documents view, does not count: it is as wide as its author made it.
 - `overlap`: the drawn text of two elements, neither inside the other, crosses by more than 2 px both ways. Text a box hides, such as the lines a line clamp cuts, is not drawn text, and neither is page text under a floating sheet, a box positioned absolutely or fixed with an opaque or frosted background, such as the Tasks pane on a wide window; the `covered` rule checks that nothing lies over the sheet itself.
-- `broken-word`: a word of up to 20 letters, or a task id such as `DH-1737`, is drawn on two or more lines, as `IMPLEME` over `NTING`. A path or another long run with no spaces may break where it has to, so that is not a finding.
-- `covered`: a floating element with text (an open popover or dialog, a tooltip, or anything positioned absolutely or fixed) has, at its centre or an inset corner inside the window, an element in front of it that is neither inside it nor one of its ancestors. An element that lets clicks through is tested as if it took them, so it is judged by the order it is drawn in.
+- `broken-word`: a word of up to 20 letters, or a task id such as `DH-1737`, is drawn on two or more lines, as `IMPLEME` over `NTING`. The words of a hyphenated name, such as `implement-iteration-1`, are judged one by one, so a break inside `implement` is a finding and a break after a hyphen is not. A path or another long run with no spaces may break where it has to, so that is not a finding.
+- `covered`: a floating element with text (an open popover or dialog, a tooltip, or anything positioned absolutely or fixed) has, at its centre or an inset corner, an element in front of it that is neither inside it nor one of its ancestors. An element that lets clicks through is tested as if it took them, so it is judged by the order it is drawn in.
 
 Findings are advice for the person who looks at the view: a rule can name something that is fine on a real view.
 

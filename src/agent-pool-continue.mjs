@@ -11,7 +11,7 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 
 const LIMITS = { idleSeconds: [1, 3600], contextTokens: [1000, 1000000] };
-const CLAUDE_WHY = 'a Claude Code conversation names its working folder, so continued in another run\'s worktree it would read none of its history from the cache';
+const CLAUDE_WHY = 'continued in another run\'s worktree, a Claude Code conversation loads its instructions again and carries its whole history along, which costs more than a fresh start';
 // The thread/start parameters a thread/fork also takes; a start that sets any other one starts fresh.
 const FORK_KEYS = ['approvalPolicy', 'approvalsReviewer', 'baseInstructions', 'config', 'cwd', 'developerInstructions', 'ephemeral', 'model', 'modelProvider', 'sandbox', 'serviceTier', 'threadSource'];
 

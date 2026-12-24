@@ -54,8 +54,9 @@ test.before(async () => {
   const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }] });
   const out = output();
   const signals = new EventEmitter();
+  // A failed start leaves its error where pageUrl finds it and closes the stand-in console, which would keep the file from ending.
   // Each task read is its own child that ends with the read, and the start reads end before the tests do (DH-1285, DH-1324).
-  const ran = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: null, extra: { now: () => new Date(T0 + 900000), taskRead: spawnScript } })).catch(() => {});
+  const ran = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: null, extra: { now: () => new Date(T0 + 900000), taskRead: spawnScript } })).catch((e) => { out.failed = e; return stub.close(); });
   f = { b, url: await pageUrl(out), close: async () => { signals.emit('SIGTERM'); await ran; await stub.close(); fs.rmSync(b.root, { recursive: true, force: true }); } };
   await until(() => out.said.some((l) => l.startsWith('hb: ui start reads done')), 'the start reads', 60000);
 });

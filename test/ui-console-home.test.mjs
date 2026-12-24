@@ -8,8 +8,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, box, fakeConsole, install, optionsFor, output, pageUrl, writeJournal } from './ui-workflow-helpers.mjs';
-import { openUi } from '../src/ui.mjs';
 import { writeJson } from '../src/util.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -32,9 +32,7 @@ async function start(t, { live, ports, before } = {}) {
   const endImpl = async (child) => { ended.push(child); child.emit('exit', 0, null); child.emit('close', 0); };
   const free = [...ports];
   const options = optionsFor(b, out, { signals, extra: { consoleSpawn: cons.spawn, endImpl, consolePort: async () => free.shift(), health: async (p) => (live.has(p) ? { version: PIN } : null) } });
-  const promise = openUi([shop, diary], options);
-  promise.catch(() => {});
-  t.after(() => signals.emit('SIGTERM'));
+  const promise = startUi(t, [shop, diary], options);
   const url = await pageUrl(out);
   const stop = async () => { signals.emit('SIGINT'); assert.equal(await promise, 0); };
   return { b, shop, diary, diaryHome, url, cons, ended, stop };

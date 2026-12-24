@@ -211,10 +211,11 @@ export async function detailFixture(extra = {}) {
   const stub = await stubArchon({ codebases: [{ id: 'cb1', name: 'o/shop', default_cwd: checkout }], version: '0.17.1' });
   const out = output();
   const signals = new EventEmitter();
+  // A failed start leaves its error where pageUrl finds it and closes the stand-in console, which would keep the file from ending.
   // The page ends its start reads when it stops (DH-1285), so close waits for that end before the stub goes.
   // The page stays open across the file and the leak guard's after hook runs before this file's, so each task read is
   // its own child that ends with the read, not the page's long-lived reader (DH-1324).
-  const ran = openUi([dir], optionsFor(b, out, { signals, port: stub.port, extra: { now: () => new Date(T0 + 900000), taskRead: spawnScript, ...extra } })).catch(() => {});
+  const ran = openUi([dir], optionsFor(b, out, { signals, port: stub.port, extra: { now: () => new Date(T0 + 900000), taskRead: spawnScript, ...extra } })).catch((e) => { out.failed = e; return stub.close(); });
   f.url = await pageUrl(out);
   // The leak guard's after hook runs before this file's, so the start reads must end before the tests do (DH-1285).
   await until(() => out.said.some((l) => l.startsWith('hb: ui start reads done')), 'the start reads', 60000);

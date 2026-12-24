@@ -9,9 +9,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, box, fakeConsole, install, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon } from './ui-workflow-helpers.mjs';
 import { statePath } from '../src/names.mjs';
-import { openUi } from '../src/ui.mjs';
 import { writeJson } from '../src/util.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -29,9 +29,7 @@ async function start(t, { pin = '0.17.1', port = PORT, health, extra = {}, befor
   const ended = [];
   const endImpl = async (child) => { ended.push(child); child.emit('exit', 0, null); child.emit('close', 0); };
   const options = optionsFor(b, out, { signals, port, extra: { consoleSpawn: cons.spawn, endImpl, ...(health && { health }), ...extra } });
-  const promise = openUi([dir], options);
-  promise.catch(() => {});
-  t.after(() => signals.emit('SIGTERM'));
+  const promise = startUi(t, [dir], options);
   const url = await pageUrl(out);
   const stop = async () => { signals.emit('SIGINT'); assert.equal(await promise, 0); };
   return { dir, url, out, cons, ended, stop };

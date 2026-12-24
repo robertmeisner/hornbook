@@ -8,8 +8,8 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { namedArtifacts } from '../src/ui-run-detail.mjs';
-import { openUi } from '../src/ui.mjs';
 import { ID, KEY_LINE, LONG_CALL, detailFixture } from './ui-run-detail-helpers.mjs';
+import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, MIN, T0, box, get, install, iso, optionsFor, output, page, pageUrl, runObject, writeJournal } from './ui-workflow-helpers.mjs';
 
 let f;
@@ -377,9 +377,7 @@ async function liveRunPage(t) {
     { nodeId: STEPS[5], state: 'running', startedAt: iso(80 * MIN), durationMs: null }] });
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi([dir], optionsFor(b, out, { signals, port: null, version: null, extra: { now: () => new Date(T0 + 120 * MIN), runList: async () => ({ runs: [run] }), runRead } }));
-  promise.catch(() => {});
-  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
+  startUi(t, [dir], optionsFor(b, out, { signals, port: null, version: null, extra: { now: () => new Date(T0 + 120 * MIN), runList: async () => ({ runs: [run] }), runRead } }));
   const url = await pageUrl(out);
   return { live: await page(url, `/p/shop/workflows/run/${LIVE_ID}`), settled: await page(url, `/p/shop/workflows/run/${ID(11)}`) };
 }

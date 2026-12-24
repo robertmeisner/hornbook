@@ -74,29 +74,36 @@ export function optionsFor(box, out, { signals, ended = [], cons = fakeConsole()
   return {
     port: 0, cwd: box.root, health, consoleSpawn: cons.spawn, endImpl: fakeEnd(ended), signals,
     consoleEnv: {}, archonHome: path.join(box.root, 'archon-home'), consolePort,
-    say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, runList: noRuns, ...extra,
+    say: out.say, note: out.note, consoleWaitMs: 20, pollMs: 5, metrics: noMetrics, setup: noSetup, runList: noRuns, out, ...extra,
   };
 }
 
+// Keeps the error of a failed start on the `out` of `options`, where pageUrl finds it.
 export function startUi(t, named, options) {
   const promise = openUi(named, options);
-  promise.catch(() => {});
+  promise.catch((e) => { options.out.failed = e; });
   // The page ends its task-script reader before it settles, so the test waits for it (DH-1324).
   t.after(() => { options.signals.emit('SIGTERM'); return promise.catch(() => {}); });
   return promise;
 }
 
-export async function until(condition, what, ms = 5000) {
-  const end = Date.now() + ms;
+// The limit only turns a sign that never comes into a failure, so a busy machine gets a full minute. It counts by the
+// steady clock: the time of day leaps when a computer wakes from sleep (DH-2763).
+export async function until(condition, what, ms = 60000) {
+  const end = performance.now() + ms;
   while (!condition()) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    if (performance.now() > end) throw new Error(`timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 10));
   }
 }
 
 export async function pageUrl(out) {
-  await until(() => out.said.some((l) => l.startsWith('hb: ui: ')), 'the page URL');
-  return out.said.find((l) => l.startsWith('hb: ui: ')).slice('hb: ui: '.length);
+  const line = () => out.said.find((l) => l.startsWith('hb: ui: '));
+  await until(() => {
+    if (!line() && out.failed) throw out.failed;
+    return line();
+  }, 'the page URL');
+  return line().slice('hb: ui: '.length);
 }
 
 // DH-1578: the page's URL once its start reads are done, so Tasks, which answers before the start report, shows its data.

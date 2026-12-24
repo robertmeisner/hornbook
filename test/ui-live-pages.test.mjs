@@ -9,7 +9,7 @@ import { refine, setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 import { withPage } from '../src/ui-inspect.mjs';
-import { openUi } from '../src/ui.mjs';
+import { startUi } from './ui-page-helpers.mjs';
 import { EventEmitter, MIN, T0, box, eventsFor, install, openConsole, optionsFor, output, page, pageUrl, runObject, stubArchon, writeJournal } from './ui-workflow-helpers.mjs';
 
 process.env.HB_HOME = path.join(TEST_TMP, 'home');
@@ -47,9 +47,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   };
   const out = output();
   const signals = new EventEmitter();
-  const promise = openUi([dir], optionsFor(b, out, { signals, port: stub.port, version: '0.17.1', extra: { now: () => new Date(now), runRead, runList: async () => ({ runs: run.status === 'running' ? [run] : [] }) } }));
-  promise.catch(() => {});
-  t.after(() => { signals.emit('SIGTERM'); return promise.catch(() => {}); });
+  startUi(t, [dir], optionsFor(b, out, { signals, port: stub.port, version: '0.17.1', extra: { now: () => new Date(now), runRead, runList: async () => ({ runs: run.status === 'running' ? [run] : [] }) } }));
   const url = await pageUrl(out);
   for (const [address, want] of [['/overview', ['overview']], ['/p/shop/overview', ['overview']], ['/p/shop/workflows', ['today', 'runs', 'run-panel', 'run-graph']],
     ['/p/shop/tasks?layout=board', ['board']], ['/p/shop/tasks?layout=list', ['rows']]]) {

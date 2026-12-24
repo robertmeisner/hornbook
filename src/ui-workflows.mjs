@@ -724,7 +724,7 @@ function todayStrip(project, journal, readRecord, ctx) {
   const runs = (n) => `${number(n)} run${n === 1 ? '' : 's'}`;
   const figure = ({ value, count }, show, label, why) => `<li><b>${value === null ? dash(why) : unitsJoined(esc(show(value)))}</b> ${label}${count ? ` <span class="muted">· ${runs(count)}</span>` : ''}</li>`;
   const passed = delivery.filter((v) => v.verdict === 'passed').length;
-  return `<ul class="today" aria-label="Today"><li><b>${number(delivery.length)}\u00a0delivery run${delivery.length === 1 ? '' : 's'}</b> today UTC</li><li><b>${percent((100 * passed) / delivery.length)}</b> passed</li>
+  return `<ul class="today" aria-label="Today"><li><b>${number(delivery.length)}</b> delivery run${delivery.length === 1 ? '' : 's'} today UTC</li><li><b>${percent((100 * passed) / delivery.length)}</b> passed</li>
 ${figure(middle(read.map((r) => r.durationMs)), duration, 'median time', 'no sampled delivery run recorded its start and end time')}${figure(middle(read.map((r) => r.usd)), money, 'median cost', 'no sampled delivery run recorded a cost')}${diagnostics ? `<li>${diagnostics}</li>` : ''}</ul>`;
 }
 // The range line with Previous and Next links that keep the filters, or, past the last page, an empty line with page 1.

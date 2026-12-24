@@ -96,14 +96,15 @@ test('a decision that appears while the monitor restarts is still announced; not
 });
 
 // A project whose task script records its arguments and its HB_TASK_CACHE to `record`, then answers `body` with `code`,
-// or never ends when `hang`.
-function scripted(body, code = 0, hang = false) {
+// after writing `said` to its error output, or never ends when `hang`.
+function scripted(body, code = 0, hang = false, said = '') {
   const dir = project();
   const record = path.join(TEST_TMP, `record${n++}.json`);
   fs.mkdirSync(path.join(dir, '.hornbook', 'bin'), { recursive: true });
   fs.writeFileSync(path.join(dir, '.hornbook', 'bin', 'task.mjs'), `import fs from 'node:fs';
 fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({ argv: process.argv.slice(2), cache: process.env.HB_TASK_CACHE ?? null, project: process.env.HB_PROJECT ?? null }));
 process.stdout.write(${JSON.stringify(body)});
+process.stderr.write(${JSON.stringify(said)});
 process.exitCode = ${code};
 ${hang ? 'setInterval(() => {}, 1000);' : ''}
 `);
@@ -127,4 +128,13 @@ test('the default reader asks the task script for the brief read-only and writes
   await assert.rejects(readDecisions(scripted('{"claims":[]}').dir, at), /printed no decisions list/);
   // A task script that never ends is ended at the read's bound, so the next 5-minute read can start.
   await assert.rejects(readDecisions(scripted('', 0, true).dir, at, { timeout: 300 }), /task brief failed/);
+});
+
+// DH-2848: what the script says before its error is no reason.
+test('a failed read gives the error of the task script, not a notice printed before it', async () => {
+  const reason = (said) => monitor.readDecisions(scripted('', 1, false, said).dir, new Date(T0).toISOString()).then(() => assert.fail('expected a failure'), (e) => e.message);
+  const reading = 'task: still reading the backlog from Git; the first time in a copy this can take minutes\n';
+  assert.equal(await reason(`${reading}task: the ledger is broken\n`), 'task brief failed: task: the ledger is broken');
+  assert.equal(await reason('task: the ledger is broken\nmore\n'), 'task brief failed: task: the ledger is broken');
+  assert.equal(await reason(reading), 'task brief failed: exited 1');
 });

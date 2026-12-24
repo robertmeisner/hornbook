@@ -361,10 +361,10 @@ function stepsTable(detail, stepLink) {
   const rows = detail.steps.filter((s) => detail.bindings[s] || detail.reported[s]?.provider || detail.evidence.has(s)).map((s) => {
     const b = detail.bindings[s], r = detail.reported[s], ev = detail.evidence.get(s);
     const ok = ev && ev.sourceCoverage !== 'unavailable';
-    return `<tr data-step="${esc(s)}"><td>${stepLink(s)}</td><td>${pair(label(b?.provider), label(r?.provider))}</td><td>${modelCell(b, r)}</td><td>${pair(label(b?.effort), label(r?.effort))}</td>
+    return `<tr data-step="${esc(s)}"><td>${stepLink(s)}</td><td>${pair(label(b?.provider), label(r?.provider))}</td><td>${modelCell(b, r)}</td><td>${pair(label(b?.effort), label(r?.effort))}</td><td data-label="Instruction">${label(b?.instruction) ? esc(b.instruction) : dash('the run record does not say which text this step got')}</td>
 ${num('Tool calls', toolCell(ev, detail.usage[s]))}${num('Failed', ok ? ev.calls.filter((c) => c.failed).length : noTools)}${num('Tool time', ok ? esc(took(sumOf(ev.calls.filter((c) => c.durationMs !== null).map((c) => c.durationMs)))) : noTools)}</tr>`;
   }).join('');
-  return rows ? table('detail-steps', ['Step', 'Provider', 'Model', 'Effort', 'Tool calls', 'Failed', 'Tool time'], rows) : '<p class="muted">The run record names no model step.</p>';
+  return rows ? table('detail-steps', ['Step', 'Provider', 'Model', 'Effort', 'Instruction', 'Tool calls', 'Failed', 'Tool time'], rows) : '<p class="muted">The run record names no model step.</p>';
 }
 
 function totals(detail) {

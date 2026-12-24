@@ -4,7 +4,7 @@
 // whole. A rollback target, a staged or newer release, a folder Git tracks and the release of an unfinished run stay.
 import fs from 'node:fs';
 import path from 'node:path';
-import { runArtifactsOf } from './archon.mjs';
+import { listedArtifactsOf } from './archon.mjs';
 import { compareVersions } from './identity.mjs';
 import { statePath, stateRel } from './names.mjs';
 import { bareFileName, exists, git } from './util.mjs';
@@ -70,8 +70,7 @@ function activeAt(active, at) {
 
 // The release a run started on: its provenance.json, else the release active when it started.
 function runReleaseOf(run, active) {
-  // A run list row has no transcript_path; Archon keeps artifacts under its output_root, as runArtifacts reads it.
-  const artifacts = runArtifactsOf(run, run.id) ?? (typeof run.output_root === 'string' && path.isAbsolute(run.output_root) ? path.join(run.output_root, 'artifacts', 'runs', run.id) : null);
+  const artifacts = listedArtifactsOf(run);
   try {
     const named = artifacts && JSON.parse(fs.readFileSync(path.join(artifacts, 'provenance.json'), 'utf8'))?.release;
     if (bareFileName(named)) return named;

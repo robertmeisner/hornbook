@@ -1,15 +1,20 @@
 // Fun mode in the browser (DH-2888): it asks for the state of now while somebody can see the page, draws it over what
 // stands there without losing the focus, an open fold or the place, shows each moment where it happens and explains what
-// a person points at. It only reads: every link opens a page of the panel.
+// a person points at. The history of the last days comes in a question of its own, now and then (DH-2889): with it the
+// flow is drawn, and the handle or the replay shows an earlier time. It only reads: every link opens a page of the panel.
 import { asker } from './ask.mjs';
+import { finishedWork } from './done-page.mjs';
 import { draw, escape } from './draw.mjs';
 import { moments } from './now.mjs';
+import { merged, moves, stateAt } from './past.mjs';
+import { keyed, player } from './replay.mjs';
 
 const byId = (id) => document.getElementById(id);
 const stage = byId('fun-stage'), bubble = byId('fun-about'), sky = byId('fun-moments'), said = byId('fun-said'), lost = byId('fun-lost');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const at = (key) => stage.querySelector(`a[data-key="${CSS.escape(key)}"]`);
-let state = JSON.parse(byId('fun-first').textContent), drawn = draw(state);
+let state = JSON.parse(byId('fun-first').textContent), drawn = draw(state), ahead = Date.parse(state.at) - Date.now();
+const view = { history: null, at: null, way: null, playing: false }, now = () => Date.now() + ahead;
 
 // Makes `old` read as `next` and keeps every element that stays, so the focus and an open fold stay with it.
 function morph(old, next) {
@@ -24,7 +29,7 @@ function morph(old, next) {
     const key = node.dataset?.key, same = key ? kept.get(key) : here && !here.dataset?.key && here.nodeName === node.nodeName ? here : null;
     if (!same) { old.insertBefore(node, here); continue; }
     if (same === here) here = here.nextSibling; else old.insertBefore(same, here);
-    if (same.nodeType === Node.ELEMENT_NODE) morph(same, node); else if (same.nodeValue !== node.nodeValue) same.nodeValue = node.nodeValue;
+    if (same.nodeType === Node.ELEMENT_NODE) { if (!('own' in same.dataset)) morph(same, node); } else if (same.nodeValue !== node.nodeValue) same.nodeValue = node.nodeValue;
   }
   while (here) { const gone = here; here = here.nextSibling; gone.remove(); }
 }
@@ -32,13 +37,35 @@ function morph(old, next) {
 function redraw(html) {
   if (html === drawn) return;
   drawn = html;
-  const held = stage.contains(document.activeElement) ? document.activeElement : null, key = held?.dataset.key, near = held?.closest('.fun-part')?.querySelector('h2');
+  const held = stage.contains(document.activeElement) ? document.activeElement : null, key = held?.dataset.key, near = held?.closest('.fun-part')?.querySelector('h2') ?? held?.closest('.fun-time')?.querySelector('input');
   const next = document.createElement('main');
   for (const { name, value } of stage.attributes) next.setAttribute(name, value);
   next.innerHTML = html;
   morph(stage, next);
   if (held && document.activeElement !== held) ((key && at(key)) || (held.isConnected && held) || (near?.isConnected && near) || byId('fun-now-said')).focus({ preventScroll: true });
 }
+
+function render() {
+  view.playing = replay.playing;
+  stage.classList.toggle('playing', view.playing);
+  redraw(draw(view.at === null ? state : stateAt(state, view.history, view.at), view));
+  // A handle somebody has moved keeps its own value, whatever its attribute says.
+  const handle = byId('fun-handle');
+  if (handle) handle.value = handle.getAttribute('value');
+}
+// The ways tasks went between two times light up.
+function light(projects, from, to) {
+  if (calm.matches || document.hidden) return;
+  for (const key of new Set(projects.flatMap((p) => moves(p, from, to).map((m) => `way:${m.from}:${m.to}`)))) at(key)?.animate([{ filter: 'brightness(1.8)' }, { filter: 'none' }], { duration: 900, easing: 'ease-out' });
+}
+// Shows the time `to`, null for now.
+function goTo(to) {
+  const was = view.at;
+  view.at = to;
+  render();
+  if (to !== null && was !== null && to > was) light(view.history.projects, was, to);
+}
+const replay = player({ now, show: goTo, calm: () => calm.matches });
 
 // A moment is a short word at the place where it happens. A thing that is gone tells it where it last stood.
 const LASTS_MS = 5000, ROOM = 8;
@@ -65,9 +92,10 @@ function show(moment, box) {
 }
 
 function take(next) {
-  const news = moments(state, next), was = new Map(news.map(({ key }) => [key, at(key)?.getBoundingClientRect()]));
+  const news = view.at === null ? moments(state, next) : [], was = new Map(news.map(({ key }) => [key, at(key)?.getBoundingClientRect()]));
   state = next;
-  redraw(draw(state));
+  ahead = Date.parse(state.at) - Date.now();
+  if (view.at === null) render();
   if (pointed) { const still = at(pointed.dataset.key); if (still) explain(still, bubble.classList.contains('touched')); else hide(); }
   for (const moment of news) show(moment, was.get(moment.key));
   if (news.length) said.textContent = news.map((m) => m.text).join('. ');
@@ -79,7 +107,8 @@ let pointed = null;
 function explain(thing, touched = false) {
   pointed = thing;
   bubble.classList.toggle('touched', touched);
-  const html = `<span>${escape(thing.getAttribute('aria-description'))}</span>${touched ? `<a href="${escape(thing.getAttribute('href'))}">Open its page</a>` : ''}`;
+  const { way } = thing.dataset, open = way === undefined ? '>Open its page' : ` data-way="${escape(way)}">Show the tasks`;
+  const html = `<span>${escape(thing.getAttribute('aria-description'))}</span>${touched ? `<a href="${escape(thing.getAttribute('href'))}"${open}</a>` : ''}`;
   if (bubble.dataset.shows !== html) { bubble.dataset.shows = html; bubble.innerHTML = html; }
   bubble.hidden = false;
   const rect = thing.getBoundingClientRect(), { offsetWidth: w, offsetHeight: h } = bubble;
@@ -95,9 +124,24 @@ addEventListener('keydown', (e) => { touch = false; if (e.key === 'Escape') hide
 document.addEventListener('pointerover', (e) => { if (e.pointerType === 'touch') return; const thing = thingAt(e.target); if (thing) explain(thing); else if (pointed && pointed !== document.activeElement) hide(); });
 document.addEventListener('focusin', (e) => { const thing = thingAt(e.target); if (thing?.matches(':focus-visible') && !touch) explain(thing); else if (!touch) hide(); });
 document.addEventListener('click', (e) => {
-  if (!touch || bubble.contains(e.target)) return;
-  const thing = thingAt(e.target);
-  if (!thing) hide(); else if (thing !== pointed) { e.preventDefault(); explain(thing, true); }
+  const thing = thingAt(e.target), way = e.target.closest?.('[data-way]'), press = e.target.closest?.('[data-do]')?.dataset.do;
+  if (touch && !bubble.contains(e.target)) {
+    if (!thing) hide(); else if (thing !== pointed) { e.preventDefault(); explain(thing, true); return; }
+  }
+  if (way) {
+    e.preventDefault();
+    view.way = view.way === way.dataset.way ? null : way.dataset.way;
+    hide();
+    render();
+    stage.querySelector('.fun-went')?.scrollIntoView({ block: 'nearest' });
+  }
+  if (press === 'now' || (press === 'play' && replay.playing)) { replay.stop(); goTo(press === 'now' ? null : view.at); } else if (press) replay.start(view.at ?? undefined);
+});
+const moved = (to) => { replay.stop(); goTo(to); };
+stage.addEventListener('input', ({ target }) => { if (target.id === 'fun-handle') moved(Number(target.value) < 0 ? now() + target.value * 60000 : null); });
+stage.addEventListener('keydown', (e) => {
+  const to = e.target.id === 'fun-handle' ? keyed(e.key, view.at, now()) : undefined;
+  if (to !== undefined) { e.preventDefault(); moved(to); }
 });
 addEventListener('scroll', () => { if (pointed) explain(pointed, bubble.classList.contains('touched')); }, { passive: true });
 
@@ -113,6 +157,23 @@ async function ask() {
     lost.hidden = false;
   }
 }
-const asking = asker({ ask, hidden: () => document.hidden });
-document.addEventListener('visibilitychange', () => asking.seen());
-asking.start();
+
+// The history: everything once, then what is new. An answer reaches back over the end of the last one, as a task's new
+// stage is on record a little after its step; once something can be read again, everything is asked for again.
+const OVER_MS = 900000, HISTORY_MS = 10000;
+let whole = true;
+async function askHistory() {
+  const had = whole ? null : view.history, query = new URLSearchParams(location.search);
+  if (had) query.set('since', new Date(Date.parse(had.at) - OVER_MS).toISOString());
+  const answer = await fetch(`/hb-ui/fun/history.json?${query}`, { signal: AbortSignal.timeout(20000) });
+  if (!answer.ok) return;
+  const next = merged(had, await answer.json());
+  whole = next.projects.some((p) => had?.projects.find((o) => o.key === p.key)?.unknown.length > p.unknown.length);
+  view.history = next;
+  render();
+  if (had && view.at === null) light(next.projects.filter((p) => !had.projects.includes(p)), Date.parse(had.at), Infinity);
+}
+const hidden = () => document.hidden, asking = [asker({ ask, hidden }), asker({ ask: askHistory, hidden, everyMs: HISTORY_MS })];
+document.addEventListener('visibilitychange', () => asking.forEach((a) => a.seen()));
+asking.forEach((a) => a.start());
+finishedWork({ box: byId('fun-done'), state: () => state, morph });

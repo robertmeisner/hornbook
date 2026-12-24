@@ -84,5 +84,5 @@ export async function serve(t, time, projects, extra = {}) {
   const get = async (rel) => { const res = await fetch(new URL(rel, url), { redirect: 'manual' }); return { status: res.status, type: res.headers.get('content-type'), location: res.headers.get('location'), body: await res.text() }; };
   // The answer of now.json, or {} where the server knows none, so a case fails on what it says and not on parsing.
   const now = async (query = '') => { const { status, body } = await get(`/hb-ui/fun/now.json${query}`); return status === 200 ? JSON.parse(body) : {}; };
-  return { url, get, now, counts, project: async (key) => (await now()).projects?.find((p) => p.key === key) ?? {} };
+  return { url, get, now, counts, said: out.said, project: async (key) => (await now()).projects?.find((p) => p.key === key) ?? {} };
 }

@@ -1,12 +1,16 @@
-// DH-2294: the store of finished tasks hb brief, the start screen (DH-2627) and hb task list (DH-2843) share,
+// DH-2294: the store of finished tasks hb brief, the start screen (DH-2627), hb task list (DH-2843) and hb task sizes (DH-2886) share,
 // brief-ended.json in the task script's cache folder (lib/cache.mjs), so another release's script starts with an empty one.
 // Of a DONE or CLOSED task briefOf and startOf read only its stage, route, condition and claim, a row of list also the
-// coordinator in force, the time of a requested new refinement, since when it is in its stage, its pause (DH-2879) and whether the task has a goal-fit record of its own, and
+// coordinator in force, the time of a requested new refinement, since when it is in its stage, its pause (DH-2879) and whether the task has a goal-fit record of its own, a row of sizes
+// its delivery (state.mjs, noteRecords: the last verified range and the groom and review rounds), and
 // deriveTask reads only the stage of a dependency or child; the store keeps those and gives them back instead of deriving
 // the task while everything that decided them holds: the task file and its own receipts, those of its parent (whose roles
 // decide whether a split child's role change counts) and of the parents above it, the backlog-wide receipts and the ledger
 // settings, its dependencies and children (each reused in the same call) and every ref its derivation read, of which only
 // an integration tip may have moved forward. Receipts are compared by name, hash and order and never parsed for it.
+// What sizes reads of the card against the settings (its size, class and checks finding) is never kept: the default build
+// model decides it too, and that comes from the active release, not the ledger.
+import { isId } from './cache.mjs';
 import { sha256 } from './format.mjs';
 import { deriveTask, ended, liveBranch } from './state.mjs';
 import { workflowRef } from './remotes.mjs';
@@ -18,6 +22,10 @@ const taskKey = (model, t) => {
   const parent = model.tasks.get(model.parents.get(t.id));
   return hashOf([t.raw, model.receipts.marks(t.id), parent ? taskKey(model, parent) : null]);
 };
+// An entry without a whole delivery, as an older or altered one, is worked out again; its range reaches git diff.
+const whole = (n) => Number.isInteger(n) && n >= 0;
+const deliveryHolds = (d) => !!d && (d.range === null || (isId(d.range?.base) && isId(d.range?.head)))
+  && whole(d.groomRounds) && (d.reviewRounds === null || whole(d.reviewRounds));
 const sameIds = (a, b) => Array.isArray(a) && a.length === b.length && a.every((x, i) => x === b[i]);
 
 // The refs a task's integration tip is read from (state.mjs, integrationSha): only these may move forward.
@@ -26,7 +34,7 @@ function tipRefs(model, t) {
   return new Set([workflowRef(model, branch), `refs/heads/${branch}`]);
 }
 
-// The store of one call: view(model) gives briefOf, startOf or list the model it derives through, save() writes the file at most once.
+// The store of one call: view(model) gives briefOf, startOf, list or sizes the model it derives through, save() writes the file at most once.
 // An unreadable or malformed file counts as empty; with readOnly (or a read-only cache) nothing is written.
 export function endedStore(cache, { readOnly = false } = {}) {
   const disk = cache.keptJson(FILE);
@@ -60,7 +68,7 @@ export function endedStore(cache, { readOnly = false } = {}) {
           const e = Object.hasOwn(entries, id) ? entries[id] : null;
           const t = model.tasks.get(id);
           const children = model.children.get(id) ?? [];
-          if (e && t && ended(e.task?.stage) && e.key === taskKey(model, t) && sameIds(e.children, children)
+          if (e && t && ended(e.task?.stage) && deliveryHolds(e.task.delivery) && e.key === taskKey(model, t) && sameIds(e.children, children)
             && (t.meta.dependencies ?? []).every((d) => model.tasks.has(d) && reuse(d)) && children.every((c) => reuse(c))
             && refsHold(e.refs, tipRefs(model, t))) hit = { id, ...e.task };
         } catch { hit = null; }
@@ -82,7 +90,7 @@ export function endedStore(cache, { readOnly = false } = {}) {
         if (!t || d.cycle || !ended(d.stage)) return;
         kept[id] = { key: taskKey(model, t), children: model.children.get(id) ?? [], refs: reads.get(id),
           task: { stage: d.stage, condition: d.condition ?? null, claim: d.claim ?? null, ...(d.route && { route: d.route }),
-            ...(d.roles && { roles: { coordinator: { holder: d.roles.coordinator.holder } } }), ...(d.regrill && { regrill: d.regrill }), ...(d.stageSince && { stageSince: d.stageSince }), ...(d.paused && { paused: d.paused }), ownGoalFit: d.ownGoalFit } };
+            ...(d.roles && { roles: { coordinator: { holder: d.roles.coordinator.holder } } }), ...(d.regrill && { regrill: d.regrill }), ...(d.stageSince && { stageSince: d.stageSince }), ...(d.paused && { paused: d.paused }), ownGoalFit: d.ownGoalFit, delivery: d.delivery } };
         changed = true;
       };
       const layered = {

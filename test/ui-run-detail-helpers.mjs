@@ -39,8 +39,8 @@ function mainRun(f) {
   writeJson(path.join(art, 'run-record.json'), {
     run: id, workflow: 'hornbook-task', verdict: 'passed', startedAt: at(0), completedAt: at(600), workingPath, claudeConfig: { dir: f.claudeDir },
     bindings: {
-      implement: { provider: 'claude', requestedModel: 'opus', resolvedModel: 'claude-opus-5-5', effort: 'high', sessions: [sid] },
-      review: { provider: 'codex', requestedModel: 'gpt-6.2-sol', effort: 'xhigh' },
+      implement: { provider: 'claude', requestedModel: 'opus', resolvedModel: 'claude-opus-5-5', effort: 'high', sessions: [sid], instruction: 'short' },
+      review: { provider: 'codex', requestedModel: 'gpt-6.2-sol', effort: 'xhigh', instruction: 'full' },
     },
     steps: {
       implement: { provider: 'claude', model: 'opus', state: 'completed', sessionIds: [sid], origin: 'fresh', resumeFrom: null },

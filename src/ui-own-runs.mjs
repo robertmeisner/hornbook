@@ -8,13 +8,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DETACHED, endTree, whenReady } from '../components/backlog/lib/process-tree.mjs';
+import { neverStarted, runListMarks } from './archon.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { laneState } from './lane.mjs';
+import { statePath } from './names.mjs';
 import { checkoutOf, runOwner } from './report.mjs';
+import { stampOf } from './ui-fun-watch.mjs';
 import { ACTIVE, readJournal } from './ui-workflows.mjs';
 
 export const OWN_REUSE_MS = 15000;
-// A last good list this old or younger answers a page while the new one is read (DH-2877).
+// DH-2896: how late Archon is asked while the files that name a change (the run journal, a run's own log) name none.
+export const UNNAMED_MS = 120000;
+// A last good list answers a page while the new one is read, until this long after the last look that needed no new one
+// (DH-2877).
 const LAST_GOOD_MS = 120000;
 // The list children end with their process tree after 30 s; a slower list is kept from the page by its own bound.
 export const LIST_MS = 30000;
@@ -105,32 +111,54 @@ function inProgress(listed, dir, { launched }) {
     .sort((a, b) => time(b.started_at) - time(a.started_at));
 }
 
-// Keep the last successful list separately: while it is at most LAST_GOOD_MS old a page answers with it at once and the new
-// one comes with the next look (DH-2877); `ageMs` is added once the refresh failed or is late. An older one is only handed
-// out as `last` beside the error, for the top bar's count.
+// Keep the last successful list separately: a page answers with it at once and the new one comes with the next look
+// (DH-2877); `ageMs`, the time since the list was last known to be right, is added once the refresh failed or is late.
+// After LAST_GOOD_MS it is only handed out as `last` beside the error, for the top bar's count.
+// DH-2896: Archon is asked only when something can have changed: `reuseMs` after a reading once the run journal has
+// changed since that reading began, UNNAMED_MS after it once a home's database has (`marks`; `reuseMs` while a listed run
+// is still to begin), and otherwise not at all.
 // Only display readers use this fallback. The update checker needs a fresh idle signal.
 // `childScript`, `childMs` and `childReady` name the default list's child, its bound and its ready file, for tests.
 // `list(dir, homes, { signal })` is given the homes the project's run journal names and the owner's stop `signal`
 // (DH-2343); the reader's `settled()` waits until every list it started has settled.
-export function ownRunsReader({ fallback = true, childScript = CHILD, childMs = CHILD_MS, childReady = '', signal, list = (dir, homes, opts) => listInChild(dir, { script: childScript, ms: childMs, ready: childReady, homes, ...opts }), now = () => Date.now(), timeoutMs = 3000, reuseMs = OWN_REUSE_MS } = {}) {
+export function ownRunsReader({ fallback = true, childScript = CHILD, childMs = CHILD_MS, childReady = '', signal, list = (dir, homes, opts) => listInChild(dir, { script: childScript, ms: childMs, ready: childReady, homes, ...opts }), now = () => Date.now(), timeoutMs = 3000, reuseMs = OWN_REUSE_MS, marks = runListMarks } = {}) {
   const read = keptAnswers({ now, timeoutMs, reuseMs, late: `Archon's run list gave no answer within ${timeoutMs / 1000} seconds` });
   const last = new Map();
   const failed = new WeakSet(); // the last lists whose refresh failed
   const pending = new Set();
+  const journalStamp = (dir) => stampOf(statePath(dir, 'runs.jsonl'));
+  // Whether the last list still stands without a reading. Every look also notes until when it was known to be right.
+  const stands = (kept, dir) => {
+    const at = now(), age = at - kept.readAt;
+    const named = kept.stamp !== journalStamp(dir);
+    const same = !named && kept.marks !== null && kept.marks === marks(kept.homes);
+    if (same) kept.staleAt = at;
+    // hb's line comes when Archon names a run, seconds before the run begins, and none follows when it does.
+    const soon = named || kept.runs.some((run) => ['pending', 'queued'].includes(run.status) && !neverStarted(run, at));
+    if (!same && age >= (soon ? reuseMs : Math.max(reuseMs, UNNAMED_MS))) return false;
+    kept.stoodAt = at;
+    return true;
+  };
   const reader = async ({ dir }) => {
     const start = () => {
       const job = (async () => {
-        const journal = readJournal(dir);
-        const runs = inProgress(await list(dir, [...journal.homes], { signal }), dir, journal);
-        if (fallback) last.set(dir, { runs, staleAt: now() });
+        // Taken before the reading, so a change that comes during it is a change after it.
+        const stamp = fallback && journalStamp(dir), journal = readJournal(dir), homes = [...journal.homes];
+        const before = fallback && marks(homes);
+        const runs = inProgress(await list(dir, homes, { signal }), dir, journal), at = now();
+        if (fallback) last.set(dir, { runs, homes, stamp, marks: before, readAt: at, staleAt: at, stoodAt: at });
         return { runs };
       })();
       pending.add(job);
       job.then(() => pending.delete(job), () => { pending.delete(job); if (last.has(dir)) failed.add(last.get(dir)); });
       return job;
     };
-    const kept = last.get(dir), age = kept && now() - kept.staleAt;
-    if (age >= 0 && age <= LAST_GOOD_MS) return read.startedLate(dir, start) || failed.has(kept) ? { ...kept, ageMs: age } : { runs: kept.runs };
+    const kept = last.get(dir);
+    if (kept && stands(kept, dir)) return { runs: kept.runs };
+    const since = kept && now() - kept.stoodAt;
+    if (since >= 0 && since <= LAST_GOOD_MS) {
+      return read.startedLate(dir, start) || failed.has(kept) ? { runs: kept.runs, staleAt: kept.staleAt, ageMs: now() - kept.staleAt } : { runs: kept.runs };
+    }
     const answer = await read(dir, start);
     const previous = last.get(dir), ageMs = previous && now() - previous.staleAt;
     return answer.error && ageMs >= 0 ? { ...answer, last: { runs: previous.runs, ageMs } } : answer;

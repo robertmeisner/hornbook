@@ -2,8 +2,11 @@
 // <id> --verbose --json` from the run's own Archon home (runHomeFor in src/archon.mjs), read in a child of the page server
 // (src/ui-run-state-child.mjs) so the page's thread never waits on Archon, as Archon's run list is read (src/ui-own-runs.mjs).
 import path from 'node:path';
+import { listedArtifactsOf } from './archon.mjs';
 import { builderRoot } from './identity.mjs';
-import { answerInChild, keptAnswers, OWN_REUSE_MS } from './ui-own-runs.mjs';
+import { archonLogFile } from './metrics-tools.mjs';
+import { logReader } from './ui-fun-watch.mjs';
+import { answerInChild, keptAnswers, OWN_REUSE_MS, UNNAMED_MS } from './ui-own-runs.mjs';
 
 // Each Archon read in the child is bounded at 30 s; the child is ended with its process tree 15 s after that.
 export const READ_MS = 30000;
@@ -25,37 +28,62 @@ export function runStateReader({ read = readInChild, now = () => Date.now(), tim
   }));
 }
 
-// DH-2876: the Overview's own reader `({ dir }, runId) => { step: state } | null`, apart from the run page's, so that page
-// never shows an older state because the Overview asked first. It answers at once with what the last reading said and
+// DH-2896: a reader `(run) => log | null` of the log a run of the run list writes (logReader in src/ui-fun-watch.mjs says
+// what it answers), which costs Archon nothing; null without a readable log.
+export function runLogs() {
+  // shortcut: one small entry per run seen stays until the page stops, drop ended runs if a page must stay up for months.
+  const logs = new Map();
+  return (run) => {
+    try {
+      if (!logs.has(run.id)) {
+        const { file } = archonLogFile(listedArtifactsOf(run), run.id);
+        if (!file) return null;
+        logs.set(run.id, logReader(file));
+      }
+      return logs.get(run.id)();
+    } catch { return null; }
+  };
+}
+
+// DH-2876: the Overview's own reader `({ dir }, runId, run) => { step: state } | null`, apart from the run page's, so that
+// page never shows an older state because the Overview asked first. It answers at once with what the last reading said and
 // reads in the background: at most two readings at once for the whole page, none for a run whose reading still runs or
-// ended less than 15 seconds ago. A failed reading keeps what was known. An aborted `signal` starts nothing more, and
-// `settled()` waits for the readings under way, as the run-list reader's does.
+// ended less than 15 seconds ago. DH-2896: while the log of `run`, its row of the run list, names no step that began or
+// ended since the last reading, the run is read only after two minutes. A failed reading keeps what was known and is
+// tried again after 15 seconds. An aborted `signal` starts nothing more, and `settled()` waits for the readings under
+// way, as the run-list reader's does.
 const MOST = 2;
-export function stepStatesReader({ read = readInChild, signal, now = () => Date.now() } = {}) {
+export function stepStatesReader({ read = readInChild, signal, now = () => Date.now(), logs = runLogs() } = {}) {
   // shortcut: one small entry per run seen stays until the page stops, drop ended runs if a page must stay up for months.
   const kept = new Map(), queue = [], jobs = new Set();
   const pump = () => {
     while (jobs.size < MOST && queue.length && !signal?.aborted) {
       const { entry, dir, runId } = queue.shift();
+      let good = false;
       const job = (async () => {
         try {
           const detail = await read(dir, runId, { signal });
-          if (detail?.id === runId && Array.isArray(detail.nodes)) entry.states = Object.fromEntries(detail.nodes.map((n) => [n?.nodeId, n?.state]));
+          if (detail?.id === runId && Array.isArray(detail.nodes)) {
+            entry.states = Object.fromEntries(detail.nodes.map((n) => [n?.nodeId, n?.state]));
+            good = true;
+          }
         } catch { /* what was known stays; the run's own page names the reason */ }
       })().then(() => {
-        Object.assign(entry, { busy: false, at: now() });
+        Object.assign(entry, { busy: false, at: now(), good });
         jobs.delete(job);
         pump();
       });
       jobs.add(job);
     }
   };
-  const reader = ({ dir }, runId) => {
+  const reader = ({ dir }, runId, run) => {
     const key = `${dir}\n${runId}`;
-    const entry = kept.get(key) ?? { states: null, at: -Infinity, busy: false };
+    const entry = kept.get(key) ?? { states: null, at: -Infinity, busy: false, good: false, moves: null };
     kept.set(key, entry);
-    if (!entry.busy && now() - entry.at >= OWN_REUSE_MS) {
-      entry.busy = true;
+    const moves = (run && logs(run)?.moves) ?? null;
+    const unmoved = entry.good && moves !== null && moves === entry.moves;
+    if (!entry.busy && now() - entry.at >= (unmoved ? UNNAMED_MS : OWN_REUSE_MS)) {
+      Object.assign(entry, { busy: true, moves });
       queue.push({ entry, dir, runId });
       pump();
     }

@@ -306,6 +306,10 @@ test('a missing and a damaged store give the same verdict, read from git', async
 async function smallProject() {
   const p = project();
   assert.equal((await upgrade(p, { validate })).activated, true);
+  // The activated files go to main first: on a task branch they would make the diff no small task's.
+  git(p, 'add', '-A');
+  git(p, 'commit', '-qm', 'activate');
+  git(p, 'push', '-q', 'origin', 'main');
   const coord = { as: 'claude:coord' }, owner = { as: 'human:robert' };
   task(p, ['init', '--prefix', 'DH'], coord);
   task(p, ['new', 'A task'], coord);

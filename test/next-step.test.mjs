@@ -8,6 +8,7 @@ import test from 'node:test';
 import { ADMISSION, APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, nextStep } from '../components/backlog/lib/next-step.mjs';
 import { NO_START, OLDER_RELEASE, POINTER_LINES, brief, briefText } from '../src/brief.mjs';
 import { usageBlock } from '../src/guide.mjs';
+import { EXAMPLE, HELP, WAKE_HELP } from '../src/help-text.mjs';
 import { treeHash } from '../src/util.mjs';
 import { flowOf, flowText } from '../src/report.mjs';
 import { advance, fixtures, git, makeProject, makeReady, refine, run, setup, snapshot, stageOf, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
@@ -650,14 +651,23 @@ test('hb help <command> prints the usage and one example of every command, and h
   const commands = new Set(Array.from(usage.matchAll(/^  ([a-z][a-z0-9-]*)(?=[,\s]|$)/gm), m => m[1]));
   for (const name of ['start', 'help', 'bench', 'bench-replay', 'run', 'lane']) assert.ok(commands.has(name), name);
 
-  const help = new Map();
+  // One branch of bin/hb.mjs prints every command's help from these two lists, so the lists are checked here and hb starts
+  // only for the commands whose own text is checked below.
+  assert.deepEqual(Object.keys(HELP).sort(), [...commands].sort());
+  assert.deepEqual(Object.keys(EXAMPLE).sort(), [...commands].sort());
   for (const command of commands) {
+    assert.equal(/^hb (\S+)/.exec(HELP[command])?.[1], command);
+    assert.match(EXAMPLE[command], /^hb [^\n]*$/, command);
+  }
+  const help = new Map();
+  for (const command of ['run', 'lane', 'events']) {
     const res = hb('help', command);
     assert.equal(res.status, 0, command);
-    assert.equal(/^usage: hb (\S+)/.exec(res.stdout)?.[1], command);
-    assert.match(res.stdout, /^[^\n]*\n[\s\S]*\nexample: hb [^\n]*\n$/, command);
+    assert.ok(res.stdout.startsWith(`usage: ${HELP[command]}\n`), res.stdout);
+    assert.ok(res.stdout.endsWith(`\nexample: ${EXAMPLE[command]}\n`), res.stdout);
     help.set(command, res.stdout);
   }
+  assert.ok(help.get('events').includes(WAKE_HELP));
   // What only the usage text held: the integration, adjudication and recheck forms of run, and who may run them.
   const runHelp = help.get('run');
   assert.match(runHelp, /^  run hornbook-adjudicate --task ID \[--subject task\|code\] --as host:name\r?$/m);

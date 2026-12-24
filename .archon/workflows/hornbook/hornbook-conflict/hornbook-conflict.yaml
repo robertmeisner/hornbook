@@ -1,6 +1,6 @@
 name: hornbook-conflict
-# hb:about Repairs a task's branch when newer shared work no longer merges cleanly into it, so the task can land. It merges the integration branch in, merges clashing docs word by word, and a fresh agent resolves the rest. Started by hb run hornbook-conflict or hb pump --land. If the merge fails a check, one more fresh agent repairs it and the checks rerun; a merge that still fails is committed for a build.
-description: Merge the integration branch into a claimed task branch that conflicts with it. Markdown and YAML are merged word by word first; a fresh agent resolves the rest, and another repairs its merge if a check fails. A merge that still fails is committed for hornbook-task to fix; a timeout or other problem commits nothing and goes to the coordinator. Start with --task <task id> --as <you>.
+# hb:about Repairs a task's branch when newer shared work no longer merges cleanly into it, so the task can land. It merges the integration branch in, merges small clashes word by word, and a fresh agent resolves the rest. Started by hb run hornbook-conflict or hb pump --land. If the merge fails a check, one more fresh agent repairs it and the checks rerun; a merge that still fails is committed for a build.
+description: Merge the integration branch into a claimed task branch that conflicts with it. Markdown, YAML, JavaScript and JSON files are merged word by word first; a fresh agent resolves the rest, and another repairs its merge if a check fails. A merge that still fails is committed for hornbook-task to fix; a timeout or other problem commits nothing and goes to the coordinator. Start with --task <task id> --as <you>.
 provider: codex
 model: gpt-6.2-sol
 effort: high
@@ -13,21 +13,21 @@ nodes:
     bash: |
       set -euo pipefail
       held=$(node --input-type=module -e "import fs from 'node:fs';import {STATE_DIRS} from './.archon/workflows/hornbook/.shared/names.mjs';const d=STATE_DIRS.find((d)=>fs.existsSync(d+'/ledger.json'));process.stdout.write(d?String(JSON.parse(fs.readFileSync(d+'/ledger.json','utf8')).release):'')")
-      if [ "$held" = "hornbook-0.12.739" ]; then
-        node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.739 97989f023a0fc3186409dbb80ccff5a7a7c128ddc9b3e03df61259b573593bda
+      if [ "$held" = "hornbook-0.12.742" ]; then
+        node .archon/workflows/hornbook/.shared/gate.mjs verify hornbook-0.12.742 1ad1caa5d66b20e538a3403e9ee405f8b2feade56bf3a2fff1372b9d8e1924a7
         node .archon/workflows/hornbook/.shared/gate.mjs provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS"
       else
         head=$(git rev-parse --verify "${HB_WORKFLOW_REFS:-refs/remotes/origin}/${HB_INTEGRATION_BRANCH:?HB_INTEGRATION_BRANCH is not set}^{commit}")
         mkdir -p "$ARTIFACTS_DIR/release-gate"
         git archive "$head" .archon/workflows/hornbook/.shared | (cd "$ARTIFACTS_DIR/release-gate" && tar -x)
-        node "$ARTIFACTS_DIR/release-gate/.archon/workflows/hornbook/.shared/gate.mjs" verify hornbook-0.12.739 97989f023a0fc3186409dbb80ccff5a7a7c128ddc9b3e03df61259b573593bda "$head"
+        node "$ARTIFACTS_DIR/release-gate/.archon/workflows/hornbook/.shared/gate.mjs" verify hornbook-0.12.742 1ad1caa5d66b20e538a3403e9ee405f8b2feade56bf3a2fff1372b9d8e1924a7 "$head"
         node "$ARTIFACTS_DIR/release-gate/.archon/workflows/hornbook/.shared/gate.mjs" provenance "$ARTIFACTS_DIR" "$WORKFLOW_ID" hornbook-conflict "$ARGUMENTS" "$head"
       fi
 
   # Prints exactly `clean` or `conflict`; conflict.json names the task head, the integration head, the conflicted files, the
-  # documentation files it merged word by word (wordMerged), the carried files and the task's changed files (taskChanged).
+  # files it merged word by word (wordMerged), the carried files and the task's changed files (taskChanged).
   - id: prepare
-    # hb:about Starts the merge and finds the clashes. Merges the head provenance names (else the tip), merges clashing docs word by word, and lists conflicted, word-merged, carried and task-changed files.
+    # hb:about Starts the merge and finds the clashes. Merges the head provenance names (else the tip), merges small clashes word by word, and lists conflicted, word-merged, carried and task-changed files.
     # hb:lane Prepare
     depends_on: [provenance]
     bash: |

@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { afterEach } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
-import { setGitSpawn } from '../components/backlog/lib/ledger.mjs';
+import { gitEnv, setGitSpawn } from '../components/backlog/lib/ledger.mjs';
+import { patchId } from '../components/backlog/lib/patch-id.mjs';
 import { asker } from '../components/backlog/lib/state.mjs';
 
 const sh = (cwd, ...args) => {
@@ -84,4 +85,142 @@ test('the temporary diff folder is removed after a computed patch and after a fa
   const failed = folder();
   assert.equal(fs.existsSync(failed), false);
   assert.match(ask.patchCause('f'.repeat(40), b), /bad object f{40}/);
+});
+
+// --- many ranges in one group (DH-2780) ---
+
+// A history with each kind of change that a group could treat unlike a single comparison, built once and copied per case.
+let built;
+function oddChanges() {
+  if (!built) {
+    const { dir, commit } = repo();
+    sh(dir, 'config', 'core.autocrlf', 'false');
+    sh(dir, 'config', 'gc.auto', '0');
+    const put = (file, text) => { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), text); };
+    const lines = (n, change = {}) => Array.from({ length: n }, (_, i) => `${change[i] ?? `line ${i}`}\n`).join('');
+    const latin = (byte) => Buffer.concat([Buffer.from('caf'), Buffer.from([byte]), Buffer.from('\n')]);
+    put('old name.txt', lines(40));
+    put('notes.md', lines(20));
+    put('docs/deep page.md', lines(9));
+    put('run.sh', 'echo\n');
+    put('z.txt', 'last\n');
+    put('words.doc', 'Some Words\n');
+    put('table.dat', lines(5));
+    put('latin.txt', latin(0x65));
+    const at = [commit('base')];
+    const step = (name, fn) => { fn(); at.push(commit(name)); };
+    // The mode change has no hunk, so its header is hashed with the file that follows it in the text.
+    step('text, Markdown and a mode', () => { put('a.txt', 'one\ntwo\n'); put('notes.md', lines(20, { 9: 'other' })); sh(dir, 'update-index', '--chmod=+x', 'run.sh'); fs.chmodSync(path.join(dir, 'run.sh'), 0o755); });
+    step('binary', () => put('b.bin', Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 7919) % 251))));
+    step('renamed', () => { fs.renameSync(path.join(dir, 'old name.txt'), path.join(dir, 'näw name.txt')); put('näw name.txt', lines(40, { 3: 'moved' })); });
+    step('Windows line ends', () => put('crlf.txt', 'one\r\ntwo\r\n'));
+    step('lines like commit ids', () => put('ids.txt', `${at[0]}\n${at[4]}\ncommit ${at[1]}\ndiff --git a/x b/x\n`));
+    step('text driver', () => { put('words.doc', 'Other Words\n'); put('docs/deep page.md', lines(9, { 0: '', 8: 'end' })); });
+    step('attribute', () => put('table.dat', lines(5, { 2: 'cell' })));
+    step('Latin-1', () => put('latin.txt', latin(0xe9)));
+    step('submodule and a new empty file', () => { put('empty.txt', ''); sh(dir, 'update-index', '--add', '--cacheinfo', `160000,${at[0]},module`); fs.mkdirSync(path.join(dir, 'module')); });
+    step('mode only', () => { sh(dir, 'update-index', '--chmod=-x', 'run.sh'); fs.chmodSync(path.join(dir, 'run.sh'), 0o644); });
+    step('backlog only', () => put('backlog/t.md', 'task\n'));
+    // Another change of the same line on a branch of its own, a byte apart from the one on the first line of commits.
+    sh(dir, 'checkout', '-q', '-b', 'side', at[7]);
+    put('latin.txt', latin(0xea));
+    const side = commit('Latin-1, another letter');
+    sh(dir, 'checkout', '-q', '-');
+    // Each delivery names a reviewed and a landed range from one base; neighbours share a head.
+    const delivered = at.slice(0, -2).map((base, i) => ({ reviewedHead: at[i + 1], range: { base, head: at[i + 2] } }));
+    delivered.push({ reviewedHead: side, range: { base: at[7], head: at[8] } }, { reviewedHead: at[11], range: { base: at[10], head: at[11] } });
+    const ranges = [...new Map(delivered.flatMap(({ reviewedHead, range }) => [[range.base, reviewedHead], [range.base, range.head]]).map((r) => [r.join(), r])).values()];
+    built = { dir, at, side, delivered, ranges };
+  }
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'odd-'));
+  fs.cpSync(built.dir, dir, { recursive: true });
+  return { ...built, dir };
+}
+const KINDS = ['patchId', 'contextPatchId'];
+const idsAlone = (r) => KINDS.map((_, context) => r.ranges.map(([a, b]) => patchId(r.dir, a, b, gitEnv(), !!context).value));
+// The ids one reader gives that has asked much before and knows the ranges to come, with the git commands it started.
+function idsOfReader(r, { maxBuffer } = {}) {
+  const calls = [];
+  setGitSpawn({ spawn: (cmd, args, options) => { calls.push(args[0]); return spawnSync(cmd, args, { ...options, ...(maxBuffer && { maxBuffer }), windowsHide: true }); } });
+  const ask = asker(r.dir);
+  for (let i = 0; i < 60; i++) ask.hasCommit('HEAD');
+  ask.expect?.(() => r.delivered);
+  const ids = KINDS.map((kind) => r.ranges.map(([a, b]) => ask[kind](a, b)));
+  setGitSpawn();
+  return { ids, started: (name) => calls.filter((c) => c === name).length };
+}
+const attributes = (r, text) => fs.writeFileSync(path.join(r.dir, '.git/info/attributes'), text);
+
+test('patches computed in a group have the ids each has alone', () => {
+  const r = oddChanges();
+  const alone = idsAlone(r);
+  const { ids, started } = idsOfReader(r);
+  assert.deepEqual(ids, alone);
+  assert.ok(started('patch-id') <= 30, `${started('patch-id')} git patch-id processes for ${2 * r.ranges.length} ranges`);
+  // A change of one byte that is not UTF-8 is a change of the id.
+  const id = (head) => ids[0][r.ranges.findIndex(([a, b]) => a === r.at[7] && b === head)];
+  assert.match(id(r.side), /^[0-9a-f]{40}$/);
+  assert.notEqual(id(r.side), id(r.at[8]));
+  assert.ok(ids[0].includes('empty'));
+});
+
+test('the text driver of Git for Windows counts in a group too', () => {
+  const r = oddChanges();
+  const plain = idsAlone(r);
+  sh(r.dir, 'config', 'diff.astextplain.textconv', 'sed s/Words/Text/');
+  attributes(r, '*.doc diff=astextplain\n');
+  const alone = idsAlone(r);
+  assert.notDeepEqual(alone, plain);
+  const { ids, started } = idsOfReader(r);
+  assert.deepEqual(ids, alone);
+  assert.ok(started('patch-id') <= 30, `${started('patch-id')} git patch-id processes for ${2 * r.ranges.length} ranges`);
+});
+
+test('a diff setting of the person counts in a group too', () => {
+  const plain = idsAlone(oddChanges());
+  const check = (r, name) => {
+    const alone = idsAlone(r);
+    assert.notDeepEqual(alone, plain, name);
+    assert.deepEqual(idsOfReader(r).ids, alone, name);
+  };
+  const renames = oddChanges();
+  sh(renames.dir, 'config', 'diff.renames', 'false');
+  check(renames, 'diff.renames');
+  const driver = oddChanges();
+  sh(driver.dir, 'config', 'diff.colorful.command', 'true');
+  attributes(driver, '*.txt diff=colorful\n');
+  check(driver, 'diff.colorful.command');
+  const before = process.env.GIT_EXTERNAL_DIFF;
+  process.env.GIT_EXTERNAL_DIFF = 'true';
+  try { check(oddChanges(), 'GIT_EXTERNAL_DIFF'); } finally { if (before === undefined) delete process.env.GIT_EXTERNAL_DIFF; else process.env.GIT_EXTERNAL_DIFF = before; }
+});
+
+test('attributes that are not checked out count in a group as they do alone', () => {
+  const r = oddChanges();
+  const file = path.join(r.dir, '.gitattributes');
+  fs.writeFileSync(file, '*.dat -diff\n');
+  sh(r.dir, 'add', '.gitattributes');
+  const checkedOut = idsAlone(r);
+  fs.rmSync(file);
+  const alone = idsAlone(r);
+  assert.notDeepEqual(alone, checkedOut);
+  assert.deepEqual(idsOfReader(r).ids, alone);
+});
+
+test('a missing object leaves the other ranges their ids', () => {
+  const r = oddChanges();
+  const blob = sh(r.dir, 'rev-parse', `${r.at[2]}:b.bin`);
+  fs.rmSync(path.join(r.dir, '.git/objects', blob.slice(0, 2), blob.slice(2)), { force: true });
+  const { ids, started } = idsOfReader(r);
+  assert.deepEqual(ids, idsAlone(r));
+  // Only the ranges in which the file appears need it.
+  assert.deepEqual(r.ranges.filter((_, i) => ids[0][i] === null).map(([a, b]) => [r.at.indexOf(a), r.at.indexOf(b)]), [[0, 2], [1, 2], [1, 3]]);
+  assert.ok(started('diff-tree') <= 2, `${started('diff-tree')} git diff-tree processes`);
+});
+
+test('a group whose text is larger than the output buffer leaves no answer and its ranges are asked alone', () => {
+  const r = oddChanges();
+  const { ids, started } = idsOfReader(r, { maxBuffer: 4096 });
+  assert.deepEqual(ids, idsAlone(r));
+  assert.ok(started('diff-tree') <= 2, `${started('diff-tree')} git diff-tree processes`);
 });

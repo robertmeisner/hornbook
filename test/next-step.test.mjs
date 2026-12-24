@@ -56,6 +56,38 @@ test('recorded exact interpretation and done decisions reach claimant next-step 
   assert.doesNotMatch(missingJournal.stdout, /hb run hornbook-task|hb deliver|hb run --resume/);
   assert.match(missingJournal.stdout, /restore.*runs\.jsonl|inspect.*host/i);
 });
+// DH-2739: the claimant of a finished build whose review step could not run is sent back to that run, not to a new review.
+test('next-step names the run, the review step that could not run with its error, and the resume', () => {
+  const { project, root } = setup(1);
+  makeReady(project, 'DH-1');
+  task(project, ['claim', 'DH-1'], { as: 'codex:w1' });
+  const { version } = task(project, ['show', 'DH-1', '--json']);
+  const { claim } = task(project, ['status', 'DH-1', '--json']);
+  advance(project, 'DH-1', 'REVIEW');
+  const runId = '00000000-0000-4000-8000-000000002739';
+  const artifacts = path.join(root, 'unjudged'), worktree = path.join(root, 'run-worktree');
+  fs.mkdirSync(artifacts);
+  git(project, 'worktree', 'add', '-q', '-b', 'hb/run-2739', worktree, 'origin/hb/task/DH-1');
+  const proof = { task: 'DH-1', version, actor: 'codex:w1', claimReceipt: claim.receipt, claimBaseline: claim.baseline, baseline: claim.baseline, branch: 'hb/run-2739', release: 'test' };
+  const provenance = { ...proof, run: runId, workflow: 'hornbook-task', criteriaSnapshot: { id: 'DH-1', version: version.slice(0, 12) } };
+  writeJsonFile(artifacts, 'provenance.json', provenance);
+  writeJsonFile(artifacts, 'implement-diagnostic.json', { ok: true, blocked: false, checks: 'passed', message: 'complete' });
+  writeJsonFile(artifacts, 'run-record.json', { run: runId, status: 'failed', verdict: 'blocked', completedAt: '2026-11-14T00:00:00.000Z', provenance, workingPath: worktree,
+    nodes: { verify: 'completed', 'review-r1': 'failed', 'final-gate': 'failed' }, nodeErrors: { 'review-r1': "Node 'review-r1' failed: provider reported unknown: not logged in" } });
+  writeJsonFile(path.join(project, '.harness'), 'active.json', { release: 'test' });
+  fs.writeFileSync(path.join(project, '.harness/runs.jsonl'), [
+    { run: runId, workflow: 'hornbook-task', deliveryLaunch: proof }, { run: runId, workflow: 'hornbook-task', artifacts },
+  ].map((row) => JSON.stringify(row)).join('\n'));
+  const next = () => run(project, ['next-step', 'DH-1'], { as: 'codex:w1' }).stdout;
+  const lines = next();
+  assert.match(lines, new RegExp(`run ${runId}: .*review-r1 failed: provider reported unknown: not logged in`));
+  assert.ok(lines.includes(`hb run --resume ${runId} --as codex:w1`), lines);
+  // A commit after the run's last one makes the build another one, which needs the independent review again.
+  git(project, 'commit', '-q', '--allow-empty', '-m', 'later work');
+  git(project, 'push', '-q', 'origin', 'HEAD:refs/heads/hb/task/DH-1');
+  git(project, 'fetch', '-q', 'origin');
+  assert.doesNotMatch(next(), /--resume/);
+});
 const HB = path.join(REPO, 'bin/hb.mjs');
 const V = 'a'.repeat(64), I = 'b'.repeat(40), R = 'receipts/APP-1/verify.json';
 // lead (the task's own coordinator or PO field) follows the roles unless a row says otherwise, as for a delegate.
@@ -531,7 +563,7 @@ test('hb init ends with its next lines; hb doctor --pointer prints the block alo
   const init = hb('init', '--local-remote');
   assert.equal(init.status, 0, init.stderr);
   const next = init.stderr.split('\n').filter((l) => l.startsWith('next: '));
-  assert.deepEqual(next.slice(-3), ['next: check the checks hb init wrote into hornbook.json: the commands that test this project',
+  assert.deepEqual(next.slice(-3), ['next: hb init found no checks: before hb apply, add a command that checks this project to hornbook.json, for example "checks": { "test": "<command>" }, or write "checks": "none" when there is none: hb then runs no check and does not land the work itself',
     'next: ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" hb init picked the model set from the tools signed in (see its models line); to change it, edit "modelSet" in the manifest now; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
     'next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)']);
   assert.equal(hb('doctor', '--pointer').stdout, `${POINTER_LINES.join('\n')}\n`);

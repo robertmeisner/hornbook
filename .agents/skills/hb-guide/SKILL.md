@@ -1,6 +1,6 @@
 ---
 name: hb-guide
-description: How to work in a dev-harness project. Covers task delivery, release, workflows, checks, commands, roles and recovery. Load before work and after a refusal or blocked run.
+description: This project uses Hornbook (hb), and work goes through hb and the installed workflows. Covers task delivery, release, workflows, checks, commands, roles and recovery. Load before work and after a refusal or blocked run.
 ---
 
 # Working in a dev-harness project
@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.739`.
-- Lock fingerprint: `de0e0b957262510ec41df389ed814f1a38652f54bf8907cfc41a1eb94824b505`.
-- Builder version: `0.12.739`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.742`.
+- Lock fingerprint: `336d7da933333773e2ac3248d4118b3793c6f9f6371736f4b3fb33112c902fbe`.
+- Builder version: `0.12.742`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -86,20 +86,20 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `pi`: tool, version 1.11.0, enabled.
 - `ponytail`: plugin, version 5.4.0, enabled.
 - `egm`: plugin, version 0.2.0, enabled.
-- `core`: plugin, version local-81ff22f4db74, enabled.
+- `core`: plugin, version local-b7deebd61408, enabled.
 - `read-guard`: plugin, version local-d7173ae875e2, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-fa0a3789390d, enabled.
-- `backlog`: backlog, version local-3eb6a9ca216b, enabled.
-- `delivery`: plugin, version local-36037cf85be8, enabled.
-- `workflows`: workflows, version local-b85ca87480bc, enabled.
-- `authoring`: skills, version local-9c44f71e4944, enabled.
+- `backlog`: backlog, version local-e7e61b605da7, enabled.
+- `delivery`: plugin, version local-692e18372ad8, enabled.
+- `workflows`: workflows, version local-c6129944aa18, enabled.
+- `authoring`: skills, version local-e674bdc018c1, enabled.
 
 ### Workflows
 
 - `hornbook-adjudicate`: Weigh one task's open findings. A fresh agent proposes accepted, rejected or deferred for each, with a reason; the coordinator reads the proposal with hb run --check and confirms its sha256 with --digest. Start with --task <task id> [--subject <task|code>].
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-adjudicate`.
-- `hornbook-conflict`: Merge the integration branch into a claimed task branch that conflicts with it. Markdown and YAML are merged word by word first; a fresh agent resolves the rest, and another repairs its merge if a check fails. A merge that still fails is committed for hornbook-task to fix; a timeout or other problem commits nothing and goes to the coordinator. Start with --task <task id> --as <you>.
+- `hornbook-conflict`: Merge the integration branch into a claimed task branch that conflicts with it. Markdown, YAML, JavaScript and JSON files are merged word by word first; a fresh agent resolves the rest, and another repairs its merge if a check fails. A merge that still fails is committed for hornbook-task to fix; a timeout or other problem commits nothing and goes to the coordinator. Start with --task <task id> --as <you>.
   Gates: `provenance`, `check`, `final-gate`. Run: `hb run hornbook-conflict`.
 - `hornbook-groom`: Draft and review in rounds; adjudicate, then PO decides READY. Message is the task ID, e.g. "DH-3".
   Gates: `provenance`, `baseline-check`, `split-state`, `integrity`, `final-gate`. Run: `hb run hornbook-groom`.

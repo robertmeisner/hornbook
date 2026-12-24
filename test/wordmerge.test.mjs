@@ -59,14 +59,14 @@ test('a conflicted file of a merge in progress: the disjoint block is merged in 
   assert.match(material, /\[-often-\]\{\+frequently\+\}/);
 });
 
-// A conflicted file of `main` and `task`, each changing doc.md from `base` to its text; returns the repository.
-function conflicted(base, main, task, setup = () => {}) {
+// A conflicted file of `main` and `task`, each changing `file` from `base` to its text; returns the repository.
+function conflicted(base, main, task, setup = () => {}, file = 'doc.md') {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'wordmerge-'));
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'config', 'user.name', 'tester');
   git(dir, 'config', 'user.email', 'tester@example.com');
   setup(dir);
-  const write = (text, message) => { fs.writeFileSync(path.join(dir, 'doc.md'), text); git(dir, 'add', 'doc.md'); git(dir, 'commit', '-qm', message); };
+  const write = (text, message) => { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), text); git(dir, 'add', file); git(dir, 'commit', '-qm', message); };
   write(base, 'base');
   git(dir, 'checkout', '-q', '-b', 'task');
   write(task, 'task');
@@ -123,6 +123,88 @@ test('a git that breaks off while it shows the conflict leaves the file as git l
     assert.equal(r.merged, 0, end);
     assert.equal(fs.readFileSync(path.join(wt, 'doc.md'), 'utf8'), before, end);
   }
+});
+
+// DH-2839: code and JSON files take the word merge too, completely or not at all.
+function merge(file, base, main, task) {
+  const dir = conflicted(base, main, task, undefined, file);
+  return { ...wordMergeFile(dir, file), text: fs.readFileSync(path.join(dir, file), 'utf8') };
+}
+const block = (main, base, task) => `<<<<<<< ours\n${main}||||||| base\n${base}=======\n${task}>>>>>>> theirs\n`;
+
+test('imports both sides added at one place are kept from both, each identical line once', () => {
+  const code = (imports) => `import fs from 'node:fs';\n${imports}\nexport const read = fs.readFileSync;\n`;
+  const os = "import os from 'node:os';\n", url = 'import { URL, URLSearchParams as Q } from "node:url"\n', all = "import * as path from 'node:path';\n";
+  for (const file of ['a.mjs', 'a.js']) assert.deepEqual(merge(file, code(''), code(os + all), code(url + all)), { merged: 1, left: 0, text: code(os + all + url) }, file);
+});
+
+test('a merged text with no valid syntax goes back to the conflict git shows, and the note says so', () => {
+  const invalid = (language) => `the merged text is not valid ${language}, so the file keeps its conflicts`;
+  // Both sides import the same name from two modules.
+  const one = "import { join } from 'node:path';\n", two = "import { join } from './join.mjs';\n";
+  assert.deepEqual(merge('a.mjs', 'export {};\n', `${one}export {};\n`, `${two}export {};\n`), { merged: 0, left: 1, note: invalid('JavaScript'), text: `${block(one, '', two)}export {};\n` });
+  // One side changes the quotes of a string, the other puts a quoted word into it.
+  const say = (first, word, last) => `export const text = ${first} the ${word} word ${last};\n`;
+  const [base, main, task] = [say('"say', 'last', 'here"'), say("'say", 'last', "here'"), say('"say', "'last'", 'here"')];
+  assert.deepEqual(merge('a.mjs', base, main, task), { merged: 0, left: 1, note: invalid('JavaScript'), text: block(main, base, task) });
+  const json = (a, b) => `{ "a": "${a} text", "b": "${b} text" } // a comment\n`;
+  assert.deepEqual(merge('a.json', json('old', 'old'), json('new', 'old'), json('old', 'new')), { merged: 0, left: 1, note: invalid('JSON'), text: block(json('new', 'old'), json('old', 'old'), json('old', 'new')) });
+});
+
+test('checking the syntax of a merged file never runs it', () => {
+  const code = (a, b) => `throw new Error("${a} side and ${b} side");\n`;
+  assert.deepEqual(merge('a.cjs', code('one', 'two'), code('ONE', 'two'), code('one', 'TWO')), { merged: 1, left: 0, text: code('ONE', 'TWO') });
+});
+
+test('a code file with one conflict left keeps all of them', () => {
+  const code = (a, b, c) => `const names = [${a}, 'middle', ${b}];\n\nexport const first = names;\n\nexport const last = ${c};\n`;
+  const r = merge('a.mjs', code("'a'", "'b'", 0), code("'A'", "'b'", 1), code("'a'", "'B'", 2));
+  assert.deepEqual([r.merged, r.left, r.text.match(/^<{7} ours$/gm)?.length, r.text.match(/^>{7} theirs$/gm)?.length], [0, 2, 2, 2]);
+});
+
+test('a block of more than 10,000 words in a JSON file stays a conflict', () => {
+  const json = (words, first, last) => `{ "text": "${first} ${'word '.repeat(words)}${last}" }\n`;
+  const sides = (words) => [json(words, 'a', 'b'), json(words, 'A', 'b'), json(words, 'a', 'B')];
+  const [base, main, task] = sides(12_000);
+  const long = merge('a.json', base, main, task);
+  assert.deepEqual([long.merged, long.left], [0, 1]);
+  assert.ok(long.text === block(main, base, task));
+  const short = merge('a.json', ...sides(9_000));
+  assert.deepEqual([short.merged, short.left], [1, 0]);
+  assert.ok(short.text === json(9_000, 'A', 'B'));
+});
+
+test('other additions at one place stay conflicts: statements, and imports that only run a module, carry attributes or span lines', () => {
+  const added = [
+    ["export const one = 1;\n", "export const two = 2;\n"],
+    ["import './one.mjs';\n", "import './two.mjs';\n"],
+    ["import one from './one.json' with { type: 'json' };\n", "import two from './two.json' with { type: 'json' };\n"],
+    ["import {\n  one,\n} from './one.mjs';\n", "import {\n  two,\n} from './two.mjs';\n"],
+    ["import one from './one.mjs';\n", "export const two = 2;\n"],
+  ];
+  for (const [ours, theirs] of added) {
+    const r = merge('a.mjs', 'export {};\n', `${ours}export {};\n`, `${theirs}export {};\n`);
+    assert.deepEqual([r.merged, r.left, r.note], [0, 1, undefined], ours);
+    assert.match(r.text, /^<{7} ours\n/);
+  }
+});
+
+test('a code file that is not UTF-8 stays byte for byte as git left it', () => {
+  const code = (a, b) => Buffer.from(`export const text = "${a} caf\u00e9 ${b}";\n`, 'latin1');
+  const dir = conflicted(code('one', 'two'), code('ONE', 'two'), code('one', 'TWO'), undefined, 'a.mjs');
+  const before = fs.readFileSync(path.join(dir, 'a.mjs'));
+  assert.deepEqual(wordMergeFile(dir, 'a.mjs'), { merged: 0, left: 1, note: 'the file is not UTF-8 text, so it stays as git left it' });
+  assert.ok(fs.readFileSync(path.join(dir, 'a.mjs')).equals(before));
+});
+
+test('lock files, other kinds of file and the code and JSON of the state folder are not merged word by word', () => {
+  const kind = { merged: 0, left: 1, note: 'files of this kind are not merged word by word' };
+  for (const file of ['hornbook.lock.json', 'harness.lock.json', 'web/package-lock.json', '.hornbook/ledger.json', '.harness/bin/a.mjs', 'a.ts', 'a.txt']) {
+    const { text, ...r } = merge(file, '{ "a": "one", "b": "two" }\n', '{ "a": "ONE", "b": "two" }\n', '{ "a": "one", "b": "TWO" }\n');
+    assert.deepEqual(r, kind, file);
+    assert.match(text, /^<{7} HEAD\n/, `${file} stays as git left it`);
+  }
+  assert.equal(merge('.hornbook/notes.md', 'one and two\n', 'ONE and two\n', 'one and TWO\n').left, 0);
 });
 
 // DH-1785: the lane and the hornbook-conflict prepare gate run one word merge; a gate cannot import src and hb's host

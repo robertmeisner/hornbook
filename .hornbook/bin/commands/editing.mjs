@@ -7,7 +7,7 @@ import { plainTextFindings } from '../lib/plain-text.mjs';
 import { privateEmails } from '../lib/private-email.mjs';
 import { REPAIR_MARKER, fixesHow, fixesRefusal, foundWhen, repairLine } from '../lib/fixes.mjs';
 import { CHECKLIST, EFFORTS, TASK_SIZES, appendNote, canonical, cardSize, markerGaps, normativeValues, parseTask, renderSkeleton, setField, taskFileName, taskVersion } from '../lib/format.mjs';
-import { RECOVERY, assertCheckoutRoute, checkoutHead, fetchLedger, git } from '../lib/ledger.mjs';
+import { RECOVERY, assertCheckoutRoute, assertNotElsewhere, checkoutHead, fetchLedger, git } from '../lib/ledger.mjs';
 import { byOrdinal, expectedChildren, parallelSettings, outsideRepository, pathHolders, pathOverlap, refuse, withAdditive } from '../lib/groom.mjs';
 import { childReceipts, childTask, draftNames, hash32, roundEvidence, rewritePlaceholders, splitHash } from '../lib/split.mjs';
 import { CLOSED, ROLE_FIELDS, STAGE, countedReceipts, effectiveRoles, makeActor, matchesResponsibility, ownerOf, roleDefaults, snapshotFile, versionSnapshot, withOwner } from '../lib/state.mjs';
@@ -15,7 +15,9 @@ import { MAX_REQUEST_CHARS, callJev, improvementAnswers, improvementRequest, jud
 import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
 import { statePath, stateRel, currentWorkflow } from '../lib/names.mjs';
 import { guardWorkflowWrite } from '../lib/remotes.mjs';
-import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, improvementDuplicate, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
+import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
+import { joinEdit } from '../lib/merge-card.mjs';
+import { unknownGoals } from '../lib/goals.mjs';
 
 // Compare ownership case-insensitively on Windows without changing the ledger's historical claim rules.
 // The value a split child takes for a role its parent handed over, or null when none is independently authorized.
@@ -124,15 +126,23 @@ function parentGuard(model, after) {
 }
 
 // A `new --batch` entry's keys are the card's own section and field keys (DH-2361). Text sections take any text, list
-// sections and paths take nonblank one-line items, environment and permissions one nonblank line.
+// sections, paths and dependencies take nonblank one-line items, environment and permissions one nonblank line.
 const BATCH_TEXT = ['description', 'scope', 'excluded', 'plan'];
-const BATCH_LISTS = ['acceptance', 'dod', 'paths'];
+const BATCH_LISTS = ['acceptance', 'dod', 'paths', 'dependencies'];
 const BATCH_LINES = ['environment', 'permissions'];
 const BATCH_KEYS = ['title', 'priority', ...BATCH_TEXT, ...BATCH_LISTS, ...BATCH_LINES];
 // Section marker text in a new section would make the card read back with the wrong sections; the description keeps
 // its earlier allowance.
 const SECTION_MARKER = /<!--\s*[^>]*?\s*:\s*(BEGIN|END)\s*-->/i;
 const nonblankLine = (v) => typeof v === 'string' && v.trim() !== '' && !/[\r\n]/.test(v);
+
+// The role options of `new`, for one card and for a batch.
+function checkRoleOptions(opts) {
+  for (const flag of ROLE_FIELDS) {
+    const value = opts[flag];
+    if (value !== undefined && (typeof value !== 'string' || !value || /[\r\n]/.test(value))) throw new Error(`--${flag} needs a non-empty value on one line`);
+  }
+}
 
 // What is wrong with one batch entry, naming the key, or null.
 function batchEntryProblem(entry) {
@@ -157,7 +167,8 @@ export default {
 
   new(opts) {
     if (opts.batch !== undefined) {
-      if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'batch', 'as', 'json'].includes(key) || (['stage', 'claim', 'image'].includes(key) && opts[key].length)) || opts._.length || typeof opts.batch !== 'string') throw new Error('usage: new --batch FILE --as ACTOR --json');
+      if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'batch', 'as', 'json', 'channel', ...ROLE_FIELDS].includes(key) || (['stage', 'claim', 'image'].includes(key) && opts[key].length)) || opts._.length || typeof opts.batch !== 'string') throw new Error('usage: new --batch FILE [--po A] [--owner A] [--coordinator A] [--implementer A] [--channel TEXT] --as ACTOR --json');
+      checkRoleOptions(opts);
       const entries = JSON.parse(fs.readFileSync(path.resolve(call.cwd, opts.batch), 'utf8'));
       if (!Array.isArray(entries) || !entries.length) throw new Error('batch must be a nonempty array of task entries');
       entries.forEach((entry, i) => {
@@ -167,6 +178,8 @@ export default {
       const actor = makeActor(opts, call.env);
       const res = write(opts, actor, (model, files) => {
         const defaults = roleDefaults(files);
+        const words = ownerWrite(model, actor, '<the new tasks>', defaults.owner, opts.owner || defaults.owner, opts.channel);
+        const roles = Object.fromEntries(ROLE_FIELDS.map((role) => [role, opts[role] ?? defaults[role] ?? '']));
         const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
         const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
         const first = Math.max(0, ...ids) + 1;
@@ -175,7 +188,10 @@ export default {
         const result = entries.map((_, i) => `${prefix}-${first + i}`);
         assertRemoteBranch(creationBranches(model).integration);
         const changes = entries.flatMap((entry, i) => {
-          const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies: [], ordinal: ordinal + i, po: defaults.po ?? '', owner: defaults.owner ?? '', coordinator: defaults.coordinator ?? '', implementer: defaults.implementer ?? '', ...creationBranches(model), environment: '', paths: [], permissions: '' };
+          const dependencies = (entry.dependencies ?? []).map((id) => id.trim());
+          const unknown = dependencies.find((id) => !model.tasks.has(id));
+          if (unknown) throw new Error(`batch entry ${i + 1}: dependencies names ${unknown}, which the backlog does not have; nothing was written`);
+          const meta = { id: result[i], title: entry.title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels: [], dependencies, ordinal: ordinal + i, ...roles, ...creationBranches(model), environment: '', paths: [], permissions: '' };
           if (entry.priority !== undefined) meta.priority = entry.priority;
           for (const key of BATCH_LINES) if (entry[key] !== undefined) meta[key] = entry[key].trim();
           if (entry.paths !== undefined) meta.paths = entry.paths.map((p) => p.trim());
@@ -186,17 +202,14 @@ export default {
           const complete = card.sections.scope && card.sections.acceptance.length;
           return [[`tasks/${taskFileName(meta.id, meta.title)}`, text], ...(complete ? [newReceipt('draft', meta.id, { taskVersion: taskVersion(card), filed: true }, actor, 'drafter')] : [])];
         });
-        return { message: `New ${result.join(', ')}`, result, changes };
+        return { message: `New ${result.join(', ')}${words}`, result, changes };
       });
       return print(opts, { ids: res.result }, `created ${res.result.join(', ')}`);
     }
     const title = opts._.join(' ');
     if (!title) throw new Error('usage: new <title> --as <actor>');
     if (opts.priority !== undefined && !['high', 'medium', 'low'].includes(opts.priority)) throw new Error(`--priority must be high, medium or low, not ${opts.priority}`);
-    for (const flag of ['po', 'owner', 'coordinator', 'implementer']) {
-      const value = opts[flag];
-      if (value !== undefined && (typeof value !== 'string' || !value || /[\r\n]/.test(value))) throw new Error(`--${flag} needs a non-empty value on one line`);
-    }
+    checkRoleOptions(opts);
     const description = opts.description === undefined ? undefined : String(opts.description);
     const actor = makeActor(opts, call.env);
     let applied = {};
@@ -238,7 +251,7 @@ export default {
       // The same authority as hb task ready and hb task paths: the parent's PO, coordinator or a recorded delegate.
       const roles = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
       if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) {
-        throw refuse(`${actor.id} may not split ${id}; only the PO (${t.meta.po || 'unset'}), the coordinator (${t.meta.coordinator || 'unset'}) or a delegate they recorded may`);
+        throw refuse(`${actor.id} may not split ${id}; only the PO (${holderOf(model, t, 'po') || 'unset'}), the coordinator (${holderOf(model, t, 'coordinator') || 'unset'}) or a delegate they recorded may`);
       }
       const kids = model.children.get(id);
       if (kids) throw refuse(`${id} already has children (${kids.join(', ')}); its drafts were turned into tasks already`);
@@ -418,9 +431,10 @@ export default {
       throw new Error(`intake: the events file must hold a JSON array of at most ${INTAKE_READ} objects with source, title and body; nothing was written`);
     }
     const sourceLine = (source) => `Source: ${source}`;
-    // Only a whole line of an intake task's file counts, so a quoted link (> ...) or a longer link never matches.
+    // The field at the top outlives a rewrite of the text (DH-2679); tasks of earlier releases have only the line. Only
+    // a whole line of an intake task's file counts, so a quoted link (> ...) or a longer link never matches.
     const duplicate = (model, source) => byOrdinal(model).find((t) => [].concat(t.meta.labels ?? []).includes('intake')
-      && t.raw.replace(/\r\n?/g, '\n').split('\n').includes(sourceLine(source)));
+      && (t.meta.source === source || t.raw.replace(/\r\n?/g, '\n').split('\n').includes(sourceLine(source))));
     const result = { filed: [], duplicates: [], invalid: [], left: 0 };
     const model = load(opts);
     for (const [index, e] of events.entries()) {
@@ -438,7 +452,7 @@ export default {
         const res = write(opts, actor, (m) => {
           dup = duplicate(m, source);
           if (dup) return null;
-          const { id, change } = newIdea(m, { title, description, labels: ['intake'] });
+          const { id, change } = newIdea(m, { title, description, labels: ['intake'], source });
           return { message: `Intake ${id}: ${source}`, result: id, changes: [change] };
         });
         if (!dup) { result.filed.push({ task: res.result, source }); continue; }
@@ -479,7 +493,7 @@ export default {
       if (!opts.answers) return lessonPlan(t, date, text);
       const d = model.derived(id);
       const valid = countedReceipts(model, id).valid;
-      if (!roleFor(model, t, 'po', actor.id)) throw refuse(`only the PO (${t.meta.po}) or a delegate recorded for that role may answer a finding`);
+      if (!roleFor(model, t, 'po', actor.id)) throw refuse(`only the PO (${holderOf(model, t, 'po')}) or a delegate recorded for that role may answer a finding`);
       if (d.stage === CLOSED) throw refuse(`${id} is closed; an answer counts only after hb task reopen ${id} --channel "<words>" --as <po>`);
       if (d.condition === 'PAUSED') throw refuse(`${id} is paused; an answer counts only after its PO resumes it`);
       // A ref is "<receipt file>#<id>" or, for a run's receipt, "run:<run>:<node>#<id>"; only an open task finding, or a
@@ -518,7 +532,7 @@ export default {
       if (d.stage === CLOSED) throw refuse(`${id} is closed; its questions are answered only after hb task reopen ${id} --channel "<words>" --as <po>; nothing written`);
       if (d.condition === 'PAUSED') throw refuse(`${id} is paused; its questions are answered only after its PO resumes it; nothing written`);
       if (!['po', 'owner', 'coordinator'].some((role) => roleFor(model, t, role, actor.id))) {
-        throw refuse(`${actor.id} may not answer ${id}'s questions; only its PO (${t.meta.po || 'unset'}), owner (${ownerHolder(model, t) || 'unset'}), coordinator (${t.meta.coordinator || 'unset'}) or a delegate recorded for those roles may; nothing written`);
+        throw refuse(`${actor.id} may not answer ${id}'s questions; only its PO (${holderOf(model, t, 'po') || 'unset'}), owner (${ownerHolder(model, t) || 'unset'}), coordinator (${holderOf(model, t, 'coordinator') || 'unset'}) or a delegate recorded for those roles may; nothing written`);
       }
       chatLimits(model, id, actor, said);
       const text = t.raw.replace(/\r\n?/g, '\n');
@@ -552,11 +566,15 @@ export default {
       if (d.stage === CLOSED) throw refuse(`${id} is closed; a goal fit counts only after hb task reopen ${id} --channel "<words>" --as <po>`);
       if (d.condition === 'PAUSED') throw refuse(`${id} is paused; a goal fit counts only after its PO resumes it with hb task resume ${id} --channel "<words>" --as <po>`);
       // A task that names no coordinator yet, such as a new idea, takes the line from any writer.
-      if (t.meta.coordinator && !coordinatorFor(model, t, actor.id)) throw refuse(`${actor.id} may not assess ${id}; only its coordinator (${t.meta.coordinator}) or a delegate recorded for that role may`);
+      if (t.meta.coordinator && !coordinatorFor(model, t, actor.id)) throw refuse(`${actor.id} may not assess ${id}; only its coordinator (${holderOf(model, t, 'coordinator')}) or a delegate recorded for that role may`);
       // The receipt is what ready and the goalFit field count; the line is what a reader of the task sees.
       return { message: `Goal fit for ${id}`, result: t.version, changes: [[t.file, appendNote(t.raw, `- ${date}: Goal fit (coordinator): ${verdict}, ${reason}`)],
         newReceipt('goal-fit', id, { taskVersion: t.version, verdict, reason }, actor, 'coordinator')] };
     });
+    let goals = null;
+    try { goals = fs.readFileSync(path.join(call.project, 'docs/goals.md'), 'utf8'); } catch { /* no goals file: nothing to compare */ }
+    const wrong = unknownGoals(reason, goals);
+    if (wrong) out('stderr', `note: ${id}: ${wrong}\n`);
     print(opts, { id, verdict, version: res.result, ledger: res.commit }, `goal fit noted on ${id}`);
     printNext(opts, [id], actor, res.after);
   },
@@ -579,7 +597,7 @@ export default {
       // A receipt written while the repair task is closed or paused would not count (validReceipts), so none is written.
       if (d.stage === CLOSED) throw refuse(`${repair} is closed; a repair link counts only after hb task reopen ${repair} --channel "<words>" --as <po>; nothing written`);
       if (d.condition === 'PAUSED') throw refuse(`${repair} is paused; a repair link counts only after its PO resumes it; nothing written`);
-      if (t.meta.coordinator && !coordinatorFor(model, t, actor.id)) throw refuse(`${actor.id} may not link ${repair}; only its coordinator (${t.meta.coordinator}) or a delegate recorded for that role may; nothing written`);
+      if (t.meta.coordinator && !coordinatorFor(model, t, actor.id)) throw refuse(`${actor.id} may not link ${repair}; only its coordinator (${holderOf(model, t, 'coordinator')}) or a delegate recorded for that role may; nothing written`);
       const counted = countedReceipts(model, repair).valid;
       if (counted.some((r) => r.type === 'fixes' && r.repaired === repaired)) throw refuse(`${repair} is already linked as a repair of ${repaired}; nothing written`);
       const acceptedAt = countedReceipts(model, repaired).valid.filter((r) => r.type === 'owner-decision' && r.outcome === 'accept').at(-1)?.at ?? null;
@@ -594,31 +612,45 @@ export default {
     const id = opts._[0];
     const actor = makeActor(opts, call.env);
     const dir = path.join(call.project, 'backlog');
-    if (!fs.existsSync(path.join(dir, '.git'))) throw new Error('no backlog/ checkout; run hb task init');
+    if (!fs.existsSync(path.join(dir, '.git'))) {
+      assertNotElsewhere(call.project, call.route);
+      throw new Error('no backlog/ checkout; run hb task init');
+    }
     assertCheckoutRoute(call.project, call.route);
     // The checkout follows a redaction, or refuses its unsaved edits, before the card is read (DH-2192).
     let fetched;
     if (!opts.dryRun) { guardWorkflowWrite(call); guardWrite(); fetched = followRedaction(); }
     const rel = fs.readdirSync(path.join(dir, 'tasks')).map((f) => `tasks/${f}`).find((f) => f.endsWith('.md') && parseTask(fs.readFileSync(path.join(dir, f), 'utf8')).meta.id === id);
-    if (!rel) throw new Error(`no task ${id} in backlog/`);
-    const content = fs.readFileSync(path.join(dir, rel), 'utf8').replace(/\r\n/g, '\n');
-    for (const g of markerGaps(content)) out('stderr', `note: section ${g.title} lacks ${g.missing.join(' and ')} under its heading, so its text may not be read\n`);
-    const typed = parseTask(content);
+    if (!rel) throw new Error(`no task ${id} in backlog/; if it was filed from another folder, hb task init brings backlog/ up to date`);
+    const typedText = fs.readFileSync(path.join(dir, rel), 'utf8').replace(/\r\n/g, '\n');
+    for (const g of markerGaps(typedText)) out('stderr', `note: section ${g.title} lacks ${g.missing.join(' and ')} under its heading, so its text may not be read\n`);
+    const typed = parseTask(typedText);
     for (const f of plainTextFindings(typed.meta.title, typed.sections.description)) {
       out('stderr', `note: ${id}: the ${f.where} holds ${f.holds.join(' and ')}; write it in plain words for a person and keep technical detail after the opening\n`);
     }
     const head = checkoutHead(call.project, dir);
     const snap = cache().snapshot(head);
-    const saved = new Map([[rel, content]]);
-    const res = write(opts, actor, (model) => {
+    const saved = new Map([[rel, typedText]]);
+    let taken = [];
+    const tellTaken = () => { if (taken.length) out('stderr', `note: ${id}: taken over from the ledger: ${taken.join(', ')}\n`); };
+    const prepare = (model) => {
       const current = model.tasks.get(id);
       // Compare with the checkout's copy of the file as the ledger knows it, so a rename still works. The cache gives
       // that copy when it holds the checkout's commit; a file missing there reads as empty.
       const copy = !current ? '' : snap ? snap.files.find(([p]) => p === current.file)?.[2] ?? ''
         : git(call.project, ['show', `${head}:${current.file}`], { allowFail: true }).out;
       const seen = copy.replace(/\r\n/g, '\n');
-      if (current && current.raw.replace(/\r\n/g, '\n').trim() !== seen.trim()) throw new Error(`${id} changed on the ledger since your checkout; to update: ${RECOVERY(rel, call.route)}`);
-      if (current && current.raw.replace(/\r\n/g, '\n') === content && current.file === rel) {
+      const ledger = current?.raw.replace(/\r\n/g, '\n');
+      // Each attempt joins the text as typed with the ledger as it is then (DH-2679); `saved` keeps the typed text, which
+      // is what the checkout's file holds. Without the checkout's copy, as after a rename, there is nothing to join from.
+      let content = typedText;
+      taken = [];
+      if (current && ledger.trim() !== seen.trim()) {
+        const joined = seen ? joinEdit(seen, ledger, typedText) : { clashes: [] };
+        if (!seen || joined.clashes.length) throw new Error(`${id} changed on the ledger since your checkout${joined.clashes.length ? `, and both sides changed ${joined.clashes.join(', ')}` : ''}; to update: ${RECOVERY(rel, call.route)}`);
+        ({ text: content, taken } = joined);
+      }
+      if (current && ledger === content && current.file === rel) {
         // An unchanged file gets only the copies the ledger does not hold yet: its status, and its ticks and record where
         // the receipts differ (an older release may have left them). The view runs in write(), so a changed tick is noted.
         const stage = model.derived(id).stage;
@@ -655,7 +687,7 @@ export default {
       if (current && JSON.stringify(expectedChildren(parsed)) !== JSON.stringify(expectedChildren(current)) && STAGE[model.derived(id).stage] >= STAGE.READY) {
         const roles = [...(model.receipts.get('*') ?? []), ...countedReceipts(model, id).valid];
         if (!coordinatorFor(model, current, actor.id) && !roleFor(model, current, 'po', actor.id)) {
-          throw refuse(`${actor.id} may not change expected_children of ${id} at ${model.derived(id).stage}; only the coordinator (${current.meta.coordinator || 'unset'}), the PO (${current.meta.po || 'unset'}) or a delegate they recorded may`);
+          throw refuse(`${actor.id} may not change expected_children of ${id} at ${model.derived(id).stage}; only the coordinator (${holderOf(model, current, 'coordinator') || 'unset'}), the PO (${holderOf(model, current, 'po') || 'unset'}) or a delegate they recorded may`);
         }
       }
       const version = taskVersion(parsed);
@@ -704,7 +736,10 @@ export default {
         changes.push(newReceipt('draft', id, { taskVersion: version }, actor, 'drafter'));
       }
       return { message: `Save ${id}${words}`, changes, result: changed ? version : null, check(after) { parentGuard(model, after); } };
-    }, saved, fetched);
+    };
+    let res;
+    try { res = write(opts, actor, prepare, saved, fetched); } catch (e) { if (e.dryRun) tellTaken(); throw e; }
+    tellTaken();
     if (res.viewed.has(id)) out('stderr', `note: ${id}: the ticks and Final Summary record were set from the owner's acceptance in the ledger, not as saved\n`);
     print(opts, { id, version: res.result ?? null, ledger: res.commit, unchanged: !!res.unchanged }, res.unchanged ? `${id} unchanged` : `saved ${id}`);
     if (!res.unchanged) printNext(opts, [id], actor, res.after ?? undefined);
@@ -780,7 +815,7 @@ export default {
       if (d.condition === 'PAUSED') throw refuse(`${id} is paused; resume it before changing its paths`);
       if (!d.claim && d.stage !== 'READY' && d.stage !== 'REFINING') throw refuse(`${id} is ${d.stage} without an active claim; paths change only on a groomed, READY or claimed task`);
       if (!coordinatorFor(model, t, actor.id) && !roleFor(model, t, 'po', actor.id)) {
-        throw refuse(`${actor.id} may not change the paths of ${id}; only the coordinator (${t.meta.coordinator || 'unset'}), the PO (${t.meta.po || 'unset'}) or a delegate they recorded may`);
+        throw refuse(`${actor.id} may not change the paths of ${id}; only the coordinator (${holderOf(model, t, 'coordinator') || 'unset'}), the PO (${holderOf(model, t, 'po') || 'unset'}) or a delegate they recorded may`);
       }
       // A path correction must not move the task out from under work in progress: an active claim's new paths are checked
       // against every other holder at once, and any blocking overlap refuses the whole write.

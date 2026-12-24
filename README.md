@@ -86,7 +86,7 @@ To use a copy of your own, put its address or folder in place of the one above. 
 Know four things before you start, whether an agent sets hb up or you do it yourself:
 
 - **Your own unfinished work.** An agent that sets hb up commits the files that hb made and pushes your branch with every commit on it. Put your own unfinished changes away first, for example with `git stash`, or commit them on another branch, and check that Git ignores files with passwords.
-- **The agents are not fenced in.** The agents in a workflow have your rights and run commands without asking you. Their own copy of the project keeps the work apart, but it is not a sandbox: an agent can reach your other files too. After the setup, hb also gives its rules to every Claude Code or Codex chat in the project.
+- **The agents are not fenced in.** The agents in a workflow have your rights and run commands without asking you. Their own copy of the project keeps the work apart, but it is not a sandbox: an agent can reach your other files too. After the setup, hb also gives its rules to every Claude Code chat in the project, and to Codex in the terminal once you trust the project there. A chat in the Codex app gets one sentence instead: work goes through hb. It sends the agent to hb's guide.
 - **The dollar limits are not a firm ceiling.** A new project starts with 10 dollars a run and 25 a day, but by default work on a subscription does not count toward them, and work on Codex never does, because Codex reports no prices.
 - **`hb upgrade` needs Claude Code installed**, even if your agents run on another tool. It need not be signed in for that.
 
@@ -111,7 +111,7 @@ node ../hornbook/bin/hb.mjs start --as codex:builder
 node ../hornbook/bin/hb.mjs doctor
 ```
 
-Before `apply`, review the checks and the model choices (`modelSet`) in `hornbook.json`, and check who can access your Git remote: the backlog ledger and task branches are pushed there, unless you first set up [a private workflow remote](docs/guide/getting-started.md#a-private-workflow-remote). hb merges into the branch you are on: if it is not called `main`, write its name into the line with `"target"`, and if your main branch goes live by itself or takes changes only by pull request, use [another one](docs/guide/landing.md#landing-on-a-protected-branch). Use `--local-remote` only when the project has no remote yet. [Getting started](docs/guide/getting-started.md) covers existing projects, a clone of hb for one project, installation choices and accounts.
+Before `apply`, review the checks and the model choices (`modelSet`) in `hornbook.json`, and check who can access your Git remote: the backlog ledger and task branches are pushed there, unless you first set up [a private workflow remote](docs/guide/getting-started.md#a-private-workflow-remote). hb merges into your project's main branch, whatever its name: `init` writes it into the line with `"target"`, which is also where you change it before `apply`. If that branch goes live by itself or takes changes only by pull request, use [another one](docs/guide/landing.md#landing-on-a-protected-branch). Use `--local-remote` only when the project has no remote yet. [Getting started](docs/guide/getting-started.md) covers existing projects, a clone of hb for one project, installation choices and accounts.
 
 `apply` ends with the commands that stage exactly its files: run them, then commit and push, because workflows see only what has been pushed.
 

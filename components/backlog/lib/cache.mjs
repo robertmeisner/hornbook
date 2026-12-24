@@ -281,15 +281,30 @@ const storedAnswers = (common, dir, mark, readMark) => {
   return new Map();
 };
 
+// While new answers keep coming, calls `fn` each time `every` ms have passed since the first one or the last call (DH-2780).
+const SAVE_EVERY_MS = 10_000;
+// Reading this many texts from git takes about as long, and comes before the first answer.
+const MANY_TEXTS = 5000;
+const paced = (every, fn) => {
+  let since = null;
+  return () => {
+    since ??= Date.now();
+    if (Math.abs(Date.now() - since) < every) return;
+    fn();
+    since = Date.now();
+  };
+};
+
 // The answers openCache stores, for a read-only load: read from disk on first use, new ones kept in memory only. It
-// creates, touches and writes no file (DH-1340).
-export function readAnswers(common, scriptHash, route, mark) {
+// creates, touches and writes no file (DH-1340). `long` is openCache's.
+export function readAnswers(common, scriptHash, route, mark, long) {
   const root = cacheRoot(common, route);
   let answers = null;
+  const pace = paced(SAVE_EVERY_MS, () => long?.(false));
   const load = () => (answers ??= storedAnswers(common, root && path.join(root, scriptHash), mark));
   return {
     answer(key) { const v = load().get(key); return v !== undefined && validAnswer(key, v) ? v : undefined; },
-    remember(key, value) { load().set(key, value); },
+    remember(key, value) { load().set(key, value); pace(); },
   };
 }
 
@@ -441,7 +456,9 @@ export function parsedStore(dir, readOnly = false) {
 // as usual but keeps new entries in memory only: it creates, touches and writes no file or folder. `mark` (task.mjs,
 // answerMark) goes into a new folder's mark file and `readMark` (task.mjs, readMark) into its read-code file; a new folder
 // starts with the valid file lists of the most recently used sibling whose read-code equals it (DH-2348).
-export function openCache(common, scriptHash, route, { readOnly = false, mark = null, readMark = null } = {}) {
+// New answers are saved every `saveEvery` ms while the call works, so a stopped command loses only the last ones. `long` is
+// called when a read takes long, with whether a stopped command goes on from what is saved (DH-2780).
+export function openCache(common, scriptHash, route, { readOnly = false, mark = null, readMark = null, saveEvery = SAVE_EVERY_MS, long } = {}) {
   const root = cacheRoot(common, route);
   const dir = root && path.join(root, scriptHash);
   if (dir && !readOnly && !fs.existsSync(dir)) {
@@ -489,6 +506,19 @@ export function openCache(common, scriptHash, route, { readOnly = false, mark = 
   const loadAnswers = () => (answers ??= storedAnswers(common, dir, mark, readMark));
 
   const shallow = () => fs.existsSync(path.join(common, 'shallow'));
+  const saves = () => !!dir && !readOnly && !shallow();
+  const flush = () => {
+    if (!saves()) return;
+    const file = path.join(dir, 'answers.json');
+    const own = fs.existsSync(file);
+    // The first save of a version keeps the answers it took from another version (storedAnswers), also with none new.
+    if (!added.size && (own || !answers?.size)) return;
+    const disk = own ? readJson(file) : Object.fromEntries(answers);
+    const base = answerObject(disk) && Object.keys(disk).length <= MAX_ANSWERS + Number(Object.hasOwn(disk, MARK)) ? disk : {};
+    writeFile(file, JSON.stringify({ ...base, ...Object.fromEntries(added), [MARK]: HISTORY_FORMAT }));
+    added.clear();
+  };
+  const pace = paced(saveEvery, () => { long?.(saves()); flush(); });
   const resultFile = (key) => path.join(dir, `result-${key}.json`);
   const resultFiles = () => attempt(() => fs.readdirSync(dir), []).filter((f) => /^result-[0-9a-f]{64}\.json$/.test(f));
 
@@ -548,7 +578,9 @@ export function openCache(common, scriptHash, route, { readOnly = false, mark = 
       const known = new Map();
       for (const s of snapshots.values()) if (s.commit !== except) for (const [, blob, content] of s.files) known.set(blob, content);
       if (!dir) return known;
-      return store.texts(want, known);
+      const texts = store.texts(want, known);
+      if (want && [...want].filter((id) => !texts.has(id)).length >= MANY_TEXTS) long?.(saves());
+      return texts;
     },
     // The output stored under `key` (a 64-digit hash) while `now` (epoch ms) is at or before its time limit; null otherwise.
     result(key, now) {
@@ -574,17 +606,7 @@ export function openCache(common, scriptHash, route, { readOnly = false, mark = 
       return v !== undefined && validAnswer(key, v) ? v : undefined;
     },
     answerKeys: () => loadAnswers().keys(),
-    remember(key, value) { loadAnswers().set(key, value); added.set(key, value); },
-    flush() {
-      if (!dir || readOnly || fs.existsSync(path.join(common, 'shallow'))) return;
-      const file = path.join(dir, 'answers.json');
-      const own = fs.existsSync(file);
-      // The first save of a version keeps the answers it took from another version (storedAnswers), also with none new.
-      if (!added.size && (own || !answers?.size)) return;
-      const disk = own ? readJson(file) : Object.fromEntries(answers);
-      const base = answerObject(disk) && Object.keys(disk).length <= MAX_ANSWERS + Number(Object.hasOwn(disk, MARK)) ? disk : {};
-      writeFile(file, JSON.stringify({ ...base, ...Object.fromEntries(added), [MARK]: HISTORY_FORMAT }));
-      added.clear();
-    },
+    remember(key, value) { loadAnswers().set(key, value); added.set(key, value); pace(); },
+    flush,
   };
 }

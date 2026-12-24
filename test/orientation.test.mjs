@@ -576,13 +576,22 @@ test('through the CLI: a write refuses with nothing written, hb start orients th
   assert.match(start.stdout, /\n--- hb-coordinator \(\.agents\/skills\/hb-coordinator\/SKILL\.md\)\nDuty one of the coordinator\.\n/);
   assert.match(start.stdout, /this agent session now knows hb .* at fx-1\.0\.0; after an hb update or a lost context, run hb start --as claude:coord again/);
   assert.doesNotMatch(hb('task', 'list').stderr, /does not know/);
-  // The plain session-start hook reads no stdin and clears nothing; the compact|clear hook (--forget) clears the mark.
+  // The plain session-start hook reads no stdin and clears nothing; the compact|clear hook (--forget) reads whose context
+  // went: a helper agent's (agent_id) keeps the mark it shares with its lead, anything else clears it.
   const plain = spawnSync(process.execPath, [HOOK], { encoding: 'utf8', env: { ...env, CLAUDE_PROJECT_DIR: tmp('none') }, windowsHide: true, timeout: 10000 });
   assert.equal(plain.status, 0, plain.stderr);
   assert.doesNotMatch(hb('task', 'list').stderr, /does not know/);
-  const forget = spawnSync(process.execPath, [HOOK, '--forget'], { encoding: 'utf8', env, windowsHide: true, timeout: 10000 });
-  assert.deepEqual([forget.status, forget.stdout], [0, '']);
-  assert.match(hb('pump', '--as', 'claude:coord', '--once').stderr, /has not read how the harness works at fx-1\.0\.0 .*\(it has not run hb start here\)/);
+  const forget = (input) => {
+    const res = spawnSync(process.execPath, [HOOK, '--forget'], { encoding: 'utf8', env, input, windowsHide: true, timeout: 10000 });
+    assert.deepEqual([res.status, res.stdout, res.stderr], [0, '', '']);
+    return hb('pump', '--as', 'claude:coord', '--once').stderr;
+  };
+  const input = (fields) => JSON.stringify({ hook_event_name: 'SessionStart', ...fields });
+  assert.doesNotMatch(forget(input({ source: 'compact', agent_id: 'a1b2', agent_type: 'general-purpose' })), /has not read how the harness works/);
+  for (const text of [input({ source: 'compact', agent_type: 'reviewer' }), input({ source: 'clear' }), '', 'not JSON']) {
+    assert.match(forget(text), /has not read how the harness works at fx-1\.0\.0 .*\(it has not run hb start here\)/, text);
+    assert.equal(hb('start', '--as', 'claude:coord').status, 0);
+  }
 });
 
 test('an agent behind the WSL relay is kept per project: one hb start, then its background commands under the relay write too', () => {

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseTask } from '../components/backlog/lib/format.mjs';
-import { fixtures, gate, ledgerTip, run, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { fixtures, gate, git, ledgerTip, run, stageOf, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 
 const CO = 'claude:coord';
 let p;
@@ -85,6 +85,42 @@ test('a bad second entry refuses the whole batch, naming the entry and the key, 
     assert.equal(ledgerTip(p.remote), before, key);
   }
   assert.equal(task(p.project, ['list', '--json']).tasks.length, count);
+});
+
+test('a batch card names what it depends on and who works on it', () => {
+  const [known] = create([FIX]);
+  const before = ledgerTip(p.remote);
+  const { ids } = task(p.project, ['new', '--batch', batch([{ ...FULL, title: 'First' }, { ...FULL, title: 'Second', dependencies: [` ${known} `] }]),
+    '--coordinator', 'codex:lead', '--implementer', 'codex:builder', '--json'], { as: CO });
+  assert.equal(git(p.remote, 'rev-parse', `${ledgerTip(p.remote)}^`), before);
+  const metas = ids.map((id) => parseTask(card(id)).meta);
+  assert.deepEqual(metas.map((m) => m.dependencies), [[], [known]]);
+  for (const m of metas) assert.deepEqual([m.po, m.owner, m.coordinator, m.implementer], ['human:ann', 'human:ann', 'codex:lead', 'codex:builder']);
+  // The record of the drafter names the version that was filed, so the card needs no save before its review.
+  const draft = task(p.project, ['history', '--task', ids[1], '--json']).history.find((r) => r.type === 'draft').receipt;
+  assert.equal(JSON.parse(git(p.remote, 'show', `hb/backlog:${draft}`)).taskVersion, task(p.project, ['status', ids[1], '--json']).version);
+});
+
+test('an unknown dependency refuses the whole batch and names the entry', () => {
+  const before = ledgerTip(p.remote);
+  const res = run(p.project, ['new', '--batch', batch([FIX, { ...FIX, dependencies: ['DH-999'] }]), '--json'], { as: CO });
+  assert.equal(res.status, 1, res.stdout);
+  assert.match(res.stderr, /batch entry 2: .*DH-999/);
+  assert.equal(ledgerTip(p.remote), before);
+});
+
+test('a batch checks the roles as a single card does', () => {
+  const before = ledgerTip(p.remote);
+  const file = batch([FIX]);
+  for (const [args, message] of [
+    [['--owner', 'claude:other'], /may not change the owner/],
+    [['--po', ''], /--po needs a non-empty value on one line/],
+  ]) {
+    const res = run(p.project, ['new', '--batch', file, ...args], { as: CO });
+    assert.equal(res.status, 1, res.stdout);
+    assert.match(res.stderr, message);
+  }
+  assert.equal(ledgerTip(p.remote), before);
 });
 
 // A card with every section and field the full route's READY gate asks for (issue 370).

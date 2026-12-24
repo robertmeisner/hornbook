@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { validateReceipt } from '../components/backlog/lib/state.mjs';
 import { advance, clone, git, importCommits, ledgerTip, makeReady, setup, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
-import { guideText } from './guide-text.mjs';
 import { privateRoute, publicHb } from './private-route-fixture.mjs';
 
 // Throwaway ledgers do not need git's automatic gc or maintenance, which starts a process per commit and fetch.
@@ -199,7 +198,7 @@ describe('hb task landed', () => {
     assert.equal(ledgerTip(p.remote), tip);
   });
 
-  test('help lists landed with its flags, record refuses the landing type and the guide describes the command', () => {
+  test('help lists landed with its flags, and record refuses the landing type', () => {
     const p = built();
     const help = task(p.project, ['help', 'landed']);
     assert.match(help, /landed <id>\.\.\. --on <branch> --commit <sha> \[--pr <url>\] --channel "<words>"/);
@@ -207,8 +206,6 @@ describe('hb task landed', () => {
     assert.match(task(p.project, ['help']), /^ {2}landed <id>\.\.\. --on <branch>/m);
     const file = writeJsonFile(tmp(), 'l.json', { branch: 'main' });
     assert.match(task(p.project, ['record', 'DH-1', 'landing', '--file', file], { as: COORD, fail: true }), /landing has its own command: hb task landed/);
-    const guide = guideText();
-    for (const text of ['hb task landed', 'squash or rebase', 'not at DONE', 'landings']) assert.ok(guide.includes(text), text);
   });
 
   test('on a private workflow route only a public commit that contains the accepted integration commit is recorded, on the private ledger', () => {

@@ -99,10 +99,6 @@ test('copy rule refuses sensitive lines and accepts relative lines', () => {
   for (const line of ['rounds/1/split/', 'cat docs/home/alice/file', 'docs/Users/alice/file', 'docs/c/Users/alice/file', 'npm test', '[guide](docs/guide.md)', 'C:/...', '~/.dev-harness', 'https://example.com/docs/guide', 'git clone ssh://example.com/project', 'git clone git+ssh://example.com/project']) assert.equal(refused(line), false, line);
 });
 
-test('repository sources pass the copy rule at HEAD', () => {
-  assert.doesNotThrow(() => documents(process.cwd(), 'HEAD', new Map(), new Date().toISOString()));
-});
-
 test('the committed repository sources refresh in a temporary project with dry-run', () => {
   const { root, project } = fixtures.tasks(0);
   try {

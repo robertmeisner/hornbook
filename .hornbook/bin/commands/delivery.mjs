@@ -13,7 +13,7 @@ import { blobPath, readEvidence, sha256 as bytesDigest } from '../lib/evidence.m
 import { showState, statePath, stateRel } from '../lib/names.mjs';
 import { readRunJournal } from '../lib/run-journal.mjs';
 import { forgetRemoteMemo, guardWorkflowWrite, originRoute, pushWorkflowRefs, quietHostedTrace, workflowRef } from '../lib/remotes.mjs';
-import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, load, mainCheckout, mismatchText, newReceipt, out, ownerHolder, ownerInForce, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, TARGET_FIELDS, task, write } from '../task.mjs';
+import { activeRelease, assertTaskTarget, branchMismatches, call, chatLimits, chatWords, checksNoneDeclaration, checksNoneRefusal, control, coordinatorFor, decides, defaultBranch, guardReadOnly, guardWrite, holderOf, load, mainCheckout, mismatchText, newReceipt, out, ownerHolder, ownerInForce, print, printNext, remoteGit, resumeOwners, roleFor, routeName, routeRef, sharedNotes, shareLine, TARGET_FIELDS, task, write } from '../task.mjs';
 
 const retiredNote = (model, t) => {
   const fields = TARGET_FIELDS.filter((field) => liveBranch(model.hb, t.meta[field]) !== t.meta[field]);
@@ -432,7 +432,7 @@ export default {
         const all = [...(model.receipts.get('*') ?? []), ...valid];
         const owned = withOwner(model, t);
         const role = roleFor(model, t, 'po', actor.id) ? 'po' : roleFor(model, owned, 'owner', actor.id) ? 'owner' : null;
-        if (!role) no(`${actor.id} may not record it; only its PO (${t.meta.po || 'none'}), its owner (${owned.meta.owner || 'none'}) or a delegate either recorded may`);
+        if (!role) no(`${actor.id} may not record it; only its PO (${holderOf(model, t, 'po') || 'none'}), its owner (${ownerHolder(model, t) || 'none'}) or a delegate either recorded may`);
         const d = model.derived(id);
         if (d.stage === CLOSED) no('it is CLOSED');
         else if (STAGE[d.stage] >= STAGE.ACCEPTANCE) no(`it is already ${d.stage}`);
@@ -532,7 +532,7 @@ export default {
         const t = model.tasks.get(id);
         if (!t) { no('there is no such task'); continue; }
         const role = coordinatorFor(model, t, actor.id) ? 'coordinator' : roleFor(model, t, 'po', actor.id) ? 'po' : null;
-        if (!role) no(`${actor.id} may not record it; only its coordinator (${t.meta.coordinator || 'none'}), its PO (${t.meta.po || 'none'}) or a delegate of either may`);
+        if (!role) no(`${actor.id} may not record it; only its coordinator (${holderOf(model, t, 'coordinator') || 'none'}), its PO (${holderOf(model, t, 'po') || 'none'}) or a delegate of either may`);
         const d = model.derived(id);
         if (d.stage !== 'DONE') { no(`it is ${d.stage}, not DONE; a landing is recorded after the owner's acceptance`); continue; }
         if (d.condition === 'PAUSED') { no('it is paused; its PO resumes it first'); continue; }
@@ -683,7 +683,7 @@ export default {
     const res = write(opts, actor, (model) => {
       const t = task(model, id);
       const role = coordinatorFor(model, t, actor.id) ? 'coordinator' : roleFor(model, t, 'po', actor.id) ? 'po' : roleFor(model, t, 'owner', actor.id) ? 'owner' : null;
-      if (!role) throw refuse(`${actor.id} may not add evidence to ${id}; only the coordinator (${t.meta.coordinator || 'unset'}), the PO (${t.meta.po || 'unset'}), the owner (${ownerHolder(model, t) || 'unset'}) or a delegate they recorded may`);
+      if (!role) throw refuse(`${actor.id} may not add evidence to ${id}; only the coordinator (${holderOf(model, t, 'coordinator') || 'unset'}), the PO (${holderOf(model, t, 'po') || 'unset'}), the owner (${ownerHolder(model, t) || 'unset'}) or a delegate they recorded may`);
       const listed = kept.map(({ name, bytes, sha256 }) => ({ name, bytes, sha256 }));
       return {
         message: `Keep evidence for ${id}`,

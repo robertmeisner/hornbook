@@ -1219,7 +1219,8 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
   }
   const rerun = failures.filter(x => stored.get(x)?.classification !== 'baseline');
   const bounded = rerun.slice(0, 20);
-  const fileAt = (rev, id) => /^[0-9a-f]{40}$/.test(rev ?? '') && !outsideCheckout(id) && git('cat-file', '-t', `${rev}:${id}`).stdout?.trim() === 'blob';
+  const typeAt = (rev, at = '') => /^[0-9a-f]{40}$/.test(rev ?? '') ? git('cat-file', '-t', `${rev}${at}`).stdout?.trim() : null;
+  const fileAt = (rev, id) => !outsideCheckout(id) && typeAt(rev, `:${id}`) === 'blob';
   const needsBaseline = x => stored.has(x) ? x.finished && x.isolated.exitCode !== 0 : !(x.passed && x.atBaseline);
   for (const [i, x] of bounded.entries()) {
     const { id, check } = x;
@@ -1258,7 +1259,7 @@ async function classify(root, tiers, results, seconds, env, baselineFor, { folde
       if (outsideCheckout(id)) item.reason = 'the identity is a path outside the baseline checkout, so it is not run at the baseline';
       if (x.finished) {
         // A result the old code gives for a file only the head has says nothing about that test, so it never lets it through.
-        if (x.passed && !x.atBaseline && fileAt(check.head, id)) item.reason = 'the change adds this test file, so passing alone does not excuse its failure in the full check';
+        if (x.passed && !x.atBaseline && fileAt(check.head, id)) item.reason = `${typeAt(claim) === 'commit' ? 'the claim baseline has no such test file' : 'the run has no usable claim baseline to look for this test file in'}, so passing alone does not excuse its failure in the full check`;
         else if (x.passed && (x.atBaseline || item.baseline)) item.classification = 'suite-only';
         else if (item.baseline === 'failed') item.classification = 'baseline';
         else if ((entry || item.baseline === 'passed') && item.isolated.exitCode === 0) item.reason = 'the isolated run exited 0 but its own results file has no passed entry for the test';

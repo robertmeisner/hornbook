@@ -4,12 +4,37 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { git } from './backlog-helpers.mjs';
 import { checksKey } from '../src/archon.mjs';
 import { integrationReuse } from '../src/integrate.mjs';
 import { GATE_NODE, journal } from './integrate-helpers.mjs';
 import { ordinaryReuse } from './integrate-tier-reuse-helper.mjs';
 
 const EXECUTION = { node: GATE_NODE, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
+
+// The lines on standard error that say why a reviewed build's checks run again.
+const reasons = (ctx) => ctx.stderr.split(/\r?\n/).filter((line) => line.includes("the reviewed build's checks run again"));
+const worktree = ({ archon, review }) => JSON.parse(fs.readFileSync(path.join(archon.state, 'db.json'), 'utf8')).details[review.run].working_path;
+const once = (make) => { let made; return () => (made ??= make()); };
+
+const quickOnly = once(() => ordinaryReuse(({ tiers, tree, entry }) => {
+  const quick = checksKey(tree, { tier: 'quick', contract: tiers }, 'test');
+  return { preview: `checks key ${quick} reused from implement`, checks: [{ ...entry, reused: true, step: 'implement', key: quick }] };
+}));
+const movedWorktree = once(() => ordinaryReuse((run) => {
+  const wt = worktree(run);
+  git(wt, 'checkout', '-q', '--detach');
+  git(wt, 'commit', '-q', '--allow-empty', '-m', 'later work');
+}));
+
+// The host ran the one check itself and kept its log.
+function checkedInFull(ctx) {
+  assert.equal(ctx.result.outcome, 'acceptance-required', JSON.stringify(ctx.result));
+  const hostChecks = journal(ctx.p, ctx.result.integration.run).hostChecks;
+  assert.ok(hostChecks.length > 0 && hostChecks.every((c) => c.reused !== true), JSON.stringify(hostChecks));
+  assert.equal(ctx.archon.checksRun(), ctx.before + 1, 'the host check did not run');
+  assert.ok(fs.existsSync(path.join(ctx.p.project, '.harness/integration/host-checks', ctx.result.integration.run)), 'no host check log was written');
+}
 
 // The integration reused: every journal record names the source run and the host wrote no check log.
 function reused(ctx) {
@@ -20,6 +45,7 @@ function reused(ctx) {
   assert.ok(hostChecks.every((c) => c.reused === true && c.sourceRun === review.run && c.sourceHead === review.head), JSON.stringify(hostChecks));
   assert.equal(archon.checksRun(), before, 'the host ran a check');
   assert.equal(fs.existsSync(path.join(p.project, '.harness/integration/host-checks', result.integration.run)), false, 'a host check log was written');
+  assert.deepEqual(reasons(ctx), [], 'a landing that reuses the checks names a reason');
 }
 
 test('an ordinary task integrates a fresh full-tier final-gate pass without host checks', () => reused(ordinaryReuse()));
@@ -29,16 +55,22 @@ test('an ordinary task integrates a final-gate pass the run itself reused withou
   checks: [{ ...entry, reused: true, step: 'verify' }],
 }))));
 
-test('an ordinary task whose evidence is not a full-tier pass runs the host checks', () => {
-  const ctx = ordinaryReuse(({ tiers, tree, entry }) => {
-    const quick = checksKey(tree, { tier: 'quick', contract: tiers }, 'test');
-    return { preview: `checks key ${quick} reused from implement`, checks: [{ ...entry, reused: true, step: 'implement', key: quick }] };
-  });
-  assert.equal(ctx.result.outcome, 'acceptance-required', JSON.stringify(ctx.result));
-  const hostChecks = journal(ctx.p, ctx.result.integration.run).hostChecks;
-  assert.ok(hostChecks.length > 0 && hostChecks.every((c) => c.reused !== true), JSON.stringify(hostChecks));
-  assert.equal(ctx.archon.checksRun(), ctx.before + 1, 'the host check did not run');
-  assert.ok(fs.existsSync(path.join(ctx.p.project, '.harness/integration/host-checks', ctx.result.integration.run)), 'no host check log was written');
+test("an ordinary task reuses the build's checks after its worktree and run branch are gone", () => reused(ordinaryReuse((run) => {
+  const wt = worktree(run), branch = git(wt, 'branch', '--show-current');
+  git(run.p.project, 'worktree', 'remove', '--force', wt);
+  git(run.p.project, 'branch', '-D', branch);
+  assert.equal(fs.existsSync(wt), false);
+})));
+
+test('an ordinary task whose evidence is not a full-tier pass runs the host checks', () => checkedInFull(quickOnly()));
+
+test('a build worktree that stands at another commit runs the host checks', () => checkedInFull(movedWorktree()));
+
+test('a reviewed build whose checks are not reused is named with its reason', () => {
+  for (const [ctx, reason] of [
+    [quickOnly(), 'the build holds no matching full pass'],
+    [movedWorktree(), "the build's worktree is not at the reviewed commit"],
+  ]) assert.deepEqual(reasons(ctx), [`hb: the reviewed build's checks run again: ${reason}`]);
 });
 
 // Every shape the reviewed run's evidence can take without being a full-tier pass for this exact candidate and contract.

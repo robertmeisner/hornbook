@@ -142,6 +142,44 @@ test('start refusal exits 2 and preserves its code', async t => {
   assert.match(output, /Archon refused: not_permitted/);
 });
 
+// A project the engine does not know yet, and the exit codes it gives the next registrations.
+function newProject(t, exits) {
+  const file = name => path.join(TEST_TMP, name);
+  fs.rmSync(file('registered'), { force: true });
+  writeJson(file('register.exits'), exits);
+  writeFile(file('registrations'), '');
+  writeFile(log, '');
+  t.after(() => { for (const name of ['register.exits', 'registrations']) fs.rmSync(file(name), { force: true }); });
+  return () => fs.readFileSync(file('registrations'), 'utf8').length;
+}
+for (const [how, exit] of [['refused', 2], ['failed', 1]]) {
+  test('two first starts of a project: the one ' + how + ' meanwhile still gets its run', async t => {
+    const asked = newProject(t, [exit]);
+    for (const { code, output } of await Promise.all([launch('run', 'demo', 'hello world'), launch('run', 'demo', 'hello world')])) {
+      assert.equal(code, 0, output);
+      assert.equal(output.match(RUN_ID)?.[1], id);
+      assert.doesNotMatch(output, /refused|EEXIST/);
+    }
+    assert.equal(asked(), 3);
+  });
+}
+test('a checkout the engine keeps refusing is refused after the second ask', async t => {
+  const asked = newProject(t, [2, 2]);
+  const { code, output } = await launch('run', 'demo', 'hello world');
+  assert.equal(code, 2);
+  assert.equal(output.match(/Archon refused: registration_refused/g)?.length, 1, output);
+  assert.equal(asked(), 2);
+  assert.deepEqual(commands(), []);
+});
+test('a refused start of the run itself is asked once', async t => {
+  t.after(() => fs.unlinkSync(path.join(TEST_TMP, 'refuse')));
+  writeFile(path.join(TEST_TMP, 'refuse'), '');
+  writeFile(log, '');
+  const { code } = await launch('run', 'demo', 'hello world');
+  assert.equal(code, 2);
+  assert.equal(commands().length, 1);
+});
+
 // The three names Archon 0.20.2 looks for, in the process environment archonEnv reads.
 const NAMES = ['ARCHON_USER_ID', 'USER', 'USERNAME'];
 function withNames(t, names) {

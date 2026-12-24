@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.760.
+Applies to builder 0.12.761.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -133,6 +133,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
     - [Protected references](guide/runs.md#protected-references)
 - [`guide/ui-overview.md`](guide/ui-overview.md): This page describes the Overview of one project or all named projects: Needs you cards, the runs going now and the tasks landed in the last 24 hours.
   - [Projects on your other system](guide/ui-overview.md#projects-on-your-other-system)
+  - [An older console](guide/ui-overview.md#an-older-console)
   - [Failed attempts](guide/ui-overview.md#failed-attempts)
 - [`guide/ui-tasks.md`](guide/ui-tasks.md): This page describes the Tasks view at `/p/<project>/tasks`, which opens on the Links layout, its board of stage columns at `/p/<project>/tasks?layout=board`, its list layout and a task's stable address `/p/<project>/task/<id>`.
   - [Links](guide/ui-tasks.md#links)
@@ -148,7 +149,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [What needs repair](guide/ui-setup.md#what-needs-repair)
 - [`guide/ui-improvements.md`](guide/ui-improvements.md): This page describes the Improvements view of the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective's cadence.
   - [The optimisation log](guide/ui-improvements.md#the-optimisation-log)
-- [`guide/ui-manual.md`](guide/ui-manual.md): This page describes the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the quiet "?" links, named "How this works", that lead to it.
+- [`guide/ui-manual.md`](guide/ui-manual.md): This page describes the hb ui manual at `/p/<project>/manual`, shipped with hb: what each part of the page means, a glossary, and the quiet "?" links, named "How this works: <section>", that lead to it.
 - [`guide/ui-signs.md`](guide/ui-signs.md): Every hb ui view can use the same few signs to show that something is moving right now, so a sign always means the same thing. The page frame carries them; each view adopts them in its own change.
 - [`guide/ui-not-found.md`](guide/ui-not-found.md): A stale link to a missing run, task, decision, workflow, project or page shows a 404 inside the hb ui frame that names what is missing and links back to its view.
 - [`guide/monitor.md`](guide/monitor.md): Several chats can work on one project. Each one needs to learn what happened while it was closed, without taking those updates away from the other chats. The project event feed keeps what happened, and every chat reads it from a bookmark of its own.
@@ -313,6 +314,8 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [Readable colours in every theme](guide/ui-look.md#readable-colours-in-every-theme)
 - [`guide/ui-sidebar.md`](guide/ui-sidebar.md): In a project's menu, a pulsing dot beside a number shows how much work is in progress. Amber numbers show how many tasks need your attention. Hover over a cue to see what it counts. Screen readers announce the same description.
   - [Fold the menu](guide/ui-sidebar.md#fold-the-menu)
+  - [On a phone](guide/ui-sidebar.md#on-a-phone)
+  - [With the keyboard](guide/ui-sidebar.md#with-the-keyboard)
   - [Project name and logo](guide/ui-sidebar.md#project-name-and-logo)
 - [`guide/ui-inspect.md`](guide/ui-inspect.md): `hb ui inspect` draws a page of a running hb ui at desktop and phone width in every theme, saves a screenshot of each and lists what is cut off, scrolls sideways, overlaps, is covered or breaks a word.
   - [The command](guide/ui-inspect.md#the-command)

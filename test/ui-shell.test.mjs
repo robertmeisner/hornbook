@@ -1,10 +1,18 @@
 // DH-1682: the page frame's shared signs of work happening now: the pulsing dot, the attention highlight, the waiting
 // bar, their reduced-motion rule, the running counter's dot and the counting clocks. The shell is rendered in-process
-// and its clock script runs in node:vm against a stub document, a fixed clock and a captured timer.
+// and its clock script runs in node:vm against a stub document, a fixed clock and a captured timer. DH-2877's skip link and
+// touch area are drawn from a file in a headless Chromium.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
+import { howLink } from '../src/ui-components.mjs';
+import { withPage } from '../src/ui-inspect.mjs';
 import { shell } from '../src/ui-shell.mjs';
+import { TEST_TMP } from './temp-root.mjs';
+import { findBrowser, openBrowser } from './ui-drawn-browser.mjs';
 
 const project = { key: 'shop', name: 'Shop' };
 const page = (running, content = '') => shell([project], project, 'overview', content, { views: [], pagePort: 4000, running });
@@ -97,4 +105,41 @@ test('section links clear the top bar and the reveal offset on wide screens and 
   const padding = Number(/scroll-padding-top:(\d+)px/.exec(rule('html'))?.[1]);
   for (const height of [49, 52]) assert.ok(padding >= height + 22, 'allow for the bar and 22px of travel');
   assert.match(rule('@keyframes hb-reveal'), /from,to\{transform-origin:top\b/);
+});
+
+let lookup;
+try { lookup = findBrowser(); } catch (e) { lookup = { error: e }; }
+const features = [{ name: 'prefers-reduced-motion', value: 'reduce' }];
+const drawnPage = (name, content) => { const file = path.join(TEST_TMP, name); fs.writeFileSync(file, page(1, content)); return pathToFileURL(file).href; };
+
+test('the first keyboard stop is Skip to content, and it moves the keyboard past the menu', { skip: lookup.reason ?? false }, async (t) => {
+  if (lookup.error) throw lookup.error;
+  const browser = await openBrowser(lookup.binary);
+  t.after(() => browser.close());
+  const url = drawnPage('skip.html', '<h1>Overview</h1><p><a id="first" href="#x">first link</a></p>');
+  for (const width of [1440, 390]) await withPage(browser, url, { width, features }, async ({ sessionId, evaluate }) => {
+    const press = async (key, windowsVirtualKeyCode, text) => { for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode, ...(text && type === 'keyDown' && { text }) }, sessionId); };
+    const focus = () => evaluate(`(() => { const e = document.activeElement, b = e.getBoundingClientRect(); return { says: e.textContent.trim(), id: e.id, shown: b.top >= 0 && b.left >= 0 && b.height > 10 && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === e }; })()`);
+    const hidden = `(() => { const e = document.querySelector('.skip-link'); return !e || e.getBoundingClientRect().bottom <= 0; })()`;
+    assert.equal(await evaluate(hidden), true, 'it is out of sight until the keyboard reaches it');
+    await press('Tab', 9);
+    assert.deepEqual(await focus(), { says: 'Skip to content', id: '', shown: true }, `${width}: the first stop`);
+    await press('Enter', 13, '\r');
+    assert.equal(await evaluate(hidden), true);
+    await press('Tab', 9);
+    assert.deepEqual(await focus(), { says: 'first link', id: 'first', shown: true }, `${width}: the next stop is in the content`);
+  });
+});
+
+test('on a phone a question mark answers a touch in an area of at least 32 by 32 px', { skip: lookup.reason ?? false }, async (t) => {
+  if (lookup.error) throw lookup.error;
+  const browser = await openBrowser(lookup.binary);
+  t.after(() => browser.close());
+  const url = drawnPage('mark.html', `<h1>Overview</h1>${howLink('shop', 'overview', 'overview')}<section class="panel"><h2>Running now</h2>${howLink('shop', 'overview', 'running-now')}<p>text</p></section>`);
+  const area = (width) => withPage(browser, url, { width, features }, ({ evaluate }) => evaluate(`[...document.querySelectorAll('.how-link')].map((e) => {
+    const b = e.getBoundingClientRect(), x = b.left + b.width / 2, y = b.top + b.height / 2;
+    return { mark: Math.round(b.width), corners: [[-15.5, -15.5], [15.5, -15.5], [-15.5, 15.5], [15.5, 15.5]].filter(([dx, dy]) => document.elementFromPoint(x + dx, y + dy) === e).length };
+  })`));
+  assert.deepEqual(await area(390), [{ mark: 19, corners: 4 }, { mark: 19, corners: 4 }], 'the mark stays small, its touch area does not');
+  assert.deepEqual(await area(1440), [{ mark: 19, corners: 0 }, { mark: 19, corners: 0 }], 'with a mouse only the mark itself answers');
 });

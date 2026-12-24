@@ -1,5 +1,5 @@
 // DH-1937: a step's open bubble on the Overview, drawn in a real headless browser with motion allowed, in Light, Dark and
-// Green at 1440 and 390 px. The last step's bubble hangs below the Running now panel, and no later panel may paint over
+// Green at 1440 and 800 px; a phone draws one short line in place of the steps (DH-2876). The last step's bubble hangs below the Running now panel, and no later panel may paint over
 // it: in Light and Dark every panel runs the shared reveal animation, so each is its own stacking context. The page is
 // the Overview over a fixture project with an installed definition and a fake run list; no network, console or Archon.
 // Without a browser the drawn case is skipped with the lookup's reason.
@@ -155,7 +155,7 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
     if (lookup.error) throw lookup.error;
     const url = await overviewFile();
     const failures = [];
-    for (const width of [1440, 390]) for (const theme of ['light', 'dark', 'green']) {
+    for (const width of [1440, 800]) for (const theme of ['light', 'dark', 'green']) {
       const seen = await inPage(browser, url, { width, scheme: theme === 'light' ? 'light' : 'dark', motion: 'no-preference' }, lastBubble, theme);
       assert.equal(seen.steps, STEPS.length, `${width} ${theme}: the track shows every step`);
       assert.ok(seen.open, `${width} ${theme}: the bubble opened`);
@@ -166,10 +166,22 @@ describe('a step bubble, drawn', { skip: lookup.reason ?? false }, () => {
     assert.deepEqual(failures, [], 'no later panel paints over an open bubble');
   });
 
+  test('a phone shows the track as one short line and no step sign, a wide window the signs alone', async () => {
+    if (lookup.error) throw lookup.error;
+    const url = await overviewFile();
+    const seen = () => {
+      const shown = (el) => Boolean(el?.checkVisibility()) && el.getBoundingClientRect().height > 0;
+      const line = document.querySelector('.ov-steps-short');
+      return { line: shown(line) ? line.textContent : null, signs: [...document.querySelectorAll('.ov-tip > summary')].filter(shown).length, wider: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    };
+    assert.deepEqual(await inPage(browser, url, { width: 390, scheme: 'light', motion: 'reduce' }, seen), { line: 'Step 2 of 4', signs: 0, wider: 0 });
+    assert.deepEqual(await inPage(browser, url, { width: 1440, scheme: 'light', motion: 'reduce' }, seen), { line: null, signs: STEPS.length, wider: 0 });
+  });
+
   test('a real overlay obstructs the bubble', async () => {
     if (lookup.error) throw lookup.error;
     const url = await overviewFile();
-    const blocked = await withPage(browser, url, { width: 390 }, ({ evaluate }) => evaluate(`(() => {
+    const blocked = await withPage(browser, url, { width: 800 }, ({ evaluate }) => evaluate(`(() => {
       const cover = document.createElement('div');
       cover.className = 'obstruction';
       cover.style = 'position:fixed;inset:0;z-index:2147483647;background:black';

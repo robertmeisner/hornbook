@@ -86,10 +86,14 @@ test('every run list is a run-list table whose Task and Title cells lead, and on
     for (const row of rows) {
       assert.equal(row.includes('class="run-pick"'), name === 'Workflows');
       const cells = row.match(/<td\b[^>]*>/g);
-      assert.match(cells[0], /\brun-lead\b/, `${name}: the Task cell leads`);
-      const titled = /\bov-title\b/.test(cells[1]);
-      assert.equal(/\brun-lead\b/.test(cells[1]), titled, `${name}: the Title cell, where there is one, leads too`);
-      assert.ok(cells.slice(titled ? 2 : 1).every((c) => !/\brun-lead\b/.test(c)), `${name}: no other cell leads`);
+      assert.match(cells[0], /\brun-lead\b/, `${name}: the first cell leads`);
+      // DH-2876: Done leads with when the task was finished.
+      const from = name === 'Done' ? 1 : 0;
+      assert.equal(/\bov-finished\b/.test(cells[0]), name === 'Done', `${name}: only Done leads with Finished`);
+      assert.match(cells[from], /\brun-lead\b/, `${name}: the Task cell leads`);
+      const titled = /\bov-title\b/.test(cells[from + 1]);
+      assert.equal(/\brun-lead\b/.test(cells[from + 1]), titled, `${name}: the Title cell, where there is one, leads too`);
+      assert.ok(cells.slice(from + (titled ? 2 : 1)).every((c) => !/\brun-lead\b/.test(c)), `${name}: no other cell leads`);
     }
   }
   const phone = media('(max-width:760px)');

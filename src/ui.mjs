@@ -31,7 +31,8 @@ import { answerOpen, openTarget } from './ui-open.mjs';
 import { ownsRestart, restartAllowed, restartArgs, restartCommand } from './ui-restart.mjs';
 import { LIST_MS, ownRunsReader, runningCount } from './ui-own-runs.mjs';
 import { runSources } from './ui-run-sources.mjs';
-import { runStateReader } from './ui-run-state.mjs';
+import { runStateReader, stepStatesReader } from './ui-run-state.mjs';
+import { historyReader } from './ui-overview-history.mjs';
 import { boardTarget } from './ui-open-board.mjs';
 import { endReaders, pageReader, runScript, spawnScript } from './ui-reads.mjs';
 import { releaseBanner, shell } from './ui-shell.mjs';
@@ -212,7 +213,7 @@ async function started(state, project, parts) {
 // report still runs (DH-1578). `projects`: those the Overview of All projects shows.
 async function answer(state, project, parts, query, projects = state.projects) {
   const own = state.consoleOf?.(project);
-  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, loading: state.starting.has(project), pump: () => state.pumps.get(project)?.latest() ?? null, sources: state.sources };
+  const ctx = { consoleUrl: own?.url ?? null, legacy: own?.legacy ?? false, now: state.now().getTime(), fetchImpl: state.fetchImpl, limits: state.limits, ownRuns: state.ownRuns, runState: state.runState, inspectState: state.inspectState, stepStates: state.stepStates, history: state.history, loading: state.starting.has(project), pump: () => state.pumps.get(project)?.latest() ?? null, sources: state.sources };
   for (const view of state.views) {
     const body = await view.route({ project, parts, query, ctx, read: state.read, metrics: state.metrics, signal: state.signal, setup: state.setup, named: state.named, views: state.views, projects, ledgerTip: state.ledgerTip, refresh: state.refresh });
     if (typeof body === 'string' || Buffer.isBuffer(body?.bytes)) return { view, body };
@@ -246,9 +247,9 @@ async function notFound(state, res, method, project, parts, what, counting = nul
   const key = project && encodeURIComponent(project.key);
   const back = owner ? [`/p/${key}/${encodeURIComponent(owner.id)}`, owner.label] : [project ? `/p/${key}/overview` : '/', overview.label];
   const body = `<h1>Not found</h1><p>hb ui cannot find ${escapeHtml(what)}.</p><p><a href="${escapeHtml(back[0])}">Back to ${escapeHtml(back[1])}</a></p>`;
-  const frame = project ?? state.projects[0];
-  const running = await (counting ?? runningCount([frame], state.ownRuns)).catch(() => null);
-  return send(res, 404, shell(state.projects, frame, owner?.id ?? 'overview', body, { ...frameOf(state, running, false, frame), ...(!project && { backlog: null }) }), method);
+  // DH-2877: an address outside every project chooses none, so its frame is that of All projects.
+  const running = await (counting ?? runningCount(project ? [project] : state.projects, state.ownRuns)).catch(() => null);
+  return send(res, 404, shell(state.projects, project ?? state.projects[0], owner?.id ?? 'overview', body, { ...frameOf(state, running, !project, project), name: 'Not found', ...(!project && { backlog: null }) }), method);
 }
 
 // The page's routes: `/` opens the Overview of All projects (of the project, when one is named) and `/p/<key>` the
@@ -401,13 +402,15 @@ export async function openUi(named = [], options = {}) {
   const reads = new AbortController();
   // Stopping the page ends the task-script reads still running and waits for them.
   const inflight = new Set();
-  const tracked = (project, args, opts = { signal: reads.signal }) => {
-    const read = taskRead(project, args, opts);
+  const track = (read) => {
     inflight.add(read);
     read.then(() => inflight.delete(read), () => inflight.delete(read));
     return read;
   };
+  const tracked = (project, args, opts = { signal: reads.signal }) => track(taskRead(project, args, opts));
   const read = pageReader(tracked, reads.signal);
+  // DH-2876: All projects' pile-up marks read each history in a process of its own, so a task opened meanwhile never waits.
+  const readAside = pageReader((project, args, opts) => track(reportRead(project, args, opts)), reads.signal);
   for (const project of projects) {
     // DH-1578: the page pins the fetched tip and reads its task list at once (DH-1324), so Tasks answers before the
     // start report does; DH-2344: with the all-tasks list its default Links layout draws.
@@ -429,7 +432,7 @@ export async function openUi(named = [], options = {}) {
   const updates = updateChecker({ runs: updateRuns, now: () => now().getTime(), signal: reads.signal, ...updateCheck });
   // Inspecting a row must not prime the full run page with an older state.
   const reader = reuseMs => runStateReader({ read: runRead, reuseMs, now: () => now().getTime() });
-  const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, startRelease, release, projects, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, signal: reads.signal, now: () => now().getTime(), timeoutMs: countMs }), runState: reader(), inspectState: reader(0), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf, startWaitMs };
+  const state = { starting: new Map(), boot: randomUUID(), restartToken: randomUUID(), restartFacts: restart, legacyConsole, startRelease, release, projects, byKey, named, pagePort: 0, consoleOf: null, open: {}, now, fetchImpl: options.fetchImpl, limits: options.limits, metrics, signal: reads.signal, ownRuns: ownRunsReader({ list: runList, signal: reads.signal, now: () => now().getTime(), timeoutMs: countMs }), runState: reader(), inspectState: reader(0), stepStates: stepStatesReader({ read: runRead, signal: reads.signal, now: () => now().getTime() }), history: historyReader({ read: readAside, signal: reads.signal }), setup: { updates: () => updates.status(), ...setup }, views, read, requests: 0, idlers: [], idleMs, ledgerTip: tipOf, startWaitMs };
   // DH-1980: `hostLoad` reads how busy the computer is (src/host-load.mjs's readHostLoad, which hb ui passes); none
   // given, the top bar shows no readout, so a test starts no PowerShell. Its free space is the first project's disk's.
   state.hostLoad = hostLoad && hostLoadReader({ read: ({ signal }) => hostLoad({ dir: projects[0].dir, signal }), now: () => now().getTime(), signal: reads.signal });
@@ -520,12 +523,7 @@ export async function openUi(named = [], options = {}) {
   // answers, state.starting holds it. A failed one leaves its error on the project's views and the next refresh tries again.
   const failedStart = new Set();
   const start = (project) => {
-    const reportOf = (p, args) => {
-      const report = reportRead(p, args, { signal: reads.signal });
-      inflight.add(report);
-      report.then(() => inflight.delete(report), () => inflight.delete(report));
-      return report;
-    };
+    const reportOf = (p, args) => track(reportRead(p, args, { signal: reads.signal }));
     const warm = async (next) => { await warmViews(state, next); await Promise.all([read(next, listArgs(next)), read(next, allArgs(next))]); };
     const began = now().getTime();
     const run = startReport(project, { read: reportOf, now: now().toISOString(), warm, idle: () => idle(state) })
@@ -546,7 +544,7 @@ export async function openUi(named = [], options = {}) {
     reads.abort();
     // A pending report may settle only when its worker exits.
     await endReaders(projects);
-    await Promise.allSettled([...inflight, state.ownRuns.settled(), updateRuns.settled()]);
+    await Promise.allSettled([...inflight, state.ownRuns.settled(), updateRuns.settled(), state.stepStates.settled()]);
     // Only a record this process wrote is removed: a later page for the same project has replaced it with its own pid.
     for (const file of pageRecords.splice(0)) {
       try { if (readJson(file, null)?.pid === process.pid) fs.rmSync(file, { force: true }); } catch { /* leave an unreadable record */ }

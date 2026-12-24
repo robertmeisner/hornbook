@@ -95,11 +95,14 @@ const rows = (html) => [...html.matchAll(/<tr(?: data-key="[^"]*")?>((?:<td[^>]*
 const text = (html) => html.replace(/<[^>]+>/g, '');
 const unescape = (html) => html.replace(/&(lt|gt|quot|#39|amp);/g, (_, e) => ({ lt: '<', gt: '>', quot: '"', '#39': "'", amp: '&' })[e]);
 const head = (html) => [...html.matchAll(/<th>([\s\S]*?)<\/th>/g)].map((m) => text(m[1]));
-const COLUMNS = ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Elapsed'];
+// DH-2876: Done leads with the time of the acceptance.
+const COLUMNS = ['Finished', 'Task', 'Title', 'Workflow', 'Step', 'Started', 'Elapsed'];
 // DH-1766: Running now draws the shared run row (src/ui-run-row.mjs), the task's title beside Task.
 const RUNNING = ['Task', 'Title', 'Workflow', 'State', 'Step', 'When', 'Elapsed'];
-// A Started cell's <time> element: its datetime, hover title and text.
-const timeOf = (cell) => { const m = /^<time datetime="([^"]+)" title="([^"]+)">([^<]+)<\/time>$/.exec(cell); assert.ok(m, `a <time> element: ${cell}`); return { datetime: m[1], title: m[2], text: m[3] }; };
+// DH-1760, DH-2876: the Flow row's sentence.
+const FLOW = /^<p>Last 3 days: \d+ tasks? started and \d+ landed per day\./;
+// A cell's <time> element: its datetime, hover title and text, after the label a phone shows (DH-2876).
+const timeOf = (cell) => { const m = /^(?:<span class="ov-label">(?:Finished|Started) <\/span>)?<time datetime="([^"]+)" title="([^"]+)">([^<]+)<\/time>$/.exec(cell); assert.ok(m, `a <time> element: ${cell}`); return { datetime: m[1], title: m[2], text: m[3] }; };
 
 test('/ and /p/<key> land on the Overview: one project on /p/<key>/overview, several on /overview', async (t) => {
   const one = await start(t, [{ dir: fixture(), name: 'shop' }]);
@@ -111,7 +114,7 @@ test('/ and /p/<key> land on the Overview: one project on /p/<key>/overview, sev
   const page = await read(one.url, '/p/shop/overview');
   assert.match(page, /<h1>Overview<\/h1>/);
   // DH-1760: the Flow row's pinned history read is one the real task script answers.
-  assert.match(section(page, 'ov-flow'), /^<p>flow \(last 3 days\): started \d+\/day, landed \d+\/day; VERIFY \d+/);
+  assert.match(section(page, 'ov-flow'), FLOW);
   const two = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }]);
   const res = await fetch(new URL('/', two.url), { redirect: 'manual' });
   assert.equal(res.status, 302);
@@ -125,7 +128,6 @@ test('/ and /p/<key> land on the Overview: one project on /p/<key>/overview, sev
 
 // DH-2611: a process that is killed leaves its record with the leak guard (test/process-leaks.mjs), which off Linux then
 // has to tell it from the next program given that pid. The page's processes get a registry of their own here.
-const FLOW = /^<p>flow \(last 3 days\): started \d+\/day/;
 // The first case starts the page as every other case here does, on start()'s defaults; the others keep its real processes.
 for (const [when, reach, options] of [
   ['after its reads in this process', async (s, records) => {
@@ -218,8 +220,8 @@ test('Running now lists the active runs of this checkout with task, title, workf
   const silent = await start(t, [{ dir: fixture(), name: 'shop' }, { dir: fixture(), name: 'lab' }], { up: false });
   const quiet = await read(silent.url, '/p/shop/overview');
   assert.ok(quiet.includes('<span class="counter running">0 runs</span>'), 'an empty run list counts 0');
-  assert.equal(section(quiet, 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now" aria-label="How this works" title="How this works">?</a><span class="ov-none">Nothing running.</span></div>');
-  assert.equal(section(await read(silent.url, '/overview'), 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now" aria-label="How this works" title="How this works">?</a><span class="ov-none">Nothing running.</span></div>', 'one line serves All projects');
+  assert.equal(section(quiet, 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now" aria-label="How this works: running now" title="How this works: running now">?</a><span class="ov-none">Nothing running.</span></div>');
+  assert.equal(section(await read(silent.url, '/overview'), 'ov-running'), '<div class="ov-line"><h2>Running now</h2><a class="how-link" href="/p/shop/manual/overview#running-now" aria-label="How this works: running now" title="How this works: running now">?</a><span class="ov-none">Nothing running.</span></div>', 'one line serves All projects');
   assert.ok(!quiet.includes('No console is running'), 'no console notice');
   assert.equal(cards(quiet).length, 3, 'Needs you still serves');
   section(quiet, 'ov-done');
@@ -303,7 +305,7 @@ test('Done, last 24 hours lists the tasks accepted in the report window in the R
   const first = acceptedAt(dir, 'DH-4'), second = acceptedAt(dir, 'DH-5');
   assert.ok(first < second, 'DH-4 was accepted before DH-5');
   // DH-1679: DH-5's first recorded build run started 42 minutes before its acceptance; a groom run that started earlier
-  // is no build and does not count. DH-1694: its last build run, started 20 minutes before, gives Started.
+  // is no build and does not count. DH-2876: that first build gives Started, so Elapsed is Started to Finished.
   const iso = (ms) => new Date(ms).toISOString();
   const runId = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
   const FIRST = runId(4), BUILD = runId(5), GROOM = runId(6);
@@ -312,23 +314,82 @@ test('Done, last 24 hours lists the tasks accepted in the report window in the R
     { run: FIRST, task: 'DH-5', verdict: 'failed', startedAt: iso(second - 42 * MIN), completedAt: iso(second - 30 * MIN), at: iso(second - 30 * MIN) },
     { run: BUILD, task: 'DH-5', verdict: 'passed', startedAt: iso(second - 20 * MIN), completedAt: iso(second - 10 * MIN), at: iso(second - 10 * MIN) },
   ]);
-  // The last build's start in this file's time zone (Europe/Warsaw), as Started shows it.
+  // A time in this file's time zone (Europe/Warsaw), as Finished and Started show it.
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const lastStart = new Date(second - 20 * MIN), two = (n) => String(n).padStart(2, '0');
-  const shown = `${lastStart.getDate()} ${MONTHS[lastStart.getMonth()]} ${two(lastStart.getHours())}:${two(lastStart.getMinutes())}`;
+  const two = (n) => String(n).padStart(2, '0');
+  const shown = (ms) => { const d = new Date(ms); return `${d.getDate()} ${MONTHS[d.getMonth()]} ${two(d.getHours())}:${two(d.getMinutes())}`; };
   // The window opens exactly at DH-5's acceptance, so DH-4 falls outside it.
   const s = await start(t, [{ dir, name: 'shop' }], { now: second + DAY, up: false });
   const landed = section(await read(s.url, '/p/shop/overview'), 'ov-done');
   assert.match(landed, /<h2>Done, last 24 hours <span class="badge">1<\/span><\/h2>/, 'the badge counts the accepted tasks');
   assert.deepEqual(head(landed), COLUMNS, 'Done keeps its own columns');
-  assert.deepEqual(rows(landed).map((r) => r.map(text)), [['DH-5', 'Task 5', 'task', 'accepted', shown, '42 min 00 s']], 'the build run, how it ended, its start and the time from the first build start to the acceptance');
-  assert.equal(timeOf(rows(landed)[0][4]).datetime, iso(second - 20 * MIN), 'Started is the last build start');
+  assert.deepEqual(rows(landed).map((r) => r.map(text)), [[`Finished ${shown(second)}`, 'DH-5', 'Task 5', 'task', 'accepted', `Started ${shown(second - 42 * MIN)}`, '42 min 00 s']], 'the acceptance, the last build run and how it ended, the first build start and the time between the two');
+  assert.equal(timeOf(rows(landed)[0][0]).datetime, iso(second), 'Finished is the acceptance');
+  assert.equal(timeOf(rows(landed)[0][5]).datetime, iso(second - 42 * MIN), 'Started is the first build start');
   assert.ok(landed.includes('href="/p/shop/task/DH-5"'));
-  assert.ok(rows(landed)[0][2].includes(`href="/p/shop/workflows/run/${BUILD}"`), 'the Workflow cell links the build run');
+  assert.ok(rows(landed)[0][3].includes(`href="/p/shop/workflows/run/${BUILD}"`), 'the Workflow cell links the build run');
   const later = await start(t, [{ dir: fixture(), name: 'shop' }], { now: second + 3 * DAY });
   const none = section(await read(later.url, '/p/shop/overview'), 'ov-done');
   assert.match(none, /Nothing done in the last 24 hours/);
   assert.deepEqual(rows(none), []);
+});
+
+// DH-2876: Done answers when work was finished: newest first, across projects, with a start that fits the duration.
+test('Done lists every project\'s tasks by the time they were finished, newest first, and Started plus Elapsed is Finished', async () => {
+  const runId = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const project = (key, done, runs) => {
+    const dir = box(`finished-${key}`).root;
+    writeJournal(dir, box(`finished-journal-${key}`), runs);
+    return { key, name: key, ledger: 'abc', needsYou: [], done: done.map(([id, ago]) => ({ id, outcome: 'accepted', at: iso(-ago * MIN) })), dir };
+  };
+  const build = (n, task, verdict, from, to) => ({ run: runId(n), task, verdict, startedAt: iso(-from * MIN), completedAt: iso(-to * MIN), at: iso(-to * MIN) });
+  const projects = [
+    project('shop', [['DH-1', 50], ['DH-2', 10]], [build(1, 'DH-1', 'passed', 90, 60), build(2, 'DH-2', 'failed', 200, 190), build(3, 'DH-2', 'passed', 40, 20)]),
+    project('lab', [['DH-1', 30]], [build(4, 'DH-1', 'passed', 45, 35)]),
+  ];
+  const page = (all) => OVERVIEW_VIEW.route({ project: projects[0], parts: all ? ['overview'] : ['p', 'shop', 'overview'], ctx: { now: T0, ownRuns: noRuns }, projects, read: async () => ({ tasks: [] }), metrics: noMetrics });
+  const finished = (html) => section(html, 'ov-done').split('id="failed-attempts"')[0];
+  const landed = finished(await page(true));
+  assert.deepEqual(head(landed), COLUMNS);
+  assert.deepEqual([...landed.matchAll(/<tr data-key="done:([^"]*)"/g)].map((m) => m[1]), ['shop:DH-2', 'lab:DH-1', 'shop:DH-1'], 'newest on top, across projects');
+  for (const [i, [ended, started, spent]] of [[-10, -200, '3 h 10 min'], [-30, -45, '15 min 00 s'], [-50, -90, '40 min 00 s']].entries()) {
+    const cells = rows(landed)[i];
+    assert.deepEqual([timeOf(cells[0]).datetime, timeOf(cells[5]).datetime, text(cells[6])], [iso(ended * MIN), iso(started * MIN), spent], `row ${i + 1}: Started is the first build's start, and Elapsed runs from it to Finished`);
+    assert.match(cells[0], /^<span class="ov-label">Finished <\/span><time/, 'a phone, which has no header row, names the date');
+    assert.match(cells[5], /^<span class="ov-label">Started <\/span><time/);
+  }
+  const own = finished(await page(false));
+  assert.deepEqual(rows(own).map((r) => text(r[1])), ['DH-2', 'DH-1'], 'a project\'s own page is ordered the same way');
+  assert.match(OVERVIEW_VIEW.style, /^\.ov-label\{display:none\}$/m, 'a wide window has the header row and shows no label');
+  assert.match(OVERVIEW_VIEW.style, /^@media \(max-width:760px\)\{[^@]*\.ov-label\{display:inline\}/m, 'a phone shows it');
+});
+
+// DH-2876: a run a person or agent stopped is no failure; every recorded cancel counts, one with no name supplied too.
+test('a run stopped on purpose is counted apart from the failed ones, in grey, and one whose journal names nobody is shown as before', async () => {
+  const dir = box('stopped-apart').root;
+  const runId = (n) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`;
+  const heading = (panel) => /<h2>([\s\S]*?)<\/h2>/.exec(panel)[1];
+  const panelOf = async (...stops) => {
+    writeJournal(dir, box('stopped-apart-journal'), stops.map((by, i) => ({ run: runId(i + 1), task: `DH-${i + 1}`, verdict: 'blocked', at: iso(-(i + 1) * MIN),
+      recordExtra: { problems: ['checks failed'], ...(by !== null && { status: 'cancelled' }) }, ...(by && { rowExtra: { cancelledBy: by } }) })));
+    const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
+    return section(await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0, ownRuns: noRuns }, projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics }), 'ov-done');
+  };
+  const row = (panel, n) => new RegExp(`<tr[^>]*data-key="failed:shop:${runId(n)}"[^>]*>[\\s\\S]*?</tr>`).exec(panel)[0];
+  for (const by of ['human:pat', 'name not supplied']) {
+    const panel = await panelOf(null, by);
+    assert.equal(text(heading(panel)), 'Done, last 24 hours 0 1 open · 1 failed · 1 stopped on purpose', 'what still needs work comes first');
+    assert.match(heading(panel), /<span class="badge ov-failed-badge"[^>]*>1 open · 1 failed<\/span>/, 'the red part counts the failed run alone');
+    assert.match(row(panel, 1), /sign-failed[\s\S]*Blocked[\s\S]*<strong>Open<\/strong>/);
+    assert.match(row(panel, 2), new RegExp(`data-settled[\\s\\S]*<span class="sign sign-stopped">[\\s\\S]*?Stopped on purpose</span></span> · ${by}</td>`));
+    assert.doesNotMatch(row(panel, 2), /sign-failed|Blocked/, 'no red sign');
+    const only = await panelOf(by);
+    assert.equal(text(heading(only)), 'Done, last 24 hours 0 1 stopped on purpose');
+    assert.doesNotMatch(heading(only), /ov-failed-badge/, 'nothing in the heading is red');
+  }
+  const unnamed = await panelOf('');
+  assert.equal(text(heading(unnamed)), 'Done, last 24 hours 0 1 open · 1 failed', 'a stop nobody is named for is counted as before');
+  assert.match(row(unnamed, 1), /sign-failed[\s\S]*<strong>Open<\/strong>/);
 });
 
 // DH-1388: on a phone each Overview table scrolls sideways in its own box, so a long title never cuts an id.
@@ -361,12 +422,12 @@ test('Done, last 24 hours shows its first 8 rows and folds the other 4 behind a 
   const landed = section(body, 'ov-done');
   assert.match(landed, /<h2>Done, last 24 hours <span class="badge">12<\/span><\/h2>/, 'the badge counts all 12');
   const [shownRows, hiddenRows] = landed.split('<tbody class="run-rest">');
-  assert.deepEqual(rows(shownRows).map((r) => text(r[0])), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7', 'DH-8'], 'the first 8 rows show');
+  assert.deepEqual(rows(shownRows).map((r) => text(r[1])), ['DH-1', 'DH-2', 'DH-3', 'DH-4', 'DH-5', 'DH-6', 'DH-7', 'DH-8'], 'the first 8 rows show');
   assert.match(landed, /<\/table><\/div><details class="fold run-more" data-key="fold:done"><summary>Show 4 more<\/summary><\/details>/, 'a closed Show 4 more toggle');
-  assert.deepEqual(rows(hiddenRows).map((r) => text(r[0])), ['DH-9', 'DH-10', 'DH-11', 'DH-12'], 'it hides the other 4');
+  assert.deepEqual(rows(hiddenRows).map((r) => text(r[1])), ['DH-9', 'DH-10', 'DH-11', 'DH-12'], 'it hides the other 4');
   assert.ok(!landed.includes('ov-split'), 'no two-column split');
   // DH-1679 (replacing DH-1470's one-line title): a long title wraps in its cell and is never cut off.
-  for (const r of rows(landed)) assert.match(r[1], /^Title DH-\d+$/);
+  for (const r of rows(landed)) assert.match(r[2], /^Title DH-\d+$/);
   assert.equal((landed.match(/<td class="ov-title run-lead">Title DH-\d+<\/td>/g) ?? []).length, 12, 'every title sits in a wrapping cell');
   assert.match(OVERVIEW_VIEW.style, /^\.ov-title\{(?:[^}]*;)?overflow-wrap:anywhere[;}]/m, 'the cell wraps');
   // DH-1837: short columns keep to one line on a wide window (src/ui-run-row.mjs), never the title; nothing is cut.
@@ -377,8 +438,8 @@ test('Done, last 24 hours shows its first 8 rows and folds the other 4 behind a 
   assert.doesNotMatch(RUN_LIST_STYLE, /text-overflow/, 'no run list cuts text');
   // DH-1679, DH-1694: with no recorded run of the task, Workflow, Started and Elapsed are a dash.
   assert.deepEqual(head(landed), COLUMNS, 'the Started column follows Step');
-  for (const r of rows(landed)) assert.deepEqual([r[2], r[3], r[4], r[5]].map(text), ['—', 'accepted', '—', '—']);
-  assert.match(rows(landed)[0][4], /title="the run journal records no build run of this task"/, 'the Started dash says why');
+  for (const r of rows(landed)) assert.deepEqual([r[3], r[4], r[5], r[6]].map(text), ['—', 'accepted', '—', '—']);
+  assert.match(rows(landed)[0][5], /title="the run journal records no build run of this task"/, 'the Started dash says why');
 });
 
 // DH-1836: a duration is one fact, so Done's Elapsed cell never leaves 's' or 'min' alone on a second line.
@@ -419,11 +480,11 @@ test('an interrupted refinement stays open until the parent finishes through its
     { id: 'DH-1', title: 'Split report', stage, children: ['DH-2', 'DH-3'] },
   ]);
   const open = await panelFor('IMPLEMENTING');
-  assert.match(open, /1 failed · 1 open/);
+  assert.match(open, /1 open · 1 failed/);
   assert.match(open, /<strong>Open<\/strong>/);
 
   const done = await panelFor('DONE');
-  assert.match(done, /1 failed · 0 open/);
+  assert.match(done, /0 open · 1 failed/);
   assert.match(done, /data-settled[^]*href="\/p\/shop\/task\/DH-1">Task done<\/a>/);
 });
 
@@ -431,13 +492,13 @@ test('a closed task settles its blocked build and keeps its title and link', asy
   const panel = await failedPanel('blocked', null, { verdict: 'blocked' }, [], [
     { id: 'DH-1', title: 'Retire the old report', stage: 'CLOSED' },
   ]);
-  assert.match(panel, /1 failed · 0 open/);
+  assert.match(panel, /0 open · 1 failed/);
   assert.match(panel, /data-settled[^]*Retire the old report[^]*href="\/p\/shop\/task\/DH-1">Task closed<\/a>/);
 });
 
 test('a failed outcome wraps separately from the workflow and verdict', async () => {
   const panel = await failedPanel('cancelled', null, { verdict: 'blocked', rowExtra: { cancelledBy: 'human:pat' } });
-  assert.match(panel, /<td class="ov-outcome"><span class="ov-nowrap"><a [^>]+>task<\/a> <span class="sign sign-failed">[^]*?Blocked<\/span><\/span> · Stopped on purpose · human:pat<\/td>/);
+  assert.match(panel, /<td class="ov-outcome"><span class="ov-nowrap"><a [^>]+>task<\/a> <span class="sign sign-stopped">[^]*?Stopped on purpose<\/span><\/span> · human:pat<\/td>/);
   assert.match(OVERVIEW_VIEW.style, /table\.ov-table tr\.ov-failed td\.ov-outcome\{white-space:normal[;}]/);
 });
 
@@ -446,10 +507,10 @@ test('only acceptance after a blocked conflict repair settles it without a retry
     const done = offset === null ? [] : [{ id: 'DH-1', at: iso(offset * MIN), outcome: 'accepted' }];
     const panel = await failedPanel('conflict', null, { workflow: 'hornbook-conflict', verdict: 'blocked' }, done);
     if (offset === -1) {
-      assert.match(panel, /1 failed · 0 open/);
+      assert.match(panel, /0 open · 1 failed/);
       assert.match(panel, /data-settled[^]*href="\/p\/shop\/task\/DH-1">Task done<\/a>/);
     } else {
-      assert.match(panel, /1 failed · 1 open/);
+      assert.match(panel, /1 open · 1 failed/);
       assert.match(panel, /<strong>Open<\/strong>/);
     }
   }
@@ -495,7 +556,7 @@ for (const [name, recordExtra, visible, full, files] of [
 for (const retry of ['adopted', 'manual']) {
   test(`a later ${retry} pass clears the open attempt`, async () => {
     const panel = await failedPanel('checks failed', retry);
-    assert.match(panel, /1 failed · 0 open/);
+    assert.match(panel, /0 open · 1 failed/);
     assert.ok(panel.includes(`href="/p/shop/workflows/run/${retryId}">Passed later</a>`));
   });
 }
@@ -522,8 +583,9 @@ for (const verdict of ['interrupted', 'blocked']) test(`a supervisor cancellatio
   const body = await OVERVIEW_VIEW.route({ project, parts: ['p', 'shop', 'overview'], ctx: { now: T0 },
     projects: [project], read: async () => ({ tasks: [] }), metrics: noMetrics });
   const panel = section(body, 'ov-done');
-  assert.match(panel, /1 failed · 0 open/);
-  assert.match(panel, /data-settled[^]*Stopped on purpose · human:pat/);
+  assert.match(panel, /<h2>Done, last 24 hours <span class="badge">0<\/span> <span class="badge ov-stopped-badge">1 stopped on purpose<\/span><\/h2>/, 'no failed count, nothing red');
+  assert.match(panel, /<h3>Stopped on purpose<\/h3>/, 'no list of failed attempts is announced');
+  assert.match(panel, /data-settled[^]*<span class="sign sign-stopped">[^]*?Stopped on purpose<\/span><\/span> · human:pat/);
 });
 
 // DH-1695: the attempts that ended failed, blocked or interrupted in the last 24 hours, under the finished tasks.
@@ -560,10 +622,10 @@ test('Done, last 24 hours lists the failed attempts under the finished tasks: ta
     assert.ok(section(page, 'ov-running').includes(runId(9)));
   }
   const landed = section(body, 'ov-done');
-  assert.match(landed, /<h2>Done, last 24 hours <span class="badge">1<\/span><span class="badge ov-failed-badge">5 failed · 3 open<\/span><\/h2>/, 'the heading counts finished tasks and failed attempts apart');
-  assert.deepEqual(rows(landed).map((r) => text(r[0])), ['DH-1'], 'the finished task keeps its own row');
+  assert.match(landed, /<h2>Done, last 24 hours <span class="badge">1<\/span> <span class="badge ov-failed-badge" title="3 of the 5 failed attempts are still open">3 open · 5 failed<\/span><\/h2>/, 'the heading counts finished tasks and failed attempts apart');
+  assert.deepEqual(rows(landed).map((r) => text(r[1])), ['DH-1'], 'the finished task keeps its own row');
   const at = landed.indexOf('<h3>Failed attempts</h3>');
-  assert.ok(at > landed.search(/<tr data-key="done:[^"]*"><td class="run-lead">/), 'the failed attempts come under the finished tasks');
+  assert.ok(at > landed.search(/<tr data-key="done:[^"]*"><td class="run-lead ov-finished">/), 'the failed attempts come under the finished tasks');
   const failed = [...landed.matchAll(/<tr class="ov-failed"[^>]*>((?:<td[^>]*>[\s\S]*?<\/td>)+)<\/tr>/g)].map((m) => [...m[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]));
   assert.equal(failed.length, 5, 'every failed row carries the ov-failed class; the passed run and the run older than 24 hours are left out');
   assert.deepEqual(head(landed.slice(at)), ['Task', 'Title', 'Workflow', 'Step', 'Started', 'Reason']);
@@ -795,8 +857,8 @@ test('a summary row per project (waiting, running, paused, done) linking its vie
     done: [{ id: 'DH-3' }, { id: 'DH-4' }, { id: 'DH-5' }], runs: [run], metrics: headlineReader(0.75, 4.2),
   });
   const body = await shop.render(true);
-  assert.deepEqual(summaryOf(body), [['shop', ['/p/shop/tasks', '2'], ['/p/shop/workflows', '1 run'], ['/p/shop/workflows', '0'], ['#done', '3']]]);
-  assert.match(body, /<section class="panel ov-done" id="done">/, 'the done figure links the list on this page');
+  assert.deepEqual(summaryOf(body), [['shop', ['/p/shop/tasks', '2'], ['/p/shop/workflows', '1 run'], ['/p/shop/workflows', '0'], ['/p/shop/overview#done', '3']]]);
+  assert.match(await shop.render(false), /<section class="panel ov-done" id="done">/, "the done figure links the list on the project's own page");
   const open = await settleView(() => shop.render(false, [], 'quality=1'));
   assert.deepEqual(qualityOf(open), [['shop', ['/p/shop/metrics', '75%'], ['/p/shop/metrics', '$4.20']]]);
   // All projects: one row per project, with its own rate and cost.
@@ -851,7 +913,7 @@ test('with nothing waiting and nothing running, one line says so as the first pa
     assert.doesNotMatch(body, /href="#failed-attempts"/);
     // DH-1846: no lead, so the first section follows the title and its "?".
     const first = /<h1>Overview<\/h1><a class="how-link"[^>]*>\?<\/a>\s*(<section[^>]*>[\s\S]*?<\/section>)/.exec(body)?.[1];
-    assert.equal(first, '<section class="panel ov-needs" id="needs-you"><div class="ov-line" id="running-now"><h2>Nothing needs you and nothing is running.</h2><a class="how-link" href="/p/shop/manual/overview#needs-you" aria-label="How this works" title="How this works">?</a></div></section>', `${all ? 'All projects' : 'the project page'}: the one line first after the title`);
+    assert.equal(first, '<section class="panel ov-needs" id="needs-you"><div class="ov-line" id="running-now"><h2>Nothing needs you and nothing is running.</h2><a class="how-link" href="/p/shop/manual/overview#needs-you" aria-label="How this works: needs you" title="How this works: needs you">?</a></div></section>', `${all ? 'All projects' : 'the project page'}: the one line first after the title`);
     assert.ok(!body.includes('ov-running') && body.split('id="running-now"').length === 2, 'no Running now panel, one running-now anchor');
   }
   assert.match(OVERVIEW_VIEW.style, /^\.ov-line\{(?:[^}]*;)?display:flex[;}]/m, 'the heading and its link sit side by side');

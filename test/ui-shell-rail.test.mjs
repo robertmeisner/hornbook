@@ -24,7 +24,7 @@ test('the fold button sits by the logo, named Fold the menu, and the head applie
   const row = /<div class="brand-row">(<span class="brand">[\s\S]*?<\/span>)(<button [^>]*>[\s\S]*?<\/button>)<\/div>/.exec(html);
   assert.ok(row, 'the brand row holds the logo and then the fold button');
   for (const attr of ['class="fold-button"', 'type="button"', 'aria-expanded="true"', 'aria-label="Fold the menu"', 'title="Fold the menu"']) assert.ok(row[2].includes(attr), `the button has ${attr}: ${row[2]}`);
-  const head = html.slice(0, html.indexOf('<body>'));
+  const head = html.slice(0, html.indexOf('<body'));
   const script = /<script id="theme-switch">([\s\S]*?)<\/script>/.exec(head)?.[1] ?? '';
   assert.match(script, /localStorage\.getItem\(K\)==='folded'\)r\.setAttribute\('data-menu','folded'\)/, 'the head script marks the root from the stored choice');
   assert.match(script, /K='hb-menu'/, 'the choice is kept under one key');
@@ -220,4 +220,21 @@ document.addEventListener('DOMContentLoaded', () => { window.first = { width: do
     assert.ok(reduced.width <= 72, `the sidebar has its folded width right after the click: ${reduced.width}`);
     assert.deepEqual([reduced.running, reduced.moving], [0, false], 'no animation runs and the root is not marked as moving');
   });
+});
+
+// DH-2877: under All projects the views belong to one project, so the menu names it; a project's own menu needs no line.
+test('under All projects the menu names the project its entries open, above the first of them and in every folded name', () => {
+  const lab = { key: 'lab', name: 'lab & co', menu: [], needsYou: [] };
+  const menu = (all, extra = {}) => /<nav class="sections"[^>]*>([\s\S]*?)<\/nav>/.exec(shell([lab, project], lab, 'overview', '', { views: REGISTERED, pagePort: 4000, running: 0, all, ...extra }))[1];
+  const says = 'The views below open lab &amp; co';
+  const order = (html) => [...html.matchAll(/<p[^>]*>([^<]*)<\/p>|<a [^>]*href="([^"]*)"/g)].map((m) => m[1] ?? m[2]);
+  const views = ['workflows', 'tasks', 'docs', 'decisions', 'metrics', 'setup', 'improvements'].map((v) => `/p/lab/${v}`);
+  assert.deepEqual(order(menu(true)), ['/overview', says, ...views]);
+  assert.deepEqual(order(menu(true, { reported: true })), ['/overview', '/combined-runs', says, ...views.slice(1)], 'Workflows of all systems is no page of that project');
+  assert.deepEqual(order(menu(false)), ['/p/lab/overview', ...views]);
+  // The folded menu hides the line; each entry's title carries the project instead.
+  const all = shell([lab, project], lab, 'overview', '', { views: REGISTERED, pagePort: 4000, running: 0, all: true });
+  for (const link of all.matchAll(/<a class="(?:section|foot)-link[^"]*"[^>]*href="\/p\/lab\/[^>]*>/g)) assert.match(link[0], / title="Opens lab &amp; co"/, link[0]);
+  assert.match(all, /<a class="section-link on" href="\/overview">/);
+  assert.match(all, /<a class="console-link" title="Opens lab &amp; co\. Starts it if needed, opens a new tab"/);
 });

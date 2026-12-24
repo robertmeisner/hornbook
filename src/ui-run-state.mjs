@@ -9,9 +9,10 @@ import { answerInChild, keptAnswers, OWN_REUSE_MS } from './ui-own-runs.mjs';
 export const READ_MS = 30000;
 const CHILD = path.join(builderRoot, 'src/ui-run-state-child.mjs');
 
-// One run's `workflow get` answer read in a child hb; it rejects with the reason when no answer comes.
-export const readInChild = (dir, runId, { script = CHILD, ms = READ_MS + 15000, ready = '' } = {}) =>
-  answerInChild(script, { dir, runId, timeout: READ_MS }, { ms, ready, key: 'detail', what: "Archon's run state" });
+// One run's `workflow get` answer read in a child hb; it rejects with the reason when no answer comes, or when `signal`
+// (the page stopping) ends it.
+export const readInChild = (dir, runId, { script = CHILD, ms = READ_MS + 15000, ready = '', signal } = {}) =>
+  answerInChild(script, { dir, runId, timeout: READ_MS }, { ms, ready, key: 'detail', what: "Archon's run state", signal });
 
 // A reader `(project, runId) => Promise<{ detail } | { error }>`: one read per run, kept while it runs and for 15 seconds
 // after it answered; a load past `timeoutMs` gets an error and the late answer serves the next load. `read(dir, runId)` is
@@ -22,4 +23,44 @@ export function runStateReader({ read = readInChild, now = () => Date.now(), tim
     if (detail?.id !== runId) throw new Error(`its answer names ${detail?.id ? `run ${String(detail.id).slice(0, 8)}` : 'no run'}`);
     return { detail };
   }));
+}
+
+// DH-2876: the Overview's own reader `({ dir }, runId) => { step: state } | null`, apart from the run page's, so that page
+// never shows an older state because the Overview asked first. It answers at once with what the last reading said and
+// reads in the background: at most two readings at once for the whole page, none for a run whose reading still runs or
+// ended less than 15 seconds ago. A failed reading keeps what was known. An aborted `signal` starts nothing more, and
+// `settled()` waits for the readings under way, as the run-list reader's does.
+const MOST = 2;
+export function stepStatesReader({ read = readInChild, signal, now = () => Date.now() } = {}) {
+  // shortcut: one small entry per run seen stays until the page stops, drop ended runs if a page must stay up for months.
+  const kept = new Map(), queue = [], jobs = new Set();
+  const pump = () => {
+    while (jobs.size < MOST && queue.length && !signal?.aborted) {
+      const { entry, dir, runId } = queue.shift();
+      const job = (async () => {
+        try {
+          const detail = await read(dir, runId, { signal });
+          if (detail?.id === runId && Array.isArray(detail.nodes)) entry.states = Object.fromEntries(detail.nodes.map((n) => [n?.nodeId, n?.state]));
+        } catch { /* what was known stays; the run's own page names the reason */ }
+      })().then(() => {
+        Object.assign(entry, { busy: false, at: now() });
+        jobs.delete(job);
+        pump();
+      });
+      jobs.add(job);
+    }
+  };
+  const reader = ({ dir }, runId) => {
+    const key = `${dir}\n${runId}`;
+    const entry = kept.get(key) ?? { states: null, at: -Infinity, busy: false };
+    kept.set(key, entry);
+    if (!entry.busy && now() - entry.at >= OWN_REUSE_MS) {
+      entry.busy = true;
+      queue.push({ entry, dir, runId });
+      pump();
+    }
+    return entry.states;
+  };
+  reader.settled = () => Promise.allSettled([...jobs]);
+  return reader;
 }

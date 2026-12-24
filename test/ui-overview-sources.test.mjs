@@ -1,3 +1,4 @@
+// DH-2876: a project's own Overview says the same in the same words, and an older console is no missing fact.
 // DH-2637: the project table of `/overview` also says what the connected reports (HB_UI_SOURCES) hold: a figure in the
 // Running cell of a project already listed, a row of its own for any other. One case goes through the page server; the
 // others render the view in process over stand-in reports. The page clock is fixed, and no Archon, network or provider runs.
@@ -8,6 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { setup, snapshot } from './backlog-helpers.mjs';
 import { TEST_TMP } from './temp-root.mjs';
+import { runObject } from './ui-workflow-helpers.mjs';
 import { boxFor, install, optionsFor, output, readAt, readyUrl, startUi } from './ui-page-helpers.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
 import { runSources } from '../src/ui-run-sources.mjs';
@@ -49,15 +51,15 @@ test('the page server shows a build running on the other system in the row of th
   assert.equal(await done, 0);
 });
 
-// Renders `/overview` of the projects `names` at T0 + `ms` on a dashboard running on `host`; `files` maps each source to
-// its report, null for a missing one.
-function overview(files, { names = ['shop'], ms = 0, host = 'wsl', entries = files.map(([s]) => s) } = {}) {
+// Renders `/overview` of the projects `names` (with `one`, the first project's own page) at T0 + `ms` on a dashboard
+// running on `host`; `files` maps each source to its report, null for a missing one; `list` answers Archon's run list.
+function overview(files, { names = ['shop'], ms = 0, host = 'wsl', entries = files.map(([s]) => s), one = false, list = { runs: [] }, more = {} } = {}) {
   const held = new Map([[path.resolve('sources.json'), entries], ...files.map(([s, r]) => [path.resolve(s.file), r])]);
   const combined = runSources('sources.json', (file) => { if (!held.get(file)) throw Error('private read error'); return held.get(file); }, host);
   const projects = names.map((key) => ({ key, name: key, ledger: 'abc', needsYou: [], done: [], dir: path.join(TEST_TMP, 'ui-overview-sources-none') }));
-  const ctx = { now: T0 + ms, ownRuns: async () => ({ runs: [] }), sources: () => combined.inProgress(T0 + ms) };
+  const ctx = { now: T0 + ms, ownRuns: async () => list, sources: () => combined.inProgress(T0 + ms), ...more };
   const read = async () => ({ tasks: [] });
-  return OVERVIEW_VIEW.route({ project: projects[0], parts: ['overview'], query: new URLSearchParams(), ctx, projects, read });
+  return OVERVIEW_VIEW.route({ project: projects[0], parts: one ? ['p', names[0], 'overview'] : ['overview'], query: new URLSearchParams(), ctx, projects, read });
 }
 
 test('a listed project says how many runs its other system has in progress, how fresh that is, and links to them', async () => {
@@ -117,4 +119,41 @@ test('a source list that cannot be used is named, and the listed projects are st
 test('the hover text of an outdated report names the three minutes', async () => {
   const shop = source('shop');
   assert.match(await overview([[shop, report(shop)]], { ms: 180001 }), /title="The last report is more than three minutes old\."/);
+});
+
+// DH-2876: the Running now panel, or the one line in Needs you's place when nothing waits and nothing runs here.
+const LOCAL = { runs: [1, 2].map((n) => ({ ...runObject({ id: `run-${n}`, workflow: 'hornbook-task', status: n === 2 ? 'paused' : 'running', codebase: { id: 'cb1' }, message: `Backlog task DH-${n} (version x): Task ${n}` }), current_step_name: 'implement' })) };
+const runningNow = (body) => /<section class="panel ov-running" id="running-now">([\s\S]*?)<\/section>/.exec(body)?.[1] ?? /<div class="ov-line" id="running-now">([\s\S]*?)<\/div>/.exec(body)[1];
+
+test('a project\'s own page says what its other system runs and how fresh that is, also when nothing runs here', async () => {
+  const [shop, books] = [source('shop'), source('books')];
+  const files = [[shop, report(shop, [run(1), run(2)])], [books, report(books)]];
+  const quiet = runningNow(await overview(files, { one: true, ms: 12000 }));
+  assert.match(text(quiet), /^Nothing needs you and nothing is running here\./);
+  assert.match(text(quiet), /2 on Windows 12 s ago$/, 'the words of the project table');
+  assert.deepEqual(combinedLinks(quiet), [{ machine: 'Studio', system: 'windows', project: 'shop' }], 'one link, to its own project\'s runs');
+  const busy = runningNow(await overview(files, { one: true, ms: 12000, list: LOCAL }));
+  assert.match(text(busy), /1 run · 1 paused · 2 on Windows 12 s ago/, 'beside what runs here');
+  assert.match(text(runningNow(await overview([[shop, report(shop)]], { one: true, ms: 180001 }))), /Windows report outdated$/, 'an old report is named, without a number');
+  assert.match(await overview([], { one: true, entries: [] }), /Connected reports unavailable\. Check HB_UI_SOURCES\./);
+  assert.doesNotMatch(runningNow(await overview([], { one: true, list: LOCAL, more: { sources: undefined } })), /1 run ·/, 'without connected reports the rows say it all');
+});
+
+test('beside an older console the page counts the runs of the run list it read and calls nothing missing', async () => {
+  const more = { legacy: true, consoleUrl: 'http://console.test', sources: undefined, fetchImpl: async () => { throw new Error('an older console is not read'); } };
+  const all = await overview([], { list: LOCAL, more });
+  assert.doesNotMatch(all, /Not shown/, 'the rows are all there');
+  assert.equal(text(rows(all)[0][2]), '1 run', 'the project table counts them');
+  const own = await overview([], { one: true, list: LOCAL, more });
+  assert.doesNotMatch(own, /Not shown/);
+  assert.match(text(runningNow(own)), /1 run · 1 paused/, 'and so does the project\'s own page');
+  assert.match(OVERVIEW_VIEW.help, /older console/, 'Help says why live detail can be missing');
+});
+
+test('beside an older console a run list that cannot be read is still named', async () => {
+  const more = { legacy: true, consoleUrl: 'http://console.test', sources: undefined, fetchImpl: async () => { throw new Error('an older console is not read'); } };
+  for (const one of [false, true]) {
+    const body = await overview([], { one, list: { error: 'list-failure-marker' }, more });
+    assert.match(body, /<strong>Not shown:<\/strong> shop: Archon&#39;s run list is unavailable \(list-failure-marker\)/);
+  }
 });

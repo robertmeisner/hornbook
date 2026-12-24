@@ -80,7 +80,7 @@ const GREEN_DARK = '--bg:#0b1714;--panel:#11211d;--panel-2:#172b26;--line:#24403
 // DH-2379: a click, wider than a phone and without reduced motion, marks the root `data-menu-moving` for 200 ms: the grid
 // column moves from its old to its new width, the button glides from its measured old box (first, last, invert, play),
 // the link names fade and the parts the fold hides fade and collapse. The page's first layout runs none of it.
-const FOLD_HIDES = '.project-switcher,.side-body .host-load,.sidebar .menu,.theme-switch,.foot-row,.sidebar .ext';
+const FOLD_HIDES = '.project-switcher,.nav-scope,.side-body .host-load,.sidebar .menu,.theme-switch,.foot-row,.sidebar .ext';
 const FOLD_LINKS = '.section-link,.foot-link,.console-link';
 const FOLD_SCRIPT = `(function(){var K='hb-menu',d=document,r=d.documentElement,run=[];
 try{if(localStorage.getItem(K)==='folded')r.setAttribute('data-menu','folded')}catch(e){}
@@ -173,8 +173,8 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 /* Scroll-driven motion, only where the browser has scroll timelines and the person has not asked for reduced motion:
    a chromatic progress line under the top bar, the photo sinking and blurring away, the title splitting into colour
    fringes as it leaves, the colour fields rising at their own speeds while their hue travels the spectrum, the light
-   streaks stretching, and cards, opted-in blocks (.reveal), every view's panels and a task's detail sections coming
-   into focus as they enter, done 200 px in or once fully in, whichever comes first. The Step graph's panel is left out:
+   streaks stretching, and cards, opted-in blocks (.reveal), every view's panels and a task's detail sections rising
+   as they enter, readable from their first line, done 200 px in or once fully in, whichever comes first. The Step graph's panel is left out:
    a transform on it would pin its fixed step card to the panel instead of the window. The panel selector counts one
    class, so a view's own later panel effect (Help's focus, Metrics' compare split) still wins. */
 @keyframes hb-grow{to{transform:scaleX(1)}}
@@ -184,7 +184,7 @@ button.control:hover{filter:brightness(1.1) saturate(1.1);box-shadow:var(--glow)
 @keyframes hb-rise-1{to{transform:translate3d(0,-16vmax,0)}}
 @keyframes hb-rise-3{to{transform:translate3d(0,-34vmax,0)}}
 @keyframes hb-stretch{to{transform:scaleX(1.7)}}
-@keyframes hb-reveal{from,to{transform-origin:top}from{opacity:0;transform:translate3d(0,22px,0) scale(.985);filter:blur(6px)}}
+@keyframes hb-reveal{from,to{transform-origin:top}from{transform:translate3d(0,22px,0) scale(.985)}}
 @media (prefers-reduced-motion: no-preference){@supports (animation-timeline: scroll()){
 :where(:root:not([data-theme=green])) .topbar::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--chroma);transform-origin:0 50%;transform:scaleX(0);animation:hb-grow linear both;animation-timeline:scroll(root)}
 :where(:root:not([data-theme=green])) .view-photo{animation:hb-photo linear both;animation-timeline:scroll(root);animation-range:0 380px}
@@ -244,6 +244,7 @@ a.section-link:hover{background:var(--glass-2);color:var(--text)}
 .nav-cue-dot>[aria-hidden]{display:inline-flex;align-items:center;gap:var(--space-1)}
 .nav-cue.amber{background:var(--warn-bg);color:var(--warn)}
 .side-heading{margin:0 0 6px;padding:0 10px;font-size:var(--text-xs);text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.nav-scope{margin:var(--space-2) 0 0;padding:0 10px;font-size:var(--text-xs);color:var(--muted);overflow-wrap:anywhere}
 .menu{display:flex;flex-direction:column;gap:2px}
 .menu-link{padding:6px 10px;border-radius:var(--radius-sm);color:var(--accent);text-decoration:none;word-break:break-word}
 .menu-link:hover{background:var(--panel-2)}
@@ -258,6 +259,13 @@ a.section-link:hover{background:var(--glass-2);color:var(--text)}
 .ext{font-size:var(--text-xs)}
 .foot-link.on{background:var(--accent-soft);color:var(--accent)}
 .content{display:flex;flex-direction:column;min-width:0}
+/* Out of sight until the keyboard reaches it; the line of a page being left lies over everything. */
+.skip-link{position:fixed;z-index:5;top:var(--space-2);left:var(--space-2);padding:var(--space-2) var(--space-3);border:0;border-radius:var(--radius-sm);background:var(--panel);color:var(--accent);box-shadow:var(--shadow);font:inherit;font-weight:var(--weight-strong)}
+.skip-link:not(:focus){transform:translateY(-200%)}
+.main:focus{outline:none;box-shadow:none}
+.page-loading{position:fixed;z-index:6;top:0;left:0;right:0;border-radius:0}
+.page-loading[hidden]{display:none}
+.phone-place{display:none}
 .topbar{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:flex-end;gap:12px;padding:12px clamp(20px,3vw,32px);background:var(--glass);border-bottom:1px solid var(--glass-line);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5)}
 .breadcrumb{margin:0 auto 0 0;color:var(--muted);overflow-wrap:anywhere}
 .breadcrumb a{color:var(--muted);text-decoration:none}
@@ -282,6 +290,10 @@ details.more[open]>summary{margin-bottom:var(--space-2)}
 .release-banner{margin:0;padding:10px clamp(20px,3vw,32px);background:var(--warn-bg);color:var(--warn);border-bottom:1px solid var(--line);font-weight:600}
 .release-banner code{font:var(--text-sm) var(--font-mono);overflow-wrap:anywhere}
 .release-banner .control{margin-left:4px}
+#release-banner{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--space-3);padding-block:var(--space-1)}
+#release-banner .control{margin:0}
+#release-banner summary{min-height:32px;align-content:center;cursor:pointer}
+#release-banner details[open]{flex-basis:100%;padding-bottom:var(--space-2)}
 .stop-button{padding:4px 10px;border:0;border-radius:var(--radius-sm);background:none;color:var(--muted);font:inherit;font-size:var(--text-xs);font-weight:var(--weight-text);cursor:pointer}
 .stop-button:hover{background:var(--panel-2);color:var(--text)}
 .stop-status{padding:0 10px;color:var(--muted)}
@@ -419,7 +431,14 @@ h3{font-size:var(--text-md)}
    hold the fixed menu inside it. */
 @media (max-width:760px){.app{--bar:52px;grid-template-columns:auto minmax(0,1fr);align-content:start}.content{display:contents}.release-banner,.main{grid-column:1/-1}.sidebar{z-index:3;height:var(--bar);overflow:visible;border-right:0;border-bottom:1px solid var(--glass-line);padding:0 0 0 14px;flex-direction:row;align-items:center;background:none;-webkit-backdrop-filter:none;backdrop-filter:none}.sidebar::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--glass);-webkit-backdrop-filter:blur(var(--blur-glass)) saturate(1.5);backdrop-filter:blur(var(--blur-glass)) saturate(1.5)}.menu-button{display:inline-flex}.project-switcher{padding:0}.side-body{display:none;position:fixed;top:var(--bar);right:0;bottom:0;left:0;overflow:auto;flex-direction:column;gap:14px;padding:14px;background:linear-gradient(var(--glass),var(--glass)),var(--bg)}.sidebar.open .side-body{display:flex}.section-link,.foot-link,.console-link,.menu-link,#project-switcher{min-height:32px}.task-link{display:inline-flex;align-items:center;min-height:32px}.fold>summary,details.more>summary{min-height:32px;align-content:center}.topbar{min-height:var(--bar);flex-wrap:nowrap;padding:0 14px 0 10px}.breadcrumb{display:none}.counters{flex:none;flex-wrap:nowrap;gap:6px}.counter::before{content:none}.main{padding:20px 18px}.view-photo{left:0;width:auto;height:210px;-webkit-mask-image:linear-gradient(to bottom,#000 30%,transparent);mask-image:linear-gradient(to bottom,#000 30%,transparent)}.view-photo img{opacity:calc(var(--photo-opacity) * .55)}.view-photo::after{background:var(--photo-veil-phone)}.help-inner{padding:16px}.doc{padding:16px}}
 @media (max-width:760px){
-  .counters:has(.dash,.stale,.upgrading,.aged){flex:0 1 auto;min-width:0;justify-content:flex-end;flex-wrap:wrap;row-gap:3px}
+  /* The project's name under the header row, clear of the Updated pill at its right; a tap opens the menu at the list. */
+  .phone-place{position:relative;z-index:1;grid-column:1/-1;justify-self:start;display:flex;align-items:center;gap:var(--space-1);max-width:calc(100% - 140px);min-height:32px;padding:0 var(--space-1) 0 18px;border:0;background:none;color:var(--text);font:inherit;font-size:var(--text-sm);font-weight:var(--weight-strong);cursor:pointer}
+  .phone-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .phone-place+.main{padding-top:var(--space-2)}
+  .phone-place+.main .view-photo{top:-32px}
+  .how-link{position:relative}
+  .how-link::after{content:"";position:absolute;inset:-8px}
+  .counters:has(.dash,.upgrading,.aged){flex:0 1 auto;min-width:0;justify-content:flex-end;flex-wrap:wrap;row-gap:3px}
   .counter-link{min-width:0}
   .counter.running{white-space:normal;flex-wrap:wrap;row-gap:0}
 }
@@ -471,16 +490,20 @@ function switcher(projects, current, view, views, all) {
 
 // DH-1259: the nav reads in the mockup order (NAV_ORDER, src/ui-components.mjs); any other labelled view follows. Help, the Manual (DH-1462) and Fun mode (DH-2888) sit in the footer.
 // DH-1262 registers Tasks; DH-1440 folds Board and Backlog into Tasks, DH-1442 Connections.
-// On All projects the Overview links `/overview` and every other entry the first named project.
+// On All projects the Overview links `/overview` and every other entry the first named project, which a line above them
+// and each entry's title name (DH-2877).
 const isOn = (v, view) => (v.on ?? [v.id]).includes(view);
 
 // DH-2881: with reports connected (`reported`) Workflows leads to the runs on all systems, a page of All projects.
-function nav(views, view, key, all, cues = {}, reported = false) {
+function nav(views, view, key, all, name, cues = {}, reported = false) {
   const listed = views.filter((v) => v.label && !['help', 'manual', 'fun'].includes(v.id));
   const byId = new Map(listed.map((v) => [v.id, v]));
   const entries = [...NAV_ORDER.map((id) => byId.get(id)).filter(Boolean), ...listed.filter((v) => !NAV_ORDER.includes(v.id))];
-  return entries.map((v) => `<a class="section-link${isOn(v, view) ? ' on' : ''}" href="${all && v.id === 'overview' ? '/overview' : all && reported && v.id === 'workflows' ? ALL_RUNS.href : `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}${cues[v.id] ?? ''}</a>`).join('\n');
+  const ownPage = (v) => (all && v.id === 'overview' ? '/overview' : all && reported && v.id === 'workflows' ? ALL_RUNS.href : null);
+  const first = all && entries.find((v) => !ownPage(v));
+  return entries.map((v) => `${v === first ? `<p class="nav-scope">The views below open ${escape(name)}</p>\n` : ''}<a class="section-link${isOn(v, view) ? ' on' : ''}"${ownPage(v) ? '' : opens(all, name)} href="${ownPage(v) ?? `/p/${key}/${encodeURIComponent(v.id)}`}">${v.icon} ${escape(v.label)}${cues[v.id] ?? ''}</a>`).join('\n');
 }
+const opens = (all, name) => (all ? ` title="Opens ${escape(name)}"` : '');
 
 // Amber counts tasks waiting for you. A live dot marks running work or an open landing.
 const cue = (shown, said, cls = '') => `<span class="nav-cue${cls}" title="${said}"><span aria-hidden="true">${shown}</span><span class="sr-only">${said}</span></span>`;
@@ -488,9 +511,9 @@ const dot = (count, said) => cue(`<span class="live-dot"></span>${count || ''}`,
 export function navCues(project, running, landing = null) {
   const tasks = (outcomes) => new Set((project.needsYou ?? []).filter((i) => outcomes.includes(i.outcome)).map((i) => i.id)).size;
   const [ready, decide] = [tasks(['PO approval', 'Acceptance']), tasks(['Decision'])];
-  const { count } = typeof running === 'number' ? { count: running } : running ?? {};
+  const { count, old } = typeof running === 'number' ? { count: running } : running ?? {};
   const landingTasks = Array.isArray(landing) ? new Set(landing).size : null;
-  const runs = Number.isInteger(count) && count > 0;
+  const runs = Number.isInteger(count) && count > 0 && !old;
   const said = [runs && `${count} ${count === 1 ? 'run' : 'runs'} in progress`,
     landingTasks !== null && (landingTasks ? `${landingTasks} ${landingTasks === 1 ? 'task is' : 'tasks are'} landing` : 'A landing is open')].filter(Boolean);
   return {
@@ -530,28 +553,34 @@ export function waitingFor(what, { since, now, every = 5, cls = 'empty' } = {}) 
 // DH-1430: the newer-release banner, when the active release is no longer the one the page started on. DH-1599: it
 // carries the restart token, and the Restart dashboard button and its status line only with an owned restart path.
 // DH-1988: it also carries the command for the page's restart script, and `/hb-ui/release` answers it to open pages.
-export const releaseBanner = ({ running, active, command, token = '', owned = false }) => `<p class="release-banner" id="release-banner" role="status" data-restart-token="${escape(token)}" data-restart-command="${escape(command)}">This page runs release <code>${escape(running)}</code>, but release <code>${escape(active)}</code> is now active. Restart hb ui to use it: <code>${escape(command)}</code>${owned ? ` <button type="button" class="control" id="restart-button">Restart dashboard</button> <span id="restart-status" class="restart-status"></span>` : ''}</p>`;
+// DH-2877: one short line; the running release and the command are folded, the only way to restart where no button is.
+export const releaseBanner = ({ running, active, command, token = '', owned = false }) => `<div class="release-banner" id="release-banner" role="status" data-restart-token="${escape(token)}" data-restart-command="${escape(command)}"><span>Release <code>${escape(active)}</code> is active${owned ? '' : '; restart hb ui to use it'}</span>${owned ? ` <button type="button" class="control" id="restart-button">Restart dashboard</button> <span id="restart-status" class="restart-status"></span>` : ''} <details><summary>Command</summary>This page runs release <code>${escape(running)}</code>. Restart it with <code>${escape(command)}</code></details></div>`;
 
 // DH-1469: `running` is a count, or `{ error }` when Archon's run list cannot be read; DH-1579: `{ count, unread }` when
 // some projects answered, the count with a muted mark whose hover names each unread project and why.
 const unread = (why) => `Active runs are not counted: Archon's run list cannot be read (${why}). The next page load asks again`;
 const partly = (list) => `Not counted: ${list.map((u) => `${u.name}, whose Archon run list cannot be read (${u.error})`).join('; ')}. The next page load asks again`;
+// DH-2877: `old` names the lists older than two minutes; the count is then the last known one, with the oldest list's age.
+const older = (list) => `Last known count. No newer run list from ${list.map((u) => `${u.name}, ${ageOf(u.ms)} old (${u.error})`).join('; ')}. The next page load asks again`;
 // DH-1604: `{ count, paused }` adds a paused counter when any run is paused; a bare number is a count with none paused.
 // DH-1737: each counter links `to`, the Overview's Running now panel, which lists the paused runs and names an unread list.
 function runningCounter(running, to) {
   const link = (html) => `<a class="counter-link" href="${to}">${html}</a>`;
-  const { count, landings, stale, paused = 0, unread: some, error, why } = typeof running === 'number' ? { count: running } : running ?? {};
+  const { count, landings, old, paused = 0, unread: some, error, why } = typeof running === 'number' ? { count: running } : running ?? {};
   if (!Number.isInteger(count)) return link(`<span class="counter running unread">${dash(why ?? unread(error ?? 'no answer'))} runs${landingSuffix(landings)}</span>`);
   const mark = Array.isArray(some) && some.length ? ` <span class="dash" title="${escape(partly(some))}">partial</span>` : '';
-  return link(`<span class="counter running${stale ? ' stale' : ''}">${count > 0 ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${runLabel(count)}${mark}${stale ? ' stale' : ''}${landingSuffix(landings)}</span>`) + (paused ? link(`<span class="counter paused">${paused} paused</span>`) : '');
+  return link(`<span class="counter running${old ? ` unread aged" title="${escape(older(old))}` : ''}">${count > 0 && !old ? '<span class="live-dot" aria-hidden="true"></span>' : ''}${runLabel(count)}${mark}${old ? `, list ${ageOf(Math.max(...old.map((u) => u.ms)))} old` : ''}${landingSuffix(landings)}</span>`) + (paused ? link(`<span class="counter paused">${paused} paused</span>`) : '');
 }
+
+const ageOf = (ms) => {
+  const min = Math.floor(ms / 60000);
+  return min < 60 ? `${min} min` : min < 1440 ? `${Math.floor(min / 60)} h` : `${Math.floor(min / 1440)} d`;
+};
 
 // DH-2798: `{ ms }`, how long ago the shown backlog was last the newest; '' when it is not old.
 function agedCounter(backlog) {
   if (!backlog) return '';
-  const min = Math.floor(backlog.ms / 60000);
-  const age = min < 60 ? `${min} min` : min < 1440 ? `${Math.floor(min / 60)} h` : `${Math.floor(min / 1440)} d`;
-  return `<span class="counter aged" title="The backlog has changed since. hb reads the changes in the background, then this page shows them">Backlog ${age} old</span>`;
+  return `<span class="counter aged" title="The backlog has changed since. hb reads the changes in the background, then this page shows them">Backlog ${ageOf(backlog.ms)} old</span>`;
 }
 
 // DH-2783: a view asks to be loaded again with this tag in its content. For an address with a `#` Chrome takes the refresh
@@ -567,8 +596,8 @@ const reloadAfter = (seconds) => `<script id="waiting-reload">(() => {
   wait();
 })();</script>\n`;
 
-// A page up to its body's own parts: the head with the theme, and the backdrop. `title` is HTML.
-const opening = ({ title, scene, style, head = '' }) => `<!doctype html>
+// A page up to its body's own parts: the head with the theme, and the backdrop. `title` is HTML; `attributes` go on the body and `first` stands before the backdrop.
+const opening = ({ title, scene, style, head = '', attributes = '', first = '' }) => `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
@@ -578,22 +607,31 @@ ${NOTICE}
 ${THEME_SCRIPT}
 ${REST_SCRIPT}
 <style>${style}</style>${head}</head>
-<body>
-<div class="backdrop" data-scene="${scene}" aria-hidden="true"><i class="aura aura-1"></i><i class="aura aura-2"></i><i class="aura aura-3"></i><i class="streaks"></i><i class="grain"></i></div>
+<body${attributes}>
+${first}<div class="backdrop" data-scene="${scene}" aria-hidden="true"><i class="aura aura-1"></i><i class="aura aura-2"></i><i class="aura aura-3"></i><i class="streaks"></i><i class="grain"></i></div>
 `;
 const bootScripts = (boot) => (boot ? `<script id="release-reload">${reloadScript(boot)}</script><script id="release-restart">${restartScript(boot)}</script>` : '');
 // DH-2888: a page of its own in the panel's look, without the menu and the top bar (Fun mode).
 export const barePage = ({ title, scene, head, body, boot }) => `${opening({ title: escape(title), scene, style: BASE_STYLE, head })}${body}${bootScripts(boot)}</body></html>`;
 
+// DH-2877: a thin line from the moment the browser leaves the page, so a click answered in place or in a new tab shows none.
+// An address that answers no page (a download) keeps this one, so the line ends by itself, as when Back returns.
+// shortcut: Safari on iOS sends no beforeunload, so it shows no line.
+const LINE = "document.getElementById('page-loading').hidden";
+const LEAVING = `onbeforeunload="${LINE}=false;setTimeout(function(){${LINE}=true},30000)" onpagehide="${LINE}=true"`;
+const SKIP = `<button type="button" class="skip-link" onclick="var m=document.querySelector('main');m.tabIndex=-1;m.focus()">Skip to content</button>`;
+// DH-2877: on a phone the project's name stands under the header row; a tap opens the menu at the project list.
+const phonePlace = (name) => `<button type="button" class="phone-place" title="${name}" onclick="var b=document.querySelector('.menu-button'),s=document.getElementById('project-switcher');if(!b.parentNode.classList.contains('open'))b.click();s.scrollIntoView({block:'nearest'});s.focus()"><span class="phone-name">${name}</span><span aria-hidden="true">▾</span><span class="sr-only">: open the project list</span></button>`;
+
 // DH-1371: below 760 px the sidebar content folds behind the menu button; wide, `.side-body` is `display:contents`, so the
 // sidebar lays out as before. DH-1844: on a phone the button and the top bar share one header row and the brand, the
 // project switcher and the views open over the page; the button reads Close while the menu is open.
-// `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
+// `name`: the page's name where no view gives it. `all`: the page is the All projects Overview, so the switcher, breadcrumb and title name All projects.
 // `notice` (the newer-release banner) and `boot` (the reload script) are rendered only when given. DH-1761: `stop`
 // ({ token, command }) renders the footer's Turn off button, its status line and script. DH-1979: `landing` (the open
 // landing's task ids, or null) puts the live dot beside Workflows (DH-2277). DH-1980: `hostLoad`, the last reading of how busy the
 // computer is (src/host-load.mjs), shows in the top bar from 1200 px, and narrower in the left menu (DH-1989).
-export function shell(projects, current, view, content, { views, pagePort, running, all = false, landing = null, notice = null, boot = null, stop = null, hostLoad = null, backlog = null, reported = false }) {
+export function shell(projects, current, view, content, { views, pagePort, running, all = false, landing = null, notice = null, boot = null, stop = null, hostLoad = null, backlog = null, reported = false, name = null }) {
   const key = encodeURIComponent(current.key);
   // DH-1687: a page holding a live part updates itself; its clocks tick, including those an update brings.
   // DH-2798: the old-backlog mark makes a page without live parts one, named by the shown revision, so it loads itself again.
@@ -604,11 +642,11 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   // DH-1335: the open route starts the console on the first click or redirects to the one that runs. DH-1737: its
   // text says so and names the new tab, so it is the link's whole name and needs no aria-label. DH-1844: those words are
   // visually hidden and the hover title; the link shows a ↗ mark.
-  const newTab = 'Starts it if needed, opens a new tab';
+  const newTab = `${all ? `Opens ${escape(current.name)}. ` : ''}Starts it if needed, opens a new tab`;
   const outwardLink = (route, label) => `<a class="console-link" title="${newTab}" href="/p/${key}/open/${route}" target="_blank" rel="noopener noreferrer">${ICONS[route]} ${label} <span class="ext" aria-hidden="true">↗</span> <span class="sr-only">${newTab}</span></a>`;
   // DH-2881: under All projects only the runs on all systems are a Workflows page.
   const allRuns = all && view === 'workflows';
-  const here = allRuns ? ALL_RUNS.title : views.find((v) => v.label && isOn(v, view))?.label ?? view;
+  const here = name ?? (allRuns ? ALL_RUNS.title : views.find((v) => v.label && isOn(v, view))?.label ?? view);
   // DH-1844: a record page's content starts with its own crumb line, its one breadcrumb, so the top bar shows no trail;
   // the record, the text after the line's last " / " without its How this works link, names the tab. The views escaped it.
   const crumb = /^\s*<p class="crumb">([\s\S]*?)<\/p>/.exec(content)?.[1];
@@ -627,19 +665,22 @@ export function shell(projects, current, view, content, { views, pagePort, runni
   // DH-1859: the view family names the scene: the backdrop's hue and the photo behind the title; All projects has its own.
   const family = all ? 'all' : views.find((v) => v.label && isOn(v, view))?.id ?? view;
   const scene = SCENES[family] ?? 'figure';
-  return `${opening({ title: `${record ? `${record} · ` : ''}${escape(here)} · ${place}`, scene, style: `${BASE_STYLE}${STAGE_STRIP_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}${live ? LIVE_STYLE : ''}` })}<div class="app">
+  const first = `${SKIP}
+<span id="page-loading" class="waiting-bar page-loading" aria-hidden="true" hidden></span>
+`;
+  return `${opening({ title: `${record ? `${record} · ` : ''}${escape(here)} · ${place}`, scene, style: `${BASE_STYLE}${STAGE_STRIP_STYLE}${views.map((v) => v.style).filter(Boolean).join('\n')}${live ? LIVE_STYLE : ''}`, attributes: ` ${LEAVING}`, first })}<div class="app">
 <aside class="sidebar">
 <button class="menu-button" type="button" aria-expanded="false" aria-controls="side-body" onclick="var o=this.parentNode.classList.toggle('open');this.setAttribute('aria-expanded',o);this.querySelector('.menu-label').textContent=o?'Close':'Menu'">${ICONS.menu} <span class="menu-label">Menu</span></button>
 <div class="side-body" id="side-body">
 <div class="brand-row">${sidebarBrand(all ? undefined : current.brand)}${FOLD_BUTTON}</div>
 ${switcher(projects, current, view, views, all)}
 <nav class="sections" aria-label="Views">
-${nav(views, view, key, all, all ? {} : navCues(current, running, landing), reported)}
+${nav(views, view, key, all, current.name, all ? {} : navCues(current, running, landing), reported)}
 </nav>
 ${menu ? `<div class="menu"><h2 class="side-heading">Links</h2>${menu}</div>` : ''}
 ${load}<footer class="side-foot">
-<a class="foot-link${view === 'help' ? ' on' : ''}" href="/p/${key}/help">${HELP_VIEW.icon} Help</a>
-<a class="foot-link${view === 'manual' ? ' on' : ''}" href="/p/${key}/manual">${MANUAL_VIEW.icon} Manual</a>
+<a class="foot-link${view === 'help' ? ' on' : ''}"${opens(all, current.name)} href="/p/${key}/help">${HELP_VIEW.icon} Help</a>
+<a class="foot-link${view === 'manual' ? ' on' : ''}"${opens(all, current.name)} href="/p/${key}/manual">${MANUAL_VIEW.icon} Manual</a>
 ${outwardLink('console', 'Archon console')}
 ${outwardLink('board', 'Backlog.md')}
 ${starLink(REPOSITORY)}
@@ -652,6 +693,7 @@ ${stop ? `<span id="stop-status" class="stop-status" role="status"></span><scrip
 </aside>
 <div class="content">
 <header class="topbar"><div class="bar-leading">${crumb === undefined ? `<p class="breadcrumb"><a href="${overview}">${place}</a></p>` : ''}${live ? LIVE_STATUS : ''}${load}</div>${counters}</header>
+${phonePlace(place)}
 ${notice ? releaseBanner(notice) : ''}<main class="main">${viewPhoto(family)}${content.replace(REFRESH_TAG, '<noscript>$&</noscript>')}</main>
 </div>
 </div>

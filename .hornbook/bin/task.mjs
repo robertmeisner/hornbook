@@ -977,7 +977,8 @@ const HELP = `usage: task.mjs <command> [args]
   evidence <id> --file <path> [--file <path>...] | evidence <id> [--json] | evidence <id> --show <sha256>
                                        keep UTF-8 text files with the task (coordinator, PO, owner or a delegate; 256 KiB a file,
                                        1 MiB a call; no credential, absolute path or e-mail address) and print each reference
-                                       evidence/<id>/<sha256> for a decision's --channel; list them, or print one file's bytes
+                                       evidence/<id>/<sha256> for a decision's --channel; list them, or print one file's bytes;
+                                       evidence is text only: hb deliverables protect keeps a picture
   groom [<id>] | who | history [--actor A] [--task T] | verify
   sizes [--json]                       read only: estimated and delivered size of each DONE task, from the last fetched ledger
                                        --counts <file> keeps the delivered counts of each verified range in <file> and diffs

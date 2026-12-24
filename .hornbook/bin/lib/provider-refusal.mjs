@@ -3,6 +3,7 @@
 export const REFUSAL_WORDINGS = [
   'This content was flagged for possible', // Codex (issue #180)
   'appears to violate our Usage Policy', // Claude Code
+  'safeguards flagged this ', // Claude Code 2.1.354, "this message" or "this session" (DH-2824)
   '400 Content Exists Risk', // DeepSeek
 ];
 

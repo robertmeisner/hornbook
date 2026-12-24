@@ -13,7 +13,7 @@ const EXTERNAL = { spend: () => ({ usd: 0, tokens: 0, runs: 0, dayUsd: 0, dayTok
 test('hb doctor warns about a Git older than 2.38', { skip: process.platform === 'win32' }, () => {
   const bin = fs.mkdtempSync(path.join(TEST_TMP, 'old-git-'));
   const project = fs.mkdtempSync(path.join(TEST_TMP, 'empty-project-'));
-  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', windowsHide: true }).trim();
   const saved = process.env.PATH;
   const about = (version) => {
     fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nif [ "$1" = --version ]; then echo 'git version ${version}'; else exec '${real}' "$@"; fi\n`, { mode: 0o755 });

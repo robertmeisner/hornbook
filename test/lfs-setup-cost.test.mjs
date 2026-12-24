@@ -188,7 +188,7 @@ test('the guide script gives Git LFS the files Git finds, and stops on a pattern
   const restore = (...needs) => {
     fs.rmSync(calls, { force: true });
     fs.writeFileSync(path.join(repo, 'checks/lfs-needs.txt'), ['# needed', ...needs, ''].join('\n'));
-    const r = spawnSync(process.execPath, ['scripts/lfs-restore.mjs'], { cwd: repo, encoding: 'utf8', env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+    const r = spawnSync(process.execPath, ['scripts/lfs-restore.mjs'], { cwd: repo, encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
     return { ...r, given: fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trimEnd().split('\n') : null };
   };
   const found = restore('audio/*.wav');

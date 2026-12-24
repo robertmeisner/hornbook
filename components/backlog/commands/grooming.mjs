@@ -485,7 +485,7 @@ export default {
     // The list stands in double quotes, because PowerShell splits a bare a,b into two arguments.
     const exactWords = words.length ? { findings: words, command: `hb task edit ${t.id} --apply "${words.map((w) => `${w.receipt}#${w.finding}`).join(',')}" --as <actor>` } : null;
     print(opts, { id: t.id, stage: d.stage, condition: d.condition, subject, taskVersion: t.version, ledger: model.commit, findings, advice, observations, ...(subject === 'task' && { exactWords }) },
-      (x) => [[...x.findings.map((e) => e.severity.padEnd(8) + ' ' + e.receipt + '#' + e.finding + ' ' + e.text), ...x.advice.map((e) => 'advice   ' + e.receipt + '#' + e.id + ' ' + e.text)].join('\n') || 'no open material ' + subject + ' findings', ...(exactWords ? [`exact words of ${words.map((w) => w.finding).join(', ')} can go in together: ${exactWords.command}`] : []), ...observationLines(x.observations)].join('\n'));
+      (x) => [[...x.findings.map((e) => e.severity.padEnd(8) + ' ' + e.receipt + '#' + e.finding + ' ' + e.text), ...x.advice.map((e) => 'advice   ' + e.receipt + '#' + e.id + ' ' + e.text)].join('\n') || 'no open material ' + subject + ' findings', ...(exactWords ? [`exact words ready to go in (${words.map((w) => w.finding).join(", ")}): ${exactWords.command}`] : []), ...observationLines(x.observations)].join('\n'));
   },
 
   // Asks Jev for a second opinion on the open findings or on acceptance. It advises and writes nothing.

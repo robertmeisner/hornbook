@@ -1,6 +1,6 @@
 // The page for looking at the worlds, and the one the tests that draw open: a real caller of the frame, written from the handbook.
 // Its address may say: world, moment (quiet, usual, busy, failed, begun, past, pile or day), look, still=1, calm=1, size=320x200 for a small, quick picture,
-// direct=1 to draw the stage in the page itself, patience=2000 (milliseconds until a frame that hangs is taken away) and to=… for the hostile world.
+// bare=1 for the world without a label or a panel, direct=1 to draw the stage in the page itself, patience=2000 (milliseconds until a frame that hangs is taken away) and to=… for the hostile world.
 import { moments, day } from '/components/fun-worlds/sample.js';
 import { finishedWork } from '/components/fun-worlds/stage/finished.js';
 import { hasWebGL, makeDoor } from '/components/fun-worlds/stage/door.js';
@@ -58,11 +58,11 @@ const common = { worlds, still, calm: asked.has('calm'), on: {
 /** The picture: in the closed frame, or the stage itself in this page. */
 async function open() {
   const add = (name) => $('picture').appendChild(document.createElement(name));
-  if (!asked.has('direct')) {
+  if (!asked.has('direct') && !asked.has('bare')) {
     const frame = add('iframe'); frame.title = 'The work as a small 3D world';
     return makeDoor({ ...common, look, frame, address: `${SHARED}frame.html`, patience: fun.patience });
   }
-  const { makeStage } = await import(`${SHARED}stage/stage.js`), canvas = add('canvas'), labels = add('div'); labels.id = 'labels';
+  const { makeStage } = await import(`${SHARED}stage/stage.js`), canvas = add('canvas'), labels = add('div'); labels.id = 'labels'; labels.hidden = asked.has('bare');
   return makeStage({ ...common, look, canvas, labels });
 }
 /** Shows a moment of the bakery. told: what happened since the last one; without it the picture jumps there. */
@@ -93,7 +93,7 @@ $('still').onchange = (e) => { if (e.target.checked) asked.set('still', 1); else
 $('play').onclick = play; $('fly').onclick = () => fun.stage.go(hit.id);
 $('next').onclick = async () => { const next = await fun.stage.next(); if (next) choose(next); };
 $('close').onclick = () => { choose(null); fun.stage.go(null); };
-$('controls').open = !narrow && !h; $('look').value = look; document.documentElement.dataset.look = look; $('still').checked = still;
+$('controls').open = !narrow && !h; $('controls').hidden = asked.has('bare'); $('look').value = look; document.documentElement.dataset.look = look; $('still').checked = still;
 
 const first = asked.get('moment') ?? 'usual'; $('moment').value = moments[first] ? first : 'usual';
 fun.stage = await open(); fun.show(moments[first] ?? moments.usual);

@@ -185,6 +185,12 @@ test('the page\'s side has the calls and events of the stage, and the handbook n
     .replace(/\(\[?\]?\)|\{\}/g, '').split(',').map((o) => o.split('=')[0].trim()).sort();
   const own = (a, b) => a.filter((o) => !b.includes(o)), door = options('stage/door.js'), stage = options('stage/stage.js');
   assert.deepEqual([own(door, stage), own(stage, door)], [['address', 'clock', 'frame', 'patience'], ['canvas', 'labels']]);
+  // what the handbook lists for the page is this and no more, and a call that has to ask the frame first says so there
+  const handbook = read('WORLD.md'), listed = (pattern) => [...handbook.matchAll(pattern)].map((m) => m[1]).sort();
+  assert.deepEqual(listed(/^\| `stage\.(\w+)/gm), calls(Door)); assert.deepEqual(listed(/^\| `on\.(\w+)/gm), events('stage/door.js'));
+  const asks = [...read('stage/door.js').matchAll(/^ {2}(?:async )?(\w+)\(.*#question\(/gm)].map((m) => m[1]);
+  const later = listed(/^\| `stage\.(\w+)\(.*\*\*Through the frame the answer comes later\*\*/gm);
+  assert.deepEqual([later, asks.sort()], [['next', 'where'], ['next', 'where']]);          // world() answers later on both sides
 });
 
 // ----- the headers -----

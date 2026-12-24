@@ -6,6 +6,7 @@
 // DH-1455: --changed writes HB_CHANGED_WHOLE_SUITE when it runs the whole suite, as ranWholeSuite decides.
 // DH-1782: a set HB_CHANGED_WHOLE_SUITE (only a lane check sets it) makes --changed run the whole suite and write that file.
 // DH-1784: every *.test.mjs file directly in test/scan/ joins the quick tier, and so the changed tier, with no list entry.
+// DH-2846: the time budget of --changed has its cases in test/changed-tier-budget.test.mjs.
 // The runner cases run the wrapper in a folder of their own, never on this repository's tests.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -96,6 +97,7 @@ function run(dir, extra, ...args) {
   delete env.HB_FULL_PASS_HEAD;
   delete env.HB_CHANGED_BASE;
   delete env.HB_QUICK_PASS_TREE;
+  delete env.HB_NO_FAILED_CHECK;
   delete env.HB_CHANGED_WHOLE_SUITE;
   // A fixture run is not a heavy check: outside npm test (a plain node --test) it would otherwise wait for a slot of this
   // machine's heavy-check limit (DH-1241) behind real builds' checks.
@@ -509,6 +511,7 @@ test('--changed selects each reviewed reader from its input alone (DH-1070)', ()
     ['src/build.mjs', 'dh-31-apply'],
     ['src/util.mjs', 'isolation npm-test-script'],
     ['test/run-suite.mjs', 'changed-tier-send-backs running-suites'],
+    ['test/test-seconds.json', 'changed-tier-budget'],
   ];
   const readers = new Set(cases.flatMap(([, names]) => names.split(' ')));
   const dir = fixture(Object.fromEntries([...readers].map((name) => [`test/${name}.test.mjs`, true])));
@@ -541,7 +544,7 @@ test('--changed selects each reviewed reader from its input alone (DH-1070)', ()
 // What a model step is told the gate runs after it: the check actually performed, its bases and quick-skip, and where the
 // whole suite is still owed.
 test('the refusal for a model step names the afterFix tier, its bases and where the whole suite is owed (DH-969, DH-1239)', () => {
-  assert.match(REFUSAL, /afterFix tier \(npm run test:changed\) the quick tier \(unless its pass is proven on this tree\) plus changed test files, direct importers of changed source modules and affected text readers, using the run's last proven whole-suite head, else its last passing changed-tier head, else the newest merged integration commit, else the claim baseline, and the whole suite when the whole selection is more than two thirds of it, which landing runs again on the integrated result/);
+  assert.match(REFUSAL, /afterFix tier \(npm run test:changed\) the quick tier \(unless its pass is proven on this tree\) plus changed test files, direct importers of changed source modules and affected text readers \(until such a check of the run has failed, only the closest of them and the cheapest others, and it names what it leaves to the landing\), using the run's last proven whole-suite head, else its last passing changed-tier head, else the newest merged integration commit, else the claim baseline, and the whole suite when the whole selection is more than two thirds of it, which landing runs again on the integrated result/);
   assert.doesNotMatch(REFUSAL, /runs the whole suite once after your step/);
 });
 

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { changedNames, usesNames } from './changed-names.mjs';
 import { collectLeaks } from './process-leaks.mjs';
+import { overBudget, readSeconds } from './test-seconds.mjs';
 import { diskRoot, fixturesFolder, prepareTestRoot, STAND_INS, standInKey, testRoot } from './test-root.mjs';
 import { storeDir } from '../src/util.mjs';
 
@@ -247,8 +248,8 @@ const TEXT_READERS = [
   [/^src\/(?:doctor|validate)\.mjs$/, 'dh-712-validation-cause outdated'],
   ['src/build.mjs', 'dh-31-apply'],
   // The runner and what it or its tests load; then the modules test/runner-copy.mjs copies, which the copies must hold (DH-1754).
-  [/^test\/(?:run-suite|runner-copy|test-root|temp-root|changed-names|ps-stat|process-leaks|stall-dump|stand-in-binary|test-results-reporter|test-durations-reporter)\.mjs$/,
-    'changed-tier-send-backs changed-tier-wide-module isolation npm-test-script process-leaks process-leaks-start-time run-suite-changed ' +
+  [/^test\/(?:(?:run-suite|runner-copy|test-root|temp-root|changed-names|test-seconds|ps-stat|process-leaks|stall-dump|stand-in-binary|test-results-reporter|test-durations-reporter)\.mjs|test-seconds\.json)$/,
+    'changed-tier-budget changed-tier-send-backs changed-tier-wide-module isolation npm-test-script process-leaks process-leaks-start-time run-suite-changed ' +
     'running-suites stall-dump stand-in-binary suite-agent-guard test-compile-cache test-concurrency test-durations-reporter test-timeout'],
   [/^(?:package\.json|src\/(?:util|committed-state|names)\.mjs|components\/backlog\/lib\/(?:process-tree|run-refs|cache|remotes|names)\.mjs)$/,
     'isolation npm-test-script'],
@@ -343,7 +344,10 @@ function directTests(cwd, roots, graph, base) {
 // run's last passing changed-tier head, else the newest merged integration commit, else the claim baseline the gate checked
 // against the host's launch record, DH-969, DH-1239): a base is never the run's start, which a resumed build is past.
 // HB_QUICK_PASS_TREE is the tree whose quick tier passed in the stop check, so a repeat of those files costs nothing here.
-export function changedSelection(base, cwd = process.cwd(), quickPassTree = null) {
+// DH-2846: with noFailedCheck (the gate's HB_NO_FAILED_CHECK) what does not fit the time budget of test-seconds.mjs is in leftOut
+// and runs at the landing. Never left out are the closest files (changed test files, the test of a changed module's own name and
+// the tests whose text names a changed script or module), the quick tier and files without a measured time.
+export function changedSelection(base, cwd = process.cwd(), quickPassTree = null, noFailedCheck = false) {
   const git = (...args) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
   if (!base) return null;
   const commit = git('rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`);
@@ -353,16 +357,20 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   if (diff.status !== 0) return null;
   const fields = diff.stdout.split('\0');
   const selected = new Set();
+  const closest = new Set();
   const roots = [];
   const scripts = new Set(); // the files whose path selects the tests that name it
   const named = new Set();
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const status = fields[i];
     const file = fields[i + 1];
+    closest.add(file);
     if (status !== 'D') selected.add(file);
     if (/^(?:src|bin|components)\/.+\.mjs$/.test(file)) {
+      const own = `test/${path.posix.basename(file, '.mjs')}.test.mjs`;
       roots.push(file);
-      selected.add(`test/${path.posix.basename(file, '.mjs')}.test.mjs`);
+      selected.add(own);
+      closest.add(own);
     }
     if (/^scripts\/[^/]+\.mjs$/.test(file)) scripts.add(file);
     for (const [input, names] of TEXT_READERS) {
@@ -392,7 +400,9 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
   if (scripts.size) {
     for (const file of mjsFiles(cwd, 'test').filter(testFile)) {
       const text = fs.readFileSync(path.join(cwd, file), 'utf8');
-      if ([...scripts].some((script) => text.includes(script))) selected.add(file);
+      const names = [...scripts].filter((script) => text.includes(script));
+      if (names.length) selected.add(file);
+      if (names.some((script) => closest.has(script))) closest.add(file);
     }
   }
   if (viewChanged) {
@@ -400,17 +410,22 @@ export function changedSelection(base, cwd = process.cwd(), quickPassTree = null
       if (/\bstartUi\(/.test(fs.readFileSync(path.join(cwd, file), 'utf8'))) selected.add(file);
     }
   }
-  const files = [...selected].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
+  const chosen = [...selected].filter((f) => testFile(f) && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile()).sort();
   const tree = git('rev-parse', 'HEAD^{tree}').stdout.trim();
   const skippedQuick = Boolean(quickPassTree && quickPassTree === tree);
   const quickTier = quickFiles(cwd);
-  const union = [...new Set([...(skippedQuick ? [] : quickTier), ...files])].sort();
+  const unionOf = (list) => [...new Set([...(skippedQuick ? [] : quickTier), ...list])].sort();
+  const tests = mjsFiles(cwd, 'test').filter(testFile);
+  const suite = tests.length;
+  // 3 * union > 2 * suite is "the whole selection exceeds two thirds", in whole numbers so an exact two thirds is not capped.
+  const capped = unionOf(chosen).length * 3 > suite * 2;
+  const seconds = noFailedCheck && !capped ? readSeconds(cwd) : null;
+  const leftOut = seconds ? overBudget(chosen.filter((f) => !closest.has(f) && !quickTier.includes(f)), seconds, tests) : [];
+  const files = chosen.filter((f) => !leftOut.includes(f));
   // A quick-tier file that already passed on this tree counts as run.
   const runs = new Set([...quickTier, ...files]);
   const narrowed = direct.narrowed.map(({ module, importers }) => ({ module, importers: importers.length, run: importers.filter((f) => runs.has(f)).length }));
-  const suite = mjsFiles(cwd, 'test').filter(testFile).length;
-  // 3 * union > 2 * suite is "the whole selection exceeds two thirds", in whole numbers so an exact two thirds is not capped.
-  return { files, union, imported, narrowed, suite, skippedQuick, capped: union.length * 3 > suite * 2 };
+  return { files, union: unionOf(files), imported, narrowed, suite, skippedQuick, capped, leftOut: leftOut.map((file) => ({ file, seconds: seconds[file] })) };
 }
 
 // Whether --changed runs the whole suite for a changedSelection value: an unusable base or diff, or a capped selection.
@@ -423,7 +438,7 @@ export function changedTests(base, cwd = process.cwd()) {
 
 // The most test files a model step may name in one run: naming every file one by one is the whole suite again.
 export const MAX_NAMED = 12;
-export const REFUSAL = `npm test did not run: this is a model step of a workflow run. The workflow gate runs the project's checks once after your step, in a shared check slot, and names each failing test to you: with this repository's afterFix tier (npm run test:changed) the quick tier (unless its pass is proven on this tree) plus ${CHANGED_FILES}, using the run's last proven whole-suite head, else its last passing changed-tier head, else the newest merged integration commit, else the claim baseline, and the whole suite when the whole selection is more than two thirds of it, which landing runs again on the integrated result.\nRun only the test files of your change, at most ${MAX_NAMED} in one run, for example: ${FORM}`;
+export const REFUSAL = `npm test did not run: this is a model step of a workflow run. The workflow gate runs the project's checks once after your step, in a shared check slot, and names each failing test to you: with this repository's afterFix tier (npm run test:changed) the quick tier (unless its pass is proven on this tree) plus ${CHANGED_FILES} (until such a check of the run has failed, only the closest of them and the cheapest others, and it names what it leaves to the landing), using the run's last proven whole-suite head, else its last passing changed-tier head, else the newest merged integration commit, else the claim baseline, and the whole suite when the whole selection is more than two thirds of it, which landing runs again on the integrated result.\nRun only the test files of your change, at most ${MAX_NAMED} in one run, for example: ${FORM}`;
 
 // Whether this run asks for a short heavy-check slot (DH-2364): a builder's run of 1 to MAX_NAMED named test files may take
 // the top slot kept for short checks (DH-1667), or a small place (below); the whole suite, --quick and --changed keep a long slot.
@@ -631,7 +646,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // Only a lane check sets HB_CHANGED_WHOLE_SUITE: it gets the whole suite here, before any selection or the "nothing
   // changed" exit, so it never runs fewer files and the lane does not run the suite a second time (DH-1782).
   const laneWhole = changed && Boolean(process.env.HB_CHANGED_WHOLE_SUITE);
-  const selection = !changed ? undefined : laneWhole ? null : changedSelection(base, process.cwd(), process.env.HB_QUICK_PASS_TREE);
+  const selection = !changed ? undefined : laneWhole ? null : changedSelection(base, process.cwd(), process.env.HB_QUICK_PASS_TREE, process.env.HB_NO_FAILED_CHECK === '1');
   if (selection !== undefined) {
     if (laneWhole) console.log(`${CHANGED_OPTION}: HB_CHANGED_WHOLE_SUITE is set (a lane check), so the whole suite runs`);
     else if (!selection) console.log(`${CHANGED_OPTION}: HB_FULL_PASS_HEAD and HB_CHANGED_BASE are unset, not a commit or have no readable diff, so the whole suite runs`);
@@ -641,13 +656,17 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     for (const { module, importers, run } of selection && !selection.capped ? selection.narrowed : []) {
       console.log(`${CHANGED_OPTION}: ${module}: ${run} of the ${importers} test files that import it run; ${importers - run} are left to the landing, which runs the whole suite`);
     }
+    if (selection?.leftOut.length) {
+      const { leftOut } = selection;
+      console.log(`${CHANGED_OPTION}: ${leftOut.length} test file(s), ${Math.round(leftOut.reduce((sum, x) => sum + x.seconds, 0))} s of test time, are left to the landing, which runs the whole suite: ${leftOut.map((x) => `${x.file} (${Math.round(x.seconds)} s)`).join(', ')}`);
+    }
   }
   const files = quick ? quickFiles(process.cwd()) : selection === undefined ? args : ranWholeSuite(selection) ? [] : selection.union;
   const problem = argumentProblem(given);
   // The tree is the base's own last proven result and its quick tier already passed: there is nothing to run, and the
   // whole-suite pattern must not stand in for an empty changed run (DH-1239).
   if (!problem && selection && !selection.capped && !files.length) {
-    console.log(`${CHANGED_OPTION}: ${selection.narrowed.length ? 'no test is selected' : 'nothing changed'} since ${base} and the quick tier already passed on this tree, so no test runs`);
+    console.log(`${CHANGED_OPTION}: ${selection.narrowed.length || selection.leftOut.length ? 'no test is selected' : 'nothing changed'} since ${base} and the quick tier already passed on this tree, so no test runs`);
     if (process.env.HB_TEST_RESULTS) fs.writeFileSync(process.env.HB_TEST_RESULTS, '[]');
     process.exit(0);
   }

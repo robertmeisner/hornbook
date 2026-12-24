@@ -28,6 +28,7 @@ import { liveOwner, processStart } from './retrospect.mjs';
 import { exists, git, markTempOwner, readJson, run, runAsync, sha256, writeJsonAtomic } from './util.mjs';
 import { fetchLedger, ledgerMoves, raceWait, UNRELATED_ATTEMPTS } from '../components/backlog/lib/ledger.mjs';
 import { acquireHeavyCheckSync, ADMITTED_ENV } from '../components/backlog/lib/heavy-checks.mjs';
+import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { ownTestsTogether, ownVerdict } from './own-tests.mjs';
 import { loadSensitiveLine, loadSensitiveOf, MAX_ALONE, repeatFailure, rerunAlone, resultsList, soloRun } from './rerun-alone.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
@@ -673,7 +674,7 @@ export function laneCheck(project, request = null) {
       const release = readActive(project).release;
       const checks = checksOf(project, release);
       const list = Object.entries(checks);
-      if (!list.length || list.some(([, c]) => typeof c !== 'string' || !c.trim())) throw new Error(`release ${release} configures no checks, or an empty one; the lane has nothing to run`);
+      if (!list.length || list.some(([, c]) => typeof c !== 'string' || !c.trim())) throw new Error(`release ${release} configures no checks, or an empty one; the lane has nothing to run; ${NO_CHECK_FINISHED}`);
       const checkSetup = setupOf(project, release);
       if (!validSetup(checkSetup)) throw new Error(`release ${release} has malformed checkSetup`);
       const execution = checkExecution(project, release);

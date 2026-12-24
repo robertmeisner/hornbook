@@ -23,6 +23,7 @@ import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs'
 import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBaseView } from './archon-gitconfig.mjs';
 import { oneLine, timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
+import { NO_CHECK } from '../components/backlog/lib/no-checks.mjs';
 import { capsLine, capStop, chargeMode, dailyListing, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts, renderProfileCosts } from './costs.mjs';
 import { runAttribution } from './runs.mjs';
@@ -85,6 +86,9 @@ export function checksNotApplicable(project, releaseId) {
       ? { state: 'not-applicable', file: declaration.file, line: declaration.line } : null;
   } catch { return null; }
 }
+
+// The warning a paid refinement or build shows in a project without a check, or none (DH-2874): it starts all the same.
+const noCheckWarnings = (project, releaseId, kind) => (['hornbook-groom', 'hornbook-task'].includes(kind) && checksNotApplicable(project, releaseId) ? [`warning: ${NO_CHECK}`] : []);
 
 // The codex lookup takes over a second on Windows, and the daily spend check makes one Archon call per run of the day,
 // so it is done once per process.
@@ -3051,7 +3055,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   // Every launch of an applying release refuses an unusable folder, whatever the workflow's steps, so the preflight does too.
   if (refusal) lines.push(`unmet: ${refusal}`);
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
-  lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek, free }));
+  lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek, free }), ...noCheckWarnings(project, release.id, kind));
   // A DeepSeek step has no in-step cap either, and its table price is what the run limits count.
   const limits = releaseLimits(releasePath(project, release.id));
   const gap = spendGapLine(steps, limits);
@@ -3599,7 +3603,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip, runEnv, !!launchId) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target, runEnv, !!launchId) : null;
   const prep = { engine: release.tools?.archon?.version, message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runEnv, gitConfig,
     route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
-    warnings: [...(stop ? [stop] : []), ...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...piCatalog(aiSteps, env).warnings.map(w => `hb: warning: ${w}`), ...(disk ? [disk.line] : []), ...estimateLines],
+    warnings: [...(stop ? [stop] : []), ...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...piCatalog(aiSteps, env).warnings.map(w => `hb: warning: ${w}`), ...(disk ? [disk.line] : []), ...estimateLines, ...noCheckWarnings(project, release.id, kind).map((w) => `hb: ${w}`)],
     ...(runProfile && { profile: runProfile }), claudeConfig: claude.config, sessions: release?.sessions?.[workflow] ?? {} };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before

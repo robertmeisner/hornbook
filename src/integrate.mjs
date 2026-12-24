@@ -14,6 +14,7 @@ import { configEnv, git as routeGit } from '../components/backlog/lib/ledger.mjs
 import { heldLock, heldLockRefusal, NET_RETRY_MS, pause } from '../components/backlog/lib/ref-lock.mjs';
 import { originRoute, pushWorkflowRefs, workflowPushRoute } from '../components/backlog/lib/remotes.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
+import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, NEVER_STARTED_MS, routeId, runHomeFor, runRoute, taskScript, verifyRun, withRunHome } from './archon.mjs';
 import { withArchonHome } from './archon-home.mjs';
@@ -300,7 +301,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     const checks = checksOf(project, release);
     const checkSetup = setupOf(project, release);
     if (!validSetup(checkSetup)) throw new Refusal('no-checks', `release ${release} has malformed checkSetup`);
-    if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks; the host has nothing to re-run before it updates ${integration}`);
+    if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks, so the host has nothing to re-run before it updates ${integration}; ${NO_CHECK_FINISHED}`);
     const suffix = mergeSuffix(project, target);
     if (!suffix.ok) throw new Refusal('bad-merge-suffix', suffix.reason);
     const guarded = protectedTarget(project, target, integration, task, route.alias);
@@ -788,7 +789,7 @@ export function keptRecord(project, run, c, { command, candidate, execution }) {
 // The release's checks, run by the host in a fresh detached worktree at the candidate.
 function hostChecks(project, at, candidate) {
   const { j } = at;
-  if (!Object.keys(j.checks).length) refuse('no-checks', `release ${j.release} configures no checks`, at);
+  if (!Object.keys(j.checks).length) refuse('no-checks', `release ${j.release} configures no checks; ${NO_CHECK_FINISHED}`, at);
   if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) refuse('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`, at);
   if (JSON.stringify(setupOf(project, j.release)) !== JSON.stringify(j.checkSetup ?? null)) refuse('checks-altered', `the check setup of release ${j.release} differs from the one pinned at launch`, at);
   const execution = checkExecution(project, j.release);

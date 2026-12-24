@@ -41,6 +41,7 @@ export { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, origin
 import { doctorCoverage, guidanceText, recordedCoverage } from './doctor-coverage.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
+import { NO_CHECK } from '../components/backlog/lib/no-checks.mjs';
 import { spendLine } from './limits.mjs';
 import { recordLines, runRecords } from './run-records.mjs';
 import { loadManifest } from './manifest.mjs';
@@ -1227,7 +1228,7 @@ export function printDoctor(r) {
   if (r.longpaths) console.log(r.longpaths.source === 'hb' ? 'longpaths: runs get core.longpaths=true from hb; no Git config file is changed'
     : `longpaths: core.longpaths=${r.longpaths.value} from the environment is kept for runs`);
   if (r.checkWrites) console.log(`check writes: budget ${r.checkWrites.budget} MB per test file; ${r.checkWrites.measured ? 'measured' : 'unmeasured'} on ${r.checkWrites.platform}`);
-  if (r.checks) console.log(`checks none declared in ${r.checks.file} (${r.checks.line}); no internal check runs, the project's checks are judged outside the harness`);
+  if (r.checks) console.log(`checks none declared in ${r.checks.file} (${r.checks.line}); no internal check runs, the project's checks are judged outside the harness; ${NO_CHECK}`);
   console.log(r.claimReleases.guidance);
   if (r.claimReleases.state !== 'ok') console.log(`claim release comparison unavailable: ${r.claimReleases.reason}`);
   for (const c of r.claimReleases.claims.filter((c) => c.state !== 'matching')) console.log(`claim release ${c.state}: ${c.task} ${c.actor} ${c.branch} branch=${c.branchRelease ?? 'unavailable'} active=${c.activeRelease}${c.reason ? ` (${c.reason})` : ''}`);

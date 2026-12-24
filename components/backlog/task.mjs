@@ -15,6 +15,7 @@ import { byOrdinal, expectedChildren, leaseOf, parallelSettings, pausedRuns, pro
 import { NO_OWNER, admissionSetting, asker, buildModel, countedReceipts, delegated, effectiveRoles, handoverResumeOwner, holdsRole, keepQuotesSetting, projectOwner, roleHolder, deriveTask, ended, guardInput, liveBranch, makeActor, ownerOf, snapshotFile, stageGuard, validateReceipt, versionContinues, withOwner } from './lib/state.mjs';
 import { nextStep } from './lib/next-step.mjs';
 import { afterLandingWait } from './lib/after-landing-wait.mjs';
+import { NO_CHECK } from './lib/no-checks.mjs';
 import { applyView, decisionOf, recordOf } from './lib/acceptance.mjs';
 import { assertStoreSeparate, lockName, manifestName, stateName, statePath, stateRel, sharedWorkflowFile } from './lib/names.mjs';
 import { stoppedContinuation } from './lib/continuation.mjs';
@@ -769,7 +770,7 @@ export function stepView(model, id, actor) {
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, batchBaseline: d.batchBaseline, taskHead: d.inputs.taskBranch ?? null, admission: admissionSetting(model).value, integration, route: model.route, version: d.version,
-    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, nextReady, pausedRuns: pausedRunIds, groomHold: d.groomHold, startHold: d.startHold, historyFetch: d.historyFetch, file: t.file ? `backlog/${t.file}` : null,
+    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, checksNone: d.stage === 'VERIFY' && !!checksNoneDeclaration(), nextReady, pausedRuns: pausedRunIds, groomHold: d.groomHold, startHold: d.startHold, historyFetch: d.historyFetch, file: t.file ? `backlog/${t.file}` : null,
     continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
       ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation'),
         stage: d.stage, taskHead: d.inputs.taskBranch }) : null,
@@ -821,9 +822,9 @@ export const agentOwnerHow = (kept, owner) => (kept ? `a person makes an agent t
 export const EMPTY_PO = (id) => `its product owner (by default the agent that set the harness up) sets po in the task file and saves it under its own name: hb task save ${id} --as <the product owner>; an agent never writes a person's name into a role`;
 
 // The release this checkout activated; null when active.json is missing or says none.
-export function activeRelease() {
+export function activeRelease(root = call.project) {
   try {
-    const release = JSON.parse(fs.readFileSync(statePath(call.project, 'active.json'), 'utf8')).release;
+    const release = JSON.parse(fs.readFileSync(statePath(root, 'active.json'), 'utf8')).release;
     return typeof release === 'string' && release ? release : null;
   } catch { return null; }
 }
@@ -853,13 +854,20 @@ export function checksNoneDeclaration() {
   } catch { return null; }
 }
 // The release id and the text of the two files checksNoneDeclaration() reads, null when missing; part of a result key.
+// A linked worktree without a release of its own reads the main checkout's, as defaultBuilder() does.
 function checksNoneSources() {
-  const id = activeRelease();
-  const dir = id && statePath(call.project, 'releases', id);
   const read = (file) => { try { return fs.readFileSync(file(), 'utf8'); } catch { return null; } };
-  return { id, release: dir ? read(() => path.join(dir, 'release.json')) : null, declaration: dir ? read(() => sharedWorkflowFile(dir, 'checks-declaration.json')) : null };
+  const at = (root) => {
+    const id = activeRelease(root);
+    const dir = id && statePath(root, 'releases', id);
+    return { id, release: dir ? read(() => path.join(dir, 'release.json')) : null, declaration: dir ? read(() => sharedWorkflowFile(dir, 'checks-declaration.json')) : null };
+  };
+  const own = at(call.project);
+  if (own.release !== null) return own;
+  const main = at(mainCheckout());
+  return main.release !== null ? main : own;
 }
-export const checksNoneRefusal = (d) => `the active release declares checks: none in ${d.file} (${d.line}): the project's checks are judged outside the harness, so no check evidence can be recorded or claimed`;
+export const checksNoneRefusal = (d) => `the active release declares checks: none in ${d.file} (${d.line}): the project's checks are judged outside the harness, so no check evidence can be recorded or claimed; ${NO_CHECK}`;
 
 // In the default mode a confirmed missing branch stops creation, while an unreachable origin can still leave an idea.
 export function assertRemoteBranch(branch, source) {

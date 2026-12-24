@@ -7,12 +7,13 @@ import { buildRelease, releaseId } from './build.mjs';
 import { planLines, projectPlan } from './diff.mjs';
 import { ownCheckout, refuseShared, releaseFailure, saveReleaseFiles, sourceVersionRecords } from './source-release.mjs';
 import { assertCheckoutFree, git as routeGit } from '../components/backlog/lib/ledger.mjs';
+import { CANNOT_LAND, ONE_CHECK } from '../components/backlog/lib/no-checks.mjs';
 import { guardWorkflowWrite, originRoute, remoteRoles, resolveWorkflowRoute, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { doctor as inspect } from './doctor.mjs';
 import { initProject, newProjectLimitsLine } from './edit.mjs';
 import { ensureIntegrationAllow, loadManifest } from './manifest.mjs';
-import { lockName, manifestName, manifestPath, showState, statePath, stateRel } from './names.mjs';
-import { forcedLines, install, neverActivated, readActive, readLedger, printedArg, readRelease, skipAdvice, syncLocal, verify } from './project.mjs';
+import { lockName, manifestName, manifestPath, sharedWorkflowFile, showState, statePath, stateRel } from './names.mjs';
+import { forcedLines, install, neverActivated, readActive, readLedger, printedArg, readRelease, releasePath, skipAdvice, syncLocal, verify } from './project.mjs';
 import { exists, git, readJson, run, walk, writeJson } from './util.mjs';
 import { startEnv } from './identity.mjs';
 import { gitVersion } from './git-version.mjs';
@@ -201,11 +202,24 @@ function createsLedger(project, route = originRoute) {
   try { return !exists(manifestPath(project)) || Boolean(loadManifest(project).components?.backlog); } catch { return true; }
 }
 
-// One message for a manifest with no checks: what is missing, both ways on, and the monorepo's own case.
+// One message for a manifest with no checks: what is missing, the way on, and the monorepo's own case.
 function noChecks(project) {
   let workspaces = false;
   try { workspaces = Boolean(readJson(path.join(project, 'package.json'), {}).workspaces); } catch { /* an unreadable package.json is no workspace */ }
-  return `no checks were found at the project root; add a command that checks this project to ${manifestName(project)}, for example "checks": { "test": "<command>" }, or write "checks": "none" when there is none: hb then runs no check and does not land the work itself (guide: Checks judged outside the harness). Then run hb apply again${workspaces ? '. This project has a workspaces field in package.json: hb does not detect the checks of workspace packages, so write the root command that runs them yourself' : ''}`;
+  return `no checks were found at the project root, and ${CANNOT_LAND}: add a check to "checks" in ${manifestName(project)} (${ONE_CHECK}), for example "checks": { "test": "<command>" }, then run hb apply again. Only a project that is judged elsewhere writes "checks": "none" (guide: Checks judged outside the harness)${workspaces ? '. This project has a workspaces field in package.json: hb does not detect the checks of workspace packages, so write the root command that runs them yourself' : ''}`;
+}
+
+// The checks of a release; none where it has none or its copy is not readable here.
+const releaseChecks = (project, id) => { try { return readJson(sharedWorkflowFile(releasePath(project, id), 'checks.json'), {}); } catch { return {}; } };
+
+// The checks this apply brought or changed, as [name, command], and the scripts they name that Git neither holds nor
+// ignores (DH-2874). Only a word with a script's ending is named, never a settings or a secret file.
+const SCRIPT = /\.(?:[cm]?[jt]s|sh|bash|py|rb|pl|php|ps1|cmd|bat|lua|r)$/i;
+function checksToTry(project, before, after) {
+  const changed = Object.entries(after).filter(([name, command]) => before[name] !== command);
+  const files = changedPaths(project);
+  const words = changed.flatMap(([, command]) => command.match(/"[^"]*"|'[^']*'|[^\s"']+/g) ?? []).map((w) => path.posix.normalize(w.replace(/^["']|["']$/g, '').replaceAll('\\', '/')));
+  return { changed, scripts: [...new Set(words)].filter((w) => SCRIPT.test(w) && files.get(w) === '??') };
 }
 
 // The check's runner is missing here, without running the project's test (DH-1050): a python module import, a
@@ -333,8 +347,11 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   // The built release names the tools it pins, disabled ones too, and the platform check counts them all: refused before activation.
   assertPlatform(readJson(path.join(built.dir, 'release.json')).tools ?? {}, platform);
   const plan = projectPlan(project, built.dir);
+  let before = {};
+  try { before = releaseChecks(project, readActive(project).release); } catch { /* no release was active yet */ }
   const activation = install(project, built.dir, { force, ignoreUnreadableRuns, onSwitch });
   const release = readRelease(project, readActive(project).release).release;
+  const checks = checksToTry(project, before, releaseChecks(project, readActive(project).release));
   const state = statePath(project, 'providers.json');
   const uiFile = statePath(project, 'ui.json');
   let ui = readJson(uiFile, null);
@@ -396,7 +413,7 @@ async function applyPrepared(project, { force, actor, ignoreUnreadableRuns, inst
   const setup = applySetup(project);
   const integration = creating ? backlog?.integration ?? null : null;
   const privatePush = privatePushOf(route, setup);
-  return { ...activation, noop, replaced, ...(plan && { plan }), remotes: remoteRoles(route), ...(privatePush && { privatePush }), tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, integration, roles, restartWarning, claudeTrust, manual, nextSteps, nextStepsNote, integrationAllow: allow.line, setup };
+  return { ...activation, noop, replaced, ...(plan && { plan }), remotes: remoteRoles(route), ...(privatePush && { privatePush }), tools, providers: release.archon?.providers ?? (release.archon?.provider ? [release.archon.provider] : []), local, backlog, integration, roles, restartWarning, claudeTrust, manual, nextSteps, nextStepsNote, integrationAllow: allow.line, checks, setup };
 }
 
 // The roles of the first setup, recorded by the apply that created the ledger, under the name it was given. By default
@@ -453,8 +470,10 @@ export function setupLines(setup, listedBy = 'hb apply --json lists them') {
 
 const printSetup = (setup) => { for (const line of setupLines(setup)) console.log(line); };
 
-// The lines hb apply ends with: save, commit and push the setup when there is some, then check the project.
+// The lines hb apply ends with: try new checks and save their scripts, then save, commit and push the setup when there is some, then check the project.
 export const applyNext = (result) => [
+  ...(result.checks?.changed.length ? [`next: run ${result.checks.changed.length === 1 ? 'the new or changed check' : 'the new or changed checks'} once now, on the project as it is, and repair what fails: old texts and code often have faults already, and a red check stops every landing: ${result.checks.changed.map(([name, command]) => `${name}: ${command}`).join('; ')}`] : []),
+  ...(result.checks?.scripts ?? []).map((file) => `next: Git does not hold the check script ${printedArg(file)} yet, so a run would not find it: git add -- ${printedArg(file)}, then git commit -m "Add the check script" -- ${printedArg(file)}, and push it with the setup`),
   ...(result.setup?.commands?.length ? ['next: save the setup: run the commands listed under "Setup files to save", in order'] : []),
   // On a private route the saved setup goes to the private integration branch only (DH-1076); only the owner publishes to origin (DH-2230).
   ...(result.privatePush ? [`next: commit the setup and push it to the private route only: git push ${result.privatePush.alias} ${result.privatePush.branch ?? '<branch>'}; hb and agents never push to origin: only the owner publishes there, by hand (guide: A private workflow remote)`]

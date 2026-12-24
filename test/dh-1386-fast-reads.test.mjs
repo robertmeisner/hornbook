@@ -169,7 +169,7 @@ const between = (text, from, to) => {
 const runsPart = (text) => between(text, 'runs in progress', 'task branches on another release');
 // The backlog part: the task script's text, after the one row of the task branches section.
 const backlogPart = (text) => between(text, 'task branches on another release', 'changed')?.split('\n').slice(2).join('\n');
-const REGISTER_FIX = 'Archon does not list this project yet; its first run registers it: hb run hornbook-groom --task <task id>';
+const REGISTER_FIX = 'Archon does not list this project yet; any first run registers it, and the self-test uses no AI model: hb run hornbook-selftest --as <you>';
 const LANE = 'lane:\n  no lane\n  no refused landing';
 
 describe('hb report reads its default run list beside the ledger child', { skip: WINDOWS && 'the fake Archon is a script with a shebang' }, () => {

@@ -450,6 +450,53 @@ test('an unknown builder gives a notice only; an older hb against a newer releas
   assert.doesNotMatch(ahead.stderr, /npm install/);
 });
 
+test('an hb older than the active release refuses to make a release over it', () => {
+  const { project } = releasedProject(NEW);
+  const records = () => ['active.json', 'ledger.json'].map((f) => fs.readFileSync(path.join(project, '.harness', f), 'utf8'));
+  const before = records();
+  const refusal = /nothing runs until hb itself is updated; nothing was written/;
+  const ask = (cmd, args = [], opts = {}) => releaseGate({ project, active: { release: 'fx-1.0.0', builder: NEW }, cmd, args, opts, me: thisHb(), env: {} });
+  for (const cmd of ['build', 'apply', 'upgrade', 'release']) {
+    const res = ask(cmd);
+    assert.equal(res.refuse, true, cmd);
+    assert.match(res.lines.join('\n'), refusal, cmd);
+  }
+  // The ways a person chooses on purpose, the reads and a command's help.
+  for (const [cmd, args, opts] of [['rollback'], ['activate', ['fx-0.9.0']], ['install', ['folder']], ['doctor'], ['changes'], ['sync'], ['start'], ['build', [], { help: true }]]) {
+    assert.equal(ask(cmd, args, opts).refuse, undefined, cmd);
+  }
+  const program = hbIn(project, noAgent())('build');
+  assert.equal(program.status, 1, program.stderr);
+  assert.match(program.stderr, refusal);
+  assert.deepEqual(records(), before);
+});
+
+test('the older-hb refusal moves a shared clone on a tag by its tag', async () => {
+  // A copy of this hb in a clone whose folder name holds a space, so the activation refusal speaks of that clone too.
+  const clone = path.join(tmp('shared'), 'hornbook clone');
+  for (const p of ['bin', 'src', 'components', 'package.json']) fs.cpSync(path.join(ROOT, p), path.join(clone, p), { recursive: true });
+  const git = gitIn(clone);
+  git('init', '-q', '-b', 'main');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'a');
+  const project = tmp('activate-shared');
+  const dir = path.join(project, '.harness/releases/x-2.0.0');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify({ id: 'x-2.0.0', content: sha256(''), builder: NEW }));
+  const copy = await import(pathToFileURL(path.join(clone, 'src/project.mjs')).href);
+  const advice = () => {
+    const gate = releaseGate({ project, active: { release: 'x-2.0.0', builder: NEW }, cmd: 'task', args: ['list'], me: OLD, env: {}, origin: () => ({ kind: 'shared', path: clone }) });
+    let refused = 'no refusal';
+    try { copy.activate(project, 'x-2.0.0'); } catch (e) { refused = e.message; }
+    return [gate.lines.join('\n'), refused];
+  };
+  for (const text of advice()) assert.ok(text.includes(`git -C ${clone} pull, then npm install -g ${clone}; hb --version checks it`), text);
+  git('checkout', '-q', '--detach');
+  for (const text of advice()) {
+    assert.doesNotMatch(text, /\bpull\b/);
+    assert.ok(text.includes(`git -C '${clone}' fetch --tags, then git -C '${clone}' checkout '99.0.0' (or a newer version tag), then npm install -g '${clone}'; hb --version checks it`), text);
+  }
+});
+
 test('the older-hb refusal quotes a clone directory containing spaces in each command', () => {
   const clone = path.join(TEST_TMP, 'project tools', 'hornbook clone');
   const script = path.join(clone, 'bin', 'hb.mjs');

@@ -8,8 +8,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { setup } from './backlog-helpers.mjs';
-import { brief, briefText } from '../src/brief.mjs';
+import { brief, briefText, recentRuns } from '../src/brief.mjs';
 import { doctor, printDoctor, pushState } from '../src/doctor.mjs';
+import { hostRelease } from '../src/host.mjs';
 import { writeJson } from '../src/util.mjs';
 
 const DIR = path.join(TEST_TMP, 'dh787-doctor');
@@ -166,14 +167,36 @@ test('pushState: no origin at all is the only case that says no git remote', () 
   assert.match(pushState(checkout(null), 'r1'), /^no git remote: /);
 });
 
+// --- a start before the changed release is committed ------------------------------------------------------------------
+
+test('a start before the changed release is committed says to commit it', () => {
+  const dir = checkout(null);
+  for (const name of ['active', 'ledger']) writeJson(path.join(dir, `.harness/${name}.json`), { release: 'fixture-1.0.0' });
+  git(dir, 'add', '-f', '.harness');
+  git(dir, ...GIT_ID, 'commit', '-qm', 'activate fixture-1.0.0');
+  // What hb apply, hb upgrade and hb rollback leave: another active release that nobody has committed.
+  writeJson(path.join(dir, '.harness/active.json'), { release: 'fixture-1.0.1' });
+  assert.throws(() => hostRelease(dir), (e) => {
+    assert.match(e.message, /^active release differs from the project baseline; .*not committed here.*git status.*commit and push/);
+    assert.doesNotMatch(e.message, /restore|origin/);
+    assert.equal(e.launchDeferred, true);
+    return true;
+  });
+});
+
 // --- brief: the unregistered project --------------------------------------------------------------------------------
 
 test('hb brief names the command that registers the project when Archon falls back to another scope', () => {
   const { project: dir } = setup(0);
-  const result = brief(dir, { fetch: false, archon: { runs: () => ({ runs: [], scopeFallback: true }), get: () => ({}) } });
+  const unknown = { runs: () => ({ runs: [], scopeFallback: true }), get: () => ({}) };
+  const broken = { runs: () => { throw new Error('archon exploded'); }, get: () => ({}) };
+  const result = brief(dir, { fetch: false, archon: unknown });
   assert.equal(result.runs.active.unavailable, "Archon's run list fell back to another scope");
-  assert.match(result.runs.active.fix, /hb run hornbook-groom --task <task id>/);
-  assert.match(briefText(result), /runs in progress\nunavailable: Archon's run list fell back to another scope\n {2}fix: Archon does not list this project yet; its first run registers it: hb run hornbook-groom --task <task id>\n/);
-  const other = brief(dir, { fetch: false, archon: { runs: () => { throw new Error('archon exploded'); }, get: () => ({}) } });
+  assert.match(result.runs.active.fix, /uses no AI model: hb run hornbook-selftest --as <you>$/);
+  assert.match(briefText(result), /runs in progress\nunavailable: Archon's run list fell back to another scope\n {2}fix: Archon does not list this project yet; any first run registers it, and the self-test uses no AI model: hb run hornbook-selftest --as <you>\n/);
+  const other = brief(dir, { fetch: false, archon: broken });
   assert.equal('fix' in other.runs.active, false);
+  // hb runs recent stops with the same step, and without one when the list fails for another reason.
+  assert.throws(() => recentRuns(dir, { archon: unknown }), /^Error: Archon's run list fell back to another scope; Archon does not list this project yet; any first run registers it, and the self-test uses no AI model: hb run hornbook-selftest --as <you>$/);
+  assert.throws(() => recentRuns(dir, { archon: broken }), /^Error: archon exploded$/);
 });

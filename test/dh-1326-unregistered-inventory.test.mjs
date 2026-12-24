@@ -18,7 +18,7 @@ test('a fallback run list with a task id names the registering run', () => {
   assert.throws(() => taskLaunchInventory(project, 'DH-1', () => fallback), (e) => {
     assert.match(e.message, /cannot establish complete Archon run inventory/);
     assert.match(e.message, /nothing launched/);
-    assert.match(e.message, /hb run hornbook-groom --task DH-1/);
+    assert.match(e.message, /uses no AI model: hb run hornbook-selftest --as <you>$/);
     return true;
   });
 });

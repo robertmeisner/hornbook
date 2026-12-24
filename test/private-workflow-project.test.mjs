@@ -111,6 +111,10 @@ test('documented private setup, delivery, activation and landing keep every Horn
   fs.writeFileSync(manifestFile, `${JSON.stringify({ ...manifest, limits: { ...manifest.limits, runUsd: 12 } }, null, 2)}\n`);
   const upgraded = ok(hb(s, ['upgrade', '--bump', 'patch', '--locked', '--no-probe', '--as', COORD]));
   assert.match(upgraded.stdout, /^private push: commit the activation and run: git push hb-private main; origin is not pushed$/m);
+  // The next step ends the output: what the release changed for agents and its limits come before the result.
+  assert.match(upgraded.stdout.trimEnd().split('\n').at(-1), /^private push:/);
+  const [changesAt, resultAt] = ['release shop-1.0.1 against shop-1.0.0: read these before you go on', 'shop-1.0.1 is active.'].map((words) => upgraded.stdout.indexOf(words));
+  assert.ok(changesAt >= 0 && changesAt < resultAt, upgraded.stdout);
   const release = activeOf(s).release;
   assert.equal(release, 'shop-1.0.1');
   saveSetup(s, upgraded.stdout, 'Activate shop-1.0.1');

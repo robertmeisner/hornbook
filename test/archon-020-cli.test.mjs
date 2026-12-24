@@ -4,12 +4,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
 import { standInSource } from './archon-stand-in.mjs';
 import { placeStandIn } from './stand-in-binary.mjs';
 import { nodeProgram } from './runtime-fakes.cjs';
 import { writeFile, writeJson } from '../src/util.mjs';
 import { archonEnv, archonProjects, cancelRun } from '../src/archon.mjs';
+import { launchDetached } from '../src/detach.mjs';
 import { RUN_ID, spawnTaskArchon } from '../src/task-launch.mjs';
 
 const id = '01234567-0000-4000-8000-000000000001';
@@ -132,6 +134,36 @@ test('refusal identifies the operator code', t => {
   writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, status: 'running' }] });
   writeFile(path.join(TEST_TMP, 'refuse'), '');
   assert.match(cancelRun(bin, project, id, process.env, 5000).text, /not_permitted/);
+});
+// A flag file of the stand-in, removed when the case ends.
+function put(t, name, content) {
+  const file = path.join(TEST_TMP, name);
+  t.after(() => fs.rmSync(file, { force: true }));
+  writeFile(file, content);
+}
+test('a refusal keeps Archon\'s message', async t => {
+  writeJson(path.join(TEST_TMP, 'state.json'), { runs: [{ id, status: 'running' }] });
+  put(t, 'refuse', 'Run is held.\n  Ask its owner\tto let go.\n');
+  assert.equal(cancelRun(bin, project, id, process.env, 5000).text, 'Archon refused: not_permitted: Run is held. Ask its owner to let go');
+  const { code, output } = await launch('run', 'demo', 'hello world');
+  assert.equal(code, 2);
+  assert.match(output, /^Archon refused: not_permitted: Run is held\. Ask its owner to let go$/m);
+  put(t, 'refuse', 'long '.repeat(1000));
+  assert.match(cancelRun(bin, project, id, process.env, 5000).text, /^Archon refused: not_permitted: (?:long )+.{0,5}…$/);
+  assert.ok(cancelRun(bin, project, id, process.env, 5000).text.length < 400);
+});
+test('a failure without a reason names the exit code', async t => {
+  put(t, 'start.fails', '');
+  const { code, output } = await launch('run', 'demo', 'hello world');
+  assert.equal(code, 1);
+  assert.match(output, /^Archon failed: exit code 1$/m);
+});
+test('a start that fails says Archon\'s reason', async t => {
+  spawnSync('git', ['init', '-q', project], { windowsHide: true });
+  put(t, 'start.fails', JSON.stringify({ ok: false, error: 'No workflow named demo.\nRun archon workflow list' }));
+  const timing = { confirmMs: 60000, pollMs: 50, heartbeatMs: 100, spendMs: 100, readMs: 30000 };
+  const { error } = await launchDetached(project, 'demo', 'hello world', { noWorktree: true, actor: 'claude:test', timing });
+  assert.match(error, /^Archon exited before naming a run: No workflow named demo\. Run archon workflow list; the run may have started; log: .*last-run-/);
 });
 
 test('start refusal exits 2 and preserves its code', async t => {

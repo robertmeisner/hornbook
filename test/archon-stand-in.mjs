@@ -79,7 +79,9 @@ if (process.argv.includes('--supervise')) {
     const group = path.basename(process.argv[1]);
     const uuid = ${JSON.stringify(UUID)};
     const reply = (data, code = 0) => { out(data); process.exit(code); };
-    const refuse = (code) => reply({ ok: false, refusal: { code, message: 'refused' } }, 2);
+    // What refuse holds is the refusal's message; what start.fails holds is printed by a start that then exits 1.
+    const text = (n) => fs.readFileSync(f(n), 'utf8');
+    const refuse = (code) => reply({ ok: false, refusal: { code, message: (has('refuse') && text('refuse')) || 'refused' } }, 2);
     const args = process.argv.slice(3);
     const flag = (key) => args[args.indexOf(key) + 1];
     if (group === 'project' && sub === 'list') reply({ ok: true, projects: has('registered') ?
@@ -107,6 +109,7 @@ if (process.argv.includes('--supervise')) {
       reply({ receiptId: id, bindings: [{ disposition: { status: 'admitted', runId: uuid } }] });
     if (group !== 'workflow') refuse('input_invalid');
     if (sub === 'run' || sub === 'try') {
+      if (has('start.fails')) { fs.writeSync(1, text('start.fails')); process.exit(1); }
       if (!has('registered') || flag('--project') !== 'p1') refuse('unknown_project');
       if (id !== '--workflow' || flag('--workflow') !== 'demo' || flag('--message') !== 'hello world' ||
           !args.includes('--no-queue') || args.includes('--no-wait') || args.includes('--detach')) refuse('input_invalid');

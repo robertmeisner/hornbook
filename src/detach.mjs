@@ -169,12 +169,17 @@ function supervisorPidIn(log) {
   try { return Number(fs.readFileSync(log, 'utf8').match(/supervisor-pid (\d+)/)?.[1]) || null; } catch { return null; }
 }
 
-function launchRefusal(engine, log) {
-  if (!operatorCli(engine)) return null;
-  try {
+// What the follower wrote last about a start, a resume or an adoption Archon did not take: the whole refusal line, only
+// for exit code 2, or the reason of another failure, led by a colon to follow hb's own words.
+function launchAnswer(engine, log) {
+  let refused = null, reason = '';
+  if (operatorCli(engine)) try {
     const text = fs.readFileSync(log, 'utf8');
-    return /^archon exited 2$/m.test(text) && text.match(/^Archon refused: [\w-]+/m)?.[0];
-  } catch { return null; }
+    const line = text.match(/^Archon (?:refused|failed): .+$/gm)?.at(-1) ?? '';
+    if (line.startsWith('Archon failed')) reason = line.slice('Archon failed'.length);
+    else if (/^archon exited 2$/m.test(text)) refused = line || null;
+  } catch { /* no log, no words */ }
+  return { refused, reason };
 }
 
 // Whether the supervisor has written the line that Archon exited. The supervisor may stay alive after that to record
@@ -418,7 +423,7 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
         if (!cleared.refused) return { clearedHolder: cleared };
         return { error: heldMessage(held.run, held.status, opts.task, opts.actor, cleared.refused), supervisorPid: supervisorPidIn(log) };
       }
-      const refused = launchRefusal(prep.engine, log);
+      const { refused, reason } = launchAnswer(prep.engine, log);
       if (refused) {
         if (prep.launch) {
           try { settleLaunch(project, prep.launch, null, 0, true); }
@@ -426,7 +431,7 @@ async function startDetached(project, workflow, message, opts, guardedTaskLaunch
         }
         return { error: refused, supervisorPid: supervisorPidIn(log) };
       }
-      return fail('Archon exited before naming a run');
+      return fail(`Archon exited before naming a run${reason}`);
     }
     if (state === 'failed' || performance.now() >= deadline) {
       // A line appended after this loop's read but before the deadline names the run: read the record once more.
@@ -644,7 +649,10 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
           return { started: { run: line.run, workflow, status: detail.status, mode: 'adopt', attempt, sourceRun: prep.runId, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${line.run} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
         }
       }
-      if (state === 'exited') return fail(launchRefusal(prep.engine, log) || `the adoption was not confirmed: Archon exited (${endedNow()})`);
+      if (state === 'exited') {
+        const { refused, reason } = launchAnswer(prep.engine, log);
+        return fail(refused ?? `the adoption was not confirmed: Archon exited (${endedNow()})${reason}`);
+      }
       if (state === 'failed') return fail('the supervisor did not start');
       if (performance.now() >= deadline) return fail('no adopted run was confirmed within 5 minutes');
       await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));
@@ -668,7 +676,10 @@ async function launchRecovery(project, prep, { attempt, row, timing }) {
       appendRunsLine(project, { ...row, state: 'started', at: new Date().toISOString() });
       return { started: { run: prep.runId, workflow, status: detail.status, mode: 'resume', attempt, launch, log, actor: prep.actor, originalActor: prep.originalActor, wait: `hb run --wait ${prep.runId} --as ${prep.actor}` }, supervisorPid: supervisorPidIn(log) };
     }
-    if (state === 'exited') return fail(launchRefusal(prep.engine, log) || `the resume of run ${prep.runId} was not accepted: Archon exited (${endedNow()})`);
+    if (state === 'exited') {
+      const { refused, reason } = launchAnswer(prep.engine, log);
+      return fail(refused ?? `the resume of run ${prep.runId} was not accepted: Archon exited (${endedNow()})${reason}`);
+    }
     if (state === 'failed') return fail('the supervisor did not start');
     if (performance.now() >= deadline) return fail(`run ${prep.runId} did not report a resumed state within 5 minutes; it may still be starting`);
     await sleep(Math.min(timing.pollMs, Math.max(0, deadline - performance.now())));

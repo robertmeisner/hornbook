@@ -103,7 +103,7 @@ function landings(state) {
       `<span class="fun-who"><b>${escape(list(l.tasks)) || 'No task yet'}</b>${several(state) ? ` <span class="fun-quiet">${escape(project.name)}</span>` : ''}</span>`
       + `<span class="fun-steps">${l.steps.map((s, i) => `<span class="${i < at ? 'done' : i === at ? 'now' : ''}">${escape(s)}</span>`).join('')}</span>`
       + `<span class="fun-step">${escape(l.doing)}</span>${bar}`
-      + `<span class="fun-quiet">${[files, minutes(l.minutes) && `${minutes(l.minutes)} so far`, l.left !== null && (l.left ? `about ${minutes(l.left)} left` : 'done any moment')].filter(Boolean).join(' · ')}</span>`);
+      + `<span class="fun-quiet">${[files, minutes(l.minutes) && `${minutes(l.minutes)} so far`, l.left !== null && (l.left ? `about ${minutes(l.left)} left` : 'longer than the last one took')].filter(Boolean).join(' · ')}</span>`);
   });
   return part('landing', 'Landing', cards.length ? cards.join('') : '<p class="fun-rest">Nothing is landing. Built and reviewed tasks land together.</p>');
 }

@@ -80,6 +80,9 @@ test('at first sight: how many agents work, the landing, then the failure and wh
   assert.deepEqual([first.landing.done, first.landing.all, first.landing.left], [2, 10, 16], 'the total and the time left come from the last landing');
   assert.deepEqual([first.waiting, first.release, first.stages.IMPLEMENTING, first.tasks[0].holder], [1, 'rel-1', 2, 'claude:worker']);
   assert.doesNotMatch(JSON.stringify(first), new RegExp(`${shop.dir.replace(/[\\]/g, '\\\\\\\\')}|usd|tokens`), 'no path and no cost');
+  time.forward(17 * 60);
+  assert.equal((await page.now('?project=shop')).projects[0].landing.left, 0);
+  assert.match(text((await page.get('/fun?project=shop')).body), /longer than the last one took/, 'past the time of the last landing the page promises no end');
 });
 
 test('what cannot be read is named, and the rest is still shown', async (t) => {

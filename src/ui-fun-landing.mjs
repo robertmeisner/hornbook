@@ -54,7 +54,7 @@ export function landingReader(project, { now }) {
     const all = lists.length && results ? files(path.join(checksOf(last.landing), path.basename(results)), resultsList)?.length ?? null : null;
     return {
       done: lists.length ? status.size : null, all: all >= status.size ? all : null,
-      left: Number.isFinite(last?.durationMs) ? Math.max(0, Math.round((last.durationMs - (now() - Date.parse(command.at))) / 60000)) : null,
+      left: Number.isFinite(last?.durationMs) ? Math.max(0, Math.ceil((last.durationMs - (now() - Date.parse(command.at))) / 60000)) : null,
       failures: [...status].filter(([, s]) => s === 'failed').map(([id]) => id),
     };
   }

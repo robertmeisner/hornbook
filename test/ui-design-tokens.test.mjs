@@ -162,7 +162,8 @@ test('Chromatic Motion moves gently, by the clock and by scrolling, and stops fo
 });
 
 // DH-1859: every view carries the backdrop and, behind its title, its family's photo in both grades; the families are the
-// ones credits.json names, so a view's label is in its scene's family (All projects is the Setup family's).
+// ones credits.json names, so a view's label is in its scene's family (All projects is the Setup family's). Fun mode is a
+// page of its own outside the frame (DH-2888), with no title photo.
 test("every view carries the backdrop and its family's title photo", () => {
   const family = new Map(CREDITS.files.map((f) => [f.file.slice(0, f.file.lastIndexOf('-')), f.family]));
   for (const [name, set] of [['Light', light], ['Dark', dark]]) assert.match(set['--photo-veil'], /^linear-gradient\([^]*var\(--bg\)/, `${name}: a veil of the ground colour lies over the photo where the title sits`);
@@ -170,7 +171,7 @@ test("every view carries the backdrop and its family's title photo", () => {
   const turned = { trails: 'turned', tunnel: 'turned tinted', dancer: 'turned', prism: 'turned' };
   assert.match(style, /\n\.view-photo \.turned\{filter:invert\(1\) hue-rotate\(180deg\) saturate\(1\.05\)\}/, 'a turned photo is inverted and its hue turned back');
   assert.match(style, /\n\.view-photo \.turned\.tinted\{filter:invert\(1\) grayscale\(1\) sepia\(\.35\) hue-rotate\(215deg\) saturate\(2\.2\)\}/, 'a tinted photo is also toned violet');
-  const pages = [...REGISTERED.filter((v) => v.label).map((v) => [v.id, v.label, false]), ['overview', 'All projects', true]];
+  const pages = [...REGISTERED.filter((v) => v.label && v.id !== 'fun').map((v) => [v.id, v.label, false]), ['overview', 'All projects', true]];
   for (const [id, label, all] of pages) {
     const html = shell([project], project, id, '', { views: REGISTERED, pagePort: 1, running: 0, all });
     const scene = SCENES[all ? 'all' : id];

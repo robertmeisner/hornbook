@@ -52,7 +52,7 @@ The tasks of the open [landing](glossary.md#landing), the step the landing is at
 
 ### The rule
 
-The number of test files in all and the time left come from the same check of the last landing. Without one, or when a landing runs no test files, they are left out.
+The number of test files in all and the time left come from the same check of the last landing. Without one, or when a landing runs no test files, they are left out. A check that is not done after that time says so, and no new time is guessed.
 
 ### How to use it
 

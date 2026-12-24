@@ -38,10 +38,19 @@ export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const IN_PROCESS_READS = 1;
 
 // The state of the call in progress, set by runSync() or run() and null between calls:
-// { project, env, cwd, stdout: [text], stderr: [text], writers: { stdout, stderr }, status, store, cmd }.
+// { project, env, cwd, stdout: [text], stderr: [text], writers: { stdout, stderr, notice }, status, store, cmd }.
 export let call = null;
-// All output goes through here, so the joined result and the writers see it in the order it was produced.
+// All output but the line of longRead goes through here, so the joined result and the writers see it in the order it was produced.
 export const out = (stream, text) => { call[stream].push(text); call.writers[stream]?.(text); };
+
+// Says once, while the call still works, that its first read of git can take long (DH-2780). The reads of a batch are
+// printed together at its end, too late for the line.
+function longRead(saved) {
+  if (call.long || call.batch) return;
+  call.long = `task: still reading the backlog from Git; the first time in a copy this can take minutes${saved ? ', and a stopped command goes on when you run it again' : ''}\n`;
+  call.stderr.push(call.long);
+  (call.writers.notice ?? call.writers.stderr)?.(call.long);
+}
 
 // The hash of the named files of the script folder `dir`, each by its path and its text with CRLF line ends as LF.
 const filesHash = (dir, files) => {
@@ -82,7 +91,7 @@ const ownHash = () => (call.scriptHash ??= scriptHash());
 const ownMark = () => (call.answerMark ??= answerMark());
 const ownReadMark = () => (call.readMark ??= readMark());
 // HB_TASK_CACHE=read (the hb clean listing, DH-1906) reads the stored disk cache and writes no cache file.
-export const cache = () => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key, { readOnly: call.env.HB_TASK_CACHE === 'read', mark: ownMark(), readMark: ownReadMark() }));
+export const cache = () => (call.store ??= openCache(commonDir(call.project), ownHash(), call.route.key, { readOnly: call.env.HB_TASK_CACHE === 'read', mark: ownMark(), readMark: ownReadMark(), long: longRead }));
 export const routeRef = (branch) => call.route.ref(branch);
 export const routeName = () => call.route.alias;
 export const rawGit = (cwd, args, options) => git(cwd, args, { ...options, raw: true });
@@ -188,7 +197,7 @@ function wrap(model, commit, opts, { memo = new Map(), refs: listed = refs(call.
   model.root = fs.realpathSync(call.project);
   model.refs = listed;
   // A read-only load reads the stored answers but writes no cache file: its new answers live in memory for this call only.
-  model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key, ownMark()) : cache());
+  model.ask = asker(call.project, opts.readOnly ? readAnswers(commonDir(call.project), ownHash(), call.route.key, ownMark(), longRead) : cache());
   model.derived = (id) => deriveTask(model, id, { repo: call.project, memo });
   // The memo derived() writes to, which hb brief's view of finished tasks layers its stored entries over (DH-2294).
   model.memo = memo;
@@ -878,9 +887,10 @@ function cachedRead(name, read, opts) {
     try { hit = `${JSON.stringify({ ...JSON.parse(hit), now: new Date().toISOString() }, null, 2)}\n`; } catch { hit = null; }
   }
   if (hit !== null) { out('stdout', hit); return; }
-  const [from, errors] = [call.stdout.length, call.stderr.length];
+  const errors = () => call.stderr.filter((text) => text !== call.long).length;
+  const [from, before] = [call.stdout.length, errors()];
   const validUntil = read(pinned ? opts : { ...opts, [LEDGER_COMMIT]: ledger });
-  if (call.stderr.length === errors) store.putResult(key, call.stdout.slice(from).join(''), validUntil ?? null);
+  if (errors() === before) store.putResult(key, call.stdout.slice(from).join(''), validUntil ?? null);
 }
 for (const name of ['list', 'show', 'status']) commands[name] = cachedRead.bind(null, name, commands[name]);
 
@@ -1190,8 +1200,8 @@ function helpOf(sub) {
 
 // Starts a call: options give the project, the environment, the working directory and optional writers.
 // live: the tasks of the project's runs that have not ended, which hb passes in-process for direct; never read from the environment.
-function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, live, keepModel, batch } = {}) {
-  call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr }, status: 0, store: null, cmd: null, live, keepModel, batch };
+function begin({ project, env = process.env, cwd = process.cwd(), stdout, stderr, notice, live, keepModel, batch } = {}) {
+  call = { project, env, cwd, stdout: [], stderr: [], writers: { stdout, stderr, notice }, status: 0, store: null, cmd: null, live, keepModel, batch };
   setGitEnv(env);
   setRefNotice((line) => out('stderr', `${line}\n`));
   clearRefs();
@@ -1322,5 +1332,7 @@ if (main()) {
   run(process.argv.slice(2), {
     project: process.env.HB_PROJECT ?? path.resolve(HERE, '../..'), env: process.env, cwd: process.cwd(),
     stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s),
+    // On Windows process.stderr can hold a text back until the work ends; this line is of use only before that.
+    notice: (s) => { try { fs.writeSync(2, s); } catch { process.stderr.write(s); } },
   }).then((res) => { process.exitCode = res.status; });
 }

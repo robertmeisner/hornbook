@@ -3,7 +3,7 @@ import { NORMATIVE_SECTIONS, SECTIONS, STATUSES, canonical, normativeValues, ope
 import { isId } from './cache.mjs';
 import { HANDOVER_ROLES, handoverProblems, recordTasks, SELECTION_RECORD, SUMMARY_HANDOVER } from './handover.mjs';
 import { git, gitEnv } from './ledger.mjs';
-import { patchId as computePatchId } from './patch-id.mjs';
+import { commitList, groupable, patchGroup, patchId as computePatchId } from './patch-id.mjs';
 import { fastLaneDiff, fastLaneSettings } from './fast-lane.mjs';
 import { originRoute, workflowRef } from './remotes.mjs';
 import { fileListProblems } from './evidence.mjs';
@@ -1174,6 +1174,42 @@ export function asker(repo, store = memoryStore()) {
   const causes = new Map();
   let asked, cutOff;
   const histories = new Map();
+  // Past ALONE git processes for one question each, the commits of all refs are listed once and patches are computed in
+  // groups (DH-2780). A question the list or a group cannot answer for sure is asked alone, as in a small call.
+  const ALONE = 60;
+  let alone = 0;
+  const single = (args, options) => { alone++; return git(repo, args, options); };
+  let listed;
+  const commits = () => (alone < ALONE ? null : (listed ??= [commitList(repo, gitEnv())])[0]);
+  let expected = () => [];
+  let deliveries;
+  let groups;
+  let size = 32;
+  const tried = new Set();
+  // The id of a..b, computed with the ids of the deliveries still to come and remembered with them, or undefined. A range is
+  // tried in one group only, so what fails there costs one more process, not one per question.
+  const grouped = (kind, a, b) => {
+    const list = commits();
+    const fits = ([x, y]) => !tried.has(`${x}:${y}`) && list.has(x, y);
+    if (!list || !fits([a, b]) || !(groups ??= groupable(repo, gitEnv()))) return undefined;
+    deliveries ??= expected().map(({ reviewedHead, range }) => [
+      [store.answer(`m:${range.base}:${reviewedHead}`) ?? list.mergeBase(range.base, reviewedHead), reviewedHead], [range.base, range.head]]);
+    const known = (of, [x, y]) => store.answer(`${of}:${x}:${y}`);
+    const batch = new Map([[`${a}:${b}`, [a, b]]]);
+    for (const pair of deliveries) {
+      if (batch.size >= size) break;
+      // The context ids are asked only where the first ids differ (samePatch).
+      const [x, y] = pair.map((r) => known('p', r));
+      if (kind === 'q' && (!x || !y || x === y)) continue;
+      for (const r of pair) if (known(kind, r) === undefined && fits(r)) batch.set(r.join(':'), r);
+    }
+    if (batch.size < 2) return undefined;
+    const ranges = [...batch.values()];
+    const ids = patchGroup(repo, ranges, gitEnv(), kind === 'q');
+    size = ids ? Math.min(size * 2, 256) : 32;
+    ranges.forEach((r, i) => { if (ids?.[i]) store.remember(`${kind}:${r.join(':')}`, ids[i]); else tried.add(r.join(':')); });
+    return ids?.[0];
+  };
   // The commits b reaches, read with one rev-list once b was asked about more than HISTORY_AFTER times; null before that
   // or when git cannot list them.
   const history = (b) => {
@@ -1190,7 +1226,7 @@ export function asker(repo, store = memoryStore()) {
     const n = (asked.get(b) ?? 0) + 1;
     asked.set(b, n);
     if (n <= HISTORY_AFTER) return null;
-    const res = git(repo, ['rev-list', b], { allowFail: true });
+    const res = single(['rev-list', b], { allowFail: true });
     const list = res.ok ? new Set(res.out.split('\n')) : null;
     histories.set(b, list);
     return list;
@@ -1205,6 +1241,8 @@ export function asker(repo, store = memoryStore()) {
   };
   return {
     store,
+    // The deliveries ({ reviewedHead, range }) whose patches this reader will compare, read when the first group is computed.
+    expect: (list) => { expected = list; },
     // Whether the clone's history is cut off (git clone --depth), where git's "no" about old commits proves nothing.
     shallow: () => (cutOff ??= git(repo, ['rev-parse', '--is-shallow-repository'], { allowFail: true }).out === 'true'),
     diffFacts: (a, b, read) => ask('d', a, b, () => {
@@ -1212,31 +1250,38 @@ export function asker(repo, store = memoryStore()) {
       return { value, keep: !!value.digest && !!value.stats };
     }),
     hasCommit: (a) => ask('e', a, a, () => {
-      const res = git(repo, ['cat-file', '-e', `${a}^{commit}`], { allowFail: true });
+      const res = single(['cat-file', '-e', `${a}^{commit}`], { allowFail: true });
       return { value: res.ok, keep: res.ok };
     }),
-    // An answer from b's history is not kept: each new tip of main would add one per finished task.
+    // An answer from a list of commits is not kept: each new tip of main would add one per finished task.
     isAncestor: (a, b) => ask('a', a, b, () => {
-      const commits = isId(a) && isId(b) && history(b);
-      if (commits) return { value: commits.has(a), keep: false };
-      const res = git(repo, ['merge-base', '--is-ancestor', a, b], { allowFail: true });
+      const told = isId(a) && isId(b) ? histories.get(b)?.has(a) ?? commits()?.isAncestor(a, b) ?? history(b)?.has(a) : undefined;
+      if (told !== undefined) return { value: told, keep: false };
+      const res = single(['merge-base', '--is-ancestor', a, b], { allowFail: true });
       return { value: res.ok, keep: res.status === 0 || res.status === 1 };
     }),
     mergeBase: (a, b) => ask('m', a, b, () => {
-      const res = git(repo, ['merge-base', a, b], { allowFail: true });
+      const told = commits()?.mergeBase(a, b);
+      if (told !== undefined) return { value: told, keep: true };
+      const res = single(['merge-base', a, b], { allowFail: true });
       return { value: res.ok ? res.out.trim() : null, keep: res.status === 0 || res.status === 1 };
     }),
     // The number of commits in a..b that `not` does not reach, or null when git cannot count them.
     revCount: (a, b, not) => ask('c', a, b, () => {
-      const res = git(repo, ['rev-list', '--count', `${a}..${b}`, ...(not ? ['--not', not] : [])], { allowFail: true });
+      const told = commits()?.revCount(a, b, not);
+      if (told !== undefined) return { value: told, keep: true };
+      const res = single(['rev-list', '--count', `${a}..${b}`, ...(not ? ['--not', not] : [])], { allowFail: true });
       return { value: res.ok ? Number(res.out) : null, keep: res.ok };
     }, isId(not) ? `:${not}` : ''),
     // The first-parent line of a..b, newest first, each entry the commit id and then its parents, or null when git cannot read it.
     firstParents: (a, b) => ask('f', a, b, () => {
-      const res = git(repo, ['rev-list', '--first-parent', '--parents', `${a}..${b}`], { allowFail: true });
+      const res = single(['rev-list', '--first-parent', '--parents', `${a}..${b}`], { allowFail: true });
       return { value: res.ok ? res.out.split('\n').filter(Boolean).map((l) => l.split(' ')) : null, keep: res.ok };
     }),
     patchId: (a, b) => ask('p', a, b, () => {
+      const id = grouped('p', a, b);
+      if (id) return { value: id, keep: true };
+      alone += 3;
       const res = computePatchId(repo, a, b, gitEnv());
       if (res.cause) causes.set(`${a}..${b}`, res.cause);
       else causes.delete(`${a}..${b}`);
@@ -1245,11 +1290,16 @@ export function asker(repo, store = memoryStore()) {
     // Whether merge commit a resolved no conflict: its remerge diff is empty (Git 2.36 or newer). Null, and not kept, when
     // git cannot tell (DH-2405).
     remergeClean: (a) => ask('r', a, a, () => {
-      const res = git(repo, ['show', '--remerge-diff', '--no-show-signature', '--no-ext-diff', '--no-textconv', '--no-color', '--format=', a], { allowFail: true, raw: true });
+      const res = single(['show', '--remerge-diff', '--no-show-signature', '--no-ext-diff', '--no-textconv', '--no-color', '--format=', a], { allowFail: true, raw: true });
       return { value: res.ok ? res.out === '' : null, keep: res.ok };
     }),
     // The id with git's context in every file, as before DH-1781; samePatch accepts a match of either id.
-    contextPatchId: (a, b) => ask('q', a, b, () => computePatchId(repo, a, b, gitEnv(), true)),
+    contextPatchId: (a, b) => ask('q', a, b, () => {
+      const id = grouped('q', a, b);
+      if (id) return { value: id, keep: true };
+      alone += 2;
+      return computePatchId(repo, a, b, gitEnv(), true);
+    }),
     // git's error text for the last patch of a..b it could not compute, kept in memory only.
     patchCause: (a, b) => causes.get(`${a}..${b}`),
   };
@@ -1765,6 +1815,7 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       if (verify.reviewedHead !== reviewedHead) reasons.push(`verify must name the last reviewed task-branch head ${reviewedHead?.slice(0, 12)}`);
     }
     if (verify && repo) {
+      ask().expect?.(() => [...model.receipts.values()].flatMap((list) => list.findLast((r) => r.type === 'verify' && r.range) ?? []));
       if (historical) {
         if (verify.range.head !== verify.integrated) {
           if (ask().hasCommit(verify.range.head) && ask().hasCommit(verify.integrated)) {

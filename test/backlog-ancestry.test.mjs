@@ -6,6 +6,7 @@ import cp from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { syncBuiltins } from './runtime-fakes.cjs';
+import { TEST_TMP } from './temp-root.mjs';
 import { commonDir, openCache } from '../components/backlog/lib/cache.mjs';
 import { asker } from '../components/backlog/lib/state.mjs';
 import { advance, git, makeReady, run, setup, sharedSnapshot, task } from './backlog-helpers.mjs';
@@ -53,6 +54,75 @@ const answersFile = (project) => {
   const root = path.join(commonDir(project), 'hb/cache');
   return path.join(root, fs.readdirSync(root)[0], 'answers.json');
 };
+
+// The whole list as printed at a fixed time.
+const printed = (project, args = ['list']) => {
+  const res = run(project, [...args, '--json', '--now', '2027-01-01T00:00:00.000Z'], { env: { HB_FETCH_WINDOW: '0' } });
+  assert.equal(res.status, 0, res.stderr);
+  return res.stdout;
+};
+
+describe('questions of a fresh copy (DH-2780)', () => {
+  test('a fresh copy asks git about its finished tasks in groups', () => {
+    const { project } = finished();
+    const before = printed(project);
+    const forget = () => fs.rmSync(path.join(commonDir(project), 'hb/cache'), { recursive: true, force: true });
+    forget();
+    const { result, calls } = gitCalls(() => printed(project));
+    assert.equal(result, before);
+    const patches = calls.filter((c) => c.args[0] === 'patch-id').length;
+    assert.ok(patches <= 16, `${patches} git patch-id processes`);
+    forget();
+    const one = gitCalls(() => printed(project, ['status', 'DH-1'])).calls;
+    assert.equal(one.length, 18, one.map((c) => c.args.join(' ')).join('\n'));
+  });
+
+  test('one list of all commits answers as git does', () => {
+    const dir = fs.mkdtempSync(path.join(TEST_TMP, 'commits-'));
+    git(dir, 'init', '-q');
+    git(dir, 'config', 'user.name', 't');
+    git(dir, 'config', 'user.email', 't@example.com');
+    const tree = git(dir, 'write-tree');
+    const commit = (name, ...parents) => git(dir, 'commit-tree', tree, ...parents.flatMap((p) => ['-p', p]), '-m', name);
+    const a = commit('a');
+    const [b, c] = [commit('b', a), commit('c', a)];
+    // Two merges of the same two commits: each pair of their descendants has two merge bases.
+    const [x, y] = [commit('x', b, c), commit('y', c, b)];
+    const root = commit('second root');
+    const m = commit('m', x, root);
+    const z = commit('z', y);
+    const d = commit('d', b);
+    const e = commit('e', d);
+    const f = commit('f', e, z);
+    const g = commit('g', f);
+    git(dir, 'update-ref', 'refs/heads/one', m);
+    git(dir, 'update-ref', 'refs/heads/two', g);
+    const listed = [a, b, c, x, y, root, m, z, d, e, f, g];
+    const loose = [commit('on no branch', b), 'f'.repeat(40)];
+    const own = (...args) => { const r = cp.spawnSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true }); return r.status === 0 ? r.stdout.trim() : null; };
+    const count = (text) => (text === null ? null : Number(text));
+    const pairs = (left, right) => left.flatMap((p) => right.map((q) => [p, q]));
+    const compare = (ask, list) => {
+      const { result, calls } = gitCalls(() => ({
+        ancestor: list.map(([p, q]) => ask.isAncestor(p, q)),
+        base: list.map(([p, q]) => ask.mergeBase(p, q)),
+        count: list.map(([p, q]) => ask.revCount(p, q)),
+        without: list.map(([p, q]) => ask.revCount(p, q, c)),
+      }));
+      assert.deepEqual(result, {
+        ancestor: list.map(([p, q]) => own('merge-base', '--is-ancestor', p, q) !== null),
+        base: list.map(([p, q]) => own('merge-base', p, q)),
+        count: list.map(([p, q]) => count(own('rev-list', '--count', `${p}..${q}`))),
+        without: list.map(([p, q]) => count(own('rev-list', '--count', `${p}..${q}`, '--not', c))),
+      });
+      return calls.length;
+    };
+    const ask = asker(dir);
+    const started = compare(ask, pairs(listed, listed));
+    assert.ok(started < 100, `${started} git processes for 576 questions`);
+    compare(ask, [...pairs(loose, listed.slice(0, 4)), ...pairs(listed.slice(0, 4), loose), ...pairs(loose, loose)]);
+  });
+});
 
 describe('ancestry questions about a new tip of main', () => {
   test('one list reads the new tip once and asks a handful of single questions, whatever the number of finished tasks, and keeps few answers', () => {

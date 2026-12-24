@@ -27,4 +27,12 @@ Object.assign(process.env, isolatedEnv(process.env, TEST_TMP));
 if (root === ramRoot(process.getuid?.())) process.env.NODE_COMPILE_CACHE = path.join(TEST_TMP, 'compile-cache');
 
 // The exit handler runs after every test-file after hook, so a later cleanup cannot recreate the folder.
-process.on('exit', () => fs.rmSync(TEST_TMP, { recursive: true, force: true, maxRetries: 10 }));
+process.on('exit', () => {
+  try {
+    fs.rmSync(TEST_TMP, { recursive: true, force: true, maxRetries: 10 });
+  } catch (e) {
+    // Windows keeps a folder that a process still has open: the file's own result stands and one line names the folder (DH-2918).
+    if (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'ENOTEMPTY'].includes(e.code)) throw e;
+    console.error(`cannot remove the temporary folder ${TEST_TMP}: ${e.code}`);
+  }
+});

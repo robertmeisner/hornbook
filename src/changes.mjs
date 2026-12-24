@@ -5,12 +5,12 @@ import path from 'node:path';
 import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { workflowConfig } from '../components/backlog/lib/remotes.mjs';
-import { builderIdentity, compareHb, hbId, unknownWhy } from './identity.mjs';
+import { builderIdentity, compareHb, compareVersions, hbId, unknownWhy } from './identity.mjs';
 import { withLock } from './integrate.mjs';
-import { readActive } from './project.mjs';
+import { readActive, releasePath } from './project.mjs';
 import { gitDirOf } from './project-events.mjs';
 import { git, readJson, sha256, storeDir, writeJsonAtomic } from './util.mjs';
-import { lockPath, showState, STATE_DIRS, statePath, stateRel, WORKFLOW_LAYOUT, OLD_WORKFLOW_LAYOUT } from './names.mjs';
+import { lockPath, RELEASE_LOCK, showState, STATE_DIRS, statePath, stateRel, WORKFLOW_LAYOUT, OLD_WORKFLOW_LAYOUT } from './names.mjs';
 
 export { compareHb, compareVersions, hbId } from './identity.mjs';
 
@@ -311,12 +311,31 @@ export const releaseOrder = (me, active) => (compareHb(me, active.activatedBy) =
 // What hb can and cannot tell, said where the versions are shown.
 export const ORDER_LIMIT = 'hb compares everything a release takes from it (its code, components/, profiles/ and the guide, as committed where hb is a git checkout); hb tells a newer hb from an older one by the version in package.json and, at the same version, by git ancestry of the two commits; an hb installed without git, or a release built from uncommitted hb files, has no commit, so at the same version it is never called older and nothing is refused';
 
+// DH-2854: the Hornbook base that supplies a release's workflows, when its version is another than this hb's:
+// { ref, version, order, line }, else null. Bases are recorded from the project down, so a Hornbook base is the last one.
+// It is known by its folder (profiles/<name>) and its workflows source: a harness on hb:default, or one with workflows
+// of its own, has a last base too, whose version is no Hornbook version.
+export function baseOf(releaseDir, me = thisHb()) {
+  try {
+    const [ref, pin] = Object.entries(readJson(path.join(releaseDir, 'bases.json'), {})).at(-1) ?? [];
+    if (!pin?.tag || !me.version || !/\/\/profiles\/[^/]+\/?$/.test(ref)) return null;
+    if (readJson(path.join(releaseDir, RELEASE_LOCK)).components.workflows?.source?.path !== '../../components/workflows') return null;
+    const order = Math.sign(compareVersions(pin.version, me.version));
+    if (!order) return null;
+    const step = order > 0 ? 'update hb first, before the project goes on with this base'
+      : `move the base to ${me.version}: raise the version where extends names it, then run hb upgrade`;
+    return { ref, version: pin.version, order: order > 0 ? 'newer' : 'older', line: `Hornbook versions differ: this hb is ${me.version}, the base that supplies the workflows is ${pin.version}; ${step}` };
+  } catch { return null; } // it informs only: an unreadable record stops no update and no doctor
+}
+
 export function versionsOf(project, me = thisHb()) {
   const active = readActive(project);
   if (!active?.release) return null;
   const order = releaseOrder(me, active);
+  const base = baseOf(releasePath(project, active.release), me);
   return {
-    hb: hbId(me), built: hbId(active.builder), activatedBy: active.activatedBy ? hbId(active.activatedBy) : null, release: active.release, differs: order !== 'same', order, limit: ORDER_LIMIT,
+    hb: hbId(me), built: hbId(active.builder), activatedBy: active.activatedBy ? hbId(active.activatedBy) : null, release: active.release, differs: order !== 'same', order,
+    limit: base ? `${ORDER_LIMIT}; here policy, skills, workflows and task script come from the base, which that comparison leaves out` : ORDER_LIMIT, ...(base && { base }),
     note: { same: null,
       newer: "the project keeps working on its active release. Runs, deliveries and lanes use its verified retained host, and hb task uses its installed task script. To take the newer hb, its coordinator runs hb upgrade --bump patch when ready",
       older: 'this hb is older than the hb that built the release, so hb refuses every command but the way out until hb itself is updated',
@@ -326,7 +345,8 @@ export function versionsOf(project, me = thisHb()) {
 
 // What the active release installed into the project, part by part, and whether each part is current with this hb:
 // 'current' (built by this hb, unchanged since), 'older' (built by an older hb), 'newer than this hb', 'unknown', or
-// 'changed after activation' when a file of the part differs from what the release installed.
+// 'changed after activation' when a file of the part differs from what the release installed. A part that a Hornbook
+// base of another version supplies names that version instead (baseOf).
 const inState = (f, rel) => STATE_DIRS.some((d) => f.startsWith(`${d}/${rel}`));
 const PARTS = [
   ['hooks', (f) => /^\.claude\/skills\/[^/]+\/hooks\//.test(f)],
@@ -337,17 +357,19 @@ const PARTS = [
   ['task script', (f) => inState(f, 'bin/')],
   ['rules', (f) => inState(f, 'rules/')],
 ];
+const FROM_BASE = new Set(['policy', 'skills and plugins for Claude Code', 'skills for Codex', 'workflows', 'task script']);
 export function partsOf(project, { me = thisHb(), drift = [] } = {}) {
   const active = readActive(project);
   if (!active?.release) return [];
   const base = { same: 'current', newer: 'older', older: 'newer than this hb', unknown: 'unknown' }[releaseOrder(me, active)];
+  const supplied = baseOf(releasePath(project, active.release), me);
   const owned = Object.keys(readJson(statePath(project, 'ledger.json'), { files: {} }).files ?? {});
   const changed = new Set(drift.map((p) => p.replace(/^[a-z ]+: /, '')));
   const rows = PARTS.map(([part]) => ({ part, files: [] }));
   for (const f of owned) rows[PARTS.findIndex(([, has]) => has(f))]?.files.push(f);
   const out = rows.filter((r) => r.files.length).map((r) => {
     const edited = r.files.filter((f) => changed.has(f)).length;
-    return { part: r.part, files: r.files.length, state: edited ? `changed after activation (${edited} file(s))` : base };
+    return { part: r.part, files: r.files.length, state: edited ? `changed after activation (${edited} file(s))` : supplied && FROM_BASE.has(r.part) ? `from the base, version ${supplied.version}` : base };
   });
   const lock = readJson(lockPath(project), null);
   if (lock) out.push({ part: 'lock', files: 1, state: lock.fingerprint && lock.fingerprint !== active.lockFingerprint ? "not the active release's lock" : base });

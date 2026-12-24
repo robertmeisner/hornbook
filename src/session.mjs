@@ -25,7 +25,7 @@ export const projectKey = (project) => path.resolve(commonDir(project) ?? projec
 
 // The way out of gate 1: the commands that bring the project up to date, or only read where it stands. diff and
 // validate look at release folders an update brings (build, validate, activate is the update by hand); neither writes
-// the project.
+// the project. hb tools --validation-only fills hb's own store for hb validate --domain.
 const WAY_OUT = new Set(['apply', 'upgrade', 'release', 'install', 'activate', 'rollback', 'build', 'validate', 'diff', 'sync', 'doctor', 'changes', 'help', 'version', 'projects', 'suggestions', 'start']);
 // Those of them that make a release of the hb that runs. In an hb source checkout another hb writes nothing anyway: there
 // the command itself refuses and names the checkout's own hb (refuseShared).
@@ -36,7 +36,7 @@ const makesRelease = (project, cmd, opts) => MAKES_RELEASE.has(cmd) && !opts.hel
 const RUN_FLAGS = ['wait', 'check', 'cancel', 'resume', 'adopt', 'recover-launch', 'retire'];
 const onRun = (cmd, opts) => cmd === 'run' && RUN_FLAGS.some((k) => opts[k] !== undefined);
 export const wayOut = (cmd, args = [], opts = {}) => WAY_OUT.has(cmd) || !!opts.help || !!opts.version
-  || (cmd === 'task' && (!args[0] || args[0] === 'help')) || onRun(cmd, opts);
+  || (cmd === 'task' && (!args[0] || args[0] === 'help')) || (cmd === 'tools' && !!opts['validation-only']) || onRun(cmd, opts);
 const startsRun = (cmd, opts) => (cmd === 'run' && !onRun(cmd, opts)) || cmd === 'deliver' || cmd === 'pump';
 
 // A person's one override of gate 1, for when the update itself is what fails: exactly 1, printed and recorded.

@@ -225,7 +225,13 @@ export async function validateRelease(releaseDir, runCommand = runAsync, { allow
             }
           });
         }
-      } else fixed('archon validate', false, release.components?.archon?.enabled === false ? ARCHON_DISABLED : 'Archon is not installed; run hb tools');
+      } else {
+        // Only hb validate --domain allows a missing provider, and its folder has no release that hb tools could read.
+        const missing = allowMissingProvider
+          ? `Archon${release.tools?.archon ? ` ${release.tools.archon.version}` : ''} is not installed. Two ways install it: hb tools --validation-only in a clone of Hornbook, or hb apply in any project on this computer, each on the same Archon version. Then run the same check again`
+          : 'Archon is not installed; run hb tools';
+        fixed('archon validate', false, release.components?.archon?.enabled === false ? ARCHON_DISABLED : missing);
+      }
     } catch (err) {
       // A setup failure is reported where it happened, after the results of the checks before it.
       checks.push(() => { throw err; });

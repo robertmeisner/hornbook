@@ -1261,6 +1261,7 @@ export function printDoctor(r) {
   }
   if (r.versions) {
     console.log(`versions: this hb ${r.versions.hb}; the active release ${r.versions.release} was built by hb ${r.versions.built}${r.versions.activatedBy ? ` and activated by hb ${r.versions.activatedBy}` : ''}${r.versions.differs ? `; they differ: ${r.versions.note}` : '; the same'}`);
+    if (r.versions.base) console.log(`  ${r.versions.base.line}`);
     console.log(`  ${r.versions.limit}`);
     console.log(`  ${SPLIT}`);
     for (const p of r.parts ?? []) console.log(`  ${p.part}: ${p.state} (${p.files} file(s))`);

@@ -214,6 +214,21 @@ async function engineCheck(issues) {
 // The warning of the pinned engine 0.20.2 for a step whose provider is not there.
 const noProvider = (id) => ({ level: 'warning', field: 'provider', nodeId: 'draft', message: `Provider '${id}' is not installed. Add it with: archon provider add ${id}`, hint: 'Install the provider.' });
 
+test('DH-2854: without Archon in the store, the check names the two ways to install it and to check again', async () => {
+  const { ok, results } = await checked(domain(), (release, runCommand, options) => {
+    const file = path.join(release, 'release.json');
+    const tool = { version: 'dh-2854-absent', bin: { [`${process.platform}-${process.arch}`]: 'archon' } };
+    write(file, json({ ...JSON.parse(fs.readFileSync(file, 'utf8')), tools: { archon: tool } }));
+    return validateRelease(release, runCommand, options);
+  });
+  const step = results.find((x) => x.name === 'release check');
+  const detail = step.detail.results?.find((x) => x.name === 'archon validate')?.detail ?? JSON.stringify(step);
+  assert.equal(ok, false);
+  assert.match(detail, /hb tools --validation-only in a clone of Hornbook/);
+  assert.match(detail, /hb apply in any project on this computer/);
+  assert.match(detail, /run the same check again/);
+});
+
 test('a harness passes its check without the providers and names what was not checked', async () => {
   const sound = await engineCheck([noProvider('codex')]);
   assert.equal(sound.ok, true, JSON.stringify(sound.step, null, 2));

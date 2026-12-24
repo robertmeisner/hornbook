@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { releaseLimits } from './limits.mjs';
+import { DEFAULT_LIMITS, releaseLimits } from './limits.mjs';
 import { parseNodes } from './models.mjs';
 import { readActive, releasePath, shellArg } from './project.mjs';
 import { diffLocks } from './resolve.mjs';
@@ -117,20 +117,26 @@ export function diffReleases(a, b, history = []) {
   const releases = [a, b].map((dir) => readJson(path.join(dir, 'release.json')));
   const text = (dir, file) => fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n');
   const root = (dir) => workflowLayout(dir).release;
+  // The build writes the release's id and digest into every workflow; they differ in each release and change no step.
+  const unstamped = (i, file) => text([a, b][i], file).replaceAll(releases[i].id, '<release>').replace(/ verify <release> [0-9a-f]{64}\b/g, ' verify <release>');
   const files = [...new Set([a, b].flatMap((dir) => walk(path.join(dir, root(dir))).filter((f) => /\.ya?ml$/.test(f))))].sort();
   const workflows = Object.fromEntries(files.map((f) => {
     const [before, after] = [a, b].map((dir) => `${root(dir)}/${f}`);
-    return [f, !exists(path.join(a, before)) ? 'added' : !exists(path.join(b, after)) ? 'removed' : text(a, before) === text(b, after) ? 'unchanged' : 'changed'];
+    return [f, !exists(path.join(a, before)) ? 'added' : !exists(path.join(b, after)) ? 'removed' : unstamped(0, before) === unstamped(1, after) ? 'unchanged' : 'changed'];
   }));
   const checks = [a, b].map((dir) => readJson(path.join(dir, root(dir), '.shared/checks.json'), {}));
+  const changed = (keys, [x, y]) => Object.fromEntries(keys.filter((key) => (x[key] ?? null) !== (y[key] ?? null)).map((key) => [key, { from: x[key] ?? null, to: y[key] ?? null }]));
+  const [was, now] = releases.map((r) => r.components ?? {});
+  const switched = Object.keys(now).filter((id) => was[id] && (was[id].enabled === false) !== (now[id].enabled === false)).sort().map((id) => `${id}: switched ${now[id].enabled === false ? 'off' : 'on'}`);
   return {
     security: securityChanges(a, b, releases, workflows, checks, text),
     guidance: guidanceHistory(a, b, history),
-    components: diffLocks(...[a, b].map((dir) => readJson(path.join(dir, RELEASE_LOCK)).components)),
+    components: [...diffLocks(...[a, b].map((dir) => readJson(path.join(dir, RELEASE_LOCK)).components)), ...switched],
     policy: text(a, 'policy.md') === text(b, 'policy.md') ? 'unchanged' : 'changed',
     workflows,
-    checks: Object.fromEntries([...new Set([...Object.keys(checks[0]), ...Object.keys(checks[1])])].sort().filter((key) => checks[0][key] !== checks[1][key]).map((key) => [key, { from: checks[0][key] ?? null, to: checks[1][key] ?? null }])),
-    archon: Object.fromEntries(['provider', 'model', 'effort'].map((key) => [key, { from: releases[0].archon?.[key] ?? null, to: releases[1].archon?.[key] ?? null }])),
+    checks: changed([...new Set([...Object.keys(checks[0]), ...Object.keys(checks[1])])].sort(), checks),
+    limits: changed(Object.keys(DEFAULT_LIMITS), [a, b].map(releaseLimits)),
+    archon: changed(['provider', 'model', 'effort'], releases.map((r) => r.archon ?? {})),
   };
 }
 
@@ -160,12 +166,16 @@ const securityLines = (security) => security.length
   ? ['Security-relevant changes:', ...security.map(({ kind, item }) => `  ${kind}: ${item}`)]
   : ['Security-relevant changes: none'];
 
+// A heading stands only above entries; Components and Policy always say whether they changed.
 function otherLines(diff) {
+  const part = (heading, entries, show) => entries.length ? [heading, ...entries.map(([key, value]) => `  ${key}: ${show(value)}`)] : [];
+  const values = ({ from, to }) => `${JSON.stringify(from)} -> ${JSON.stringify(to)}`;
   return [
-    'Components:', diff.components.join('\n') || '(unchanged)', `Policy: ${diff.policy}`, 'Workflows:',
-    ...Object.entries(diff.workflows).map(([file, status]) => `  ${file}: ${status}`),
-    'Checks:', ...Object.entries(diff.checks).map(([key, value]) => `  ${key}: ${JSON.stringify(value.from)} -> ${JSON.stringify(value.to)}`),
-    'Archon:', ...Object.entries(diff.archon).map(([key, value]) => `  ${key}: ${JSON.stringify(value.from)} -> ${JSON.stringify(value.to)}`),
+    'Components:', diff.components.join('\n') || '(unchanged)', `Policy: ${diff.policy}`,
+    ...part('Workflows:', Object.entries(diff.workflows), (status) => status),
+    ...part('Checks:', Object.entries(diff.checks), values),
+    ...part('Limits:', Object.entries(diff.limits), values),
+    ...part('Archon:', Object.entries(diff.archon), values),
   ];
 }
 

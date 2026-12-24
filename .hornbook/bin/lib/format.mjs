@@ -268,12 +268,43 @@ export function normativeValues(task) {
   return values;
 }
 
+// The values of a version with a finding's exact words put in (DH-2868): { values }, or { problem } saying why they cannot
+// go in. The record of a check, the edit and the READY gate share it, so what the gate builds again is what the edit wrote.
+export function withExactWords(values, finding) {
+  if (!/^[\w.:@+-]+$/.test(finding.id)) return { problem: 'its id must hold only letters, digits and . _ : @ + -, so that a command can name it' };
+  if (!Array.isArray(finding.replace) || !finding.replace.length) return { problem: 'replace must be a list of { "old", "new" } pairs' };
+  const next = { ...values };
+  // A list is one text here, an item on each line.
+  const read = (k) => [next[k]].flat().join('\n');
+  for (const [i, pair] of finding.replace.entries()) {
+    const nth = `replace pair ${i + 1}`;
+    if (typeof pair?.old !== 'string' || typeof pair.new !== 'string') return { problem: `${nth} needs "old" and "new" as text` };
+    const [old, put] = [pair.old, pair.new].map((s) => s.replace(/\r\n?/g, '\n').normalize('NFC'));
+    if (!old.trim()) return { problem: `${nth}: "old" is blank` };
+    const places = [];
+    for (const k of finding.section ? [finding.section] : NORMATIVE_SECTIONS) {
+      for (let at = read(k).indexOf(old); at >= 0; at = read(k).indexOf(old, at + 1)) places.push([k, at]);
+    }
+    if (places.length !== 1) return { problem: `${nth}: the old words ${JSON.stringify(old)} stand ${places.length} times in ${finding.section ? SECTIONS[finding.section].title : 'the text'}, not once` };
+    const [[k, at]] = places;
+    const text = read(k).slice(0, at) + put + read(k).slice(at + old.length);
+    next[k] = SECTIONS[k].list ? text.split('\n') : text;
+  }
+  for (const k of NORMATIVE_SECTIONS.filter((key) => next[key] !== values[key])) {
+    next[k] = SECTIONS[k].list ? next[k].map((item) => normalizeText(item).trim()) : normalizeText(next[k]);
+    if (SECTIONS[k].list && next[k].includes('')) return { problem: `the words would leave a blank item in ${SECTIONS[k].title}` };
+    if (read(k).search(MARKER) >= 0) return { problem: `the words would put section marker text into ${SECTIONS[k].title}` };
+  }
+  return canonical(next) === canonical(values) ? { problem: 'the words would change nothing' } : { values: next };
+}
+
 export const canonical = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((key) => [key, x[key]])) : x));
 
 export const taskVersion = (task) => sha256(canonical(normativeValues(task)));
 
 // One hash per normative section of a task, so a reviewer's earlier answer can be tied to the section it cited (DH-727).
-export const sectionHashes = (task) => { const v = normativeValues(task); return Object.fromEntries(NORMATIVE_SECTIONS.map((k) => [k, sha256(canonical(v[k]))])); };
+export const valueHashes = (values) => Object.fromEntries(NORMATIVE_SECTIONS.map((k) => [k, sha256(canonical(values[k]))]));
+export const sectionHashes = (task) => valueHashes(normativeValues(task));
 
 export function openQuestions(task) {
   return task.sections.questions.split('\n').map((l) => l.match(CHECKLIST)).filter(Boolean)

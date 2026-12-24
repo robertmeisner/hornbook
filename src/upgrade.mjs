@@ -296,8 +296,10 @@ export async function upgrade(project, { only = [], bump = 'minor', activateNow 
     const stopped = async (failure, failed) => {
       restore(new Error([failure, ...validationLines(failed)].join('; ')));
       const ui = await observeUi(project, { health });
+      // validationLines shows three failed checks. Relative, so a project folder with a space needs no quoting.
+      const all = failed.length > 3 ? `\nTo list every failed check, run in the project folder: hb validate ${path.relative(project, built.dir).replaceAll('\\', '/')}` : '';
       return { release: built.id, lockDiff: diff, activated: false, failed, active: ui.active, pin: ui.pin, ui,
-        message: `${replaced}${failure}; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built` };
+        message: `${replaced}${failure}; nothing was activated, ${active.release ?? 'no release'} stays active, and the original manifest, lock and package metadata are unchanged; the candidate remains built${all}` };
     };
     if (fetchTools) {
       try {

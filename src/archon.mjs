@@ -684,12 +684,13 @@ export async function installTools(project, { validationOnly = false, exec = run
   return done;
 }
 
-// A first registration takes minutes, so it is announced, and each provider once registered, so a break-off shows how far it got.
+// A first registration downloads every provider and takes minutes, so it is announced, and each provider once
+// registered, so a break-off shows how far it got.
 export function registerProviders(project, release, version, bin, exec = run, onProvider = () => {}, announce = (line) => console.error(line)) {
   const home = engineHome(version);
   const plan = providerPlan(project, release, version);
   if (plan.refuse) throw new Error(`provider registration refused: ${plan.refuse}`);
-  if (plan.add.length) announce(`hb: registering providers ${plan.add.join(', ')} with Archon ${version} in ${home}; a first install can take a few minutes`);
+  if (plan.add.length) announce(`hb: registering providers ${plan.add.join(', ')} with Archon ${version} in ${home}; each is a download about as large as Archon itself, and the next line can take several minutes`);
   fs.mkdirSync(home, { recursive: true });
   keepRunRecords(home, version);
   const add = providers => exec(bin, ['provider', 'add', ...providers], { env: { ...archonEnv(version), ARCHON_HOME: home }, cwd: project });

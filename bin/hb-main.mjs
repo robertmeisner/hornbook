@@ -687,14 +687,17 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       refuseShared(project, 'upgrade', retryArgs());
       const acceptReplay = opts['accept-replay'] !== undefined || opts.reason !== undefined ? { fingerprint: opts['accept-replay'], reason: opts.reason } : null;
       const r = await upgrade(project, { only: args, bump: opts.bump ?? 'minor', activateNow: !opts['no-activate'], locked: opts.locked, ignoreUnreadableRuns: unreadOk, actor: opts.as ?? process.env.HB_ACTOR, acceptReplay });
-      if (opts.json) show(r);
-      else console.log(formatUpgrade(r));
-      if (upgradeExitCode(r)) process.exitCode = 1;
-      else if (r.activated) afterActivation(opts.json ? toStderr : (line) => console.log(line));
+      const print = opts.json ? toStderr : (line) => console.log(line);
+      const failed = upgradeExitCode(r);
+      // What the release changed comes first, so the result ends the output with the next step; it is printed in any case.
+      try { if (!failed && r.activated) afterActivation(print); } finally {
+        if (opts.json) show(r);
+        else console.log(formatUpgrade(r));
+      }
+      if (failed) process.exitCode = 1;
       // A release whose Archon version was never probed re-checks the Archon findings once. The upgrade's result and
       // --no-activate say whether it got that far; a probe error never changes the upgrade's outcome, and under --json
       // its lines go to stderr so stdout stays valid JSON.
-      const print = opts.json ? toStderr : (line) => console.log(line);
       const results = await probeAfterUpgrade(project, { noProbe: opts['no-probe'], noActivate: opts['no-activate'], result: r, print });
       for (const result of results) printRecord(result, print);
     },

@@ -50,6 +50,7 @@ test('AC 1: an LFS commit gets the lfs: line on stderr before the push, naming t
   assert.ok(line.includes(origin), line);
   assert.ok(line.includes('GIT_LFS_SKIP_PUSH=1'), line);
   assert.ok(line.includes('Projects that use Git LFS'), line);
+  assert.match(line, /same disk.*hard links.*share the files.*another disk.*second full copy/, 'DH-2910: when the push takes more disk, and when not');
 });
 
 test('AC 2: a repository without filter=lfs files gets no lfs: line', () => {

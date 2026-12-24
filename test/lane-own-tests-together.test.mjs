@@ -62,8 +62,16 @@ else if (mode === 'four') when('four files started', () => entries().filter((e) 
 else if (mode === 'broken') end('failed');
 else if (mode === 'flaky') end(earlier ? 'passed' : 'failed');
 else if (mode === 'socket') { require('net').connect(${JSON.stringify(socket)}).on('error', () => {}); hold(); }
-// Its time limit starts once the other three have ended, so the limit reaches this file alone.
-else if (mode === 'late') { hold(); when('the other files ended', () => entries().filter((e) => e.at === 'end').length >= 3, () => fs.writeFileSync(process.env.HB_TEST_READY_FILE, '')); }
+// Its time limit starts once the other three have ended. By the time the ready file goes, that limit runs, and the later
+// checks do not find the file, so the short limit reaches this file alone.
+else if (mode === 'late') {
+  hold();
+  when('the other files ended', () => entries().filter((e) => e.at === 'end').length >= 3, () => {
+    const ready = process.env.HB_TEST_READY_FILE;
+    fs.writeFileSync(ready, '');
+    setTimeout(() => fs.rmSync(ready), 1000);
+  });
+}
 else if (mode === 'leaves') {
   const left = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 240000)'], { stdio: 'ignore', windowsHide: true });
   left.unref();
@@ -175,7 +183,7 @@ test('a stopped landing ends its own test files', async (t) => {
 
 test('a file at its time limit is unknown, nothing it or another file started is left, and the landing goes on', () => {
   const p = lane(FOUR, { a: 'late', b: 'leaves' });
-  // The limit holds for the lane's whole check too (DH-2693), so it leaves that one time to start and pass.
+  // The limit holds for the lane's later checks too (DH-2693), but without the ready file it starts only after a minute.
   fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/check-limit.json'), JSON.stringify({ seconds: 10 }));
   const checked = checkWith(p, { HB_TEST_READY_FILE: path.join(p.root, 'ready') });
   const text = checked.lines.join('\n');

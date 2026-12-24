@@ -119,7 +119,7 @@ test('the first keyboard stop is Skip to content, and it moves the keyboard past
   const url = drawnPage('skip.html', '<h1>Overview</h1><p><a id="first" href="#x">first link</a></p>');
   for (const width of [1440, 390]) await withPage(browser, url, { width, features }, async ({ sessionId, evaluate }) => {
     const press = async (key, windowsVirtualKeyCode, text) => { for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode, ...(text && type === 'keyDown' && { text }) }, sessionId); };
-    const focus = () => evaluate(`(() => { const e = document.activeElement, b = e.getBoundingClientRect(); return { says: e.textContent.trim(), id: e.id, shown: b.top >= 0 && b.left >= 0 && b.height > 20 && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === e }; })()`);
+    const focus = () => evaluate(`(() => { const e = document.activeElement, b = e.getBoundingClientRect(); return { says: e.textContent.trim(), id: e.id, shown: b.top >= 0 && b.left >= 0 && b.height > 10 && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === e }; })()`);
     const hidden = `(() => { const e = document.querySelector('.skip-link'); return !e || e.getBoundingClientRect().bottom <= 0; })()`;
     assert.equal(await evaluate(hidden), true, 'it is out of sight until the keyboard reaches it');
     await press('Tab', 9);

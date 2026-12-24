@@ -244,9 +244,9 @@ async function notFound(state, res, method, project, parts, what, counting = nul
   const key = project && encodeURIComponent(project.key);
   const back = owner ? [`/p/${key}/${encodeURIComponent(owner.id)}`, owner.label] : [project ? `/p/${key}/overview` : '/', overview.label];
   const body = `<h1>Not found</h1><p>hb ui cannot find ${escapeHtml(what)}.</p><p><a href="${escapeHtml(back[0])}">Back to ${escapeHtml(back[1])}</a></p>`;
-  const frame = project ?? state.projects[0];
-  const running = await (counting ?? runningCount([frame], state.ownRuns)).catch(() => null);
-  return send(res, 404, shell(state.projects, frame, owner?.id ?? 'overview', body, { ...frameOf(state, running, false, frame), ...(!project && { backlog: null }) }), method);
+  // DH-2877: an address outside every project chooses none, so its frame is that of All projects.
+  const running = await (counting ?? runningCount(project ? [project] : state.projects, state.ownRuns)).catch(() => null);
+  return send(res, 404, shell(state.projects, project ?? state.projects[0], owner?.id ?? 'overview', body, { ...frameOf(state, running, !project, project), name: 'Not found', ...(!project && { backlog: null }) }), method);
 }
 
 // The page's routes: `/` opens the Overview of All projects (of the project, when one is named) and `/p/<key>` the

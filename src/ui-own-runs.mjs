@@ -14,6 +14,8 @@ import { checkoutOf, runOwner } from './report.mjs';
 import { ACTIVE, readJournal } from './ui-workflows.mjs';
 
 export const OWN_REUSE_MS = 15000;
+// A last good list this old or younger answers a page while the new one is read (DH-2877).
+const LAST_GOOD_MS = 120000;
 // The list children end with their process tree after 30 s; a slower list is kept from the page by its own bound.
 export const LIST_MS = 30000;
 // DH-1579: the child that runs the list is ended with its process tree 15 s after the list's own bound.
@@ -66,10 +68,12 @@ export const listInChild = (dir, { script = CHILD, ms = CHILD_MS, ready = '', ho
 
 // Answers kept by key: `start()` runs while no answer is kept, its answer is kept for `reuseMs` after it came, so a load past
 // the bound (`timeoutMs`) gets `late` and the late answer serves the next load. A read still in flight `timeoutMs` after it
-// started answers `late` at once (DH-1579). A failed read ({ error }) is never kept.
+// started answers `late` at once (DH-1579). A failed read ({ error }) is never kept. `startedLate(key,
+// start)` starts or finds the same read, waits for nothing and says whether it is past the bound.
 export function keptAnswers({ now, timeoutMs, reuseMs, late }) {
   const kept = new Map();
-  return (key, start) => {
+  const isLate = (entry) => entry.at === null && now() - entry.started >= timeoutMs;
+  const begin = (key, start) => {
     let entry = kept.get(key);
     if (!entry || (entry.at !== null && now() - entry.at >= reuseMs)) {
       const fresh = { at: null, started: now() };
@@ -80,12 +84,16 @@ export function keptAnswers({ now, timeoutMs, reuseMs, late }) {
         });
       kept.set(key, (entry = fresh));
     }
-    const error = { error: late };
-    if (entry.at === null && now() - entry.started >= timeoutMs) return Promise.resolve(error);
+    return entry;
+  };
+  const read = (key, start) => {
+    const entry = begin(key, start), error = { error: late };
+    if (isLate(entry)) return Promise.resolve(error);
     let timer;
     const wait = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs, error); });
     return Promise.race([entry.value, wait]).finally(() => clearTimeout(timer));
   };
+  return Object.assign(read, { startedLate: (key, start) => isLate(begin(key, start)) });
 }
 const time = (at) => (Number.isFinite(Date.parse(at)) ? Date.parse(at) : -Infinity);
 
@@ -97,7 +105,9 @@ function inProgress(listed, dir, { launched }) {
     .sort((a, b) => time(b.started_at) - time(a.started_at));
 }
 
-// Keep the last successful list separately so a failed or late refresh can serve it without delaying retries.
+// Keep the last successful list separately: while it is at most LAST_GOOD_MS old a page answers with it at once and the new
+// one comes with the next look (DH-2877); `ageMs` is added once the refresh failed or is late. An older one is only handed
+// out as `last` beside the error, for the top bar's count.
 // Only display readers use this fallback. The update checker needs a fresh idle signal.
 // `childScript`, `childMs` and `childReady` name the default list's child, its bound and its ready file, for tests.
 // `list(dir, homes, { signal })` is given the homes the project's run journal names and the owner's stop `signal`
@@ -105,9 +115,10 @@ function inProgress(listed, dir, { launched }) {
 export function ownRunsReader({ fallback = true, childScript = CHILD, childMs = CHILD_MS, childReady = '', signal, list = (dir, homes, opts) => listInChild(dir, { script: childScript, ms: childMs, ready: childReady, homes, ...opts }), now = () => Date.now(), timeoutMs = 3000, reuseMs = OWN_REUSE_MS } = {}) {
   const read = keptAnswers({ now, timeoutMs, reuseMs, late: `Archon's run list gave no answer within ${timeoutMs / 1000} seconds` });
   const last = new Map();
+  const failed = new WeakSet(); // the last lists whose refresh failed
   const pending = new Set();
   const reader = async ({ dir }) => {
-    const answer = await read(dir, () => {
+    const start = () => {
       const job = (async () => {
         const journal = readJournal(dir);
         const runs = inProgress(await list(dir, [...journal.homes], { signal }), dir, journal);
@@ -115,15 +126,14 @@ export function ownRunsReader({ fallback = true, childScript = CHILD, childMs = 
         return { runs };
       })();
       pending.add(job);
-      job.then(() => pending.delete(job), () => pending.delete(job));
+      job.then(() => pending.delete(job), () => { pending.delete(job); if (last.has(dir)) failed.add(last.get(dir)); });
       return job;
-    });
-    const previous = last.get(dir);
-    if (!answer.error || !previous) return answer;
-    const ageMs = now() - previous.staleAt;
-    if (ageMs >= 0 && ageMs <= 120000) return { ...previous, ageMs };
-    last.delete(dir);
-    return answer;
+    };
+    const kept = last.get(dir), age = kept && now() - kept.staleAt;
+    if (age >= 0 && age <= LAST_GOOD_MS) return read.startedLate(dir, start) || failed.has(kept) ? { ...kept, ageMs: age } : { runs: kept.runs };
+    const answer = await read(dir, start);
+    const previous = last.get(dir), ageMs = previous && now() - previous.staleAt;
+    return answer.error && ageMs >= 0 ? { ...answer, last: { runs: previous.runs, ageMs } } : answer;
   };
   reader.settled = () => Promise.allSettled([...pending]);
   return reader;
@@ -137,15 +147,17 @@ export function hasOpenLanding(project) {
 export const runLabel = (count) => `${count} ${count === 1 ? 'run' : 'runs'}`;
 export const landingSuffix = (n) => n > 0 ? ` · ${n} ${n === 1 ? 'landing' : 'landings'}` : '';
 
+// `unread` names the projects without any list. `old` names those whose list is past LAST_GOOD_MS, with its age: they add
+// their last known count and nothing else (DH-2877).
 export async function runningCount(projects, ownRuns) {
   const lists = await Promise.all(projects.map((p) => ownRuns(p)));
-  const unread = projects.flatMap((p, i) => (lists[i].error ? [{ name: p.name, error: lists[i].error }] : []));
-  const runs = lists.flatMap((l) => l.runs ?? []);
-  const paused = runs.filter((x) => x.status === 'paused').length;
+  const unread = projects.flatMap((p, i) => (lists[i].error && !lists[i].last ? [{ name: p.name, error: lists[i].error }] : []));
+  const old = projects.flatMap((p, i) => (lists[i].last ? [{ name: p.name, error: lists[i].error, ms: lists[i].last.ageMs }] : []));
+  const isPaused = (x) => x.status === 'paused';
+  const count = lists.flatMap((l) => l.runs ?? l.last?.runs ?? []).filter((x) => !isPaused(x)).length;
   // A project's lane remains known even if its run list is unavailable.
   const landings = projects.filter(hasOpenLanding).length;
   const activity = landings ? { landings } : {};
-  if (lists.some(list => list.ageMs != null)) activity.stale = true;
   if (unread.length && unread.length === projects.length) return { error: unread[0].error, ...activity };
-  return { count: runs.length - paused, paused, ...activity, ...(unread.length && { unread }) };
+  return { count, paused: lists.flatMap((l) => l.runs ?? []).filter(isPaused).length, ...activity, ...(unread.length && { unread }), ...(old.length && { old }) };
 }

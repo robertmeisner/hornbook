@@ -66,9 +66,10 @@ function console_(dir, runs, definitions) {
 
 // Renders `/overview` for the project in `dir`: `list` is Archon's run list, `console` a fake console's fetch.
 // `stepStates` stands in for the background reading of a run's step states.
-function render(dir, { list = [], fetchImpl = null, stepStates } = {}) {
+// `runLog` reads the runs' own logs, as the page server's does.
+function render(dir, { list = [], fetchImpl = null, stepStates, runLog } = {}) {
   const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
-  const ctx = { now: T0 + 10 * MIN, ownRuns: async () => ({ runs: list }), ...(stepStates && { stepStates }), ...(fetchImpl ? { consoleUrl: 'http://console.test', fetchImpl } : {}) };
+  const ctx = { now: T0 + 10 * MIN, ownRuns: async () => ({ runs: list }), ...(stepStates && { stepStates }), ...(runLog && { runLog }), ...(fetchImpl ? { consoleUrl: 'http://console.test', fetchImpl } : {}) };
   const read = async (p, args) => (args?.[0] === 'history' ? { history: [] } : { tasks: [{ id: 'DH-1', title: 'Task 1' }] });
   return OVERVIEW_VIEW.route({ project, parts: ['overview'], query: new URLSearchParams(), ctx, projects: [project], read, metrics: async () => { throw new Error('no metrics read expected'); } });
 }
@@ -347,6 +348,52 @@ test('a reading that never answers does not hold the page: at most two at once, 
   await settled;
 });
 
+// DH-2896: the log of run `id` in a workspace of its own, as Archon keeps it: the field of the run list's row that leads to
+// it, and `add` for one more line of `type` about `step`.
+function runLogFile(id) {
+  const file = path.join(box('tracks-log').root, 'logs', `${id}.jsonl`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  return { row: { transcript_path: file }, add: (type, step) => fs.appendFileSync(file, `${JSON.stringify({ type, step, ts: new Date(T0).toISOString() })}\n`) };
+}
+
+test("a running run's steps are read again when its log gains a step, else after two minutes, and every 15 seconds without a log", async () => {
+  const dir = FLOW_DIR(), log = runLogFile(ID(1));
+  log.add('workflow_start');
+  log.add('node_start', 'implement');
+  let clock = 0, failing = false;
+  const asked = [];
+  const stepStates = runState.stepStatesReader({ now: () => clock, read: async (_, id) => { asked.push(id); if (failing) throw new Error('archon exited 1'); return { id, nodes: [] }; } });
+  const list = [{ ...listed(ID(1), 'hornbook-task', 'running', 'implement'), ...log.row }, listed(ID(2), 'hornbook-task', 'running', 'implement')];
+  const count = async (ms) => { clock += ms; await render(dir, { list, stepStates }); await stepStates.settled(); return [ID(1), ID(2)].map((id) => asked.filter((x) => x === id).length); };
+  assert.deepEqual(await count(0), [1, 1]);
+  for (let n = 2; n <= 8; n++) { log.add('tool', 'implement'); assert.deepEqual(await count(15000), [1, n], `lines of tools only, after ${(n - 1) * 15} seconds`); }
+  assert.deepEqual(await count(15000), [2, 9], 'after two minutes it is read all the same');
+  log.add('node_complete', 'implement');
+  assert.deepEqual(await count(14999), [2, 9], 'a step ended, but 15 seconds are not over');
+  assert.deepEqual(await count(1), [3, 10], 'then it is read');
+  log.add('node_start', 'check');
+  assert.deepEqual(await count(15000), [4, 11], 'and again once the next one began');
+  assert.deepEqual(await count(15000), [4, 12]);
+  failing = true;
+  log.add('node_start', 'review');
+  assert.deepEqual(await count(15000), [5, 13]);
+  assert.deepEqual(await count(15000), [6, 14], 'a failed reading is tried again after 15 seconds');
+});
+
+test('the Step of a running run follows its log while the run list is older; a paused run keeps the step the list names', async () => {
+  const dir = FLOW_DIR(), log = runLogFile(ID(1)), runLog = runState.runLogs?.();
+  const step = async (status = 'running') => />([^<>]*)<\/td>/.exec(/<td class="run-step">.*?<\/td>/.exec(rowOf(running(await render(dir, { list: [{ ...listed(ID(1), 'hornbook-task', status, 'implement'), ...log.row }], runLog })), `run:shop:${ID(1)}`))[0])[1].replaceAll(' · model unknown, effort unknown', '');
+  assert.equal(await step(), 'implement', 'no log yet: the step the list names');
+  log.add('node_start', 'implement');
+  log.add('node_complete', 'implement');
+  assert.equal(await step(), 'implement', 'between two steps the last one stands');
+  log.add('node_start', 'review');
+  assert.equal(await step(), 'review');
+  log.add('node_start', 'audit');
+  assert.equal(await step(), 'review, audit', 'two steps at once');
+  assert.equal(await step('paused'), 'implement');
+});
+
 test('an answer that names another run says nothing about this one', async () => {
   assert.equal(typeof runState.stepStatesReader, 'function');
   const stepStates = runState.stepStatesReader({ read: async () => ({ id: ID(9), nodes: [{ nodeId: 'plan', state: 'completed' }] }), now: () => 0 });
@@ -364,7 +411,8 @@ test('the page server answers the Overview while the reading runs, shows the ste
   writeJournal(dir, b, [{ run: ID(1), task: 'DH-1' }]);
   const held = heldReads();
   let clock = T0;
-  const run = { ...runObject({ id: ID(1), workflow: 'hornbook-task', status: 'running', origin: fs.realpathSync(dir), codebase: { id: 'cb1' }, startedAt: 0 }), current_step_name: 'review' };
+  const log = runLogFile(ID(1));
+  const run = { ...runObject({ id: ID(1), workflow: 'hornbook-task', status: 'running', origin: fs.realpathSync(dir), codebase: { id: 'cb1' }, startedAt: 0 }), current_step_name: 'review', ...log.row };
   const signals = new EventEmitter(), out = output();
   const runRead = (d, id, opts) => { opts.signal.addEventListener('abort', () => held.calls.at(-1).reject(new Error('stopped'))); return held.read(d, id, opts); };
   const done = startUi(t, [dir], optionsFor(b, out, { signals, extra: { now: () => new Date(clock), runList: async () => ({ runs: [run] }), runRead } }));
@@ -375,7 +423,8 @@ test('the page server answers the Overview while the reading runs, shows the ste
   await held.answer(0, { prepare: 'completed', plan: 'completed' });
   assert.equal((await signs())[1], 'done');
   clock += 20000;
-  await signs();
+  log.add('node_start', 'finish');
+  assert.equal((await signs()).at(-1), 'running', 'the step the log names, while the run list still names the one before');
   assert.equal(held.calls.length, 2, 'one more reading is open');
   signals.emit('SIGINT');
   assert.equal(await done, 0, 'the page stops with the reading');

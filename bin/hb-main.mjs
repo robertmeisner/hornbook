@@ -335,9 +335,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   // snapshot is verified before its code is loaded, so what parses is the code the release names.
   async function hostParser(snapshot, release) {
     try {
-      const build = await import(pathToFileURL(path.join(snapshot, 'src/build.mjs')).href);
       const models = await import(pathToFileURL(path.join(snapshot, 'src/models.mjs')).href);
-      return { checkGateRules: build.checkGateRules, checkSessionRules: build.checkSessionRules, parseNodes: models.parseNodes };
+      // A copy kept by an older hb has the rules only in its builder, which brings nearly the whole copy with it.
+      const rules = models.checkGateRules ? models : await import(pathToFileURL(path.join(snapshot, 'src/build.mjs')).href);
+      return { checkGateRules: rules.checkGateRules, checkSessionRules: rules.checkSessionRules, parseNodes: models.parseNodes };
     } catch (e) {
       throw new Error(`host ${snapshot} cannot read the rendered workflows of release ${release} (${e.message}); restore the recorded host snapshot with hb host import`);
     }

@@ -14,7 +14,7 @@ Every claim below carries one tag:
 - **convention**: every current workflow does it, nothing checks it;
 - **unverified**: none of those sources settles it; the mark names what was checked.
 
-Long excerpts are in [examples.md](examples.md), copied from `components/workflows/` and `src/build.mjs`. Paths below are relative to the harness source; in an installed project the workflows live in `.archon/workflows/hornbook/`.
+Long excerpts are in [examples.md](examples.md), copied from `components/workflows/`, `src/build.mjs` and `src/models.mjs`. Paths below are relative to the harness source; in an installed project the workflows live in `.archon/workflows/hornbook/`.
 
 ## Node types
 

@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildRelease, builderIdentity } from './build.mjs';
+import { SESSION_CONTEXT_BUDGET, buildRelease, builderIdentity } from './build.mjs';
 import { checkLimitSeconds, loadManifest } from './manifest.mjs';
 import { lockPath } from './names.mjs';
 import { compareVersions } from './resolve.mjs';
@@ -64,6 +64,17 @@ function versionTag(domain, manifest) {
   return { name, ok: false, detail: `version ${version} is below the newest version tag v${newest}; ${raise}` };
 }
 
+// How much of the start text of a Claude session the harness uses (DH-2718); it only informs. A release without that text,
+// such as one for Codex alone, gives no result.
+function startupRules(releaseDir) {
+  const core = path.join(releaseDir, 'claude/hb-core/policy-core.md');
+  if (!fs.existsSync(core)) return [];
+  const used = fs.statSync(core).size;
+  const left = SESSION_CONTEXT_BUDGET - used;
+  const n = (x) => x.toLocaleString('en-US');
+  return [{ name: 'startup rules', ok: true, detail: `${n(used)} of ${n(SESSION_CONTEXT_BUDGET)} bytes used; ${left > 0 ? n(left) : 'none'} left for the rules of a project that uses this harness` }];
+}
+
 export async function validateDomain(folder, { checkRelease = validateRelease } = {}) {
   const domain = path.resolve(folder);
   let manifest;
@@ -94,7 +105,7 @@ export async function validateDomain(folder, { checkRelease = validateRelease } 
       writeJson(lockPath(project), { components: {}, bases });
       built = await buildRelease(project);
       release = built.id;
-      results.push({ name: 'build', ok: true, detail: built.id });
+      results.push({ name: 'build', ok: true, detail: built.id }, ...startupRules(built.dir));
     } catch (e) {
       results.push({ name: 'build', ok: false, detail: e.message });
     }

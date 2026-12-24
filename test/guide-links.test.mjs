@@ -7,7 +7,7 @@ import test, { before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { buildRelease } from '../src/build.mjs';
 import { GUIDE_DIR, readTopics } from '../src/guide.mjs';
-import { guideIndex } from '../src/guide-index.mjs';
+import * as guideFile from '../src/guide-index.mjs';
 import { writeJson } from '../src/util.mjs';
 import { guideText } from './guide-text.mjs';
 
@@ -19,7 +19,7 @@ before(() => { process.env.HB_HOME = path.join(TEST_TMP, 'home'); }); // the tes
 // generates it (guideIndex), so a page added on a task branch needs no edit to the index or to this file.
 const TOPIC_FILES = fs.readdirSync(path.join(DOCS, 'guide')).filter((f) => f.endsWith('.md')).sort();
 const GUIDE = path.join(DOCS, 'guide.md');
-const index = () => guideIndex(read(GUIDE), readTopics(ROOT));
+const index = () => guideFile.guideIndex(read(GUIDE), readTopics(ROOT));
 // DH-1462: the hb ui manual's own pages, served by the page from the package and not part of the guide skill.
 const MANUAL = 'manual';
 // Anchors that dangled before the guide was split; fixing them is another task.
@@ -115,6 +115,41 @@ test('the index links every heading of every topic file, and the topic file that
 test('the agent guide says the guide is an index with its topic files under guide/', () => {
   const entry = read(path.join(DOCS, 'agent-guide.md')).split('\n').find((l) => l.startsWith('- `guide.md`'));
   assert.match(entry, /full user guide, an index with topic files under `guide\/`/);
+});
+
+// DH-2873: a project that uses hb has no docs/guide/, so a message names the command. These files use the path as a path.
+const PATH_USERS = new Set(['src/guide.mjs', 'src/identity.mjs', 'src/pump.mjs', 'src/source-release.mjs', 'src/ui-documents.mjs', 'src/ui-setup.mjs', 'src/journal-damage.mjs', 'components/backlog/lib/documents.mjs']);
+function* codeLines() {
+  for (const dir of ['bin', 'src', 'components/backlog']) {
+    for (const name of fs.readdirSync(path.join(ROOT, dir), { recursive: true }).filter((f) => f.endsWith('.mjs')).sort()) {
+      const file = path.posix.join(dir, name.replaceAll('\\', '/'));
+      let no = 0;
+      for (const line of read(path.join(ROOT, file)).split('\n')) {
+        no += 1;
+        if (!/^\s*\/\//.test(line)) yield { file, where: `${file}:${no}`, line: line.replace(/\s\/\/ .*$/, '') };
+      }
+    }
+  }
+}
+
+test('no message names a guide page by its path, and every page and section named after hb guide can be printed', () => {
+  const paths = [], broken = [], sections = new Set();
+  const pages = new Map([['guide', read(GUIDE)], ...TOPIC_FILES.map((f) => [f.slice(0, -3), read(path.join(DOCS, 'guide', f))])]);
+  for (const { file, where, line } of codeLines()) {
+    if (!PATH_USERS.has(file) && /docs\/guide|docs\/workflows\.md/.test(line)) paths.push(where);
+    // "hb guide and ..." is a sentence about the command, not a page.
+    for (const [named, page, section] of line.matchAll(/\bhb guide (?!and\b)([a-z][a-z-]*)(?:#([\w-]+))?/g)) {
+      const text = pages.get(page);
+      if (!text) broken.push(`${where} ${named}: no such page`);
+      else if (section) {
+        sections.add(section);
+        if (!(guideFile.guideSection(text, section)?.length < text.length)) broken.push(`${where} ${named}: no such section`);
+      }
+    }
+  }
+  assert.deepEqual(paths, []);
+  assert.deepEqual(broken, []);
+  assert.ok(sections.size > 7, `only ${sections.size} sections named`);
 });
 
 test('an offline build ships guide.md and the topic files byte for byte, and each topic link of guide.md resolves in the release', async () => {

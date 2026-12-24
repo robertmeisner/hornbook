@@ -41,6 +41,7 @@ export { CLI_TIMEOUT_MS, cliIdentity, cliInvocation, cliTarget, hbOrigin, origin
 import { doctorCoverage, guidanceText, recordedCoverage } from './doctor-coverage.mjs';
 import { readRuns, rtkExercised, workflowEvidence } from './evidence.mjs';
 import { launcher } from '../components/backlog/lib/jev.mjs';
+import { NO_CHECK } from '../components/backlog/lib/no-checks.mjs';
 import { spendLine } from './limits.mjs';
 import { recordLines, runRecords } from './run-records.mjs';
 import { loadManifest } from './manifest.mjs';
@@ -1227,7 +1228,7 @@ export function printDoctor(r) {
   if (r.longpaths) console.log(r.longpaths.source === 'hb' ? 'longpaths: runs get core.longpaths=true from hb; no Git config file is changed'
     : `longpaths: core.longpaths=${r.longpaths.value} from the environment is kept for runs`);
   if (r.checkWrites) console.log(`check writes: budget ${r.checkWrites.budget} MB per test file; ${r.checkWrites.measured ? 'measured' : 'unmeasured'} on ${r.checkWrites.platform}`);
-  if (r.checks) console.log(`checks none declared in ${r.checks.file} (${r.checks.line}); no internal check runs, the project's checks are judged outside the harness`);
+  if (r.checks) console.log(`checks none declared in ${r.checks.file} (${r.checks.line}); no internal check runs, the project's checks are judged outside the harness; ${NO_CHECK}`);
   console.log(r.claimReleases.guidance);
   if (r.claimReleases.state !== 'ok') console.log(`claim release comparison unavailable: ${r.claimReleases.reason}`);
   for (const c of r.claimReleases.claims.filter((c) => c.state !== 'matching')) console.log(`claim release ${c.state}: ${c.task} ${c.actor} ${c.branch} branch=${c.branchRelease ?? 'unavailable'} active=${c.activeRelease}${c.reason ? ` (${c.reason})` : ''}`);
@@ -1344,7 +1345,7 @@ export function doctorNext(r) {
   const kept = drifted('modified').filter((p) => theirs.has(p));
   if (replace.length && r.forceTaken) out.push(`${bumpThenForce(replace.join(', '), stateRel(r.project, 'replaced'), r.forceTaken)}; then hb doctor again`);
   else if (replace.length) out.push(`hb apply --force puts the release's copies of ${replace.join(', ')} back, keeping your versions under ${stateRel(r.project, 'replaced')}/ (or git checkout -- <path> restores a committed copy); then hb doctor again`);
-  if (kept.length) out.push(`${kept.join(', ')} existed before the harness and changed since: hb apply --force does not replace ${kept.length > 1 ? 'them' : 'it'} (not the harness's file); keep your version by making its folder the component's source, the route hb apply --force names in its collision line (docs/guide.md, "your project already keeps"), or take the adopted version back with git checkout -- <path>; then hb doctor again`);
+  if (kept.length) out.push(`${kept.join(', ')} existed before the harness and changed since: hb apply --force does not replace ${kept.length > 1 ? 'them' : 'it'} (not the harness's file); keep your version by making its folder the component's source, the route hb apply --force names in its collision line (hb guide customising#your-own-version-of-a-workflow-skill), or take the adopted version back with git checkout -- <path>; then hb doctor again`);
   if (drifted('unowned').length) out.push(`move ${drifted('unowned').join(', ')} out of the harness folders (a skill or workflow of your own goes in with hb component add); then hb doctor again`);
   if ((r.drift ?? []).some((d) => d.startsWith('reused skill '))) out.push('hb apply');
   for (const target of drifted('interrupted activation')) {

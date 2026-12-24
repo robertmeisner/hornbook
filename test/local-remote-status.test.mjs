@@ -8,7 +8,7 @@ import test, { after, before } from 'node:test';
 import { TEST_TMP } from './temp-root.mjs';
 import { doctor, printDoctor } from '../src/doctor.mjs';
 import { hasUnmanagedOriginPushTarget, initProject, localRemotePath } from '../src/edit.mjs';
-import { READOPT_SECTION, localRemoteLine, localRemoteStatus } from '../src/local-remote-status.mjs';
+import { localRemoteLine, localRemoteStatus } from '../src/local-remote-status.mjs';
 import { readOrigin } from '../src/uninstall-all.mjs';
 
 const HOSTED_LINE = 'origin: unmanaged: a hosted URL, not a local remote made by hb init --local-remote; hb upgrade pushes nothing to it and hb uninstall --all never deletes it';
@@ -80,7 +80,7 @@ test('unmanaged and ambiguous: a bare outside the store, a hosted URL and a seco
     const line = localRemoteLine(r);
     assert.match(line, new RegExp(`^origin: ${r.status}: `));
     assert.ok(line.includes(r.canonical), line);
-    assert.ok(!line.includes(READOPT_SECTION) && !/re-adopt/.test(line), line);
+    assert.ok(!line.includes('hb guide') && !/re-adopt/.test(line), line);
   }
 });
 
@@ -133,5 +133,5 @@ test('doctor line: the report carries localRemote and the text prints one origin
   const lines = out.join('\n').split('\n').filter((l) => l.startsWith('origin: '));
   assert.equal(lines.length, 1, lines.join('\n'));
   assert.ok(lines[0].startsWith('origin: other-path: '), lines[0]);
-  for (const part of [fs.realpathSync(old), localRemotePath(dir), READOPT_SECTION]) assert.ok(lines[0].includes(part), lines[0]);
+  for (const part of [fs.realpathSync(old), localRemotePath(dir), 'to re-adopt it see hb guide local-remote#re-adopting-a-moved-local-remote']) assert.ok(lines[0].includes(part), lines[0]);
 });

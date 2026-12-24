@@ -32,7 +32,7 @@ export function handedOverRoleValue({ original, current, parentValue, draft, rep
 
 export function ownershipOverlap(a, b, exclusive, platform = process.platform) {
   const canonical = (p) => platform === 'win32' ? p.replace(/\\/g, '/').split('/').map((part) => part.replace(/[ .]+$/, '').toLowerCase()).join('/') : p;
-  return pathOverlap(a.map(canonical), b.map(canonical), withAdditive(exclusive.map(canonical), (exclusive.additive ?? []).map(canonical)));
+  return pathOverlap(a.map(canonical), b.map(canonical), withAdditive(exclusive.map(canonical), (exclusive.additive ?? []).map(canonical), (exclusive.sequences ?? []).map(canonical)));
 }
 
 // Aliased filesystem paths cannot establish ownership from path strings alone.

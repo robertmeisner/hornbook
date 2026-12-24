@@ -9,7 +9,7 @@ import { exists, git } from './util.mjs';
 // .invalid never resolves (RFC 2606). Git shows the address in its error. Later releases must recognise it: never change it.
 const ADDRESS = 'https://only-the-owner-publishes-to-origin.invalid/hb-guide/origin-push.md';
 const KEY = 'remote.origin.pushurl';
-const GUIDE = 'docs/guide/origin-push.md';
+const GUIDE = 'hb guide origin-push';
 const PUBLISH = 'git push "$(git remote get-url origin)" <commit>:refs/heads/<branch>';
 
 // 'off' when a push to origin leads to hb's address only, 'other' when the clone has a push address hb did not set or a

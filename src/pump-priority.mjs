@@ -3,7 +3,7 @@
 // words below. hb never changes a process's priority.
 import os from 'node:os';
 
-const GUIDE = 'docs/guide/pump-detach.md#a-pump-keeps-the-priority-of-the-session-that-starts-it';
+const GUIDE = 'hb guide pump-detach#a-pump-keeps-the-priority-of-the-session-that-starts-it';
 const RESTART = `stop it and start it again from a session at normal priority (see ${GUIDE})`;
 
 // This process's niceness, or null on Windows (priority classes are not niceness) or when it cannot be read.

@@ -3,7 +3,7 @@
 import { runStep } from './run-step.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { activeRelease, mergedListings, mergeListings, archonBin, archonEnv, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, goneNext, placeText, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend } from './archon.mjs';
+import { activeRelease, mergedListings, mergeListings, archonBin, archonEnv, checksNotApplicable, decisionItems, decisionWaitOf, neverStarted, NEVER_STARTED_MS, journalLines, operatorStopResult, operatorStops, ownerGone, goneNext, placeText, recordLockHolder, runArtifacts, runArtifactsOf, runHomeFor, runRoute, settledRunLine, startRunsListing, taskOf, todaySpend } from './archon.mjs';
 import { waitOf } from '../components/backlog/lib/heavy-checks.mjs';
 import { fetchLedger } from '../components/backlog/lib/ledger.mjs';
 import { originRoute } from '../components/backlog/lib/remotes.mjs';
@@ -12,6 +12,7 @@ import { parseNodes } from './models.mjs';
 import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel, workflowFile, currentWorkflow } from './names.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
 import { STOP_CAUSES } from './runs.mjs';
+import { withMergeRefusal } from './merge-refusal.mjs';
 import { startEnv } from './identity.mjs';
 import { laneWaiting } from './lane.mjs';
 import { uiStateText } from './dashboard-status.mjs';
@@ -745,7 +746,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const moves = part(() => nextMoves({
     flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,
     laneSetting: readJson(manifestPath(project), null)?.pump?.lane, you: you?.unavailable ? null : you, as, pump: monitor, privateRoute: Boolean(route.key || fetchErr?.startsWith('workflow route: ')),
-    launchBlock: pluginRefusal(journalLines(project)),
+    launchBlock: pluginRefusal(journalLines(project)), checksNone: part(() => Boolean(checksNotApplicable(project, readActive(project).release))) === true,
   }, { age: (since) => elapsed(since, now) }));
   // DH-2158: `issues` is readIssues' answer, or the pending read itself so gh runs beside this whole synchronous read; the
   // caller awaits a pending part. An empty answer (a quiet project) adds no key. Coverage uses this brief's ledger and titles.
@@ -827,9 +828,11 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
   const rows = ended.slice(0, limit).map((r) => {
     const task = taskOf(r);
     const settled = verdicts.get(r.id);
-    const verdict = settled?.verdict ?? (named.has(r.id) ? 'recorded' : r.status === 'cancelled' ? 'cancelled' : `${r.status}, not recorded`);
+    // DH-2875: a landing hb refused after its run passed reads as refused, on one line, from its journal on this computer.
+    const { refusal } = withMergeRefusal(project, { run: r.id, workflow: r.workflow_name, verdict: settled?.verdict });
+    const verdict = refusal ? 'refused' : settled?.verdict ?? (named.has(r.id) ? 'recorded' : r.status === 'cancelled' ? 'cancelled' : `${r.status}, not recorded`);
     return { run: r.id, ended: new Date(r.completed_at).toISOString(), task, title: tasks.get?.(task)?.title ?? null, workflow: r.workflow_name ?? null,
-      verdict, ...(settled?.stopCause && { stopCause: settled.stopCause }), ...(settled?.verdict === 'retired' && { reason: settled.reason, by: settled.by }), duration: elapsed(r.started_at, r.completed_at), next: owed(r, task) };
+      verdict, ...(refusal && { reason: refusal.reason.replace(/\s+/g, ' ').trim() }), ...(settled?.stopCause && { stopCause: settled.stopCause }), ...(settled?.verdict === 'retired' && { reason: settled.reason, by: settled.by }), duration: elapsed(r.started_at, r.completed_at), next: owed(r, task) };
   });
   return { rows, ...(unavailable.length && { unavailable }) };
 }
@@ -837,7 +840,7 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
 export function recentText({ rows, unavailable = [] }) {
   const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
   return [...unavailable.map((u) => `unavailable: ${u}`), 'Ended (UTC) | Task | Title | Workflow | Verdict | Duration | Next',
-    ...rows.map((r) => [r.ended.slice(0, 16).replace('T', ' '), r.task ?? '-', cut(r.title ?? '-', 60), r.workflow ?? '-', r.verdict === 'retired' ? `retired by ${r.by}: ${r.reason}` : `${r.verdict}${r.stopCause ? ` (${r.stopCause})` : ''}`, r.duration ?? '-', r.next ?? '-'].join(' | ')),
+    ...rows.map((r) => [r.ended.slice(0, 16).replace('T', ' '), r.task ?? '-', cut(r.title ?? '-', 60), r.workflow ?? '-', r.verdict === 'retired' ? `retired by ${r.by}: ${r.reason}` : r.verdict === 'refused' ? `refused: ${r.reason}` : `${r.verdict}${r.stopCause ? ` (${r.stopCause})` : ''}`, r.duration ?? '-', r.next ?? '-'].join(' | ')),
     ...(rows.length ? [] : ['no ended runs'])].join('\n');
 }
 

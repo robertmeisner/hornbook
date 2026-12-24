@@ -9,6 +9,8 @@ import { ACTIVE } from './ui-workflows.mjs';
 import { sha256, userHome } from './util.mjs';
 
 export const verdicts = new Set(['passed', 'blocked', 'failed', 'cancelled', 'continued', 'interrupted', 'paused', 'launch-failed']);
+// DH-2881: how a report names a run; the reader finds the run in a project's journal by the same hash.
+export const runHash = (run) => sha256(run);
 export const workflows = new Set(['hornbook-task', 'hornbook-groom', 'hornbook-integrate', 'hornbook-recheck',
   'hornbook-judge', 'hornbook-maintain', 'hornbook-conflict', 'hornbook-adjudicate', 'hornbook-retro', 'hornbook-selftest']);
 
@@ -87,7 +89,7 @@ export function runSnapshot(args, opts) {
     try { confirmActivity(dir, latest); } catch { /* Unconfirmed launches remain unknown. */ }
   }
   const runs = [...attempts.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 100).map(row => ({
-    run: sha256(row.run), attempt: sha256(row.run + '#' + row.attempt), at: row.at, status: row.status,
+    run: runHash(row.run), attempt: sha256(row.run + '#' + row.attempt), at: row.at, status: row.status,
     ...(typeof row.task === 'string' && /^[A-Z]{1,10}-[1-9]\d{0,8}$/.test(row.task) && { task: row.task }),
     ...(workflows.has(row.workflow) && { workflow: row.workflow }),
   }));

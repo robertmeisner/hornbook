@@ -23,6 +23,7 @@ import { taskWritesWorkflowRefs } from '../components/backlog/lib/task-args.mjs'
 import { harnessGitConfig, personalFiles, precheck, restoreBaseView, workflowBaseView } from './archon-gitconfig.mjs';
 import { oneLine, timeoutFrom } from '../components/backlog/lib/jev.mjs';
 import { DETACHED, STOP_SIGNALS, endTree } from '../components/backlog/lib/process-tree.mjs';
+import { NO_CHECK } from '../components/backlog/lib/no-checks.mjs';
 import { capsLine, capStop, chargeMode, dailyListing, dayRefusal, daySpend, releaseLimits, runSpend, spendGapLine, spendStop, weighedRunTokens } from './limits.mjs';
 import { accounting, checkRunList, renderCosts, renderProfileCosts } from './costs.mjs';
 import { isFastLaneStop, runAttribution, stopCause } from './runs.mjs';
@@ -85,6 +86,9 @@ export function checksNotApplicable(project, releaseId) {
       ? { state: 'not-applicable', file: declaration.file, line: declaration.line } : null;
   } catch { return null; }
 }
+
+// The warning a paid refinement or build shows in a project without a check, or none (DH-2874): it starts all the same.
+const noCheckWarnings = (project, releaseId, kind) => (['hornbook-groom', 'hornbook-task'].includes(kind) && checksNotApplicable(project, releaseId) ? [`warning: ${NO_CHECK}`] : []);
 
 // The codex lookup takes over a second on Windows, and the daily spend check makes one Archon call per run of the day,
 // so it is done once per process.
@@ -1295,7 +1299,8 @@ export function verifyRun(project, runId, expectedWorkflow, { surfaces = true, a
   problems.push(...start);
   let checks = null;
   try { checks = JSON.parse(fs.readFileSync(path.join(artifacts, 'checks.json'), 'utf8')); } catch { /* no or unreadable checks.json */ }
-  problems.push(...checksProblems(detail.nodes ?? [], checks, release ? checksExpected(project, started.id, wt) : null));
+  const checked = passedBefore(artifacts, wt) && Array.isArray(checks) ? checks.find((c) => c?.reused === true)?.head : null;
+  problems.push(...checksProblems(detail.nodes ?? [], checks, release ? checksExpected(project, started.id, wt, checked) : null));
   // Sessions are checked against what the run's own release declared, so a run on an earlier release keeps its rules;
   // a profiled run is checked against the variant it ran.
   problems.push(...sessionProblems(detail.nodes ?? [], runProfile?.sessions?.[workflow] ?? release?.sessions?.[workflow] ?? {}));
@@ -3057,7 +3062,7 @@ function preflightReportBody(project, workflow, { task, actor, subject, head, br
   // Every launch of an applying release refuses an unusable folder, whatever the workflow's steps, so the preflight does too.
   if (refusal) lines.push(`unmet: ${refusal}`);
   for (const need of needs.values()) if (!need.present && !(refusal && need.id === 'claude')) lines.push(`unmet: ${need.label} is missing; ${need.how}`);
-  lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek, free }));
+  lines.push(...estimateText(release.estimate, { workflow, sizeClass: taskSizeClass(project, task), deepseek, free }), ...noCheckWarnings(project, release.id, kind));
   // A DeepSeek step has no in-step cap either, and its table price is what the run limits count.
   const limits = releaseLimits(releasePath(project, release.id));
   const gap = spendGapLine(steps, limits);
@@ -3605,7 +3610,7 @@ function prepareRunBody(project, workflow, message, { branch, noWorktree, task, 
   view = pre.baseTip ? workflowBaseView(project, route, pre.base, pre.baseTip, runEnv, !!launchId) : launch && route.key ? workflowBaseView(project, route, launch.integration, launch.target, runEnv, !!launchId) : null;
   const prep = { engine: release.tools?.archon?.version, message: messageFile ? messageFile.text : launchMessage, messageFile, integration: pre.integration, launch, bin, plain, env: runEnv, gitConfig,
     route, view, limits, dayBefore, billing, quotaDomain, ...(deepseek && { deepseek: true }), where, before, ledgerBefore: ledgerTip(project, route), deliveryLaunch, workflowSourceDir,
-    warnings: [...(stop ? [stop] : []), ...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...piCatalog(aiSteps, env).warnings.map(w => `hb: warning: ${w}`), ...(disk ? [disk.line] : []), ...estimateLines],
+    warnings: [...(stop ? [stop] : []), ...(runProfile ? [profileLine(runProfile)] : []), ...(claude.line ? [claude.line] : []), ...(pre.warnings ?? []), ...piCatalog(aiSteps, env).warnings.map(w => `hb: warning: ${w}`), ...(disk ? [disk.line] : []), ...estimateLines, ...noCheckWarnings(project, release.id, kind).map((w) => `hb: ${w}`)],
     ...(runProfile && { profile: runProfile }), claudeConfig: claude.config, sessions: release?.sessions?.[workflow] ?? {} };
   if (pre.stepRelease) checkStepRelease(readActive(project).release);
   // Both foreground and detached launchers use this preparation. Persist before
@@ -5583,7 +5588,7 @@ async function answerRunInHome(project, runId, actor, {
   // altered is refused with the route that restores it.
   const found = readRelease(project, provenance.release);
   if (found.missing || found.mismatch) {
-    throw new Error(`run ${runId} started on release ${provenance.release ?? 'none'}, but that copy is ${found.missing ? 'missing' : 'changed'}; restore the payload from a commit (docs/guide/updating.md, "Restoring a missing rollback payload") or start over with a fresh run; nothing recorded`);
+    throw new Error(`run ${runId} started on release ${provenance.release ?? 'none'}, but that copy is ${found.missing ? 'missing' : 'changed'}; restore the payload from a commit (hb guide updating#restoring-a-missing-rollback-payload) or start over with a fresh run; nothing recorded`);
   }
   const current = found.release;
   if (provenance.builder?.fingerprint && current.builder?.fingerprint && provenance.builder.fingerprint !== current.builder.fingerprint) {
@@ -5847,13 +5852,17 @@ const readDir = (dir) => (exists(dir) ? fs.readdirSync(dir).sort((a, b) => Numbe
 export const checksKey = (tree, config, release) => sha256(JSON.stringify([tree, config, release])).slice(0, 32);
 
 // The final commit's key, from the release copy of checks.json (a run step can edit the worktree copy); null when not keyable.
-export function checksExpected(project, releaseId, wt) {
-  if (!wt || !exists(wt)) return null;
-  const t = git(wt, 'rev-parse', 'HEAD^{tree}');
+// A run that passed before hb gave its worktree back (DH-2875) names the commit its result was for, `checked`: its files in
+// Git give the key, and checksProblems still wants a completed gate to have printed that key.
+export function checksExpected(project, releaseId, wt, checked = null) {
+  if (!wt) return null;
+  const there = exists(wt);
+  if (!there && !/^[0-9a-f]{40,64}$/.test(checked ?? '')) return null;
+  const t = there ? git(wt, 'rev-parse', 'HEAD^{tree}') : git(project, 'rev-parse', '--verify', '--quiet', `${checked}^{tree}`);
   const tree = t.ok ? t.stdout.trim() : '';
-  const st = git(wt, 'status', '--porcelain');
+  const clean = !there || (({ ok, stdout }) => ok && !stdout.trim())(git(wt, 'status', '--porcelain'));
   const config = sharedWorkflowFile(releasePath(project, releaseId), 'checks.json');
-  if (!tree || !st.ok || st.stdout.trim() || !exists(config)) return null;
+  if (!tree || !clean || !exists(config)) return null;
   const tiers = sharedWorkflowFile(releasePath(project, releaseId), 'check-tiers.json');
   return checksKey(tree, exists(tiers) ? { tier: 'full', contract: readJson(tiers) } : readJson(config), releaseId);
 }

@@ -38,7 +38,7 @@ The first of these that says something counts:
 
 So **an update of hb, or a change of the model, can change the size of a project that set nothing**. `hb task set taskSize small` keeps it small.
 
-`hb brief`, `hb start` (for the coordinator and the PO) and the Setup view of `hb ui` show the size, where it comes from and every number in force, also while the fast lane is off. A number the project set is marked `own`, one that the setting `fastLane` lowers is marked `fastLane`:
+`hb brief`, `hb start` (for the coordinator and the PO) and the Setup view of `hb ui` show the size, where it comes from and every number in force, also while the fast lane is off; the Setup view folds the numbers, one per line. A number the project set is marked `own`, one that the setting `fastLane` lowers is marked `fastLane`:
 
 ```text
 task size: large (from claude-opus-5-5, the model that builds, class frontier); criteria 8, checks 40, planSteps 12, sourceFiles 20, sourceLines 900, supportFiles 60 (own), supportLines 1800, characters 80000 (advice above 40000)

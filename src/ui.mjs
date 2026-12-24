@@ -21,7 +21,7 @@ import { activeFacts, archonEnv, consoleChild, gone, observeUi, readUiHealth, ui
 import { ENGINE_DIR, LEGACY_ENGINE, archonBase, engineHome, isLegacyEngine } from './archon-home.mjs';
 import { listArgs } from './ui-backlog.mjs';
 import { allArgs } from './ui-tasks.mjs';
-import { escapeHtml } from './ui-components.mjs';
+import { ALL_RUNS, escapeHtml } from './ui-components.mjs';
 import { hostLoadReader } from './host-load.mjs';
 import { readMetrics } from './ui-metrics.mjs';
 import { PHOTOS, PHOTO_PATH } from './ui-photos.mjs';
@@ -221,7 +221,7 @@ async function answer(state, project, parts, query, projects = state.projects) {
 
 // The frame options every framed answer shares: the page's views, address, release notice and Turn off control.
 // DH-1980: asking for the computer's load marks that a page asked; the frame shows the last reading and never waits.
-const frameOf = (state, running, all = false, project = null) => ({ views: state.views, pagePort: state.pagePort, running, all, landing: all || !project?.dir ? null : landingOf(project), notice: releaseNotice(state), boot: state.boot, stop: { token: state.restartToken, command: commandOf(state) }, hostLoad: state.hostLoad?.latest() ?? null, backlog: state.oldBacklog(all ? state.projects : [project]) });
+const frameOf = (state, running, all = false, project = null) => ({ views: state.views, pagePort: state.pagePort, running, all, landing: all || !project?.dir ? null : landingOf(project), notice: releaseNotice(state), boot: state.boot, stop: { token: state.restartToken, command: commandOf(state) }, hostLoad: state.hostLoad?.latest() ?? null, backlog: state.oldBacklog(all ? state.projects : [project]), reported: Boolean(state.sources) });
 
 // DH-1829: what a stale address names, for `hb ui cannot find <what>.`: the run, task, decision or workflow it names
 // when its view says so (`message`, the error the view threw), else `this page`.
@@ -288,14 +288,13 @@ function handler(state) {
       parts = url.pathname.split('/').filter(Boolean).map((p) => decodeURIComponent(p));
       const redirect = (to) => { res.writeHead(302, { ...HEADERS, location: to, 'content-length': 0 }); res.end(); };
       if (!parts.length) return redirect(projects.length > 1 ? '/overview' : `/p/${encodeURIComponent(projects[0].key)}/overview`);
-      if (combined && url.pathname === '/combined-runs') {
-        const body = combined(url.searchParams, state.now().getTime());
+      if (combined && url.pathname === ALL_RUNS.href) {
+        const now = state.now().getTime();
+        const body = combined(url.searchParams, now, projects);
         state.look(projects);
-        return send(res, 200, shell(projects, projects[0], 'Combined runs', body,
-          { views: state.views, pagePort: port, running: null, all: true, backlog: state.oldBacklog(projects) }), method);
+        return send(res, 200, shell(projects, projects[0], 'workflows', body, frameOf(state, combined.count(now), true)), method);
       }
       const all = parts.length === 1 && parts[0] === 'overview';
-      const link = all && combined ? '<p><a href="/combined-runs">Combined runs</a></p>' : '';
       if (!all && (parts[0] !== 'p' || parts.length < 2)) return notFound(state, res, method, null, parts, 'this page');
       project = all ? projects[0] : byKey.get(parts[1]);
       if (parts[2] === 'media') return await serveMedia(project, readJournal, parts, req, res, HEADERS);
@@ -336,7 +335,7 @@ function handler(state) {
         if (!all || ready.every((p) => p.error)) {
           const body = `${refresh}<h1>Reading your project${one ? '' : 's'}</h1>${line(`shows the page once ${one ? 'it is' : 'they are'}`)}`;
           const running = await runningCount(all ? state.projects : [project], state.ownRuns).catch(() => null);
-          return send(res, 200, shell(projects, project, all ? 'overview' : parts[2], link + body, frameOf(state, running, all, project)), method);
+          return send(res, 200, shell(projects, project, all ? 'overview' : parts[2], body, frameOf(state, running, all, project)), method);
         }
         waiting = refresh + line(`adds ${one ? 'it once it is' : 'them once they are'}`);
       }
@@ -349,7 +348,7 @@ function handler(state) {
         res.writeHead(200, { ...HEADERS, 'content-type': found.body.type, 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox", 'content-length': found.body.bytes.length });
         return res.end(method === 'HEAD' ? undefined : found.body.bytes);
       }
-      if (found) return send(res, 200, shell(projects, project, found.view.id, waiting + link + found.body, frameOf(state, await running, all, project)), method);
+      if (found) return send(res, 200, shell(projects, project, found.view.id, waiting + found.body, frameOf(state, await running, all, project)), method);
       return notFound(state, res, method, project, parts, missing(parts), running);
     } catch (e) {
       const message = String(e.message);

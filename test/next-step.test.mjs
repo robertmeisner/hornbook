@@ -301,6 +301,28 @@ test('the start screen sends a coordinator with two tasks at VERIFY to one lane'
   assert.doesNotMatch(out, /also yours/);
 });
 
+// The active release declares `checks: none`, as hb build writes it.
+const declareNone = (project) => {
+  const rel = path.join(project, '.harness/releases/graded-1.0.0');
+  fs.mkdirSync(path.join(rel, 'archon/hornbook/.shared'), { recursive: true });
+  writeJsonFile(path.join(project, '.harness'), 'active.json', { release: 'graded-1.0.0' });
+  writeJsonFile(rel, 'release.json', { id: 'graded-1.0.0', checks: 'none' });
+  writeJsonFile(path.join(rel, 'archon/hornbook/.shared'), 'checks-declaration.json', { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
+};
+
+test('a finished task without checks asks for a check', () => {
+  const { project } = twoAtVerify();
+  declareNone(project);
+  const step = (id, as) => run(project, ['next-step', id], { as }).stdout;
+  const texts = { coordinator: step('DH-1', 'claude:coord'), claimant: step('DH-1', 'codex:w1'), start: start(project, 'claude:coord').stdout, brief: task(project, ['brief']) };
+  for (const [who, text] of Object.entries(texts)) {
+    assert.match(text, /finished work cannot land without a check: add a check .*the finished build is kept/, who);
+    assert.doesNotMatch(text, /hb lane (prep|check|land)|hb deliver DH|hornbook-integrate|integrate into/, who);
+  }
+  // Only the coordinator or PO acts on it; the builder waits for them.
+  assert.match(texts.claimant, /DH-1 waits for its coordinator \(claude:coord\)/);
+});
+
 test('a write ends with its next step in text, and its --json output holds only the write', () => {
   const { project } = fixtures.ready();
   const res = run(project, ['claim', 'DH-1'], { as: 'codex:w1' });
@@ -561,7 +583,7 @@ test('hb init ends with its next lines; hb doctor --pointer prints the block alo
   const init = hb('init', '--local-remote');
   assert.equal(init.status, 0, init.stderr);
   const next = init.stderr.split('\n').filter((l) => l.startsWith('next: '));
-  assert.deepEqual(next.slice(-3), ['next: hb init found no checks: before hb apply, add a command that checks this project to hornbook.json, for example "checks": { "test": "<command>" }, or write "checks": "none" when there is none: hb then runs no check and does not land the work itself',
+  assert.deepEqual(next.slice(-3), ['next: hb init found no checks, and finished work cannot land without a check: before hb apply, add a check to "checks" in hornbook.json (for texts a link check is enough; guide: A link check for texts), for example "checks": { "test": "<command>" }. Only a project that is judged elsewhere writes "checks": "none"',
     'next: ask the person: "Should the AI steps run on Claude Code only, or on Codex too?" hb init picked the model set from the tools signed in (see its models line); to change it, edit "modelSet" in the manifest now; Codex too: the person installs and signs in to Codex (hb doctor names the step)',
     'next: hb apply --as <host>:<name> (your own name; a person at a terminal gives human:<their name>)']);
   assert.equal(hb('doctor', '--pointer').stdout, `${POINTER_LINES.join('\n')}\n`);

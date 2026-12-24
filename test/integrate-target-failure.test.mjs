@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fixedFile, git } from './backlog-helpers.mjs';
-import { fixture, integrate, journal, journalFiles, originMain, refusal, useArchon, verifies } from './integrate-helpers.mjs';
+import { COORD, fixture, integrate, journal, journalFiles, originMain, useArchon, verifies } from './integrate-helpers.mjs';
 
 const FLAKY = 'test/flaky.test.mjs';
 const OWN = 'src/dh-1/DH-1.txt'; // the task's change: present at the candidate, absent at the target
@@ -18,6 +18,7 @@ const SUITE = `const fs = require('fs'), path = require('path');
 const { results, flaky = [] } = JSON.parse(process.env.FAKE_SUITE || '{}');
 for (const id of flaky) { fs.mkdirSync(path.dirname(id), { recursive: true }); fs.writeFileSync(id, process.env.FAKE_FLAKY_TEXT); }
 if (results && process.env.HB_TEST_RESULTS) fs.writeFileSync(process.env.HB_TEST_RESULTS, JSON.stringify(results));
+console.log('suite says: Error: the suite is red');
 process.exit(1);
 `;
 // A file that, run alone, logs its run and fails when FAKE_ALONE_FAIL is 1, or is 'candidate' and the task's change is present.
@@ -51,21 +52,34 @@ const alone = () => (fs.existsSync(process.env.FAKE_ALONE_LOG) ? fs.readFileSync
 async function refused(p, mode, flaky = []) {
   const before = originMain(p);
   Object.assign(process.env, { FAKE_SUITE: JSON.stringify({ results: [{ id: FLAKY, status: 'failed' }], flaky }), FAKE_ALONE_FAIL: mode });
-  try { assert.equal(await refusal(integrate(p)), 'check-failed'); } finally { delete process.env.FAKE_SUITE; delete process.env.FAKE_ALONE_FAIL; }
+  let said = '';
+  try { await assert.rejects(integrate(p), (e) => { said = e.message; return e.code === 'check-failed'; }); } finally { delete process.env.FAKE_SUITE; delete process.env.FAKE_ALONE_FAIL; }
   const [name] = journalFiles(p);
   const j = journal(p, name.replace('.json', ''));
   assert.deepEqual([originMain(p), verifies(p).length], [before, 0]);
-  return { j, target: before, record: j.hostChecks?.[0] ?? null };
+  return { j, target: before, record: j.hostChecks?.[0] ?? null, said };
 }
 // DH-1452: a check-failed refusal ends each failed check with the one-minute load its record holds, rounded to one decimal.
 const atLoad = (n) => (Number.isFinite(n) ? ` at load ${Math.round(n * 10) / 10}` : '');
+// DH-2875: what the printed refusal adds to the journal's text: the check's own line, its full output and the next step.
+// The task's claimant is not the coordinator here, so the steps are the ones the coordinator runs by hand.
+function speaks({ j, record, said }, line, p) {
+  assert.ok(said.startsWith(`integrate refused [check-failed]: ${j.refusal.message}; `), said);
+  assert.ok(said.includes(`; test says: ${line}; full output: ${record.output}; next: `), said);
+  assert.ok(fs.readFileSync(path.join(p.project, record.output), 'utf8').includes(line));
+  const afresh = `hb run --check ${j.run} --close --as ${COORD} and then hb run hornbook-integrate --task DH-1 --as ${COORD}`;
+  assert.ok(said.includes(afresh), said);
+  // A fault main shares has one step; otherwise a fault of the computer has a step of its own.
+  assert.equal(said.includes(`hb run --check ${j.run} --as ${COORD}`), !record.targetFailure, said);
+}
 // The check worktrees (hb-integrate- folders under the system temporary folder) git still lists for the project.
 const tmpWorktrees = (p) => git(p.project, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree '))
   .map((l) => l.slice(9)).filter((w) => path.basename(path.dirname(w)).startsWith('hb-integrate-'));
 
 test('a file that fails alone on the candidate and on the target', async () => {
   const p = prepared();
-  const { j, target, record } = await refused(p, '1');
+  const result = await refused(p, '1'), { j, target, record } = result;
+  speaks(result, 'suite says: Error: the suite is red', p);
   assert.equal(j.target, target);
   assert.equal(j.refusal.message, `check test exited 1${atLoad(record.loadAverage)}; ${FLAKY} also fails alone on main at ${target.slice(0, 12)}, so the target needs the fix`);
   assert.deepEqual([record.targetFailure.id, record.targetFailure.target], [FLAKY, target]);
@@ -85,17 +99,20 @@ test('a file that passes alone on the target, or that the target does not contai
   const a = await refused(passing, 'candidate');
   assert.equal(a.j.refusal.message, `check test exited 1${atLoad(a.record.loadAverage)}`);
   assert.equal(a.record.targetFailure, undefined);
+  speaks(a, 'suite says: Error: the suite is red', passing);
   // The file exists only in the candidate worktree, so it is never run at the target.
   const absent = prepared({ onTarget: false });
   const b = await refused(absent, '1', [FLAKY]);
   assert.equal(b.j.refusal.message, `check test exited 1${atLoad(b.record.loadAverage)}`);
   assert.equal(b.record.targetFailure, undefined);
+  speaks(b, 'suite says: Error: the suite is red', absent);
   assert.equal(alone().length, 1, 'only the candidate ran the file alone');
 });
 
 test('the target worktree cannot run it', async () => {
   const p = prepared({ checkSetup: targetSetupFails });
-  const { j, record } = await refused(p, '1');
+  const result = await refused(p, '1'), { j, record } = result;
+  speaks(result, 'suite says: Error: the suite is red', p);
   assert.equal(j.refusal.message, `check test exited 1${atLoad(record.loadAverage)}`);
   assert.equal(record.targetFailure, undefined);
   assert.equal(j.hostSetup.exitCode, 0, 'the candidate setup stays the recorded one');
@@ -105,4 +122,14 @@ test('the target worktree cannot run it', async () => {
   const setups = fs.readdirSync(folder).filter((f) => f.endsWith('.json') && !f.startsWith('results-')).map((f) => JSON.parse(fs.readFileSync(path.join(folder, f), 'utf8'))).filter((x) => 'cleanupConfirmed' in x);
   assert.deepEqual(setups.map((x) => [x.candidate === j.target, x.exitCode]).sort(), [[false, 0], [true, 5]]);
   assert.deepEqual(tmpWorktrees(p), []);
+});
+
+test('a check whose script is missing says so', async () => {
+  const p = fixture({ hostCheck: 'node missing-script.mjs', tiers: true });
+  useArchon(p);
+  const result = await refused(p, '1');
+  const line = fs.readFileSync(path.join(p.project, result.record.output), 'utf8').split(/\r?\n/).find((l) => l.startsWith('Error: Cannot find module'));
+  assert.match(line, /missing-script\.mjs/);
+  assert.match(result.j.refusal.message, /^check test exited 1( at load [\d.]+)?$/);
+  speaks(result, line, p);
 });

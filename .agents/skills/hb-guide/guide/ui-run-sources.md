@@ -1,8 +1,8 @@
 # Hornbook guide: Find runs by machine
 
-Open **All projects → Combined runs** to compare Windows and WSL activity
-without opening the source projects. Use **All projects** to return to
-your local Tasks and Workflows on the same dashboard.
+Choose **All projects**, then **Workflows** in the menu, to open **Runs on
+all systems**: what runs now in every project on Windows and WSL, then what
+ran earlier. The page exists once you connect the reports of those projects.
 
 ## Set up the reports
 
@@ -55,21 +55,30 @@ The project table on **All projects** also says how many runs each connected pro
 
 When a project is open on this dashboard and also reports from its other system, use its key from the dashboard address (`shop` in `/p/shop/overview`) as the report's project key, with a hyphen for any dot. Its runs then join that project's row. Upper and lower case do not matter. Under any other key it gets a row of its own.
 
-## Compare runs
+## Read the page
 
-Choose **Machine** → **Studio** and press **Filter** for both systems.
-**Clear filters**, then choose **System** → **windows** for both machines.
-Add **Project** → **shop-win** and **Machine** → **Café Nord** for just
-the second Windows machine. Identical run and attempt IDs stay separate.
+**Running now** comes first. It holds only runs that a current report says are running, pending, queued or paused. The counter in the top bar shows the same runs, with paused ones counted apart, and leads to this list.
 
-Rows sort by event time, newest first. **Observed (UTC)** tells you when
-the exporter checked status. The visible page refreshes every 15 seconds.
-Only observations up to 60 seconds old can show current activity.
-**Unknown** means activity could not be confirmed. A journal warning
-means the exporter skipped damaged entries. Missing attempts show their
-last seen status as stale.
+**Earlier runs** holds all the others, newest first, 25 on a page with **Previous** and **Next**.
 
-If a report disappears, is invalid, comes from the future or goes backwards
-in time, the source shows as unavailable. Its rows remain stale until a
-newer valid observation includes them. History lasts only while this
-dashboard process runs.
+Each row gives the task, project, workflow, state, time and system. A column that would say the same in every row is left out, and the machine's nickname appears only when several machines report. `No result` means the run started but no result was recorded. `Not started` means its start failed.
+
+- Select the workflow to open the run. This works when the run was made in a project this dashboard shows, whatever key its report uses.
+- Select the task to open it. This also works for a project shown here under the same name as in the report.
+- A row in plain text belongs to a project this dashboard does not show. Open it on its own system.
+
+## Find a run
+
+Open **Find a task or filter the runs**. Type a task number, such as `DH-12` or just `12`, and press **Filter**. Or choose a state, project, system or machine. Only choices that occur in the reports are offered. **Failed** covers blocked and failed runs and failed starts. **Clear filters** shows everything again.
+
+## When a report is old or missing
+
+A report counts as current for three minutes. After that, a line above the lists names the project, its system and the age of the report. A missing or unreadable report is named the same way. Its unfinished runs then read `Last seen running` under Earlier runs and are not counted.
+
+1. On the system named in the line, check that the job that writes the report still runs.
+2. Check that the file is where `sources.json` says it is.
+3. Wait for the next report. The page updates every 15 seconds and the line goes away by itself.
+
+A report whose time lies in the future or before the last one is treated as unusable too. Earlier runs that have left the newest 100 of a report stay on the page only while this dashboard runs.
+
+Two quiet lines can stand below the lists. One says that damaged entries were skipped in a project's run history. Open that project's **Workflows**: without a note there, nothing needs doing. The other names a project of this dashboard whose runs no connected report holds. Add its report to `sources.json` to see them here.

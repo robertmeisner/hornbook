@@ -14,6 +14,7 @@ import { configEnv, git as routeGit } from '../components/backlog/lib/ledger.mjs
 import { heldLock, heldLockRefusal, NET_RETRY_MS, pause } from '../components/backlog/lib/ref-lock.mjs';
 import { originRoute, pushWorkflowRefs, workflowPushRoute } from '../components/backlog/lib/remotes.mjs';
 import { runTimed } from '../components/backlog/lib/process-tree.mjs';
+import { NO_CHECK_FINISHED } from '../components/backlog/lib/no-checks.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { actorOf, archonJson, checksKey, fetchBranch, gone, integrationFix, NEVER_STARTED_MS, routeId, runHomeFor, runRoute, taskScript, verifyRun, withRunHome } from './archon.mjs';
 import { withArchonHome } from './archon-home.mjs';
@@ -26,6 +27,8 @@ import { exists, git, markTempOwner, readJson, replaceFile, run, sha256, writeJs
 import { loadSensitiveOf, rerunAlone, soloRun } from './rerun-alone.mjs';
 import { inherited, withConfigEntry, withLongPaths } from './git-longpaths.mjs';
 import { landingPrivacy } from './landing-privacy.mjs';
+import { lateNumber, sequencesAt } from './lane-numbers.mjs';
+import { checkSays, landingSteps } from './check-fault.mjs';
 
 export const INTEGRATE = 'hornbook-integrate';
 
@@ -195,7 +198,7 @@ export function protectedTarget(project, commit, branch, id, remote = 'origin') 
   }
   const plain = (b) => (b.startsWith('refs/heads/') ? b.slice(11) : b);
   if (!list.some((b) => plain(b) === plain(branch))) return { ok: true };
-  return { ok: false, reason: `${branch} is declared protected by integration.protected in ${shown.name} at ${remote}'s ${branch}, so only a reviewed pull request changes it and a push of ${id}'s finished work would be refused after the paid steps. Integrate on another branch and land through a pull request: hb promote <task>... --to ${branch} (see "Landing on a protected branch" in docs/guide.md). ${integrationFix(id)}` };
+  return { ok: false, reason: `${branch} is declared protected by integration.protected in ${shown.name} at ${remote}'s ${branch}, so only a reviewed pull request changes it and a push of ${id}'s finished work would be refused after the paid steps. Integrate on another branch and land through a pull request: hb promote <task>... --to ${branch} (see hb guide landing#landing-on-a-protected-branch). ${integrationFix(id)}` };
 }
 
 // The task facts a launch pins and a finish requires unchanged.
@@ -300,7 +303,7 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     const checks = checksOf(project, release);
     const checkSetup = setupOf(project, release);
     if (!validSetup(checkSetup)) throw new Refusal('no-checks', `release ${release} has malformed checkSetup`);
-    if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks; the host has nothing to re-run before it updates ${integration}`);
+    if (!Object.keys(checks).length) throw new Refusal('no-checks', `release ${release} configures no checks, so the host has nothing to re-run before it updates ${integration}; ${NO_CHECK_FINISHED}`);
     const suffix = mergeSuffix(project, target);
     if (!suffix.ok) throw new Refusal('bad-merge-suffix', suffix.reason);
     const guarded = protectedTarget(project, target, integration, task, route.alias);
@@ -310,6 +313,9 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     let carried = [];
     try { carried = freshRead(project, ['integration-check', task, '--base', target, '--head', d.reviewedHead, '--json'], throwRefusal).carried ?? []; } catch { /* asked again at the finish */ }
     if (carried.length) throw new Refusal('range-differs', `${task} cannot land yet: ${carried.map((c) => c.reason).join('; ')}`);
+    // Only the lane can give a new file the next number, so a number that comes too late is refused here (DH-2869).
+    const late = lateNumber(project, sequencesAt(project, show.ledger), target, d.reviewedHead);
+    if (late) throw new Refusal('range-differs', `${task} cannot land alone: it adds ${late.file}, and ${integration} already holds ${late.last} in ${late.folder}; hb lane prep ${task} gives the new file the next number, and the changed merge then needs an independent recheck`);
     if (preflight) return null;
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {
@@ -788,7 +794,7 @@ export function keptRecord(project, run, c, { command, candidate, execution }) {
 // The release's checks, run by the host in a fresh detached worktree at the candidate.
 function hostChecks(project, at, candidate) {
   const { j } = at;
-  if (!Object.keys(j.checks).length) refuse('no-checks', `release ${j.release} configures no checks`, at);
+  if (!Object.keys(j.checks).length) refuse('no-checks', `release ${j.release} configures no checks; ${NO_CHECK_FINISHED}`, at);
   if (JSON.stringify(checksOf(project, j.release)) !== JSON.stringify(j.checks)) refuse('checks-altered', `the checks of release ${j.release} differ from the ones pinned at launch`, at);
   if (JSON.stringify(setupOf(project, j.release)) !== JSON.stringify(j.checkSetup ?? null)) refuse('checks-altered', `the check setup of release ${j.release} differs from the one pinned at launch`, at);
   const execution = checkExecution(project, j.release);
@@ -976,12 +982,17 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     const progress = (phase, extra = {}) => { Object.assign(j, extra, { phase: PHASES.indexOf(phase) < PHASES.indexOf(from) ? from : phase, refusal: null, at: now() }); writeJsonAtomic(at.file, j); };
     const tipNow = () => targetTip(project, j.integration, route);
     const remote = route.alias;
+    const movedFrom = (tip) => fail('target-moved', `${remote}'s ${j.integration} is at ${tip ?? 'none'}, not the pinned ${j.target}`);
     progress('prepared', { candidate, evidence });
     // The ledger's range check comes before the checks (DH-697), so a candidate that needs a recheck is refused, by
     // name, before the suite is spent on it. Only a task still at VERIFY with the pinned reviewed head and baseline is
     // refused here; a changed task keeps the refusal the pins below give it. The same check runs again below, on the
     // ledger the update fences.
     if (!PUSHED.includes(from)) {
+      // DH-2875: a target that moved, as a repair of a red main moves it, ends this attempt before a check runs on the old
+      // state. A target that equals the candidate, or cannot be read, keeps its handling below.
+      const tip = tipNow();
+      if (tip && tip !== j.target && tip !== candidate) movedFrom(tip);
       const early = freshRead(project, ['integration-check', j.task, '--base', j.target, '--head', candidate, '--json'], fail);
       if (!early.ok && early.stage === 'VERIFY' && early.reviewedHead === j.reviewedHead && early.batchBaseline === j.batchBaseline) fail('range-differs', early.problems.join('; '));
     }
@@ -995,7 +1006,16 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
     progress('checked', { hostChecks: checks });
     const failed = checks.filter((c) => c.exitCode !== 0);
     const onTarget = (c) => (c.targetFailure ? `; ${c.targetFailure.id} also fails alone on ${j.integration} at ${c.targetFailure.target.slice(0, 12)}, so the target needs the fix` : '');
-    if (failed.length) fail('check-failed', checkFailedMessage(failed, onTarget));
+    if (failed.length) {
+      const said = checkFailedMessage(failed, onTarget);
+      mark('check-failed', said, at);
+      // DH-2875: what the check said and the next step are printed, not recorded: the journal keeps the refusal alone. The
+      // claimant decides only the form of the steps, so a ledger that cannot be read now gives them by hand.
+      let claimant = null;
+      try { claimant = taskScript(project, ['show', j.task, '--json']).derived.claim?.actor?.id ?? null; } catch { /* by hand */ }
+      const steps = landingSteps({ ...j, run: runId, claimant, onTarget: failed.every((c) => c.targetFailure) });
+      throw new Refusal('check-failed', `${said}${checkSays(failed.map((c) => ({ name: c.name, log: c.output })), project)}; next: ${steps}`, at.file);
+    }
     // The pins, inside the lock, immediately before the update.
     if (readActive(project).release !== j.release) fail('release-changed', `the active release changed to ${readActive(project).release} during the checks`);
     const pushedBefore = PUSHED.includes(from);
@@ -1005,7 +1025,7 @@ export function finishIntegrate(project, runId, actor, { reconcile = false } = {
       if (!pushedHere(j, runId, candidate)) fail('ambiguous-update', `${j.integration} is recorded at ${from} without this run's intent and push proof; check ${remote}'s ${j.integration} before any further step`);
       if (!tip || !(tip === candidate || isAncestor(project, candidate, tip))) fail('not-contained', `${remote}'s ${j.integration} at ${tip ?? 'none'} does not contain the pushed candidate ${candidate}`);
     } else if (tip !== j.target) {
-      if (tip !== candidate) fail('target-moved', `${remote}'s ${j.integration} is at ${tip ?? 'none'}, not the pinned ${j.target}`);
+      if (tip !== candidate) movedFrom(tip);
       if (from !== 'intent') fail('ambiguous-update', `${remote}'s ${j.integration} already equals the candidate, but this run recorded no intent; nothing in this run updated it`);
       if (!reconcile) fail('ambiguous-update', `${remote}'s ${j.integration} already equals the candidate but this run has no proof it pushed it; check, then run hb run --check ${runId} --as ${j.actor} --reconcile`);
       window = true;

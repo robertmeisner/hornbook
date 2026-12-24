@@ -16,6 +16,7 @@ import { GUIDE_DIR, guideBody } from './guide.mjs';
 import { git, run, sha256, storeDir, writeJsonAtomic } from './util.mjs';
 import { showState, STATE_DIRS, stateRel, manifestName, OLD_WORKFLOW_LAYOUT, WORKFLOW_LAYOUT, workflowLayout, workflowMigration } from './names.mjs';
 import { releasePath, sharedUpdate } from './project.mjs';
+import { ownCheckout, sourceCheckout } from './source-release.mjs';
 
 // The project's identity for marks and the pseudo-session: its git common dir, the same for every worktree.
 export const projectKey = (project) => path.resolve(commonDir(project) ?? project);
@@ -26,8 +27,10 @@ export const projectKey = (project) => path.resolve(commonDir(project) ?? projec
 // validate look at release folders an update brings (build, validate, activate is the update by hand); neither writes
 // the project.
 const WAY_OUT = new Set(['apply', 'upgrade', 'release', 'install', 'activate', 'rollback', 'build', 'validate', 'diff', 'sync', 'doctor', 'changes', 'help', 'version', 'projects', 'suggestions', 'start']);
-// Those of them that make a release of the hb that runs.
+// Those of them that make a release of the hb that runs. In an hb source checkout another hb writes nothing anyway: there
+// the command itself refuses and names the checkout's own hb (refuseShared).
 const MAKES_RELEASE = new Set(['build', 'apply', 'upgrade', 'release']);
+const makesRelease = (project, cmd, opts) => MAKES_RELEASE.has(cmd) && !opts.help && !opts.version && (!sourceCheckout(project) || ownCheckout(project));
 // hb run forms that act on a run that exists: finishing or cancelling a run is what unblocks an update, and a run
 // finishes on the release it started on.
 const RUN_FLAGS = ['wait', 'check', 'cancel', 'resume', 'adopt', 'recover-launch', 'retire'];
@@ -188,7 +191,7 @@ export function releaseGate({ project, active, cmd, args = [], opts = {}, me, en
   if (out && cmd === 'start' && agent()) return out;
   const order = releaseOrder(me, active);
   // With an older hb the commands that make a release are no way out: they would put its old version over the newer one.
-  if (out && order !== 'newer' && !(order === 'older' && MAKES_RELEASE.has(cmd) && !opts.help && !opts.version)) return out;
+  if (out && order !== 'newer' && !(order === 'older' && makesRelease(project, cmd, opts))) return out;
   if (order === 'same') return { state: 'current', lines: [] };
   const rel = active.release;
   if (order === 'unknown') {

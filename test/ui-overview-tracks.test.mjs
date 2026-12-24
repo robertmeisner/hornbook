@@ -1,17 +1,22 @@
 // DH-1779: the Overview's Running now shows all work in motion: each run's steps as a track under its row, a run with no
 // task titled by its workflow's about, and the open lane as its own row. The view is called in-process on a fixture
 // project folder (installed definitions and lane state files) over a fake run list and, where a step graph is drawn, a
-// fake console answering in-process; the page clock is fixed. No server, network, git, task script or Archon.
+// fake console answering in-process; the page clock is fixed. DH-2876: a run no console draws takes its finished and
+// skipped steps from a background reading, here a fake one; one case goes through the page server. No network or Archon.
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 import { TEST_TMP } from './temp-root.mjs';
-import { MIN, T0, eventsFor, runObject } from './ui-workflow-helpers.mjs';
+import { setup, snapshot } from './backlog-helpers.mjs';
+import { install, optionsFor, output, readAt, readyUrl, startUi } from './ui-page-helpers.mjs';
+import { MIN, T0, box, eventsFor, runObject, writeJournal } from './ui-workflow-helpers.mjs';
 import { statePath } from '../src/names.mjs';
 import { parseDefinition } from '../src/workflow-definitions.mjs';
 import { OVERVIEW_VIEW } from '../src/ui-overview.mjs';
+import * as runState from '../src/ui-run-state.mjs';
 
 // DH-1937: an unread step's state in plain words; the old console wording leaves the page.
 const UNREAD = "state not shown here; the run's page shows it";
@@ -23,6 +28,9 @@ let n = 0;
 // A workflow file with steps `ids`, each a script step, described by its `# hb:about` line in `abouts` (id → sentence).
 const yaml = (name, ids, abouts = {}) => `name: ${name}\nnodes:\n${ids.map((id) => `  - id: ${id}\n${abouts[id] ? `    # hb:about ${abouts[id]}\n` : ''}    bash: |\n      true\n`).join('')}`;
 const ABOUTS = { prepare: 'Gets the work ready.', implement: 'Builds the change the task asks for.' };
+
+// DH-2876: a workflow file of `steps` ([id, kind]), kind `bash` (a script), `prompt` (an AI step) or `approval` (a person).
+const mixed = (name, steps) => `name: ${name}\nnodes:\n${steps.map(([id, kind]) => `  - id: ${id}\n    ${kind}:${kind === 'approval' ? '\n      message: go on?' : ' |\n      do it'}\n`).join('')}`;
 
 // A project folder of its own with installed definitions (name → yaml text), an open lane state (an object, or raw text).
 function fixture({ definitions = {}, lane = null } = {}) {
@@ -57,9 +65,10 @@ function console_(dir, runs, definitions) {
 }
 
 // Renders `/overview` for the project in `dir`: `list` is Archon's run list, `console` a fake console's fetch.
-function render(dir, { list = [], fetchImpl = null } = {}) {
+// `stepStates` stands in for the background reading of a run's step states.
+function render(dir, { list = [], fetchImpl = null, stepStates } = {}) {
   const project = { key: 'shop', name: 'shop', ledger: 'abc', needsYou: [], done: [], dir };
-  const ctx = { now: T0 + 10 * MIN, ownRuns: async () => ({ runs: list }), ...(fetchImpl ? { consoleUrl: 'http://console.test', fetchImpl } : {}) };
+  const ctx = { now: T0 + 10 * MIN, ownRuns: async () => ({ runs: list }), ...(stepStates && { stepStates }), ...(fetchImpl ? { consoleUrl: 'http://console.test', fetchImpl } : {}) };
   const read = async (p, args) => (args?.[0] === 'history' ? { history: [] } : { tasks: [{ id: 'DH-1', title: 'Task 1' }] });
   return OVERVIEW_VIEW.route({ project, parts: ['overview'], query: new URLSearchParams(), ctx, projects: [project], read, metrics: async () => { throw new Error('no metrics read expected'); } });
 }
@@ -230,4 +239,144 @@ test('the active model belongs to the row once, leaving the track free of labels
   const body = running(await render(dir, { fetchImpl: console_(dir, [{ run, events }], []) }));
   assert.match(rowOf(body, `run:shop:${ID(1)}`), /implement · astra-resolved, requested astra, assigned low/);
   assert.doesNotMatch(rowOf(body, `track:shop:${ID(1)}`), /astra|assigned/);
+});
+
+// DH-2876: from here on, a run no console draws. `shortOf` is the one line a phone shows in place of the signs.
+const shortOf = (track) => /<span class="ov-steps-short">([^<]*)<\/span>/.exec(track)?.[1] ?? null;
+const FLOW = [['prepare', 'bash'], ['plan', 'prompt'], ['implement', 'prompt'], ['check', 'bash'], ['audit', 'prompt'], ['review', 'prompt'], ['finish', 'prompt']];
+const FLOW_DIR = () => fixture({ definitions: { 'hornbook-task': mixed('hornbook-task', FLOW) } });
+
+test('a run no console draws shows its finished steps finished and its skipped steps skipped, and a phone one short line', async () => {
+  const dir = FLOW_DIR();
+  const asked = [];
+  const stepStates = (project, id) => { asked.push([project.key, id]); return { prepare: 'completed', plan: 'completed', implement: 'completed', check: 'completed', audit: 'skipped', review: 'running', finish: 'later-word' }; };
+  const track = rowOf(running(await render(dir, { list: [listed(ID(1), 'hornbook-task', 'running', 'review')], stepStates })), `track:shop:${ID(1)}`);
+  assert.deepEqual(steps(track).map((s) => [s.name, s.sign]), [['prepare', 'done'], ['plan', 'done'], ['implement', 'done'], ['check', 'done'], ['audit', 'skipped'], ['review', 'running'], ['finish', 'not-yet']]);
+  assert.deepEqual(bubbles(track).map((b) => b.lines[2]).slice(3), ['State: done', 'State: skipped', 'State: running now', `${UNREAD[0].toUpperCase()}${UNREAD.slice(1)}`], 'a state this page does not know stays faded, never guessed');
+  assert.deepEqual(asked, [['shop', ID(1)]], 'the run is asked for once');
+  assert.equal(shortOf(track), 'Step 4 of 5', 'the scripts that prepare and check are not counted');
+  assert.match(OVERVIEW_VIEW.style, /^\.ov-steps-short\{display:none\}$/m, 'a wide window shows the signs alone');
+  assert.match(OVERVIEW_VIEW.style, /^@media \(max-width:760px\)\{\.ov-steps\{display:none\}\.ov-steps-short\{display:inline\}/m, 'a phone the line alone');
+});
+
+test('the run list says what runs now: a reading that lags never shows an older step as running', async () => {
+  const at = async (states, step, status = 'running') => steps(rowOf(running(await render(FLOW_DIR(), { list: [listed(ID(1), 'hornbook-task', status, step)], stepStates: () => states })), `track:shop:${ID(1)}`)).map((s) => s.sign);
+  const lagging = { prepare: 'completed', plan: 'completed', implement: 'running' };
+  assert.deepEqual(await at(lagging, 'review'), ['done', 'done', 'not-yet', 'not-yet', 'not-yet', 'running', 'not-yet'], 'implement ended since: unknown, not running');
+  assert.deepEqual(await at({ ...lagging, implement: 'completed', check: 'running' }, 'implement'), ['done', 'done', 'done', 'running', 'not-yet', 'not-yet', 'not-yet'], 'the reading is the newer one here');
+  assert.deepEqual(await at(lagging, 'implement', 'paused'), ['done', 'done', 'paused', 'not-yet', 'not-yet', 'not-yet', 'not-yet'], 'a paused run\'s step waits');
+});
+
+test('the short line counts the steps a person knows: rounds once they start, several at once, and no line for an unknown step', async () => {
+  const rounds = mixed('hornbook-task', [['prepare', 'bash'], ['implement', 'prompt'], ['answer', 'approval'], ['verify', 'bash'], ['review-r1', 'prompt'], ['audit-r1', 'prompt'], ['save-r1', 'bash'], ['fix-r1', 'prompt'], ['review-r2', 'prompt'], ['audit-r2', 'prompt'], ['fix-r2', 'prompt'], ['close', 'bash']]);
+  const dir = fixture({ definitions: { 'hornbook-task': rounds, scripts: yaml('scripts', ['prepare', 'merge', 'check']) } });
+  const line = async (step, states, extra = {}, workflow = 'hornbook-task') => shortOf(rowOf(running(await render(dir, { list: [listed(ID(1), workflow, 'running', step, extra)].map((r) => ({ ...r, ...extra })), stepStates: () => states })), `track:shop:${ID(1)}`));
+  const built = { prepare: 'completed', implement: 'completed', answer: 'skipped', verify: 'completed' };
+  const one = { ...built, 'review-r1': 'completed', 'audit-r1': 'completed', 'save-r1': 'completed', 'fix-r1': 'completed' };
+  assert.equal(await line('implement', { prepare: 'completed' }), 'Step 1 of 2', 'no round has started');
+  assert.equal(await line('verify', built), 'Step 2 of 2', 'a script still belongs to the last counted step before it');
+  assert.equal(await line('review-r1', built), 'Step 3 of 5', 'the first round started');
+  assert.equal(await line(null, one, { active_nodes: ['review-r2', 'audit-r2'] }), 'Steps 6 and 7 of 8', 'two steps at once');
+  assert.equal(await line('close', { ...one, 'review-r2': 'skipped', 'audit-r2': 'pending' }), 'Step 5 of 5', 'the second round never started, and the total stays');
+  assert.equal(await line('close', null), null, 'before the reading nobody knows how many rounds there were');
+  assert.equal(await line('review-r1', null), 'Step 3 of 5', 'but nothing before this step is a later round');
+  assert.equal(await line('prepare', null), null, 'nothing a person knows has begun');
+  assert.equal(await line('brand-new', built), null, 'a step the definition does not hold has no number');
+  assert.equal(await line(null, built), null, 'nor has a run that names no step');
+  assert.equal(await line('merge', null, {}, 'scripts'), 'Step 2 of 3', 'a workflow of scripts alone counts them');
+});
+
+test('only the newest five runs of a project are read, and a run a console draws needs no reading', async () => {
+  const dir = FLOW_DIR();
+  const list = Array.from({ length: 7 }, (_, i) => listed(ID(i + 1), 'hornbook-task', 'running', 'review', { startedAt: -i }));
+  const asked = [];
+  const stepStates = (_, id) => { asked.push(id); return null; };
+  const body = running(await render(dir, { list, stepStates }));
+  assert.deepEqual(asked, list.slice(0, 5).map((r) => r.id));
+  assert.equal(body.match(/<tr class="ov-track"/g).length, 7, 'the others keep their faded track');
+  asked.length = 0;
+  const run = runObject({ id: ID(1), workflow: 'hornbook-task', status: 'running', origin: dir, codebase: { id: 'cb1' }, startedAt: 0 });
+  await render(dir, { fetchImpl: console_(dir, [{ run, events: eventsFor({ prepare: { state: 'completed', ms: MIN }, plan: { state: 'running' } }) }], []), stepStates });
+  assert.deepEqual(asked, [], 'the console drew it');
+});
+
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+// A fake low-level reading: each call waits until the test answers it.
+function heldReads() {
+  const calls = [];
+  const read = (dir, runId, opts) => new Promise((resolve, reject) => { calls.push({ dir, runId, opts, resolve, reject }); });
+  return { calls, read, answer: async (i, states) => { calls[i].resolve({ id: calls[i].runId, nodes: Object.entries(states).map(([nodeId, state]) => ({ nodeId, state })) }); await settle(); } };
+}
+
+test('a reading that never answers does not hold the page: at most two at once, never a second one for the same run', async () => {
+  assert.equal(typeof runState.stepStatesReader, 'function', 'the Overview has a reader of its own');
+  const dir = FLOW_DIR();
+  let clock = 0;
+  const stop = new AbortController(), held = heldReads();
+  const stepStates = runState.stepStatesReader({ read: held.read, now: () => clock, signal: stop.signal });
+  const list = [1, 2, 3].map((i) => listed(ID(i), 'hornbook-task', 'running', 'review'));
+  const signs = async (n) => steps(rowOf(running(await render(dir, { list, stepStates })), `track:shop:${ID(n)}`)).map((s) => s.sign);
+  assert.deepEqual(await signs(1), ['not-yet', 'not-yet', 'not-yet', 'not-yet', 'not-yet', 'running', 'not-yet'], 'the page is drawn at once, the unread steps faded');
+  clock += 60000;
+  await signs(1);
+  assert.deepEqual(held.calls.map((c) => [c.dir, c.runId]), [[dir, ID(1)], [dir, ID(2)]], 'two readings run, and an open one is never asked again');
+  assert.equal(held.calls[0].opts.signal, stop.signal, 'a reading takes the page\'s stop signal');
+  await held.answer(0, { prepare: 'completed', plan: 'completed' });
+  assert.equal(held.calls[2].runId, ID(3), 'the third run\'s reading starts once one has ended');
+  assert.deepEqual((await signs(1)).slice(0, 3), ['done', 'done', 'not-yet'], 'a later page shows what the reading said');
+  assert.equal(held.calls.length, 3, 'an answer serves for 15 seconds');
+  clock += 15000;
+  held.calls[1].reject(new Error('archon exited 1'));
+  await settle();
+  await signs(1);
+  assert.equal(held.calls[3].runId, ID(1), 'then the run is read again');
+  held.calls[3].reject(new Error('archon exited 1'));
+  await settle();
+  assert.deepEqual((await signs(1)).slice(0, 2), ['done', 'done'], 'a failed reading keeps what was known');
+  // The page stops: nothing new starts, and the open reading is waited for.
+  const before = held.calls.length;
+  stop.abort();
+  clock += 60000;
+  await signs(1);
+  assert.equal(held.calls.length, before, 'a stopped page starts no reading');
+  let ended = false;
+  const settled = stepStates.settled().then(() => { ended = true; });
+  await settle();
+  assert.equal(ended, false, 'the open reading is still waited for');
+  for (const c of held.calls) c.reject(new Error('the page stopped'));
+  await settled;
+});
+
+test('an answer that names another run says nothing about this one', async () => {
+  assert.equal(typeof runState.stepStatesReader, 'function');
+  const stepStates = runState.stepStatesReader({ read: async () => ({ id: ID(9), nodes: [{ nodeId: 'plan', state: 'completed' }] }), now: () => 0 });
+  assert.equal(stepStates({ dir: '/x' }, ID(1)), null);
+  await stepStates.settled();
+  assert.equal(stepStates({ dir: '/x' }, ID(1)), null);
+});
+
+test('the page server answers the Overview while the reading runs, shows the steps afterwards, and ends the reading when it stops', async (t) => {
+  const dir = install(snapshot('ui-overview-tracks', () => setup(1)));
+  const file = path.join(dir, '.archon', 'workflows', 'hornbook', 'hornbook-task', 'hornbook-task.yaml');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, mixed('hornbook-task', FLOW));
+  const b = box('tracks-page');
+  writeJournal(dir, b, [{ run: ID(1), task: 'DH-1' }]);
+  const held = heldReads();
+  let clock = T0;
+  const run = { ...runObject({ id: ID(1), workflow: 'hornbook-task', status: 'running', origin: fs.realpathSync(dir), codebase: { id: 'cb1' }, startedAt: 0 }), current_step_name: 'review' };
+  const signals = new EventEmitter(), out = output();
+  const runRead = (d, id, opts) => { opts.signal.addEventListener('abort', () => held.calls.at(-1).reject(new Error('stopped'))); return held.read(d, id, opts); };
+  const done = startUi(t, [dir], optionsFor(b, out, { signals, extra: { now: () => new Date(clock), runList: async () => ({ runs: [run] }), runRead } }));
+  const url = new URL('/overview', await readyUrl(out)).toString();
+  const signs = async () => steps(rowOf(running(await readAt(url)), `track:project:${ID(1)}`) ?? rowOf(running(await readAt(url)), `track:[^:"]*:${ID(1)}`)).map((s) => s.sign);
+  assert.equal((await signs())[1], 'not-yet', 'the page came while the reading was open');
+  assert.equal(held.calls.length, 1);
+  await held.answer(0, { prepare: 'completed', plan: 'completed' });
+  assert.equal((await signs())[1], 'done');
+  clock += 20000;
+  await signs();
+  assert.equal(held.calls.length, 2, 'one more reading is open');
+  signals.emit('SIGINT');
+  assert.equal(await done, 0, 'the page stops with the reading');
 });

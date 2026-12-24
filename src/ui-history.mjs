@@ -70,12 +70,14 @@ const SAYS = {
   delegation: 'Role lent to an agent', appointment: 'Coordinator appointed', 'role-change': 'Roles changed',
   handover: 'Handed over to another agent', 'handover-summary': 'Handed over to another agent',
   'dependency-override': 'Allowed to start before a task it depends on', migrated: 'Taken over from an older backlog',
-  'fast-lane': 'Put on the fast lane', 'fast-lane-diff': 'Change confirmed small enough for the fast lane',
+  'fast-lane': 'Fast lane chosen or declined', 'fast-lane-diff': 'Change confirmed small enough for the fast lane',
   'path-change': 'Planned files changed', interpretation: 'Meaning of the task settled', close: 'Closed', reopen: 'Reopened',
   fixes: 'Repairs a defect of another task', answer: "A reviewer's question answered", landing: 'Later arrival on another branch',
   'groom-hold': 'Hold on refinement set or lifted', 'start-hold': 'Hold on the start set or lifted', evidence: 'Evidence kept',
   redaction: 'Private details removed from the records',
 };
+// The same record type holds the choice of the lane and its reversal; an older task script does not say which it was.
+const LANE = { observable: 'Put on the fast lane', full: 'Full route chosen' };
 const GOAL = { yes: 'Serves the goal', partly: 'Serves the goal in part', no: 'Does not serve the goal' };
 // The run a build's record names, by its session.
 const sessionOf = (r) => (r.type === 'run' && /^[0-9a-f-]{32,36}$/i.test(r.actor?.session ?? '') ? r.actor.session : null);
@@ -88,7 +90,7 @@ function plainOf(r, project) {
     const said = `Build ${esc(r.outcome ?? 'ended')}`, id = sessionOf(r);
     return type(id && project ? `<a href="${esc(runHref({ key: project }, id))}">${said}</a>` : said);
   }
-  const says = r.type === 'goal-fit' ? GOAL[r.outcome] : Object.hasOwn(SAYS, r.type) ? SAYS[r.type] : null;
+  const says = r.type === 'goal-fit' ? GOAL[r.outcome] : r.type === 'fast-lane' && LANE[r.attestation] ? LANE[r.attestation] : Object.hasOwn(SAYS, r.type) ? SAYS[r.type] : null;
   return says ? type(says) : `${type(esc(r.type))}${r.outcome ? ` <span class="outcome">${esc(r.outcome)}</span>` : ''}`;
 }
 
@@ -115,7 +117,7 @@ function entry(rows, now, project) {
 }
 
 // Whether two rows of people or agents say the same; the one entry they share then counts them.
-const same = (a, b) => ['type', 'outcome', 'reason', 'returnTo', 'finished'].every((k) => (a[k] ?? null) === (b[k] ?? null)) && a.actor?.id === b.actor?.id && sessionOf(a) === sessionOf(b);
+const same = (a, b) => ['type', 'outcome', 'reason', 'returnTo', 'finished', 'attestation'].every((k) => (a[k] ?? null) === (b[k] ?? null)) && a.actor?.id === b.actor?.id && sessionOf(a) === sessionOf(b);
 
 // rows: the history rows in the order they were written; now: the current time in ms; project: its key, for the links
 // to its runs. Returns the card's inner HTML.

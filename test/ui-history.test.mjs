@@ -154,7 +154,7 @@ test('DH-2898: each kind of record hb writes has words of its own, and a build l
     heartbeat: 'Still at work', resume: 'Resumed', release: 'Claim ended', delegation: 'Role lent to an agent', appointment: 'Coordinator appointed',
     handover: 'Handed over to another agent', 'handover-summary': 'Handed over to another agent',
     'dependency-override': 'Allowed to start before a task it depends on', migrated: 'Taken over from an older backlog',
-    'fast-lane': 'Put on the fast lane', 'fast-lane-diff': 'Change confirmed small enough for the fast lane',
+    'fast-lane': 'Fast lane chosen or declined', 'fast-lane-diff': 'Change confirmed small enough for the fast lane',
     'path-change': 'Planned files changed', 'role-change': 'Roles changed', interpretation: 'Meaning of the task settled',
     close: 'Closed', reopen: 'Reopened', fixes: 'Repairs a defect of another task', answer: "A reviewer's question answered",
     landing: 'Later arrival on another branch', 'groom-hold': 'Hold on refinement set or lifted', 'start-hold': 'Hold on the start set or lifted',
@@ -173,4 +173,11 @@ test('DH-2898: each kind of record hb writes has words of its own, and a build l
   for (const outcome of ['passed', 'blocked']) assert.ok(one(build(outcome, RUN1)).html.includes(`<a href="/p/shop/workflows/run/${RUN1}">Build ${outcome}</a>`), one(build(outcome, RUN1)).html);
   assert.doesNotMatch(one(build('passed', 'unknown')).html, /<a /, 'a record that names no run links none');
   assert.equal(lines([build('blocked', RUN1), build('blocked', RUN2)]).entries.length, 2, 'two builds are two entries, each with its link');
+});
+
+// One record type holds both the choice of the fast lane and its reversal; an older task script does not say which it was.
+test('DH-2898: the choice of the fast lane and the way back to the full route read apart and never as one entry', () => {
+  const lane = (attestation) => ({ ...row('fast-lane', 'claude:coord'), attestation });
+  const { entries } = lines([lane('observable'), lane('full'), lane('full'), row('fast-lane', 'claude:coord')]);
+  assert.deepEqual(entries.map((e) => e.text.split(' claude:coord')[0]), ['Put on the fast lane', 'Full route chosen × 2', 'Fast lane chosen or declined']);
 });

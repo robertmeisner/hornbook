@@ -1,10 +1,11 @@
-// DH-1231: the read-only Setup view of hb ui. DH-1752: it shows the selected project's harness setup in eight parts:
+// DH-1231: the read-only Setup view of hb ui. DH-2883: its first line says whether anything needs repair and lists each
+// thing once (src/ui-setup-repairs.mjs). DH-1752: it shows the selected project's harness setup in eight parts:
 // how your work runs (one line per job, src/ui-setup-jobs.mjs); accounts and keys; models; run profiles; the active
 // release and its builder; the release record's components with the doctor state; settings; and the roles and
 // delegations in force. It reads only local sources, once per page start: `hb doctor --json`, the release record and its
 // provider-profiles.json, the run journal, the manifest, the ledger's hb.json at the pinned revision and the task
 // script's `start --json` and `brief --json`. Every field it shows is picked by name from those sources, so a
-// credential value never reaches the page: a key is named present or missing, never shown. A source that cannot be read
+// credential value never reaches the page: a key is named present or not set, never shown. A source that cannot be read
 // is named with its reason. DH-1834: each part links its manual section; one fold after the parts names each part's
 // sources and links the guide sections that explain it, at the commit the page pinned.
 // DH-1370: the view does not wait for `hb doctor`: each doctor place says it is being computed and the page refreshes
@@ -33,7 +34,8 @@ import { errorView } from './ui-backlog.mjs';
 import { badge, chip, dateText, escapeHtml as esc, howLink } from './ui-components.mjs';
 import { addressOf, firstSentence, headingIds, slug } from './ui-documents.mjs';
 import { spawnScript, verifyScript } from './ui-reads.mjs';
-import { howWorkRuns, pickOf, readiness } from './ui-setup-jobs.mjs';
+import { howWorkRuns, needOf, pickOf, readiness, routeNeed } from './ui-setup-jobs.mjs';
+import { faultsOf, repairsOf, verdictOf } from './ui-setup-repairs.mjs';
 import { skillDescription } from './skill-condition.mjs';
 import { waitingFor } from './ui-shell.mjs';
 import { readJson, writeJsonAtomic } from './util.mjs';
@@ -136,21 +138,29 @@ async function attempt(label, read) {
   try { return { label, value: await read() }; } catch (e) { return { label, problem: oneLine(e) }; }
 }
 
-const DOCTOR = 'hb doctor --json';
+const DOCTOR_NAME = 'hb doctor';
+const DOCTOR = `${DOCTOR_NAME} --json`;
 const START = 'the task script start --json';
 const BRIEF = 'the task script brief --json';
 
 // Only the doctor fields the parts read, each a plain value, so neither the page nor the stored file holds anything
-// else doctor reports (its warnings or environment, for example).
+// else doctor reports (its environment, for example). DH-2883: of the warnings it holds the number and the names of the
+// faults src/ui-setup-repairs.mjs knows, never a text; of the changed files the number. A stored result goes through here
+// again, so each field also reads its own reduced form.
 const prim = (v) => (['string', 'number', 'boolean'].includes(typeof v) ? v : undefined);
 const pick = (o, keys) => Object.fromEntries(keys.map((k) => [k, prim(obj(o)[k])]));
 const ROUTE_FIELDS = ['provider', 'mode', 'reference', 'vendor', 'state', 'detail', 'reset'];
-// DH-1562: a stored result of the earlier shape kept routes without their state, so it is read again.
-const currentShape = (result) => list(obj(obj(result).profiles).profiles).every((p) => list(obj(p).routes).every((r) => typeof obj(r).state === 'string'));
+// DH-1562: a stored result of the earlier shape kept routes without their state, and DH-2883 no next steps, so it is read again.
+const currentShape = (result) => Array.isArray(obj(result).nextSteps) && typeof result.warnings === 'number' && list(obj(obj(result).profiles).profiles).every((p) => list(obj(p).routes).every((r) => typeof obj(r).state === 'string'));
 function doctorFields(report) {
   const d = obj(report), q = obj(d.quota), p = obj(d.profiles);
   return {
-    ...pick(d, ['previous']), versions: pick(d.versions, ['hb', 'order', 'note']),
+    ...pick(d, ['previous']), versions: pick(d.versions, ['hb', 'order', 'note', 'merge']),
+    ...(Array.isArray(d.nextSteps) && { nextSteps: d.nextSteps.map((s) => pick(s, ['id', 'what', 'actor', 'step'])).filter((s) => plain(s.id) && plain(s.what) && plain(s.step)) }),
+    rtk: pick(d.rtk, ['codexHook', 'hookVersion', 'pin']),
+    drift: typeof d.drift === 'number' ? d.drift : list(d.drift).length,
+    warnings: typeof d.warnings === 'number' ? d.warnings : list(d.warnings).length,
+    faults: Array.isArray(d.warnings) ? faultsOf(d.warnings) : list(d.faults).filter((id) => typeof id === 'string'),
     components: list(d.components).map((c) => pick(c, ['id', 'installed', 'active', 'authenticated'])),
     quota: { unavailable: Boolean(q.unavailable), rows: list(q.rows).map((r) => pick(r, ['account', 'unknown', 'atLimit', 'usedPercent', 'reset'])) },
     ...(d.profiles && { profiles: { ...pick(p, ['status', 'reason', 'default', 'selectable']), allowed: list(p.allowed).map(prim),
@@ -273,11 +283,18 @@ const problems = (sources) => {
 };
 const facts = (rows) => `<dl class="facts">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>`;
 // DH-1752: every cell names its column, so a narrow window shows each row as a card (the @container rule below).
-const table = (head, rows, cls = '') => `<div class="setup-table-wrap${cls ? ` ${cls}` : ''}"><table class="setup-table"><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td data-label="${esc(head[i] ?? '')}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+// DH-2883: it shows the first rows there, every row with a sign, and how many more; a table in a fold of its own is `whole`.
+const FIRST_ROWS = 5;
+const SIGNED = /class="(?:state bad|to-repair)"/;
+const table = (head, rows, { cls = '', whole = false } = {}) => `<div class="setup-table-wrap${cls ? ` ${cls}` : ''}"><table class="setup-table"><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td data-label="${esc(head[i] ?? '')}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table>${whole ? '' : moreRows(rows.slice(FIRST_ROWS).filter((r) => !r.some((c) => SIGNED.test(c))).length)}</div>`;
+const moreRows = (n) => (n ? `<details class="more-rows"><summary>${n} more row${n === 1 ? '' : 's'}</summary></details>` : '');
 const SET = 'key found';
 const NOT_SET = 'key not found';
-const TONE = { 'signed in': 'ok', present: 'ok', ready: 'ok', [SET]: 'ok', 'Pi runtime ready': 'ok', 'signed out': 'bad', 'Pi runtime unavailable': 'bad', missing: 'bad', unavailable: 'bad', [NOT_SET]: 'bad', problem: 'bad', 'older than the builder': 'bad' };
-const state = (text, title) => chip(text, `state${TONE[text] ? ` ${TONE[text]}` : ''}`, title);
+// DH-2883: a key in Accounts and keys: amber only when the project's work needs it now.
+const KEY_STATE = { present: 'present', needed: 'not set', unused: 'not set, not used', unknown: 'not set, need not known yet' };
+const TONE = { 'signed in': 'ok', present: 'ok', ready: 'ok', [SET]: 'ok', 'Pi runtime ready': 'ok', 'signed out': 'bad', 'Pi runtime unavailable': 'bad', [KEY_STATE.needed]: 'bad', unavailable: 'bad', [NOT_SET]: 'bad', problem: 'bad', 'older than the builder': 'bad' };
+// A `quiet` state is a fault nothing in use feels, so it takes no amber.
+const state = (text, title, quiet = false) => chip(text, `state${TONE[text] && !(quiet && TONE[text] === 'bad') ? ` ${TONE[text]}` : ''}`, title);
 const dash = '<span class="none">&mdash;</span>';
 const COMPUTING = 'being computed';
 const computing = `<span class="none">${COMPUTING}</span>`;
@@ -298,23 +315,33 @@ ${def ? `<p class="part-def">${esc(def)}</p>` : ''}${problems(sources)}${body}</
 
 // DH-1834: one closed fold after the parts: per part, the sources it was read from and its guide sections.
 const sourcesFold = (project, parts) => `<details class="setup-sources"><summary>Sources and guides</summary>${table(['Part', 'Read from', 'Guide'],
-  parts.map((p) => [`<strong>${esc(p.title)}</strong>`, p.sources.map((s) => `${esc(s.label)}${s.pending ? ' (being computed)' : ''}`).join(', '), guideLinks(project, GUIDE[p.id])]))}</details>`;
+  parts.map((p) => [`<strong>${esc(p.title)}</strong>`, p.sources.map((s) => `${esc(s.label)}${s.pending ? ' (being computed)' : ''}`).join(', '), guideLinks(project, GUIDE[p.id])]), { whole: true })}</details>`;
+
+// DH-2883: the first line under the heading: whether anything needs repair, how many warnings doctor gave, and each repair
+// with who takes it. A step that is one command is shown as one.
+const COMMAND = /^(?:[A-Z_]+=\S+ )*(?:hb|claude|codex|npm|npx|git) [^,;()]+$/;
+const stepText = (step) => (COMMAND.test(step) ? `run <code>${esc(step)}</code>` : `${esc(step)}${step.endsWith('.') ? '' : '.'}`);
+function firstLine(items, unknown, doctor) {
+  const n = doctor.value?.warnings;
+  const gave = doctor.value ? ` <span class="gave"><code>hb doctor</code> gave ${n ? `${n} warning${n === 1 ? '' : 's'}; the command prints ${n === 1 ? 'it' : 'them'}.` : 'no warning.'}</span>` : '';
+  const rows = items.map((i) => `<li>${esc(i.what)}. <span class="who">${i.actor === 'person' ? 'A person' : 'An agent'}:</span> ${stepText(i.step)}</li>`);
+  return `<div class="setup-first"><p class="setup-verdict"><strong>${esc(verdictOf(items, unknown))}</strong>${gave}</p>${rows.length ? `<ul class="setup-problems">${rows.join('')}</ul>` : ''}</div>`;
+}
 
 // ---- The parts ---------------------------------------------------------------------------------------------------
 
 const ENV_SRC = { label: 'the page environment (names only)' };
 const SIGN_TEXT = { ready: 'ready', problem: 'problem', unknown: 'unknown', computing: COMPUTING };
 
-// DH-1752: How your work runs: the problems first, then which profile runs use and one line per job.
+// DH-1752: How your work runs: which profile runs use and one line per job. DH-2883: its problems stand in the first line's list.
 function workPart(project, { release, profiles, journal, doctor, work }) {
-  const issues = work.problems.length ? `<ul class="setup-problems">${work.problems.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : '';
   const { inUse } = work;
   const using = !inUse ? "Runs use the release's own mapping; no profile is in use."
     : inUse.from === 'journal' ? `Runs use the profile ${inUse.id}, named by the newest run in the run journal.`
       : `Runs use the default profile ${inUse.id}; no run in the run journal names a profile yet.`;
   const rows = work.jobs.map((j) => [`<strong>${esc(j.job)}</strong>`, shown(j.provider), `<code>${shown(j.model)}</code>`, shown(j.effort),
     `${esc(j.signIn.label)}${j.signIn.reference ? ` <code>${esc(j.signIn.reference)}</code>` : ''}`, j.sign === 'computing' ? computing : state(SIGN_TEXT[j.sign])]);
-  const body = release.value ? `${issues}<p class="note">${esc(using)}</p>${table(['Job', 'Provider', 'Model', 'Effort', 'Signs in with', 'State'], rows)}` : issues;
+  const body = release.value ? `<p class="note">${esc(using)}</p>${table(['Job', 'Provider', 'Model', 'Effort', 'Signs in with', 'State'], rows)}` : '';
   return part(project, { id: 'work', title: 'How your work runs', def: 'Who does each job in a run: its provider, model and effort, and the account or key hb signs in with.',
     sources: [release, profiles, journal, doctor, ENV_SRC], body });
 }
@@ -395,7 +422,7 @@ const layersTable = (layers) => table(['Layer', 'Version', 'Comes from', 'What i
     ORIGIN[l.origin] ?? `<code class="route-ref">${esc(plain(l.origin))}</code>`, does.join('<br>') || '<span class="none">Changes no component</span>'];
 }));
 
-function componentsPart(project, { release, pluginSkills, doctor }) {
+function componentsPart(project, { release, pluginSkills, doctor, repairs }) {
   const r = obj(release.value);
   const known = obj(r.components);
   // DH-2640: the record names every folder and file beside a component's skills, so a name the release holds without a
@@ -419,7 +446,8 @@ function componentsPart(project, { release, pluginSkills, doctor }) {
     ? (layers.length ? `${layersTable(layers)}<h3>Every component</h3>` : '') + table(['Component', 'Kind', 'Pinned', 'Installed', 'Active and hooks', 'Signed in'], Object.entries(known).map(([id, c]) => {
       const d = rows.get(id);
       const pinned = obj(obj(r.tools)[id]).version ?? obj(c).version;
-      return [`<strong>${esc(id)}</strong>${obj(c).enabled === false ? ' <span class="state">disabled</span>' : ''}${about(obj(c), brings(id))}`, shown(obj(c).kind), `<code>${shown(pinned)}</code>`,
+      const signs = repairs.filter((i) => i.component === id).map((i) => `<span class="to-repair">${esc(i.what)}</span>`).join('');
+      return [`<strong>${esc(id)}</strong>${obj(c).enabled === false ? ' <span class="state">disabled</span>' : ''}${signs}${about(obj(c), brings(id))}`, shown(obj(c).kind), `<code>${shown(pinned)}</code>`,
         d ? shown(d.installed) : unread, d ? shown(d.active) : unread, d ? shown(d.authenticated) : unread];
     })) + (unowned.length ? `<p class="note">Skills the release names no component for: ${skillNames(unowned)}</p>` : '')
     : '';
@@ -445,13 +473,15 @@ function usageOf(doctor, account) {
   return `${left}; resets ${when(row.reset)}`;
 }
 
-// DH-1752: Accounts and keys: the accounts hb signs in with, then the keys, in two tables.
-function accountsPart(project, { release, manifest, doctor, env }) {
+// DH-1752: Accounts and keys: the accounts hb signs in with, then the keys, in two tables. DH-2883: only a key or an
+// account the project's work needs now (`work.needs`) is amber; `known` is false while that is not known.
+function accountsPart(project, { release, manifest, doctor, env, work, known }) {
   const r = obj(release.value);
   const agents = list(r.agents).filter((a) => typeof a === 'string');
   const accounts = [];
+  const accountState = (text, id) => (text === 'signed out' && known && !work.needs.has(id) ? state('signed out, not used') : state(text, '', !work.needs.has(id)));
   for (const account of ['claude', 'codex'].filter((a) => agents.includes(a) || !release.value)) {
-    accounts.push([`<strong>${account}</strong>`, 'the usual sign-in', state(signedIn(doctor, account)), esc(usageOf(doctor, account))]);
+    accounts.push([`<strong>${account}</strong>`, 'the usual sign-in', accountState(signedIn(doctor, account), needOf({ kind: 'account', provider: account, reference: '' })), esc(usageOf(doctor, account))]);
   }
   // A profile's own CLI sign-in, once per account folder, with the profiles that use it.
   const folders = new Map();
@@ -465,17 +495,19 @@ function accountsPart(project, { release, manifest, doctor, env }) {
   }
   for (const { route, ids } of folders.values()) {
     accounts.push([`<strong>${esc(plain(route.provider))}</strong>`, `<code>${esc(plain(route.reference))}</code> <span class="none sub">profile ${esc(ids.join(', '))}</span>`,
-      state(READY_TEXT.cli[readiness(route, env)]), plain(route.reset) ? esc(`resets ${when(route.reset)}`) : dash]);
+      accountState(READY_TEXT.cli[readiness(route, env)], routeNeed(route)), plain(route.reset) ? esc(`resets ${when(route.reset)}`) : dash]);
   }
   const keys = new Map();
   const need = (name, why) => { if (ENV_NAME.test(name) && !keys.has(name)) keys.set(name, why); };
-  for (const [vendor, name] of Object.entries(obj(obj(obj(manifest.value?.providers).pi).keys))) need(plain(name), `pi (${vendor})`);
   // The same needs hb run checks before a launch: each pick's `key` and a set's route key.
   for (const [name, by] of keyNeeds(obj(obj(r.archon).models), obj(r.archon).modelSource)) need(plain(name), plain(by).startsWith('set:') ? `the model set ${plain(by).slice(4)}` : `the step ${plain(by)}`);
   const steps = Object.values(obj(obj(r.archon).models)).flatMap((w) => Object.values(obj(w)));
   if (steps.some((s) => typeof s?.model === 'string' && onDeepseek(s))) need(DEEPSEEK.key, 'the DeepSeek steps');
+  for (const n of work.needs.values()) if (n.signIn.kind === 'key') need(n.signIn.reference, n.jobs.length ? n.jobs.join(', ') : n.steps.length ? `the step ${n.steps[0]}` : `profile ${n.profile}`);
   for (const p of list(doctor.value?.profiles?.profiles)) for (const route of list(p?.routes)) if (route?.mode === 'api-key') need(plain(route.reference), `profile ${plain(p.id)}`);
-  const keyRows = [...keys].map(([name, why]) => [`<code>${esc(name)}</code>`, esc(why), state(typeof env[name] === 'string' && env[name] !== '' ? 'present' : 'missing')]);
+  for (const [vendor, name] of Object.entries(obj(obj(obj(manifest.value?.providers).pi).keys))) need(plain(name), `pi (${vendor})`);
+  const keyState = (name) => (typeof env[name] === 'string' && env[name] !== '' ? 'present' : work.needs.has(needOf({ kind: 'key', reference: name })) ? 'needed' : known ? 'unused' : 'unknown');
+  const keyRows = [...keys].map(([name, why]) => [`<code>${esc(name)}</code>`, esc(why), state(KEY_STATE[keyState(name)])]);
   if (doctor.pending) keyRows.push(['<span class="none">profile keys</span>', 'the provider profiles', computing]);
   const body = `<h3>Accounts</h3>${accounts.length ? table(['Account', 'Where', 'Signed in', 'Usage left'], accounts) : '<p class="empty">The release names no account.</p>'}`
     + `<h3>Keys</h3>${keyRows.length ? table(['Key', 'Needed by', 'State'], keyRows) : '<p class="empty">No key is needed.</p>'}`;
@@ -489,8 +521,8 @@ const READY_TEXT = {
   cli: { ready: 'signed in', unavailable: 'signed out', unverified: 'unknown' },
 };
 
-// DH-1562: one route of a profile as its type, its reference and its readiness.
-function routeCells(r, env) {
+// DH-1562: one route of a profile as its type, its reference and its readiness; `quiet` when no work needs it now.
+function routeCells(r, env, quiet) {
   const notes = [];
   const kind = r.mode === 'api-key' || r.mode === 'keyless' ? r.mode : 'cli';
   const ready = READY_TEXT[kind][readiness(r, env)];
@@ -504,7 +536,7 @@ function routeCells(r, env) {
   if (plain(r.reset)) notes.push(`resets ${when(r.reset)}`);
   const by = [r.provider, r.vendor].map(plain).filter(Boolean).join(' ');
   return [`<span class="type">${type}</span>${by ? ` <span class="none sub">${esc(by)}</span>` : ''}`, `<code class="route-ref">${esc(plain(r.reference))}</code>`,
-    `${state(ready, title)}${notes.length ? ` <span class="none sub">${esc(notes.join('; '))}</span>` : ''}`];
+    `${state(ready, title, quiet)}${notes.length ? ` <span class="none sub">${esc(notes.join('; '))}</span>` : ''}`];
 }
 
 // DH-1565: the first profile after the roster's default whose routes are all ready, none held by a quota reset after
@@ -546,7 +578,7 @@ function fallbackLine(next) {
 // DH-1752: Run profiles: the allowed profiles, each profile route of the active release with the profile recent runs use
 // and the default marked, the next ready fallback, and the manifest's profiles the release does not hold. It never names
 // a value, a token or an account identity.
-function runProfiles(manifest, doctor, env, inUse) {
+function runProfiles(manifest, doctor, env, { inUse, needs }) {
   if (doctor.pending) return doctorWait(doctor);
   if (!doctor.value) return '';
   const p = doctor.value.profiles;
@@ -561,26 +593,26 @@ function runProfiles(manifest, doctor, env, inUse) {
   const rows = list(p.profiles).flatMap((x) => {
     const marks = [plain(x?.id) === recent && chip('Used by recent runs', 'state ok'), p.selectable && x?.default === true && chip('Default', 'state')].filter(Boolean);
     const id = `<strong class="profile">${esc(plain(x?.id))}</strong>${marks.length ? ` ${marks.join(' ')}` : ''}`;
-    const routes = list(x?.routes).map((r) => [id, ...routeCells(obj(r), env)]);
+    const routes = list(x?.routes).map((r) => [id, ...routeCells(obj(r), env, !needs.has(routeNeed(obj(r))))]);
     return routes.length ? routes : [[id, dash, dash, '<span class="none">no account route</span>']];
   });
   const allowedLine = p.status === 'ok' ? `<p>Allowed: ${list(p.allowed).map((id) => `<span class="state">${esc(plain(id))}${id === p.default ? ' (default)' : ''}</span>`).join(' ') || 'none'}${p.selectable ? '; a run may select one' : ''}.</p>` : '';
   return allowedLine + (p.selectable ? '' : `<p class="note">This release's profiles are a roster only: ${conventional}</p>`)
-    + (rows.length ? table(['Profile', 'Type', 'Reference', 'Readiness'], rows, 'auth') : '<p class="empty">The release lists no profile.</p>')
+    + (rows.length ? table(['Profile', 'Type', 'Reference', 'Readiness'], rows, { cls: 'auth' }) : '<p class="empty">The release lists no profile.</p>')
     + fallbackLine(nextFallback(p, { env, now: Date.now() })) + extra;
 }
 
 function profilesPart(project, { manifest, doctor, journal, env, work }) {
   return part(project, { id: 'profiles', title: 'Run profiles', def: 'Named setups a run can choose, each with its own accounts, keys and models.',
-    sources: [manifest, doctor, journal, ENV_SRC], body: runProfiles(manifest, doctor, env, work.inUse) });
+    sources: [manifest, doctor, journal, ENV_SRC], body: runProfiles(manifest, doctor, env, work) });
 }
 
-// DH-1752: Models: the jobs first, the default for steps not listed, and every step folded, read from the mapping runs use.
+// DH-1752: Models: the source, the default for steps not listed, and every step folded, read from the mapping runs use.
+// DH-2883: the five jobs stand once, in How your work runs.
 function modelsPart(project, { release, profiles, journal, doctor, work }) {
   const archon = obj(obj(release.value).archon);
   let body = '';
   if (release.value) {
-    body += table(['Job', 'Provider', 'Model', 'Effort'], work.jobs.map((j) => [`<strong>${esc(j.job)}</strong>`, shown(j.provider), `<code>${shown(j.model)}</code>`, shown(j.effort)]));
     body += facts([['Model source', shown(archon.modelSource ?? 'default profile')], ['Default, for steps not listed', `${shown(archon.provider)} ${shown(archon.model)} ${shown(archon.effort)}`]]);
     const own = obj(work.profile?.models);
     const names = new Map();
@@ -591,10 +623,10 @@ function modelsPart(project, { release, profiles, journal, doctor, work }) {
     });
     const from = work.profile ? `the profile ${work.profile.id}, then the release's mapping` : "the release's mapping";
     body += steps.length
-      ? `<details class="setup-fold"><summary>Every step, from ${esc(from)} ${badge(steps.length)}</summary>${table(['Workflow', 'Step', 'Provider', 'Model', 'Effort'], steps)}</details>`
+      ? `<details class="setup-fold"><summary>Every step, from ${esc(from)} ${badge(steps.length)}</summary>${table(['Workflow', 'Step', 'Provider', 'Model', 'Effort'], steps, { whole: true })}</details>`
       : '<p class="empty">The release maps no step.</p>';
   }
-  return part(project, { id: 'models', title: 'Models', def: 'Who does each job: the provider, model and effort each workflow step runs on.', sources: [release, profiles, journal, doctor], body });
+  return part(project, { id: 'models', title: 'Models', def: 'What each workflow step runs on: its provider, model and effort.', sources: [release, profiles, journal, doctor], body });
 }
 
 const number = (n) => (typeof n === 'number' ? n.toLocaleString('en-US', { maximumFractionDigits: 20 }) : plain(n));
@@ -605,38 +637,58 @@ function sizeFold({ problem, numbers }) {
   return `<details class="about-fold"><summary>Numbers in force</summary><dl class="facts">${numbers.map((n) => `<dt>${n.name}</dt><dd>${esc(n.value)}</dd>`).join('')}</dl></details>`;
 }
 
+// DH-2883: each setting in words; its key stands beside it in small type. A setting without words shows its key alone.
+const WORDS = {
+  jev: 'Jev mode', modelSet: 'Model set', limits: 'Spend limits', checks: 'Checks', 'lfs.runs': 'Large files in runs',
+  'limits.runUsd': 'Spend limit of a run', 'limits.stepUsd': 'Spend limit of a step', 'limits.dayUsd': 'Spend limit of a day',
+  'limits.runTokens': 'Token limit of a run', 'limits.dayTokens': 'Token limit of a day',
+  'limits.countEstimates': 'Estimated costs count as spend', 'limits.deriveStepCaps': 'Step limits follow measured costs',
+  fastLane: 'Fast lane', taskSize: 'Task size', 'parallel.max': 'Builds at the same time',
+  admission: 'Check before new work starts', pumpConfirm: 'Pump confirms rejected findings',
+};
+const settingName = (key) => (Object.hasOwn(WORDS, key) ? `<strong>${WORDS[key]}</strong> <code class="key">${esc(key)}</code>` : `<strong>${esc(key)}</strong>`);
+// A limit with its unit. From these amounts on nothing reaches it, so it reads as no limit and folds its number.
+const UNREACHABLE = { USD: 9999, tokens: 100_000_000_000 };
+function limitText(key, value) {
+  if (typeof value !== 'number') return typeof value === 'boolean' ? (value ? 'yes' : 'no') : esc(plain(value));
+  const unit = /Usd$/.test(key) ? 'USD' : /Tokens$/.test(key) ? 'tokens' : '';
+  const amount = `${number(value)}${unit && ` ${unit}`}`;
+  return value >= UNREACHABLE[unit] ? `<details class="no-limit"><summary>practically no limit</summary>${amount}</details>` : amount;
+}
+
 function settingsPart(project, { release, manifest, settings, brief }) {
   const m = obj(manifest.value);
   const hb = settings.value ? obj(settings.value) : null;
   const rows = [];
-  const from = (src) => `<span class="from">${esc(src.label)}</span>`;
+  const add = (key, html, src) => rows.push([settingName(key), html, `<span class="from">${esc(src.label)}</span>`]);
   if (manifest.value) {
-    rows.push(['Jev mode', m.jev === undefined ? 'not set' : m.jev ? 'on' : 'off', from(manifest)]);
-    rows.push(['Model set', plain(m.modelSet) || 'not set', from(manifest)]);
+    add('jev', m.jev === undefined ? 'not set' : m.jev ? 'on' : 'off', manifest);
+    add('modelSet', esc(plain(m.modelSet) || 'not set'), manifest);
     const limits = Object.entries(obj(m.limits));
-    if (limits.length) for (const [k, val] of limits) rows.push([`Spend limit ${k}`, number(val), from(manifest)]);
-    else rows.push(['Spend limits', 'not set; the defaults apply', from(manifest)]);
-    rows.push(['Checks', m.checks === 'none' ? 'none declared' : Object.entries(obj(m.checks)).map(([k, c]) => `${k}: ${plain(c)}`).join('; ') || 'not set', from(manifest)]);
-    rows.push(['LFS in runs', plain(obj(m.lfs).runs) || 'content (default)', from(manifest)]);
+    if (limits.length) for (const [k, val] of limits) add(`limits.${k}`, limitText(k, val), manifest);
+    else add('limits', 'not set; the defaults apply', manifest);
+    add('checks', esc(m.checks === 'none' ? 'none declared' : Object.entries(obj(m.checks)).map(([k, c]) => `${k}: ${plain(c)}`).join('; ') || 'not set'), manifest);
+    const lfs = plain(obj(m.lfs).runs);
+    add('lfs.runs', { '': 'fetched in full (default)', content: 'fetched in full', pointers: 'left as pointers' }[lfs] ?? esc(lfs), manifest);
   }
   if (hb) {
     const f = fastLaneSettings(hb);
-    rows.push(['Fast lane', f.enabled ? `on; auto selection ${f.auto ? 'on' : 'off'}` : `off (${f.reason})`, from(settings)]);
+    add('fastLane', esc(f.enabled ? `on; auto selection ${f.auto ? 'on' : 'off'}` : `off (${f.reason})`), settings);
     const builder = obj(release.value).buildModels?.default;
     const size = taskSizeFacts({ ...hb, ...(typeof builder?.model === 'string' && { [BUILD_MODEL]: builder }) }, number);
-    rows.push(['Task size', `${size.word} (${size.source})`, from(!hb.taskSize && builder ? release : settings), sizeFold(size)]);
+    add('taskSize', `${esc(`${size.word} (${size.source})`)}${sizeFold(size)}`, !hb.taskSize && builder ? release : settings);
     const max = obj(hb.parallel).max;
-    rows.push(['Parallel places', max === undefined ? `${PARALLEL_DEFAULTS.max} (default)` : plain(max), from(settings)]);
+    add('parallel.max', max === undefined ? `${PARALLEL_DEFAULTS.max} (default)` : esc(plain(max)), settings);
   }
   const s = obj(brief.value?.settings);
-  for (const [name, key] of [['Admission', 'admission'], ['Pump confirmation', 'pumpConfirm']]) {
-    if (brief.pending) rows.push([name, COMPUTING, from(brief)]);
+  for (const [key, words] of [['admission', { auto: 'automatic', declared: 'by a typed declaration' }], ['pumpConfirm', { true: 'on', false: 'off' }]]) {
+    if (brief.pending) add(key, COMPUTING, brief);
     if (!brief.value) continue;
     const set = obj(s[key]);
-    const value = typeof set.value === 'boolean' ? (set.value ? 'on' : 'off') : plain(set.value);
-    rows.push([name, `${value || 'unknown'} (${plain(set.source) || 'unknown'}${set.problem ? `: ${plain(set.problem)}` : ''})`, from(brief)]);
+    const value = plain(set.value);
+    add(key, esc(`${words[value] ?? (value || 'unknown')} (${plain(set.source) || 'unknown'}${set.problem ? `: ${plain(set.problem)}` : ''})`), brief);
   }
-  const body = rows.length ? table(['Setting', 'Value', 'Source'], rows.map(([k, v, src, fold = '']) => [`<strong>${esc(k)}</strong>`, esc(v) + fold, src])) : '<p class="empty">No settings source could be read.</p>';
+  const body = rows.length ? table(['Setting', 'Value', 'Source'], rows) : '<p class="empty">No settings source could be read.</p>';
   return part(project, { id: 'settings', title: 'Settings', sources: [manifest, settings, brief], body });
 }
 
@@ -654,7 +706,7 @@ function rolesPart(project, { start, brief }) {
     const all = list(brief.value.delegations).slice().reverse();
     // DH-1752: the delegations fold behind their count.
     body += all.length
-      ? `<details class="setup-fold"><summary>Delegations ${badge(all.length)}</summary>${table(['Role', 'Delegate', 'Delegator', 'Scope', 'Recorded'], all.map((d) => [`<strong>${esc(plain(d?.role))}</strong>`, `<code>${esc(plain(d?.delegate))}</code>`, `<code>${esc(plain(d?.actor))}</code>`, esc(plain(d?.scope)), esc(when(d?.at))]))}</details>`
+      ? `<details class="setup-fold"><summary>Delegations ${badge(all.length)}</summary>${table(['Role', 'Delegate', 'Delegator', 'Scope', 'Recorded'], all.map((d) => [`<strong>${esc(plain(d?.role))}</strong>`, `<code>${esc(plain(d?.delegate))}</code>`, `<code>${esc(plain(d?.actor))}</code>`, esc(plain(d?.scope)), esc(when(d?.at))]), { whole: true })}</details>`
       : `<h3>Delegations ${badge(0)}</h3><p class="empty">No delegation is recorded on the ledger.</p>`;
   }
   return part(project, { id: 'roles', title: 'Roles and delegations', sources: [start, brief], body });
@@ -677,9 +729,17 @@ async function setupView(project, readers, signal, now) {
   const warning = change && !change.global
     ? `<p class="release-banner" id="setup-release" role="status">Release <code>${esc(change.active)}</code> is active. Setup shows the startup snapshot. To refresh, stop the dashboard and run <code>${esc(change.command)}</code>.</p>`
     : '';
-  const all = { ...read, doctor, start, brief, updates, env, work, change };
+  // DH-2883: the one list of repairs, and why it may be incomplete. `known` is false while what the work needs is not known.
+  const failed = [doctor, read.release, read.profiles, read.journal].find((s) => s.problem);
+  const why = doctor.pending ? `${DOCTOR_NAME} is still being read`
+    : failed ? `${failed === doctor ? DOCTOR_NAME : failed.label} could not be read`
+      : doctor.value.profiles?.status === 'unavailable' ? 'the provider profiles could not be read' : '';
+  const gap = why || (doctor.value.nextSteps ? '' : `${DOCTOR_NAME} gave no list of steps`);
+  const repairs = repairsOf(doctor.value, work);
+  const all = { ...read, doctor, start, brief, updates, env, work, change, repairs, known: !why };
   const parts = [workPart, accountsPart, modelsPart, profilesPart, releasePart, componentsPart, settingsPart, rolesPart].map((render) => render(project, all));
   return `<h1>Setup</h1>${howLink(project.key, 'setup', 'setup')}
+${firstLine(repairs, gap && { pending: Boolean(doctor.pending), why: gap }, doctor)}
 ${whereLine(project, read.origin.value)}
 ${warning}<nav class="setup-contents" aria-label="Setup sections">${CONTENTS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('')}</nav>
 ${waiting.length ? `${REFRESH}${waitingFor('Some parts are still being computed', { since: Math.min(...waiting.map((s) => s.since)), now, cls: 'note' })}\n` : ''}<div class="setup">
@@ -713,8 +773,19 @@ div.setup{display:grid;gap:18px}
 .part-head h2{margin:0;font-size:var(--text-lg);letter-spacing:-.01em}
 .part-head>.how-link{margin:0 auto 0 -6px}
 .setup .part-def{margin:0 0 14px;font-size:var(--text-md);color:var(--muted)}
-.setup .setup-problems{margin:0 0 12px;padding:10px 14px 10px 30px;border:1px solid color-mix(in srgb,var(--warn) 22%,transparent);border-radius:var(--radius);background:var(--warn-bg);color:var(--warn);font-size:var(--text-sm)}
-.setup .setup-problems li+li{margin-top:4px}
+.setup-first{margin:0 0 12px}
+.setup-verdict{margin:0;font-size:var(--text-md)}
+.setup-verdict .gave{font-size:var(--text-sm);color:var(--muted)}
+.setup-first code{font:var(--text-xs) var(--font-mono);overflow-wrap:anywhere}
+.setup-problems{margin:8px 0 0;padding:10px 14px 10px 30px;border:1px solid color-mix(in srgb,var(--warn) 22%,transparent);border-radius:var(--radius);background:var(--warn-bg);color:var(--warn);font-size:var(--text-sm);overflow-wrap:anywhere}
+.setup-problems li+li{margin-top:4px}
+.setup-problems .who{font-weight:600}
+.setup .to-repair{display:block;margin-top:3px;font-size:var(--text-xs);font-weight:600;color:var(--warn)}
+.setup .key{font-size:var(--text-xs);color:var(--muted)}
+.setup .no-limit>summary,.more-rows>summary{cursor:pointer}
+.setup .no-limit{display:inline-block;vertical-align:top}
+.more-rows{display:none}
+.more-rows>summary{padding:9px 14px;font-size:var(--text-sm);font-weight:600;color:var(--accent)}
 .guide-link,.guide-missing{display:block}
 .guide-link{color:var(--accent);text-decoration:none}
 .guide-link:hover{text-decoration:underline}
@@ -740,7 +811,7 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 .setup code.route-ref{display:inline-block;min-width:14ch;white-space:normal;overflow-wrap:anywhere}
 .setup .auth .type{white-space:nowrap}
 .setup .sub{display:block;margin-top:3px;font-size:var(--text-xs)}
-@container (max-width:620px){table.setup-table thead{display:none}table.setup-table,table.setup-table tbody,table.setup-table tr,table.setup-table td{display:block}table.setup-table tr{padding:8px 0;border-bottom:1px solid var(--glass-line)}table.setup-table tbody tr:last-child{border-bottom:0}table.setup-table td{padding:3px 14px;border-bottom:0}table.setup-table td[data-label]::before{content:attr(data-label);display:block;margin:4px 0 1px;font-size:var(--text-xs);font-weight:600;color:var(--muted)}table.setup-table code{white-space:normal;overflow-wrap:break-word}}
+@container (max-width:620px){table.setup-table thead{display:none}table.setup-table,table.setup-table tbody,table.setup-table tr,table.setup-table td{display:block}table.setup-table tr{padding:8px 0;border-bottom:1px solid var(--glass-line)}table.setup-table tbody tr:last-child{border-bottom:0}table.setup-table td{padding:3px 14px;border-bottom:0}table.setup-table td[data-label]::before{content:attr(data-label);margin-right:8px;font-size:var(--text-xs);font-weight:600;color:var(--muted)}table.setup-table code{white-space:normal;overflow-wrap:break-word}.more-rows{display:block}.setup-table-wrap:has(>.more-rows:not([open])) tbody tr:nth-child(n+6):not(:has(.state.bad,.to-repair)){display:none}}
 .setup .state{display:inline-flex;align-items:center;gap:6px;padding:1px 10px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass-2);color:var(--muted);font-size:var(--text-xs);font-weight:600;white-space:nowrap}
 .setup .state.ok{border-color:transparent;background:var(--state-ok-bg);color:var(--state-ok)}
 .setup .state.bad{border-color:transparent;background:var(--warn-bg);color:var(--warn)}
@@ -772,9 +843,9 @@ table.setup-table code{overflow-wrap:normal;white-space:nowrap}
 export const SETUP_VIEW = {
   id: 'setup', label: 'Setup', manual: 'setup', keepOnSwitch: true, style: SETUP_STYLE,
   icon: '<svg class="icon setup" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
-  help: "<strong>Setup</strong> shows, read-only, how your work runs and how the harness is set up. How your work runs comes first: one line per job (Building, Reviewing, Fixing, Grooming and Settling findings) with its provider, model, effort, the account or key it signs in with and a ready or problem sign, under any problems in plain sentences that say what to do. The profile runs use is the one the newest run in the project's run journal names, else the roster's default when runs can select one; with neither, runs use the release's own mapping. A job's pick comes from that profile's mapping, else the release's mapping, else the release default, which Models labels for steps not listed. Accounts and keys lists the accounts hb signs in with and, in a table of their own, the keys, each named present or missing. Run profiles lists each profile's routes (an API key or a CLI sign-in), whether each is ready, and marks the profile recent runs use and the default; an API key is named key found or key not found, as hb ui finds it in the environment it was started in, which does not prove API access; hover the label for what it means for runs. Under the table, Next ready fallback names the first profile after the default whose routes are all ready, not held by a quota reset and not on the default's own account, and why each one before it was skipped; it is advice only, and a run uses it only when started with --profile. "
+  help: "<strong>Setup</strong> says first, read-only, whether anything needs repair, then how your work runs and how the harness is set up. The first line reads Nothing needs repair, or how many things do, and lists each one once: what is wrong, whether a person or an agent repairs it, and the step. It joins what hb doctor reports with what stops a job. Beside it stands how many warnings hb doctor gave; most need nothing, and the command prints them. While hb doctor is being read, or when it cannot be read, the line says that it is not known yet or not known. How your work runs has one line per job (Building, Reviewing, Fixing, Grooming and Settling findings) with its provider, model, effort, the account or key it signs in with and a ready or problem sign. The profile runs use is the one the newest run in the project's run journal names, else the roster's default when runs can select one; with neither, runs use the release's own mapping. A job's pick comes from that profile's mapping, else the release's mapping, else the release default, which Models labels for steps not listed. Accounts and keys lists the accounts hb signs in with and, in a table of their own, the keys, each with what needs it. A key is present; not set, in amber, when this project's work needs it now; or not set, not used, in grey, when it does not. Run profiles lists each profile's routes (an API key or a CLI sign-in), whether each is ready, and marks the profile recent runs use and the default; an API key is named key found or key not found, as hb ui finds it in the environment it was started in, which does not prove API access; hover the label for what it means for runs. Under the table, Next ready fallback names the first profile after the default whose routes are all ready, not held by a quota reset and not on the default's own account, and why each one before it was skipped; it is advice only, and a run uses it only when started with --profile. "
     + 'The words: a <dfn>job</dfn> is a kind of work a run does, such as building or reviewing, done by one workflow step. A <dfn>provider</dfn> is the service whose model does a step, such as claude, codex or pi. A <dfn>model</dfn> is the AI model the provider runs for a step, such as opus or sonnet. An <dfn>effort</dfn> is how hard the model thinks on a step, from low to high. An <dfn>account or key</dfn> is how hb signs in to a provider: an account signed in on this machine, or a key set in its environment. A <dfn>profile</dfn> is a named setup a run can choose, with its own accounts, keys and models. '
-    + "Every time reads like 14 Dec 2026, 19:14 UTC. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. While hb doctor or the roles are still being read, a sliding bar, a clock of how long the read has run and a countdown to the next look show at the top and in each place that waits for hb doctor, and the page reloads itself every 5 seconds. Updates on GitHub, under Release, says whether the hb source checkout's GitHub origin has a newer release or newer source: the page checks it at most once a day, only after 15 minutes with no runs in progress in the named projects, and every page reads the stored answer; when the lookup needs sign-in it says how to check by hand. The view changes no setting and never shows a key's value.",
+    + "Every time reads like 14 Dec 2026, 19:14 UTC. It is read when the page starts and kept until it restarts; a recent hb doctor result is reused across a restart. While hb doctor or the roles are still being read, a sliding bar, a clock of how long the read has run and a countdown to the next look show at the top and in each place that waits for hb doctor, and the page reloads itself every 5 seconds. Updates on GitHub, under Release, says whether the hb source checkout's GitHub origin has a newer release or newer source: the page checks it at most once a day, only after 15 minutes with no runs in progress in the named projects, and every page reads the stored answer; when the lookup needs sign-in it says how to check by hand. Under Components, a sign names what the first line lists for that part, such as a version other than the pinned one. Under Settings, each setting reads in words with its key beside it; a limit so high that nothing reaches it reads practically no limit, and opens to its number. On a phone, a long table shows its first rows and every row with a sign; the line under it opens the rest. The view changes no setting and never shows a key's value.",
   route: ({ project, parts, setup, signal, ctx }) => {
     if (parts[2] !== 'setup' || parts.length !== 3) return null;
     if (project.error) return errorView(project, project.error);

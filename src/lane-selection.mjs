@@ -1,5 +1,5 @@
-// Which checks a lane gets, short or full, and the first reason, in words a coordinator can act on (DH-2615). hb lane prep
-// forecasts it, hb lane check decides it, and hb lane status shows the saved decision. The checks themselves are chosen here
+// Which checks a lane gets, short, full or none because a build's are reused (DH-2738), and the first reason, in words a
+// coordinator can act on (DH-2615). hb lane prep forecasts it, hb lane check decides it, and hb lane status shows the saved decision. The checks themselves are chosen here
 // exactly as src/lane-report-proof.mjs proves them.
 import { reportDecision } from './lane-report-proof.mjs';
 
@@ -58,7 +58,13 @@ export function selectionOf(lane) {
   return s && [lane.steps.at(-1)?.merge ?? lane.base, lane.checking?.head, lane.result?.head].includes(s.head) ? s : null;
 }
 
-export const selectionLine = (s) => `checks to run: ${s ? `${s.checks}, because ${s.reason}` : 'not decided, because no decision was saved for this lane head'}`;
+// The decision to save when the lane stands on the passed checks of its one task's reviewed build (DH-2738).
+export const reusedSelection = ({ sourceRun, sourceHead }, head, release) => ({
+  checks: 'reused', reason: `the passed checks of build ${sourceRun} at ${short(sourceHead)} are used, because the lane holds exactly its reviewed files`, head, release,
+});
+
+export const selectionLine = (s) => (s?.checks === 'reused' ? `no check ran: ${s.reason}`
+  : `checks to run: ${s ? `${s.checks}, because ${s.reason}` : 'not decided, because no decision was saved for this lane head'}`);
 
 // The line hb lane status adds: none for a lane that holds no task, nor where the stored lines of the last check on the same
 // head already hold it and no check runs.

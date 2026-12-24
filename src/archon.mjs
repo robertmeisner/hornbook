@@ -4272,7 +4272,7 @@ export function retireSettledRun(project, { runId, actor, reason, runs, now = Da
 
 // Archon 0.14.0 `workflow abandon` removes the run's worktree with its uncommitted files and keeps only the branch (DH-934).
 // Every message that gives the command says so; each reader of such a message appends the advice text after it.
-const ABANDON_EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
+export const ABANDON_EFFECT = 'Archon 0.14.0 workflow abandon removes the run\'s worktree with any uncommitted files and keeps its branch.';
 const ADVICE_LIMIT = 4000;
 export const appendAdvice = (message, text) => (text ? `${message}. ${text}` : message);
 
@@ -4438,7 +4438,8 @@ export function cancelRun(bin, project, id, env, timeout, { explicit = false } =
   const cancel = archonTry(bin, project, ['workflow', 'cancel', id], timeout, env);
   const read = () => archonTry(bin, project, ['workflow', 'get', id, '--json'], timeout, env)?.status ?? null;
   let status = read();
-  if (cancel?.refused) return { status, text: appendAdvice(cancel.refused, note) };
+  // Archon 0.20 refuses to cancel a paused run and points to abandon, so a person's cancel goes on to it.
+  if (cancel?.refused && !(explicit && status === 'paused')) return { status, text: appendAdvice(cancel.refused, note) };
   let text = '';
   const unresolved = (state) => ACTIVE.includes(state) || (explicit && state === 'paused');
   if (unresolved(status)) {

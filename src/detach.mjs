@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, gone, goneAnswer, journalLines, lastAttemptOf, launchLine, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, statusAsker, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
+import { ABANDON_EFFECT, ACTIVE, activeRelease, otherEngineTaskRows, checkBuildCapacity, appendAdvice, quotaWatcher, appendRunsLine, archonBin, archonEnv, archonJson, archonTry, cancelRun, checkRun, checkSpend, cleanupResult, clearOldPausedRun, heldCheckout, heldMessage, claudeConfigOf, forgetSavedListing, gone, goneAnswer, journalLines, lastAttemptOf, launchLine, liveLimits, ownerGone, pausedAnswer, prepareMessage, prepareRecovery, prepareRun, removeMessageFile, removeTempDir, resolveTaskLaunch, restoreMessageFile, RUN_ID, runArtifacts, runHomeFor, runMessageRoute, STATUS_READ_MS, statusAsker, taskOf, unconfirmedCleanup, withRecordLock, writeDeliveryLine } from './archon.mjs';
 import { withArchonHome } from './archon-home.mjs';
 import { retireRun } from './clean.mjs';
 import { INTEGRATE, bindLaunch, settleLaunch } from './integrate.mjs';
@@ -63,6 +63,34 @@ function noSupervisor(project, run, actor, reason) {
   } catch { /* the reason alone */ }
   return new Error(reason);
 }
+// Nobody listens on the supervisor's socket of a run started here (DH-2790): a paused build or groom is given up as its
+// supervisor would do it, in the home that holds it and under its record lock, so a resume, an answer or a check that
+// holds the run ends first and the status is read again after it. Any other run gets noSupervisor's answer.
+async function giveUpPaused(project, run, launch, actor, reason) {
+  const answer = () => noSupervisor(project, run, actor, reason);
+  let found, bin, env;
+  try {
+    found = runHomeFor(project, run);
+    bin = found?.bin ?? archonBin(project);
+    env = found ? { ...archonEnv(found.version), ARCHON_HOME: found.home } : archonEnv();
+  } catch { return answer(); }
+  const pausedRun = () => {
+    const detail = archonTry(bin, project, ['workflow', 'get', run, '--json'], STATUS_READ_MS, env);
+    return detail?.status === 'paused' && ['hornbook-task', 'hornbook-groom'].includes(currentWorkflow(detail.workflow_name)) ? detail : null;
+  };
+  if (!pausedRun()) return answer();
+  return withRecordLock(project, run, async () => {
+    const detail = pausedRun();
+    if (!detail) return noSupervisor(project, run, actor, `${reason}; run ${run} is no longer paused, so hb left it alone`);
+    // A build of an older task version is retired as well, so that route goes first.
+    const cleared = answer();
+    if (!(cleared instanceof Error)) return cleared;
+    const { status, text } = cancelRun(bin, project, run, env, STATUS_READ_MS, { explicit: true });
+    if (status === 'paused') return new Error(`${pausedAnswer(project, run, detail, found, actor, `${reason}; hb did not give the run up`)} ${text.replace(ABANDON_EFFECT, '')}`.trim());
+    if (status === 'cancelled') appendRunsLine(project, { run, cancelLaunch: launch, cancelledBy: actor && actor !== '<you>' ? actor : 'name not supplied', at: new Date().toISOString() });
+    return cancelOutcome(run, status, cleanupResult(bin, project, run, env, STATUS_READ_MS), text);
+  });
+}
 const unsupervised = (answer) => { if (answer instanceof Error) throw answer; return answer; };
 
 // A live connection, rather than a PID, identifies the supervisor even if an old PID has been reused. A run continued by
@@ -77,7 +105,7 @@ export async function cancelDetached(project, run, { actor = '<you>' } = {}) {
   if (!line || line.host !== os.hostname() || !/^[a-f0-9]{24}$/.test(line.token)) return unsupervised(noSupervisor(project, run, actor, `supervisor ownership is missing, ambiguous or remote${retire}`));
   const { token } = line;
   const at = localSocket(token, { probe: true });
-  if (!at) return unsupervised(noSupervisor(project, run, actor, 'cannot confirm supervisor cancellation: no listener'));
+  if (!at) return unsupervised(await giveUpPaused(project, run, line.launch, actor, 'cannot confirm supervisor cancellation: no listener'));
   const challenge = randomBytes(24).toString('hex');
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(at);
@@ -87,8 +115,10 @@ export async function cancelDetached(project, run, { actor = '<you>' } = {}) {
     socket.on('data', (data) => { response += data; if (response.length > 65536) socket.destroy(new Error('invalid supervisor acknowledgement')); });
     socket.on('error', (err) => {
       clearTimeout(timer);
-      const answer = noSupervisor(project, run, actor, `cannot confirm supervisor cancellation: ${err.message}`);
-      if (answer instanceof Error) reject(answer); else resolve(answer);
+      // Only a socket nobody listens on shows that the supervisor has ended; one that is slow to answer may still act.
+      const ended = ['ECONNREFUSED', 'ENOENT'].includes(err.code);
+      const answer = (reason) => (ended ? giveUpPaused(project, run, line.launch, actor, reason) : noSupervisor(project, run, actor, reason));
+      Promise.resolve(answer(`cannot confirm supervisor cancellation: ${err.message}`)).then(unsupervised).then(resolve, reject);
     });
     socket.on('end', () => {
       clearTimeout(timer);

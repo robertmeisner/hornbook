@@ -167,6 +167,12 @@ test('baseline release remains installed, activates, rolls back and verifies run
   assert.ok(fs.existsSync(path.join(oldDir, 'archon/harness/harness-task')));
   const candidate = path.join(TEST_TMP, 'candidate');
   git(TEST_TMP, 'clone', '-q', '--no-hardlinks', root, candidate);
+  // Its Git components come from the copies this repository tracks, so the build downloads nothing (DH-2811).
+  const settings = readJson(manifestPath(candidate));
+  for (const [id, c] of Object.entries(readJson(path.join(candidate, 'profiles/default/hornbook.json')).components)) {
+    if (c.source.type === 'git') settings.components[id] = { ...settings.components[id], source: { type: 'local', path: `.claude/skills/hb-${id}` } };
+  }
+  writeJson(manifestPath(candidate), settings);
   // The historical same-ID payload may have a stale guide; the source route refuses to rewrite it.
   execFileSync(process.execPath, ['bin/hb.mjs', 'build', '--bump', 'patch'], { cwd: candidate, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
   assert.equal(readJson(lockPath(candidate)).components.shunt, undefined);

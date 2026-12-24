@@ -1,6 +1,6 @@
 // Every temporary folder the tests make lies under the test root (test/test-root.mjs). Each test-file process
 // works in a folder of its own under the root and removes it when the process exits. The process also gets an isolated
-// home and a global Git config with only maintenance and gc off (run-suite.mjs), so a test that does not import this file is isolated too.
+// home and a global Git config with only maintenance, gc and https off (run-suite.mjs), so a test that does not import this file is isolated too.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { gitStandIn } from './git-stand-in.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { git } from './backlog-helpers.mjs';
 import { composedLines, mergeWords, wordMergeFile } from '../src/wordmerge.mjs';
@@ -103,6 +104,25 @@ test('a word merge whose result still holds a conflict marker is left, and the f
   const dir = conflicted(base, main, task);
   assert.deepEqual(wordMergeFile(dir, 'doc.md'), { merged: 0, left: 1, note: 'a conflict marker is left after the word merge, so the file stays as git left it' });
   assert.equal(fs.readFileSync(path.join(dir, 'doc.md'), 'utf8'), `<<<<<<< ours\n${main}||||||| base\n${base}=======\n${task}>>>>>>> theirs\n`);
+});
+
+// DH-2771: a git ended by a signal has no exit status, and its empty output was written over the document as a finished merge.
+test('a git that breaks off while it shows the conflict leaves the file as git left it', { skip: process.platform === 'win32' }, () => {
+  const repo = conflicted('alpha beta gamma\n', 'alpha beta MAIN\n', 'TASK beta gamma\n');
+  git(repo, 'merge', '--abort');
+  const wt = path.join(repo, 'wt');
+  git(repo, 'worktree', 'add', '-q', '--detach', wt, 'main');
+  assert.throws(() => git(wt, 'merge', '--no-ff', '-m', 'merge', 'task'));
+  const before = fs.readFileSync(path.join(wt, 'doc.md'), 'utf8');
+  const { PATH } = process.env;
+  for (const end of ['kill -KILL $$', 'exit 3']) {
+    process.env.PATH = gitStandIn(`case " $* " in *" merge-file --object-id "*) ${end} ;; esac`);
+    let r;
+    try { r = wordMergeFile(wt, 'doc.md'); } finally { process.env.PATH = PATH; }
+    assert.equal(r.left, 1);
+    assert.equal(r.merged, 0, end);
+    assert.equal(fs.readFileSync(path.join(wt, 'doc.md'), 'utf8'), before, end);
+  }
 });
 
 // DH-1785: the lane and the hornbook-conflict prepare gate run one word merge; a gate cannot import src and hb's host

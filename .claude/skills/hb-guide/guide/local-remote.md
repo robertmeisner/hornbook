@@ -60,15 +60,17 @@ A bare kept on another disk, or anywhere outside the store's `remotes/`, reads `
 Which copies share the large media and which hold a second full copy:
 
 - **The checkout and all its Git worktrees share one LFS store**, the checkout's `.git/lfs/objects`. That includes every run's worktree and the checkouts hb makes for baseline checks and integration ([Projects that use Git LFS](getting-started.md#projects-that-use-git-lfs)). `git lfs env` in any of them names that folder as `LocalMediaDir`.
-- **The bare holds its own copy** in `<bare>/lfs/objects`, filled by the Git LFS pre-push hook on every push, `hb init --local-remote` included, unless `GIT_LFS_SKIP_PUSH=1` is set for that push.
-- **A clone of the bare has its own LFS store** in its own `.git/lfs/objects`, filled from the bare when it checks out LFS files or runs `git lfs fetch`.
+- **The bare has its own LFS folder**, `<bare>/lfs/objects`, filled by the Git LFS pre-push hook on every push, `hb init --local-remote` included, unless `GIT_LFS_SKIP_PUSH=1` is set for that push. On the same disk as the checkout, where that disk allows hard links, Git LFS links the files instead of copying them: both folders name the same data, and it takes the space once. On another disk, or on one without hard links, such as exFAT, the bare holds a second full copy.
+- **A clone of the bare has its own LFS store** in its own `.git/lfs/objects`, filled from the bare when it checks out LFS files or runs `git lfs fetch`. The same rule holds: shared with the bare on one disk with hard links, a full copy otherwise.
 
-So a project with a local remote normally keeps two full copies of its LFS objects: the checkout's and the bare's, plus one more per clone. Measure each with:
+So a project with a local remote on its own disk normally keeps its LFS objects once, and one with the remote on another disk keeps them twice, plus once more per clone there. Deleting one of two folders that share their files frees almost nothing, and the other keeps every file. `du` counts a shared file once when one command names both folders, and in each of them when you ask for them one by one. Measure with:
 
 ```
 du -sh .git/lfs/objects                        # the checkout's LFS store, shared by its worktrees
 find .git/lfs/objects -type f | wc -l          # its object count
-du -sh <bare folder> <bare folder>/lfs/objects # the bare in total and its LFS copy
+du -sh <bare folder>/lfs/objects               # the bare's LFS folder, shared files counted in full
+du -sh .git/lfs/objects <bare folder>/lfs/objects # both: a small second figure means the files are shared
+du -sh <bare folder>                           # the bare in total
 find <bare folder>/lfs/objects -type f | wc -l # the bare's object count
 git count-objects -vH                          # the checkout's Git objects, without LFS
 ```

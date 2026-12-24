@@ -10,13 +10,23 @@ Every workflow run leaves files behind: Archon's artifacts and log for the run, 
 run records: archon runs 911 folders 600.3 MB; archon logs 920 files 85.1 MB; runs.jsonl 1.4 MB; launch logs 310 files 2.2 MB; oldest run 52 days old
 ```
 
-- `archon runs`: the `artifacts/runs/<run>` folders, and the bytes of every file in them, summed over every Archon workspace folder linked to this project in every engine home (the legacy base and each versioned home).
+- `archon runs`: the `artifacts/runs/<run>` folders, and the bytes of every file in them, summed over every Archon workspace folder of this project in every engine home (the legacy base and each versioned home).
 - `archon logs`: the `logs/*.jsonl` files of the same workspace folders.
 - `runs.jsonl`: the size of the state folder's run log.
 - `launch logs`: the `last-run-*.log` files in the state folder.
 - `oldest run`: the whole days since the earliest `at` time in `runs.jsonl`; `none` when no line has one.
 
 A part that cannot be read, such as a missing `runs.jsonl` or an artifacts folder hb may not read, shows `unknown`; it never stops `hb doctor`. When the whole measurement fails the line reads `run records unavailable: <reason>`.
+
+The line is the same from a linked worktree as from the main checkout. A workspace folder belongs to the project when its `source` link leads to the main checkout or to one of its linked worktrees; one without that link belongs to it when it holds a run that `runs.jsonl` names. When only folders without the link are found and `runs.jsonl` cannot be read, the figures are `unknown`. This wider search is only for the report: every command that removes something still needs the link.
+
+## Folders beside the runs
+
+```
+beside artifacts/runs: ~/.archon/workspaces/_local/shop/artifacts/groom-shared 118 KB
+```
+
+One line for each folder that lies in a workspace's `artifacts` folder beside `runs`, with its size. hb shows them so that nothing large stays unseen. It does not say whether one is still needed, and no hb command removes them. When they cannot be read the line is `beside artifacts/runs: unknown`.
 
 ## The archon.db lines
 
@@ -28,7 +38,7 @@ One line per engine home that holds an `archon.db`, with its `-wal` and `-shm` f
 
 ## In hb doctor --json
 
-`hb doctor --json` carries the same figures under `records`: `runs` and `logs` and `launchLogs` as `{ "bytes", "count" }`, `runsJsonl` as `{ "bytes" }`, `oldestDays` as a number or `null`, and `databases` as a list of `{ "home", "bytes" }`. A part that could not be read is the string `unknown`; a failed measurement is `{ "unavailable": "<reason>" }`. `hb apply` runs doctor without this measurement, so it pays no walk over the run folders.
+`hb doctor --json` carries the same figures under `records`: `runs` and `logs` and `launchLogs` as `{ "bytes", "count" }`, `runsJsonl` as `{ "bytes" }`, `oldestDays` as a number or `null`, `beside` as a list of `{ "folder", "bytes" }`, and `databases` as a list of `{ "home", "bytes" }`. A part that could not be read is the string `unknown`; a failed measurement is `{ "unavailable": "<reason>" }`. `hb apply` runs doctor without this measurement, so it pays no walk over the run folders.
 
 ## Archiving run records
 

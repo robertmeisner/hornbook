@@ -124,6 +124,8 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
 - `hb acceptance <id>` prints one test command per file a delivered task's Acceptance Criteria name, for its integrated commit, without a delivery or a lock, and exits 1 with the reason when there is none; it also lists what the build's reviewer answered for the criteria without a test file, the open ones first. See [acceptance checks](acceptance-checks.md).
 - `hb soak [<release-id>]` says, condition by condition, whether a release has run enough real work since its latest activation to be offered to other projects as a tagged version. See [soak](soak.md).
 - `hb cut <commit>` prints the tag, push and GitHub release commands and the release notes that publish a soaked release as a version: the project's own entry for the version in `CHANGELOG.md`, or without one the tasks delivered since the last published version; it tags, pushes and publishes nothing. See [cut](cut.md).
+- After each recorded verdict hb removes the worktrees other finished runs left, without a command, and no clean-up deletes the only copy of a media file: a worktree with such a file stays, or the archive saves the file. See [folders of other finished runs](runs.md#finished-folders) and [files Git ignores](runs.md#ignored-media).
+- `hb doctor` shows the project's run records also from a linked worktree, and names each folder beside the run folders with its size. See [run records](run-records.md#folders-beside-the-runs).
 - One command, `hb`, to set it up, run the work and keep the harness up to date.
 
 ## How work moves

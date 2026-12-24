@@ -1,5 +1,5 @@
-// DH-1933: while a running pump does not land, a finished task waiting 2 hours or more at VERIFY makes landing the
-// brief's first move. The flow fact and the ranking run on in-memory rows with an injected time; only the wiring test
+// DH-1933, DH-2740: while no pump lands (stopped, or running without --land), landing the finished tasks at VERIFY is the
+// brief's first move when two wait, when one waits and nothing is being built, or when one has waited 2 hours. The flow fact and the ranking run on in-memory rows with an injected time; only the wiring test
 // builds a small real ledger, as brief-moves-pump does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -72,15 +72,55 @@ test('move: a working or idle pump that does not land and a 3-hour wait put land
   }
 });
 
-test('guards: no wait move for a landing or stopped pump, an open lane or a wait under 2 hours; one move at a bottleneck', () => {
+// Tasks at the given stages, each `[id, stage]`, and the flow of those at VERIFY, all waiting since `hoursAgo`.
+const board = (hoursAgo, ...stages) => {
+  const tasks = stages.map(([id, stage, extra], i) => ({ id, stage, priority: 'high', ordinal: String(i + 1), condition: null, children: [], ...extra }));
+  const rows = tasks.filter((t) => t.stage === 'VERIFY').map((t) => ({ task: t.id, type: 'review', at: at(hoursAgo) }));
+  return { tasks, flow: flowFacts(rows, tasks, NOW) };
+};
+
+test('move: with no pump running, two waiting tasks or one that nothing else follows are landed first', () => {
+  const two = [['DH-1', 'VERIFY'], ['DH-2', 'VERIFY'], ['DH-3', 'REVIEW'], ['DH-4', 'READY']];
+  const backlog = { decisions: [], plan: { parallel: ['DH-4'] }, claims: [] };
+  const first = (extra) => rankMoves(parts({ pump: read('stopped'), backlog, ...extra }), { age })[0];
+  const both = first(board(0.5, ...two));
+  assert.equal(both.command, 'hb lane prep DH-1 DH-2');
+  assert.match(both.reason, /^DH-1 has waited 30m at VERIFY and no pump runs$/);
+  // The lane size cuts the batch, never the count of the tasks that wait.
+  assert.equal(first({ ...board(0.5, ...two), laneSetting: 1 }).command, 'hb lane prep DH-1');
+  assert.equal(first(board(0.5, ['DH-1', 'VERIFY'], ['DH-4', 'READY'])).command, 'hb lane prep DH-1');
+  assert.equal(first(board(2, ['DH-1', 'VERIFY'], ['DH-3', 'REVIEW'])).command, 'hb lane prep DH-1');
+  // Without a readable wait the move stands and names no age.
+  assert.equal(first({ ...board(0.5, ...two), flow: { unavailable: 'no history' } }).reason, '2 tasks wait at VERIFY and no pump runs');
+});
+
+test('move: a task with a live run is not offered, not named as waiting and starts no two-hour rule for another', () => {
+  const runs = [{ id: 'r1', workflow: 'hornbook-integrate', task: 'DH-2', status: 'running' }];
+  const bottleneck = { ...flowFacts(WAITS, VERIFYING, NOW), bottleneck: true, started: { perDay: 50 }, landed: { perDay: 20 } };
+  assert.equal(landing(rankMoves(parts({ runs, flow: bottleneck }), { age }))[0].command, 'hb lane prep DH-3 DH-1');
+  const [first] = rankMoves(parts({ runs, pump: read('stopped') }), { age });
+  assert.equal(first.command, 'hb lane prep DH-3 DH-1');
+  assert.match(first.reason, /^DH-3 has waited 2h 30m/);
+  // DH-2 waits 3 hours under its live run; DH-1 alone has waited one, beside a task at REVIEW, then two and a half.
+  const tasks = [...VERIFYING.slice(0, 2), { id: 'DH-9', stage: 'REVIEW', condition: null, children: [] }];
+  const alone = (hours) => landing(rankMoves(parts({ runs, pump: read('stopped'), tasks, flow: flowFacts([{ task: 'DH-1', type: 'review', at: at(hours) }, WAITS[1]], tasks, NOW) }), { age }));
+  assert.deepEqual(alone(1), []);
+  assert.match(alone(2.5)[0].reason, /^DH-1 has waited 2h 30m/);
+});
+
+test('guards: no wait move for a landing or unknown pump, an open lane, paused tasks or one short wait while more is built; one move at a bottleneck', () => {
+  const alone = board(119 / 60, ['DH-1', 'VERIFY'], ['DH-2', 'REVIEW']);
   const cases = {
     'land true': parts({ pump: read('idle', true) }),
-    stopped: parts({ pump: read('stopped') }),
     'lane open': parts({ pump: read('idle'), lane: { lane: 'lane-1', refused: [] } }),
     'no pump': parts({}),
     'settings unknown': parts({ pump: { pump: { state: 'idle', reason: 'test' }, settings: null } }),
     'read unavailable': parts({ pump: { unavailable: 'no status' } }),
-    '1h 59m': parts({ pump: read('idle'), flow: flowFacts([{ task: 'DH-2', type: 'review', at: at(119 / 60) }], VERIFYING, NOW) }),
+    'stalled pump': parts({ pump: read('stalled') }),
+    'stopped, lane open': parts({ pump: read('stopped'), lane: { lane: 'lane-1', refused: [] } }),
+    '1h 59m, stopped': parts({ pump: read('stopped'), ...alone }),
+    '1h 59m, not landing': parts({ pump: read('idle'), ...alone }),
+    paused: parts({ pump: read('stopped'), ...board(3, ['DH-1', 'VERIFY', { condition: 'PAUSED' }], ['DH-2', 'VERIFY', { condition: 'PAUSED' }]) }),
   };
   for (const [name, p] of Object.entries(cases)) assert.deepEqual(landing(rankMoves(p, { age })), [], name);
   // Landing as the bottleneck: the bottleneck move alone.
@@ -102,4 +142,8 @@ test('wiring: hb brief offers the move from its own reads while the pump does no
   assert.equal(moves[0].command, 'hb lane prep DH-1');
   assert.match(moves[0].reason, /DH-1 has waited 3h 00m/);
   assert.deepEqual(landing(run(true)), []);
+  // DH-2740: a stopped pump gets the move too, and none while an integration of the task runs.
+  const stopped = (runs) => landing(brief(project, { fetch: false, now, archon: { runs: () => ({ runs }), get: () => ({}) }, as: 'claude:coord', monitor: read('stopped') }).nextMoves);
+  assert.equal(stopped([])[0]?.command, 'hb lane prep DH-1');
+  assert.deepEqual(stopped([{ id: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', workflow_name: 'hornbook-integrate', status: 'running', user_message: 'Backlog task DH-1 (version 1): x' }]), []);
 });

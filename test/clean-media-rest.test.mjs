@@ -105,13 +105,13 @@ test('hb clean --yes keeps a folder with an ignored render that nothing else hol
 
 test('hb clean --yes keeps a folder whose ignored files Git cannot list', () => {
   const dir = worktree(5);
-  const { spawnSync } = cp;
+  const original = cp.spawnSync;
   cp.spawnSync = function (command, args, options) {
-    return command === 'git' && args.includes('--ignored') ? { status: 128, stdout: '', stderr: 'fatal: no answer' } : spawnSync.call(this, command, args, options);
+    return command === 'git' && args.includes('--ignored') ? { status: 128, stdout: '', stderr: 'fatal: no answer' } : original.call(this, command, args, options);
   };
   syncBuiltinESMExports();
   let r;
-  try { r = cleanRemove(project, { only: (i) => i.path === dir }); } finally { cp.spawnSync = spawnSync; syncBuiltinESMExports(); }
+  try { r = cleanRemove(project, { only: (i) => i.path === dir }); } finally { cp.spawnSync = original; syncBuiltinESMExports(); }
   assert.ok(fs.existsSync(dir), 'the folder is gone');
   assert.match(reasonOf(r, dir), /no answer/);
 });

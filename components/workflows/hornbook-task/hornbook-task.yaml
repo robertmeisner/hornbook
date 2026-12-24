@@ -101,7 +101,7 @@ nodes:
         The `hb-testing` skill follows in its short form: do not load it.
         # Writing tests
 
-        - Test the behavior each criterion names, at the address or function that holds it, never the page root or a layout, with the smallest independent check. Leave a check that only proves a sentence was written to the acceptance inspection; structural checks such as links stay. Where rendering is available, inspect changed pages, charts and documents at the sizes and themes people use.
+        - Test the behavior each criterion names, at the address or function that holds it, never the page root or a layout, with the smallest independent check. Leave a check that only proves a sentence was written to the acceptance inspection; structural checks such as links stay. Where rendering is available, inspect changed pages, charts and documents as rendered, at the sizes and themes people use.
         - A new test must fail without your change: see it fail on unchanged code, without stashing in a shared checkout. Never weaken, skip or delete a test to make a change pass. If a test is wrong, say why in the commit.
         - Fakes must honor or assert all meaningful arguments, including filters and IDs. Copy real replies without inventing fields.
         - No network, sleeps or wall-clock time: inject clocks and fakes. Show load-sensitivity with a stubbed timer or a lowered limit, never with real load, and start no more processes than the checks need.

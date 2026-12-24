@@ -1419,6 +1419,14 @@ function afterFixPassHead(root, tiers, release, execution) {
 // runs the whole suite. It is a base, never proof of a full pass.
 function claimBase(root) {
   try {
+    const base = pinnedClaim(root);
+    return base && integrationBase(base);
+  } catch { return null; }
+}
+
+// The claim baseline of provenance.json where the launch record agrees and it is an ancestor of HEAD, else null.
+function pinnedClaim(root) {
+  try {
     const run = process.env.WORKFLOW_ID, project = projectCheckout(), provenance = readJson(path.join(root, 'provenance.json')), base = provenance.claimBaseline;
     if (!run || !project || provenance.run !== run || !/^[0-9a-f]{40}$/.test(base ?? '')) return null;
     let pinned = null;
@@ -1426,8 +1434,19 @@ function claimBase(root) {
       try { const row = JSON.parse(line); if (row.run === run && currentWorkflow(row.workflow) === 'hornbook-task' && row.deliveryLaunch) pinned = row.deliveryLaunch.claimBaseline; } catch { /* a partial journal line */ }
     }
     if (!(pinned === base && git('cat-file', '-t', base).stdout.trim() === 'commit' && git('merge-base', '--is-ancestor', base, 'HEAD').status === 0)) return null;
-    return integrationBase(base);
+    return base;
   } catch { return null; }
+}
+
+// Whether no check of the afterFix tier has failed since the task was claimed (DH-2846): the run began at its claim baseline, so
+// it repairs no earlier run, and timing.jsonl holds no failed one, a recovered one included. Anything missing or unreadable is no.
+function noFailedCheck(root) {
+  try {
+    const claim = pinnedClaim(root);
+    return claim !== null && readJson(path.join(root, 'provenance.json')).baseline === claim
+      && fs.readFileSync(path.join(root, TIMING_FILE), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+        .every((x) => x.kind !== 'check' || x.tier !== 'afterFix' || (x.exitCode === 0 && !x.timedOut));
+  } catch { return false; }
 }
 
 // The newest commit of the run's integration branch already merged into HEAD, when it descends from the claim baseline and is
@@ -1544,7 +1563,9 @@ async function checks(outDir, step = null, flag) {
   // The afterFix commands learn where the run's last whole-suite pass was, so they run what changed since (DH-931); else the run's
   // last passing changed-tier head, else the newest merged integration commit or the claim baseline (DH-969, DH-1239). They also
   // learn the tree whose quick tier already passed (DH-1239); each is unset when it cannot be proven, and no inherited value is
-  // evidence. HB_FULL_PASS_HEAD keeps its whole-suite meaning and still takes precedence.
+  // evidence. HB_FULL_PASS_HEAD keeps its whole-suite meaning and still takes precedence. HB_NO_FAILED_CHECK=1 lets them leave slow
+  // tests to the landing (DH-2846).
+  delete env.HB_NO_FAILED_CHECK;
   if (step === 'post-fix' || step === 'verify') {
     delete env.HB_FULL_PASS_HEAD;
     delete env.HB_CHANGED_BASE;
@@ -1557,6 +1578,7 @@ async function checks(outDir, step = null, flag) {
     if (passing) env.HB_CHANGED_BASE = passing;
     if (claim) env.HB_CHANGED_BASE = claim;
     if (quick && tree === quick) env.HB_QUICK_PASS_TREE = quick;
+    if (tiers?.afterFix && noFailedCheck(root)) env.HB_NO_FAILED_CHECK = '1';
   }
   const results = [];
   // The stop check starts its quick and verify phases itself; the workflow's own verify node uses the same step name.
@@ -3707,6 +3729,7 @@ async function conflictChecks(outDir, c) {
   const env = { ...process.env, HB_CHANGED_BASE: c.theirs };
   delete env.HB_FULL_PASS_HEAD;
   delete env.HB_QUICK_PASS_TREE;
+  delete env.HB_NO_FAILED_CHECK;
   const stopHandlers = stoppable();
   try {
     const checkSetup = fs.existsSync(`${SHARED}/check-setup.json`) ? readJson(`${SHARED}/check-setup.json`) : null;

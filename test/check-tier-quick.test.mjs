@@ -510,6 +510,7 @@ test('--changed selects each reviewed reader from its input alone (DH-1070)', ()
     ['src/build.mjs', 'dh-31-apply'],
     ['src/util.mjs', 'isolation npm-test-script'],
     ['test/run-suite.mjs', 'changed-tier-send-backs running-suites'],
+    ['test/test-seconds.json', 'changed-tier-budget'],
   ];
   const readers = new Set(cases.flatMap(([, names]) => names.split(' ')));
   const dir = fixture(Object.fromEntries([...readers].map((name) => [`test/${name}.test.mjs`, true])));
@@ -542,7 +543,7 @@ test('--changed selects each reviewed reader from its input alone (DH-1070)', ()
 // What a model step is told the gate runs after it: the check actually performed, its bases and quick-skip, and where the
 // whole suite is still owed.
 test('the refusal for a model step names the afterFix tier, its bases and where the whole suite is owed (DH-969, DH-1239)', () => {
-  assert.match(REFUSAL, /afterFix tier \(npm run test:changed\) the quick tier \(unless its pass is proven on this tree\) plus changed test files, direct importers of changed source modules and affected text readers, using the run's last proven whole-suite head, else its last passing changed-tier head, else the newest merged integration commit, else the claim baseline, and the whole suite when the whole selection is more than two thirds of it, which landing runs again on the integrated result/);
+  assert.match(REFUSAL, /afterFix tier \(npm run test:changed\) the quick tier \(unless its pass is proven on this tree\) plus changed test files, direct importers of changed source modules and affected text readers \(until such a check of the run has failed, only the closest of them and the cheapest others, and it names what it leaves to the landing\), using the run's last proven whole-suite head, else its last passing changed-tier head, else the newest merged integration commit, else the claim baseline, and the whole suite when the whole selection is more than two thirds of it, which landing runs again on the integrated result/);
   assert.doesNotMatch(REFUSAL, /runs the whole suite once after your step/);
 });
 

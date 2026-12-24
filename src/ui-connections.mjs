@@ -5,6 +5,7 @@ import { mediaIcons } from './ui-media-icons.mjs';
 // read at the page's ledger revision gives the nodes and edges; the Workflows view's live run list gives each node's run
 // state. DH-1310: an inline script pans, zooms and highlights.
 import { STAGES, escapeHtml as esc, problems } from './ui-components.mjs';
+import { nextSteps } from './ui-next.mjs';
 
 const ORDER = [...STAGES, 'CLOSED'];
 const ENDED = new Set(['DONE', 'CLOSED']);
@@ -16,24 +17,42 @@ const KINDS = [['parent', 'Parent and child'], ['dependency', 'Depends on / bloc
 // height there. shortcut: a seventh end shares the first's height, so its label may crowd; spread wider if that matters.
 const END = (i) => 22 + (i % 6) * 13;
 
-const cut = (text, max = LINE) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
-// DH-1842: up to two lines of at most LINE characters broken at a word; a word longer than a line is cut there, and
-// text left after the second line ends it with "…".
-function wrap(text) {
-  const lines = [];
-  let rest = text.trim().replace(/\s+/g, ' ');
-  while (rest && lines.length < 2) {
-    const at = rest.length <= LINE ? rest.length : rest.lastIndexOf(' ', LINE);
-    const end = at > 0 ? at : LINE;
-    lines.push(rest.slice(0, end));
-    rest = rest.slice(end).trimStart();
+// DH-2879: how wide a letter is, in 12-unit ems, by the shapes common sans-serif fonts share; a letter not named here
+// is as wide as a capital, one of the East Asian scripts or an emoji a whole em. Only the browser knows its font, so the
+// page's script squeezes a line that still runs too far.
+const WIDTHS = [[/[ijl'’|.,:;!·]/, .26], [/[ frtI()[\]/\\-]/, .33], [/[ckJsvxyz]/, .5], [/[abdeghnopqu\d_?“”"*+=<>~^#$]/, .56], [/[mM%—…]/, .87], [/[W@]/, 1.02], [/[\u2e80-\uffff]|[^\u0000-\uffff]/u, 1]];
+const EM = 12, TEXT_X = 14;
+const ROOM = W - 8 - TEXT_X;
+const wide = new Map();
+const letter = (c) => wide.get(c) ?? wide.set(c, (WIDTHS.find(([re]) => re.test(c))?.[1] ?? .76) * EM).get(c);
+// How much of `text` fits `room` units and `max` letters; at least its first letter.
+function fits(text, room = ROOM, max = LINE) {
+  let used = 0, at = 0;
+  for (const c of text) {
+    used += letter(c);
+    if (at && (used > room || at + c.length > max)) break;
+    at += c.length;
   }
-  if (rest) {
-    const last = lines[1], space = last.lastIndexOf(' ', LINE - 1);
-    lines[1] = `${last.length < LINE ? last : last.slice(0, space > 0 ? space : LINE - 1)}…`;
-  }
-  return lines;
+  return at;
 }
+// The start of `text` that fits with an ellipsis, broken at a word when `word` says so, or all of a text that fits.
+function cut(text, room = ROOM, word = false) {
+  if (fits(text, room) >= text.length) return text;
+  const at = fits(text, room - letter('…'), LINE - 1), space = word ? text.lastIndexOf(' ', at) : 0;
+  return `${text.slice(0, space > 0 ? space : at).trimEnd()}…`;
+}
+// DH-1842: up to two lines that fit, broken at a word; a word longer than a line is cut there, and text left after the
+// second line ends it with "…".
+function wrap(text, room = ROOM) {
+  const rest = text.trim().replace(/\s+/g, ' ');
+  const n = fits(rest, room);
+  if (n >= rest.length) return rest ? [rest] : [];
+  const space = rest.lastIndexOf(' ', n), end = space > 0 ? space : n;
+  return [rest.slice(0, end), cut(rest.slice(end).trimStart(), room, true)];
+}
+// The room of a line beside the recorded-media icons at the right end of its card (mediaIcons), and its attribute.
+const roomBeside = (kinds) => (kinds?.size ? ROOM - kinds.size * 18 - 8 : ROOM);
+const roomAttr = (kinds) => (kinds?.size ? ` data-room="${roomBeside(kinds)}"` : '');
 
 // The nodes and edges `show` and `focus` keep, with the link targets that are not on the ledger named. `tasks` are list
 // rows; an edge runs from the task that records the link: child to parent, dependent to dependency, referrer to target.
@@ -87,17 +106,19 @@ function recorded(kinds) {
 }
 
 // One node: an anchor to the task's stable address whose accessible name is the id and full title. DH-1842: its column
-// names its stage, so the card does not; the run state sits at the right end of the id line.
-function node(link, t, run, x, y, kinds) {
+// names its stage, so the card does not; the run state sits at the right end of the id line. DH-2879: `step` is what comes
+// next and who does it, on up to two lines, its whole text the lines' hover text.
+function node(link, t, run, x, y, kinds, step) {
   const name = `${t.id}: ${t.title ?? ''}${recorded(kinds)}`;
-  const condition = [t.condition ? String(t.condition).toLowerCase() : '', t.claimant ? `claimed by ${t.claimant}` : ''].filter(Boolean).join(' · ');
+  const condition = t.condition && String(t.condition).toUpperCase() !== 'PAUSED' ? String(t.condition).toLowerCase() : '';
+  const next = [condition, step].filter(Boolean).join(' · '), lines = wrap(next, roomBeside(kinds));
   const runText = run === null ? 'run state unavailable' : RUN[run.get(t.id)] ?? '';
   return `<a class="node" href="${esc(link(t.id))}" data-id="${esc(t.id)}" data-stage="${esc(t.stage)}" aria-label="${esc(name)}" transform="translate(${x} ${y})"><title>${esc(name)}</title>`
     + `<rect class="node-box" width="${W}" height="${H}" rx="10"/><rect class="node-mark" width="4" height="${H}" rx="2"/>`
     + `<text class="node-id" x="14" y="21">${esc(t.id)}</text>`
     + (runText ? `<text class="node-run" x="${W - 12}" y="21" text-anchor="end">${esc(runText)}</text>` : '')
     + wrap(t.title ?? '').map((line, i) => `<text class="node-title" x="14" y="${43 + i * 16}">${esc(line)}</text>`).join('')
-    + (condition ? `<text class="node-condition" x="14" y="80">${esc(cut(condition, kinds?.size ? 18 : LINE))}</text>` : '')
+    + (next ? `<g class="node-next"><title>${esc(next)}</title>${lines.map((line, i) => `<text class="node-condition"${roomAttr(kinds)} x="14" y="${lines.length === 1 ? 80 : 74 + i * 14}">${esc(line)}</text>`).join('')}</g>` : '')
     + mediaIcons(kinds, 68) + '</a>';
 }
 
@@ -109,7 +130,7 @@ function endedCard(link, t, x, y, kinds) {
   const name = `${t.id}, ${status}: ${t.title ?? ''}${recorded(kinds)}`;
   return `<a class="node ended" href="${esc(link(t.id))}" data-id="${esc(t.id)}" data-ended="${esc(t.stage)}" aria-label="${esc(name)}" transform="translate(${x} ${y})"><title>${esc(name)}</title>`
     + `<rect class="node-box" width="${W}" height="${EH}" rx="8"/><text class="node-id" x="14" y="20">${esc(t.id)}</text><text class="node-stage" x="${W - 12}" y="20" text-anchor="end">${MARK[t.stage]} ${esc(status)}</text>`
-    + `<text class="node-title" x="14" y="38">${esc(cut(t.title ?? '', kinds?.size ? 18 : LINE))}</text>${mediaIcons(kinds, 26)}</a>`;
+    + `<text class="node-title"${roomAttr(kinds)} x="14" y="38">${esc(cut(t.title ?? '', roomBeside(kinds)))}</text>${mediaIcons(kinds, 26)}</a>`;
 }
 
 // One edge between two placed nodes: a curve from side to side, its end labels for a dependency, and a title. `slot`
@@ -130,14 +151,14 @@ function edge(e, at, slot, cls = '') {
 
 // The diagram: one column per stage that holds a shown node, nodes in list order, edges under the nodes. `link(id)` is
 // a card's address; the script selects the drawn task `selected` on load.
-function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], selected = null, key = name, media) {
+function diagram(link, name, nodes, edges, run, ended = [], endedEdges = [], selected = null, key = name, media, stepOf = () => null) {
   // DH-1681: DONE and CLOSED are the last two columns, as the finished cards' columns are without ?done=all.
   const stages = [...ORDER.filter((s) => !ENDED.has(s)), ...new Set(nodes.map((t) => t.stage).filter((s) => !ORDER.includes(s))), ...ENDED];
   const columns = stages.map((stage) => [stage, nodes.filter((t) => t.stage === stage)]).filter(([, list]) => list.length);
   const at = new Map();
   const cols = columns.map(([stage, list], c) => {
     const x = c * (W + GAP_X);
-    const placed = list.map((t, r) => { const y = HEAD + r * (H + GAP_Y); at.set(t.id, { x, y, h: H }); return node(link, t, run, x, y, media?.get(t.id)?.kinds); }).join('');
+    const placed = list.map((t, r) => { const y = HEAD + r * (H + GAP_Y); at.set(t.id, { x, y, h: H }); return node(link, t, run, x, y, media?.get(t.id)?.kinds, stepOf(t)?.short); }).join('');
     return `<g class="stage-column" data-stage="${esc(stage)}"><text class="column-head" x="${x}" y="18">${esc(stage)} · ${list.length}</text>${placed}</g>`;
   });
   const width = columns.length * (W + GAP_X) - GAP_X + 70;
@@ -213,9 +234,10 @@ const BAR = '<div class="conn-bar" hidden><button type="button" class="conn-zoom
 // shows; a phone keeps the floor. The height is scaled alike, never fitted, so a project of hundreds of
 // tasks stays readable. A click on a task without a drag selects it and fades what is not on its path (DH-1380) and leaves
 // the view; Fit frames the lit tasks while a task is selected (DH-1680), all of them, below the floor when it must (DH-2368), beside a detail pane floating over the box (DH-2375). The view is kept per project in the tab's
-// sessionStorage and restored on return; only a first visit on a chosen task frames its path. The box fills the window
+// sessionStorage and restored on return to a drawing of the same size; a chosen task outside it, or on a first visit, gets
+// its path framed (DH-2879). The box fills the window
 // under its top. The pure parts are top-level functions; a box is [x, y, width, height] in diagram units.
-// DH-2369: a plain click on the chosen card's id is not prevented, so the card's own link opens the task.
+// DH-2879: Enter on a card follows its link, as a pointer lights the path first. DH-2369: a plain click on the chosen card's id is not prevented, so the card's own link opens the task.
 const SCRIPT = `
 function lit(edges, id) {
   const ids = new Set([id]), on = new Set();
@@ -265,7 +287,9 @@ function pan(box, dx, dy, scale) {
   const key = 'hb-links-view ' + svg.getAttribute('data-project');
   const keep = (v) => { try { sessionStorage.setItem(key, v); } catch {} };
   const kept = (() => { try { return sessionStorage.getItem(key); } catch { return null; } })();
-  const set = (b) => { svg.setAttribute('viewBox', b.join(' ')); keep(b.join(' ')); };
+  // DH-2879: the kept part names the size of its drawing, as it means nothing on another; only a move keeps one.
+  const show = (b) => svg.setAttribute('viewBox', b.join(' '));
+  const set = (b) => { show(b); keep([...b, base[2], base[3]].join(' ')); };
   // The natural size is the first viewBox's, never the attributes this rewrites; 34 is the box's padding and border.
   const fitSize = () => {
     const inner = scroll.getBoundingClientRect().width - 34, k = Math.min(1, Math.max(11 / 12, inner / base[2])), w = Math.ceil(base[2] * k);
@@ -334,7 +358,7 @@ function pan(box, dx, dy, scale) {
       else if (v === 'fit') {
         set(base); fitSize();
         const all = whole();
-        if (chosen) { frame(true); widest = box()[2]; }
+        if (chosen) { frame(true); keep([...box(), base[2], base[3]].join(' ')); widest = box()[2]; }
         else if (all) { set(all); more.hidden = true; }
       }
       else zoom(v === 'in' ? 1.2 : 1 / 1.2, r.left + r.width / 2, r.top + r.height / 2);
@@ -368,6 +392,21 @@ function pan(box, dx, dy, scale) {
     }
     if (target) set(fitTo(target, v, r, base, target, 12 / 13));
   };
+  // Whether the picture shows a card beside the detail pane: all of it, or its middle when it is larger than the box.
+  const inPicture = (n) => {
+    const b = box(), r = svg.getBoundingClientRect(), s = scale(b), v = seen(), c = card(n);
+    const [w, h] = [c[2] / s, c[3] / s], x = r.left + r.width / 2 + (c[0] + c[2] / 2 - b[0] - b[2] / 2) / s, y = r.top + r.height / 2 + (c[1] + c[3] / 2 - b[1] - b[3] / 2) / s;
+    const dx = w < v.width ? w / 2 : 0, dy = h < v.height ? h / 2 : 0;
+    return x - dx >= v.left && x + dx <= v.left + v.width && y - dy >= v.top && y + dy <= v.top + v.height;
+  };
+  // DH-2879: a line the browser's font draws wider than its card is squeezed into it; a finished card has no width
+  // until it shows, so each choice looks again.
+  const squeeze = () => {
+    for (const n of nodes) for (const cls of ['.node-title', '.node-condition']) for (const line of n.querySelectorAll(cls)) {
+      const room = Number(line.getAttribute('data-room')) || ${ROOM};
+      if (!line.getAttribute('textLength') && line.getComputedTextLength?.() > room) { line.setAttribute('textLength', room); line.setAttribute('lengthAdjust', 'spacingAndGlyphs'); }
+    }
+  };
   // The view framing the chosen task's lit path, with a margin; a path too big for the box at the floor centres the
   // chosen task and the note says the diagram continues, unless \`all\` (Fit) frames the whole path below the floor,
   // beside the detail pane.
@@ -375,10 +414,10 @@ function pan(box, dx, dy, scale) {
     const t = lit(links, chosen.getAttribute('data-id'));
     const at = nodes.filter((n) => t.ids.has(n.getAttribute('data-id'))).map(place), [cx, cy] = place(chosen);
     const x = Math.min(...at.map((p) => p[0])) - 40, y = Math.min(...at.map((p) => p[1])) - 40;
-    const view = all ? seen() : scroll.getBoundingClientRect(), b = [x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y];
+    const view = seen(), b = [x, y, Math.max(...at.map((p) => p[0])) + ${W} + 40 - x, Math.max(...at.map((p) => p[1])) + ${H} + 40 - y];
     if (all) more.hidden = true;
     else if (b[2] / view.width > 12 / 11 || b[3] / view.height > 12 / 11) more.hidden = false;
-    set(fitTo(b, view, svg.getBoundingClientRect(), base, [cx, cy, ${W}, ${H}], all ? Infinity : 12 / 11));
+    show(fitTo(b, view, svg.getBoundingClientRect(), base, [cx, cy, ${W}, ${H}], all ? Infinity : 12 / 11));
   };
   // Selecting the chosen task again, or nothing, clears the highlight and leaves the view.
   const pick = (node) => {
@@ -394,13 +433,16 @@ function pan(box, dx, dy, scale) {
       h.classList.toggle('faded', !n);
     }
     if (said) said.textContent = t ? chosen.getAttribute('aria-label') : '';
+    squeeze();
   };
   scroll.addEventListener('click', (e) => {
     const dragged = moved;
     moved = false;
-    if (dragged) return e.preventDefault();
     const node = e.target.closest('.node');
+    if (dragged && !(node && e.detail === 0)) return e.preventDefault();
     if (node && (e.ctrlKey || e.shiftKey || e.metaKey || e.button > 0)) return;
+    // DH-2879: Enter clicks with detail 0; the keyboard has no other way to open a card, so it follows the card's address.
+    if (node && e.detail === 0) return;
     // The chosen card's id is drawn as a link, so a plain click on it follows the card's own address.
     if (node && node === chosen && e.target.closest('.node-id')) return;
     if (node) e.preventDefault();
@@ -414,9 +456,11 @@ function pan(box, dx, dy, scale) {
   const preset = svg.getAttribute('data-selected');
   if (preset) pick(nodes.find((n) => n.getAttribute('data-id') === preset) ?? null);
   const back = (kept ?? '').split(' ').map(Number);
-  if (back.length === 4 && back.every(Number.isFinite) && back[2] > 0 && back[3] > 0) set(back);
-  else if (chosen) frame();
-  else if (innerWidth > 760) { const all = whole(); if (all) { svg.setAttribute('viewBox', all.join(' ')); more.hidden = true; } }
+  const mine = back.length === 6 && back.every(Number.isFinite) && back[2] > 0 && back[3] > 0 && back[4] === base[2] && back[5] === base[3];
+  if (mine) show(back.slice(0, 4));
+  if (chosen && !(mine && inPicture(chosen))) frame();
+  else if (!mine && innerWidth > 760) { const all = whole(); if (all) { svg.setAttribute('viewBox', all.join(' ')); more.hidden = true; } }
+  squeeze();
   bar.hidden = false;
 })();
 `;
@@ -426,8 +470,8 @@ const legend = () => `<ul class="conn-legend" aria-label="Link kinds">${KINDS.ma
 // DH-1442: the Links layout of the Tasks page (src/ui-tasks.mjs): the diagram of `tasks`, the `list --all` rows, with its
 // notice, toolbar (legend and controls) and script. Open work and, hidden, the finished tasks a selection
 // lights by default; `allDone` draws every task. `selected` starts selected with its path lit; `href(over)` is the Tasks address with some values
-// replaced, which each card links. runs: { states, unavailable } from the Workflows run read.
-export function linksDiagram(project, { tasks, runs, media, allDone = false, selected = null, href }) {
+// replaced, which each card links; now: ms. runs: { states, unavailable } from the Workflows run read.
+export function linksDiagram(project, { tasks, runs, media, allDone = false, selected = null, href, now = Date.now() }) {
   const graph = connections(tasks, { show: allDone ? null : 'open', finished: !allDone });
   const left = allDone ? 0 : tasks.filter((t) => ENDED.has(t.stage)).length;
   // DH-2371: the run states come from hb's own run list, which needs no console; only an unreadable list leaves them out.
@@ -437,7 +481,7 @@ export function linksDiagram(project, { tasks, runs, media, allDone = false, sel
   const runProblem = run === null ? [`the run source is unavailable: ${runs.unavailable.map((u) => `${u.source} (${u.reason})`).join('; ')}`] : [];
   const link = (id) => href({ task: id });
   return `${problems(runProblem, 'Run states not shown')}${problems(graph.missing, 'Not drawn')}${notes.length ? `<p class="muted conn-note">${notes.join(' ')}</p>` : ''}
-${graph.nodes.length ? `<div class="conn-toolbar">${legend()}${BAR}</div>\n${diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected, project.key, media)}<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
+${graph.nodes.length ? `<div class="conn-toolbar">${legend()}${BAR}</div>\n${diagram(link, project.name, graph.nodes, graph.edges, run, graph.ended, graph.endedEdges, selected, project.key, media, nextSteps(project, tasks, now))}<script>${SCRIPT}</script>` : '<p class="empty">No tasks to show.</p>'}`;
 }
 
 export const LINKS_STYLE = `

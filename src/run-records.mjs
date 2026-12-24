@@ -1,10 +1,11 @@
 // The disk the project's run records use (DH-1650), for hb doctor: Archon's run artifacts and logs in every workspace
-// folder linked to the project, the state folder's runs.jsonl and launch logs, and each engine home's archon.db, which
+// folder of the project, the folders beside the run folders (DH-2910), the state folder's runs.jsonl and launch logs, and each engine home's archon.db, which
 // every project of that home shares. Reads file sizes and runs.jsonl only: it never opens archon.db and never writes.
 // A part that cannot be read is 'unknown'.
 import fs from 'node:fs';
 import path from 'node:path';
 import { engineHomes } from './archon-home.mjs';
+import { primaryOf } from './changes.mjs';
 import { statePath } from './names.mjs';
 
 export const key = (p) => { const r = path.resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r; };
@@ -13,9 +14,23 @@ export const real = (p) => { try { return key(fs.realpathSync(p)); } catch { ret
 // The workspaces/<owner>/<repo> folders of every known Archon engine home whose source link resolves to this project's
 // folder (DH-1152): the legacy base and each versioned engine home that exists.
 export function workspaceFolders(project, homes = engineHomes()) {
-  const subdirs = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(dir, e.name)).sort(); } catch { return []; } };
   const here = real(project);
-  return homes.flatMap(({ home }) => subdirs(path.join(home, 'workspaces')).flatMap(subdirs)).filter((dir) => real(path.join(dir, 'source')) === here);
+  return allWorkspaces(homes).filter((dir) => real(path.join(dir, 'source')) === here);
+}
+const subdirs = (dir) => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => path.join(dir, e.name)).sort(); } catch { return []; } };
+const allWorkspaces = (homes) => homes.flatMap(({ home }) => subdirs(path.join(home, 'workspaces')).flatMap(subdirs));
+
+// For the report only, which removes nothing: the linked folders, and those whose source link leads nowhere but that hold
+// a run this project's journal names (DH-2910). Throws when only such folders exist and the journal cannot say whose they are.
+function reportFolders(project, homes, journal) {
+  const linked = workspaceFolders(project, homes);
+  const unlinked = allWorkspaces(homes).filter((dir) => !fs.existsSync(path.join(dir, 'source')));
+  if (journal === 'unknown') {
+    if (unlinked.length && !linked.length) throw new Error('the run journal cannot be read');
+    return linked;
+  }
+  const ids = new Set(journal.split('\n').map((line) => { try { return JSON.parse(line)?.run; } catch { return undefined; } }));
+  return [...linked, ...unlinked.filter((dir) => subdirs(path.join(dir, 'artifacts', 'runs')).some((run) => ids.has(path.basename(run))))];
 }
 
 export const sizeText = (bytes) => (bytes < 2 ** 20 ? `${Math.round(bytes / 1024)} KB` : bytes < 2 ** 30 ? `${(bytes / 2 ** 20).toFixed(1)} MB` : `${(bytes / 2 ** 30).toFixed(1)} GB`);
@@ -47,12 +62,22 @@ function oldestDays(text, now) {
 }
 
 export function runRecords(project, { env = process.env, homes = engineHomes(env), now = () => new Date() } = {}) {
-  const folders = workspaceFolders(project, homes);
-  const state = statePath(project);
+  // A linked worktree has no records of its own: they are the main checkout's.
+  const main = primaryOf(project) ?? project;
+  const state = statePath(main);
   const runsText = unknown(() => fs.readFileSync(path.join(state, 'runs.jsonl'), 'utf8'));
+  const folders = unknown(() => reportFolders(main, homes, runsText));
+  const inFolders = (fn) => (folders === 'unknown' ? 'unknown' : unknown(() => fn(folders)));
   return {
-    runs: unknown(() => sum(folders.map((dir) => entries(path.join(dir, 'artifacts', 'runs'), (e) => e.isDirectory(), bytesUnder)))),
-    logs: unknown(() => sum(folders.map((dir) => entries(path.join(dir, 'logs'), (e) => e.isFile() && e.name.endsWith('.jsonl'), sizeOf)))),
+    runs: inFolders((dirs) => sum(dirs.map((dir) => entries(path.join(dir, 'artifacts', 'runs'), (e) => e.isDirectory(), bytesUnder)))),
+    // Each folder beside the run folders, with its size: hb names it and does not say what it is.
+    beside: inFolders((dirs) => dirs.flatMap((dir) => {
+      const artifacts = path.join(dir, 'artifacts');
+      let list;
+      try { list = fs.readdirSync(artifacts, { withFileTypes: true }); } catch (e) { if (missing(e)) return []; throw e; }
+      return list.filter((e) => e.isDirectory() && e.name !== 'runs').map((e) => path.join(artifacts, e.name)).sort().map((folder) => ({ folder, bytes: unknown(() => bytesUnder(folder)) }));
+    })),
+    logs: inFolders((dirs) => sum(dirs.map((dir) => entries(path.join(dir, 'logs'), (e) => e.isFile() && e.name.endsWith('.jsonl'), sizeOf)))),
     runsJsonl: runsText === 'unknown' ? 'unknown' : { bytes: Buffer.byteLength(runsText) },
     launchLogs: unknown(() => entries(state, (e) => e.isFile() && LAUNCH_LOG.test(e.name), sizeOf)),
     oldestDays: runsText === 'unknown' ? 'unknown' : oldestDays(runsText, now),
@@ -66,12 +91,15 @@ export function runRecords(project, { env = process.env, homes = engineHomes(env
 }
 
 const part = (x, noun) => (x === 'unknown' ? 'unknown' : `${x.count} ${noun}${x.count === 1 ? '' : 's'} ${sizeText(x.bytes)}`);
-// The lines hb doctor prints: one run records line, then one line per engine home that holds a database.
+const size = (bytes) => (bytes === 'unknown' ? 'unknown' : sizeText(bytes));
+// The lines hb doctor prints: one run records line, one line per folder beside the run folders, then one line per engine
+// home that holds a database.
 export function recordLines(r) {
   if (r.unavailable) return [`run records unavailable: ${r.unavailable}`];
   const oldest = r.oldestDays === 'unknown' ? 'unknown' : r.oldestDays === null ? 'none' : `${r.oldestDays} day${r.oldestDays === 1 ? '' : 's'} old`;
   return [
-    `run records: archon runs ${part(r.runs, 'folder')}; archon logs ${part(r.logs, 'file')}; runs.jsonl ${r.runsJsonl === 'unknown' ? 'unknown' : sizeText(r.runsJsonl.bytes)}; launch logs ${part(r.launchLogs, 'file')}; oldest run ${oldest}`,
-    ...(r.databases ?? []).map((d) => `archon.db ${d.home} ${d.bytes === 'unknown' ? 'unknown' : sizeText(d.bytes)}, shared by every project of this home`),
+    `run records: archon runs ${part(r.runs, 'folder')}; archon logs ${part(r.logs, 'file')}; runs.jsonl ${size(r.runsJsonl === 'unknown' ? 'unknown' : r.runsJsonl.bytes)}; launch logs ${part(r.launchLogs, 'file')}; oldest run ${oldest}`,
+    ...(r.beside === 'unknown' ? ['beside artifacts/runs: unknown'] : (r.beside ?? []).map((b) => `beside artifacts/runs: ${b.folder} ${size(b.bytes)}`)),
+    ...(r.databases ?? []).map((d) => `archon.db ${d.home} ${size(d.bytes)}, shared by every project of this home`),
   ];
 }

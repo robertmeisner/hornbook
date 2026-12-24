@@ -1,6 +1,7 @@
 // DH-1650: hb doctor shows the disk the project's run records use, summed over the workspace folders linked to the
 // project, without opening archon.db or writing anything. Scratch folders only; no Archon, no git.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -138,4 +139,37 @@ test('records over a real day boundary floor to whole days', () => {
   const { project, homes } = world();
   fs.writeFileSync(path.join(project, '.hornbook/runs.jsonl'), `${JSON.stringify({ at: new Date(DAY).toISOString() })}\n`);
   assert.equal(runRecords(project, { homes, now: () => new Date(3 * DAY - 1) }).oldestDays, 1);
+});
+
+test('DH-2910: without the source link, and from a linked worktree, the report counts the runs and names the folder beside them', () => {
+  const root = path.join(TEST_TMP, 'beside');
+  const project = path.join(root, 'project');
+  const worktree = path.join(root, 'worktree');
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: project, windowsHide: true });
+  fs.mkdirSync(path.join(project, '.hornbook'), { recursive: true });
+  git('init', '-q');
+  git('commit', '-q', '--allow-empty', '-m', 'one');
+  git('worktree', 'add', '-q', '-b', 'side', worktree);
+  const journal = path.join(project, '.hornbook/runs.jsonl');
+  fs.writeFileSync(journal, `${JSON.stringify({ run: 'r1', at: '2026-12-05T00:00:00.000Z' })}\n`);
+  const homes = [{ home: path.join(root, 'archon') }];
+  const workspace = (name) => path.join(homes[0].home, 'workspaces/owner', name);
+  put(path.join(workspace('mine'), 'artifacts/runs/r1/one.txt'), 100);
+  put(path.join(workspace('mine'), 'artifacts/runs/r2/two.txt'), 20);
+  put(path.join(workspace('mine'), 'artifacts/shared/deep/clip.mp4'), 3000);
+  // Another project's folder without a link holds no run of this journal.
+  put(path.join(workspace('theirs'), 'artifacts/runs/r9/big.txt'), 5000);
+  put(path.join(workspace('theirs'), 'artifacts/other/big.txt'), 5000);
+  const foreign = path.join(workspace('mine'), 'artifacts/shared');
+  const report = (from) => { const r = runRecords(from, { homes }); return { runs: r.runs, beside: r.beside }; };
+  const expected = { runs: { bytes: 120, count: 2 }, beside: [{ folder: foreign, bytes: 3000 }] };
+  assert.deepEqual(report(project), expected, 'without the link');
+  fs.symlinkSync(project, path.join(workspace('mine'), 'source'), 'junction');
+  assert.deepEqual(report(worktree), expected, 'from a linked worktree');
+  assert.deepEqual(printed(handBuilt(runRecords(worktree, { homes }))).filter((l) => l.startsWith('beside')), [`beside artifacts/runs: ${foreign} 3 KB`]);
+  // With neither a link nor a readable journal nothing says whose folders these are.
+  fs.rmSync(path.join(workspace('mine'), 'source'));
+  fs.rmSync(journal);
+  assert.deepEqual(report(project), { runs: 'unknown', beside: 'unknown' });
+  assert.ok(printed(handBuilt(runRecords(project, { homes }))).includes('beside artifacts/runs: unknown'));
 });

@@ -11,7 +11,7 @@ import { pushWorkflowRefs } from '../components/backlog/lib/remotes.mjs';
 import { runsHolding } from './activation.mjs';
 import { archonProjects } from './archon.mjs';
 import { forgetProject, listedProjects, projectsFile } from './changes.mjs';
-import { dirty, removeWorktree, worktrees } from './clean.mjs';
+import { dirty, innerRepository, removeWorktree, worktrees } from './clean.mjs';
 import { deliverablesHeld } from './deliverables.mjs';
 import { localRemotePath } from './edit.mjs';
 import { shellArg, uninstall, uninstallCounts } from './project.mjs';
@@ -141,7 +141,7 @@ function localPlan(project) {
     const present = exists(w.path);
     const changes = present ? dirty(w.path) : null;
     return { path: w.path, branch: w.branch, size: present ? sizeOf(w.path) : 'its folder is gone', changes: Boolean(changes), unique: unique(project, w.sha, w.branch),
-      keep: real(w.path) === here ? 'it is the project folder' : changes };
+      keep: real(w.path) === here ? 'it is the project folder' : changes ?? (present ? innerRepository(w.path) : null) };
   });
   const removed = new Set(items.filter((w) => !w.keep).map((w) => w.path));
   const held = new Map(all.filter((w) => w.branch && !removed.has(w.path)).map((w) => [w.branch, w.path]));

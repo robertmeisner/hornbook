@@ -168,6 +168,31 @@ test('a blocked build takes the first matching cause: provider, harness, task, e
   }
 });
 
+test('a build that was cancelled before any step failed counts as interrupted, not as blocked', async () => {
+  const j = journal();
+  const gone = 'worktree /tmp/w is gone; surfaces not verified', open = ['gate verify is absent', 'gate final-gate is absent'];
+  const add = (id, release, extra) => j.add(id, 'hornbook-task', 'blocked', { status: 'cancelled', nodes: { provenance: 'completed', implement: 'running' }, problems: open, ...extra }, { release });
+  // Cancelled with no failure on record.
+  add('gone', 'r1', { problems: [...open, gone] });
+  add('kept', 'r1', {});
+  add('unreached', 'r1', { nodes: {}, problems: ['gate provenance is absent', ...open] });
+  // Cancelled after a failure: the removed worktree does not hide the real cause.
+  add('review', 'r1', { nodes: { implement: 'completed', 'review-r1': 'failed' } });
+  add('check', 'r1', { failedChecks: ['check test failed'] });
+  add('spend', 'r1', { stopped: 'token limit' });
+  add('provider', 'r1', { nodeErrors: { implement: "Agent node 'implement' failed: provider reported unknown: API Error" } });
+  add('surface', 'r1', { problems: [...open, gone, 'surface changed in run: .hornbook/x'] });
+  // Failed without a cancel.
+  add('failed', 'r1', { status: 'failed', problems: [...open, gone] });
+  // A failed step that names no cause still blocks; a planned fast-lane stop keeps its own column.
+  add('step', 'r2', { nodes: { 'save-review-r1': 'failed' } });
+  add('fast-lane', 'r2', { problems: ['review not started: fast lane check failed; use the full route'] });
+  const { releases } = await j.report();
+  const counts = ({ builds, blocked, interrupted, fastLaneStops, causes }) => ({ builds, blocked, interrupted, fastLaneStops, causes });
+  assert.deepEqual(counts(releases[0]), { builds: 6, blocked: 6, interrupted: 3, fastLaneStops: 0, causes: { harness: 2, provider: 1, task: 3, unclassified: 0 } });
+  assert.deepEqual(counts(releases[1]), { builds: 1, blocked: 1, interrupted: 0, fastLaneStops: 1, causes: { harness: 0, provider: 0, task: 0, unclassified: 1 } });
+});
+
 test('selftest runs are counted apart as passed, probe blocks or other and never as builds', async () => {
   const j = journal();
   const gates = (required, extra = {}) => ({ provenance: 'completed', 'required-check': required, 'verdict-gate': 'skipped', 'final-gate': 'skipped', ...extra });

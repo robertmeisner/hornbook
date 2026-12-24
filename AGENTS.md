@@ -106,4 +106,4 @@ Facts that no file the groom generates can show; `facts.json` in a groom's artif
 - A release is activated while runs are in flight, and each run finishes on the release it started on.
 - This project runs hb from its own checkout (`node bin/hb.mjs`), not from the shared hb clone on this machine.
 - Release activations reach `main` by fast-forward, so its tip moves under tasks groomed or run on an older baseline.
-- On this machine several whole-suite runs execute at once at load 30 to 60, so a suite time or capacity estimate assumes that load.
+- On this machine at most three checks run at once (`heavyChecks` 3). Measured on 20 to 22 December 2026, a landing check took about 19 minutes alone and 27 beside others, so a suite time or capacity estimate uses these times; a load above 40 is a sign that something unusual runs.

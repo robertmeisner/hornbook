@@ -295,6 +295,36 @@ describe('hb task brief: the backlog part', () => {
     assert.match(b.text, /(?:^|\n)decisions\n {2}DH-1 po-approval: no PO approval for the current version\n {2}DH-2 owner-question: material: owner: pick the approach\n {4}settle: write the decision on the question's line in the task file under backlog\/tasks\/ in the backlog checkout, tick it and run hb task save DH-2 --as the owner or PO; no new version is made/);
   });
 
+  test('the text and the short form show the delegations of open tasks and the whole backlog, and count the others (DH-2870)', () => {
+    const { project } = fixtures.at('DONE'); // DH-1 is DONE
+    const as = 'human:robert';
+    for (const id of ['DH-2', 'DH-3']) {
+      task(project, ['new', `Task ${id}`], { as: 'claude:coord' });
+      refine(project, id, 'claude:coord');
+    }
+    for (const scope of ['DH-1', 'DH-2', 'DH-3', '*']) task(project, ['delegate', scope, '--role', 'po', '--delegate', 'claude:deputy', '--channel', 'chat: you may approve'], { as });
+    task(project, ['close', 'DH-2', '--kind', 'obsolete', '--reason', 'Not needed.'], { as });
+    task(project, ['pause', 'DH-3', '--reason', 'hold'], { as });
+    const shown = (b) => b.text.split('\ndelegations\n')[1].split('\n');
+    const scopes = (b) => shown(b).flatMap((l) => l.match(/^ {2}po claude:deputy scope (\S+) by human:robert at \S+$/)?.[1] ?? []);
+    const others = (b) => shown(b).filter((l) => l.includes('hb task history <id>'));
+
+    const b = briefJson(project);
+    assert.deepEqual(scopes(b), ['DH-3', '*']);
+    assert.equal(shown(b).length, 3);
+    assert.match(others(b).join('\n'), /^ {2}2 delegations .*Setup page of hb ui/);
+    assert.match(b.short, /^delegations: 2 — claude:deputy DH-3; claude:deputy \*$/m);
+    // Programs still read every entry.
+    assert.deepEqual(b.delegations.map((d) => d.scope), ['DH-1', 'DH-2', 'DH-3', '*']);
+    for (const d of b.delegations) assert.deepEqual(Object.keys(d), ['role', 'delegate', 'scope', 'actor', 'at']);
+
+    task(project, ['reopen', 'DH-2', '--channel', 'chat: "we want it after all"'], { as });
+    const again = briefJson(project);
+    assert.deepEqual(scopes(again), ['DH-2', 'DH-3', '*']);
+    assert.match(others(again).join('\n'), /^ {2}1 delegation /);
+    assert.match(again.short, /^delegations: 3 — /m);
+  });
+
   test('a paused task is not listed for READY approval; the owner question stays (DH-1773)', () => {
     const { project } = fixtures.decisions();
     task(project, ['pause', 'DH-1', '--reason', 'hold'], { as: 'claude:coord' });
@@ -1035,7 +1065,8 @@ test('runs of DONE or CLOSED tasks are one count line in runs to record; open, u
   assert.equal(typeof summary.note, 'string');
   assert.ok(!('run' in summary));
   const text = briefText(result);
-  assert.match(text, /runs to record\n {2}run-open hornbook-task DH-3 record:.*\n {2}run-unna hornbook-task - record:.*\n {2}2 runs of DONE or CLOSED tasks are not listed \(hb runs recent shows them\): aaaaaaaa bbbbbbbb\n/);
+  assert.match(text, /runs to record\n {2}run-open hornbook-task DH-3 record:.*\n {2}run-unna hornbook-task - record:.*\n {2}2 runs of DONE or CLOSED tasks are not listed \(hb runs recent shows them\)\n/);
+  for (const id of [done, closed]) assert.ok(!text.includes(id.slice(0, 8)), id);
   assert.ok(!text.includes(`hb run --check ${done}`));
   assert.ok(!text.includes(`hb run --check ${closed}`));
   writeTask(true);

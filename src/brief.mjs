@@ -873,7 +873,7 @@ function toRecordRows(toRecord, now) {
   return [...(toRecord.unavailable || []).map((reason) => `unavailable: ${reason}`), ...entries.map((e) => (e.kind === 'task-run'
     ? `  ${e.task} ${e.note} ${e.run} ${e.head}`
     : e.kind === 'finished-task-runs'
-    ? `  ${e.count} runs of DONE or CLOSED tasks are not listed (hb runs recent shows them): ${e.runs.map((id) => String(id).slice(0, 8)).join(' ')}`
+    ? `  ${e.count} runs of DONE or CLOSED tasks are not listed (hb runs recent shows them)`
     : `  ${String(e.run).slice(0, 8)} ${e.workflow} ${e.task ?? '-'} ${e.action}${waiting(e.since, now)}`))];
 }
 

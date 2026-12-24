@@ -16,7 +16,7 @@ It shows every project together. Choose a project at the top to see it alone; it
 
 The [manual page](manual/fun-mode.md) explains each part.
 
-Point at anything with the mouse, touch it, or reach it with Tab to read what it is and what comes next. A click opens its page; on a touch screen the first touch explains and the second opens.
+Point at anything with the mouse, touch it, or reach it with Tab to read what it is and what comes next. A click opens its page; on a touch screen the first touch explains and the second opens. A day and a finished task say all they have, so the first touch opens them.
 
 ## Find a finished task
 

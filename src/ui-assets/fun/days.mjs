@@ -1,6 +1,6 @@
 // The model of the finished work in Fun mode (DH-2890): the answers of done.json (src/ui-fun-done.mjs) kept as one list,
 // the days since the first with what was finished on each, and the search. Pure and without a page, as now.mjs is.
-import { STATIONS } from './now.mjs';
+import { stations } from './now.mjs';
 
 const DAY_MS = 86400000;
 const keyOf = (project, id) => `${project}:${id}`;
@@ -35,9 +35,11 @@ export function finishedDays(tasks, now) {
   return { days, without };
 }
 
-// The open tasks of the state of now, with the station each stands at.
-export const openTasks = ({ projects }) => projects.flatMap(({ key, name, tasks }) => (tasks ?? []).map(({ id, title, stage }) => (
-  { project: key, name, id, title, station: STATIONS.find((s) => s.stages.includes(stage))?.name ?? null })));
+// The open tasks of the state of now, each with the station at which the page shows it.
+export const openTasks = ({ projects }) => projects.flatMap((project) => {
+  const at = new Map(stations(project).flatMap((s) => (s.tasks ?? []).map((t) => [t.id, s.name])));
+  return (project.tasks ?? []).map(({ id, title }) => ({ project: project.key, name: project.name, id, title, station: at.get(id) ?? null }));
+});
 
 // The tasks a person looks for: a whole number (`DH-1`) is that task, a bare one (`1`) puts it before the others, and
 // otherwise every word stands in the number or the title. In any case, in the order given.

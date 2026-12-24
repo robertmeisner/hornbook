@@ -301,6 +301,11 @@ export function launchIntegrate(project, { task, actor, noWorktree, listRuns, pr
     if (!suffix.ok) throw new Refusal('bad-merge-suffix', suffix.reason);
     const guarded = protectedTarget(project, target, integration, task, route.alias);
     if (!guarded.ok) throw new Refusal('protected-target', guarded.reason);
+    // Another open task's reviewed code inside this one is refused before the run (DH-2836); an answer that cannot be read
+    // now does not stop the launch, because the host asks again before it pushes.
+    let carried = [];
+    try { carried = freshRead(project, ['integration-check', task, '--base', target, '--head', d.reviewedHead, '--json'], throwRefusal).carried ?? []; } catch { /* asked again at the finish */ }
+    if (carried.length) throw new Refusal('range-differs', `${task} cannot land yet: ${carried.map((c) => c.reason).join('; ')}`);
     if (preflight) return null;
     const launch = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`;
     const j = {

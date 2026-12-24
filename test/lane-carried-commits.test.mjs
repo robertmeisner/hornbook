@@ -47,11 +47,11 @@ const sendBack = (p) => {
 };
 const tasksOf = (prep) => prep.steps.map((s) => s.task);
 // DH-2 is left out with one line that names the commit, DH-1, its stage and what to do; the lane is what it was before.
-const leftOut = (prep, carried, stage, on = []) => {
+const leftOut = (prep, carried, stage, on = [], missing = ['DH-2']) => {
   const lines = prep.lines.filter((l) => l.startsWith('DH-2: '));
   assert.equal(lines.length, 1, prep.lines.join('\n'));
   assert.match(lines[0], new RegExp(`^DH-2: left out: .*${carried.slice(0, 12)}.* DH-1.* ${stage}.*land DH-1 first.*close DH-1`));
-  assert.deepEqual([tasksOf(prep), prep.missing, prep.ok], [on, ['DH-2'], false]);
+  assert.deepEqual([tasksOf(prep), prep.missing, prep.ok], [on, missing, false]);
   const [{ task: id, from: [{ reason, ...from }] }] = prep.carrying;
   assert.deepEqual([id, from], ['DH-2', { task: 'DH-1', stage, commits: [carried] }]);
 };
@@ -64,7 +64,7 @@ for (const how of ['merge', 'forward']) {
     sendBack(p);
     const start = originMain(p);
     const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
-    leftOut(prep, carried, 'READY');
+    leftOut(prep, carried, 'READY', [], ['DH-1', 'DH-2']);
     assert.equal(prep.head, start);
     const wt = worktreeOf(prep);
     assert.deepEqual([git(wt, 'rev-parse', 'HEAD'), git(wt, 'status', '--porcelain')], [start, '']);

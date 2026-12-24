@@ -1349,6 +1349,35 @@ export function rangeReasons(ctx, { reviewedHead: named, range }) {
   return { reasons, open, samePatch: same };
 }
 
+// The reviewed commits of other open tasks that base..head would newly bring to the integration branch at `tip`, one entry
+// per task, or null when git cannot list them (DH-2836). A review counts as recorded, also after a rejection withdrew it;
+// a commit this task's own review or code recheck named first is its own.
+function carriedCode(model, id, { repo, base, head, tip }) {
+  const res = git(repo, ['rev-list', `${base}..${head}`, ...(tip ? ['--not', tip] : [])], { allowFail: true });
+  if (!res.ok) return null;
+  const commits = new Set(res.out.split('\n').filter(Boolean));
+  if (!commits.size) return [];
+  // The first recorded naming of each of these commits: commit id to ledger order.
+  const named = (task, pred) => {
+    const found = (model.receipts.get(task) ?? []).filter((r) => commits.has(r.head) && pred(r));
+    if (!found.length) return new Map();
+    const ignored = new Set(countedReceipts(model, task).ignored.map((x) => x.receipt));
+    return new Map(found.filter((r) => !ignored.has(r.file)).sort((a, b) => b.order - a.order).map((r) => [r.head, r.order]));
+  };
+  const own = named(id, (r) => r.type === 'review' || (r.type === 'recheck' && r.subject === 'code'));
+  const carried = [];
+  for (const [task, { meta }] of model.tasks) {
+    // The stored status is checked first, so no receipt of a finished task is read.
+    if (task === id || ended(meta.status) || model.children.has(task)) continue;
+    const theirs = [...named(task, (r) => r.type === 'review')].filter(([c, order]) => !(own.get(c) < order)).map(([c]) => c);
+    if (!theirs.length) continue;
+    const { stage } = deriveTask(model, task, { repo });
+    if (landed(stage) || ended(stage)) continue;
+    carried.push({ task, stage, commits: theirs, reason: `it holds the reviewed commit${theirs.length > 1 ? 's' : ''} ${theirs.map((c) => c.slice(0, 12)).join(', ')} of ${task}, which is at ${stage} and has not landed; land ${task} first (or earlier on the same lane), or close ${task} if its work is taken over` });
+  }
+  return carried;
+}
+
 // Returns { stage, condition, gates, claim, released, inputs } for one task.
 // `ledgerOnly` derives from receipts alone (release classification): dependencies are not checked, the task head is the
 // last run's head (or the last reviewed head without runs), and VERIFY does not compare that head with the reviewed one.
@@ -1768,7 +1797,9 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
       const outstanding = relevant.filter((r) => !r.repair);
       if (outstanding.length) range.reasons.push(`accepted integration findings need independent repair evidence: ${openText(outstanding)}${NOT_CODE_ROUTE(id)}`);
       for (const r of relevant.filter((x) => x.repair)) if (r.repair.head !== probe.head && !ask().isAncestor(r.repair.head, probe.head)) range.reasons.push(`verify must cover repaired integration head ${r.repair.head}`);
-      probeResult = { ok: !range.reasons.length, problems: range.reasons, samePatch: range.samePatch };
+      const carried = carriedCode(model, id, { repo, ...probe, tip: integrationTip });
+      range.reasons.push(...(carried?.map((c) => c.reason) ?? [`cannot list the commits of ${probe.base.slice(0, 12)}..${probe.head.slice(0, 12)}, so another open task's reviewed code in them is not ruled out`]));
+      probeResult = { ok: !range.reasons.length, problems: range.reasons, samePatch: range.samePatch, carried: carried ?? [] };
     }
   }
 

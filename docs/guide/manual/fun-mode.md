@@ -34,15 +34,33 @@ Point at a card to read which step comes next, and click it to open the run's pa
 
 ### What it shows
 
-The stations of a task's life in order: Idea, Refinement, Ready, Build, Waiting to land, Landing and To accept. Each has its number of tasks and the tasks themselves; a pulsing dot marks a task an agent is working on.
+The stations of a task's life in order: Idea, Refinement, Ready, Build, Waiting to land, Landing, To accept and Done. Each has its number of tasks and the tasks themselves; a pulsing dot marks a task an agent is working on. The station fills the more tasks stand there. `+4` says that four more stand there than an hour ago. Done counts what was accepted in the last day.
+
+The arrows between the stations are the ways tasks go. The bold number on each is how many tasks went it in the last hour, the other one how many in the last day. The arrow is wider the more went in the last day; its dots run closer together and faster the more went in the last hour, and there are none when nothing went. Arrows that point back show work that was sent back: a build that did not pass, or a landing that was given up. An arc passes the stations a task did not need.
 
 ### The rule
 
 The numbers follow the backlog, which the panel reads again about once a minute while a page is open. A task of the open landing stands at Landing. A step that is recorded in between shows as an event at once, and the task moves with the next reading.
 
+A move is counted when a record says where the task went. Where the name of a step does not say it, the later steps and the present stage of the task decide. Where these do not say it either, no move is counted.
+
 ### How to use it
 
-Many tasks at one station show where work piles up. Point at a task to read its title and what comes next.
+Many tasks at one station show where work piles up. Point at a task to read its title and what comes next. Point at an arrow to read what the way means, and click it to list the tasks that went it in the last day; click it again to close the list. On a touch screen, touch the arrow and then **Show the tasks**.
+
+## The last day
+
+### What it shows
+
+The strip at the foot of the page is the last 24 hours, with now at the right end. A triangle is a [landing](glossary.md#landing), a diamond a new version of hb in the project, and a square a failure: a run that ended without passing, or a landing that was given up. The bars show how much went on.
+
+### The rule
+
+How much goes on is one number made of the agents at work and the moves of the hour before. It is zero when nothing runs and nothing moves. An earlier time is worked out from the records of the last three days: the runs and the landing at work then, and the station of each task. A run whose end was never recorded is shown until the next run of its task begins, and for a day at most. Details that no record keeps for an earlier time, such as the test files of a landing, are left out.
+
+### How to use it
+
+Press **Play the last day** to see it in about 75 seconds, up to now. **Pause** holds it and **Play on** goes on from there. Or move the handle: with the mouse or a finger, with the arrow keys by ten minutes, with Page Up and Page Down by an hour, and with Home and End to the start of the day and to now. While the page shows an earlier time, that time stands at the top. **Back to now** ends it.
 
 ## Finished, day by day
 
@@ -84,4 +102,4 @@ Each event is told from its own record, never because something is no longer the
 
 ### How to use it
 
-Click an event to open what it is about. With reduced motion switched on in your system, the page changes without moving.
+Click an event to open what it is about. With reduced motion switched on in your system, the page changes without moving, and the replay goes in steps of an hour.

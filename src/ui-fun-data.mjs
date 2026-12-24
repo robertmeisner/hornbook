@@ -10,7 +10,7 @@ import { runsReader } from './ui-fun-runs.mjs';
 import { KEPT_MS, LATELY_MS, releaseReader, stepsReader } from './ui-fun-watch.mjs';
 
 // How long the first look waits for a project that is still being read, and a later one while the last answer stands.
-const FIRST_MS = 2000, PATIENCE_MS = 50;
+export const FIRST_MS = 2000, PATIENCE_MS = 50;
 const WAITS = { Acceptance: 'accept its result', Decision: 'answer its question', 'PO approval': 'approve it as ready to build' };
 // What a receipt on the backlog says happened to its task, by the kind in its file name.
 const STEPS = {

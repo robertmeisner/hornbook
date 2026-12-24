@@ -105,8 +105,8 @@ export function logReader(file) {
 
 const RECEIPT = /^receipts\/([A-Za-z][A-Za-z0-9]*-\d+)\/(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z-(.+)-[0-9a-f]+\.json$/;
 // The steps of tasks recorded lately, [{ task, step, at }], from the names of the files each new tip of the backlog adds.
-// Git is asked only when the ref moved, and no receipt is opened.
-export function stepsReader(dir, now) {
+// Git is asked only when the ref moved, and no receipt is opened. `span` is how far back they reach.
+export function stepsReader(dir, now, span = LATELY_MS) {
   let route, refs, stamp, tipSeen = null, steps = [];
   const names = (from, to) => {
     const diff = from && git(dir, ['diff', '--name-only', '--no-renames', '--diff-filter=A', from, to, '--', 'receipts'], { allowFail: true });
@@ -115,7 +115,7 @@ export function stepsReader(dir, now) {
   return () => {
     if (!refs) { route = runRoute(dir); refs = [route.ref(BRANCH), 'packed-refs'].map((ref) => path.join(commonDir(dir), ref)); }
     const seen = refs.map(stampOf).join();
-    const recent = ({ at }) => now() - Date.parse(at) <= LATELY_MS;
+    const recent = ({ at }) => now() - Date.parse(at) <= span;
     if (seen !== stamp) {
       staleRefs(dir);
       const at = tip(dir, route);
@@ -132,11 +132,11 @@ export function stepsReader(dir, now) {
 }
 
 // The active release and the versions that became active lately.
-export function releaseReader(dir, now) {
+export function releaseReader(dir, now, span = LATELY_MS) {
   const kept = byStamp();
   return () => {
     const active = kept(statePath(dir, 'active.json'), () => { try { return readActive(dir); } catch { return null; } });
     const history = Array.isArray(active?.history) ? active.history : [];
-    return { release: active?.release ?? null, lately: history.filter((h) => h?.action === 'activate' && now() - Date.parse(h.at) <= LATELY_MS).map((h) => ({ release: h.release, at: h.at })) };
+    return { release: active?.release ?? null, lately: history.filter((h) => h?.action === 'activate' && now() - Date.parse(h.at) <= span).map((h) => ({ release: h.release, at: h.at })) };
   };
 }

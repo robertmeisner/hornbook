@@ -6,14 +6,15 @@ import path from 'node:path';
 import { draw } from './ui-assets/fun/draw.mjs';
 import { escapeHtml } from './ui-components.mjs';
 import { nowReader } from './ui-fun-data.mjs';
+import { historyReader } from './ui-fun-history.mjs';
 import { builderRoot } from './identity.mjs';
 import { barePage, releaseBanner } from './ui-shell.mjs';
 
 const BASE = '/hb-ui/fun/', TYPES = { '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const FILES = new Map(['fun.css', 'page.mjs', 'draw.mjs', 'now.mjs', 'ask.mjs'].flatMap((name) => {
+const FILES = new Map(['fun.css', 'page.mjs', 'draw.mjs', 'now.mjs', 'ask.mjs', 'past.mjs', 'replay.mjs', 'flow.mjs'].flatMap((name) => {
   try { return [[name, fs.readFileSync(path.join(builderRoot, 'src', 'ui-assets', 'fun', name), 'utf8')]]; } catch { return []; }
 }));
-const ANSWERS = { 'now.json': nowReader };
+const ANSWERS = { 'now.json': nowReader, 'history.json': historyReader };
 
 function page(projects, chosen, state, { boot, notice }) {
   const link = (href, name, on) => `<a href="${escapeHtml(href)}"${on ? ' aria-current="page"' : ''}>${escapeHtml(name)}</a>`;
@@ -40,7 +41,7 @@ export function funAnswers(state, notice) {
     const key = searchParams.get('project'), chosen = key === null ? null : state.byKey.get(key);
     if (key !== null && !chosen) return null;
     const projects = chosen ? [chosen] : state.projects;
-    if (name) return { body: JSON.stringify(await answers[name](projects)), type: 'application/json; charset=utf-8' };
+    if (name) return { body: JSON.stringify(await answers[name](projects, searchParams)), type: 'application/json; charset=utf-8' };
     return { body: page(state.projects, chosen, await answers['now.json'](projects), { boot: state.boot, notice: notice() }), type: 'text/html; charset=utf-8' };
   };
 }

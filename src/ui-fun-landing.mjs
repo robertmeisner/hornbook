@@ -9,7 +9,8 @@ import { KEPT_MS, LATELY_MS, byStamp, stampOf, statOf } from './ui-fun-watch.mjs
 import { STEPS, closedLandings, landingStep, openLane } from './ui-landing.mjs';
 import { readJson } from './util.mjs';
 
-const OUTCOME = { landed: 'landed', 'landed in part': 'landed in part', dropped: 'given up' };
+export const OUTCOME = { landed: 'landed', 'landed in part': 'landed in part', dropped: 'given up' };
+export const tasksOf = (lane) => [...(lane.steps ?? []), ...(lane.contained ?? [])].map((s) => s.task);
 const wholeRun = (tier, whole) => whole || tier === undefined || tier === 'full';
 
 export function landingReader(project, { now }) {
@@ -64,7 +65,7 @@ export function landingReader(project, { now }) {
     const lately = ended(state.lane).filter((l) => recent(l.at) && OUTCOME[l.outcome]).map((l) => ({ kind: 'landing', id: l.landing, tasks: l.tasks, outcome: OUTCOME[l.outcome], at: l.at }));
     if (state.problem) return { landing: null, lately, unknown: 'its landing is not known, as its record cannot be read' };
     if (!state.lane) return { landing: null, lately };
-    const { name, label } = landingStep(state), tasks = [...state.steps, ...(state.contained ?? [])].map((s) => s.task), failed = state.checks === 'failed';
+    const { name, label } = landingStep(state), tasks = tasksOf(state), failed = state.checks === 'failed';
     if (failed && raw?.result?.at && recent(raw.result.at)) lately.push({ kind: 'landing', id: state.lane, tasks, outcome: 'failed', at: raw.result.at });
     return { landing: { id: state.lane, tasks, steps: STEPS, step: name, doing: label, failed, minutes: minutesSince(state.at ?? NaN, at), ...tests({ state, raw }) }, lately };
   };

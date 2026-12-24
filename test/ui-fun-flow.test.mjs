@@ -22,8 +22,7 @@ const MIN = 60000, DAY = 24 * 60, ago = (min) => new Date(T - min * MIN).toISOSt
 const step = (min, task, name) => ({ kind: 'step', task, step: name, at: ago(min) });
 const start = (min, id, task, workflow = 'hornbook-task') => ({ kind: 'run-started', id, task, workflow, name: workflow === 'hornbook-task' ? 'Build' : 'Groom', at: ago(min) });
 const end = (min, id, task, verdict = 'passed', workflow = 'hornbook-task') => ({ ...start(min, id, task, workflow), kind: 'run-ended', verdict, says: verdict === 'passed' ? 'passed' : `ended ${verdict}` });
-const lands = (min, id, tasks) => ({ kind: 'landing-started', id, tasks, at: ago(min) });
-const landed = (min, id, tasks, outcome = 'landed', brought = outcome === 'landed' ? tasks : []) => ({ kind: 'landing-ended', id, tasks, outcome, brought, at: ago(min) });
+const landing = (from, to, id, tasks, outcome = 'landed') => ({ kind: 'landing-ended', id, tasks, outcome, brought: outcome === 'landed' ? tasks : [], begun: ago(from), at: ago(to) });
 const past = (events, tasks = {}, more = {}) => ({ key: 'shop', name: 'shop', events: [...events].sort((a, b) => (a.at < b.at ? -1 : 1)), tasks, landing: null, unknown: [], ...more });
 const task = (stage, since = null) => ({ title: 'A task', stage, since: since === null ? null : ago(since) });
 const told = (p, from, to) => moves(p, from, to).map((m) => `${m.task} ${m.from} > ${m.to} ${(T - Date.parse(m.at)) / MIN}`);
@@ -32,12 +31,12 @@ const live = (more = {}) => ({ at: ago(0), computer: { cpu: null, places: null }
 test('a refined task, a small repair, a landing given up and a build sent back give exactly their moves, both ways', () => {
   made(moves, 'which tasks went from one station to another');
   const refined = [step(600, 'DH-1', 'draft'), start(590, 'g1', 'DH-1', 'hornbook-groom'), end(560, 'g1', 'DH-1', 'passed', 'hornbook-groom'), step(560, 'DH-1', 'grill'), step(550, 'DH-1', 'po-decision'),
-    step(501, 'DH-1', 'claim'), start(500, 'b1', 'DH-1'), end(450, 'b1', 'DH-1'), step(450, 'DH-1', 'review'), lands(400, 'l1', ['DH-1']), landed(380, 'l1', ['DH-1']), step(379, 'DH-1', 'verify'), step(300, 'DH-1', 'owner-decision')];
+    step(501, 'DH-1', 'claim'), start(500, 'b1', 'DH-1'), end(450, 'b1', 'DH-1'), step(450, 'DH-1', 'review'), landing(400, 380, 'l1', ['DH-1']), step(379, 'DH-1', 'verify'), step(300, 'DH-1', 'owner-decision')];
   assert.deepEqual(told(past(refined, { 'DH-1': task('DONE', 300) })), [
     'DH-1 Idea > Refinement 600', 'DH-1 Refinement > Ready 550', 'DH-1 Ready > Build 500', 'DH-1 Build > Waiting to land 450', 'DH-1 Waiting to land > Landing 400', 'DH-1 Landing > To accept 380', 'DH-1 To accept > Done 300']);
   assert.deepEqual(told(past([step(90, 'DH-2', 'goal-fit'), step(89, 'DH-2', 'fast-lane'), step(88, 'DH-2', 'po-decision'), start(80, 'b2', 'DH-2')], { 'DH-2': task('IMPLEMENTING', 81) })),
     ['DH-2 Idea > Ready 88', 'DH-2 Ready > Build 80'], 'a small repair goes past the refinement');
-  assert.deepEqual(told(past([end(210, 'b3', 'DH-3'), lands(200, 'l3', ['DH-3', 'DH-4']), landed(180, 'l3', ['DH-3', 'DH-4'], 'given up'), lands(170, 'l4', ['DH-3']), landed(150, 'l4', ['DH-3'])], { 'DH-3': task('ACCEPTANCE', 149), 'DH-4': task('VERIFY') })), [
+  assert.deepEqual(told(past([end(210, 'b3', 'DH-3'), landing(200, 180, 'l3', ['DH-3', 'DH-4'], 'given up'), landing(170, 150, 'l4', ['DH-3'])], { 'DH-3': task('ACCEPTANCE', 149), 'DH-4': task('VERIFY') })), [
     'DH-3 Build > Waiting to land 210', 'DH-3 Waiting to land > Landing 200', 'DH-4 Waiting to land > Landing 200', 'DH-3 Landing > Waiting to land 180', 'DH-4 Landing > Waiting to land 180', 'DH-3 Waiting to land > Landing 170', 'DH-3 Landing > To accept 150']);
   assert.deepEqual(told(past([start(100, 'b5', 'DH-5'), end(70, 'b5', 'DH-5', 'blocked'), end(69, 'b5', 'DH-5', 'blocked'), start(60, 'b6', 'DH-5'), end(59, 'b5', 'DH-5', 'cancelled')], { 'DH-5': task('IMPLEMENTING', 101) })),
     ['DH-5 Ready > Build 100', 'DH-5 Build > Ready 70', 'DH-5 Ready > Build 60'], 'a late end of an earlier run moves nothing');
@@ -54,7 +53,7 @@ test('a step that does not tell where the task went is decided by what follows, 
 
 test('a late record of a finished task is no move, and an event that stands twice counts once', () => {
   made(merged, 'one history from two answers');
-  const events = [step(100, 'DH-1', 'verify'), step(90, 'DH-1', 'owner-decision'), step(80, 'DH-1', 'verify'), end(70, 'b1', 'DH-1'), landed(60, 'l1', ['DH-1']), step(50, 'DH-1', 'draft')];
+  const events = [step(100, 'DH-1', 'verify'), step(90, 'DH-1', 'owner-decision'), step(80, 'DH-1', 'verify'), end(70, 'b1', 'DH-1'), landing(61, 60, 'l1', ['DH-1']), step(50, 'DH-1', 'draft')];
   const tasks = { 'DH-1': task('DONE', 90) }, once = ['DH-1 Landing > To accept 100', 'DH-1 To accept > Done 90'];
   assert.deepEqual(told(past(events, tasks)), once);
   assert.deepEqual(told(past(events.flatMap((e) => [e, { ...e }]), tasks)), once);
@@ -74,7 +73,7 @@ test('of an accepted and a sent-back task, both with a decision on record, only 
 });
 
 // Two agents and a landing with known ends, a run that never recorded its end and one that lost it to the next run.
-const BUSY = [start(2 * DAY, 'old', 'DH-9'), start(400, 'a', 'DH-1'), end(340, 'a', 'DH-1'), start(390, 'b', 'DH-2'), end(310, 'b', 'DH-2', 'blocked'), lands(330, 'l1', ['DH-1']), landed(300, 'l1', ['DH-1']),
+const BUSY = [start(2 * DAY, 'old', 'DH-9'), start(400, 'a', 'DH-1'), end(340, 'a', 'DH-1'), start(390, 'b', 'DH-2'), end(310, 'b', 'DH-2', 'blocked'), landing(330, 300, 'l1', ['DH-1']),
   start(260, 'lost', 'DH-3'), start(200, 'next', 'DH-3'), end(150, 'next', 'DH-3')];
 const STANDS = { 'DH-1': task('ACCEPTANCE', 300), 'DH-2': task('READY'), 'DH-3': task('VERIFY'), 'DH-9': task('IMPLEMENTING') };
 
@@ -169,17 +168,18 @@ test('the answer behind the page gives three days with their titles, opens no re
   const time = clock(T), shop = project('shop', time, { tasks: [row('DH-1', 'Shorter checkout', 'ACCEPTANCE', { stageSince: ago(30) }), row('DH-2', 'Clear prices', 'IMPLEMENTING'), row('DH-3', 'Not named', 'READY')] });
   shop.journal({ launch: 'l-9', run: ID(9), workflow: 'hornbook-task', task: 'DH-2', at: ago(4 * DAY) }, { launch: 'l-1', run: ID(1), workflow: 'harness-task', task: 'DH-1', at: ago(90) }, 'half a li', { run: ID(1), workflow: 'harness-task', verdict: 'passed', at: ago(60) });
   shop.landed('lane-0', ['DH-1'], { ago: 30, minutes: 20 });
-  shop.receipt('DH-1', 'verify');
   const read = [], git = [];
   setGitSpawn({ spawn: (cmd, args, opts) => { git.push(args.join(' ')); return childProcess.spawnSync(cmd, args, { ...opts, windowsHide: true }); } });
   t.after(() => setGitSpawn());
   for (const name of ['readFileSync', 'openSync']) { const real = fs[name]; t.mock.method(fs, name, (...a) => { read.push(String(a[0])); return real(...a); }); }
   const page = await serve(t, time, [shop]);
+  await page.now(); // the server has fetched the backlog by its first look
+  shop.receipt('DH-1', 'verify');
   const history = async (query = '') => { const { status, body } = await page.get(`/hb-ui/fun/history.json${query}`); assert.equal(status, 200, 'the page server answers the history'); return JSON.parse(body); };
   const [first] = (await history()).projects;
   assert.deepEqual(first.events.map((e) => [e.kind, e.task ?? e.tasks?.join() ?? e.release, (T - Date.parse(e.at)) / MIN]),
-    [['run-started', 'DH-1', 90], ['run-ended', 'DH-1', 60], ['landing-started', 'DH-1', 50], ['landing-ended', 'DH-1', 30], ['step', 'DH-1', 0]]);
-  assert.deepEqual([first.events[1].workflow, first.events[1].verdict, first.events[3].brought], ['hornbook-task', 'passed', ['DH-1']]);
+    [['run-started', 'DH-1', 90], ['run-ended', 'DH-1', 60], ['landing-ended', 'DH-1', 30], ['step', 'DH-1', 0]]);
+  assert.deepEqual([first.events[1].workflow, first.events[1].verdict, first.events[2].brought, first.events[2].begun], ['hornbook-task', 'passed', ['DH-1'], ago(50)]);
   assert.deepEqual(first.tasks, { 'DH-1': { title: 'Shorter checkout', stage: 'ACCEPTANCE', since: ago(30) } }, 'the tasks its events name, and no other');
   assert.deepEqual(first.unknown, []);
   assert.ok(git.length > 0, 'git named the receipts');
@@ -191,7 +191,7 @@ test('the answer behind the page gives three days with their titles, opens no re
   const [later] = (await history(`?since=${encodeURIComponent(ago(0))}`)).projects;
   assert.deepEqual(later.events.map((e) => [e.kind, e.task]), [['run-started', 'DH-2'], ['step', 'DH-2']]);
   assert.deepEqual(Object.keys(later.tasks), ['DH-2']);
-  assert.equal((await history('?since=yesterday')).projects[0].events.length, 7, 'a time that is none gives everything');
+  assert.equal((await history('?since=yesterday')).projects[0].events.length, 6, 'a time that is none gives everything');
 });
 
 test('a project whose run journal cannot be read is named, and the other one is complete', async (t) => {
@@ -199,8 +199,9 @@ test('a project whose run journal cannot be read is named, and the other one is 
   shop.journal({ launch: 'l-1', run: ID(1), workflow: 'hornbook-task', task: 'DH-1', at: ago(10) });
   fs.rmSync(statePath(dark.dir, 'runs.jsonl'), { recursive: true, force: true });
   fs.mkdirSync(statePath(dark.dir, 'runs.jsonl'), { recursive: true });
-  dark.receipt('DH-1', 'verify');
   const page = await serve(t, time, [shop, dark]);
+  await page.now();
+  dark.receipt('DH-1', 'verify');
   const { status, body } = await page.get('/hb-ui/fun/history.json');
   assert.equal(status, 200, 'the page server answers the history');
   const of = (key) => JSON.parse(body).projects.find((p) => p.key === key);

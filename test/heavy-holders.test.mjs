@@ -108,6 +108,21 @@ test('a busy process list counts each test run once per tree, by whether it runs
   assert.equal(machineSnapshot({ env: { ...s.env, HB_TEST_PROC_ROOT: file } }), null);
 });
 
+// DH-2867: `hb slot` in front of a test run is not one itself.
+test('hb slot counts as no test run while it waits, and its command once, as holding a place, while it runs', () => {
+  const s = setup('slot-command');
+  const root = s.env.HB_TEST_PROC_ROOT;
+  const wait = ['/usr/bin/node', '/w/bin/hb.mjs', 'slot', '--', 'npx', 'vitest'];
+  proc(root, 100, { args: ['/usr/bin/node', '/usr/bin/hb', 'slot', '--short', 'npx', 'vitest'], environ: 'PATH=/bin\0' });
+  proc(root, 200, { args: ['/bin/bash', '-c', 'hb slot -- node_modules/.bin/vitest'], environ: 'PATH=/bin\0' });
+  proc(root, 201, { args: wait, parent: 200, environ: 'PATH=/bin\0' });
+  const suites = () => machineSnapshot({ env: s.env, project: project('me'), pid: 999 }).suites;
+  assert.deepEqual(suites(), { inSlots: 0, outside: 0 });
+  proc(root, 202, { args: ['npm', 'exec', 'vitest'], parent: 201, environ: 'HB_HEAVY_ADMITTED=1\0' });
+  proc(root, 203, { args: ['node', '/w/node_modules/.bin/vitest'], parent: 202, environ: 'HB_HEAVY_ADMITTED=1\0' });
+  assert.deepEqual(suites(), { inSlots: 1, outside: 0 });
+});
+
 test('macOS ps counts runner trees and reports only admission counts', () => {
   const { home } = setup('ps');
   const ps = (args) => {

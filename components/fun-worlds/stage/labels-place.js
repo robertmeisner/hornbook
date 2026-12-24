@@ -43,11 +43,23 @@ const inside = (b, f) => b[0] >= f[0] && b[1] >= f[1] && b[2] <= f[2] && b[3] <=
 /** Is a label that already stands somewhere still allowed to stand there? */
 export const stands = (box, taken, frame) => inside(box, frame) && !taken.some((t) => touches(box, t, 2));
 
+const covers = (box, [x, y, r]) => {
+  const dx = Math.max(box[0] - x, 0, x - box[2]), dy = Math.max(box[1] - y, 0, y - box[3]);
+  return dx * dx + dy * dy < r * r;
+};
+
+/** The place right beside its thing on the side a label wishes for, when it is free now; else null. */
+export function wishedPlace(it, { taken, things, frame }) {
+  const side = SIDES.find(([name]) => name && name === it.side); if (!side) return null;
+  const box = boxOn(it, side[1], side[2], 0);
+  return stands(box, taken, frame) && !things.some((t) => t[3] !== it.id && covers(box, t)) ? box : null;
+}
+
 /**
  * A free place for one label, or null. it: { x, y, r, w, h, side?, reach? }; taken: rectangles nobody may touch;
  * things: circles [x, y, r] that had better stay visible; lines: [x0, y0, x1, y1] of labels that already stand.
  */
-export function findPlace(it, { taken, things = [], lines = [], frame, gap = 6, reach = 160 }) {
+function findPlace(it, { taken, things = [], lines = [], frame, gap = 6, reach = 160 }) {
   let best = null, least = Infinity;
   const middle = (frame[0] + frame[2]) / 2;
   for (const ring of RINGS) {
@@ -56,10 +68,7 @@ export function findPlace(it, { taken, things = [], lines = [], frame, gap = 6, 
       const box = boxOn(it, sx, sy, ring);
       if (!inside(box, frame) || taken.some((t) => touches(box, t, gap))) continue;
       let cost = ring + (name === it.side ? -24 : name ? 0 : 3) + (sx * (it.x - middle) < 0 ? 5 : 0);   // rather outwards than over the middle
-      for (const [x, y, r] of things) {
-        const dx = Math.max(box[0] - x, 0, x - box[2]), dy = Math.max(box[1] - y, 0, y - box[3]);
-        if (dx * dx + dy * dy < r * r) cost += 26 + Math.min(30, r * 0.5);
-      }
+      for (const t of things) if (covers(box, t)) cost += 26 + Math.min(30, t[2] * 0.5);
       const [ex, ey] = doorOf(box, it.x, it.y);
       if (ring) for (const t of taken) if (crosses(it.x, it.y, ex, ey, t)) cost += 60;
       for (const l of lines) if (crosses(l[0], l[1], l[2], l[3], box)) cost += 40;

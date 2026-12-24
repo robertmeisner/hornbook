@@ -9,7 +9,7 @@ const DOING = { draft: 'Writing', question: 'Questions', settle: 'Settling', bui
 
 function agent(a, narrow) {
   const step = a.stepName ?? DOING[a.kind] ?? 'At work', head = a.task ?? 'A run';
-  if (a.stopped) return { head, text: `stopped at ${step}`, tone: 'bad' };
+  if (a.stopped) return { head, text: narrow ? 'stopped' : `stopped at ${step}`, tone: 'bad' };
   return { head, text: narrow ? step : list(step, minutes(a.stepMinutes ?? a.minutes)), brief: step,
     tone: a.life !== null && a.life < 0.35 ? 'still' : null };
 }
@@ -53,8 +53,9 @@ export function labelWords(id, { state, finished, flows = [] }, narrow = false) 
     const p = state.others.find((x) => x.key === key);
     if (!p) return null;
     const bad = p.failed + p.stopped;
-    return { head: p.name, text: list(bad && 'needs a look', p.needsYou && `${p.needsYou} for you`, p.agents ? `${p.agents} at work` : 'quiet'),
-      tone: bad ? 'bad' : p.needsYou ? 'wait' : null };
+    const wish = list(bad && 'needs a look', p.needsYou && `${p.needsYou} for you`), rest = p.agents ? `${p.agents} at work` : 'quiet';
+    // two projects side by side have no room for more on a phone
+    return { head: p.name, text: narrow ? wish : list(wish, rest), tone: bad ? 'bad' : p.needsYou ? 'wait' : null };
   }
   return null;
 }

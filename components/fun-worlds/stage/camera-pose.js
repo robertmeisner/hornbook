@@ -53,13 +53,16 @@ export function fit(start, points, { tx, ty }, room = 1.04) {
   return p;
 }
 
-/** The part of the picture that the parts of the page leave free: [left, top, right, bottom]. Small parts in a corner do not count. */
+/**
+ * The part of the picture that the parts of the page leave free: [left, top, right, bottom]. Small parts in a corner do not count. A card that takes the
+ * lower half of a phone is taken as it is; what is higher than that hides the picture anyway, so it shrinks nothing more.
+ */
 export function freeArea(walls, w, h) {
   const f = [0, 0, w, h];
   for (const [l, t, r, b] of walls) {
     const wide = (r - l) / w, tall = (b - t) / h;
     if (wide > 0.42 && wide >= tall) { if ((t + b) / 2 < h / 2) f[1] = Math.max(f[1], Math.min(b, h * 0.4));
-      else f[3] = Math.min(f[3], Math.max(t, h * 0.6)); }
+      else f[3] = Math.min(f[3], Math.max(t, h * 0.48)); }
     else if (tall > 0.55) { if ((l + r) / 2 < w / 2) f[0] = Math.max(f[0], Math.min(r, w * 0.4)); else f[2] = Math.min(f[2], Math.max(l, w * 0.6)); }
   }
   // parts that share an edge take it together: as much as the lowest of them

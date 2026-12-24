@@ -81,8 +81,9 @@ function backlogReport(project, { route, error } = routeOf(project)) {
   const unmarked = route.key && splitRoutingRefusal(statePath(project, 'bin/lib/remotes.mjs'), "the active release's task script");
   if (unmarked) return { state: 'unavailable', reason: unmarked.message };
   const calls = [['list', '--json', '--no-fetch'], ['who', '--json', '--no-fetch'], ['verify', '--ref', route.ref('hb/backlog'), '--json']];
-  // One task-script process answers the three reads on one ledger load (DH-1369).
-  const answers = taskReads(project, calls, { env: { ...process.env, HB_PROJECT: path.resolve(project) } });
+  // One task-script process answers the three reads on one ledger load (DH-1369). On a private route pushState then reads the
+  // refs this fetches, and a push from another clone or by URL moves none of them here, so no earlier fetch answers (DH-2722).
+  const answers = taskReads(project, calls, { env: { ...process.env, HB_PROJECT: path.resolve(project), ...(route.key && { HB_FETCH_WINDOW: '0' }) } });
   const results = [];
   for (const [i, args] of calls.entries()) {
     const result = answers[i];

@@ -5583,7 +5583,7 @@ async function answerRunInHome(project, runId, actor, {
   // altered is refused with the route that restores it.
   const found = readRelease(project, provenance.release);
   if (found.missing || found.mismatch) {
-    throw new Error(`run ${runId} started on release ${provenance.release ?? 'none'}, but that copy is ${found.missing ? 'missing' : 'changed'}; restore the payload from a commit (docs/guide/updating.md, "Restoring a missing rollback payload") or start over with a fresh run; nothing recorded`);
+    throw new Error(`run ${runId} started on release ${provenance.release ?? 'none'}, but that copy is ${found.missing ? 'missing' : 'changed'}; restore the payload from a commit (hb guide updating#restoring-a-missing-rollback-payload) or start over with a fresh run; nothing recorded`);
   }
   const current = found.release;
   if (provenance.builder?.fingerprint && current.builder?.fingerprint && provenance.builder.fingerprint !== current.builder.fingerprint) {

@@ -1096,7 +1096,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        the brief's refine plan) until --clear; it blocks no record written by hand
   redact --strings <file> [--yes]     the default coordinator or PO replaces line n of the file with <private-n> in every
                                        commit of the ledger; a preview by count without --yes, a forced push with a lease
-                                       with it; every other clone must then be cloned again (docs/guide/redact.md)
+                                       with it; every other clone must then be cloned again (hb guide redact)
   start-hold <id> --reason "<why>" [--until <task>] [--clear]
                                        the coordinator or PO holds a REFINING or READY task from the pump's READY approval
                                        and the automatic claim (hb pump, hb task next, the brief's claim plan) until
@@ -1112,7 +1112,7 @@ const HELP = `usage: task.mjs <command> [args]
                                        default) or a ledger-wide owner delegate changes every setting; an agent passes --channel
                                        and the commit names its role or delegation; any other agent is refused
   set taskSize small|large             how large a task may be; unset, it follows the model that builds: large for a frontier
-                                       model, else small; a card's own taskSize wins (docs/guide/task-size.md); who may: a
+                                       model, else small; a card's own taskSize wins (hb guide task-size); who may: a
                                        person, the owner, or a holder of any ledger-wide delegation, as for fastLane
   set taskLimits '{"large":{"supportFiles":60}}'
                                        the project's own numbers for small, large or both, any of criteria, checks, planSteps,

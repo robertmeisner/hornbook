@@ -88,7 +88,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     Start with a dataset and selection. Run both arms, grade each pair and save it. Resume with the saved settings,
     or grow a seeded sample. The report includes regressions, paired results and harness step costs.
     Set HB_CLAUDE_CONFIG_DIR for a Claude subscription login. Costs are list prices on subscriptions.
-    docs/guide/benchmark.md
+    hb guide benchmark
   bench-replay select [--source tests|landed] [--classes M,L] [--limit <n>] [--seed <text>] --out <file> [--json]
     list this project's DONE, landed tasks whose accepted change holds test files (--source tests, the default), or
     every DONE, landed task (--source landed), for a replay benchmark; writes only --out, which must be outside every
@@ -118,7 +118,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     compare each arm's cards with the reference arm's (the first --arms arm; direct without --arms) per model and
     effort, overall, per size class and per kind of work; writes <work>/report.md and <work>/scorecard.json and
     changes no card; no model call
-    docs/guide/bench-replay.md
+    hb guide bench-replay
   report [--since <iso>] [--now <iso>] [--json]
     the status panel: what needs you, what finished, active runs and claims,
     what is ready and the numbers; read only
@@ -163,12 +163,12 @@ const USAGE = `hb <command> [--project dir] [--help]
   promote <task>... --to <branch>       print the pull request that carries accepted tasks from their integration branch
     to <branch>: its title and body, the gh command that opens it and the hb task landed line to record it once
     merged. It reads origin and the ledger and changes nothing; a task must be DONE and its commit on origin's
-    integration branch and not on <branch>. docs/guide.md, "Landing on a protected branch"
+    integration branch and not on <branch>. hb guide landing#landing-on-a-protected-branch
   soak [<release-id>] [--work-fault <run-id>[,<run-id>...]]  say, condition by condition, whether the release (default:
     the active one) has run enough real work since its latest activation to be offered to other projects: a passed
     hornbook-groom run, a passed hornbook-task run, a landed task, five finished runs, no blocked run the harness may
     have caused unless --work-fault names it, no rollback, two hours. It reads and changes nothing; exits 1 while a
-    condition is not met. docs/guide/soak.md
+    condition is not met. hb guide soak
   cut <commit> [--release <release-id>] [--since <commit-or-tag>] [--work-fault <run-id>[,<run-id>...]] [--urgent "<reason>"]
     print the tag, push and GitHub release commands and the release notes that publish the release (default: the
     active one) as v<version> at <commit>: the commit is on origin's integration branch and holds the release in its
@@ -176,7 +176,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     CHANGELOG.md at <commit>, or without one the tasks delivered since the newest v<x.y.z> tag on origin or --since;
     the GitHub command names a file with them in the system's temporary folder. It tags, pushes and publishes nothing;
     exits 1 with every cause.
-    docs/guide/cut.md
+    hb guide cut
   startup status | enable | disable [--yes]
     preview login after a restart, or confirm as a person with --yes
   pump --as host:name [--builds N] [--grooms M] [--once] [--cycles K] [--profile <id>] [--total N] [--economy] [--land [--lane N]] [--continuous] [--detach]  keep build and groom places full;
@@ -186,21 +186,21 @@ const USAGE = `hb <command> [--project dir] [--help]
     actor is the task's PO or a PO delegate and pumpConfirm is on, and lands the tasks at VERIFY through hb lane prep,
     check and land, waiting for the suite; it never accepts a task; it approves and claims no task under
     hb task start-hold, and approves a groom that left advice findings 3 minutes after its newest grill at the earliest;
-    docs/guide/start-hold.md
+    hb guide start-hold
     --lane N (1 to 30, only with --land) lands at most N tasks in one batch, over hornbook.json's pump.lane (default 5);
     --continuous runs with no cycle limit, not with --cycles or --once, and re-executes as a continuous pump on a
-    release or hb change; docs/guide/pump-continuous.md
+    release or hb change; hb guide pump-continuous
     --total N starts, claims and hands off nothing while N places are taken by the project's runs and launches,
-    whoever started them; not with --land; docs/guide/pump-total.md
+    whoever started them; not with --land; hb guide pump-total
     --economy starts builds, small fixes and grooms by the free places of agentPool in hornbook.json, not with
-    --builds, --grooms or --total; docs/guide/pump-economy.md
+    --builds, --grooms or --total; hb guide pump-economy
     --detach starts the same pump in a session of its own that outlives the chat or terminal that started it,
-    output in monitor/pump.log of the state folder; prints its process; docs/guide/pump-detach.md
+    output in monitor/pump.log of the state folder; prints its process; hb guide pump-detach
   run <workflow> [message] [--task ID --as host:name] [--profile id] [--branch b] [--no-worktree] [--detach]
     [--json]
     starts in the background and prints its run id (--detach is optional)
     --json prints one JSON object: the started run, or status "no-work" when nothing launched;
-    docs/guide/run-no-work.md
+    hb guide run-no-work
     pass the task ID with --task ID for hornbook-task, hornbook-integrate, hornbook-adjudicate, hornbook-recheck
     and hornbook-conflict
     hornbook-groom also accepts a positional task ID: hb run hornbook-groom APP-3 --as host:name launches as
@@ -263,7 +263,7 @@ const USAGE = `hb <command> [--project dir] [--help]
     this clone pushed but the run cannot prove. The candidate is kept
     at refs/hb/integrate/<run>; --close, by the launch actor, ends a run
     that has not pushed, so the task can be launched again. See
-    docs/workflows.md for the recovery
+    hb guide tasks#recovering-an-integration for the recovery
   lane prep <task>... | check [--detach] | land --as host:name | status [--json] | drop
     integrate several VERIFY tasks as one batch: prep merges them in order on a
     temporary worktree, check runs the release's checks once on the batch head,
@@ -315,7 +315,7 @@ const USAGE = `hb <command> [--project dir] [--help]
   profile <task> [--json] | profile --since <date or timestamp> [--json]
     a task's timeline: each stage stay's working, waiting and person-wait time, each run step's wall time, tokens,
     checks and tool-call time by kind; --since gives per-stage medians over tasks first DONE since then; read only
-  guide                                 print the hb-guide skill for the active release
+  guide [<page>[#<section>]]            print the hb-guide skill for the active release, or one page or section of the guide
   ui [--project <dir>]... [--port <n>] [--legacy-console]  open one page with the named projects' backlog, stable task links and an Archon console link
   ui inspect <address> [--port <n>] [--out <dir>] [--tap <selector>] [--json]
     draw one page of a running hb ui at 1440 and 390 px in Light, Dark and Green, save a screenshot of each and list

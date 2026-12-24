@@ -6,7 +6,7 @@ import path from 'node:path';
 import { loadManifest } from './manifest.mjs';
 import { git } from './util.mjs';
 
-const GUIDE = 'docs/guide/pump-detach.md#a-pump-restarted-from-systemd-keeps-the-persons-path-and-keys';
+const GUIDE = 'hb guide pump-detach#a-pump-restarted-from-systemd-keeps-the-persons-path-and-keys';
 
 // The commands the pump's checks and lanes need: git, node, the first word of each configured check, and git-lfs when
 // the index tracks Git LFS files (counted as hb doctor counts them). Sorted, without repeats.

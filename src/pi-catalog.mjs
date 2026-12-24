@@ -4,7 +4,7 @@ import path from 'node:path';
 
 const positive = rate => Number.isFinite(rate) && rate > 0;
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
-const guide = 'docs/guide/models.md, What guards a Pi step';
+const guide = 'hb guide models#what-guards-a-pi-step';
 
 // Only the local overrides are readable. Never print a path, parse error or value from the file.
 export function piCatalog(steps, env) {

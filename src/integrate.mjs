@@ -195,7 +195,7 @@ export function protectedTarget(project, commit, branch, id, remote = 'origin') 
   }
   const plain = (b) => (b.startsWith('refs/heads/') ? b.slice(11) : b);
   if (!list.some((b) => plain(b) === plain(branch))) return { ok: true };
-  return { ok: false, reason: `${branch} is declared protected by integration.protected in ${shown.name} at ${remote}'s ${branch}, so only a reviewed pull request changes it and a push of ${id}'s finished work would be refused after the paid steps. Integrate on another branch and land through a pull request: hb promote <task>... --to ${branch} (see "Landing on a protected branch" in docs/guide.md). ${integrationFix(id)}` };
+  return { ok: false, reason: `${branch} is declared protected by integration.protected in ${shown.name} at ${remote}'s ${branch}, so only a reviewed pull request changes it and a push of ${id}'s finished work would be refused after the paid steps. Integrate on another branch and land through a pull request: hb promote <task>... --to ${branch} (see hb guide landing#landing-on-a-protected-branch). ${integrationFix(id)}` };
 }
 
 // The task facts a launch pins and a finish requires unchanged.

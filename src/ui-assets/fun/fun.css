@@ -35,7 +35,7 @@
 :is(.fun-item,.fun-agent,.fun-lane):hover{border-color:var(--accent);box-shadow:var(--lift);transform:translateY(-2px)}
 
 .fun-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:var(--space-3)}
-.fun-items+:is(.fun-items,.fun-more,.fun-dark){margin-top:var(--space-3)}
+.fun-items+:is(.fun-items,.fun-more),*+.fun-dark{margin-top:var(--space-3)}
 .fun-item{display:flex;align-items:center;gap:var(--space-3);height:100%;padding:var(--space-3) var(--space-4);border-left:4px solid var(--warn)}
 .fun-item.failed{border-left-color:var(--trouble);background:var(--trouble-bg);color:var(--trouble-text)}
 .fun-item.failed .fun-quiet{color:inherit}

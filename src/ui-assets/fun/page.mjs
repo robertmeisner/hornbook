@@ -52,8 +52,10 @@ function show(moment, box) {
   sky.append(pill);
   const { offsetWidth: w, offsetHeight: h } = pill;
   const left = Math.max(ROOM, Math.min(rect.left + ROOM, innerWidth - w - ROOM));
-  let top = Math.max(ROOM, Math.min(rect.top - h / 2, innerHeight - h - ROOM));
-  for (let tries = 0; tries < 12 && boxes.some((b) => b.top < top + h && top < b.top + b.h && b.left < left + w && left < b.left + b.w); tries += 1) top = (top + h + 4) % Math.max(1, innerHeight - h);
+  const wish = Math.max(ROOM, Math.min(rect.top - h / 2, innerHeight - h - ROOM));
+  const free = (y) => y >= ROOM && y + h <= innerHeight && !boxes.some((b) => b.top < y + h && y < b.top + b.h && b.left < left + w && left < b.left + b.w);
+  // The nearest free place above or below; more moments at one place than fit lie over each other.
+  const top = Array.from({ length: 24 }, (_, i) => wish + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * (h + 4)).find(free) ?? wish;
   pill.style.left = `${left}px`;
   pill.style.top = `${top}px`;
   const taken = { left, top, w, h };

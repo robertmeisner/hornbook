@@ -4,7 +4,6 @@
 
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const list = (parts) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
-const upper = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const sum = (projects, of) => projects.reduce((n, p) => n + of(p), 0);
 const about = (event) => `${event.name ?? 'Work'}${event.task ? ` of ${event.task}` : ''}`;
 
@@ -94,6 +93,6 @@ export function moments(before, after) {
     const joined = (now.landing?.tasks ?? []).filter((id) => old.landing?.id !== now.landing.id || !old.landing.tasks.includes(id));
     if (joined.length && !old.unknown.length) out.push({ kind: 'landing-tasks', key: `landing:${now.key}`, text: `${list(joined)} ${joined.length === 1 ? 'goes' : 'go'} into a landing` });
     const seen = new Set(old.lately.map((e) => JSON.stringify(e)));
-    return [...out, ...now.lately.filter((e) => !seen.has(JSON.stringify(e))).map((e) => told(e, now))].map((m) => ({ project: now.key, ...m, text: `${upper(m.text)}` }));
+    return [...out, ...now.lately.filter((e) => !seen.has(JSON.stringify(e))).map((e) => told(e, now))].map((m) => ({ project: now.key, ...m }));
   });
 }

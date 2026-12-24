@@ -4,7 +4,7 @@
 // Each part is a function in PARTS, so a later part is a file of its own and one line there.
 import { STATIONS, first, sentence, stations, told, working } from './now.mjs';
 
-const SHOWN = { waits: 5, tokens: 10, lately: 6 };
+const SHOWN = { waits: 3, tokens: 10, lately: 6 };
 export const escape = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const words = (step) => String(step ?? '').replaceAll('-', ' ');
 const several = (state) => state.projects.length > 1;
@@ -19,7 +19,8 @@ const page = (key, rest) => `/p/${encodeURIComponent(key)}/${rest}`;
 const runPage = (key, id) => page(key, `workflows/run/${encodeURIComponent(id)}`);
 const taskPage = (key, id) => page(key, `task/${encodeURIComponent(id)}`);
 const landingPage = (key, id) => page(key, `workflows/landing/${encodeURIComponent(id)}`);
-const thing = (cls, key, href, about, inner, more = '') => `<a class="${cls}" data-key="${escape(key)}" href="${escape(href)}" aria-description="${escape(about)}"${more}>${inner}</a>`;
+// The space between its parts keeps its spoken name in words.
+const thing = (cls, key, href, about, inner, more = '') => `<a class="${cls}" data-key="${escape(key)}" href="${escape(href)}" aria-description="${escape(about)}"${more}>${inner.replace(/(<\/(?:b|span)>)(?=<span)/g, '$1 ')}</a>`;
 const folded = (key, items, shown, wrap) => wrap(items.slice(0, shown))
   + (items.length > shown ? `<details class="fun-more" data-key="more:${key}"><summary>${items.length - shown} more</summary>${wrap(items.slice(shown))}</details>` : '');
 const part = (name, title, inner) => `<section class="fun-part part-${name}" data-key="part:${name}" aria-labelledby="part-${name}"><h2 id="part-${name}" tabindex="-1">${title}</h2>${inner}</section>`;
@@ -51,7 +52,7 @@ function attention(state) {
   if (!items.length) return '';
   const of = (item) => state.projects.find((p) => p.key === item.project);
   const row = (item) => {
-    const project = of(item), run = project.runs?.find((r) => r.id === item.run), task = item.task ?? run?.task;
+    const project = of(item), run = project.runs?.find((r) => r.id === item.run), task = item.task ?? run?.task ?? project.lately.find((e) => e.id === item.run)?.task;
     const title = run?.title ?? project.tasks?.find((t) => t.id === task)?.title;
     const inner = `<b>${escape(item.text)}</b>${title ? `<span class="fun-title">${escape(title)}</span>` : ''}${several(state) ? `<span class="fun-quiet">${escape(project.name)}</span>` : ''}`;
     const href = item.run ? runPage(item.project, item.run) : item.landing ? landingPage(item.project, item.landing) : taskPage(item.project, item.task);

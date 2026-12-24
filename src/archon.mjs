@@ -551,21 +551,28 @@ function withSavedWhole(project, named, release) {
 
 // An older home as a merged list counts it: its listing holds our runs alone, or `refused` says which home hb could not
 // decide about, why and what to do. null for a home this project never used. A registration of this project is proof of
-// use beside those of engineUsed.
+// use beside those of engineUsed. The engine in use comes here too for a caller that asks for it (mergedEntry); its home
+// counts whether or not this project used it, and a first run there names the project's own runs.
 function ownEntry(project, entry, whole, limit) {
-  const refuse = (why, known) => ({ ...entry, listing: null, refused: `older Archon home ${entry.home} ${why}`, known });
-  const used = () => entry.named || engineUsed(project, entry.home, entry.version, { runs: whole.runs });
+  const refuse = (why, known) => ({ ...entry, listing: null, refused: `${entry.selected ? '' : 'older '}Archon home ${entry.home} ${why}`, known });
+  const used = () => entry.selected || entry.named || engineUsed(project, entry.home, entry.version, { runs: whole.runs });
   if (whole.problem) return used() ? refuse(`${whole.problem}; try again`) : null;
   const { runs, registered, unplaced } = ownRuns({ ...whole, own: repositoryOf(path.resolve(project)) });
   if (!registered && !runs.length && !used()) return null;
   if (!unplaced) return { ...entry, listing: { runs: runs.slice(0, limit), total: runs.length } };
-  return refuse(`holds the unfinished run ${unplaced.id} (${unplaced.status}), and no project registered there tells whose it is: `
-    + `have a person check it and, if nobody needs it, end it with: ${releaseCommand(entry.bin, unplaced.id, listEnv(entry))} (${ABANDON_EFFECT})`, [...runs, unplaced]);
+  const stuck = `holds the unfinished run ${unplaced.id} (${unplaced.status}), and no project registered there tells whose it is: `;
+  if (entry.selected) {
+    return refuse(`${stuck}have a person check that run first; when it is not this project's, a first run here helps, `
+      + 'and the self-test uses no AI model: hb run hornbook-selftest --as <you>', [...runs, unplaced]);
+  }
+  return refuse(`${stuck}have a person check it and, if nobody needs it, end it with: ${releaseCommand(entry.bin, unplaced.id, listEnv(entry))} (${ABANDON_EFFECT})`, [...runs, unplaced]);
 }
 
-// The one entry of a merged list: the selected home's answer as it came, an older home's by ownEntry, saving what was read.
-function mergedEntry(project, { entry, marks, saved }, answer, limit, timeout, save) {
-  if (entry.selected) return { ...entry, listing: answer };
+// The one entry of a merged list: the selected home's answer as it came, an older home's by ownEntry, saving what was
+// read. `placeSelected` places the selected home's runs too while its engine does not know the project (DH-2750); its
+// list is read live every time.
+function mergedEntry(project, { entry, marks, saved }, answer, limit, timeout, save, placeSelected = false) {
+  if (entry.selected && !(placeSelected && answer?.scopeFallback === true)) return { ...entry, listing: answer };
   const whole = saved ?? readWhole(project, entry, answer, limit, timeout);
   if (save && marks && !saved && !whole.problem) {
     try {
@@ -577,14 +584,14 @@ function mergedEntry(project, { entry, marks, saved }, answer, limit, timeout, s
 }
 
 // Every home's listing for a merged list: engineListings' shape, with the older homes' runs placed by their registration.
-export function mergedListings(project, { limit = 1000, timeout = LIST_MS, save = true } = {}) {
+export function mergedListings(project, { limit = 1000, timeout = LIST_MS, save = true, placeSelected } = {}) {
   return withSavedWhole(project).map((home) => mergedEntry(project, home,
-    home.saved ? null : archonTry(home.entry.bin, project, listArgs(limit), timeout, listEnv(home.entry)), limit, timeout, save)).filter(Boolean);
+    home.saved ? null : archonTry(home.entry.bin, project, listArgs(limit), timeout, listEnv(home.entry)), limit, timeout, save, placeSelected)).filter(Boolean);
 }
 
 // Both known homes' complete run list as one (mergeListings).
-export function allRunsListing(project, { limit = 1000, save } = {}) {
-  return mergeListings(mergedListings(project, { limit, save }));
+export function allRunsListing(project, { limit = 1000, save, placeSelected } = {}) {
+  return mergeListings(mergedListings(project, { limit, save, placeSelected }));
 }
 
 // allRunsListing, read by children that start now, so the read goes on beside other work (DH-1386). Each home's list
@@ -638,15 +645,16 @@ export function startRunsListing(project, { limit = 1000, timeout = LIST_MS, hom
 }
 
 // The same for a caller that hands an Archon-style argv (`workflow runs --limit <n>`).
-export function allRunsJson(project, args = []) {
+export function allRunsJson(project, args = [], { placeSelected } = {}) {
   const at = args.indexOf('--limit');
-  return allRunsListing(project, { limit: at >= 0 ? Number(args[at + 1]) : 1000 });
+  return allRunsListing(project, { limit: at >= 0 ? Number(args[at + 1]) : 1000, placeSelected });
 }
 
 // A reader for a caller that passes through to Archon, like hb deliver's injected `runs`: a run list covers both known
-// homes, one run's detail comes from the home that owns it, and every other call keeps the ordinary archonJson behavior.
+// homes, before this project's first run too, one run's detail comes from the home that owns it, and every other call
+// keeps the ordinary archonJson behavior.
 export function runsReader(project, args = [], timeout) {
-  if (args[0] === 'workflow' && args[1] === 'runs') return allRunsJson(project, args);
+  if (args[0] === 'workflow' && args[1] === 'runs') return allRunsJson(project, args, { placeSelected: true });
   if (args[0] === 'workflow' && args[1] === 'get' && typeof args[2] === 'string') return withRunHome(project, args[2], () => archonJson(project, args, timeout));
   return archonJson(project, args, timeout);
 }

@@ -168,7 +168,9 @@ test('a project the engine in use does not know yet: its runs are placed as in a
   const without = PROJECTS.filter((p) => p.id !== 'cb-before');
   const inUse = (runs, more = {}) => setHome(NEW, { scope: null, runs, projects: without, ...more });
   const COMMANDS = [['hb task direct', () => listRuns(project), "Archon's run list for this project is incomplete"], ['hb deliver', deliveryRuns, INVENTORY_REFUSAL]];
+  // The stand-in home has no database whose change would end a saved list, so each home below starts unsaved.
   const lists = (expected, why) => {
+    nothingSaved();
     for (const [command, read] of COMMANDS) {
       assert.equal(messageOf(read), 'no refusal', `${why}, ${command}`);
       assert.deepEqual(ids(read()), expected, `${why}, ${command}`);

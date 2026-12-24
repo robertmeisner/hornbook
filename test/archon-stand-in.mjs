@@ -224,6 +224,8 @@ if (process.argv.includes('--supervise')) {
     }
     if (has('resume.refuse')) process.exit(1);
     if (has('resume.keep')) { sleep(200); process.exit(0); }
+    // resume.repauses: the usage limit still holds, so the run pauses again; only the id of its pause is new.
+    if (has('resume.repauses')) { r.metadata.wait.pauseId += '-again'; save(s); process.exit(0); }
     if (has('resume.completes')) { r.status = 'completed'; r.completed_at = new Date().toISOString(); save(s); process.exit(0); }
     r.status = 'running';
     r.started_at = new Date().toISOString();

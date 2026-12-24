@@ -714,6 +714,6 @@ describe('a delivery that is tried again keeps the first reason', () => {
     assert.equal(origin(), run.head);
     const written = runReceipts(run.run).map((text) => JSON.parse(text));
     assert.deepEqual(written.map((r) => [r.stopCause, r.startedAt]), Array(2).fill(['unclassified', '2026-11-07T08:00:00.000Z']));
-    assert.deepEqual(fs.readFileSync(journal, 'utf8').trim().split('\n').map(JSON.parse).filter((r) => r.verdict).map((r) => r.stopCause), ['unclassified']);
+    assert.deepEqual(fs.readFileSync(journal, 'utf8').trim().split('\n').map(JSON.parse).filter((r) => r.verdict).map((r) => r.stopCause), ['unclassified', 'unclassified']);
   });
 });

@@ -6,7 +6,7 @@ import { activeWallMs } from './run-wall.mjs';
 import { statePath, stateRel, currentWorkflow } from './names.mjs';
 import { lineItems } from './journal-damage.mjs';
 
-export function calculateReport(content, records, { days = '7', end, now = new Date() } = {}, { latest, unreadableLines } = latestVerdicts(content)) {
+export function calculateReport(content, records, { days = '7', end, now = new Date(), readReceipts } = {}, { latest, unreadableLines } = latestVerdicts(content)) {
   end ??= now.toISOString().slice(0, 10);
   if (!/^\d+$/.test(days) || !Number.isSafeInteger(Number(days)) || Number(days) < 1) throw new Error(`invalid days: ${days}`);
   const last = new Date(`${end}T00:00:00Z`);
@@ -15,6 +15,7 @@ export function calculateReport(content, records, { days = '7', end, now = new D
   if (!Number.isFinite(+firstDate)) throw new Error(`invalid days: ${days}`);
   const first = firstDate.toISOString().slice(0, 10);
   let notReported = 0;
+  const recorded = new Set();
   const groups = new Map(), bindings = new Map(), cache = new Map(), byRelease = new Map(), byProfile = new Map(), conflicts = new Map();
   const launched = launchProfiles(content);
   for (const entry of latest.values()) {
@@ -22,7 +23,8 @@ export function calculateReport(content, records, { days = '7', end, now = new D
     if (!record || typeof record !== 'object' || Array.isArray(record)) { notReported++; continue; }
     // A record that names another run (two journal ids reading one record file) is no record of this one: it adds no measurement.
     if (Object.hasOwn(record, 'run') && record.run !== entry.run) { notReported++; continue; }
-    const day = typeof record.startedAt === 'string' && Number.isFinite(Date.parse(record.startedAt)) ? new Date(record.startedAt).toISOString().slice(0, 10) : null;
+    recorded.add(entry.run);
+    const day = dayOf(record.startedAt);
     if (!day || day < first || day > end) continue;
     const workflow = currentWorkflow(typeof record.workflow === 'string' ? record.workflow : typeof entry.workflow === 'string' ? entry.workflow : '(unknown)');
     const key = JSON.stringify([day, workflow]);
@@ -33,23 +35,10 @@ export function calculateReport(content, records, { days = '7', end, now = new D
     // DH-1921: conflict repairs per release they started on, JSON only, so the retrospective can set them beside activations.
     if (workflow === 'hornbook-conflict') conflicts.set(release, (conflicts.get(release) ?? 0) + 1);
     if (workflow === 'hornbook-task' || workflow === 'hornbook-selftest') {
-      const row = byRelease.get(release) ?? { release, builds: 0, passed: 0, passedFirstTime: 0, paused: 0, blocked: 0, interrupted: 0, fastLaneStops: 0, notApplicable: 0, causes: { harness: 0, provider: 0, task: 0, unclassified: 0 }, selftest: { passed: 0, probeBlocks: 0, other: 0 } };
-      byRelease.set(release, row);
+      const row = releaseRow(byRelease, release);
       if (workflow === 'hornbook-selftest') row.selftest[selftestKind(record, entry.verdict)]++;
-      // A run stopped from outside is counted apart and left out of builds, so it cannot lower the release's pass rate.
-      else if (entry.verdict === 'interrupted') row.interrupted++;
-      // A fast-lane stop is planned: the task goes on by the full route. It is counted apart and left out of builds, as above.
-      else if (workflow === 'hornbook-task' && isFastLaneStop(record, entry.verdict)) row.fastLaneStops++;
-      else if (isCleanCancel(record, entry.verdict)) row.interrupted++;
-      else {
-        row.builds++;
-        // A build on a release that declares checks: none is counted apart rather than as a pass: no check ran, so its
-        // checks evidence cannot be claimed. A paused or blocked build keeps its own count.
-        if (entry.verdict === 'paused') row.paused++;
-        else if (entry.verdict !== 'passed') { row.blocked++; row.causes[blockCause(record)]++; }
-        else if (record.checksNotApplicable?.state === 'not-applicable') row.notApplicable++;
-        else { row.passed++; if (firstTime(workflow, { record, verdict: entry.verdict })) row.passedFirstTime++; }
-      }
+      else countBuild(row, { verdict: entry.verdict, cause: stopCause(record, entry.verdict), fastLaneStop: isFastLaneStop(record, entry.verdict),
+        notApplicable: record.checksNotApplicable?.state === 'not-applicable', firstTime: firstTime(workflow, { record, verdict: entry.verdict }) });
     }
     const seen = new Set();
     for (const [node, b] of Object.entries(record.bindings && typeof record.bindings === 'object' ? record.bindings : {})) {
@@ -86,6 +75,15 @@ export function calculateReport(content, records, { days = '7', end, now = new D
       }
     }
   }
+  // DH-2863: the Builds table also counts the builds without a readable record here, each once, from its newest receipt.
+  const ledger = readReceipts?.(first);
+  let fromReceipts = 0;
+  for (const receipt of ledger?.receipts ?? []) {
+    const day = dayOf(receipt.startedAt) ?? dayOf(receipt.at);
+    if (recorded.has(receipt.run) || !day || day < first || day > end) continue;
+    fromReceipts++;
+    countBuild(releaseRow(byRelease, typeof receipt.release === 'string' && receipt.release ? receipt.release : UNRECORDED), receiptBuild(receipt));
+  }
   const metric = (values, median = false) => {
     const v = values.filter((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0).sort((a, b) => a - b);
     return { value: v.length ? median ? (v[Math.floor((v.length - 1) / 2)] + v[Math.floor(v.length / 2)]) / 2 : Number(v.reduce((a, b) => a + b, 0).toPrecision(15)) : null, count: v.length };
@@ -118,7 +116,35 @@ export function calculateReport(content, records, { days = '7', end, now = new D
   const byName = (a, b) => (a.release === UNRECORDED) - (b.release === UNRECORDED) || a.release.localeCompare(b.release, 'en', { numeric: true });
   const releases = [...byRelease.values()].sort(byName);
   const conflictsByRelease = [...conflicts].map(([release, runs]) => ({ release, runs })).sort(byName);
-  return { first, last: end, missing: content === null, notReported, unreadableLines, rows, steps, caching, releases, conflictsByRelease, profiles };
+  return { first, last: end, missing: content === null, notReported, unreadableLines, rows, steps, caching, releases, conflictsByRelease, profiles,
+    ...(ledger && { receipts: { builds: fromReceipts, ...(ledger.unavailable && { unavailable: ledger.unavailable }) } }) };
+}
+
+const dayOf = (at) => (typeof at === 'string' && Number.isFinite(Date.parse(at)) ? new Date(at).toISOString().slice(0, 10) : null);
+
+function releaseRow(byRelease, release) {
+  if (!byRelease.has(release)) byRelease.set(release, { release, builds: 0, passed: 0, passedFirstTime: 0, paused: 0, blocked: 0, interrupted: 0, fastLaneStops: 0, notApplicable: 0,
+    causes: { harness: 0, provider: 0, task: 0, unclassified: 0 }, taskCauses: Object.fromEntries(TASK_CAUSES.map((c) => [c, 0])), notRecorded: 0, selftest: { passed: 0, probeBlocks: 0, other: 0 } });
+  return byRelease.get(release);
+}
+
+// Counts one build in its release's row, by the same rules for a run record and a receipt.
+function countBuild(row, { verdict, cause, fastLaneStop, notApplicable, firstTime }) {
+  // A fast-lane stop is planned (the task goes on by the full route) and a run stopped from outside is no result: each is
+  // counted apart and left out of builds, so neither can lower the release's pass rate.
+  if (fastLaneStop) { row.fastLaneStops++; return; }
+  if (cause === 'interrupted') { row.interrupted++; return; }
+  row.builds++;
+  // A build on a release that declares checks: none is counted apart rather than as a pass: no check ran, so its
+  // checks evidence cannot be claimed. A paused or blocked build keeps its own count.
+  if (verdict === 'paused') row.paused++;
+  else if (verdict !== 'passed') {
+    row.blocked++;
+    if (TASK_CAUSES.includes(cause)) { row.causes.task++; row.taskCauses[cause]++; }
+    else if (OTHER_CAUSES.includes(cause)) row.causes[cause]++;
+    else row.notRecorded++;
+  } else if (notApplicable) row.notApplicable++;
+  else { row.passed++; if (firstTime) row.passedFirstTime++; }
 }
 
 const ALL_STEPS = '(all steps)';
@@ -169,6 +195,48 @@ export function blockCause(record) {
   return 'unclassified';
 }
 
+// The words for why a build did not pass (DH-2863): the five kinds of blockCause's `task`, first match first, then the rest.
+const TASK_CAUSES = ['question', 'limit', 'checks', 'findings', 'unfinished'];
+const OTHER_CAUSES = ['harness', 'provider', 'unclassified'];
+export const STOP_CAUSES = [...TASK_CAUSES, ...OTHER_CAUSES, 'interrupted'];
+const isGone = (problem) => problem.startsWith('worktree ') && problem.includes(' is gone');
+const REVIEW_PART = /^(?:(?:review|review-head|save-review|fix|fix-check|review-cycle-check)-r\d+|review-cycle|final-gate)$/;
+const reviewCompleted = (nodes) => Object.entries(nodes).some(([n, s]) => s === 'completed' && /^review-r\d+$/.test(n));
+const failedNodes = (nodes) => Object.keys(nodes).filter((n) => nodes[n] === 'failed');
+
+// The word for a build that did not pass, from its run record; null for one that passed or is paused. A removed worktree
+// makes a build `harness` only when nothing else in its record names a reason.
+export function stopCause(record, verdict) {
+  if (verdict === 'passed' || verdict === 'paused') return null;
+  const fastLane = isFastLaneStop(record, verdict);
+  if (verdict === 'interrupted' || (!fastLane && isCleanCancel(record, verdict))) return 'interrupted';
+  const problems = problemsOf(record).filter((p) => !isGone(p));
+  const cause = blockCause({ ...record, problems });
+  if (cause !== 'task' && !(fastLane && cause === 'unclassified')) return blockCause(record);
+  if (problems.some((p) => p.startsWith('review not started: ') && !p.startsWith('review not started: fast lane check failed;'))) return 'question';
+  if (record.stopped) return 'limit';
+  if ((Array.isArray(record.failedChecks) && record.failedChecks.length) || record.implementChecks === 'failed'
+    || problems.some((p) => /^(?:checks cannot start at |review not started: fast lane check failed;)/.test(p))) return 'checks';
+  const nodes = objectOf(record.nodes);
+  return reviewCompleted(nodes) && failedNodes(nodes).every((n) => REVIEW_PART.test(n)) ? 'findings' : 'unfinished';
+}
+
+// What a run receipt tells of its build. One without the word gives a reason only where its fields and step states leave no
+// doubt; an unknown word, from a newer release, is no reason either.
+function receiptBuild(receipt) {
+  const nodes = Object.fromEntries((Array.isArray(receipt.tokens?.nodes) ? receipt.tokens.nodes : []).map((n) => [n?.node, n?.state]));
+  const { verdict } = receipt;
+  const failed = failedNodes(nodes);
+  const cause = verdict === 'passed' ? null
+    : receipt.stopCause !== undefined ? receipt.stopCause
+    : receipt.stopped ? 'limit'
+    : !failed.length && Object.values(nodes).includes('running') ? 'interrupted'
+    // A failed step inside a round can be the provider's, a check's or the fast lane's own stop, so only the cycle itself counts.
+    : reviewCompleted(nodes) && failed.includes('review-cycle') && failed.every((n) => n === 'review-cycle' || n === 'final-gate') ? 'findings' : null;
+  return { verdict, cause, fastLaneStop: verdict !== 'passed' && receipt.fastLaneStop === true, notApplicable: receipt.checksNotApplicable === true,
+    firstTime: firstTimeRound('hornbook-task', verdict, rounds('hornbook-task', { nodes })) };
+}
+
 // A selftest run's probe block: blocked as designed, its probe gate failed and nothing else did. Shared by the report and metrics.
 export function isProbeBlock(record, verdict) {
   const gates = objectOf(record?.gates);
@@ -189,7 +257,7 @@ export function isFastLaneStop(record, verdict) {
 function isCleanCancel(record, verdict) {
   if (record.status !== 'cancelled' || verdict === 'passed' || verdict === 'paused') return false;
   const nodes = objectOf(record.nodes);
-  const problems = problemsOf(record).filter((p) => !/^gate \S+ is (?!failed)/.test(p) && !(p.startsWith('worktree ') && p.includes(' is gone'))
+  const problems = problemsOf(record).filter((p) => !/^gate \S+ is (?!failed)/.test(p) && !isGone(p)
     && !(nodes['final-gate'] !== 'completed' && p.startsWith('checks mismatch: the reused checks are for key ')));
   return !Object.values(nodes).includes('failed') && blockCause({ ...record, problems }) === 'unclassified';
 }
@@ -311,9 +379,11 @@ export function report(project, options = {}) {
   return { ...calculateReport(content, records, options, verdicts), file: stateRel(project, 'runs.jsonl') };
 }
 
+const receiptsText = (receipts) => (!receipts ? '' : receipts.unavailable ? `; ${receipts.unavailable}` : `; ${receipts.builds} builds from receipts`);
+
 export function formatReport(r) {
   const cell = (v, runs) => v.value === null ? '–' : `${v.value}${v.count < runs ? ` (${v.count} of ${runs} runs)` : ''}`;
-  const lines = [`Runs ${r.first} to ${r.last} UTC; ${r.notReported} not reported; ${r.unreadableLines} unreadable lines${r.missing ? `; ${r.file ?? 'runs.jsonl'} missing` : ''}`, 'Day | Workflow | Runs | Passed | Passed first time | Probe blocks | Fast-lane stops | Median wall ms | Median rounds | USD | Input (all) | Cached | Non-cached | Output'];
+  const lines = [`Runs ${r.first} to ${r.last} UTC; ${r.notReported} not reported; ${r.unreadableLines} unreadable lines${r.missing ? `; ${r.file ?? 'runs.jsonl'} missing` : ''}${receiptsText(r.receipts)}`, 'Day | Workflow | Runs | Passed | Passed first time | Probe blocks | Fast-lane stops | Median wall ms | Median rounds | USD | Input (all) | Cached | Non-cached | Output'];
   for (const x of r.rows) lines.push([x.day, x.workflow, x.runs, x.passed, x.passedFirstTime, x.probeBlocks, x.fastLaneStops, ...['wallMs', 'rounds', 'usd', 'input', 'cached', 'nonCached', 'output'].map(k => cell(x[k], x.runs))].join(' | '));
   lines.push('', 'Day | Workflow | Step | Provider | Requested model | Effort | Runs');
   for (const x of r.steps) lines.push([x.day, x.workflow, x.step, x.provider ?? '–', x.model ?? '–', x.effort ?? '–', x.runs].join(' | '));
@@ -322,8 +392,8 @@ export function formatReport(r) {
     const write = x.writeReported ? `${x.cacheWrite}${x.writeReported < x.steps ? ` (${x.writeReported} of ${x.steps} steps)` : ''}` : '–';
     lines.push([x.workflow, x.step, x.runs, x.steps ? x.input : '–', x.steps ? x.cacheRead : '–', write, x.share === null ? '–' : `${(x.share * 100).toFixed(1)}%`, cell(x.toolCalls, x.runs), x.unknown].join(' | '));
   }
-  lines.push('', 'Release | Builds | Passed | Passed first time | Paused | Blocked | Interrupted | Fast-lane stops | Not applicable | Harness | Provider | Task | Unclassified');
-  for (const x of r.releases.filter((x) => x.builds || x.interrupted || x.fastLaneStops)) lines.push([x.release, x.builds, x.passed, x.passedFirstTime, x.paused, x.blocked, x.interrupted, x.fastLaneStops, x.notApplicable, ...['harness', 'provider', 'task', 'unclassified'].map(k => x.causes[k])].join(' | '));
+  lines.push('', 'Release | Builds | Passed | Passed first time | Paused | Blocked | Interrupted | Fast-lane stops | Not applicable | Harness | Provider | Question | Checks | Findings | Unfinished | Limit | Unclassified | Not recorded');
+  for (const x of r.releases.filter((x) => x.builds || x.interrupted || x.fastLaneStops)) lines.push([x.release, x.builds, x.passed, x.passedFirstTime, x.paused, x.blocked, x.interrupted, x.fastLaneStops, x.notApplicable, x.causes.harness, x.causes.provider, ...['question', 'checks', 'findings', 'unfinished', 'limit'].map(k => x.taskCauses[k]), x.causes.unclassified, x.notRecorded].join(' | '));
   lines.push('', 'Release | Passed | Probe blocks | Other');
   for (const x of r.releases.filter((x) => x.selftest.passed + x.selftest.probeBlocks + x.selftest.other)) lines.push([x.release, x.selftest.passed, x.selftest.probeBlocks, x.selftest.other].join(' | '));
   lines.push('', 'Day | Workflow | Profile | Runs | Passed | Median wall ms | USD | Input (all) | Cached | Non-cached | Output');

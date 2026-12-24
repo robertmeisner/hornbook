@@ -11,6 +11,7 @@ import { readActive, releasePath, verify } from './project.mjs';
 import { parseNodes } from './models.mjs';
 import { manifestName, manifestPath, showState, STATE_DIRS, statePath, stateRel, workflowFile, currentWorkflow } from './names.mjs';
 import { exists, git, readJson, run, writeJsonAtomic } from './util.mjs';
+import { STOP_CAUSES } from './runs.mjs';
 import { startEnv } from './identity.mjs';
 import { laneWaiting } from './lane.mjs';
 import { uiStateText } from './dashboard-status.mjs';
@@ -264,7 +265,7 @@ function checkedRuns(project) {
     try {
       const r = JSON.parse(line);
       const settled = settledRunLine(r);
-      if (settled) done.set(r.run, settled);
+      if (settled) done.set(r.run, settled.verdict === r.verdict && STOP_CAUSES.includes(r.stopCause) ? { ...settled, stopCause: r.stopCause } : settled);
     } catch { /* a blank or partial line */ }
   }
   return done;
@@ -828,7 +829,7 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
     const settled = verdicts.get(r.id);
     const verdict = settled?.verdict ?? (named.has(r.id) ? 'recorded' : r.status === 'cancelled' ? 'cancelled' : `${r.status}, not recorded`);
     return { run: r.id, ended: new Date(r.completed_at).toISOString(), task, title: tasks.get?.(task)?.title ?? null, workflow: r.workflow_name ?? null,
-      verdict, ...(settled?.verdict === 'retired' && { reason: settled.reason, by: settled.by }), duration: elapsed(r.started_at, r.completed_at), next: owed(r, task) };
+      verdict, ...(settled?.stopCause && { stopCause: settled.stopCause }), ...(settled?.verdict === 'retired' && { reason: settled.reason, by: settled.by }), duration: elapsed(r.started_at, r.completed_at), next: owed(r, task) };
   });
   return { rows, ...(unavailable.length && { unavailable }) };
 }
@@ -836,7 +837,7 @@ export function recentRuns(project, { limit = 20, now = new Date().toISOString()
 export function recentText({ rows, unavailable = [] }) {
   const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
   return [...unavailable.map((u) => `unavailable: ${u}`), 'Ended (UTC) | Task | Title | Workflow | Verdict | Duration | Next',
-    ...rows.map((r) => [r.ended.slice(0, 16).replace('T', ' '), r.task ?? '-', cut(r.title ?? '-', 60), r.workflow ?? '-', r.verdict === 'retired' ? `retired by ${r.by}: ${r.reason}` : r.verdict, r.duration ?? '-', r.next ?? '-'].join(' | ')),
+    ...rows.map((r) => [r.ended.slice(0, 16).replace('T', ' '), r.task ?? '-', cut(r.title ?? '-', 60), r.workflow ?? '-', r.verdict === 'retired' ? `retired by ${r.by}: ${r.reason}` : `${r.verdict}${r.stopCause ? ` (${r.stopCause})` : ''}`, r.duration ?? '-', r.next ?? '-'].join(' | ')),
     ...(rows.length ? [] : ['no ended runs'])].join('\n');
 }
 

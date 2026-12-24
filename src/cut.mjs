@@ -45,7 +45,7 @@ function originTags(project) {
 }
 
 // Each receipt's parsed JSON at the ledger commit, in one `git cat-file --batch`; null for one that cannot be read.
-function readReceipts(project, ledger, files) {
+export function readReceipts(project, ledger, files) {
   if (!files.length) return [];
   const r = run('git', ['cat-file', '--batch'], { cwd: project, input: Buffer.from(files.map((f) => `${ledger}:${f}\n`).join('')), encoding: 'buffer', allowFail: true });
   const out = Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.alloc(0);

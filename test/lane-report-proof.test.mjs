@@ -94,7 +94,7 @@ test('only direct non-executable Markdown additions qualify across the entire ra
   const commit = parent => git(project, 'commit-tree', git(project, 'write-tree'), '-p', parent, '-m', 'range');
   put(old);
   const base = commit('HEAD');
-  const eligible = () => reportAdditions(project, base, commit(base), directory);
+  const eligible = () => reportAdditions(project, base, commit(base), reportOnly);
   assert.equal(eligible(), false);
   put(added);
   put(directory + '/another report.md');

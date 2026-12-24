@@ -17,7 +17,8 @@ export const timingCatalogue = {
   'timing.step.ms': { name: 'Workflow step time', definition: 'Recorded wall ms of each named workflow step, review rounds and separately identified attempts kept apart; the value is the median of observed samples', unit: 'ms', source: SOURCE },
 };
 
-const TIERS = ['quick', 'full', 'afterFix'];
+// `report` is the short route of a lane check: the named commands of checkTiers.reportOnly.
+const TIERS = ['quick', 'full', 'afterFix', 'report'];
 const PHASES = ['stop-quick', 'stop-verify', 'verify', 'post-fix', 'final-gate', 'required-check'];
 const OUTCOMES = ['passed', 'failed', 'timed-out'];
 const WAITS = ['measured', 'timed-out', 'unmeasured'];

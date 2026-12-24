@@ -464,10 +464,12 @@ export function validateTiers(tiers, fail = message => { throw new Error(message
   const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
   const argv = (v) => Array.isArray(v) && v.length && v.every((x) => typeof x === 'string' && x.trim());
   if (!object(tiers) || Object.keys(tiers).some((k) => !['quick', 'full', 'singleTest', 'baselineSetup', 'afterFix', 'reportOnly'].includes(k))) fail('checkTiers must contain quick, full, singleTest and optional baselineSetup, afterFix and reportOnly');
+  const literal = (v) => typeof v === 'string' && v.split('/').every(part => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(part));
   const report = tiers.reportOnly;
-  if (report !== undefined && (!object(report) || Object.keys(report).some(k => !['directory', 'checks'].includes(k))
-    || typeof report.directory !== 'string' || !report.directory.split('/').every(part => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(part)))) {
-    fail('checkTiers.reportOnly requires one literal relative directory and checks');
+  if (report !== undefined && (!object(report) || Object.keys(report).some(k => !['directory', 'edits', 'checks'].includes(k))
+    || (report.directory === undefined && report.edits === undefined) || (report.directory !== undefined && !literal(report.directory))
+    || (report.edits !== undefined && !(Array.isArray(report.edits) && report.edits.length && report.edits.every(literal))))) {
+    fail('checkTiers.reportOnly requires checks and a directory, a nonempty edits list or both, each path literal and relative');
   }
   for (const tier of ['quick', 'full', 'afterFix', ...(report ? ['reportOnly'] : [])]) {
     const checks = tier === 'reportOnly' ? report.checks : tiers[tier];

@@ -929,7 +929,7 @@ export function laneCheck(project, request = null) {
         for (const [name, command, tier] of report?.fresh ?? []) {
           if (failure !== null) break;
           if (tier === 'quick') withheld ??= proofProblem();
-          records.push(check(name, command, tier));
+          records.push(check(name, command, tier, tier === 'report' ? { HB_CHANGED_BASE: base } : {}));
           if (tier === 'quick' && failure === null) {
             withheld ??= proofProblem();
             if (withheld) {

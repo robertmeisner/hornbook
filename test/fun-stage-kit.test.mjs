@@ -12,6 +12,8 @@ import './fixtures/fun-stage/three.mjs';
 
 const { Kit } = await import('../components/fun-worlds/stage/kit.js'), { Rig } = await import('../components/fun-worlds/stage/camera.js');
 const { Taps } = await import('../components/fun-worlds/stage/pointer.js'), THREE = await import('three');
+const { day } = await import('../components/fun-worlds/sample.js'), { finishedWork } = await import('../components/fun-worlds/stage/finished.js');
+const start = (await import('../components/fun-worlds/worlds/start-here/index.js')).default;
 
 const close = (a, b, by = 1e-3) => assert.ok(Math.abs(a - b) < by, `${a} is not ${b}`);
 
@@ -134,6 +136,23 @@ test('reduced motion: the eye is there at once and does not sway', () => {
   const look = () => { rig.frame(1 / 60, camera, area); return camera.position.toArray().map((x) => x.toFixed(4)).join(); };
   for (let i = 0; i < 9000; i++) seen.add(look()); assert.equal(seen.size, 1, 'the eye moved although nobody asked');
   rig.fly(() => ({ at: [9, 0, 0], az: 1, el: 0.4, dist: 8 })); const first = look(); for (let i = 0; i < 200; i++) assert.equal(look(), first);
+});
+test('reduced motion: in the example world nothing travels or sways, and every fact is still there', () => {
+  /** Plays a stretch of the sample day. Answers how often a place changed without news, and whether what is drawn still moved at the end. */
+  const play = (still) => {
+    const steps = day.slice(4, 24), finished = finishedWork(steps[0].finished), scene = new THREE.Scene(), about = { look: 'dark', still, tall: false, finished };
+    const k = new Kit({ scene, ...about }), world = start.create({ THREE, scene, kit: k, ...about }); let travelled = 0;
+    const picture = () => { tick(k); world.frame(k.dt, k.t); k.flush(); };
+    const places = () => JSON.stringify(world.things().map((t) => [t.id, t.at ?? null]));
+    const drawn = () => { const out = []; scene.traverse((o) => { if (o.isInstancedMesh) out.push(...o.instanceMatrix.array.slice(0, o.count * 16)); }); return out.join(); };
+    for (const { state, flows, moments } of steps) {
+      world.show(state, { work: state.work, flows, moments, past: state.past, fast: false, instant: state === steps[0].state }); picture(); const first = places();
+      const there = new Set(world.things().map((t) => t.id)); for (const x of [...state.tasks, ...state.agents]) assert.ok(there.has(x.id), x.id);
+      for (let i = 0; i < 90; i++) { picture(); if (places() !== first) travelled++; }
+    }
+    for (let i = 0; i < 300; i++) picture(); const last = drawn(); for (let i = 0; i < 30; i++) picture(); return { travelled, sways: drawn() !== last };
+  };
+  assert.deepEqual(play(true), { travelled: 0, sways: false }); const usual = play(false); assert.ok(usual.travelled > 100 && usual.sways, 'without it things do move');
 });
 test('a state a little later is the same scene, another hour is not', () => {
   const s = (time, stations, more = {}) => ({ time, past: false, project: { key: 'p' }, done: { count: 5 },

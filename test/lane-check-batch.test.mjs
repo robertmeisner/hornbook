@@ -55,9 +55,10 @@ test('17 tasks start one detached range reader with one fresh ledger load', asyn
   const lock = path.join(p.project, '.harness/integration/locks/lane.lock');
   await new Promise((resolve, reject) => {
     const watcher = fs.watch(path.dirname(lock), check);
-    const timer = setTimeout(() => { watcher.close(); reject(new Error('worker still holds lane lock')); }, 60000);
+    const recheck = setInterval(check, 250); // Watches can miss a change.
+    const timer = setTimeout(() => { watcher.close(); clearInterval(recheck); reject(new Error('worker still holds lane lock')); }, 60000);
     function check() {
-      if (!fs.existsSync(lock)) { watcher.close(); clearTimeout(timer); resolve(); }
+      if (!fs.existsSync(lock)) { watcher.close(); clearInterval(recheck); clearTimeout(timer); resolve(); }
     }
     check();
   });

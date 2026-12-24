@@ -29,8 +29,10 @@ let pgid = null;
 try { const s = fs.readFileSync('/proc/self/stat', 'utf8'); pgid = Number(s.slice(s.lastIndexOf(')') + 2).split(' ')[2]); } catch {}
 fs.writeFileSync(path.join(dir, 'started.tmp'), JSON.stringify({ pid: process.pid, pgid }));
 fs.renameSync(path.join(dir, 'started.tmp'), path.join(dir, 'started'));
-const w = fs.watch(dir, () => { if (fs.existsSync(release)) process.exit(0); });
-if (fs.existsSync(release)) process.exit(0);
+const look = () => { if (fs.existsSync(release)) process.exit(0); };
+fs.watch(dir, look);
+setInterval(look, 250); // Watches can miss a change.
+look();
 `;
 
 const started = [];
@@ -94,13 +96,14 @@ function atBarrier(s, dir = s.dir, waiting = false) {
   const file = path.join(dir, 'started');
   return new Promise((resolve, reject) => {
     let done = false;
-    const finish = (fn, v) => { if (!done) { done = true; clearTimeout(timer); w.close(); fn(v); } };
+    const finish = (fn, v) => { if (!done) { done = true; clearTimeout(timer); clearInterval(recheck); w.close(); fn(v); } };
     const check = () => {
       if (waiting) {
         if (fs.readdirSync(dir).some(f => f.startsWith('wait-'))) finish(resolve);
       } else if (fs.existsSync(file)) finish(resolve, (s.barrier = JSON.parse(fs.readFileSync(file, 'utf8'))));
     };
     const w = fs.watch(dir, check);
+    const recheck = setInterval(check, 250); // Watches can miss a change.
     const timer = setTimeout(() => finish(reject, new Error('Timed out waiting for ' + (waiting ? 'slot waiter' : 'barrier'))), 30000);
     check();
     s.exit.then((e) => finish(reject, new Error(`the lane check ended before its check started: ${JSON.stringify(e)}`)));

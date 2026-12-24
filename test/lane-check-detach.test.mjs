@@ -37,6 +37,7 @@ function prepare() {
       if (fs.existsSync(path.join(__dirname, 'release'))) process.exit(process.env.FAKE_CHECK_FAIL ? 4 : 0);
     };
     fs.watch(__dirname, finish);
+    setInterval(finish, 250); // Watches can miss a change.
     setTimeout(() => process.exit(9), ${HELD_MS});
     finish();
   `);
@@ -45,9 +46,10 @@ function prepare() {
 
 function wait(file, present, ms = 60000) {
   return new Promise((resolve, reject) => {
-    const done = () => { watcher.close(); clearTimeout(timer); };
+    const done = () => { watcher.close(); clearInterval(recheck); clearTimeout(timer); };
     const check = () => { if (fs.existsSync(file) === present) { done(); resolve(); } };
     const watcher = fs.watch(path.dirname(file), check);
+    const recheck = setInterval(check, 250); // Watches can miss a change.
     const timer = setTimeout(() => { done(); reject(new Error('waiting for ' + file + ' present=' + present)); }, ms);
     check();
   });

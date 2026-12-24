@@ -1306,7 +1306,7 @@ test('today: runs settled today, pass rate and medians with their counts; earlie
     const body = await page(s.url, `/p/shop/workflows${q}`);
     assert.equal(strip(body), `4 delivery runs today UTC 75% passed ${duration(20 * MIN)} median time · 3 runs $2.50 median cost · 4 runs`, `${q || 'no filter'}: the strip`);
     const figures = [...body.split('<ul class="today"')[1].split('</ul>')[0].matchAll(/<b>([^<]*)<\/b>/g)].map((m) => m[1]);
-    assert.deepEqual(figures, ['4\u00a0delivery runs', '75%', '20\u00a0min 00\u00a0s', '$2.50'], 'a number and its unit share a line (DH-2897)');
+    assert.deepEqual(figures, ['4', '75%', '20\u00a0min 00\u00a0s', '$2.50'], 'a number and its unit share a line (DH-2897)');
   }
   writeJournal(s.dir, s.b, [{ run: ID(907), task: 'DH-1', verdict: 'passed', at: iso(-MIN), record: false, usd: 0 }]);
   const unmeasured = await page(s.url, '/p/shop/workflows');

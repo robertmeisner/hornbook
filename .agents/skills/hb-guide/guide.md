@@ -3,7 +3,7 @@
 `hb brief` (also `--json`) shows evidence and guidance for the active release’s hornbook-task implement model and effort, or says it is unavailable. Review the shipped `model-guidance.json` against optimisation log measurements and task notes, recording dates, sample sizes, uncertainty and observations separately from recommendations when updating it. Guidance never changes models, effort, task size or retries automatically.
 
 
-Applies to builder 0.12.731.
+Applies to builder 0.12.732.
 
 The Hornbook builder repository keeps its brand assets under `docs/assets/`. Its README shows the [logo](assets/logo.png) beside its title and the [how-it-works picture](assets/readme-how-it-works.svg) under its first sentence, then the [hero](assets/hero.png), the [before-and-after picture](assets/readme-before-after.svg) and the [hb ui schematic](assets/readme-hb-ui.svg). The how-it-works, before-and-after and hb ui pictures are each a `<picture>` element that shows a narrow drawing on a window up to 700 px wide, so their text reads on a phone without zoom: the [how-it-works](assets/readme-how-it-works-narrow.svg), [before-and-after](assets/readme-before-after-narrow.svg) and [hb ui](assets/readme-hb-ui-narrow.svg) narrow drawings; the [features page](guide/features.md#how-work-moves) shows the [task-stage diagram](assets/readme-workflow.svg) and [architecture diagram](assets/readme-architecture.svg). `node scripts/readme-graphics.mjs` generates all eight diagrams, the five wide ones and the three narrow ones; the [social preview](assets/social-preview.png) and the [image prompts](assets/prompts.md) stay in the builder repository. These are repository documentation assets; they are not automatically copied into every project that installs the harness. The relative links here resolve in the builder repository.
 
@@ -320,6 +320,7 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [What it checks](guide/cut.md#what-it-checks)
   - [The notes](guide/cut.md#the-notes)
   - [What it prints](guide/cut.md#what-it-prints)
+  - [Publish the accepted commit first](guide/cut.md#publish-the-accepted-commit-first)
   - [What it leaves to the coordinator](guide/cut.md#what-it-leaves-to-the-coordinator)
 - [`guide/pump-restart.md`](guide/pump-restart.md): When the computer restarts during a first build or a groom, [`hb pump`](guide/parallel.md#keeping-the-places-full) saves the dead run's work, releases the run and starts the same build or groom again by itself.
 - [`guide/judge.md`](guide/judge.md): `hb judge calibrate` runs the AI judge on past tasks whose outcome people already recorded and shows how often the judge agrees with them, how often it faults good work and how often it misses flawed work.
@@ -482,6 +483,11 @@ The guide is this index and the topic pages under `guide/`. This list is generat
   - [The way out](guide/landing-gap.md#the-way-out)
 - [`guide/pump-private-route.md`](guide/pump-private-route.md): On [a private workflow remote](guide/getting-started.md#a-private-workflow-remote), `hb pump` can start and watch your builds and grooms for a limited time. This page says how to start it, what stops it, how to recover and how to land by hand.
 - [`guide/origin-push.md`](guide/origin-push.md): When a project keeps its plans and unfinished work on a private remote, Hornbook turns off pushes to the public `origin` in each clone, so a hasty `git push` publishes nothing. This page says what is set, how the owner publishes and how to undo it.
+- [`guide/accept-batch.md`](guide/accept-batch.md): `hb task accept --batch <file>` records your decisions on several finished tasks in one step. Each task keeps its own decision, in its own words, bound to exactly the result that was checked. If one decision does not hold, none is recorded.
+  - [The command](guide/accept-batch.md#the-command)
+  - [The file](guide/accept-batch.md#the-file)
+  - [When it refuses](guide/accept-batch.md#when-it-refuses)
+  - [Running the same file again](guide/accept-batch.md#running-the-same-file-again)
 
 ## Subscription quota
 

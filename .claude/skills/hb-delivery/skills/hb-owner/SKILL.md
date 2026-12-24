@@ -20,11 +20,12 @@ For example, a bedtime app for night-shift parents fuses radio drama, a lighthou
 ## What you decide, one command each
 
 - Get the exact accept line at ACCEPTANCE: `hb task next-step <id> --as <you>`
-- Accept, after checking the integrated result against each acceptance criterion (`hb task show <id>`): `hb task accept <id> --expect-version <version> --expect-verify <receipt> --expect-integrated <commit> --channel "<your decision and where>" --as <you>`. If the printed stage is not DONE, the receipt stays and exit 1 explains why.
+- Accept, after checking the result against its criteria (`hb task show <id>`): `hb task accept <id> --expect-version <version> --expect-verify <receipt> --expect-integrated <commit> --channel "<decision and where>" --as <you>`. Short of DONE, the receipt stays; exit 1 says why.
+- Accept several, each in its own words: `hb task accept --batch <file> --as <you>` (see `--help`)
 - Reject: `hb task reject <id> --to <STAGE> --reason "<why>" --channel "<your words>" --as <you>`
 - As a human owner, delegate for one task or all (`*`): `hb task delegate <id|*> --role owner --delegate <actor> --channel "<your words>" --as <you>`
 
-If version, verify receipt or integrated commit moved, acceptance writes nothing. Check fresh evidence and decide again.
+If values moved, nothing is written. Check fresh evidence and decide again.
 
 ## The harness settings are yours
 

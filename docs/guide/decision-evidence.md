@@ -44,7 +44,7 @@ This ordinary code does not, and the file is kept:
 
 - an import alias (`@/lib/catalog`), and the rest of a path behind a variable or a bracket (`${root}/_shared/file.ts`, `$(pwd)/a/b`, `@/app/[id]/edit/page`);
 - a regular expression of one word (`/save/i`);
-- a route under `/api`, or with a placeholder as its second part (`/users/:id/posts`);
+- a route under `/api`, or with a placeholder as its second part (`/orders/:id/items`);
 - a program in a `bin` folder, as in the first line of a script (`#!/usr/bin/env bash`), and `/dev/null`.
 
 An alias, a route or a regular expression that names a home or drive folder, such as `${base}/media/logo.png`, is still refused. Notes, lessons and decision records follow the same rules and show `<path>` in place of a refused path.

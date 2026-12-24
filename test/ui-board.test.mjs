@@ -41,7 +41,7 @@ const boardFixture = () => snapshot('ui-board', () => {
 
 // Each column of a Board body: its data-stage, heading, count badge, the inner HTML of its card list and whether it is
 // the column a narrow window shows (DH-1480).
-const columns = (body) => [...body.matchAll(/<section class="stage-col( shown)?" data-stage="([^"]+)" id="stage-\2"[^>]*><h2>([^<]*) <span class="badge">(\d+)<\/span><\/h2><ul class="stage-cards">([\s\S]*?)<\/ul><\/section>/g)]
+const columns = (body) => [...body.matchAll(/<section class="stage-col( shown)?" data-stage="([^"]+)" id="stage-\2"[^>]*><h2>([^<]*) <span class="badge">(\d+)(?: tasks?)?<\/span><\/h2><ul class="stage-cards">([\s\S]*?)<\/ul><\/section>/g)]
   .map(([, shown, stage, label, count, cards]) => ({ stage, label, count: Number(count), cards, shown: Boolean(shown), ids: [...cards.matchAll(/class="task-link" href="[^"]*">([^<]+)<\/a>/g)].map((m) => m[1]) }));
 
 test('GET /p/<key>/tasks shows the stage columns in order, each task in its stage, Needs you first, each age the time in its stage', async (t) => {

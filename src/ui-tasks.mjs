@@ -11,7 +11,7 @@ import { mediaIcons } from './ui-media-icons.mjs';
 // place of the board, from the kept `list --all` read and the Workflows run states; it is the page's default (DH-2344),
 // and `?links=1` still draws it.
 import { featured, taskMedia, PREVIEW_SCRIPT } from './ui-media.mjs';
-import { BOARD_STYLE, LOADING_WAITING, PICK_SCRIPT, allDoneLink, boardView, byOrdinalDesc, liveLine, readCreated, runningNow, stageCount, runsByTask } from './ui-board.mjs';
+import { BOARD_STYLE, LOADING_WAITING, PICK_SCRIPT, allDoneLink, boardView, byOrdinalDesc, liveLine, runningNow, stageCount, runsByTask } from './ui-board.mjs';
 import { FOLD_AT, errorView, fold, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
 import { MONTHS, badge, byStage, chip, criterionLine, details, escapeHtml as esc, howLink, markdown, stageChip, tabs, unwrap } from './ui-components.mjs';
 import { LINKS_STYLE, linksDiagram } from './ui-connections.mjs';
@@ -411,11 +411,10 @@ export function tasksView(project, { read, selected, ctx, find, allDone = false,
 }
 
 // DH-1440: the board layout (`?layout=board`): the stage board with the selected task's stage-column card marked, and the task's detail
-// pane floating over it in one tasks view (DH-1441, DH-2345); with nothing selected, the board alone. dates: the board's creation-date
-// read; href: as for tasksView; runs: the Workflows run states, which draw the Links layout in place of the board.
-export function tasksBoard(project, { read, selected, ctx, dates, allDone = false, href = (over) => tasksHref(project.key, { layout: runs ? 'links' : 'board', allDone, ...over }), newer = false, runs = null, loading = false, live, lane = null, journal = readJournal(project.dir), media = taskMedia(project, journal) }) {
+// pane floating over it in one tasks view (DH-1441, DH-2345); with nothing selected, the board alone. href: as for tasksView; runs: the Workflows run states, which draw the Links layout in place of the board.
+export function tasksBoard(project, { read, selected, ctx, allDone = false, href = (over) => tasksHref(project.key, { layout: runs ? 'links' : 'board', allDone, ...over }), newer = false, runs = null, loading = false, live, lane = null, journal = readJournal(project.dir), media = taskMedia(project, journal) }) {
   const board = runs ? linksView(project, { read, selected, runs, allDone, href, media })
-    : boardView(project, { read, now: ctx?.now, dates, allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }), loading, live, lane, media, journal });
+    : boardView(project, { read, now: ctx?.now ?? Date.now(), allDone, selected, href: (id) => href({ task: id }), allHref: href({ allDone: true }), loading, live, lane, media, journal });
   if (!selected) return board;
   return `<div class="tasks-view on-board"><div class="board-col">${board}</div>
 <article class="task-pane">${newer ? newerPane(project, selected) : taskPane(project, selected, read, ctx, href, { live, journal, media, close: true })}</article>
@@ -586,7 +585,7 @@ export const TASKS_VIEW = {
       const labelled = new Map(active.map(run => [run.id, run.liveStep]));
       live = runsByTask((await own).runs?.map(run => ({ ...run, liveStep: labelled.get(run.id) })), journal);
     }
-    const options = { journal, media: taskMedia(project, journal), read: memory, selected: id, ctx, find, allDone, href, runs, dates: () => readCreated(project), loading, live, lane: links || loading ? null : openLane(project) };
+    const options = { journal, media: taskMedia(project, journal), read: memory, selected: id, ctx, find, allDone, href, runs, loading, live, lane: links || loading ? null : openLane(project) };
     const bar = `<div class="tasks-bar">${layoutSwitch(href, layout)}${findForm(project.key, text, at)}</div>\n${found && !exact ? findResults(text, found, href, page) : ''}`;
     const render = (more) => `${loading ? RELOAD : ''}${bar}${(list ? tasksView : tasksBoard)(project, { ...options, ...more })}${links ? '' : `<script id="tasks-pane">${PANE_SCRIPT}</script>`}${list ? '' : `<script id="pane-esc">${links ? PREVIEW_SCRIPT : ''}${ESC_SCRIPT}</script>`}${list || links ? '' : `<script id="stage-pick">${PICK_SCRIPT}</script>`}`;
     try {

@@ -3,18 +3,17 @@ import { mediaIcons } from './ui-media-icons.mjs';
 // selected project is a compact card in a column for its stage, after a first "Needs you" column (one muted line when it
 // is empty, DH-1840), a "Running now" column (one muted line when nothing runs, DH-1982) and a "With agents" column (DH-1318), all in one row that scrolls sideways in its own bordered box
 // (DH-1480; below 760 px one stage at a time, DH-1371).
-// It reads the task list through the page's pinned, read-only task read, and every card's creation date in one bounded
-// `git grep` of the same pinned ledger revision, never one process per task. A date read that fails leaves the cards
-// without ages and names why.
+// It reads the task list through the page's pinned, read-only task read, which also gives each card's age, the time in its
+// present stage, and what comes next (DH-2879).
 import { runStep } from './run-step.mjs';
-import { spawnGit } from '../components/backlog/lib/ledger.mjs';
 import { currentWorkflow } from './names.mjs';
-import { FOLD_AT, age, ledgerToggle, listArgs, needsText } from './ui-backlog.mjs';
-import { badge, byStage, dateText, escapeHtml as esc, howLink, problems, taskLink } from './ui-components.mjs';
+import { FOLD_AT, age, ledgerToggle, listArgs } from './ui-backlog.mjs';
+import { badge, byStage, dateText, escapeHtml as esc, howLink, taskLink } from './ui-components.mjs';
 import { duration } from './ui-flow.mjs';
 import { landingHref } from './ui-landing.mjs';
 import { laneConflicts } from './lane.mjs';
 import { refusedMerges } from './ui-merge-refusal.mjs';
+import { nextSteps, waitText } from './ui-next.mjs';
 import { runRecordReader } from './runs.mjs';
 import { recordedRow, runHref } from './ui-workflows.mjs';
 
@@ -35,8 +34,8 @@ var m=/^#stage-([\\w-]+)$/.exec(location.hash),a=m&&n.querySelector('a[data-stag
 // faint tray, each header tinted by its stage colour (--dot) with a glowing dot and a light streak under it; the chips
 // are glass pills with their stage dot.
 export const BOARD_STYLE = `
-.stage-scroll{isolation:isolate;min-width:0;overflow-x:auto;overflow-y:auto;max-height:max(360px,calc(100vh - 220px));padding:10px;background:color-mix(in srgb,var(--glass-2) 40%,transparent);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--glass-hi)}
-.stage-board{display:flex;flex-wrap:nowrap;gap:12px;align-items:flex-start;width:max-content}
+.stage-scroll{isolation:isolate;min-width:0;overflow-x:auto;overflow-y:auto;max-height:max(360px,calc(100vh - 220px));padding:0 10px 10px;background:color-mix(in srgb,var(--glass-2) 40%,transparent);border:1px solid var(--glass-line);border-radius:var(--radius-lg);box-shadow:var(--glass-hi)}
+.stage-board{display:flex;flex-wrap:nowrap;gap:12px;align-items:flex-start;width:max-content;padding-top:10px}
 .stage-calm{position:sticky;left:0;margin:0 0 var(--space-2);padding:var(--space-2) 0 0;font-size:var(--text-sm)}
 .stage-col[data-stage=needs-you],.stage-tabs [data-stage=needs-you]{--dot:var(--warn)}
 .stage-col[data-stage=with-agents],.stage-tabs [data-stage=with-agents]{--dot:var(--chroma-2)}
@@ -54,7 +53,8 @@ export const BOARD_STYLE = `
 .stage-card-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .stage-card-head .task-link{text-decoration:none}
 .stage-card .age{margin-left:auto;color:var(--muted);font-size:var(--text-xs)}
-.stage-card .card-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.stage-card .card-title{color:inherit;text-decoration:none;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.stage-card .card-title:hover{text-decoration:underline}
 .stage-card .card-wait{color:var(--muted);font-size:var(--text-xs);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
 .stage-card.selected{border-color:var(--accent);background:var(--chroma-soft),var(--glass-2);box-shadow:inset 3px 0 0 var(--accent),var(--glow)}
 .stage-card .card-tag{align-self:flex-start;padding:0 8px;border-radius:var(--radius-pill);background:color-mix(in srgb,var(--dot) 15%,transparent);font-size:var(--text-xs);color:var(--muted);overflow-wrap:anywhere}
@@ -73,29 +73,8 @@ export const BOARD_STYLE = `
 .stage-tabs a{display:inline-flex;align-items:center;gap:7px;min-height:32px;padding:4px 12px 4px 10px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass);box-shadow:var(--glass-hi);color:var(--muted);font-size:var(--text-sm);text-decoration:none;transition:color .2s,border-color .2s,box-shadow .2s}
 .stage-tabs a::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--dot);box-shadow:0 0 8px var(--dot)}
 .stage-tabs a:hover{color:var(--text);border-color:color-mix(in srgb,var(--dot) 50%,transparent);box-shadow:var(--glass-hi),var(--glow)}
-@media (max-width:760px){.stage-tabs [aria-current=true]{border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--chroma-soft),var(--glass);color:var(--text);font-weight:600}.stage-col{display:none;flex:1 1 auto;width:auto}.stage-col.shown{display:block}.stage-col h2{position:relative}.stage-scroll{max-height:none;overflow:visible;padding:0;background:none;border:0;box-shadow:none}.stage-board{width:auto}}
+@media (max-width:760px){.stage-tabs [aria-current=true]{border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--chroma-soft),var(--glass);color:var(--text);font-weight:600}.stage-col{display:none;flex:1 1 auto;width:auto}.stage-col.shown{display:block}.stage-col h2{position:relative}.stage-scroll{max-height:none;overflow:visible;padding:0;background:none;border:0;box-shadow:none}.stage-board{width:auto;padding-top:0}}
 `;
-
-// Every task's created_date at the pinned revision, by task id, from one git grep over the ledger's task files. The
-// first `id:` and `created_date:` line of each file count; a missing value leaves that task without an age.
-export function readCreated(project) {
-  const res = spawnGit(['grep', '-z', '-I', '--no-color', '-E', '^(id|created_date):', project.ledger, '--', 'tasks/'],
-    { cwd: project.dir, encoding: 'utf8', maxBuffer: 1 << 26, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
-  // git grep exits 1 when nothing matches.
-  if (res.status !== 0 && res.status !== 1) throw new Error(`git grep: ${String(res.stderr ?? '').trim().split('\n').at(-1) || `exit ${res.status}`}`);
-  const files = new Map();
-  // -z ends the `<rev>:<path>` name with NUL, so a path holding a colon still splits right.
-  for (const line of String(res.stdout).split('\n')) {
-    const cut = line.indexOf('\0');
-    if (cut < 0) continue;
-    const m = /^(id|created_date):\s*["']?([^"'\r]*?)["']?\s*$/.exec(line.slice(cut + 1));
-    if (!m) continue;
-    const file = files.get(line.slice(0, cut)) ?? {};
-    file[m[1]] ??= m[2];
-    files.set(line.slice(0, cut), file);
-  }
-  return new Map([...files.values()].filter((f) => f.id && f.created_date).map((f) => [f.id, f.created_date]));
-}
 
 // DH-1685: each task's newest run in progress, from the runs Archon's run list holds for this checkout (ctx.ownRuns,
 // newest start first, as the top bar's running counter reads them, DH-1469): the task its journal launch row names, else
@@ -172,19 +151,25 @@ export const byOrdinalDesc = (a, b) => (b.ordinal ?? -Infinity) - (a.ordinal ?? 
 // DH-1342: a link to `href`, the whole list of `total` done tasks, after the FOLD_AT shown, as a list's last item.
 export const allDoneLink = (href, total) => `<li class="stage-more"><a class="stage-all" href="${esc(href)}">Show all ${total} done tasks (${total - FOLD_AT} not shown)</a></li>`;
 
-// project: { key, name, ledger, needsYou, agentQueue }; read: the pinned task read; now: ms; dates: () => Map of id ->
-// created_date, read once per page; allDone: render every DONE card (`?done=all`), else only the newest FOLD_AT and a link
+// project: { key, name, ledger, needsYou, agentQueue }; read: the pinned task read; now: ms;
+// allDone: render every DONE card (`?done=all`), else only the newest FOLD_AT and a link
 // to `allHref`; selected: the task whose stage-column card is marked current; href: a card's address for a task id, by
 // default its stable address (DH-1441); loading: the page's start report still runs, so one loading line stands in place of
 // the Needs you and With agents columns (DH-1578); live: each task's run in progress (runsByTask), shown on its cards;
 // lane: the open landing (laneState), whose tasks join live's in the Running now column (DH-1982) and whose steps carry
 // no landing mark on their VERIFY cards (DH-2276); journal: the run journal (readJournal), for the merges hb refused.
-export function boardView(project, { read, now, dates, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false, live = new Map(), lane = null, media, journal = null }) {
+export function boardView(project, { read, now, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false, live = new Map(), lane = null, media, journal = null }) {
   const link = (id) => (href ? `<a class="task-link" href="${esc(href(id))}">${esc(id)}</a>` : taskLink(project.key, id)) + mediaIcons(media?.get(id)?.kinds);
+  // DH-2879: the whole title opens the task too; the keyboard stops once per card, at the id.
+  const titleLink = (id, title) => `<a class="card-title" href="${esc(href ? href(id) : `/p/${encodeURIComponent(project.key)}/task/${encodeURIComponent(id)}`)}" tabindex="-1">${esc(title ?? '')}</a>`;
   const tasks = read(listArgs(project)).tasks ?? [];
-  let created = new Map();
-  let problem = '';
-  try { created = dates(); } catch (e) { problem = String(e?.message ?? e).split('\n').filter(Boolean).at(-1) ?? 'unreadable'; }
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const next = nextSteps(project, tasks, now);
+  // DH-2879: a card's head in every column: the id and how long the task has been in its present stage, when known.
+  const head = (id) => {
+    const when = age(byId.get(id)?.stageSince, now);
+    return `<div class="stage-card-head">${link(id)}${when ? `<span class="age">${when}</span>` : ''}</div>`;
+  };
   // DH-2276: a VERIFY task outside the open lane's steps and without children waits for a landing;
   // its card says whether it can land. Conflicts are read once, only with such a task.
   const steps = new Set((lane?.steps ?? []).map((s) => s?.task));
@@ -193,11 +178,11 @@ export function boardView(project, { read, now, dates, allDone = false, selected
   const readRecord = runRecordReader(project.dir);
   const refused = journal && tasks.some(waits) ? refusedMerges(journal, (v) => recordedRow(v, journal, readRecord).task) : new Map();
   const card = (t) => {
-    const when = age(created.get(t.id), now);
-    // DH-1840: a claimant shows only when it is unusual: not the task's own coordinator, and not on a finished task.
-    const tag = t.claimant && t.claimant !== t.coordinator && t.stage !== 'DONE' ? `claimed by ${t.claimant}` : t.condition;
+    const step = next(t)?.short;
+    // The line already says that a task is paused, since when and why.
+    const tag = String(t.condition ?? '').toUpperCase() === 'PAUSED' ? null : t.condition;
     const on = t.id === selected;
-    return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`${t.stage}:${t.id}`)}"><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${liveLine(project, live.get(t.id), now)}${waits(t) ? landMark(project, conflicts.get(t.id), refused.get(t.id), now) : ''}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
+    return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`${t.stage}:${t.id}`)}">${head(t.id)}${titleLink(t.id, t.title)}${step ? `<span class="card-wait">${esc(step)}</span>` : ''}${liveLine(project, live.get(t.id), now)}${waits(t) ? landMark(project, conflicts.get(t.id), refused.get(t.id), now) : ''}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
   };
   // DH-1480, DH-1750: a narrow window starts on the selected task's stage, else on urgent work: Needs you when it holds
   // an item, else Running now (DH-1982), else With agents when that does, else VERIFY when it holds a task, else the
@@ -218,19 +203,16 @@ export function boardView(project, { read, now, dates, allDone = false, selected
       : items.length > FOLD_AT ? `<li class="stage-more"><details class="fold"><summary>Show ${items.length - FOLD_AT} more</summary><ul class="stage-cards">${items.slice(FOLD_AT).join('')}</ul></details></li>` : '';
     return `<section class="stage-col${on ? ' shown' : ''}" data-stage="${esc(stage)}" id="stage-${esc(stage)}" data-key="${esc(`col:${stage}`)}"><h2>${esc(label)} ${badge(count)}</h2><ul class="stage-cards">${items.slice(0, FOLD_AT).join('')}${more}</ul></section>`;
   };
-  // DH-1318: a waiting card names whom it waits on and, when the report gives its start, how long it has waited.
+  // DH-1318: a waiting card names whom it waits on.
   // DH-1687: a card's live key names its column, as a task can wait in both and sit in its stage. DH-1840: it leads with
   // the task's title (else the item's text), then whom it waits on on a muted line that leaves out a text equal to it.
-  const titles = new Map(tasks.map((t) => [t.id, t.title]));
   const waiting = (col) => (n) => {
-    const when = age(n.since, now);
     const what = String(n.result ?? '').split(' — write the decision')[0];
-    const title = titles.get(n.id) ?? what;
-    const wait = what === title ? needsText({ ...n, result: '' }).replace(/: $/, '') : needsText(n);
-    return `<li class="stage-card" data-key="${esc(`${col}:${n.id}:${n.outcome ?? ''}`)}"><div class="stage-card-head">${link(n.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(title ?? '')}</span><span class="card-wait">${esc(wait)}</span>${liveLine(project, live.get(n.id), now)}</li>`;
+    const title = byId.get(n.id)?.title ?? what;
+    return `<li class="stage-card" data-key="${esc(`${col}:${n.id}:${n.outcome ?? ''}`)}">${head(n.id)}${titleLink(n.id, title)}<span class="card-wait">${esc(waitText(n, title))}</span>${liveLine(project, live.get(n.id), now)}</li>`;
   };
   // DH-1982: a Running now card: the task's title and what is happening, never marked selected, like a waiting card.
-  const runningCard = ({ id, line }) => `<li class="stage-card" data-key="${esc(`running-now:${id}`)}"><div class="stage-card-head">${link(id)}</div><span class="card-title">${esc(titles.get(id) ?? '')}</span>${line}</li>`;
+  const runningCard = ({ id, line }) => `<li class="stage-card" data-key="${esc(`running-now:${id}`)}">${head(id)}${titleLink(id, byId.get(id)?.title)}${line}</li>`;
   // DH-1840: once the start report is read, an empty Needs you is one muted line in the live region, not a column; so is
   // an empty Running now (DH-1982).
   const needs = project.needsYou ?? [];
@@ -245,7 +227,6 @@ export function boardView(project, { read, now, dates, allDone = false, selected
   }
   return `<h1>Tasks</h1>${howLink(project.key, 'tasks', 'stage-columns')}
 ${ledgerToggle(project)}
-${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages not shown') : ''}
 ${loading ? `<p class="muted board-loading">${LOADING_WAITING}</p>` : ''}
 <nav class="stage-tabs" aria-label="Stages" data-live="stages">${tabs.join('')}</nav>
 <div class="stage-scroll" role="region" aria-label="Stage columns" tabindex="0"><div data-live="board">${calm ? '<p class="muted stage-calm">Nothing needs you</p>' : ''}${idle ? '<p class="muted stage-calm">Nothing running now</p>' : ''}<div class="stage-board picked">${columns.join('')}</div></div></div>`;

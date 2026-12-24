@@ -42,18 +42,21 @@ const profiles = ['mixed', 'other'].map(id => {
     models[workflow] = { [node.replace('-r1', '')]: { provider, model: 'demo' } };
     const file = variantFile(dir, id, workflow);
     const prompt = workflow === groom ? 'Read .shared/egm/structural.md' : '# Ponytail';
+    // The task build stands at high, so a card can lower it, and has a review step beside the build (DH-2834).
+    const effort = workflow === task ? 'high' : 'low';
+    if (workflow === task) models[workflow].review = { provider, model: 'demo' };
     const yaml = `name: ${workflow}
-effort: low
+effort: ${effort}
 nodes:
-  - id: ${node}
+${(workflow === task ? [node, 'review-r1'] : [node]).map(step => `  - id: ${step}
     provider: ${provider}
     model: demo
-    effort: low
+    effort: ${effort}
     systemPrompt: policy
     prompt: |
       ${prompt}
       private-prompt
-`;
+`).join('')}`;
     writeFile(file, yaml);
     variants[workflow] = hashFile(file);
     if (id === 'other') {
@@ -179,11 +182,19 @@ const update = (workflow, edit) => {
 test('task effort overrides retain coverage only for the exact rewritten source', t => {
   t.after(runs);
   const yaml = fs.readFileSync(variantFile(dir, 'other', task), 'utf8');
-  const rewritten = yaml.replaceAll('effort: low', 'effort: high');
-  update(task, r => { r.profile.source = sha256(rewritten); });
-  assert.equal(cli(true).evidence[0].steps[0].guidance?.ponytail, 'inlined');
-  update(task, r => { r.profile.source = sha256(rewritten.replace('# Ponytail', 'changed')); });
-  assert.equal(cli(true).evidence[0].steps[0].guidance, undefined);
+  const guidance = source => {
+    update(task, r => { r.profile.source = sha256(source); });
+    return cli(true).evidence[0].steps[0].guidance;
+  };
+  // Runs started before DH-2834 had the review lowered with the build; later ones keep it at the planned level.
+  const lowered = yaml.replaceAll('effort: high', 'effort: low');
+  const [build, review] = yaml.split('  - id: review-r1\n');
+  const kept = build.replaceAll('effort: high', 'effort: low') + '  - id: review-r1\n' + review;
+  for (const source of [lowered, kept]) {
+    assert.equal(guidance(source)?.ponytail, 'inlined');
+    assert.equal(guidance(source.replace('# Ponytail', 'changed')), undefined);
+  }
+  assert.equal(guidance(kept.replace('effort: high', 'effort: medium')), undefined, 'a review level neither form writes');
 });
 test('archived run retains only the known journal profile in both reports', t => {
   t.after(runs);

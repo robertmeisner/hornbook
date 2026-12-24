@@ -897,6 +897,11 @@ nodes:
   }
   const variant = hashFile(file('rel-0'));
   const source = sha256(rewriteEffort(text, { from: 'low', to: 'medium' }));
+  // DH-2834: a card at low on a run at high. A run started before that change has its review lowered too.
+  const planned = text.replace('effort: low', 'effort: high');
+  fs.mkdirSync(path.dirname(file('rel-2')), { recursive: true });
+  fs.writeFileSync(file('rel-2'), planned);
+  const carded = { 213: planned.replaceAll('effort: high', 'effort: low'), 214: planned.replace('effort: high', 'effort: low') };
   const rows = [];
   const ws = path.join(process.env.ARCHON_HOME, 'workspaces', path.basename(s.b.root));
   fs.mkdirSync(ws, { recursive: true });
@@ -910,11 +915,14 @@ nodes:
     [210, 'binding without file', 'live-model, requested alias, assigned xhigh'],
     [211, 'unknown effort', 'planned gpt-6.3-astra, effort unknown'],
     [212, 'effort alone without file', 'model unknown, assigned xhigh'],
+    [213, 'review lowered with the build', 'planned gpt-6.3-astra, assigned low'],
+    [214, 'review kept beside the build', 'planned gpt-6.3-astra, assigned low'],
   ];
   for (const [n, name] of cases) {
     const id = ID(n);
-    const profile = { id: n === 210 || n === 212 ? 'missing' : 'codex-builds', variant, source: n === 211 ? undefined : source };
-    rows.push({ launch: 'l-' + n, workflow, run: id, profile: n === 207 ? { id: profile.id, source } : profile, release: n === 206 ? 'rel-0' : undefined });
+    const profile = { id: n === 210 || n === 212 ? 'missing' : 'codex-builds', variant, source: n === 211 ? undefined : source,
+      ...(carded[n] && { variant: hashFile(file('rel-2')), source: sha256(carded[n]) }) };
+    rows.push({ launch: 'l-' + n, workflow, run: id, profile: n === 207 ? { id: profile.id, source } : profile, release: n === 206 ? 'rel-0' : carded[n] && 'rel-2' });
     const run = runObject({ id, status: 'running', origin: s.checkout, codebase: s.cb });
     runs.push({ ...run, transcript_path: path.join(ws, 'logs', id + '.jsonl'),
       nodes: [{ nodeId: 'implement', state: 'running', execution: n === 212 ? { binding: { effort: 'xhigh' } } : name.startsWith('binding') ? { binding } : {} }] });
@@ -930,7 +938,8 @@ nodes:
     const bar = html.split('<strong>implement</strong> · ')[1]?.split('</div>')[0] ?? barOf(html, 'implement');
     const card = html.split('data-card="implement"')[1]?.split('</aside>')[0];
     assert.deepEqual([bar.match(/<span class="model">([^<]+)</)?.[1], card?.match(/Runner<\/dt><dd>([^<]+)/)?.[1]], [expected, expected]);
-    if (n === 206) assert.ok(barOf(html, 'review-r1').includes('planned gpt-6.3-astra, assigned high'));
+    const review = { 206: 'high', 213: 'low', 214: 'high' }[n];
+    if (review) assert.ok(barOf(html, 'review-r1').includes(`planned gpt-6.3-astra, assigned ${review}`));
   });
 });
 

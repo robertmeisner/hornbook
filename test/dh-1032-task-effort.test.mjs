@@ -61,8 +61,8 @@ async function standInAsync(fn) {
 }
 
 // The release's rendered hornbook-task workflow: the top-level and review efforts are the manifest level, while a model
-// mapping gave fix another one, so a card's level must replace the first two and keep the third.
-const workflow = ({ releaseEffort = 'max', mapped = 'medium' } = {}) => `name: hornbook-task
+// mapping gave fix another one. A lower card level replaces only the first, a higher one the first two (DH-2834).
+const workflow = ({ releaseEffort = 'max', mapped = 'medium', review = releaseEffort } = {}) => `name: hornbook-task
 description: effort fixture
 provider: codex
 model: test
@@ -81,7 +81,7 @@ nodes:
   - id: review
     provider: codex
     model: test
-    effort: ${releaseEffort}
+    effort: ${review}
     prompt: "review"
 
   - id: fix
@@ -100,7 +100,7 @@ const commit = (dir, message) => {
 // A project whose active release rel-B runs hornbook-task at archon.effort, with the task card's effort as given. The task
 // branch on origin holds the same ledger, so the managed preflight passes; the release and the installed tree hold the
 // same workflow, so a rewritten copy can be compared with both.
-function build({ effort, releaseEffort = 'max', mapped = 'medium' } = {}) {
+function build({ effort, releaseEffort = 'max', mapped = 'medium', review } = {}) {
   const root = fs.mkdtempSync(path.join(TEST_TMP, 'hb-effort-'));
   const remote = path.join(root, 'remote.git');
   git(root, 'init', '-q', '--bare', '-b', 'main', remote);
@@ -116,13 +116,13 @@ function build({ effort, releaseEffort = 'max', mapped = 'medium' } = {}) {
   fs.writeFileSync(path.join(project, '.harness/active.json'), JSON.stringify({ release: 'rel-B', history: [] }));
   const release = path.join(project, '.harness/releases/rel-B');
   fs.mkdirSync(path.join(release, 'archon/hornbook/hornbook-task'), { recursive: true });
-  fs.writeFileSync(path.join(release, 'archon/hornbook/hornbook-task/hornbook-task.yaml'), workflow({ releaseEffort, mapped }));
+  fs.writeFileSync(path.join(release, 'archon/hornbook/hornbook-task/hornbook-task.yaml'), workflow({ releaseEffort, mapped, review }));
   fs.writeFileSync(path.join(release, 'release.json'), JSON.stringify({
     id: 'rel-B', archon: { effort: releaseEffort }, tools: { archon: { version: 'test', bin: { [PLATFORM]: path.basename(process.execPath) } } },
   }));
   const installedDir = path.join(project, '.archon/workflows/hornbook/hornbook-task');
   fs.mkdirSync(installedDir, { recursive: true });
-  fs.writeFileSync(path.join(installedDir, 'hornbook-task.yaml'), workflow({ releaseEffort, mapped }));
+  fs.writeFileSync(path.join(installedDir, 'hornbook-task.yaml'), workflow({ releaseEffort, mapped, review }));
   fs.writeFileSync(path.join(project, '.harness/bin/task.mjs'), `import fs from 'node:fs';
 const stub = JSON.parse(fs.readFileSync(new URL('../stub.json', import.meta.url), 'utf8'));
 process.stdout.write(JSON.stringify(stub[process.argv[2]]));
@@ -180,18 +180,72 @@ test('saving an effort outside the levels is refused and writes nothing; a valid
   assert.equal(status.gates.find((g) => g.into === 'READY').ok, true);
 });
 
-test('the rewrite replaces the top-level and default-effort AI steps, keeps a mapped step, and changes only effort values', () => {
+test('a lower card replaces the top-level effort, keeps the review and a mapped step, and changes only effort values', () => {
   const source = workflow({ releaseEffort: 'max', mapped: 'medium' });
   const out = rewriteEffort(source, { from: 'max', to: 'high' });
   const [before, after] = [source.split('\n'), out.split('\n')];
   assert.equal(after.length, before.length);
   const diffs = before.map((line, i) => [i + 1, line, after[i]]).filter(([, a, b]) => a !== b);
-  assert.deepEqual(diffs, [[5, 'effort: max', 'effort: high'], [20, '    effort: max', '    effort: high']]);
+  assert.deepEqual(diffs, [[5, 'effort: max', 'effort: high']]);
   assert.match(out, /^ {4}effort: medium$/m, 'the mapped step keeps its own effort');
   assert.equal(rewriteEffort(source, { from: 'max', to: 'max' }), source);
 });
 
-test('a card effort high launches from a temporary workflow source with high in place of max, and leaves the installed tree alone', () => {
+// The built workflow's shape: a loop on the workflow's own line, then three rounds of review and fix, round 2 with a fresh twin.
+const REVIEWS = ['review-r1', 'review-r2', 'review-fresh-r2', 'review-r3'];
+const FIXES = ['fix-r1', 'fix-r2', 'fix-r3'];
+const rounds = (run, review) => `name: hornbook-task
+effort: ${run}
+nodes:
+  - id: implement
+    loop:
+      prompt: "implement"
+${REVIEWS.map((id) => `
+  - id: ${id}
+    # hb:about Reads the change.
+    depends_on: [implement]
+${review ? `    effort: ${review}\n` : ''}    prompt: |
+      effort: ${run}
+`).join('')}${FIXES.map((id) => `
+  - id: ${id}
+    effort: ${run}
+    prompt: "fix"
+`).join('')}`;
+const topEffort = (text) => text.match(/^effort: (\S+)$/m)[1];
+const ownEffort = (text, id) => text.split(`  - id: ${id}\n`)[1].split('\n  - id: ')[0].match(/^ {4}effort: (\S+)$/m)?.[1];
+
+test('a lower card keeps every review round at its planned level; a higher one raises the reviews at the run level', () => {
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const bare = (text) => text.replace(/^(?: {4})?effort: .*\n/gm, '');
+  for (const [f, from] of levels.entries()) for (const [t, to] of levels.entries()) for (const planned of [undefined, ...levels]) {
+    const source = rounds(from, planned);
+    const out = rewriteEffort(source, { from, to });
+    const label = `run ${from}, card ${to}, review ${planned ?? 'without a line'}`;
+    assert.equal(topEffort(out), to, label);
+    for (const id of FIXES) assert.equal(ownEffort(out, id), to, `${label}: ${id}`);
+    const own = planned && planned !== from;
+    for (const id of REVIEWS) assert.equal(ownEffort(out, id) ?? topEffort(out), own ? planned : t < f ? from : to, `${label}: ${id}`);
+    assert.equal(bare(out), bare(source), `${label}: only effort lines change`);
+    if (t < f) assert.match(out, /- id: review-r1\n {4}# hb:about .*\n/, 'the comment stays directly under the step');
+  }
+});
+
+for (const [effort, releaseEffort, review] of [['low', 'high', 'high'], ['high', 'low', 'xhigh']]) {
+  test(`preflight and launch name a review at ${review} beside a build the card sets to ${effort}`, () => {
+    const { project } = fixture({ effort, releaseEffort, review });
+    const report = standIn(() => preflightReport(project, 'hornbook-task', { task: ID, actor: ACTOR, env: process.env, auth: () => ({}) }));
+    const errs = [];
+    const prep = standIn(() => prepareRun(project, 'hornbook-task', '', { task: ID, actor: ACTOR }), errs);
+    try {
+      for (const lines of [report.lines, errs]) assert.ok(lines.includes(`effort: ${effort} (task ${ID}); review at ${review}`), lines.join('\n'));
+      assert.equal(prep.env.HB_RUN_EFFORT, `${effort} (task ${ID})`);
+      const held = fs.readFileSync(path.join(prep.workflowSourceDir, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
+      assert.deepEqual([topEffort(held), ownEffort(held, 'review')], [effort, review]);
+    } finally { fs.rmSync(prep.workflowSourceDir, { recursive: true, force: true }); }
+  });
+}
+
+test('a card effort high launches from a temporary workflow source with the build at high and the review at max, and leaves the installed tree alone', () => {
   const { project, installedFile } = fixture({ effort: 'high' });
   const installed = fs.readFileSync(installedFile);
   const errs = [];
@@ -204,12 +258,12 @@ test('a card effort high launches from a temporary workflow source with high in 
   assert.match(prep.deliveryLaunch.branch, /^hb\/hornbook-task-\d+$/);
   const held = fs.readFileSync(path.join(dir, '.archon/workflows/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8');
   const [before, after] = [workflow({ releaseEffort: 'max', mapped: 'medium' }).split('\n'), held.split('\n')];
-  assert.deepEqual(before.map((line, i) => [line, after[i]]).filter(([a, b]) => a !== b), [['effort: max', 'effort: high'], ['    effort: max', '    effort: high']]);
+  assert.deepEqual(before.map((line, i) => [line, after[i]]).filter(([a, b]) => a !== b), [['effort: max', 'effort: high']]);
   // The installed tree and the release stay byte-identical.
   assert.deepEqual(fs.readFileSync(installedFile), installed);
   assert.equal(fs.readFileSync(path.join(project, '.harness/releases/rel-B/archon/hornbook/hornbook-task/hornbook-task.yaml'), 'utf8'), workflow({ releaseEffort: 'max', mapped: 'medium' }));
-  // The printed line names the applied level and its source.
-  assert.ok(errs.includes(`effort: high (task ${ID})`), errs.join('\n'));
+  // The printed line names the applied level and its source, and the level the review keeps.
+  assert.ok(errs.includes(`effort: high (task ${ID}); review at max`), errs.join('\n'));
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -265,7 +319,7 @@ test('a hand-edited effort outside the levels refuses the run before any launch'
 test('the deliver route removes the temporary workflow source when the run ends, and preflight prints the line', async () => {
   const { project } = fixture({ effort: 'high' });
   const report = standIn(() => preflightReport(project, 'hornbook-task', { task: ID, actor: ACTOR, env: process.env, auth: () => ({}) }));
-  assert.ok(report.lines.includes(`effort: high (task ${ID})`), report.lines.join('\n'));
+  assert.ok(report.lines.includes(`effort: high (task ${ID}); review at max`), report.lines.join('\n'));
   assert.deepEqual(leftoverSources(), [], 'a preflight writes no temporary folder');
   // runWorkflow is the deliver route: the stand-in Archon never names a run, so the launch ends and its folder is removed.
   await standInAsync(() => assert.rejects(runWorkflow(project, 'hornbook-task', '', { task: ID, actor: ACTOR, noWorktree: true }), /cannot tell which run this was/));

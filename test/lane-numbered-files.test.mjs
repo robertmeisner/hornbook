@@ -157,12 +157,13 @@ test('files of a landed number, dashed dates and dotted versions keep their name
 
 test('several new numbers keep their order, and files that share a number keep sharing one', () => {
   const p = fixture({ third: true });
-  sequences(p, 'db/V', 'migrations/', 'docs/adr/', 'chapters/');
-  landed(p, { 'db/V7__last.sql': 'x\n', 'migrations/0014.sql': 'x\n', 'docs/adr/0008-log.md': 'x\n', 'chapters/04-end/text.md': 'x\n' });
+  sequences(p, 'db/V', 'migrations/', 'docs/adr/', 'chapters/', 'steps/');
+  landed(p, { 'db/V7__last.sql': 'x\n', 'migrations/0014.sql': 'x\n', 'docs/adr/0008-log.md': 'x\n', 'chapters/04-end/text.md': 'x\n', 'steps/7/up.sql': 'x\n' });
   change(p, 'DH-1', {
     'db/V5__up.sql': 'takes 5 steps\n', 'db/V5__down.sql': 'undoes V5__up.sql, not xV5__up.sql\n', 'db/V6__more.sql': 'after V5\n',
     'migrations/0012.sql': 'before 0013\n', 'migrations/0013.sql': '0015 follows\n', 'migrations/0015.sql': '0012 and 0014\n',
     'docs/adr/0007-2fa-login.md': '# 0007 2fa\n', 'chapters/04-more/a.md': 'see 04-end and chapter 04\n', 'chapters/04-more/b.md': 'in 04-more\n',
+    'steps/5/up.sql': 'code VARCHAR(5), see steps/5/up.sql\n', 'src/app.js': 'const retries = 5;\n',
   });
   const r = prep(p, 'DH-1'), { merge } = step(r, 'DH-1');
   assert.deepEqual(filesIn(p, merge, 'db'), ['db/V7__last.sql', 'db/V8__down.sql', 'db/V8__up.sql', 'db/V9__more.sql']);
@@ -173,6 +174,8 @@ test('several new numbers keep their order, and files that share a number keep s
   assert.deepEqual(['0015', '0016', '0017'].map((n) => textIn(p, merge, `migrations/${n}.sql`)), ['before 0016', '0017 follows', '0015 and 0014']);
   assert.equal(textIn(p, merge, 'docs/adr/0009-2fa-login.md'), '# 0009 2fa');
   assert.deepEqual([textIn(p, merge, 'chapters/05-more/a.md'), textIn(p, merge, 'chapters/05-more/b.md')], ['see 04-end and chapter 05', 'in 05-more']);
+  // A folder named only by a short number: its path changes, a lone 5 does not, in its own file and in any other.
+  assert.deepEqual([textIn(p, merge, 'steps/8/up.sql'), textIn(p, merge, 'src/app.js')], ['code VARCHAR(5), see steps/8/up.sql', 'const retries = 5;']);
 });
 
 test('a task that cannot get a new number is left out, and the lane goes on', () => {

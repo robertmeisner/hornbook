@@ -82,7 +82,8 @@ export function renumberer(groups, path) {
   for (const g of groups) {
     for (const f of g.files) {
       const name = g.start + f.to + f.name.slice(g.start.length + f.digits.length);
-      put(names, f.name, name, g, f.digits);
+      // A folder can be named by its number alone; without its path that is a lone number, and the rule below decides.
+      if (f.name !== f.digits) put(names, f.name, name, g, f.digits);
       put(names, g.folder + f.name, g.folder + name, g, f.digits);
       if (f.digits.length >= 4 || f.digits.startsWith('0')) put(numbers, f.digits, f.to, g, f.digits);
     }

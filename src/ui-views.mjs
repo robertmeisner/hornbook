@@ -22,6 +22,7 @@
 // To add a view: export its descriptor from its own module and add it to REGISTERED below.
 import { DECISIONS_VIEW } from './ui-decisions.mjs';
 import { DOCUMENTS_VIEW } from './ui-documents.mjs';
+import { FUN_VIEW } from './ui-fun.mjs';
 import { HELP_VIEW } from './ui-help.mjs';
 import { IMPROVEMENTS_VIEW } from './ui-improvements.mjs';
 import { MANUAL_VIEW } from './ui-manual.mjs';
@@ -32,7 +33,7 @@ import { TASKS_VIEW } from './ui-tasks.mjs';
 import { WORKFLOWS_VIEW } from './ui-workflows.mjs';
 
 // The order Help lists their sentences and the page joins their styles; the nav has its own order (src/ui-shell.mjs).
-export const REGISTERED = [OVERVIEW_VIEW, TASKS_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, MANUAL_VIEW, HELP_VIEW];
+export const REGISTERED = [OVERVIEW_VIEW, TASKS_VIEW, WORKFLOWS_VIEW, DOCUMENTS_VIEW, METRICS_VIEW, DECISIONS_VIEW, IMPROVEMENTS_VIEW, SETUP_VIEW, FUN_VIEW, MANUAL_VIEW, HELP_VIEW];
 
 // Returns the registered views with `extra` (a caller's own, as a test passes) before Help, which stays last, refusing
 // a bad or repeated descriptor by id before any server starts. `reserved` holds the other path ids the page answers.

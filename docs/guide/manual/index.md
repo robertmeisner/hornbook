@@ -31,3 +31,4 @@ A word in a section that has a meaning of its own in hb links to its [glossary](
 - [Improvements](improvements.md): the optimisation log, suggestions from runs, lessons on tasks and the delivery retrospective.
 - [Help](help.md): the page's short guide.
 - [Glossary](glossary.md): the words the page uses, one short definition each.
+- [Fun mode](fun-mode.md): what every agent is doing now, on a page of its own.

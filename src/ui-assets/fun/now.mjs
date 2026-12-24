@@ -1,0 +1,98 @@
+// The model of Fun mode (DH-2888): what the state of now (src/ui-fun-data.mjs) says in one sentence, what of it a person
+// must see first, at which station each open task stands, and which moments lie between two states. Pure and without a
+// page: the server, the page and the tests use the same answers. A later theme of the model is a file beside this one.
+
+const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const list = (parts) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
+const sum = (projects, of) => projects.reduce((n, p) => n + of(p), 0);
+const about = (event) => `${event.name ?? 'Work'}${event.task ? ` of ${event.task}` : ''}`;
+
+export const working = (project) => (project.runs ?? []).filter((r) => !r.stopped);
+const stopped = (project) => (project.runs ?? []).filter((r) => r.stopped);
+
+// The runs that ended without passing and that nobody has taken up again: neither a run at work nor a later pass of the
+// same task answers them.
+const failedRuns = ({ lately, runs }) => lately.filter((e) => e.kind === 'run' && !['passed', 'cancelled'].includes(e.verdict)
+  && !(e.task && ((runs ?? []).some((r) => r.task === e.task) || lately.some((l) => l.kind === 'run' && l.task === e.task && l.at > e.at))));
+
+export function sentence({ projects }) {
+  const agents = sum(projects, (p) => working(p).length), landings = projects.filter((p) => p.landing).length;
+  const files = sum(projects, (p) => p.landing?.failures.length ?? 0), checks = projects.filter((p) => p.landing?.failed && !p.landing.failures.length).length;
+  const ended = sum(projects, (p) => failedRuns(p).length), still = sum(projects, (p) => stopped(p).length), waiting = sum(projects, (p) => p.waiting ?? 0);
+  const work = [agents && `${count(agents, 'agent')} ${agents === 1 ? 'is' : 'are'} at work`, landings && `${count(landings, 'landing')} ${landings === 1 ? 'is' : 'are'} under way`].filter(Boolean);
+  const trouble = [files && `${count(files, 'test file')} ${files === 1 ? 'has' : 'have'} failed`, checks && `${count(checks, 'landing check')} ${checks === 1 ? 'has' : 'have'} failed`,
+    ended && `${count(ended, 'run')} ${ended === 1 ? 'has' : 'have'} failed`, still && `${count(still, 'agent')} ${still === 1 ? 'has' : 'have'} stopped`,
+    waiting && `${count(waiting, 'thing')} ${waiting === 1 ? 'waits' : 'wait'} for a person`].filter(Boolean);
+  const dark = projects.filter((p) => p.runs === null).map((p) => p.name);
+  const lead = work.length ? list(work) : dark.length ? 'Nothing is running that hb ui knows of' : 'Nothing is running: the agents rest';
+  return `${lead}${trouble.length ? `${trouble.length === 1 ? ', and ' : ', '}${list(trouble)}` : ''}${dark.length ? `; the runs of ${list(dark)} are not known` : ''}.`;
+}
+
+// What must be seen before everything else, over all projects: failures, then stopped agents, then what waits for a
+// person, then what is not known. Each { kind, project (its key), key, text } and the run, landing or task it is about.
+export function first({ projects }) {
+  const each = (of) => projects.flatMap((p) => of(p).map((item) => ({ project: p.key, ...item })));
+  return [
+    ...each((p) => (p.landing ? p.landing.failures.map((file) => ({ kind: 'failed', key: `failed:${p.key}:${file}`, landing: p.landing.id, text: `${file} failed in the landing of ${list(p.landing.tasks)}` })) : [])),
+    ...each((p) => (p.landing?.failed && !p.landing.failures.length ? [{ kind: 'failed', key: `failed:${p.landing.id}`, landing: p.landing.id, text: `The check of the landing of ${list(p.landing.tasks)} failed` }] : [])),
+    ...each((p) => failedRuns(p).map((e) => ({ kind: 'failed', key: `failed:${e.id}`, run: e.id, text: `${about(e)} ${e.says}` }))),
+    ...each((p) => stopped(p).map((r) => ({ kind: 'stopped', key: `run:${r.id}`, run: r.id, text: `${r.kind}${r.task ? ` of ${r.task}` : ''} has stopped. ${r.stopped}` }))),
+    ...each((p) => p.waits.map((w) => ({ kind: 'waits', key: `waits:${p.key}:${w.task}:${w.what}`, task: w.task, text: `${w.task} waits for a person: ${w.what}` }))),
+    ...each((p) => p.unknown.map((text, i) => ({ kind: 'unknown', key: `unknown:${p.key}:${i}`, text: `${p.name}: ${text}` }))),
+  ];
+}
+
+// The stations of a task's life in order: the stages that stand there, what a task does there and what comes next.
+export const STATIONS = [
+  { name: 'Idea', stages: ['IDEA'], what: 'somebody has written it down', next: 'it is refined into a task that can be built' },
+  { name: 'Refinement', stages: ['REFINING'], what: 'its goal, limits and checks are being worked out', next: 'a person or the product owner approves it' },
+  { name: 'Ready', stages: ['READY'], what: 'it is approved and nobody builds it yet', next: 'an agent takes it and builds it' },
+  { name: 'Build', stages: ['IMPLEMENTING', 'REVIEW'], what: 'it is being built and reviewed', next: 'it waits to land with others' },
+  { name: 'Waiting to land', stages: ['VERIFY'], what: 'it is built and reviewed', next: 'a landing brings it into the project' },
+  { name: 'Landing', stages: [], what: 'it is being brought into the project and checked with everything else', next: 'its result is looked at and accepted' },
+  { name: 'To accept', stages: ['ACCEPTANCE'], what: 'it is in the project', next: 'a person looks at the result and accepts it' },
+];
+
+// Each station with its open tasks; `tasks` is null where the backlog is not known.
+export function stations({ tasks, landing }) {
+  const landed = new Set(landing?.tasks), known = new Map((tasks ?? []).map((t) => [t.id, t]));
+  return STATIONS.map(({ name, stages }) => ({
+    name,
+    tasks: tasks && (name === 'Landing' ? [...landed].map((id) => known.get(id) ?? { id, title: null, stage: null, priority: null, holder: null })
+      : tasks.filter((t) => stages.includes(t.stage) && !landed.has(t.id))),
+  }));
+}
+export const stationOf = (project, task) => stations(project).find((s) => s.tasks?.some((t) => t.id === task))?.name ?? null;
+
+const LANDED = { failed: ['landing-failed', 'failed its check'], 'given up': ['landing-given-up', 'was given up'], 'landed in part': ['landing-passed', 'landed in part'], landed: ['landing-passed', 'landed'] };
+// What a thing that lately ended or moved is called: { kind, key (where it happens), text }.
+export function told(event, project) {
+  if (event.kind === 'run') return { kind: event.verdict === 'passed' ? 'run-passed' : 'run-stopped', key: `run:${event.id}`, task: event.task, text: `${about(event)} ${event.says}` };
+  if (event.kind === 'landing') {
+    const [kind, says] = LANDED[event.outcome];
+    return { kind, key: `landing:${project.key}`, text: `The landing of ${list(event.tasks)} ${says}` };
+  }
+  if (event.kind === 'version') return { kind: 'version', key: `version:${project.key}`, text: `${project.name} now runs ${event.release}` };
+  if (event.kind === 'accepted') return { kind: 'accepted', key: `task:${project.key}:${event.task}`, task: event.task, text: `${event.task} is accepted` };
+  return { kind: 'task-step', key: `task:${project.key}:${event.task}`, task: event.task, text: `${event.task}: ${event.says}` };
+}
+
+// The moments between two states of the same projects, each { kind, project, key, text }. An ending is told from what is
+// on record lately, never from something being gone, and a list that was not known before starts nothing.
+export function moments(before, after) {
+  return after.projects.flatMap((now) => {
+    const old = before.projects.find((p) => p.key === now.key);
+    if (!old) return [];
+    const out = [], runs = new Map((old.runs ?? []).map((r) => [r.id, r]));
+    for (const run of old.runs && now.runs ? now.runs : []) {
+      const was = runs.get(run.id), key = `run:${run.id}`, name = `${run.kind}${run.task ? ` of ${run.task}` : ''}`;
+      if (!was) out.push({ kind: 'run-started', key, text: `${name} started` });
+      if (run.stopped && !was?.stopped) out.push({ kind: 'run-stopped', key, text: `${name} has stopped. ${run.stopped}` });
+      else if (was && run.step && run.step !== was.step) out.push({ kind: 'run-step', key, text: `${name} goes on to ${run.step.replaceAll('-', ' ')}` });
+    }
+    const joined = (now.landing?.tasks ?? []).filter((id) => old.landing?.id !== now.landing.id || !old.landing.tasks.includes(id));
+    if (joined.length && !old.unknown.length) out.push({ kind: 'landing-tasks', key: `landing:${now.key}`, text: `${list(joined)} ${joined.length === 1 ? 'goes' : 'go'} into a landing` });
+    const seen = new Set(old.lately.map((e) => JSON.stringify(e)));
+    return [...out, ...now.lately.filter((e) => !seen.has(JSON.stringify(e))).map((e) => told(e, now))].map((m) => ({ project: now.key, ...m }));
+  });
+}

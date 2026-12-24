@@ -24,6 +24,7 @@ import { allArgs } from './ui-tasks.mjs';
 import { ALL_RUNS, escapeHtml } from './ui-components.mjs';
 import { hostLoadReader } from './host-load.mjs';
 import { readMetrics } from './ui-metrics.mjs';
+import { funAnswers } from './ui-fun-page.mjs';
 import { PHOTOS, PHOTO_PATH } from './ui-photos.mjs';
 import { assignKeys, ledgerTip, pinProject, refreshProject, resolveProjects, startReport } from './ui-project.mjs';
 import { answerOpen, openTarget } from './ui-open.mjs';
@@ -259,6 +260,7 @@ function handler(state) {
   const combined = process.env.HB_UI_SOURCES === undefined ? null : runSources(process.env.HB_UI_SOURCES);
   // DH-2637: read when the overview draws its table, so a figure's age is its age on the page.
   state.sources = combined ? (() => combined.inProgress(state.now().getTime())) : undefined;
+  const fun = funAnswers(state, () => releaseNotice(state));
   return async (req, res) => {
     state.requests += 1;
     // The catch names a missing page by the address and project read here.
@@ -296,6 +298,9 @@ function handler(state) {
         return send(res, 200, shell(projects, projects[0], 'workflows', body, frameOf(state, combined.count(now), true)), method);
       }
       const all = parts.length === 1 && parts[0] === 'overview';
+      // DH-2888: Fun mode's page, its files and what is going on now; any other name falls through to the missing page.
+      const shown = await fun(url);
+      if (shown) return send(res, 200, shown.body, method, shown.type);
       if (!all && (parts[0] !== 'p' || parts.length < 2)) return notFound(state, res, method, null, parts, 'this page');
       project = all ? projects[0] : byKey.get(parts[1]);
       if (parts[2] === 'media') return await serveMedia(project, readJournal, parts, req, res, HEADERS);
@@ -321,6 +326,7 @@ function handler(state) {
       }
       // DH-2277: the old `/pipeline` view's address opens Workflows, where an open landing heads the runs.
       if (parts[2] === 'pipeline' && parts.length === 3) return redirect(`/p/${encodeURIComponent(project.key)}/workflows`);
+      if (parts[2] === 'fun' && parts.length === 3) return redirect(`/fun?project=${encodeURIComponent(project.key)}`);
       // DH-2798: a committed image is asked for by a page that already counted as a look.
       if (parts[2] !== 'docs' || !project.docs?.images?.has(parts.slice(3).join('/'))) state.look(all ? projects : [project]);
       const loading = await started(state, project, parts);

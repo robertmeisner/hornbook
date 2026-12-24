@@ -28,6 +28,7 @@ Hornbook lets a software team hand work to AI coding agents and still trust what
   - see what waits for a decision and the decisions in force on a read-only Decisions page; approvals and acceptances stay on each task's page (decisions are still made in the chat) ([Decisions guide page](ui-decisions.md))
   - learn what each part of the page means in the Manual at `/p/<project>/manual`, linked from Help and the sidebar footer: it ships with hb, explains views panel by panel and has a glossary ([Manual guide page](ui-manual.md))
   - see what is moving now: run step tracks (a tap opens a step's name, purpose and state), the open lane, pulsing dots, counting clocks, highlights on what waits on you, wait bars and live pages, even under reduced motion ([signs guide page](ui-signs.md))
+  - open Fun mode from the foot of the menu: a page that fills the window and shows live what every agent is doing, what has failed or waits for you, and the landing ([Fun mode guide page](ui-fun-mode.md))
   - recognise each project by its [sidebar name and logo](ui-sidebar.md#project-name-and-logo) while All projects keeps the Hornbook name and logo
   - see in the menu what waits for you and where work moves: an amber count beside Tasks and Decisions of what waits for you, a pulsing dot beside Workflows while runs go or a landing is open ([sidebar cues guide page](ui-sidebar.md))
   - see who took the photos hb ui carries and under which licence, in Help's Photos part ([look guide page](ui-look.md))

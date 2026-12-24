@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DETACHED, endTree, whenReady } from '../components/backlog/lib/process-tree.mjs';
-import { runListMarks } from './archon.mjs';
+import { neverStarted, runListMarks } from './archon.mjs';
 import { builderRoot, startEnv } from './identity.mjs';
 import { laneState } from './lane.mjs';
 import { statePath } from './names.mjs';
@@ -115,7 +115,8 @@ function inProgress(listed, dir, { launched }) {
 // (DH-2877); `ageMs`, the time since the list was last known to be right, is added once the refresh failed or is late.
 // After LAST_GOOD_MS it is only handed out as `last` beside the error, for the top bar's count.
 // DH-2896: Archon is asked only when something can have changed: `reuseMs` after a reading once the run journal has
-// changed since that reading began, UNNAMED_MS after it once a home's database has (`marks`), and otherwise not at all.
+// changed since that reading began, UNNAMED_MS after it once a home's database has (`marks`; `reuseMs` while a listed run
+// is still to begin), and otherwise not at all.
 // Only display readers use this fallback. The update checker needs a fresh idle signal.
 // `childScript`, `childMs` and `childReady` name the default list's child, its bound and its ready file, for tests.
 // `list(dir, homes, { signal })` is given the homes the project's run journal names and the owner's stop `signal`
@@ -132,7 +133,9 @@ export function ownRunsReader({ fallback = true, childScript = CHILD, childMs = 
     const named = kept.stamp !== journalStamp(dir);
     const same = !named && kept.marks !== null && kept.marks === marks(kept.homes);
     if (same) kept.staleAt = at;
-    if (!same && age >= (named ? reuseMs : Math.max(reuseMs, UNNAMED_MS))) return false;
+    // hb's line comes when Archon names a run, seconds before the run begins, and none follows when it does.
+    const soon = named || kept.runs.some((run) => ['pending', 'queued'].includes(run.status) && !neverStarted(run, at));
+    if (!same && age >= (soon ? reuseMs : Math.max(reuseMs, UNNAMED_MS))) return false;
     kept.stoodAt = at;
     return true;
   };

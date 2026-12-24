@@ -368,6 +368,37 @@ test('a line written while a reading is under way leads to one more reading', as
   assert.equal(w.calls, 2);
 });
 
+// hb writes its line when Archon names the run, seconds before Archon starts it; the start itself is only in the database.
+for (const status of ['pending', 'queued']) {
+  test(`a run hb has just launched, listed as ${status}, shows as running after 15 seconds without another journal line`, async () => {
+    const w = quiet();
+    await w.look();
+    await w.open(60);
+    w.listed = { runs: [at(w.p.dir, ID(1), status, 60000)] };
+    journalLine(w.p);
+    await w.look(2000);
+    assert.equal((await w.look(2000)).runs[0].status, status, 'read before the run began');
+    w.listed = { runs: [at(w.p.dir, ID(1), 'running', 60000)] };
+    fs.appendFileSync(w.db, 'more');
+    await w.look(12999);
+    assert.equal(w.calls, 2, 'not before 15 seconds');
+    await w.look(1);
+    assert.deepEqual([w.calls, (await w.look(2000)).runs[0].status], [3, 'running']);
+    fs.appendFileSync(w.db, 'more');
+    await w.open(100);
+    assert.equal(w.calls, 3, 'once it runs, the database alone is followed after two minutes again');
+  });
+}
+
+test('a pending run that never started does not have the list read every 15 seconds', async () => {
+  const w = quiet();
+  w.listed = { runs: [at(w.p.dir, ID(1), 'pending', -archon.NEVER_STARTED_MS - 1000)] };
+  await w.look();
+  fs.appendFileSync(w.db, 'more');
+  await w.open(118);
+  assert.equal(w.calls, 1);
+});
+
 for (const [what, change, options] of [
   ['the database', (w) => fs.appendFileSync(w.db, 'more')],
   ['the log beside the database', (w) => fs.appendFileSync(`${w.db}-wal`, 'more')],

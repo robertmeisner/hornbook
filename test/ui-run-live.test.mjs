@@ -26,7 +26,7 @@ function installDefinition(dir) {
 
 // A project with the definition and a launch row for the run, its stub console (`up`: opened) and a started page whose
 // run list names the run in progress with `status`, and whose run read is `runRead`.
-async function start(t, { up = false, status = 'running', runRead }) {
+async function start(t, { up = false, status = 'running', runRead, clock = () => NOW }) {
   const b = box('live');
   const dir = install(shop());
   const checkout = fs.realpathSync(dir);
@@ -38,7 +38,7 @@ async function start(t, { up = false, status = 'running', runRead }) {
   const runList = async () => ({ runs: [{ ...run, current_step_name: 'implement' }] });
   const out = output();
   const signals = new EventEmitter();
-  startUi(t, [dir], optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(NOW), runList, ...(runRead ? { runRead } : {}) } }));
+  startUi(t, [dir], optionsFor(b, out, { signals, port: stub.port, version: up ? '0.17.1' : null, extra: { now: () => new Date(clock()), runList, ...(runRead ? { runRead } : {}) } }));
   const url = await pageUrl(out);
   if (up) await openConsole(url);
   return { url, stub, run };
@@ -89,4 +89,20 @@ test('paused step waits', async (t) => {
     assert.ok(card.includes('<code class="now-step">implement</code>') && card.includes('<span class="now-health h-warn">paused</span>'), `Now and next's step is paused (${how})`);
     assert.ok(!/running implement/.test(body), `the page never says it runs (${how})`);
   }
+});
+
+test("a step that ends while none is at work changes the page's live part", async (t) => {
+  // DH-2743: hb keeps Archon's answer for a while, so the clock moves a minute on between the two reads.
+  let ended = 6, now = NOW;
+  const s = await start(t, { clock: () => now, runRead: async () => ({ ...answer('running'), nodes: STEPS.slice(0, ended).map((nodeId, i) => ({ nodeId, state: 'completed', startedAt: iso(i * MIN), durationMs: MIN })) }) });
+  const read = async () => {
+    const body = await page(s.url, `/p/shop/workflows/run/${ID}`);
+    return [summaryOf(body).match(/\d+ of \d+ steps done/)?.[0], /data-live="(run-[^"]*)"/.exec(body)?.[1]];
+  };
+  const first = await read();
+  ended = 8;
+  now += MIN;
+  const then = await read();
+  assert.deepEqual([first[0], then[0]], ['6 of 8 steps done', '8 of 8 steps done'], 'both answers have no step at work');
+  assert.notEqual(then[1], first[1], 'the names differ, so the open page is read anew');
 });

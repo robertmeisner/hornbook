@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import { shell } from '../src/ui-shell.mjs';
-import { allDoneLink } from '../src/ui-board.mjs';
+import { allDoneLink, boardView } from '../src/ui-board.mjs';
 import { hostLoadHtml } from '../src/host-load.mjs';
 import { parse } from './ui-live-dom.mjs';
 
@@ -306,4 +306,37 @@ test('each live part remembers its own open and closed sections across a missing
   p.reply.answer = answer(sections);
   await p.tick();
   assert.deepEqual(states(), [true, false]);
+});
+
+// DH-2743: the Tasks board as the page draws it, with `ideas` tasks in IDEA, one READY task and `needsYou` waiting items.
+const realBoard = (ideas, needsYou = []) => boardView({ key: 'shop', name: 'Shop', ledger: 'abc', needsYou, agentQueue: [] }, {
+  read: () => ({ tasks: [...Array.from({ length: ideas }, (_, i) => ({ id: `DH-${i + 1}`, title: `Idea ${i + 1}`, stage: 'IDEA' })), { id: 'DH-90', title: 'Ready', stage: 'READY' }] }),
+  now: Date.parse('2026-12-10T10:00:00.000Z'), dates: () => new Map(),
+});
+const WAITING = [{ id: 'DH-90', result: 'Approve READY', waitsOn: 'human:robert' }];
+const stageTab = (p, stage) => p.doc.querySelector('.stage-tabs').querySelector(`[data-stage="${stage}"]`);
+const stageCol = (p, stage) => p.doc.querySelectorAll('.stage-col').find((c) => c.getAttribute('data-stage') === stage);
+
+test('the stage row above the board refreshes with its columns', async () => {
+  const p = live(realBoard(3), { answer: answer(realBoard(4, WAITING)) });
+  assert.equal(stageTab(p, 'IDEA').textContent, 'IDEA 3');
+  await p.tick();
+  assert.equal(stageCol(p, 'IDEA').querySelector('h2').textContent, 'IDEA 4', 'the column has the new number');
+  assert.equal(stageTab(p, 'IDEA').textContent, 'IDEA 4', 'and the row above it the same');
+  assert.equal(stageTab(p, 'needs-you')?.textContent, 'Needs you 1', 'a column that appears brings its button');
+  assert.equal(p.calls.reloads, 0, 'without a reload');
+});
+
+test('a refresh keeps the picked stage and the focus of the stage row', async () => {
+  const p = live(realBoard(3), { answer: answer(realBoard(4, WAITING)) });
+  // As a tap on READY leaves the page: its button marked and focused, its column shown.
+  for (const a of p.doc.querySelector('.stage-tabs').querySelectorAll('a')) a.removeAttribute('aria-current');
+  stageTab(p, 'READY').setAttribute('aria-current', 'true');
+  for (const c of p.doc.querySelectorAll('.stage-col')) c.classList.toggle('shown', c.getAttribute('data-stage') === 'READY');
+  stageTab(p, 'READY').focus();
+  await p.tick();
+  assert.equal(stageTab(p, 'IDEA').textContent, 'IDEA 4', 'the row has the new numbers');
+  assert.deepEqual(p.doc.querySelector('.stage-tabs').querySelectorAll('[aria-current]').map((a) => a.getAttribute('data-stage')), ['READY'], 'READY alone stays picked');
+  assert.equal(p.doc.activeElement, stageTab(p, 'READY'), 'and its new button has the focus');
+  assert.ok(stageCol(p, 'READY').classList.contains('shown'), 'the picked column stays shown');
 });

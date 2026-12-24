@@ -55,9 +55,19 @@ const ROLES = [
 
 const code = (s) => `\`${s}\``;
 
+// DH-2866: where a layer comes from, in words; a Git harness is its reference.
+const ORIGIN = { project: 'this project', folder: 'a folder', shipped: 'shipped with hb' };
+const layerName = (l) => (l.name ? code(l.name) : 'a harness without a name');
+// The layer whose content a component has: the first one, the project first, that brings or replaces it. '' for the
+// shipped one and for a release without layers.
+function fromLayer(layers, id) {
+  const l = layers?.find((x) => x.brings.includes(id) || x.replaces.includes(id));
+  return !l || l.origin === 'shipped' ? '' : `, from ${l.origin === 'project' ? ORIGIN.project : layerName(l)}`;
+}
+
 // The generated part of the skill: built only from the facts passed in, so a changed release changes the map.
 function renderMap(facts) {
-  const { id, lockFingerprint, builder, components, gates, descriptions, checks, checksNone } = facts;
+  const { id, lockFingerprint, builder, components, gates, descriptions, checks, checksNone, layers } = facts;
   const out = [
     `- Release: ${code(id)}.`,
     `- Lock fingerprint: ${code(lockFingerprint)}.`,
@@ -66,11 +76,14 @@ function renderMap(facts) {
     '### Components',
     '',
   ];
+  if (layers) {
+    out.push(`The layers, each building on the next: ${layers.map((l) => `${layerName(l)}${l.version ? ` ${l.version}` : ''} (${ORIGIN[l.origin] ?? code(l.origin)})`).join(', ')}. A component that names no layer is shipped with hb.`, '');
+  }
   const cids = Object.keys(components);
   if (!cids.length) out.push('None.');
   for (const cid of cids) {
     const c = components[cid];
-    out.push(`- ${code(cid)}: ${c.kind}, version ${c.version}, ${c.enabled ? 'enabled' : 'disabled'}.`);
+    out.push(`- ${code(cid)}: ${c.kind}, version ${c.version}, ${c.enabled ? 'enabled' : 'disabled'}${fromLayer(layers, cid)}.`);
   }
   out.push('', '### Workflows', '');
   const names = Object.keys(gates);

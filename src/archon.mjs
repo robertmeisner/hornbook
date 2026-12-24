@@ -249,6 +249,20 @@ function runAtHome(project, runId, home, version, timeout) {
   return detail?.id === runId ? { home, bin, version, detail } : null;
 }
 
+// The runs the project's own run log names. A linked worktree has no log of its own, so the main checkout's counts too.
+function recordedRuns(project) {
+  const recorded = new Set();
+  const common = commonDir(project);
+  for (const dir of new Set([project, ...(common ? [path.dirname(common)] : [])])) {
+    let text = '';
+    try { text = fs.readFileSync(statePath(dir, 'runs.jsonl'), 'utf8'); } catch { /* no run log */ }
+    for (const line of text.split('\n')) {
+      try { const row = JSON.parse(line); if (typeof row?.run === 'string') recorded.add(row.run); } catch { /* blank or partial */ }
+    }
+  }
+  return recorded;
+}
+
 // Whether a project has used another engine's home: a row it started there, or an installed (active or historical)
 // release pinned to that engine. Without that evidence the home is unused by this project and adds no rows.
 function engineUsed(project, home, version, listing) {
@@ -258,12 +272,7 @@ function engineUsed(project, home, version, listing) {
   const fromHere = (r) => typeof r?.metadata?.workflow_source?.origin === 'string' && realPath(r.metadata.workflow_source.origin) === checkout;
   if (Array.isArray(listing?.runs) && listing.runs.some(fromHere)) return true;
   // A run the project recorded in its own run log is evidence even when Archon's row carries no origin.
-  const recorded = new Set();
-  try {
-    for (const line of fs.readFileSync(statePath(project, 'runs.jsonl'), 'utf8').split('\n')) {
-      try { const row = JSON.parse(line); if (typeof row?.run === 'string') recorded.add(row.run); } catch { /* blank or partial */ }
-    }
-  } catch { /* no run log */ }
+  const recorded = recordedRuns(project);
   if (Array.isArray(listing?.runs) && listing.runs.some((r) => recorded.has(r.id))) return true;
   const ids = new Set();
   try {
@@ -556,7 +565,7 @@ function ownEntry(project, entry, whole, limit) {
   const refuse = (why, known) => ({ ...entry, listing: null, refused: `older Archon home ${entry.home} ${why}`, known });
   const used = () => entry.named || engineUsed(project, entry.home, entry.version, { runs: whole.runs });
   if (whole.problem) return used() ? refuse(`${whole.problem}; try again`) : null;
-  const { runs, registered, unplaced } = ownRuns({ ...whole, own: repositoryOf(path.resolve(project)) });
+  const { runs, registered, unplaced } = ownRuns({ ...whole, own: repositoryOf(path.resolve(project)), recorded: recordedRuns(project) });
   if (!registered && !runs.length && !used()) return null;
   if (!unplaced) return { ...entry, listing: { runs: runs.slice(0, limit), total: runs.length } };
   return refuse(`holds the unfinished run ${unplaced.id} (${unplaced.status}), and no project registered there tells whose it is: `

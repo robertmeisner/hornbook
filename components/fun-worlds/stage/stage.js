@@ -49,6 +49,8 @@ export class Stage {
   #lost = (e) => { e.preventDefault(); this.#on.lost?.(); };
   /** The world on show: { id, name, about, legend }, or null. */
   get current() { return this.#def; }
+  /** Is there a world that has been told something? Before that nothing is asked of it. */
+  get #shown() { return Boolean(this.#live && this.#told); }
 
   // ----- worlds -----
   /**
@@ -82,7 +84,6 @@ export class Stage {
     this.#spots.use(live, this.#book); this.#size(); this.#labels.clear(); this.#pace.wake(3); this.#following = null; kit.chosen = chosen ?? null;
     this.#rig.use({ home: () => this.#home(), stops: () => this.#stops(), limits: live.limits, guard: live.guard, breathe: live.breathe });
     if (this.#told) this.#tell({ ...this.#told, moments: [], instant: true });
-    if (this.#lamps) live.finished?.(this.#lamps);
   }
   /** Everything of a world goes, also of one that was only half made. One that breaks while it goes is not on show any more: only the console hears. */
   #clear() {
@@ -118,7 +119,7 @@ export class Stage {
   }
   #tell({ state, flows, moments, fast, instant }) {
     this.#live.show(state, { work: state.work, flows, moments, past: state.past, fast, instant }); if (moments.length || instant) this.#pace.wake(4);
-    if (instant) this.#kit.work = state.work;
+    if (instant) { this.#kit.work = state.work; if (this.#lamps) this.#live.finished?.(this.#lamps); }
   }
   setLook(look) {
     if (look === this.#look) return; this.#look = look; this.#labels.look(look); if (!this.#live) return;
@@ -128,7 +129,8 @@ export class Stage {
   point(id = null) { if (!this.#kit) return; this.#kit.hover = id; this.#mouse = false; this.#pace.wake(); }
   /** Light up finished tasks by their names, or none. */
   finished(ids = null) {
-    this.#lamps = ids?.length ? ids : null; this.#lit = new Set(this.#lamps ?? []); this.#safe(() => this.#live?.finished?.(this.#lamps)); this.#pace.wake(2);
+    this.#lamps = ids?.length ? ids : null; this.#lit = new Set(this.#lamps ?? []); this.#pace.wake(2);
+    if (this.#shown) this.#safe(() => this.#live.finished?.(this.#lamps));
   }
 
   // ----- the size of the picture and what the page lays over it -----
@@ -174,7 +176,7 @@ export class Stage {
     return at && { ...home, at, dist: clamp((t?.size ?? 0) / (this.#view(true).ty * 0.16), home.dist * 0.16, home.dist) };
   }
   /** Fly to a thing, a day or 'done' (all finished work), or home. */
-  go(id = null) { if (this.#live) this.#safe(() => this.#go(id)); }
+  go(id = null) { if (this.#shown) this.#safe(() => this.#go(id)); }
   #go(id) {
     this.#following = null; this.#pace.wake(3.2); if (id === null) return this.#rig.goHome();
     if (kindOf(id) !== 'day' && id !== 'done') this.#kit.chosen = id;
@@ -182,7 +184,7 @@ export class Stage {
   }
   /** Stay with a thing that moves, or go home. */
   follow(id = null) {
-    if (this.#live) this.#safe(() => {
+    if (this.#shown) this.#safe(() => {
       if (id === null) return this.#go(null); if (!this.#goalOf(id)) return;
       this.#following = id; this.#rig.fly(() => this.#goalOf(id), { mode: 'follow', seconds: 2.6 }); this.#pace.wake(3);
     });
@@ -205,19 +207,19 @@ export class Stage {
   #hit(s) { const words = s && this.#spots.things.find((x) => x.id === s.id)?.words;
     return s ? { id: s.id, kind: kindOf(s.id), x: s.x, y: s.y, ...(words && { words }) } : null; }
   #hover(x, y) {
-    if (!this.#live) return; let s = null; if (x !== null && !this.#safe(() => { [s = null] = this.#spots.near(x, y, 9, 1); })) return;
+    if (!this.#shown) return; let s = null; if (x !== null && !this.#safe(() => { [s = null] = this.#spots.near(x, y, 9, 1); })) return;
     const id = s?.id ?? null; if (id === this.#kit.hover) return;
     this.#kit.hover = id; this.#mouse = true; this.#canvas.style.cursor = id ? 'pointer' : ''; this.#on.point?.(this.#hit(s));
   }
   #tap(x, y, touch, time) {
-    if (!this.#live) return; let list; if (!this.#safe(() => { list = this.#spots.near(x, y, touch ? 26 : 9, 12); })) return;
+    if (!this.#shown) return; let list; if (!this.#safe(() => { list = this.#spots.near(x, y, touch ? 26 : 9, 12); })) return;
     const s = list[0] ?? null; this.#near = { list: list.map((l) => l.id), i: 0 };
     if (this.#taps.twice(s?.id ?? null, time)) return kindOf(s.id) === 'agent' ? this.follow(s.id) : this.go(s.id);
     this.#on.choose?.(this.#hit(s));
   }
   /** Mark a thing as chosen, or nothing. A tap only tells the page, which answers with this. */
   choose(id = null) {
-    if (!this.#kit) return; const kit = this.#kit; kit.chosen = id; if (id !== kit.hover) kit.hover = null;
+    if (!this.#shown) return; const kit = this.#kit; kit.chosen = id; if (id !== kit.hover) kit.hover = null;
     this.#fresh = id ? this.#pace.count + 14 : 0; this.#pace.wake(1.5); this.#safe(() => this.#live.touched?.(id));
   }
   /** The next or the last one of the things around the finger. */
@@ -228,7 +230,7 @@ export class Stage {
 
   // ----- the clock -----
   #loop = (ms) => {
-    this.#raf = requestAnimationFrame(this.#loop); if (!this.#live || !this.#told) return;
+    this.#raf = requestAnimationFrame(this.#loop); if (!this.#shown) return;
     const dt = this.#pace.next(ms, { moving: this.#rig.stir > 0.02 || this.#pointer.busy, hidden: document.hidden }); if (!dt) return;
     this.#safe(() => {
       if (this.#pace.changed) this.#resize(); if (this.#pace.count % 12 === 0) { this.#readWalls(); this.#uncover(); }
@@ -272,7 +274,7 @@ export class Stage {
   }
   /** Where a thing stands on the screen right now: { x, y, r, seen }, or null. */
   where(id) {
-    let s = null; this.#safe(() => { s = this.#spots.find(id); });
+    let s = null; if (this.#shown) this.#safe(() => { s = this.#spots.find(id); });
     return s && { x: Math.round(s.hit.x), y: Math.round(s.hit.y), r: Math.round(s.hit.r), seen: s.seen };
   }
   dispose() {

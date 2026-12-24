@@ -9,7 +9,7 @@ export class Lamps {
     this.attribute = instanced ? new THREE.InstancedBufferAttribute(a, 1) : new THREE.BufferAttribute(a, 1); this.uniforms = { uLit: { value: 0 } };
     this.on = false;
   }
-  /** ids: names such as 'task:DH-19', or null for none. */
+  /** ids: names such as 'task:BK-19', or null for none. */
   set(ids) {
     this.on = Boolean(ids?.length); if (!this.on) return;
     const a = this.attribute.array; a.fill(0);

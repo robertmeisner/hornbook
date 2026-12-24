@@ -4,8 +4,9 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { git, ledgerTip, refine, run, setup, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { advance, git, ledgerTip, refine, run, setup, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 import { parseTask, renderTask, sha256 } from '../components/backlog/lib/format.mjs';
+import { commonDir } from '../components/backlog/lib/cache.mjs';
 import { handedOverRoleValue } from '../components/backlog/task.mjs';
 
 const COORD = 'claude:coord';
@@ -383,4 +384,39 @@ test('split skips a damaged run-history line and still finds or misses the named
   const out = task(p.project, ['split', 'DH-1', '--run', good.run], { as: PO });
   assert.ok(out.includes('DH-2') && out.includes('DH-3'), out);
   for (const id of ['DH-2', 'DH-3']) assert.ok(task(p.project, ['show', id, '--json']).raw.includes('parent_task_id: DH-1'), id);
+});
+
+// DH-2843: the bridge of a split child counts by its parent's roles, so an edit of the parent can take a finished child back.
+test('a finished child is worked out again after its parent changed hands', () => {
+  const p = setup(1);
+  const { project } = p;
+  const delegate = 'claude:po2';
+  refine(project, 'DH-1', PO, { coordinator: 'claude:old' });
+  const auth = writeJsonFile(tmp(), 'handover.json', { owner: PO, delegate: COORD, roles: ['coordinator'],
+    tasks: ['DH-1'], words: 'Appoint the agent as coordinator of this parent.', source: 'fixture owner instruction' });
+  task(project, ['handover', 'DH-1', '--authorization', auth], { as: COORD });
+  task(project, ['role-default', `coordinator=${COORD}`], { as: PO });
+  task(project, ['delegate', 'DH-1', '--role', 'po', '--delegate', delegate, '--channel', 'chat: you may split it'], { as: PO });
+  task(project, ['split', 'DH-1', '--run', writeRun(project, 'DH-1').run], { as: delegate });
+  task(project, ['ready', 'DH-2', '--channel', 'fixture approval'], { as: PO });
+  task(project, ['claim', 'DH-2'], { as: 'codex:w1' });
+  advance(project, 'DH-2', 'DONE');
+
+  const read = (args, env = {}) => task(project, [...args, '--json', '--no-fetch', '--now', '2000-01-01T00:00:00.000Z'], { env });
+  const screens = (env) => [read(['list', '--all'], env), read(['brief'], env), read(['start', '--as', PO], env)];
+  const stage = () => read(['list', '--all']).tasks.find((t) => t.id === 'DH-2').stage;
+  screens();
+  assert.equal(stage(), 'DONE');
+
+  const file = taskPath(project, 'DH-1');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^po:.*$/m, 'po: human:other'));
+  task(project, ['save', 'DH-1', '--json'], { as: PO });
+  const [list, brief, start] = screens();
+  const root = path.join(commonDir(project), 'hb/cache');
+  for (const d of fs.readdirSync(root)) fs.rmSync(path.join(root, d, 'brief-ended.json'), { force: true });
+  const scratch = screens({ HB_TASK_CACHE: 'read' });
+  assert.equal(scratch[0].tasks.find((t) => t.id === 'DH-2').stage, 'REFINING');
+  assert.deepEqual(brief, scratch[1], 'brief');
+  assert.deepEqual(start, scratch[2], 'start');
+  assert.deepEqual(list, scratch[0], 'list');
 });

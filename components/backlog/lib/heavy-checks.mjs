@@ -249,7 +249,8 @@ function scanCustody(root, key, token, previous) {
 }
 
 // What a slot file says now: free, held, reclaimable (its holder and supervisor are confirmed gone and cleanup has
-// finished), or unverifiable (incomplete metadata or no identity that can prove PID reuse). Only reclaimable is taken.
+// finished; without a start time see withoutStart), or unverifiable (incomplete metadata or no identity that can prove PID
+// reuse). Only reclaimable is taken.
 function stateOf(file, slot, env) {
   let text;
   try {
@@ -265,7 +266,7 @@ function stateOf(file, slot, env) {
   }
   if (!complete(meta, slot)) return { state: 'unverifiable', why: 'incomplete metadata' };
   if (!(meta.version === 2 && meta.released === true)) {
-    if (meta.start === null) return alive(meta.pid) ? { state: 'held', meta } : { state: 'unverifiable', meta, why: 'no start time to distinguish PID reuse' };
+    if (meta.start === null) return alive(meta.pid) ? { state: 'held', meta } : withoutStart(file, meta);
     if (!identityGone({ pid: meta.pid, start: meta.start })) return { state: 'held', meta };
   }
   const supervisor = meta.supervisor;
@@ -279,6 +280,19 @@ function stateOf(file, slot, env) {
   const live = custody?.live.map((p) => p.pid);
   if ((supervisor && (!identityGone(supervisor) || !groupGone(supervisor.pid))) || (custody && !custody.settled)) return { state: 'held', meta, live, text };
   return { state: 'reclaimable', meta };
+}
+
+// A slot without a start time whose holder is gone. Windows records none, and a check there can outlive its killed gate
+// unseen, so the slot is taken back only once its file is as old as a waiter waits before it starts beside it (DH-2695).
+// The file's time is when the slot was taken; `at` is when the holder arrived in the line. Only a reader on Windows knows
+// whether a Windows process still runs.
+function withoutStart(file, meta) {
+  const { supervisor } = meta;
+  if (process.platform === 'win32' && meta.version === 1 && (supervisor == null || !alive(supervisor.pid))) {
+    try { if (Date.now() - fs.statSync(file).mtimeMs >= WAIT_LIMIT_MS) return { state: 'reclaimable', meta }; }
+    catch (e) { if (e.code === 'ENOENT') return { state: 'free' }; }
+  }
+  return { state: 'unverifiable', meta, why: 'no start time to distinguish PID reuse' };
 }
 
 const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
@@ -338,8 +352,8 @@ function withGuard(marker, action, depth = 0) {
           remove(marker);
           return take();
         }
-        const identity = Number.isInteger(previous.pid) ? { pid: previous.pid, start: previous.start } : null;
-        if (!identity || identity.start === null || !identityGone(identity)) return false;
+        // Windows records no start time, so there a guard whose process is gone was left behind.
+        if (!(process.platform === 'win32' ? ended : identityGone)(previous)) return false;
         remove(marker);
         return take();
       } catch {

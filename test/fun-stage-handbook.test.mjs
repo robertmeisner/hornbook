@@ -29,6 +29,7 @@ function namesInCode() {
   const parts = { lights: Lights, sparks: Sparks, letters: Letters };
   const helpers = { crowd: Crowd, pool: Pool, cast: Cast, path: Path, streams: Streams, lamps: Lamps };
   return new Set([
+    ...Object.getOwnPropertyNames(Cast).filter((name) => typeof Cast[name] === 'function').map((name) => `Cast.${name}`),
     ...[...own(kit), ...calls(Kit)].filter((name) => name !== 'ink' && !parts[name]).map((name) => `kit.${name}`),
     ...[...own(kit.ink), ...calls(Ink)].map((name) => `kit.ink.${name}`),
     ...Object.entries(parts).flatMap(([key, part]) => calls(part).map((name) => `kit.${key}.${name}`)),
@@ -69,12 +70,12 @@ test('the handbook names every call a world or a page may use, and says so when 
 
 test('every call the handbook names exists', () => {
   const kit = newKit(), path = kit.path([[0, 0, 0], [1, 0, 0]]), shape = new THREE.BoxGeometry(), paint = new THREE.MeshBasicMaterial();
-  const things = { kit, path, cast: kit.cast({ place() {} }), lamps: kit.lamps(), streams: kit.streams({ 'idea>ready': path }),
+  const things = { kit, path, Cast, cast: kit.cast({ place() {} }), lamps: kit.lamps(), streams: kit.streams({ 'idea>ready': path }),
     crowd: kit.crowd(shape, paint, 2), pool: kit.pool(shape, { aPos: 4 }, 2, paint) };
   const lights = { lights: Lights.prototype, sparks: Sparks.prototype, letters: Letters.prototype };       // these ask for the page when they are made
   const has = ([first, second, third]) => (first === 'stage' ? second in Stage.prototype : lights[second] && first === 'kit' ? !third || third in lights[second]
     : second in things[first] && (!third || second !== 'ink' || third in kit.ink));
-  const mentioned = [...handbook.matchAll(/(?<![\w./])(kit|crowd|pool|cast|path|streams|lamps|stage)\.(?!js\b)(\w+)(?:\.(\w+))?/g)].map((m) => m.slice(1));
+  const mentioned = [...handbook.matchAll(/(?<![\w./])(kit|crowd|pool|[Cc]ast|path|streams|lamps|stage)\.(?!js\b)(\w+)(?:\.(\w+))?/g)].map((m) => m.slice(1));
   assert.ok(mentioned.length > 100, `${mentioned.length} calls`);
   assert.deepEqual(mentioned.filter((name) => !has(name)).map((name) => name.join('.')), []);
   const code = namesInCode(), tables = [...namesInHandbook(handbook)].filter((name) => /^(world|file|option|thing|reason|on)\b/.test(name));

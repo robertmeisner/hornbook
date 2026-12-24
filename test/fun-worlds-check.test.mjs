@@ -66,6 +66,12 @@ test('the example to copy keeps the rules: the check ends with 0 and says where 
   assert.match(out, /keeps the rules\. Now look at it in the closed frame: node test\/fun-stage-page/);
   assert.match(out, /It was shown 21 moments/); assert.doesNotMatch(out, /must be changed|would be better/);
 });
+test('a world may take three.js and the scene from the kit and ask Cast.moving without a cast', async () => {
+  const uses = [['const GOLDEN', "import { Cast } from '../../stage/kit/cast.js';\nconst GOLDEN"], ['constructor({ THREE, scene, kit,', 'constructor({ kit,'],
+    ['Object.assign(this, {', 'const { THREE, scene } = kit; Object.assign(this, {'], ['const big = (a) => a.show', 'const big = (a) => a.show * (1 + 0.2 * Cast.moving(a))']];
+  const text = uses.reduce((all, [from, to]) => { assert.ok(all.includes(from), from); return all.replace(from, to); }, source);
+  const { code, out } = await check({ files: { 'index.js': text } }); assert.equal(code, 0, out);
+});
 for (const [fault, how, sentence] of FAULTS) {
   test(`a copy with a fault (${fault}) is told in words what to change, and the check ends with 1`, async () => {
     const { code, out } = await check(how); assert.match(out, sentence); assert.match(out, /This must be changed:/); assert.equal(code, 1, out);

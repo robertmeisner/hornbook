@@ -59,5 +59,6 @@ export class Cast {
     if (t.k >= 1) { a.trip = null; if (t.last) a.show = 0; }
   }
   /** 0 when it rests, up to 1 in the middle of a journey. */
-  moving(a) { return a.trip ? Math.sin(clamp(a.trip.k) * Math.PI) : 0; }
+  static moving(a) { return a.trip ? Math.sin(clamp(a.trip.k) * Math.PI) : 0; }
+  moving(a) { return Cast.moving(a); }
 }

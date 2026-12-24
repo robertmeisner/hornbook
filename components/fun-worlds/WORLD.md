@@ -148,6 +148,7 @@ the call of the same name answers.
 | `kit.quality` | 1, or less when the computer cannot keep up. Leave out small things below 0.8 |
 | `kit.look`, `kit.dark` | The look now: its name, and `true` for the dark one |
 | `kit.still`, `kit.tall`, `kit.finished` | As handed to `create` |
+| `kit.THREE`, `kit.scene` | As handed to `create` too, for a part of your world that is given only `kit` |
 | `kit.marked(id)` | `true` when this thing is pointed at or chosen: make it a little bigger or brighter |
 
 ### Numbers
@@ -230,6 +231,7 @@ this.tasks = kit.cast({
 | `cast.frame(dt, pace)` | Moves them all by one picture |
 | `cast.get(id)`, `cast.size` | One of them, and how many there are |
 | `cast.moving(actor)` | 0 when it rests, up to 1 in the middle of a journey |
+| `Cast.moving(actor)` | The same where you have no cast at hand: `import { Cast } from '../../stage/kit/cast.js'` |
 | `kit.path(points, options)` | A way through points `[x, y, z]`, measured so that equal steps are equally long. `round: false` makes straight pieces. `per`: into how many pieces each stretch is cut, 14 if left out |
 | `path.at(k, out)` | Writes the place at `k` of the way into `out`: 0 is the beginning, 1 the end |
 | `path.ahead(k, out)` | Writes the direction of travel there |
@@ -516,7 +518,7 @@ A double click or a double tap on the same thing flies there, or stays with it w
 - **The messages.** What may pass is listed in `stage/messages.js`. The door makes every message anew and drops what is not on the list. Do not listen to the messages of the window
   yourself.
 - **The list of connections.** A browser can open a connection ahead of time, for a link or for an address the frame is being led to, and does not ask the policy about it. The header
-  `connection-allowlist` that `headersOf` sends with `frame.html` forbids it: only your own server may be reached. Chrome knows this header since 2026, other browsers may not.
+  `connection-allowlist` that `headersOf` sends with `frame.html` forbids it: only your own server may be reached. Chrome 153 knows this header, other and older browsers may not.
 - **What is taken away.** Some calls between browsers do not ask the headers, so `stage/frame.js` removes them before a world is loaded. A world could get them back from a frame inside
   the frame. Trusted types, a protection of the browser, forbid making one out of text. A browser without trusted types lacks this one part. `stage/frame.js` also refuses every link
   element, and what could make one from text, so that a browser without the list of connections opens nothing for a link.

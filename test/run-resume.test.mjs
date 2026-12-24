@@ -376,7 +376,7 @@ describe('continuing a build whose process is gone', () => {
     await fresh();
     flag('resume.owner');
     const r = sourceRun(cutOff());
-    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], { cwd: r.wt, stdio: 'ignore', env: { ...process.env, NODE_OPTIONS: '' } });
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60000)'], { cwd: r.wt, stdio: 'ignore', windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
     try {
       await once(child, 'spawn');
       await assert.rejects(recover('resume', r.run), (e) => {

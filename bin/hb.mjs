@@ -35,7 +35,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     domain folder the project already extends by git:<folder>@<range>; read only
   apply                                 install and configure the complete harness
   build [--bump patch|minor|major | --dry-run]  build a candidate release; activates nothing
-    --dry-run checks the whole build in a scratch folder, such as a project's own workflows before landing; writes nothing in the project
+    --dry-run checks the whole build in a scratch folder, such as a project's own workflows before landing,
+    and lists what setup would add, change and remove; writes nothing in the project
   upgrade [component...] [--locked] [--bump patch|minor|major] [--no-activate] [--no-probe] [--accept-replay <fingerprint> --reason <text>] [--as host:name]
     update pins, build, validate, replay recent runs, activate; one step; a replay difference stops it unless its fingerprint is accepted with a reason
   release [--bump patch|minor|major] [--no-push] [--accept-release-commands] --as <host:name> [--json]
@@ -126,7 +127,8 @@ const USAGE = `hb <command> [--project dir] [--help]
     --per-task gives each task's minutes in each stage and its person wait instead
   clean [--archive] [--yes] [--json]    list merged run branches, finished run worktrees and the workflow copies of
     finished runs; --yes removes them; task branches are always kept, and run records and logs too except as --records archives them. --archive also takes a DONE or CLOSED task's
-    worktree kept only for its own commits, changes or an unfinished journal, and a no-run Archon worktree: it saves a
+    worktree kept only for its own commits, changes or an unfinished journal, or because several failed runs share it,
+    and a no-run Archon worktree: it saves a
     bundle, a diff and, in a .media folder, the files the diff cannot hold, such as Git LFS media, in
     .hornbook/archive/<date>/ before removing the worktree, and leaves its branch. No removal takes a
     worktree while a Git repository inside it, a submodule included, holds commits or a stash that no remote is

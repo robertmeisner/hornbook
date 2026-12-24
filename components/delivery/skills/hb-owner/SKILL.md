@@ -25,7 +25,7 @@ For example, a bedtime app for night-shift parents fuses radio drama, a lighthou
 - Reject: `hb task reject <id> --to <STAGE> --reason "<why>" --channel "<your words>" --as <you>`
 - As a human owner, delegate for one task or all (`*`): `hb task delegate <id|*> --role owner --delegate <actor> --channel "<your words>" --as <you>`
 
-If values moved, nothing is written. Check fresh evidence and decide again.
+If the version, the verify receipt or the commit has changed, nothing is written. Check fresh evidence and decide again.
 
 ## The harness settings are yours
 

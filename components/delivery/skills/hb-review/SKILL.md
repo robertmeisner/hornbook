@@ -16,7 +16,7 @@ A review counts only when its reviewer did not build the change: a review by the
 
 ## The questions, by kind of change
 
-In 17 of 21 independent reviews of hb they found a real defect. Ask all of each kind the change touches.
+In hb's own work, 17 of 21 independent reviews found a real defect. Ask all of each kind the change touches.
 
 - **Every change**
   - [ ] Where does an agent meet each new rule or command of this change? A rule reachable only by reading a guide is a finding.

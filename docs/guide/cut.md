@@ -82,8 +82,10 @@ Then run `git fetch origin` and give `hb cut` the full hash that `git rev-parse 
 `hb cut` lists, and does not check, the steps before publishing:
 
 1. The sweep of everything that becomes public (files, history, commit messages, ledger) for secrets and private material.
-2. The cold-start trial: a fresh install from the tag.
-3. The update trial: an existing project updated to the tag.
+2. The cold-start trial: a fresh install from the commit to tag.
+3. The update trial: an existing project updated to the commit to tag.
 4. The owner's current instruction to publish.
+
+The trials need no tag. On a private workflow remote, run them on the accepted commit before you publish it: a release commit has the same files.
 
 The coordinator runs the printed commands only after all four.

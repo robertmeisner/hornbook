@@ -24,7 +24,7 @@ An existing parent claim or a missing child reference is resolved through the le
 
 A change to an outside component's pin (Archon, RTK, Ponytail, egm or ds, in `profiles/default/hornbook.json`) goes through a task, tracked by DH-151. The task records the old and new version or commit, the release notes read, and the check and run results. A pin is exact, and an exact pin whose release has moved is refused rather than taken; the upgrade order is in the guide's "Keeping the harness up to date" section.
 
-At least once a week, and after each acceptance batch in which the `hb doctor` line names a newer release, the coordinator runs `hb outdated` and files one upgrade task per newer pinned component, with the old and new version and the release-notes link, unless one is already open (DH-151). Nothing is upgraded automatically.
+At least once a week, the coordinator runs the explicit read-only `hb outdated` check, checks Hornbook builder and base updates through the ordinary source update procedure, and files one upgrade task per newer pinned component, with the old and new version and the release-notes link, unless an applicable one is already open (DH-151, DH-177). Read the release notes, run the task's checks, and activate right after the batch lands, with runs in flight, as described below; only a landing integration run and a `--no-worktree` run are waited for. Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding. Nothing is upgraded automatically: never automatically change pins or install global host software.
 
 After a builder batch lands, the coordinator activates a development build in isolated staging with `node bin/hb.mjs upgrade --bump patch` before starting new workflows. Check `hb doctor` and a short workflow run, roll back and file a task on failure. Keep the activation in staging for local checks. Staging `main` uses a filesystem remote. The project disables pump releases, refuses `hb release` before commit or push and runs no tag hook. Follow the migration limits below for GitHub `main`.
 
@@ -165,10 +165,6 @@ Public pushes, publication and upstream submissions require the owner’s explic
 For the existing `robertmeisner/hornbook` repository this rule supersedes DH-2380. From migration start keep all work on private local filesystem storage, including delivery, task, agent and work-in-progress refs, the `hb/backlog` ledger, logs and receipts. Never push workflow state to GitHub. Only the coordinator with explicit owner authorization may publish the reviewed, sanitized `main` and release tags.
 
 Before changing visibility, verify a private backup, obtain independent review of the exact sanitized copy and clear every residual sensitive reference, including pull requests and their refs. Stop if any exposure remains unresolved. Changing visibility requires its own explicit owner decision.
-
-## Update check supersession (DH-177)
-
-The earlier automatic doctor-line and acceptance-batch update rule is superseded: At least once a week, run the explicit read-only `hb outdated` check and check Hornbook builder and base updates through the ordinary source update procedure. Read release notes, create or use an applicable tracked normal task, run its checks, and activate right after the batch lands, with runs in flight (see Release and use); only a landing integration run and a `--no-worktree` run are waited for. Agents read the relevant update delta and changelog; record the date and outcome in existing task Implementation Notes. Recorded spend limits and publication or new-recipient authority stay binding; never automatically change pins or install global host software.
 
 ## Weekly dependency review for Hornbook (DH-2130)
 

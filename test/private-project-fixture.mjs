@@ -82,11 +82,15 @@ export function configure(s) {
 }
 
 // The commands hb apply or hb upgrade printed under "Setup files to save", run in the project, then one commit.
-export function saveSetup(s, out, message) {
+export function commitSetup(s, out, message) {
   for (const line of out.split('\n').filter((l) => /^ {2}git (add|rm) /.test(l))) {
     const r = spawnSync('sh', ['-c', line.trim()], { cwd: s.project, encoding: 'utf8', windowsHide: true });
     assert.equal(r.status, 0, r.stderr);
   }
   git(s.project, 'commit', '-qm', message);
+}
+
+export function saveSetup(s, out, message) {
+  commitSetup(s, out, message);
   git(s.project, 'push', '-q', REMOTE, 'main');
 }

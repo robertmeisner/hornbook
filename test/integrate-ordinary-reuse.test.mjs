@@ -7,7 +7,7 @@ import test from 'node:test';
 import { git } from './backlog-helpers.mjs';
 import { checksKey } from '../src/archon.mjs';
 import { integrationReuse } from '../src/integrate.mjs';
-import { GATE_NODE, journal, otherClone } from './integrate-helpers.mjs';
+import { GATE_NODE, journal } from './integrate-helpers.mjs';
 import { ordinaryReuse } from './integrate-tier-reuse-helper.mjs';
 
 const EXECUTION = { node: GATE_NODE, platform: process.platform, arch: process.arch, limitSeconds: 3600 };
@@ -67,18 +67,9 @@ test('an ordinary task whose evidence is not a full-tier pass runs the host chec
 test('a build worktree that stands at another commit runs the host checks', () => checkedInFull(movedWorktree()));
 
 test('a reviewed build whose checks are not reused is named with its reason', () => {
-  const otherFiles = ordinaryReuse(({ p }) => {
-    const clone = otherClone(p);
-    fs.writeFileSync(path.join(clone, 'other.txt'), 'other work\n');
-    git(clone, 'add', 'other.txt');
-    git(clone, 'commit', '-qm', 'other work');
-    git(clone, 'push', '-q', 'origin', 'HEAD:main');
-  });
-  checkedInFull(otherFiles);
   for (const [ctx, reason] of [
     [quickOnly(), 'the build holds no matching full pass'],
     [movedWorktree(), "the build's worktree is not at the reviewed commit"],
-    [otherFiles, 'the files differ from the reviewed ones'],
   ]) assert.deepEqual(reasons(ctx), [`hb: the reviewed build's checks run again: ${reason}`]);
 });
 

@@ -206,14 +206,15 @@ Which checkouts, worktrees, clones and bare repositories share LFS objects, and 
 Run `hb build --dry-run` before the first `hb apply`, or before any later one. It builds the release in a scratch folder, writes nothing in the project and prints a `setup` list with one line per destination: Claude skills, Codex skills, workflows, hb's own scripts, the release copy, the build copy, and the manifest and state files. For example:
 
 ```text
-Claude skills (.claude/skills): add 12 files (48,210 bytes); Git saves them
-Build copy (.hornbook/build): add 95 files (1,204,332 bytes); they stay on this computer
+Claude skills (.claude/skills): add 216 files (2,539,398 bytes); Git saves them
+Build copy (.hornbook/build): add 348 files (5,632,032 bytes); they stay on this computer
 ```
 
 - **What a line says.** It gives the files to add, to change and to remove, with their size: the new size for a file that is added or changed, and the present size for one that goes. A destination where nothing differs has no line.
 - **What Git saves.** Git saves the copy of the active release, `.hornbook/releases/<id>`, with the setup, because workflow runs work from the files Git tracks. That copy is a large part of the total. The same files under `.hornbook/build/` stay on this computer.
 - **In a project that already runs hb.** The list holds only what differs from the active release, or says `Nothing would change.` Older release copies stay on your disk; when Git still tracks one, `hb apply` lists the command that takes it out of Git, which the preview does not show.
-- **What stops setup.** A `refused` list names each file of yours that setup would not overwrite, and a changed release that still needs a new version. `hb apply` writes none of the files in the list until these are solved, and the counts leave the refused files out. When something else would stop `hb apply`, `setup` says `No list` and `refused` holds the error.
+- **What stops setup.** A `refused` list names each file of yours that setup would not overwrite, and a changed release that still needs a new version. `hb apply` leaves your files as they are and does not switch to the release until these are solved, though it may already have written the release copy, the build copy, `.hornbook/.gitignore` and `hornbook.lock.json`. The counts leave the refused files out. When the list itself cannot be made, `setup` says `No list` and `refused` holds the error that would stop `hb apply` too.
+- **What the preview does not check.** `hb apply` also stops when the project is not ready for it, for example without checks, without an `origin` remote, with a `backlog/` folder of your own, or while a run works in this checkout. The preview does not look at these.
 - **What is not counted.** Tools hb downloads, the `backlog/` checkout and settings only this computer uses, such as `.codex/` and `.hornbook/local.json`. `hb apply --as` also adds an `integration` entry to a `hornbook.json` that has none.
 
 ### What hb adds and never touches

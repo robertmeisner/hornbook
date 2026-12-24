@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { TEST_TMP } from './temp-root.mjs';
 import { OFFLINE_COMPONENTS } from './offline-components.mjs';
-import { setupSandbox, cleanupSandbox, sameRelease } from '../src/trial-sandbox.mjs';
+import { setupSandbox, cleanupSandbox, releaseDifferences } from '../src/trial-sandbox.mjs';
 import { statePath } from '../src/names.mjs';
 
 // A complete offline project: local policy and backlog components and no remote pins, so a build never reaches the network.
@@ -170,7 +170,7 @@ test('external candidate uses the matching source manifest and lock', async () =
     // A second trial beside the first, refused after its rebuild: it had a folder of its own and removed only that one.
     const guide = await fs.readFile(guideFile);
     await fs.writeFile(guideFile, 'changed guide content');
-    await assert.rejects(setupSandbox(args), /scratch rebuild metadata or lock mismatch/);
+    await assert.rejects(setupSandbox(args), /scratch rebuild metadata or lock mismatch: guide$/);
     await fs.writeFile(guideFile, guide);
     const left = (await fs.readdir(inputs)).filter((name) => name.startsWith('hb-trial-'));
     assert.deepEqual(left, [path.basename(sandbox.root)], 'the first trial stands alone');
@@ -184,18 +184,23 @@ test('external candidate uses the matching source manifest and lock', async () =
   const lock = JSON.parse(await fs.readFile(lockFile, 'utf8'));
   const rebuilt = path.join(inputs, 'rebuilt');
   await fs.cp(candidate, rebuilt, { recursive: true });
-  const same = (other = {}) => sameRelease(rebuilt, { candidate, release, lock, ...other });
-  assert.equal(await same(), true, 'an equal rebuild');
+  const differences = (other = {}) => releaseDifferences(rebuilt, { candidate, release, lock, ...other });
+  assert.deepEqual(await differences(), [], 'an equal rebuild');
   const extraGuide = path.join(candidate, 'skills/hb-guide/extra.md');
   await fs.writeFile(extraGuide, 'extra guide content');
-  assert.equal(await same(), false, 'a guide file more');
+  assert.deepEqual(await differences(), ['guide'], 'a guide file more');
   await fs.rm(extraGuide);
   await fs.rm(guideFile);
-  assert.equal(await same(), false, 'a guide file less');
+  assert.deepEqual(await differences(), ['guide'], 'a guide file less');
   await fs.cp(path.join(rebuilt, 'skills/hb-guide/guide.md'), guideFile);
-  assert.equal(await same({ release: { ...release, tools: { ...release.tools, unhashed: { bin: 'changed' } } } }), false, 'other metadata');
-  assert.equal(await same({ lock: { ...lock, name: 'different' } }), false, 'another lock');
-  assert.equal(await same(), true, 'the candidate as it was');
+  assert.deepEqual(await differences({ release: { ...release, tools: { ...release.tools, unhashed: { bin: 'changed' } } } }), ['release.json tools'], 'other metadata');
+  assert.deepEqual(await differences({ lock: { ...lock, name: 'different' } }), ['lock'], 'another lock');
+  const policyFile = path.join(rebuilt, 'policy.md');
+  const policy = await fs.readFile(policyFile);
+  await fs.writeFile(policyFile, 'changed policy');
+  assert.deepEqual(await differences(), ['content'], 'another installed file');
+  await fs.writeFile(policyFile, policy);
+  assert.deepEqual(await differences(), [], 'the candidate as it was');
 
   await fs.writeFile(manifestFile, JSON.stringify({ ...reordered, checks: { ...reordered.checks, first: 'changed' } }));
   await assert.rejects(setupSandbox(args), /scratch rebuild metadata or lock mismatch/);
@@ -408,6 +413,31 @@ test('absolute inherited manifest is rebuilt within the isolated sandbox', async
   } finally { await cleanupSandbox(sandbox); }
   await assert.rejects(fs.access(sandbox.root), { code: 'ENOENT' });
   assert.deepEqual((await fs.readdir(inputs)).sort(), ['base', 'project']);
+});
+
+// DH-2866: the scratch copy reaches the shipped harness as a folder of its own, which must not change the recorded layers.
+test('a project on a folder harness is rebuilt with the layers of its candidate', async () => {
+  const inputs = await fs.mkdtemp(path.join(TEST_TMP, 'folder-harness-'));
+  const project = path.join(inputs, 'project');
+  await offlineProject(path.join(inputs, 'film'));
+  await fs.mkdir(path.join(project, 'flows/sample'), { recursive: true });
+  await fs.writeFile(path.join(project, 'flows/sample/sample.yaml'), 'name: sample\ndescription: Runs a sample.\nprovider: {{provider}}\nnodes:\n  - id: gate # hb:gate\n    bash: true\n');
+  // The trial's own component name stops the set-up right after a rebuild it accepted, which spares seeding a trial project.
+  await fs.writeFile(path.join(project, 'harness.json'), JSON.stringify({
+    extends: '../film', name: 'my-film', version: '1.0.0', archon: { provider: 'codex', model: 'm', effort: 'low', workflowSkills: [] },
+    components: { 'trial-workflows': { kind: 'workflows', source: { type: 'local', path: 'flows' }, shared: {} } },
+  }));
+  const { buildRelease } = await import('../src/build.mjs');
+  const candidate = (await buildRelease(project)).dir;
+  const recordFile = path.join(candidate, 'release.json');
+  const release = JSON.parse(await fs.readFile(recordFile, 'utf8'));
+  assert.deepEqual(release.layers?.map((l) => [l.name, l.origin]), [['my-film', 'project'], ['shop', 'folder'], ['default', 'shipped']]);
+  assert.deepEqual(release.workflows, { sample: { component: 'trial-workflows', description: 'Runs a sample.' } });
+  const args = { candidate, source: path.resolve('.'), fixture: path.resolve('fixtures/shop-api'), scenario: 'deliver', arm: 'codex', tempRoot: inputs };
+  await assert.rejects(setupSandbox(args), /trial-workflows component already exists/);
+  // The layers are worked out again from the project, so a candidate whose record says otherwise is refused, and by name.
+  await fs.writeFile(recordFile, JSON.stringify({ ...release, layers: release.layers.slice(1) }));
+  await assert.rejects(setupSandbox(args), /scratch rebuild metadata or lock mismatch: release\.json layers$/);
 });
 
 test('setup rebuilds a candidate whose local component is an absolute path inside the builder checkout', async () => {

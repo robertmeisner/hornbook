@@ -93,6 +93,11 @@ describe('DH-2294 hb brief remembers finished tasks', () => {
     assert.deepEqual(after.brief, scratchBrief(project));
   });
 
+  test('a brief without a command shows the usual line of the fast lane', () => {
+    const { project } = fixture();
+    assert.match(scratchBrief(project).text, /^ {2}fast lane: off \(fast lane is not configured\)$/m);
+  });
+
   test('a brief from the store equals a brief from scratch', () => {
     const { project } = fixture();
     briefJson(project);

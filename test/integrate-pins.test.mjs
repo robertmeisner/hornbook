@@ -147,7 +147,9 @@ test('a release that configures no checks refuses the launch before anything is 
   useArchon(p);
   fs.writeFileSync(path.join(p.project, '.harness/releases/test/archon/hornbook/.shared/checks.json'), '{}');
   const before = originMain(p);
-  assert.equal(await refusal(integrate(p)), 'no-checks');
+  let said = '';
+  assert.equal(await refusal(integrate(p).catch((e) => { said = e.message; throw e; })), 'no-checks');
+  assert.match(said, /finished work cannot land without a check: add a check .*; the finished build is kept/);
   assert.deepEqual(journalFiles(p), []);
   assert.equal(originMain(p), before);
 });

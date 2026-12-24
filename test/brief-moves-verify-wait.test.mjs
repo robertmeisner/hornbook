@@ -3,6 +3,8 @@
 // builds a small real ledger, as brief-moves-pump does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { flowFacts } from '../src/flow-pace.mjs';
 import { rankMoves } from '../src/brief-moves.mjs';
 import { brief, elapsed } from '../src/brief.mjs';
@@ -146,4 +148,27 @@ test('wiring: hb brief offers the move from its own reads while the pump does no
   const stopped = (runs) => landing(brief(project, { fetch: false, now, archon: { runs: () => ({ runs }), get: () => ({}) }, as: 'claude:coord', monitor: read('stopped') }).nextMoves);
   assert.equal(stopped([])[0]?.command, 'hb lane prep DH-1');
   assert.deepEqual(stopped([{ id: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', workflow_name: 'hornbook-integrate', status: 'running', user_message: 'Backlog task DH-1 (version 1): x' }]), []);
+});
+
+test('a finished task without checks asks for a check', () => {
+  // Whatever the pump does: a landing is refused for the pump too.
+  for (const pump of [read('stopped'), read('idle', true)]) {
+    const moves = rankMoves(parts({ pump, checksNone: true, as: 'claude:coord' }), { age });
+    assert.equal(moves[0]?.action, 'add a check', JSON.stringify(moves));
+    assert.match(moves[0].reason, /^3 tasks wait at VERIFY; finished work cannot land without a check: .*the finished build is kept$/);
+    assert.match(moves[0].command, /^hb (?!lane)/);
+    assert.deepEqual(landing(moves), []);
+  }
+  assert.deepEqual(rankMoves(parts({ tasks: [], checksNone: true, pump: read('stopped') }), { age }), []);
+  // hb brief reads it from the active release, also from one whose other files are missing here.
+  const { project } = fixtures.at('VERIFY');
+  const rel = path.join(project, '.harness/releases/graded-1.0.0');
+  const write = (file, value) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(value)); };
+  write(path.join(project, '.harness/active.json'), { release: 'graded-1.0.0' });
+  write(path.join(rel, 'release.json'), { id: 'graded-1.0.0', checks: 'none' });
+  write(path.join(rel, 'archon/hornbook/.shared/checks-declaration.json'), { checks: 'none', file: 'hornbook.json', line: 'checks: none' });
+  const got = brief(project, { fetch: false, archon: { runs: () => ({ runs: [] }), get: () => ({}) }, as: 'claude:coord', monitor: read('stopped') });
+  assert.equal(got.nextMoves[0]?.action, 'add a check', JSON.stringify(got.nextMoves));
+  assert.match(got.you.next.lines.join('\n'), /add a check/);
+  assert.doesNotMatch(JSON.stringify([got.nextMoves, got.you.next.lines]), /hb lane/);
 });

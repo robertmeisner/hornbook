@@ -158,8 +158,10 @@ test('downloaded repositories do not keep the worktree', () => {
   // Its commits lie in SOURCE and do not go with the folder.
   git(SOURCE, 'worktree', 'add', '-q', '--detach', path.join(dir, 'renders/linked'));
   fs.mkdirSync(path.join(dir, 'renders/named/.git'), { recursive: true });
+  // A copy of the worktree's own .git file, as copying the whole worktree into a folder leaves one.
+  write(dir, 'renders/copy/.git', fs.readFileSync(path.join(dir, '.git')));
   submodule(dir);
-  // A commit of the run's own, which the folder only named .git must not be taken to hold.
+  // A commit of the run's own, which neither of those two folders may be taken to hold.
   commit(dir, 'the run');
 
   const r = archive();

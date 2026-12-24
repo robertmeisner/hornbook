@@ -303,6 +303,46 @@ export function dirty(dir, platform = process.platform) {
   return !st.ok ? statusFailed(dir, st) : st.stdout.trim() ? 'has uncommitted changes' : null;
 }
 
+// DH-2769: why worktree dir stays for a Git repository inside it, or null: the first one that goes with the worktree and
+// holds a commit or stash none of its remotes is known to have. git status is silent about one in an ignored folder or
+// beside tracked files, and about a submodule whose new commit the project already points to.
+export function innerRepository(dir) {
+  const real = (p) => fs.realpathSync.native(p);
+  let homes;
+  const holdsWork = (dotGit) => {
+    // Fails for a folder that is only named .git, where every other question would be answered by the worktree itself.
+    const found = worktreeGit(dir, ['rev-parse', '--resolve-git-dir', dotGit]);
+    if (!found.ok) return false;
+    const gitDir = real(found.stdout.trim());
+    // A submodule's repository lies in the worktree's own Git folder; a linked worktree of another one lies in neither,
+    // and a copy of this worktree's .git file names that folder itself.
+    homes ??= [dir, worktreeGit(dir, ['rev-parse', '--absolute-git-dir']).stdout.trim()].map(real);
+    if (gitDir === homes[1] || !homes.some((home) => inside(gitDir, home))) return false;
+    const ask = (args, opts) => worktreeGit(dir, [`--git-dir=${gitDir}`, ...args], opts);
+    // Git cuts a shallow clone off at these commits, so each was downloaded.
+    const shallow = path.resolve(dir, ask(['rev-parse', '--git-path', 'shallow']).stdout.trim());
+    let input = '';
+    try { input = fs.readFileSync(shallow, 'utf8').replace(/^(?=\w)/gm, '^'); } catch { /* not a shallow clone */ }
+    // A dependency checked out at a version tag has a HEAD on no branch, so HEAD may lie on a tag. No answer counts as work.
+    return [['--exclude=refs/tags/*', '--glob=refs/*', '--not', '--remotes'], ['HEAD', '--not', '--remotes', '--tags']].some((revs) => {
+      const r = ask(['rev-list', '--max-count=1', '--ignore-missing', '--stdin', ...revs], { input });
+      return !r.ok || r.stdout.trim() !== '';
+    });
+  };
+  const search = (rel) => {
+    let entries;
+    try { entries = fs.readdirSync(path.join(dir, rel), { withFileTypes: true }); } catch { return null; }
+    if (rel && entries.some((e) => e.name === '.git') && holdsWork(path.join(dir, rel, '.git'))) return rel;
+    for (const e of entries) {
+      const found = e.isDirectory() && e.name !== '.git' && search(rel ? `${rel}/${e.name}` : e.name);
+      if (found) return found;
+    }
+    return null;
+  };
+  const folder = search('');
+  return folder && `it holds a Git repository of its own in "${folder}" with commits or a stash that no remote is known to have: move that folder out of the worktree, or push its commits (a submodule keeps its history outside its folder: push it, or clone it elsewhere and then delete the folder here)`;
+}
+
 // The uncommitted and untracked files of checkout dir, read with long paths allowed on Windows; [] when git status fails.
 function changedFiles(dir) {
   const st = worktreeGit(dir, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
@@ -755,7 +795,7 @@ function completePlan(project, { cwd = process.cwd(), archive = false, now = new
     } else if (!reason) { mode = 'complete'; reason = branchKeep(); }
     if (!reason) {
       const st = worktreeGit(wt.path, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
-      reason = !st.ok ? statusFailed(wt.path, st) : st.stdout.trim() ? 'has uncommitted changes' : null;
+      reason = !st.ok ? statusFailed(wt.path, st) : st.stdout.trim() ? 'has uncommitted changes' : innerRepository(wt.path);
     }
     const item = { kind: 'worktree', name: wt.path, reason, path: wt.path, branch: wt.branch, sha: wt.sha, bytes: null };
     if (reason === GONE) { gone.push(item); continue; }
@@ -961,6 +1001,8 @@ function changed(project, item) {
     if (retire?.mode === 'archive') return null;
     const st = worktreeGit(item.path, ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
     if (!st.ok || st.stdout.trim()) return 'has uncommitted changes';
+    const inner = innerRepository(item.path);
+    if (inner) return inner;
     if (retire?.mode === 'abandon') {
       const got = journal(project, retire.run);
       if (got) return got.problem ?? `an integration journal for run ${retire.run} appeared since the listing`;
@@ -1131,15 +1173,18 @@ function archiveFolder(project) {
 // The bundle holds the commits on no kept tip, verified with git bundle verify; the diff holds every uncommitted change,
 // untracked and binary files included, made through a temporary index so the worktree's own index is not touched. The
 // .media folder holds whole the changed files the diff cannot: a Git LFS file is a pointer there (DH-2680). A worktree
-// that holds a changed Git repository of its own stays, as the archive cannot save one. An existing archive file is never
-// overwritten. Returns git's result, with files when the worktree went; nothing is removed unless every write and the
-// bundle check passed.
+// that holds a changed Git repository of its own, or one innerRepository names, stays, as the archive cannot save one.
+// An existing archive file is never overwritten. Returns git's result, with files when the worktree went; nothing is
+// removed unless every write and the bundle check passed.
 function archiveWorktree(project, item, tips, now) {
-  const st = worktreeGit(item.path, ['--no-optional-locks', 'status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=none']);
+  // Without showStash=false a person's setting adds a line about the stash, and a worktree without changes gets a diff.
+  const st = worktreeGit(item.path, ['--no-optional-locks', '-c', 'status.showStash=false', 'status', '--porcelain=v2', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=none']);
   if (!st.ok) return st;
   // An untracked repository is listed as a folder, `? <path>/`; a changed submodule has mode 160000 in the worktree.
   const nested = st.stdout.split('\0').map((e) => /^(?:\? (.+)\/|1 (?:\S+ ){4}160000 (?:\S+ ){2}(.+)|u (?:\S+ ){5}160000 (?:\S+ ){3}(.+))$/s.exec(e)).find(Boolean);
   if (nested) return { ok: false, stderr: `it holds a Git repository of its own in "${nested[1] ?? nested[2] ?? nested[3]}", which the archive cannot save: move that folder out of the worktree (for a submodule, save its changes elsewhere and undo them here), then run hb clean --archive --yes again` };
+  const inner = innerRepository(item.path);
+  if (inner) return { ok: false, stderr: inner };
   let dir;
   try {
     dir = path.join(archiveFolder(project), now.toISOString().slice(0, 10));
@@ -1189,7 +1234,7 @@ function archiveWorktree(project, item, tips, now) {
     } finally { fs.rmSync(index, { force: true }); }
   }
   // The one forced removal. Every commit and every changed or untracked file is in the files above; what goes with the
-  // folder is what Git ignores, a version that was only staged, and a repository Git does not list as changed.
+  // folder is what Git ignores, a version that was only staged, and a repository without work of its own.
   const r = worktreeGit(project, ['worktree', 'remove', '--force', item.path]);
   return r.ok ? { ...r, files } : r;
 }

@@ -15,7 +15,7 @@ import { MAX_REQUEST_CHARS, callJev, improvementAnswers, improvementRequest, jud
 import { applyView, decisionOf, recordOf } from '../lib/acceptance.mjs';
 import { statePath, stateRel, currentWorkflow } from '../lib/names.mjs';
 import { guardWorkflowWrite } from '../lib/remotes.mjs';
-import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
+import { assertRemoteBranch, assertTaskTarget, blankTaskTarget, cache, call, chatLimits, chatWords, coordinatorFor, creationBranches, emailRefusal, fileIdea, followRedaction, goalFitHow, guardWrite, holderOf, improvementDuplicate, lessonPlan, load, newIdea, newReceipt, openTasks, out, ownerHolder, ownerWrite, print, printNext, readJson, roleFor, setMetaField, sharedNotes, TARGET_FIELDS, task, write } from '../task.mjs';
 import { joinEdit, sectionInner, setSection } from '../lib/merge-card.mjs';
 import { unknownGoals } from '../lib/goals.mjs';
 
@@ -230,7 +230,7 @@ export default {
     if (opts.batch !== undefined) {
       if (Object.keys(opts).some((key) => !['_', 'stage', 'claim', 'image', 'batch', 'as', 'json', 'channel', ...ROLE_FIELDS].includes(key) || (['stage', 'claim', 'image'].includes(key) && opts[key].length)) || opts._.length || typeof opts.batch !== 'string') throw new Error('usage: new --batch FILE [--po A] [--owner A] [--coordinator A] [--implementer A] [--channel TEXT] --as ACTOR --json');
       checkRoleOptions(opts);
-      const entries = JSON.parse(fs.readFileSync(path.resolve(call.cwd, opts.batch), 'utf8'));
+      const entries = readJson(opts.batch, 'batch');
       if (!Array.isArray(entries) || !entries.length) throw new Error('batch must be a nonempty array of task entries');
       entries.forEach((entry, i) => {
         const problem = entryProblem(entry);
@@ -742,7 +742,7 @@ export default {
         if (size && !Object.hasOwn(TASK_SIZES, size)) throw new Error(`${id} names taskSize ${JSON.stringify(size)} on its card; taskSize must be small or large; nothing was written`);
         const judged = current ?? { ...parsed, id };
         if (!coordinatorFor(model, judged, actor.id) && !roleFor(model, judged, 'po', actor.id)) {
-          throw refuse(`${actor.id} may not change taskSize of ${id}; only the coordinator (${judged.meta.coordinator || 'unset'}), the PO (${judged.meta.po || 'unset'}) or a delegate they recorded may`);
+          throw refuse(`${actor.id} may not change taskSize of ${id}; only the coordinator (${holderOf(model, judged, 'coordinator') || 'unset'}), the PO (${holderOf(model, judged, 'po') || 'unset'}) or a delegate they recorded may`);
         }
       }
       const words = ownerWrite(model, actor, id, ownerOf(model, current), ownerOf(model, parsed), opts.channel);

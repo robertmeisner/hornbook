@@ -10,7 +10,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { engineListings, mergeListings, taskOf } from './archon.mjs';
-import { runList } from './brief.mjs';
+import { errorLine, runList } from './brief.mjs';
 import { builderIdentity, compiled, hbId, startEnv } from './identity.mjs';
 import { checkLimit } from './integrate.mjs';
 import { laneWaiting } from './lane.mjs';
@@ -288,7 +288,7 @@ export async function readDecisions(project, nowIso, { timeout = DECISIONS_TIMEO
   const env = { ...process.env, HB_PROJECT: cwd, HB_TASK_CACHE: 'read' };
   delete env.GIT_DIR;
   const r = await runAsync(process.execPath, [statePath(cwd, 'bin/task.mjs'), 'brief', '--json', '--no-fetch', '--now', nowIso], { cwd, env, ...startEnv(env), timeout });
-  if (!r.ok) throw new Error(`task brief failed: ${firstLine(r.error?.message ?? (r.stderr.trim() || `exited ${r.status ?? 'by a signal'}`))}`);
+  if (!r.ok) throw new Error(`task brief failed: ${firstLine(r.error?.message ?? (errorLine(r.stderr) || `exited ${r.status ?? 'by a signal'}`))}`);
   let data;
   try { data = JSON.parse(r.stdout); } catch { throw new Error('task brief did not print JSON'); }
   if (!Array.isArray(data?.decisions)) throw new Error('task brief printed no decisions list');

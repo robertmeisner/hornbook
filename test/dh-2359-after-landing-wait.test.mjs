@@ -29,9 +29,24 @@ const nextStep = (id, now) => task(project, ['next-step', id, '--json', '--now',
 
 test('the helper reads the longest period of an unticked after-landing line and ignores the rest', async () => {
   const { afterLandingWait, periodOf } = await import('../components/backlog/lib/after-landing-wait.mjs');
-  assert.deepEqual(periodOf('a 48-hour soak, then a week'), { period: 'a week', ms: 7 * DAY });
-  assert.deepEqual(periodOf('fourteen days'), { period: 'fourteen days', ms: 14 * DAY });
-  assert.equal(periodOf('on the weekend'), null);
+  // DH-2848: only words that set a time after the landing name a wait.
+  for (const [text, period, days] of [
+    ['read the log after 24 hours', '24 hours', 1],
+    ['after at least one day the count is lower', 'one day', 1],
+    ['two days later the page still loads', 'two days', 2],
+    ['an hour after the landing the queue is empty', 'an hour', 1 / 24],
+    ['no later than two days after the landing', 'two days', 2],
+    ['the first seven-day window after it', 'seven days', 7],
+    ['the logs of the next two days', 'two days', 2],
+    ['within the first week', 'one week', 7],
+    ["the next day's first pump cycle", 'one day', 1],
+    ['after 24 hours, and again in the first week', 'one week', 7],
+  ]) assert.deepEqual(periodOf(text), { period, ms: days * DAY }, text);
+  for (const text of [
+    'on the weekend', 'a 48-hour soak, then a week', 'fourteen days', 'is at least two minutes shorter', 'ends in under an hour',
+    'within two minutes after the start', 'ready within 4 minutes after the landing', 'for the seven days before the release',
+    '1.5 hours after the landing', '1.5 days later', 'after 1.5 hours', 'with the pool on for a week',
+  ]) assert.equal(periodOf(text), null, text);
   const items = (text, checked = false) => ({ acceptance: [{ checked, text }], dod: [{ checked: false, text: 'after-landing: two hours later' }] });
   assert.deepEqual(afterLandingWait(items(TIMED), '2026-12-01T00:00:00Z', '2026-12-02T00:00:00Z'), { line: '#1', period: 'seven days', until: '2026-12-08T00:00:00.000Z' });
   // The ticked line leaves the DoD line, whose two hours have passed by then.

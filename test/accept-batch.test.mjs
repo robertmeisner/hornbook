@@ -165,3 +165,23 @@ test('the words form keeps its limits for each entry', () => {
     assert.deepEqual([d.actor.id, d.said, d.channel], [CO, { person: ROBERT, words: e.words, source: e.source }, e.source]);
   }
 });
+
+// DH-2848: the refusal of a broken file names the option and the file beside the parser's own words.
+test('a file that is not valid JSON is named in the refusal', () => {
+  const p = fixtures.tasks(1);
+  const file = path.join(tmp(), 'broken.json');
+  fs.writeFileSync(file, '{,');
+  const before = ledgerTip(p.remote);
+  for (const [option, ...args] of [
+    ['--batch', 'accept', '--batch', file],
+    ['--authorization', 'handover', 'DH-1', '--authorization', file],
+    ['--file', 'record', 'DH-1', 'grill', '--file', file],
+    ['--file', 'record-batch', '--file', file],
+  ]) {
+    const res = run(p.project, args, { as: CO });
+    assert.equal(res.status, 1, `${args[0]}: ${res.stdout}`);
+    assert.ok(res.stderr.includes(`${option} ${file} `), `${args[0]}: ${res.stderr}`);
+    assert.match(res.stderr, /Expected property name or '}' in JSON at position 1/, args[0]);
+  }
+  assert.equal(ledgerTip(p.remote), before);
+});

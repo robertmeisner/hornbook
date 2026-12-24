@@ -32,6 +32,10 @@ import { agentSession, liveSessionLines, liveSessions } from './session.mjs';
 
 const firstLine = (message) => String(message ?? 'unknown error').split('\n')[0];
 
+// The backlog script's error: the first line of its error output that is no notice it prints while it works, or ''.
+const NOTICE = /^(?:note: |hb: removed |task: still reading )/;
+export const errorLine = (stderr) => String(stderr ?? '').split(/\r?\n/).find((line) => line.trim() && !NOTICE.test(line)) ?? '';
+
 // One part never hides the rest: a part that cannot be read says why.
 const part = (read) => {
   try { return read(); } catch (e) { return { unavailable: firstLine(e.message) }; }
@@ -68,7 +72,7 @@ function taskAnswer(args, res) {
   const usage = res.status !== 0 && String(res.stdout).startsWith('usage: task.mjs');
   if (usage && args[0] === 'start') throw new Error(NO_START);
   if (usage && (args[0] === 'goals' || args[0] === 'optimise')) return null; // a task script older than goal questions or the log
-  if (res.status !== 0) throw new Error(firstLine(res.stderr) || `the backlog script exited ${res.status}`);
+  if (res.status !== 0) throw new Error(errorLine(res.stderr) || `the backlog script exited ${res.status}`);
   try { return JSON.parse(res.stdout); } catch { throw new Error('the backlog script printed no JSON'); }
 }
 

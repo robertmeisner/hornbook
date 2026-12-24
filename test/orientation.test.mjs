@@ -160,6 +160,19 @@ test('a workflow step is exempt only with the value its run sets; the run forms 
   assert.equal(readsOnly('uninstall', [], { 'remove-records': true }), false);
 });
 
+// DH-2848: an option counts the same with an equals sign and with a space.
+test('the start check reads both ways of writing an option of a backlog command', () => {
+  for (const [reads, ...args] of [
+    [false, 'evidence', 'DH-1', '--file=x'], [false, 'evidence', 'DH-1', '--file', 'x'],
+    [true, 'evidence', 'DH-1'], [true, 'evidence', 'DH-1', '--show=abc'], [true, 'evidence', 'DH-1', '--show', 'abc'],
+    [true, 'next', '--parallel=2'], [true, 'next', '--parallel', '2'], [false, 'next'],
+    [true, 'record', '--example=review'], [true, 'record', '--example', 'review'], [false, 'record', 'DH-1', 'review', '--file=x'],
+  ]) assert.equal(readsOnly('task', args), reads, args.join(' '));
+  // A switch takes no value, so --dry-run=x is no dry run and never passes a write as a read.
+  assert.equal(readsOnly('task', ['save', 'DH-1', '--dry-run']), true);
+  assert.equal(readsOnly('task', ['save', 'DH-1', '--dry-run=false']), false);
+});
+
 // The fixture project with a release record and a ledger of the task script, as hb apply leaves them.
 function releasedProject(builder, activatedBy, { project, remote } = fixtures.ready()) {
   fs.mkdirSync(path.join(project, '.harness/releases/fx-1.0.0'), { recursive: true });

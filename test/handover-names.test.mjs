@@ -7,7 +7,7 @@ import path from 'node:path';
 import { preflightRun } from '../src/archon.mjs';
 import { brief, briefText } from '../src/brief.mjs';
 import { launchIntegrate, leadsText } from '../src/integrate.mjs';
-import { fixtures, git, importCommits, receiptFile, refine, run, sharedSnapshot, task, tmp, writeJsonFile } from './backlog-helpers.mjs';
+import { fixtures, git, importCommits, receiptFile, refine, run, sharedSnapshot, task, taskPath, tmp, writeJsonFile } from './backlog-helpers.mjs';
 // Cases here write the ledger on the remote outside the project and read it at once, so no read may reuse a fetch.
 process.env.HB_FETCH_WINDOW = '0';
 
@@ -77,6 +77,16 @@ test('after a handover every refusal names the present holder', () => {
   assert.match(close(next), /only the PO \(codex:third\)/);
   handover(project, ['DH-1'], old, ['po']);
   assert.match(close(next), /only the PO \(claude:coord\)/);
+});
+
+// DH-2848: the size word is judged by the roles in force, so its refusal names them too.
+test('after a handover the refusal of a changed task size names the present holders', () => {
+  const { project } = prepared();
+  handover(project, ['DH-1'], next);
+  const file = taskPath(project, 'DH-1');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/^id: DH-1$/m, 'id: DH-1\ntaskSize: large'));
+  const text = refused(project, ['save', 'DH-1'], old);
+  assert.match(text, /claude:coord may not change taskSize of DH-1; only the coordinator \(codex:new\), the PO \(codex:new\) or a delegate/);
 });
 
 test('after a handover the refusals of integrating and of grooming a claimed task name the present holders', () => {

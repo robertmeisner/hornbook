@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { promisify } from 'node:util';
 import test from 'node:test';
 
 const src = (name) => pathToFileURL(path.resolve(import.meta.dirname, '../src', name)).href;
@@ -39,7 +39,9 @@ test("the proxy the environment names carries hb's requests", { skip }, async ()
   const ask = async (vars) => {
     seen.length = 0;
     const env = { ...clean, ...vars, HB_ASK: `https://127.0.0.1:${closed}/`, HB_PLAIN: `http://${address}/plain` };
-    await promisify(execFile)(process.execPath, ['--input-type=module', '-e', CHILD], { env, windowsHide: true });
+    const child = spawn(process.execPath, ['--input-type=module', '-e', CHILD], { env, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true });
+    const [status] = await once(child, 'close');
+    assert.equal(status, 0);
     return [...seen];
   };
   const tunnel = `CONNECT 127.0.0.1:${closed}`;

@@ -167,7 +167,7 @@ test('a missing integration is refused by new, new --batch and the groom preflig
   task(project, ['save', 'DH-1'], { as: 'human:robert' });
   writeJson(path.join(project, '.harness/releases/rel/release.json'), { id: 'rel', agents: [], skills: {}, components: {}, tools: {} });
   writeJson(path.join(project, '.harness/active.json'), { release: 'rel' });
-  writeFile(path.join(project, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), 'name: hornbook-groom\nnodes:\n  - id: gather\n    command: echo hi\n');
+  writeFile(path.join(project, '.archon/workflows/hornbook/hornbook-groom/hornbook-groom.yaml'), 'name: hornbook-groom\nnodes:\n  - id: gather\n    bash: echo hi\n');
   const report = preflightReport(project, 'hornbook-groom', { task: 'DH-1', actor: 'claude:coord', env: { ...process.env, HB_HOME: path.join(root, 'home') } });
   const unmet = report.lines.filter((l) => l.startsWith('unmet:'));
   assert.equal(report.ok, false);

@@ -169,7 +169,7 @@ test('shipped profiles: pi-openai runs every step on GPT-6.3-Astra at medium thr
 });
 
 // A variant whose parsed node binding is exactly the profile's recorded model, as test/provider-profiles-run.test.mjs.
-const variant = (model) => `name: demo\nnodes:\n  - id: plan\n    provider: ${model.provider}\n    model: ${model.model}\n    prompt: plan\n  - id: final-gate\n    command: echo ok\n`;
+const variant = (model) => `name: demo\nnodes:\n  - id: plan\n    provider: ${model.provider}\n    model: ${model.model}\n    prompt: plan\n  - id: final-gate\n    bash: echo ok\n`;
 
 // A project like project() in test/provider-profiles-run.test.mjs, whose roster is this repository's compiled policy:
 // each profile keeps its compiled accounts and the binding it gives the hornbook-task review step, and the committed

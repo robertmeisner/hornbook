@@ -59,8 +59,9 @@ Each palette has one working colour, and a status colour marks only its status.
   their place unless the page rested. Where the browser has scroll timelines, scrolling moves the page: a chroma line under the top bar fills,
   the photo sinks and blurs away, the title splits into colour fringes as it leaves, the hue travels the spectrum, the
   colour fields rise at their own speeds, the streaks stretch, and cards, `.reveal` blocks, every view's panels
-  (`.panel`) and a task's detail sections (`.task-pane .detail>section`) come into focus as they enter, finished 200 px
-  in or once fully in, through one shared rule. The Step graph panel (`.graph-section`) is left out because it holds a
+  (`.panel`) and a task's detail sections (`.task-pane .detail>section`) rise into place as they enter, finished 200 px
+  in or once fully in, through one shared rule. That rule (`hb-reveal`) only moves them: they are never faded or
+  blurred, so text can be read as soon as it is in the window. The Step graph panel (`.graph-section`) is left out because it holds a
   window-pinned card, which a transform on the panel would pin to the panel instead. All scroll motion sits inside `prefers-reduced-motion: no-preference` and `@supports (animation-timeline:
   scroll())`, and reduced motion stops the drift, streaks, pulse and loading bars. The page rests (DH-1941,
   `src/ui-rest.mjs`): the head script `page-rest` sets the rest mark `data-rest` on the root after 60 seconds without a

@@ -6,6 +6,174 @@ Entries are written when a version is published, not by each change.
 
 ## Unreleased
 
+## [0.12.769] - 2026-12-24
+
+What you will notice compared with 0.12.722:
+
+- A build stopped by a usage limit or a restart of the computer can go on instead of starting over, with `hb run --resume`.
+- Good work lands with less waiting: hb can try a failed test alone before it stops a build, and can skip checks that have just passed.
+- A task can start as soon as the one it builds on is reviewed.
+- Tasks can be `small` or `large`. If a strong model builds for you, hb now takes `large` unless you say otherwise.
+- Mistakes in a task's text can show before you pay for the build, because hb can try a small change first.
+- One command accepts several finished tasks.
+- The pages of `hb ui` say in one line why a run stopped and what a task waits for, and the new Fun mode shows live what the agents are doing.
+- `hb brief` and `hb start`, which an agent in a chat reads first, are much shorter in a project with a long history.
+
+### Before you update
+
+- Update hb first, on every computer that works on the project: in your hb folder run `git fetch --tags` and then `git checkout 0.12.769`. **Until then, do not run `hb build`, `hb apply` or `hb upgrade` on that computer in a project that is already updated**: the hb of 0.12.722 takes it back to the older version without a warning.
+- Let a landing (putting finished work on the main branch) finish first. Other builds may go on: they finish on the version they started with, and a build that waits for your answer can be answered afterwards. Only a build that waits at a usage limit, has failed or was cut off by a restart of the computer cannot go on after the update. Once hb itself is updated, but before `hb upgrade`, continue it with `hb run --resume <run-id> --as <claimant>` (whoever claimed the task). Or give it up and build the task again afterwards: end a paused one with `hb run --cancel <run-id> --as <you>`, a cut-off one with `hb run --wait <run-id> --as <you>` and the command it prints; both save its work. A failed one needs no command.
+- `hb lane check` and the merge of a single task now stop a check after an hour, or after 15 times your `testBudget.suiteSeconds` if that is longer. If your whole test suite takes longer than that, first set `checkLimitSeconds` in `hornbook.json` (7200 is two hours).
+- Then update each project once, on one computer: run `hb upgrade --bump patch` in its main folder, look at the files hb puts into the next commit, then commit and push (to your private remote, if you have one) before new work. Archon, which runs the workflows, stays at 0.20.2. On your other computers, pull and run `hb sync`. To go back, run `hb rollback` on the computer where you updated, then the Git commands it prints under "Setup files to save", then commit and push; on your other computers, pull and run `hb sync` again.
+- **The size of your tasks can change.** hb now takes `large` when a model of the strongest class builds (`frontier`, such as `opus` or `gpt-6.2-sol`), otherwise `small`, which keeps [the limits you have now](docs/guide/task-size.md). To keep small tasks, run `hb task set taskSize small --as human:<name>` right after `hb upgrade`; the older version does not know this setting.
+- **If your project keeps its tasks on a private remote, a push to `origin` by name is now off**, unless you set a push address. Push your work and this update with `git push -u hb-private <branch>`, using your remote's name. To publish, the owner runs `git push "$(git remote get-url origin)" <commit>:refs/heads/<branch>` in Bash or PowerShell, then `git fetch origin`. [What hb sets, and how to undo it](docs/guide/origin-push.md).
+- Check your scripts. `hb task` commands now refuse unknown options and extra words: `hb task list READY` used to list every task; write `hb task list --status READY`. `hb task record` takes only `blocker`, `should` or `nit` as the severity of a finding. In the builds table of `hb runs report`, Question, Checks, Findings, Unfinished and Limit replace the column Task, and Not recorded comes last; `--json` keeps its old fields, adds new ones, and now counts builds of other computers too.
+- If you allowed your agents to run every `hb` command without asking, that now covers any command they put behind the new `hb slot`, which runs a command of your choice. To be asked before `hb slot` only, add `"Bash(hb slot *)"` under `permissions.ask` in the Claude Code settings file that holds `"Bash(hb *)"` or `"Bash(hb:*)"`; in Codex add `prefix_rule(pattern=["hb", "slot"], decision="prompt")` to your rules file and restart it.
+- The update hides `.hornbook/archive/`, where `hb clean --archive --yes` saves unfinished work, from Git. If you have committed such files, run `git rm -r --cached .hornbook/archive` and commit; commits already pushed still hold them.
+
+### Added
+
+**Setting up**
+
+- `hb build --dry-run` lists what setup would add, change and remove, how large it is and what goes into Git, before it writes to your project.
+- `hb guide <page>` or `hb guide <page>#<section>` prints a part of the guide, for example `hb guide models#subscription-reset`.
+- New in the guide: [cloud sessions and containers without an AI account](docs/guide/cloud-session.md), [clones with a short history](docs/guide/shallow-clone.md), [how many agents may work at once](docs/guide/agent-pool.md#choosing-the-numbers) and [rules only for the coordinating agent](docs/guide/customising.md#making-it-yours).
+- A project of texts can copy [a ready check](docs/guide/checks.md#a-link-check-for-texts) for links in Markdown pages that lead to a missing file. Run it once yourself first: until the broken links are repaired, no work can land.
+- If you build on a shared harness (a ready-made setup from a Git address or a folder), [Setup](docs/guide/ui-setup.md) in `hb ui` shows what each layer brings and changes. If you maintain one, `hb validate --domain` names the Hornbook version it was tested with and how much room it leaves for a project's own rules.
+
+**Writing and refining tasks**
+
+- Set the [size](docs/guide/task-size.md) with `hb task set taskSize large --as human:<name>`, or for one task with the line `taskSize: large` at the top of its card. The text of a large task may be twice as long as before. In the fast lane, the short route for small changes, it may change 20 source files (900 lines) and 40 test and guide files (1,800 lines), unless your own `fastLane` limits are stricter.
+- To change single limits, run for example `hb task set taskLimits '{"large":{"supportFiles":60}}' --as human:<name>` (60 test and guide files). It replaces earlier ones, so name all you want to keep. `hb brief` and Setup show the numbers in force.
+- The agent that refines a task may [try a small change](docs/guide/groom-trial.md) in a throwaway copy, within its usual number of steps; you cannot turn this off. A line that begins with `Trial:` in the task's notes says what came out, or why there was no trial.
+- A reviewer can write the [exact replacement](docs/guide/tasks.md#put-a-reviewers-exact-words-into-a-card) for a task's text, and `hb task findings <id> --subject task` prints the command that puts it in. If nothing else changed, no second check is needed; the product owner still approves.
+- `hb task edit <id> --file <changes.json>` changes only the parts of a card that the file names. Cards filed with `hb task new --batch` can depend on earlier ones in the file and share their roles.
+- `hb task claim <id> --on <first task> --as <claimant>` [starts a task early](docs/guide/early-start.md), on the reviewed work of the one task it still waits for. hb never lands it before that one.
+- Tasks that each add a [numbered file](docs/guide/numbered-files.md), such as a database migration or a chapter, can land in any order: hb gives a number that is too low the next free one, and an independent reviewer reads the change. Run `hb task set parallel.sequences '["migrations/"]' --as human:<name>` once, and in each task name only the folder, not the number.
+
+**Building and reviewing**
+
+- A build paused at a usage limit goes on with `hb run --resume <run-id> --as <claimant>` as soon as the account is free again, or ends with `hb run --cancel <run-id> --as <you>`. The same `--resume` command goes on with a build that a restart of the computer cut off; run it before `hb pump`, which would start that build anew. Do either before the next update of hb.
+- The reviewer [answers each criterion](docs/guide/acceptance-checks.md) that names no test file: met, not met or cannot tell from here. `hb acceptance <id>` shows the open answers first; an open answer does not stop a build.
+- `hb slot -- <command>` lets [a test run you start by hand](docs/guide/checks.md#hb-slot) wait its turn beside hb's checks; `hb slot --short -- <command>` is for a few named test files and does not wait for long checks.
+- Your own test command can list the tests it plans, so that a missing one is noticed, and leave slow tests far from the change to the landing. [Both are optional](docs/guide/checks.md#check-tiers).
+- A model of the strongest class can build from [a shorter text of the rules](docs/guide/models.md#lean-prompts-for-the-strongest-class): add `"leanPrompts": ["hornbook-task.implement"]` to `hornbook.json`, then run `hb upgrade --bump patch`. It is off until you do, and not meant for a project with its own `hb-testing` or `ponytail` skill. On a run's page the Steps table says under Instruction whether an AI step got the `short` or the `full` text.
+
+**Landing**
+
+- `hb task accept --batch <file>` accepts several finished tasks, each with its own statement; if hb refuses one, it records none. [How to write the file](docs/guide/accept-batch.md).
+- While a landing is checked, `hb lane status` shows the running command, the results so far and how long the check took last time. An interrupted `hb lane land` goes on when you run it again.
+- A landing that only [corrects documents](docs/guide/lane-reports.md) can run a few short checks instead of the whole test suite: name the documents and the checks in `checkTiers.reportOnly`. It works with `hb lane`, never twice in a row, and never for files with instructions for agents. It is off until you set it; an older hb refuses the setting, so update every computer first.
+- `hb cut`, which prepares a release of your project, takes the notes from your `CHANGELOG.md`, or lists the delivered tasks if the version has no entry, now also with a private remote.
+
+**The panel `hb ui`**
+
+- [**Fun mode**](docs/guide/ui-fun-mode.md), at the foot of the menu, fills the window and shows live which step each run on this computer is at, what has just failed, what waits for a person and how far a landing is. It shows how tasks flow from idea to done and which were finished on each day. **Play the last day** replays the last 24 hours in about 75 seconds, and **Find a task** finds a task by its number or a word of its title.
+
+**Measuring**
+
+- `hb runs recent` says [why a build stopped](docs/guide/runs.md#why-builds-stopped), for example `blocked (findings)`, and `hb runs report` counts these reasons for each version. Run `hb brief` first to fetch builds of other computers.
+
+**Computers and systems**
+
+- Where the tasks are on a private remote, somebody who has only the public repository can also run `hb start --as <host>:<name>`, and hb says [how to work as a guest](docs/guide/getting-started.md#working-as-a-guest-without-the-private-remote); `hb task` and the workflows do not run there.
+- Behind a company proxy, hb downloads its tools through `HTTPS_PROXY`.
+
+### Changed
+
+**Setting up**
+
+- The plan of `hb upgrade` and `hb apply` names only what really changes, with old and new limits. If your shared harness was built on another Hornbook version than your hb, `hb upgrade` and `hb doctor` say which of the two to update.
+- In a project with `"checks": "none"`, hb says early that finished work cannot land, and how to add a check.
+- `hb doctor` says how large your Git LFS files are, and warns when Git is older than 2.38, because `hb deliver` cannot land a task with it.
+
+**Writing and refining tasks**
+
+- `hb brief` names only the delegations that still matter and unfinished tasks delivered outside the workflows, and counts the rest; Setup shows every delegation.
+- `hb start` prints a coordinator's duties in full again, but in fewer words: in Hornbook's own project the first start of a new chat is about half as long. With the default setup it also names the planned AI models.
+- `/hb-handover` (in Codex `$hb-handover`) looks for unsaved files and unpushed commits in every working folder of the project.
+- Agents put small repairs that belong together into one task, and the coordinating agent tells you which gaps in your request it filled. An approval names the parts of a changed task that no independent reviewer has read; it still counts.
+
+**Building and reviewing**
+
+- When Claude's safety check flags a request, the step stops and says so; before, Claude Code could go on with an older model.
+- A lower thinking level on a task card makes only the build and its fixes cheaper; the review keeps the planned level.
+- A failed test that passes alone on the new code no longer stops a good build, unless the change added it; this needs checks that list the failed tests and a command for a single test. A check that was killed never counts as passed.
+- In a project with automated checks, a build that touches test code must show that a new test failed before the repair, or say why that does not apply, before a review is paid for.
+- A fault older than the change no longer holds it up, unless the change makes it worse.
+- `hb run --wait` and `hb brief` say since when a build waits for its turn to run checks, and which run of which project it waits for.
+
+**Landing**
+
+- A finished task that lands alone and unchanged does not repeat the full checks its build has just passed, if the main branch has not changed. In a project that sets `afterFix` checks, the build leaves the full checks to the landing, so they still run there.
+- hb now also joins different changes to one line of a JavaScript or JSON file, and imports added at the same place, and has the result rechecked. When hb merged a task that was already reviewed, the second review reads only the merge.
+- A landing leaves out a task whose branch would bring in reviewed code of another open task, and says which to land first.
+- `hb deliver` lands finished work also while the highest allowed number of builds is running, unless your project set `admission` to `declared`.
+- With `integration.commitEmails` set, a landing also stops when a commit message holds [a private address, a home folder or the computer's name](docs/guide/landing-privacy.md).
+
+**The panel `hb ui`**
+
+- Combined runs is now [Runs on all systems](docs/guide/ui-run-sources.md#read-the-page): choose All projects, then Workflows. It finds a task by its number and names each report that is missing or older than three minutes. It exists only when `HB_UI_SOURCES` names your reports.
+- The Overview lists finished tasks newest first, with the time each was finished, and counts runs that somebody cancelled with `hb run --cancel` apart from failures. With all projects, running work stands right below the table of projects.
+- Pages no longer wait for a new list of runs while the last one is at most two minutes old, and a page you leave open needs far less of the computer: it reads the list again only when something may have changed. On a phone every page but Fun mode names its project under the top row; tap the name for the list of projects.
+- Metrics keeps its last numbers when you restart `hb ui`, and says how old they are and how many of all runs they cover. A new line lists the builds that did not pass at first, by reason, each with a link to its run.
+- The page of a run that stopped says why in one plain sentence and links to a newer run of its task, if there is one; that of a finished build says what the reviewer decided and which files changed. Cancelled runs have a filter of their own under Workflows.
+- Every open task says in one line what comes next and, where hb knows it, who does it; the page of a finished one says when it landed and was accepted.
+- A task's page starts with its description; the files and pictures its runs made stand further down, and Blocks names the open tasks that wait for it. In a run's graph a finished step shows only its name, time and result; its model and effort stand under Steps.
+- Setup says in its first line whether anything needs repair; a list below names each thing, the step that repairs it, and whether a person or an agent does it.
+- A search in Documents lists pages first whose title holds your words, and Decisions stand newest first. Improvements are now grouped and filtered by result instead of by how far their tasks are.
+
+**Measuring**
+
+- `hb runs report` counts a build cancelled before anything failed as interrupted, not as failed.
+
+**Computers and systems**
+
+- Many commands do less work, which you notice most in a project with thousands of finished tasks.
+
+### Fixed
+
+**Setting up**
+
+- `hb upgrade` also works when a new version needs a newer Archon, and first checks your own workflows with it.
+- After `hb rollback`, hb names the Git commands that save the setup; before, an ordinary commit left out a folder, and nobody else could set up the project. If that happened to you, `hb sync` now takes the folder back from the project's history.
+- A new project gets its own main branch in its settings, also when that is not called `main`. When checks or a tool are missing, or a setup broke off, hb says what to do.
+- The guide's script that fetches only some Git LFS files stops at a line that matches no file, and handles square brackets. [If you copied it, copy it again](docs/guide/checks.md#git-lfs-content-in-run-worktrees).
+
+**Writing and refining tasks**
+
+- `hb task save` joins your edit with what others changed meanwhile, and refuses only when both changed the same part. Agents that write tasks at the same time on one computer take turns.
+- If a small task was approved without refinement, you can correct its files or roles and keep the approval.
+
+**Building and reviewing**
+
+- When the last checks of a finished build failed for a reason outside the work, such as an outage, `hb run --resume` or the next `hb deliver` goes on without building again.
+- `hb run --cancel` also works in containers and in the first moments of a run, where it can take half a minute. It ends a paused build whose background process is gone, saving its work first.
+- A Git setting that one run changes with `git config --global` no longer reaches runs that start later.
+
+**Landing**
+
+- When a check runs into its time limit, hb says so and names the setting `checkLimitSeconds`; before, it told you to split the batch or named no cause.
+- After a failed check, hb shows what failed and which steps help. Once a fault in the main branch is repaired there, `hb deliver` starts the landing afresh, or hb names the commands that do.
+- When a failed test in a landing has also passed on the same code, hb calls it unsteady and blames no task.
+- A merge that Git breaks off never empties a document.
+- `hb clean` and `hb uninstall --all` keep a run's working copy if another Git repository or a submodule inside it holds commits or a stash found nowhere else. With a private remote, hb removes the folders of finished landings by itself.
+
+**The panel `hb ui`**
+
+- A landing's page names the test file that failed, if your checks tell hb which one it was, and a merge hb refused reads as blocked. A run you cancelled with `hb run --cancel` reads as cancelled in every list of runs, on its own page, on the Overview and in Metrics. The Overview says in one plain sentence why an attempt failed, with the full message on a click, and on a phone a run's steps need no sideways scrolling.
+- Lists of runs show the title of each task. In Links a second click or touch anywhere on a task's card opens the task; until now only its number did. When tests run with `node --test` stopped a build, its page names the failing test, its file and the error. Metrics no longer says that nothing ran when it knows of runs whose records it cannot read on this computer; it says so and links to Workflows.
+
+**Measuring**
+
+- `hb runs recent` shows a refused landing as refused, with the reason, and a finished build stays passed after its work folder was removed.
+
+**Computers and systems**
+
+- On Windows, a landing no longer fails when another program has one of hb's files open for a moment, and the place of a killed check in the queue becomes free after half an hour.
+- Runs start in a container that does not name its user, and on Linux `hb uninstall --all --yes` finishes also after a workflow has run.
+- hb also recognises an agent that starts its commands through `flock` or `setsid`: it needs no second `hb start`, and the rules for agents apply to it.
+
 ## [0.12.722] - 2026-12-23
 
 What you will notice compared with 0.12.687, the last tagged version before this one. Changes between 0.12.471 and 0.12.687 are not listed.

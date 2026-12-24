@@ -7,6 +7,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { acquireHeavyCheck, ADMITTED_ENV, CUSTODY_ENV, groupGone, heavyCheckSettings, heavyWorkers, identityGone, loadAverage, machineSnapshot, processIdentity, WORKERS_ENV } from './heavy-checks.mjs';
 import { DETACHED, STOP_SIGNALS, endTree, psGroupMembers, whenReady } from './process-tree.mjs';
+import { quietPicture, stoodStill, stoodStillSeen } from './quiet-picture.mjs';
 import { reproductionFault } from './reproduction.mjs';
 import { isTestPath } from './test-changes.mjs';
 import { workspaceLfs } from './lfs-bytes.mjs';
@@ -211,6 +212,8 @@ let heavySlot = null;
 let groomLock = null;
 // setTimeout fires at once for a delay above this, so a longer limit is re-armed until its deadline (DH-166).
 const TIMER_MAX = 2 ** 31 - 1;
+// The end of a check's output its picture shows, both streams in the order they arrived (DH-2909).
+const RECENT_BYTES = 16384;
 const exited = (c) => c.exitCode !== null || c.signalCode !== null;
 // Resolves when the child has exited, or after ms, whichever comes first.
 const exitedWithin = (c, ms) => new Promise((resolve) => {
@@ -365,9 +368,11 @@ function runCheck(name, command, env, seconds, options = {}) {
     let ended = false;
     let timer;
     let deadline;
+    let quietTimer, quiet = null, spoke, recent = Buffer.alloc(0);
     let cancelReady = () => {};
     const take = (stream) => (d) => {
       parts[stream].push(d);
+      if (options.quiet) { spoke = performance.now(); recent = Buffer.concat([recent, d]).subarray(-RECENT_BYTES); }
       size[stream] += d.length;
       if (size[stream] > OUTPUT_CAP && !capped) { capped = stream; requireEnd(); }
     };
@@ -378,6 +383,7 @@ function runCheck(name, command, env, seconds, options = {}) {
       ended = true;
       cancelReady();
       clearTimeout(timer);
+      clearTimeout(quietTimer);
       // Keep supervising the group until its descendants have ended, including after the shell exits.
       await requireEnd();
       if (running === child) { running = null; runningEnd = null; }
@@ -388,9 +394,10 @@ function runCheck(name, command, env, seconds, options = {}) {
       child.stderr.destroy();
       let stderr = Buffer.concat(parts.stderr).toString('utf8');
       if (capped) stderr += `\nhb: ${capped} passed ${OUTPUT_CAP} bytes; the check was ended\n`;
-      if (timedOut) stderr += `\nhb: timed out after ${seconds} s; the check's process tree was ended\n`;
+      if (quiet) stderr += `\nhb: ${stoodStill(quiet)} (checkQuietSeconds); the check's process tree was ended\n`;
+      else if (timedOut) stderr += `\nhb: timed out after ${seconds} s; the check's process tree was ended\n`;
       if (error) stderr += `\n${error.message}\n`;
-      resolve({ status: timedOut || capped || error ? null : status, timedOut, stdout: Buffer.concat(parts.stdout).toString('utf8'), stderr, ...(supervisorWrites !== null && { writeBytes: supervisorWrites }), ...(error && { spawnError: typeof error.code === 'string' ? error.code : 'error' }) });
+      resolve({ status: timedOut || capped || error ? null : status, timedOut, ...(quiet && { quiet }), stdout: Buffer.concat(parts.stdout).toString('utf8'), stderr, ...(supervisorWrites !== null && { writeBytes: supervisorWrites }), ...(error && { spawnError: typeof error.code === 'string' ? error.code : 'error' }) });
     };
     // A check that has exited on its own is not ended; the exit event that follows the tree's end settles the result.
     const limit = async () => {
@@ -402,7 +409,28 @@ function runCheck(name, command, env, seconds, options = {}) {
     };
     // A monotonic clock: a step of the wall clock neither ends a check early nor extends its limit.
     const arm = () => { timer = setTimeout(() => (performance.now() < deadline ? arm() : limit()), Math.min(Math.max(deadline - performance.now(), 0), TIMER_MAX)); };
-    cancelReady = whenReady(readyFile, () => { if (ended) return; deadline = performance.now() + seconds * 1000; arm(); });
+    // DH-2909: a check that printed nothing for options.quiet seconds stands still: its picture is taken first, then it is
+    // ended as at the limit. Output that has arrived but was not read yet still counts, so the last look comes after a poll.
+    const silentFor = () => performance.now() - spoke;
+    const listen = () => { quietTimer = setTimeout(() => setImmediate(silence), Math.min(Math.max(options.quiet * 1000 - silentFor(), 0), TIMER_MAX)); };
+    const silence = async () => {
+      if (ended || ending) return;
+      if (silentFor() < options.quiet * 1000) return listen();
+      clearTimeout(timer);
+      // The supervisor that leads the group is hb's own.
+      const text = quietPicture({ ...(supervised ? { group: child.pid } : { root: child.pid }), seconds: options.quiet, output: () => recent });
+      // One more poll: a check that ended by itself while its picture was taken keeps its own result.
+      await new Promise(setImmediate);
+      if (ended) return;
+      if (!exited(child)) quiet = { seconds: options.quiet, text };
+      await limit();
+    };
+    cancelReady = whenReady(readyFile, () => {
+      if (ended) return;
+      deadline = performance.now() + seconds * 1000;
+      arm();
+      if (options.quiet) { spoke = performance.now(); listen(); }
+    });
     child.on('error', (e) => settle(null, e));
     let supervisorStatus = null;
     let supervisorWrites = null;
@@ -482,6 +510,12 @@ async function runRecorded(name, command, env, seconds, log, { exclusive = false
       fs.writeFileSync(log, text, { flag: 'wx' });
     }
   } else fs.writeFileSync(log, text);
+  // The picture lies beside the log; one that cannot be written leaves the record without its place.
+  if (res.quiet) {
+    let picture = `${log}.quiet.txt`;
+    try { fs.writeFileSync(picture, res.quiet.text); } catch (e) { console.error(`the picture of the silent check cannot be written: ${e.message}`); picture = null; }
+    res.quiet = { seconds: res.quiet.seconds, picture };
+  }
   return { res, durationMs, log, text };
 }
 
@@ -538,6 +572,14 @@ function checkLimit(budget) {
   const s = readJson(file).seconds;
   if (!on(s)) die(`${file}: seconds must be a positive number`);
   return s;
+}
+
+// The silent time of the named check in seconds, or null (DH-2909): the `quiet` build writes into check-limit.json where the
+// project sets checkQuietSeconds, one number for every check or a map of check names.
+function quietLimit(name) {
+  const file = `${SHARED}/check-limit.json`, quiet = fs.existsSync(file) ? readJson(file).quiet : null;
+  const s = quiet && typeof quiet === 'object' ? Object.hasOwn(quiet, name) && quiet[name] : quiet;
+  return on(s) ? s : null;
 }
 
 // Tier identity includes the whole contract, so a quick result cannot satisfy a full gate.
@@ -978,12 +1020,12 @@ async function groomBaseline(outDir) {
           : (process.env.PATH ?? '').split(path.delimiter).some((p) => executableFile(path.resolve(worktree, p, executable))));
         const slot = available ? await admitHeavyCheck(root, !!tiers, 'groom') : null;
         const load = slot ? loadAverage() : null;
-        const recorded = available ? await runRecorded('groom-' + log, command, process.env, seconds, path.join(dir, log), { cwd: worktree, slot }) : null;
+        const recorded = available ? await runRecorded('groom-' + log, command, process.env, seconds, path.join(dir, log), { cwd: worktree, slot, quiet: quietLimit(name) }) : null;
         const check = recorded ? recorded.res : { status: null, timedOut: false, stdout: '', stderr: 'cannot start ' + executable };
         const durationMs = recorded?.durationMs;
         if (shellCannotStart(check.status)) check.status = null;
         if (!available) fs.writeFileSync(path.join(dir, log), check.stdout + check.stderr);
-        result.checks.push({ name, exitCode: check.status, timedOut: check.timedOut, log, sha256: hash(path.join(dir, log)), ...(available && { durationMs, loadAverage: load }) });
+        result.checks.push({ name, exitCode: check.status, timedOut: check.timedOut, ...(check.quiet && { quiet: { ...check.quiet, picture: check.quiet.picture && path.basename(check.quiet.picture) } }), log, sha256: hash(path.join(dir, log)), ...(available && { durationMs, loadAverage: load }) });
       }
     } catch (e) { result.error = e.message; }
     finally {
@@ -1025,7 +1067,7 @@ async function groomBaseline(outDir) {
   const unavailable = result.error || result.checks.length !== Object.keys(result.contract.checks).length || result.checks.some((x) => x.exitCode == null || x.timedOut);
   const failures = result.checks.filter((x) => x.exitCode !== 0);
   if (unavailable || (repairs.length && (!repair || failures.length !== 1 || failures[0].name !== repair))) {
-    const evidence = failures.map((x) => `${x.name} at ${baseline}: ${path.join(dir, x.log)}`).join('; ');
+    const evidence = failures.map((x) => `${x.name} at ${baseline}${x.quiet ? ` ${stoodStillSeen(x.quiet, x.quiet.picture && path.join(dir, x.quiet.picture))}` : ''}: ${path.join(dir, x.log)}`).join('; ');
     die(`groom baseline blocked: ${result.error || evidence || 'check unavailable'}; evidence ${manifestFile}`);
   }
   for (const check of failures) console.error(`baseline warning: ${check.name} at ${baseline}: ${path.join(dir, check.log)}`);
@@ -1607,7 +1649,7 @@ async function checks(outDir, step = null, flag) {
     if (writesFile) fs.rmSync(writesFile, { force: true });
     const checkEnv = { ...env, ...(testFile && { HB_TEST_RESULTS: testFile }), ...(writesFile && { HB_TEST_WRITES: writesFile }) };
     if (writesFile) { delete checkEnv.HB_TEST_FILE; delete checkEnv.NODE_TEST_CONTEXT; }
-    const recorded = await runRecorded(name, command, checkEnv, seconds, path.join(outDir, 'check-' + name + '.log'), { slot, started: t, exclusive: true, stopAware: true });
+    const recorded = await runRecorded(name, command, checkEnv, seconds, path.join(outDir, 'check-' + name + '.log'), { slot, quiet: quietLimit(name), started: t, exclusive: true, stopAware: true });
     if (!recorded) return;
     const { res, durationMs, log, text } = recorded;
     // Read only the lines of the reporter the gate added; the last line for a path is the gate's own.
@@ -1632,7 +1674,7 @@ async function checks(outDir, step = null, flag) {
     // A slow result keeps the budget it was judged against, so a reused result prints the same lines.
     const slowWrites = writeFields.slowWriteFiles?.length > 0;
     if (slowCheck || slowFiles.length || slowWrites) r.testBudget = { suiteSeconds: budget.suiteSeconds ?? null, fileSeconds: budget.fileSeconds ?? null, ...(slowWrites && { fileWriteMB: writeBudget }) };
-    if (res.timedOut) Object.assign(r, { timedOut: true, reason: `timed out after ${seconds} s` });
+    if (res.timedOut) Object.assign(r, { timedOut: true, reason: res.quiet ? stoodStill(res.quiet) : `timed out after ${seconds} s`, ...(res.quiet && { quiet: res.quiet }) });
     if (testFile) {
       r.testResults = testFile;
       r.testEvidenceAvailable = testResults(testFile) !== null && !res.timedOut && res.status !== null;
@@ -1646,6 +1688,7 @@ async function checks(outDir, step = null, flag) {
     console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
     slow(r);
     if (res.status !== 0) console.log(text.replace(/^# hb-test-file .*\r?\n?/gm, '').slice(-2000));
+    if (res.quiet) console.log(stoodStillSeen(res.quiet));
     // The remaining checks would meet the same cause, and a rerun to classify the failure would too.
     if (stop) { blockedBy = { step, check: name, ...stop, head, tree, log }; break; }
   }
@@ -3742,10 +3785,10 @@ async function conflictChecks(outDir, c) {
       const testFile = tiers ? path.resolve(outDir, `conflict-test-results-${sha256(name).slice(0, 16)}.json`) : null;
       if (testFile) clearResults(testFile);
       const slot = await admitHeavyCheck(outDir, false, 'conflict');
-      const recorded = await runRecorded(name, command, { ...env, ...(testFile && { HB_TEST_RESULTS: testFile }) }, seconds, path.join(outDir, `conflict-check-${name}.log`), { slot, exclusive: true, stopAware: true });
+      const recorded = await runRecorded(name, command, { ...env, ...(testFile && { HB_TEST_RESULTS: testFile }) }, seconds, path.join(outDir, `conflict-check-${name}.log`), { slot, quiet: quietLimit(name), exclusive: true, stopAware: true });
       if (!recorded) return { reason: `check ${name} was stopped` };
       const { res, durationMs, log, text } = recorded;
-      const r = { name, command, exitCode: res.status, timedOut: !!res.timedOut, durationMs, log, head: gitOut('rev-parse', 'HEAD'), ...(testFile && { testResults: testFile }) };
+      const r = { name, command, exitCode: res.status, timedOut: !!res.timedOut, ...(res.quiet && { quiet: res.quiet }), durationMs, log, head: gitOut('rev-parse', 'HEAD'), ...(testFile && { testResults: testFile }) };
       results.push(r);
       console.log(`${res.status === 0 ? 'pass' : 'FAIL'} ${name} (${command})`);
       if (res.status !== 0) {
@@ -3771,7 +3814,7 @@ async function conflictChecks(outDir, c) {
           }
         }
         failed = {
-          reason: `check ${name} failed${res.timedOut ? ` (timed out after ${seconds} s)` : ''} on the merged tree; see ${path.basename(log)}${partial ? `; ${partial.reason}` : ''}`,
+          reason: `check ${name} failed${res.quiet ? ` (${stoodStillSeen(res.quiet, res.quiet.picture && path.basename(res.quiet.picture))})` : res.timedOut ? ` (timed out after ${seconds} s)` : ''} on the merged tree; see ${path.basename(log)}${partial ? `; ${partial.reason}` : ''}`,
           check: { name, command, log: path.basename(log) }, output: text.trimEnd().split('\n').slice(-40).join('\n'),
           repairable: res.status !== null && !res.timedOut, ...(ids?.length && { tests: ids }),
         };

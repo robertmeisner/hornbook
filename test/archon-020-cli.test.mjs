@@ -169,7 +169,7 @@ test('a checkout the engine keeps refusing is refused after the second ask', asy
   assert.equal(code, 2);
   assert.equal(output.match(/Archon refused: registration_refused/g)?.length, 1, output);
   assert.equal(asked(), 2);
-  assert.deepEqual(commands(), []);
+  assert.equal(fs.readFileSync(log, 'utf8'), '', 'no run was started');
 });
 test('a refused start of the run itself is asked once', async t => {
   t.after(() => fs.unlinkSync(path.join(TEST_TMP, 'refuse')));

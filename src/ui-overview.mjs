@@ -177,7 +177,7 @@ function passedOnly(text) {
   return lines.every(line => /^\s*✔/.test(line)) && !/[✖✗]|\bFAIL\b/.test(text);
 }
 
-// DH-1935: the cause the run recorded, not the final gate's summary: a first problem that is no gate summary (hb puts
+// DH-1935: the cause the run recorded, not the final gate's summary; for a merge hb refused, its own reason (DH-2743): a first problem that is no gate summary (hb puts
 // provider refusals and conflict hand-offs first), the outside stop, the failed check, the Step column's own error, a
 // later problem, the coordinator item, the gate summary; a cancelled run says so.
 const GATE_SUMMARY = /^gate \S+ is \S+$/;
@@ -186,6 +186,7 @@ function attemptReason(record, row, step, dir, cancelledBy) {
   const told = (x) => (typeof x === 'string' && x.trim() ? x.trim() : null);
   const cause = told(row.cause) ?? told(record?.cause), signal = told(row.signal) ?? told(record?.signal), by = told(row.by);
   if (cancelledBy) return { text: cause || signal || 'hb run --cancel' };
+  if (row.refusal) return { text: row.refusal.reason };
   const outside = row.verdict === 'interrupted' && (cause || signal || by)
     ? `stopped from outside${signal ? ` (${signal})` : ''}${cause ? `: ${cause}` : ''}${by ? `, recorded by ${by}` : ''}` : null;
   const check = firstText(record?.failedChecks?.filter?.((x) => !/evidence unavailable/.test(x)));

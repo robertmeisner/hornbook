@@ -14,7 +14,9 @@ import { badge, byStage, dateText, escapeHtml as esc, howLink, problems, taskLin
 import { duration } from './ui-flow.mjs';
 import { landingHref } from './ui-landing.mjs';
 import { laneConflicts } from './lane.mjs';
-import { runHref } from './ui-workflows.mjs';
+import { refusedMerges } from './ui-merge-refusal.mjs';
+import { runRecordReader } from './runs.mjs';
+import { recordedRow, runHref } from './ui-workflows.mjs';
 
 // DH-1371: below 760 px one stage at a time: a stage chip marks itself current and its column `shown`, with no jump.
 // DH-1480: the board, marked `picked`, opens with its start stage so marked (boardView). DH-1750: on a wider window a
@@ -140,13 +142,16 @@ const FILES_SHOWN = 2;
 
 // DH-2276: a VERIFY card's landing mark, from the newest recorded conflict of its task (laneConflicts) or none: "in
 // conflict" with how long ago a landing left the task out (the exact UTC time on hover) and the files, those past
-// FILES_SHOWN folded; else "ready to land".
-export function landMark(conflict, now) {
+// FILES_SHOWN folded; else, for a merge a check refused (refusedMerges), that it was not merged, linked to the run, with
+// the check and how long ago (DH-2743); else "ready to land".
+export function landMark(project, conflict, refused, now) {
+  const since = (at) => { const ago = age(at, now); return ago ? ` <time datetime="${esc(at)}" title="${esc(dateText(at))} UTC">${ago} ago</time>` : ''; };
+  if (!conflict && refused) return `<div class="card-land refused"><span><a class="card-held" href="${runHref(project, refused.run)}">not merged</a> · ${esc(refused.text)}${since(refused.at)}</span></div>`;
   if (!conflict) return '<div class="card-land ready">ready to land</div>';
   const code = (list) => list.map((f) => `<code>${esc(f)}</code>`).join(' ');
   const { files = [], at } = conflict;
-  const ago = age(at, now);
-  const when = ago ? ` · left out <time datetime="${esc(at)}" title="${esc(dateText(at))} UTC">${ago} ago</time>` : '';
+  const ago = since(at);
+  const when = ago ? ` · left out${ago}` : '';
   const rest = files.length > FILES_SHOWN ? `<details class="fold"><summary>${files.length - FILES_SHOWN} more ${files.length - FILES_SHOWN === 1 ? 'file' : 'files'}</summary>${code(files.slice(FILES_SHOWN))}</details>` : '';
   return `<div class="card-land conflict"><span><span class="card-held">in conflict</span>${when}</span>${files.length ? `<span>on ${code(files.slice(0, FILES_SHOWN))}</span>` : ''}${rest}</div>`;
 }
@@ -172,8 +177,8 @@ export const allDoneLink = (href, total) => `<li class="stage-more"><a class="st
 // default its stable address (DH-1441); loading: the page's start report still runs, so one loading line stands in place of
 // the Needs you and With agents columns (DH-1578); live: each task's run in progress (runsByTask), shown on its cards;
 // lane: the open landing (laneState), whose tasks join live's in the Running now column (DH-1982) and whose steps carry
-// no landing mark on their VERIFY cards (DH-2276).
-export function boardView(project, { read, now, dates, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false, live = new Map(), lane = null, media }) {
+// no landing mark on their VERIFY cards (DH-2276); journal: the run journal (readJournal), for the merges hb refused.
+export function boardView(project, { read, now, dates, allDone = false, selected = null, allHref = `/p/${encodeURIComponent(project.key)}/tasks?done=all`, href = null, loading = false, live = new Map(), lane = null, media, journal = null }) {
   const link = (id) => (href ? `<a class="task-link" href="${esc(href(id))}">${esc(id)}</a>` : taskLink(project.key, id)) + mediaIcons(media?.get(id)?.kinds);
   const tasks = read(listArgs(project)).tasks ?? [];
   let created = new Map();
@@ -184,12 +189,14 @@ export function boardView(project, { read, now, dates, allDone = false, selected
   const steps = new Set((lane?.steps ?? []).map((s) => s?.task));
   const waits = (t) => t.stage === 'VERIFY' && !steps.has(t.id) && !t.children?.length;
   const conflicts = tasks.some(waits) ? conflictsOf(project, now) : new Map();
+  const readRecord = runRecordReader(project.dir);
+  const refused = journal && tasks.some(waits) ? refusedMerges(journal, (v) => recordedRow(v, journal, readRecord).task) : new Map();
   const card = (t) => {
     const when = age(created.get(t.id), now);
     // DH-1840: a claimant shows only when it is unusual: not the task's own coordinator, and not on a finished task.
     const tag = t.claimant && t.claimant !== t.coordinator && t.stage !== 'DONE' ? `claimed by ${t.claimant}` : t.condition;
     const on = t.id === selected;
-    return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`${t.stage}:${t.id}`)}"><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${liveLine(project, live.get(t.id), now)}${waits(t) ? landMark(conflicts.get(t.id), now) : ''}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
+    return `<li class="stage-card${on ? ' selected' : ''}"${on ? ' aria-current="page"' : ''} data-key="${esc(`${t.stage}:${t.id}`)}"><div class="stage-card-head">${link(t.id)}${when ? `<span class="age">${when}</span>` : ''}</div><span class="card-title">${esc(t.title ?? '')}</span>${liveLine(project, live.get(t.id), now)}${waits(t) ? landMark(project, conflicts.get(t.id), refused.get(t.id), now) : ''}${tag ? `<span class="card-tag">${esc(tag)}</span>` : ''}</li>`;
   };
   // DH-1480, DH-1750: a narrow window starts on the selected task's stage, else on urgent work: Needs you when it holds
   // an item, else Running now (DH-1982), else With agents when that does, else VERIFY when it holds a task, else the

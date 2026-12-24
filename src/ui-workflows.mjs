@@ -35,6 +35,7 @@ import { launchedText, runArtifactsOf } from './archon.mjs';
 import { hashFile, sha256 } from './util.mjs';
 import { variantFile, variantText } from './provider-profiles.mjs';
 import { currentWorkflow } from './names.mjs';
+import { withMergeRefusal } from './ui-merge-refusal.mjs';
 import { percent, tokens as tokenCount } from './ui-numbers.mjs';
 import { FLOW_STYLE, SCRIPT, duration, money, renderFlow, renderPlan, renderStepCard, renderStepPanel, renderTimeBlock, stateIcon } from './ui-flow.mjs';
 
@@ -81,7 +82,8 @@ export function readJournal(dir) {
     if (row.verdict) latest.set(`${row.run}#${row.attempt ?? 0}`, row);
     else if (row.launch && !out.launches.has(row.run)) out.launches.set(row.run, row);
   }
-  out.verdicts = [...latest.values()].sort((a, b) => (stamp(b.at) ?? -Infinity) - (stamp(a.at) ?? -Infinity));
+  out.verdicts = [...latest.values()].sort((a, b) => (stamp(b.at) ?? -Infinity) - (stamp(a.at) ?? -Infinity))
+    .map((row) => withMergeRefusal(dir, row, out.launches.get(row.run)));
   return out;
 }
 
@@ -100,6 +102,7 @@ export function recordedRow(row, journal, readRecord) {
     task: journal.launches.get(row.run)?.task ?? record?.provenance?.criteriaSnapshot?.id ?? String(record?.provenance?.task ?? '').match(/^(?:Backlog task )?([A-Za-z][A-Za-z0-9]*-\d+)\b/)?.[1] ?? null,
     durationMs: start !== null && end !== null && end >= start ? end - start : null,
     usd: cost ?? null, tokens: tokens ?? null, record, recordStatus: found.status, artifacts: typeof row.artifacts === 'string' ? row.artifacts : null,
+    refusal: row.refusal ?? null,
   };
 }
 
@@ -948,7 +951,7 @@ function outcomeBlock(project, ctx, { id, first, found, inProgress, run, sources
   const pause = paused ? `<p class="outcome-paused">Paused since ${at(stamp(quota?.waitingSince) ?? waiting?.startedAt ?? stamp(first?.at))}, waiting for ${what ? esc(what) : dash('the run records nothing it waits for')}</p>` : '';
   const node = nodes.find((n) => n.state === 'failed') ?? nodes.find((n) => n.state === 'stopped');
   const stop = stopped || (paused && !quota) ? runStop(sources, node ? `${node.state} at ${node.id}: ${node.reason}` : null) : null;
-  const facts = [stopped && ['Why it stopped', stop.why ?? dash('the run records no reason')], stop && (stopped || stop.next) && ['What next', stop.next ?? dash('the run records no next step')]].filter(Boolean);
+  const facts = [stopped && ['Why it stopped', first?.refusal ? esc(first.refusal.reason) : stop.why ?? dash('the run records no reason')], stop && (stopped || stop.next) && ['What next', stop.next ?? dash('the run records no next step')]].filter(Boolean);
   return `<section class="run-outcome-box${stopped ? ' stopped' : ''}" id="outcome" aria-label="Run">
 <p class="run-summary">${runSummary(project, { workflow: heading, task, id, going, summary })}</p>${live ? stepsBar(summary) : ''}
 <p class="lead">${word(lead)}.</p>${live ? usualLine(ctx.now - start, usual?.durationMs) : ''}${pause}${facts.length ? `<dl class="outcome-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}

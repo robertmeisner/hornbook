@@ -4,7 +4,8 @@ import path from 'node:path';
 import { builderRoot } from './identity.mjs';
 import { proxyFetch, requestFailure } from './proxy.mjs';
 import { exists, run, sha256, storeDir, treeHash, walk } from './util.mjs';
-import { withLongPaths } from './git-longpaths.mjs';
+import { withConfigEntry, withLongPaths } from './git-longpaths.mjs';
+import { remoteGitEnv } from '../components/backlog/lib/remotes.mjs';
 
 export const repoUrl = (s) => s.url ?? `https://github.com/${s.repo}`;
 export const EXACT = /^\d+\.\d+\.\d+$/;
@@ -145,21 +146,33 @@ export function pinRemote(id, source) {
   return { tag: null, version: commit.slice(0, 12), commit };
 }
 
-export const snapshotDir = (commit) => path.join(storeDir(), 'cache', 'git', commit);
+// With `paths` it is the smaller copy that holds only those paths of the commit. Its own folder name and marker keep every
+// hb, an older release too, from reading it as the whole commit.
+export const snapshotDir = (commit, paths) => path.join(storeDir(), 'cache', 'git', paths ? `${commit}-part-${sha256(JSON.stringify([...paths].sort())).slice(0, 12)}` : commit);
+const markerIn = (dir, paths) => path.join(dir, paths ? '.hb-part' : '.hb-complete');
 // The marker snapshotGit writes last, only once the checked-out files match the commit: a folder without it is a partial
 // snapshot an offline load must refuse. A marker an earlier release wrote is trusted as it is.
-export const snapshotComplete = (commit) => exists(path.join(snapshotDir(commit), '.hb-complete'));
+export const snapshotComplete = (commit, paths) => exists(markerIn(snapshotDir(commit, paths), paths));
+// The finished copy in the store that holds these paths, the whole commit first, or null.
+export function storedSnapshot(commit, paths) {
+  if (snapshotComplete(commit)) return snapshotDir(commit);
+  return paths && snapshotComplete(commit, paths) ? snapshotDir(commit, paths) : null;
+}
 
-// The tracked paths of the checkout in dir that are missing or differ from the commit (DH-1709): Git on Windows can skip
-// a path that is too long and still exit 0. Gitlinks (mode 160000) have no files; lstat keeps a committed link unfollowed.
-function snapshotGaps(dir, commit, env) {
+// The commit's tracked files and links, as { mode, file }.
+const trackedFiles = (dir, commit, env) => run('git', ['ls-tree', '-r', '-z', commit], { cwd: dir, env }).stdout.split('\0')
+  .filter((entry) => entry.includes('\t')).map((entry) => ({ mode: entry.slice(0, 6), file: entry.slice(entry.indexOf('\t') + 1) }));
+const atOrBelow = (file, paths) => paths.some((p) => file === p || file.startsWith(`${p}/`));
+
+// The tracked paths of the checkout in dir, or those at or below `paths`, that are missing or differ from the commit
+// (DH-1709): Git on Windows can skip a path that is too long and still exit 0. Gitlinks (mode 160000) have no files; lstat
+// keeps a committed link unfollowed.
+function snapshotGaps(dir, commit, env, paths) {
   const gaps = new Set();
   const status = run('git', ['-c', 'core.autocrlf=false', 'status', '--porcelain', '-z', '--untracked-files=no'], { cwd: dir, env }).stdout;
   for (const entry of status.split('\0')) if (entry.length > 3) gaps.add(entry.slice(3));
-  for (const entry of run('git', ['ls-tree', '-r', '-z', commit], { cwd: dir, env }).stdout.split('\0')) {
-    const tab = entry.indexOf('\t');
-    if (tab < 0 || entry.startsWith('160000 ')) continue;
-    const file = entry.slice(tab + 1);
+  for (const { mode, file } of trackedFiles(dir, commit, env)) {
+    if (mode === '160000' || (paths && !atOrBelow(file, paths))) continue;
     try { fs.lstatSync(path.join(dir, file)); } catch { gaps.add(file); }
   }
   return [...gaps].sort();
@@ -167,11 +180,11 @@ function snapshotGaps(dir, commit, env) {
 
 // Keep a nonempty partial at a stable destination. A second caller that saw the same partial
 // cannot rename a later winner over it, even if the first caller stopped just after the move.
-function retirePartial(dir, commit) {
+function retirePartial(dir, marker) {
   try {
     const stat = fs.lstatSync(dir, { bigint: true });
     const files = fs.readdirSync(dir);
-    if (files.includes('.hb-complete') || snapshotComplete(commit)) return;
+    if (files.includes(path.basename(marker)) || exists(marker)) return;
     if (!files.length) fs.rmdirSync(dir);
     else fs.renameSync(dir, `${dir}.partial-${stat.ino}`);
   } catch (error) {
@@ -179,29 +192,48 @@ function retirePartial(dir, commit) {
   }
 }
 
-export function snapshotGit(source, commit) {
+// The folder of a finished copy of the commit. `paths` (files and folders, relative to the repository root) asks for no more
+// than those: a stored copy that holds them is used, else only they are downloaded, and when that fails the whole commit
+// comes as without them, with one line that says why. A folder on this computer has no download to make smaller.
+export function snapshotGit(source, commit, paths) {
   if (!COMMIT.test(commit ?? '')) throw new Error('the snapshot commit is not 40 lowercase hex characters; refusing to write or remove a snapshot folder from it');
-  const dir = snapshotDir(commit);
-  if (snapshotComplete(commit)) return dir;
-  fs.mkdirSync(path.dirname(dir), { recursive: true });
-  let scratch = fs.mkdtempSync(`${dir}-`);
+  const stored = storedSnapshot(commit, paths);
+  if (stored) return stored;
+  if (paths && !ABSOLUTE_PATH.test(repoUrl(source))) {
+    try {
+      return publishSnapshot(commit, paths, (dir) => checkoutPart(source, commit, dir, paths));
+    } catch (error) {
+      console.error(`hb: ${repoUrl(source)}: the needed files alone could not be downloaded (${error.message.trim().replace(/\s+/g, ' ')}); downloading the whole repository`);
+    }
+  }
+  return publishSnapshot(commit, undefined, (dir) => checkoutSnapshot(source, commit, dir));
+}
+
+// `fill` writes a checked copy into a scratch folder and returns the paths it holds, undefined for the whole commit.
+function publishSnapshot(commit, paths, fill) {
+  fs.mkdirSync(path.dirname(snapshotDir(commit)), { recursive: true });
+  let scratch = fs.mkdtempSync(`${snapshotDir(commit)}-`);
   try {
-    checkoutSnapshot(source, commit, scratch);
-    retirePartial(dir, commit);
+    const held = fill(scratch);
+    const dir = snapshotDir(commit, held);
+    fs.rmSync(path.join(scratch, '.git'), { recursive: true, force: true });
+    fs.writeFileSync(markerIn(scratch, held), '');
+    retirePartial(dir, markerIn(dir, held));
     // A marked directory is nonempty, so rename cannot replace a concurrent winner.
-    if (!snapshotComplete(commit)) {
+    if (!snapshotComplete(commit, held)) {
       fs.renameSync(scratch, dir);
       scratch = null;
     }
+    return dir;
   } catch (error) {
-    if (!snapshotComplete(commit)) throw error;
+    const winner = storedSnapshot(commit, paths);
+    if (!winner) throw error;
+    return winner;
   } finally {
     if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
   }
-  return dir;
 }
 
-// Line endings stay as committed so shell hooks keep working.
 function checkoutSnapshot(source, commit, dir) {
   const url = repoUrl(source);
   // On Windows core.longpaths=true for these Git processes only, as runs get it (DH-1551); no config file is written.
@@ -217,14 +249,44 @@ function checkoutSnapshot(source, commit, dir) {
       throw new Error(`${url} does not hold the pinned commit ${commit}; its history may have been replaced. First ask its maintainers why; to take another version, ${next}`);
     }
   }
+  checkoutFiles(dir, commit, env);
+}
+
+// Fetches the commit without its files, then lets the checkout download the files at or below `paths`. The attributes files
+// in the folders above them come along, because they set line endings. Returns what the copy holds: `paths`, or undefined.
+function checkoutPart(source, commit, dir, paths) {
+  const url = repoUrl(source);
+  const local = withLongPaths(process.env);
+  run('git', ['init', '-q'], { cwd: dir, env: local });
+  // The checkout downloads too, so it gets the environment of a fetch. Background upkeep would write into .git while it is removed.
+  const env = withConfigEntry(remoteGitEnv(['fetch'], local, dir), 'maintenance.auto', 'false');
+  // The checkout asks the remote by its name, so a bare URL is not enough.
+  run('git', ['remote', 'add', 'origin', url], { cwd: dir, env });
+  run('git', ['fetch', '-q', '--depth', '1', '--no-tags', '--filter=blob:none', 'origin', commit], { cwd: dir, env });
+  // A server that ignores the filter has sent every file; Git's own warning about it can be translated.
+  if (!/^\?/m.test(run('git', ['rev-list', '--objects', '--missing=print', commit], { cwd: dir, env }).stdout)) {
+    checkoutFiles(dir, commit, env);
+    console.error(`hb: ${url}: its server has no partial downloads (uploadpack.allowFilter), so it sent the whole repository`);
+    return undefined;
+  }
+  const link = trackedFiles(dir, commit, env).find(({ mode, file }) => mode === '120000' && paths.some((p) => atOrBelow(p, [file])));
+  if (link) throw new Error(`${link.file} is a symbolic link`);
+  const above = paths.flatMap((p) => p.split('/').map((_, i, parts) => [...parts.slice(0, i), '.gitattributes'].join('/')));
+  const wanted = [...new Set([...paths, ...above])];
+  fs.mkdirSync(path.join(dir, '.git/info'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.git/info/sparse-checkout'), wanted.map((p) => `/${p.replace(/[\\*?[ ]/g, '\\$&')}\n`).join(''));
+  checkoutFiles(dir, commit, withConfigEntry(withConfigEntry(env, 'core.sparseCheckout', 'true'), 'core.sparseCheckoutCone', 'false'), wanted);
+  return paths;
+}
+
+// Line endings stay as committed so shell hooks keep working.
+function checkoutFiles(dir, commit, env, paths) {
   const checkout = run('git', ['-c', 'core.autocrlf=false', 'checkout', '-q', commit], { cwd: dir, env });
-  const gaps = snapshotGaps(dir, commit, env);
+  const gaps = snapshotGaps(dir, commit, env, paths);
   if (gaps.length) {
     const said = checkout.stderr.trim().slice(-800) || 'nothing';
     throw new Error(`snapshot of ${commit} is incomplete: ${gaps.length} files missing or changed (${gaps.slice(0, 5).join(', ')}${gaps.length > 5 ? ', ...' : ''}); git said: ${said}`);
   }
-  fs.rmSync(path.join(dir, '.git'), { recursive: true, force: true });
-  fs.writeFileSync(path.join(dir, '.hb-complete'), '');
 }
 
 const SKIP = new Set(['.git', 'node_modules', '.hb-complete']);

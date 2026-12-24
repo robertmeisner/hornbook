@@ -47,7 +47,6 @@ const allowances = {
   'docs/testing.md': [
     /(?<=^- \*\*test\/test-root\.mjs\*\* .*?In every other case, and always on Windows and macOS, the root is on disk, )`~\/\.dev-harness\/test-tmp`\./,
     /(?<=^- \*\*test\/test-root\.mjs\*\* .*?)The disk root sits inside `~\/\.dev-harness`,/,
-    /^- \*\*The count:\*\* each `npm test` run keeps an entry in the `running-suites` folder under the test root \(`HB_TEST_TMP`, else `\/dev\/shm\/hb-test-tmp-<uid>` on Linux where that is safe, else `~\/\.dev-harness\/test-tmp`; see Helpers\)\./,
     /(?<=^- \*\*Where dumps go\.\*\* .*?the helper uses `stall-dumps` under the test root \(`\/dev\/shm\/hb-test-tmp-<uid>\/stall-dumps` on Linux where that is safe, else )`~\/\.dev-harness\/test-tmp\/stall-dumps`, see Helpers\)/,
     /(?<=^Measured with DH-68, .*?Defender exclusion of )`~\/\.dev-harness`/,
   ],

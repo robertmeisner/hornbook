@@ -492,7 +492,7 @@ test('--changed selects each reviewed reader from its input alone (DH-1070)', ()
     ['components/workflows/hornbook-groom/hornbook-groom.yaml', 'check-tiers groom-baseline groom-facts hb-archon'],
     ['components/policy/policy.md', 'dh-776-node-policy'],
     ...['bin/hb', 'bin/hb-main', 'bin/hb-project', 'bin/hb-gates', 'src/help-text', 'src/agent-session']
-      .map(file => [`${file}.mjs`, `delivery-entry dh-455-cli-identity hb-help-light${file.startsWith('bin/') ? ' store' : ''}`]),
+      .map(file => [`${file}.mjs`, `command-help dh-455-cli-identity hb-help-light${file.startsWith('bin/') ? ' store' : ''}`]),
     ['src/identity.mjs', 'hb-help-light'],
     ['src/dashboard-status.mjs', 'hb-help-light'],
     ['test/fixtures/hb-help-light.json', 'hb-help-light'],

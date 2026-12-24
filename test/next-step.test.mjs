@@ -1,5 +1,5 @@
 // The next step a command prints, by task stage and the role of the actor who ran it (lib/next-step.mjs), and the
-// commands that print it: the start screen, the writes of hb task, and hb help for every command.
+// commands that print it: the start screen and the writes of hb task.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -7,8 +7,6 @@ import path from 'node:path';
 import test from 'node:test';
 import { ADMISSION, APART, COMBINE, DEFAULT, NAMES, OWNER_QUESTION, RECORDING, nextStep } from '../components/backlog/lib/next-step.mjs';
 import { NO_START, OLDER_RELEASE, POINTER_LINES, brief, briefText } from '../src/brief.mjs';
-import { usageBlock } from '../src/guide.mjs';
-import { EXAMPLE, HELP, WAKE_HELP } from '../src/help-text.mjs';
 import { treeHash } from '../src/util.mjs';
 import { flowOf, flowText } from '../src/report.mjs';
 import { advance, fixtures, git, makeProject, makeReady, refine, run, setup, snapshot, stageOf, task, taskPath, writeJsonFile } from './backlog-helpers.mjs';
@@ -675,52 +673,4 @@ test('hb start in a folder with no harness prints the setup route', () => {
   assert.match(res.stdout, /^no harness yet\n {2}first ask the person whether this project uses the hb shared on this machine \(one update moves every project to a new hb\) or keeps its own \(.*; it changes only when this project updates it\), and install nothing before the answer; then run hb init .*, then hb apply --as <host>:<name>\n/);
   // The import writes people into roles, so the person runs it as themselves.
   assert.match(res.stdout, /the person then imports a Markdown task list one time, as themselves, .*\(an agent shows them the line\): hb task migrate .* --as human:<name>\n/);
-});
-
-test('hb help <command> prints the usage and one example of every command, and hb help task <command> one backlog command', () => {
-  const hb = (...args) => spawnSync(process.execPath, [HB, ...args], { cwd: TEST_TMP, encoding: 'utf8', windowsHide: true });
-  const usage = usageBlock(fs.readFileSync(HB, 'utf8'));
-  const commands = new Set(Array.from(usage.matchAll(/^  ([a-z][a-z0-9-]*)(?=[,\s]|$)/gm), m => m[1]));
-  for (const name of ['start', 'help', 'bench', 'bench-replay', 'run', 'lane']) assert.ok(commands.has(name), name);
-
-  // One branch of bin/hb.mjs prints every command's help from these two lists, so the lists are checked here and hb starts
-  // only for the commands whose own text is checked below.
-  assert.deepEqual(Object.keys(HELP).sort(), [...commands].sort());
-  assert.deepEqual(Object.keys(EXAMPLE).sort(), [...commands].sort());
-  for (const command of commands) {
-    assert.equal(/^hb (\S+)/.exec(HELP[command])?.[1], command);
-    assert.match(EXAMPLE[command], /^hb [^\n]*$/, command);
-  }
-  const help = new Map();
-  for (const command of ['run', 'lane', 'events']) {
-    const res = hb('help', command);
-    assert.equal(res.status, 0, command);
-    assert.ok(res.stdout.startsWith(`usage: ${HELP[command]}\n`), res.stdout);
-    assert.ok(res.stdout.endsWith(`\nexample: ${EXAMPLE[command]}\n`), res.stdout);
-    help.set(command, res.stdout);
-  }
-  assert.ok(help.get('events').includes(WAKE_HELP));
-  // What only the usage text held: the integration, adjudication and recheck forms of run, and who may run them.
-  const runHelp = help.get('run');
-  assert.match(runHelp, /^  run hornbook-adjudicate --task ID \[--subject task\|code\] --as host:name\r?$/m);
-  assert.match(runHelp, /^  run hornbook-recheck --task ID --subject task\|code \[--head SHA\] --as host:name\r?$/m);
-  for (const s of [
-    'hornbook-integrate --task ID',
-    'run hornbook-adjudicate --task ID [--subject task|code] --as host:name',
-    'run hornbook-recheck --task ID --subject task|code [--head SHA] --as host:name',
-    '--recover-launch',
-    '--reconcile | --close',
-    "Only the\n    task's coordinator or PO may launch and finish it",
-  ]) assert.ok(runHelp.includes(s), s);
-  assert.match(help.get('lane'), /Only the coordinator or PO of every task may land/);
-  const { project } = fixtures.ready();
-  const claim = spawnSync(process.execPath, [HB, 'help', 'task', 'claim', '--project', project], { encoding: 'utf8', windowsHide: true });
-  assert.equal(claim.status, 0, claim.stderr);
-  assert.match(claim.stdout, /^usage: hb task <command>\n {2}claim <id> \|[^\n]*\nexample: hb task claim APP-3 --as codex:worker-1\n/);
-  const save = spawnSync(process.execPath, [HB, 'help', 'task', 'save', '--project', project], { encoding: 'utf8', windowsHide: true });
-  assert.equal(save.status, 0, save.stderr);
-  assert.match(save.stdout, /Open Questions and Implementation Notes are edited and saved without a new task version/);
-  const all = run(project, ['help']);
-  assert.equal(all.status, 0);
-  assert.match(all.stdout, /^usage: task\.mjs/);
 });

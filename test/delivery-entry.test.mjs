@@ -1824,25 +1824,6 @@ test('the CLI reports an already complete task successfully without admission', 
   }
 });
 
-test('the CLI exposes admission only for delivery', () => {
-  const cli = fileURLToPath(new URL('../bin/hb.mjs', import.meta.url));
-  const usage = spawnSync(process.execPath, [cli], { encoding: 'utf8', windowsHide: true });
-  assert.equal(usage.status, 0, usage.stderr);
-  assert.match(usage.stdout, /--admission/);
-  assert.match(usage.stdout, /Admission defaults to auto below parallel\.max/);
-  assert.match(usage.stdout, /hb task set admission declared/);
-  const help = spawnSync(process.execPath, [cli, 'help', 'deliver'], { encoding: 'utf8', windowsHide: true });
-  assert.match(help.stdout, /admission defaults to auto below parallel\.max/);
-  assert.match(help.stdout, /hb task set admission declared/);
-  const other = spawnSync(process.execPath, [cli, 'version', '--admission', 'basis'], { encoding: 'utf8', windowsHide: true });
-  assert.equal(other.status, 1);
-  assert.match(other.stderr, /--admission applies only to hb deliver/);
-  assert.match(usage.stdout, /deliver <task> --as host:name \[--admission text\] \[--digest sha256\] \[--profile <id>\]/);
-  const digest = spawnSync(process.execPath, [cli, 'version', '--digest', 'a'.repeat(64)], { encoding: 'utf8', windowsHide: true });
-  assert.equal(digest.status, 1);
-  assert.match(digest.stderr, /--digest applies only to hb deliver and hb run --check/);
-});
-
 test('the CLI hands --digest to hb deliver, which confirms nothing when no finding is open', () => {
   const f = cliDeliveryProject();
   const result = runCli(f, ['deliver', 'DH-1', '--as', 'codex:worker', '--digest', 'a'.repeat(64)]);
@@ -3995,7 +3976,7 @@ test('delivery profile selection refusal: a profile the active release does not 
   }
 });
 
-test('delivery profile selection refusal: a release that cannot select at runtime refuses an explicit profile, and the CLI names the options it takes', async () => {
+test('delivery profile selection refusal: a release that cannot select at runtime refuses an explicit profile, and the CLI takes --profile only where it applies', async () => {
   const dir = fs.mkdtempSync(path.join(TEST_TMP, 'deliver-roster-only-'));
   fs.mkdirSync(path.join(dir, '.git'));
   profiledProject(dir, { runtime: null });
@@ -4005,6 +3986,4 @@ test('delivery profile selection refusal: a release that cannot select at runtim
   const other = spawnSync(process.execPath, [cli, 'version', '--profile', 'work'], { encoding: 'utf8', windowsHide: true });
   assert.equal(other.status, 1);
   assert.match(other.stderr, /--profile applies only to hb run, hb deliver and hb pump/);
-  const help = spawnSync(process.execPath, [cli, 'help', 'deliver'], { encoding: 'utf8', windowsHide: true });
-  assert.match(help.stdout, /^usage: hb deliver <task> --as host:name \[--admission text\] \[--digest sha256\] \[--profile <id>\]/m);
 });

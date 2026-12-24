@@ -197,7 +197,9 @@ const TEXT_READERS = [
   ['docs/coordinator-rules.md', 'dh-837-integration-main groom-split-state hb-coordinator'],
   [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session|identity|cli-origin|session|dashboard-status|brief))\.mjs$/, 'hb-help-light'],
   ['test/fixtures/hb-help-light.json', 'hb-help-light'],
-  [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session))\.mjs$/, 'delivery-entry dh-455-cli-identity dh-787-cli-first-run hornbook-store next-step person-name probe promote readme-quickstart release-command run-message run-settled-check trust uninstall-records'],
+  // DH-2841: the cases that read the help sit in command-help, so a changed help text starts no file with slow setup for them.
+  [/^(?:bin\/hb(?:-main|-project|-gates)?|src\/(?:help-text|agent-session))\.mjs$/, 'command-help dh-455-cli-identity dh-787-cli-first-run hornbook-store probe readme-quickstart trust uninstall-records'],
+  ['components/backlog/task.mjs', 'command-help'], // hb help task <command> prints the task script's own help
   // DH-2347: backlog-result-cache and backlog-invariants run or patch the task script through test/backlog-helpers.mjs and
   // import no command module; each caused a landing send-back (DH-2291, DH-2298). Solo 7.5 s and 41 s at load 27 to 30 on 2026-12-18.
   [/^components\/backlog\/(?:task|commands\/[^/]+)\.mjs$/, 'backlog-invariants backlog-landed backlog-result-cache backlog-run ' +

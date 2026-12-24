@@ -63,6 +63,14 @@ test('hb-review asks for defects only, with a checklist per kind of change, and 
   assert.equal((text.match(/^ {2}- \[ \] /gm) ?? []).length, 12);
 });
 
+test('a fault older than the change has a place that blocks nothing', () => {
+  const own = skill('hb-review').split('\n').find((l) => l.startsWith("- **The task's own change only.**"));
+  assert.match(own, /never blocks[^.]*not searched for faults/);
+  assert.match(own, /`should` finding whose text begins `older than this change:`/);
+  const step = read('components/delivery/skills/hb-delivery/coordinator-playbook.md').split('\n').find((l) => l.includes('**Independent review of the whole batch.**'));
+  for (const s of ['`older than this change:`', '`hb task findings <id> --subject code`', 'as a task of its own, after looking for an open one']) assert.ok(step.includes(s), s);
+});
+
 // Every name an agent could read as a skill to load: "the X skill", "X skill", a backticked hb-* name, and a skill a
 // sentence calls shared ("The shared managed-delivery skill ..."), in prose or code spans.
 // A shipped skill names other hb-* things only as skills, so there every backticked hb-* name counts; the long guide

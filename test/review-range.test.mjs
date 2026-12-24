@@ -48,7 +48,8 @@ test('the first review names the task branch\'s own range and drops the batch-ba
 });
 
 test('content the integration branch already had at the merge base is out of the review, and merge resolutions are in it', () => {
-  assert.match(first, /Content the integration branch already had at the merge base of HEAD and origin\/<integration> is outside the review and must not be raised or repaired\./);
+  assert.match(first, /Content the integration branch already had at the merge base of HEAD and origin\/<integration> is outside the review: never put it in blockers, never repair it and do not search it for faults\./);
+  assert.match(first, /A real fault you meet there [^.]*goes in advice, with a text that begins `older than this change:`\./);
   assert.match(first, /Findings may concern the task's own change, including how it uses integrated code, and what a merge resolution changed\./);
 });
 

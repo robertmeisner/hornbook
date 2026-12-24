@@ -81,6 +81,12 @@ test('the skill names each duty with its reason and the tools for it', () => {
   for (const m of later) assert.equal(skill.slice(m.index - 6, m.index).toLowerCase(), 'where ', m[0]);
 });
 
+test('the skill has the coordinator tell the person which gaps it filled, and go on', () => {
+  const duty = read(SOURCE).split('\n').find((l) => l.startsWith("- **Answer for the project's goal.**"));
+  for (const phrase of ["fill a gap in a person's request yourself", "answered line in the task's Open Questions", 'tell the person once in the chat', 'the other choice',
+    'go on without waiting', 'Silence is no approval', 'a choice only the person can make stays a question']) assert.ok(duty.includes(phrase), phrase);
+});
+
 test('the policy, hb-delivery and the agent guide point at the skill once and do not copy it', () => {
   const line = "- Coordinator: a coordinating session also loads the `hb-coordinator` skill, which holds the coordinator's duties, and follows it; a workflow node does not load it.";
   assert.equal(read('components/policy/policy.md').split('\n').filter((l) => l === line).length, 1);

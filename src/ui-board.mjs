@@ -69,6 +69,7 @@ export const BOARD_STYLE = `
 .stage-col[data-stage=with-agents] h2{color:var(--muted)}
 .stage-all{display:block;padding:4px 2px;font-size:var(--text-sm)}
 .stage-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.stage-tabs[data-live]{display:flex}
 .stage-tabs a{display:inline-flex;align-items:center;gap:7px;min-height:32px;padding:4px 12px 4px 10px;border:1px solid var(--glass-line);border-radius:var(--radius-pill);background:var(--glass);box-shadow:var(--glass-hi);color:var(--muted);font-size:var(--text-sm);text-decoration:none;transition:color .2s,border-color .2s,box-shadow .2s}
 .stage-tabs a::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--dot);box-shadow:0 0 8px var(--dot)}
 .stage-tabs a:hover{color:var(--text);border-color:color-mix(in srgb,var(--dot) 50%,transparent);box-shadow:var(--glass-hi),var(--glow)}
@@ -246,6 +247,6 @@ export function boardView(project, { read, now, dates, allDone = false, selected
 ${ledgerToggle(project)}
 ${problem ? problems([`the creation dates cannot be read: ${problem}`], 'Ages not shown') : ''}
 ${loading ? `<p class="muted board-loading">${LOADING_WAITING}</p>` : ''}
-<nav class="stage-tabs" aria-label="Stages">${tabs.join('')}</nav>
+<nav class="stage-tabs" aria-label="Stages" data-live="stages">${tabs.join('')}</nav>
 <div class="stage-scroll" role="region" aria-label="Stage columns" tabindex="0"><div data-live="board">${calm ? '<p class="muted stage-calm">Nothing needs you</p>' : ''}${idle ? '<p class="muted stage-calm">Nothing running now</p>' : ''}<div class="stage-board picked">${columns.join('')}</div></div></div>`;
 }

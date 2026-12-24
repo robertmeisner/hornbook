@@ -50,7 +50,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   startUi(t, [dir], optionsFor(b, out, { signals, port: stub.port, version: '0.17.1', extra: { now: () => new Date(now), runRead, runList: async () => ({ runs: run.status === 'running' ? [run] : [] }) } }));
   const url = await pageUrl(out);
   for (const [address, want] of [['/overview', ['overview']], ['/p/shop/overview', ['overview']], ['/p/shop/workflows', ['today', 'runs', 'run-panel', 'run-graph']],
-    ['/p/shop/tasks?layout=board', ['board']], ['/p/shop/tasks?layout=list', ['rows']]]) {
+    ['/p/shop/tasks?layout=board', ['stages', 'board']], ['/p/shop/tasks?layout=list', ['rows']]]) {
     const body = await page(url, address);
     assert.deepEqual(parts(body), want, `${address} has its live part`);
     assert.ok(script(body), `${address} carries the live script`);
@@ -61,12 +61,12 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   assert.ok(listed.indexOf('class="run-filter"') < listed.indexOf('data-live="runs"') && listed.indexOf('class="run-filter"') > listed.indexOf('data-live="today"'), 'the filter form sits outside the live parts');
   const board = await page(url, '/p/shop/tasks?layout=board');
   assert.match(board, /<div class="stage-scroll"[^>]*><div data-live="board">/, 'the board updates inside its scroll box');
-  assert.ok(board.indexOf('class="tasks-bar"') < board.indexOf('data-live="board"') && board.indexOf('class="stage-tabs"') < board.indexOf('data-live="board"'), 'the Find bar and stage buttons stay outside');
+  assert.ok(board.indexOf('class="tasks-bar"') < board.indexOf('data-live="stages"'), 'the Find bar stays outside');
   const address = `/p/shop/workflows/run/${ID}`;
   const running = await page(url, address);
-  assert.deepEqual(parts(running), ['run-implement']);
+  assert.deepEqual(parts(running), ['run-implement-0']);
   assert.ok(script(running) && running.includes('id="live-status"'));
-  const header = running.split('data-live="run-implement">')[1].split('</section></section></div>');
+  const header = running.split('data-live="run-implement-0">')[1].split('</section></section></div>');
   assert.match(header[0], /<h1>.*Running.*<\/h1>[\s\S]*Now and next/);
   assert.ok(header[1]?.includes('Step graph'), 'the graph follows the live header');
   const { binary, reason } = findBrowser();
@@ -93,7 +93,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   });
   now += MIN;
   run.current_step_name = 'review-r1';
-  assert.deepEqual(parts(await page(url, address)), ['run-review-r1']);
+  assert.deepEqual(parts(await page(url, address)), ['run-review-r1-0']);
   now += MIN;
   run.active_nodes = ['review-r1', 'audit'];
   const parallel = parts(await page(url, address));
@@ -127,7 +127,7 @@ test('both Overviews, the Workflows list and the Tasks board and list are live; 
   assert.ok(/class="run-summary">.*DH-1.*1 of 1 steps done/.test(finishing));
   assert.ok(finishing.includes('Started <time datetime="2026-12-01T10:00:00.000Z"'));
   assert.equal(parts(finishing).length, 1);
-  assert.notEqual(parts(finishing)[0], 'run-review-r1');
+  assert.notEqual(parts(finishing)[0], 'run-review-r1-0');
   assert.ok(script(finishing));
   await t.test('a launch cannot expose another checkout’s run detail', async () => {
     const foreign = await page(url, `/p/shop/workflows/run/${other}`);

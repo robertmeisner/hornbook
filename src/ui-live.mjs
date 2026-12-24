@@ -67,6 +67,9 @@ export const LIVE_SCRIPT = `(() => {
     const open = foldsByPart[part.getAttribute('data-live')] ??= Object.create(null);
     for (const [k, d] of folds(part)) open[k] = d.open;
     const picked = part.querySelector('.stage-col.shown'), stage = picked && picked.getAttribute('data-stage');
+    // The stage row holds no keyed item: its picked and its focused button are found again by their stage (DH-2743).
+    const tab = (test) => part.getAttribute('data-live') === 'stages' && [...part.querySelectorAll('[data-stage]')].find(test)?.getAttribute('data-stage');
+    const current = tab((a) => a.getAttribute('aria-current')), focused = tab((a) => a === document.activeElement);
     const box = part.parentNode, left = box ? box.scrollLeft : 0, x = scrollX, y = scrollY;
     // The focused element, as the keyed item it sits in and its place among that item's focusable elements.
     const f = document.activeElement, owner = f && f.closest && f.closest('[data-live]') === part ? f.closest('[data-key]') : null;
@@ -93,6 +96,9 @@ export const LIVE_SCRIPT = `(() => {
     if (target) target.focus({ preventScroll: true });
     const cols = [...part.querySelectorAll('.stage-col')];
     if (stage && cols.some((c) => c.getAttribute('data-stage') === stage)) for (const c of cols) c.classList.toggle('shown', c.getAttribute('data-stage') === stage);
+    const tabs = current || focused ? [...part.querySelectorAll('[data-stage]')] : [];
+    if (tabs.some((a) => a.getAttribute('data-stage') === current)) for (const a of tabs) { if (a.getAttribute('data-stage') === current) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); }
+    tabs.find((a) => a.getAttribute('data-stage') === focused)?.focus({ preventScroll: true });
     const changed = new Set([...changedKeys(before, texts(part, DRIFT)), ...lit]);
     for (const el of part.querySelectorAll('[data-key]')) if (changed.has(el.getAttribute('data-key')) && !el.querySelector('[data-key]')) el.classList.add('live-changed');
     // The page-open pulse plays once: an updated part stops it on the items that did not change.

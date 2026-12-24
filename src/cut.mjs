@@ -23,8 +23,8 @@ const short = (sha) => String(sha).slice(0, 12);
 const why = (r) => r.stderr.trim() || `git exited ${r.status}`;
 export const NOT_CHECKED = [
   'the sweep of everything that becomes public (files, history, commit messages, ledger) for secrets and private material',
-  'the cold-start trial: a fresh install from the tag',
-  'the update trial: an existing project updated to the tag',
+  'the cold-start trial: a fresh install from the commit to tag',
+  'the update trial: an existing project updated to the commit to tag',
   "the owner's current instruction to publish",
 ];
 

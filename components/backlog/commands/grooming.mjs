@@ -888,6 +888,8 @@ export default {
     if (sizeWarning) out('stderr', `warning: ${id} ${sizeWarning}\n`);
     if (goalFitMissing) out('stderr', `warning: ${goalFitMissingText(id)}\n`);
     if (observations.length) out('stderr', `note: ${id}: ${observationLines(observations).join('\n')}\n`);
+    const unread = opts.decline ? [] : res.after.derived(id).unread;
+    if (unread.length) out('stderr', `note: ${id}: no independent reviewer has read these parts as approved: ${unread.join(', ')}; the approval stands; for a second reading, an independent reviewer records it with hb task record ${id} recheck --file <recheck.json> --as <reviewer>\n`);
     commands.status({ ...opts, _: [id], noFetch: true, ledgerCommit: res.commit });
     printNext(opts, [id], actor, res.after);
   },

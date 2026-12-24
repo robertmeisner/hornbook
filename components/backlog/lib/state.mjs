@@ -1486,6 +1486,13 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   // A version the PO or a recorded PO delegate drafted, with no blocker open, needs no recheck: nothing is left to
   // check (DH-727). Any other drafter's version still needs an independent one.
   const recheckExempt = draftActors(V).length > 0 && !taskOpen.length && [...drafts, ...of('migrated')].filter((r) => r.taskVersion === V || linked(r.taskVersion, V)).every((r) => holdsRole(delegations, 'po', r.actor, at(r), r.order));
+  // The parts of the current version that differ from the newest one an independent reviewer read, by their titles in the
+  // card, for the note an approval prints (DH-2685). Empty when a reviewer read this version, when only its paths or
+  // roles differ, on the fast lane, and when that reviewer's snapshot is missing.
+  const readValues = !fastSelected && findingSources.length && !findingSources.some((r) => reaches(r.taskVersion)) ? versionValues(model, last(findingSources).taskVersion) : null;
+  const nowValues = readValues && normativeValues(task);
+  const unread = !readValues || sameBut(readValues, nowValues, ['paths', ...ROLE_FIELDS]) ? []
+    : Object.keys(nowValues).filter((k) => canonical(readValues[k]) !== canonical(nowValues[k])).map((k) => SECTIONS[k]?.title ?? k);
   let ok;
   if (legacyAt('READY') && !taskOpen.length) ok = gate('READY', [], { legacy: true });
   else {
@@ -1888,6 +1895,8 @@ export function deriveTask(model, id, { repo, memo = new Map(), stack = new Set(
   const result = { id, roles: roleProjection(delegations, withOwner(model, task)), stage: closed ? CLOSED : stage, ...(closure && { closed: closure }), ...(regrill && { regrill }), ...(declined && { declined }), ...(groomHold && { groomHold }), ...(startHold && { startHold }), ...(groomedAt && { groomedAt }), condition: paused ? 'PAUSED' : task.meta.condition || null, version: V, gates, fastLane, claim: claim && summarizeClaim(claim, claimPaths(claim)), released: released && summarizeClaim(released, claimPaths(released)), superseded, ignored, batchBaseline, reviewedHead, inputs, open, advice: taskAdvice, answered: taskAnswered, toRecheck, recheckExempt, repairs, parent, children: [], ...(rejection && { rejection }), ...(probe && { probe: probeResult }), ...(directed && { route: 'direct', direct: { receipt: direct.file, ...(direct.repository && { repository: direct.repository, integration: direct.integration }), range: direct.range, files: direct.files, implementers: direct.implementers, review: direct.review.receipt, checks: direct.checks, checksCommit: direct.checksCommit } }), ...(historical && historicalGaps.length && { historicalGaps: [...new Set(historicalGaps)] }) };
   // The direct command judges groom-settled findings by this same rule; not enumerable, so status output stays as it was.
   Object.defineProperty(result, 'settled', { value: settled });
+  // The approval reads this for its note; not enumerable for the same reason.
+  Object.defineProperty(result, 'unread', { value: unread });
   stack.delete(id);
   memo.set(id, result);
   return result;

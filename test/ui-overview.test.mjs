@@ -401,7 +401,7 @@ test('the count of failed attempts is red only while one is open, otherwise quie
   assert.equal(text(settled), 'Done, last 24 hours 0 1 failed, all settled');
   assert.doesNotMatch(settled, /ov-failed-badge/, 'nothing in the heading is red');
   assert.doesNotMatch(OVERVIEW_VIEW.style, /ov-settled-badge[^{]*\{[^}]*trouble/, 'nor is its own colour');
-  assert.match(OVERVIEW_VIEW.style, /^@media \(min-width:761px\)\{table\.ov-failed-table td\.ov-title\{min-width:18em\}\}$/m);
+  assert.match(OVERVIEW_VIEW.style, /^@media \(min-width:1280px\)\{table\.ov-failed-table td\.ov-title\{min-width:18em\}/m);
 });
 
 // DH-1388: on a phone each Overview table scrolls sideways in its own box, so a long title never cuts an id.

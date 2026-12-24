@@ -452,7 +452,7 @@ table.ov-table tbody tr{transition:background-color .2s}
 table.ov-table tbody tr:hover{background:var(--glass-2)}
 table.ov-table tbody tr:last-child>td{border-bottom:0}
 table.ov-table td.ov-title{min-width:9em}
-@media (min-width:761px){table.ov-failed-table td.ov-title{min-width:18em}}
+@media (min-width:1280px){table.ov-failed-table td.ov-title{min-width:18em}table.ov-table.ov-failed-table td.ov-reason{min-width:12em}}
 @media (max-width:600px){table.ov-summary,table.ov-summary thead,table.ov-summary tbody{display:block}table.ov-summary tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}table.ov-summary th,table.ov-summary td{padding:6px 4px}table.ov-summary th,table.ov-summary td.ov-num:nth-child(3) a{font-size:var(--text-xs)}table.ov-summary td:nth-child(3){white-space:normal;overflow-wrap:anywhere}table.ov-summary tr>:first-child{grid-column:1/-1;border-bottom:0;padding-bottom:0}}
 .badge.ov-failed-badge{background:var(--trouble-bg);color:var(--trouble-text)}
 .badge:is(.ov-settled-badge,.ov-stopped-badge){background:var(--glass-2);color:var(--muted)}

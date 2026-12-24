@@ -143,11 +143,11 @@ export function laneRow(p, columns, all, now) {
 // the next, still under the sticky top bar (z-index 2; Green's bar is 1 and its panels need no lift).
 export const TRACK_STYLE = `
 :where(:root:not([data-theme=green])) .panel:has(.ov-tip[open]){position:relative;z-index:1}
-table.run-list tr:has(+tr.ov-track)>td{border-bottom:0}
-table.run-list tr.ov-track>td{padding-top:0}
+table[class] tr:has(+tr.ov-track)>td{border-bottom:0}
+table[class] tr.ov-track>td{padding-top:0}
 .ov-steps{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:center;row-gap:4px;font-size:var(--text-xs);color:var(--muted)}
 .ov-steps-short{display:none}
-@media (max-width:760px){.ov-steps{display:none}.ov-steps-short{display:inline}table.run-list tr.ov-track{border-top:0;padding-top:0}table.run-list tr:has(+tr.ov-track .ov-steps-short){padding-bottom:0}table.run-list tr.ov-track:not(:has(.ov-steps-short)){display:none}}
+@media (max-width:760px){.ov-steps{display:none}.ov-steps-short{display:inline}table[class] tr.ov-track{border-top:0;padding-top:0}table[class] tr:has(+tr.ov-track .ov-steps-short){padding-bottom:0}table[class] tr.ov-track:not(:has(.ov-steps-short)){display:none}}
 .ov-step{display:inline-flex;align-items:center;gap:4px}
 .ov-step+.ov-step::before{content:"";width:14px;height:2px;margin:0 4px;border-radius:var(--radius-sm);background:var(--glass-line)}
 .ov-step.ov-unread .sign-icon{opacity:.5}

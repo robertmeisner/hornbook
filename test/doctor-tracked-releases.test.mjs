@@ -48,7 +48,8 @@ test('doctor reports tracked inactive releases once and remembers them across co
   const [warning] = warnings;
   assert.match(warning, /2 inactive release folders/);
   assert.match(warning, /3 (tracked )?files/);
-  assert.match(warning, /setup.*hb apply/i);
+  assert.match(warning, /git rm -r --cached -- .*\.hornbook\/releases\/old.*\.hornbook\/releases\/r10/);
+  assert.doesNotMatch(warning, /hb apply/);
   const key = first.warningKeys[warning];
   assert.ok(key);
   track('old/another');
@@ -57,6 +58,19 @@ test('doctor reports tracked inactive releases once and remembers them across co
   assert.match(changed, /4 (tracked )?files/);
   assert.equal(next.warningKeys[changed], key);
   assert.ok(!next.warningsSince.reason && !next.warningsSince.new.includes(changed));
+});
+
+test('doctor names the commands that save the active folder while Git holds active.json without it', () => {
+  const { cwd, doctor } = fixture('.hornbook');
+  const git = (...args) => run('git', args, { cwd });
+  const lines = () => JSON.parse(doctor('--json')).warnings.filter((line) => line.includes('another copy of the project cannot be set up'));
+  assert.deepEqual(lines(), [], 'both in Git');
+  git('rm', '-rq', '--cached', '.hornbook/releases/r1');
+  const [line, ...more] = lines();
+  assert.equal(more.length, 0);
+  assert.match(line ?? '', /\.hornbook\/releases\/r1 .*git add -f -- .*\.hornbook\/releases\/r1.*git commit.*push/);
+  git('rm', '-rq', '--cached', '.hornbook');
+  assert.deepEqual(lines(), [], 'the whole state folder is kept out of Git');
 });
 
 test('legacy state ignores local copies, direct files, unrelated paths and the active folder', () => {

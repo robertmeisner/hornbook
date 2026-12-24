@@ -14,6 +14,7 @@ import { GUIDE_DIR, readGuideSources, renderGuide, sameGuide } from './guide.mjs
 import { LICENCE_DIR, LICENCE_MANIFEST, collectLicences, isLicenceFile, readOwnLicence, renderLicenseManifest } from './licences.mjs';
 import { HARNESS_GITIGNORE, copyFile, exists, git, hashFile, readJson, sha256, treeHash, userHome, walk, writeFile, writeJson } from './util.mjs';
 import { copyFolder } from './copy-folder.mjs';
+import { recoveryFailure, restoreActiveRelease } from './active-release-restore.mjs';
 
 // The builder's identity lives in identity.mjs, which every command asks cheaply; build and activation import it here.
 import { builderIdentity, builderRoot } from './identity.mjs';
@@ -1238,11 +1239,11 @@ export async function recoverRelease(project) {
   const active = readJson(statePath(project, 'active.json'), {});
   if (!active.release || exists(statePath(project, 'releases', active.release))) return false;
   if (!active.content) throw new Error('active release has no content hash; reinstall it');
-  const saved = readJson(lockPath(project));
   const temps = [];
   // A rebuild in its own temp folder: its result when its content and lock are the recorded ones, otherwise null.
   // A release reproduces the step caps it was built with, and a release built before derived caps has none (DH-1051).
   const rebuild = async (layout) => {
+    const saved = readJson(lockPath(project));
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-recovery-'));
     temps.push(temp);
     const result = await buildRelease(project, { outDir: temp, recovery: true, stepCaps: active.stepCaps ?? null, profileCaps: active.providerProfileCaps ?? null, ...layout });
@@ -1255,8 +1256,17 @@ export async function recoverRelease(project) {
     // the policy core, for a release built from 2026-11-06 until DH-777; then the legacy one (no core, and no settings file or marker for
     // every Jev project). A layout helps only a release whose builder output differs from today's by those files alone: builder-owned files
     // such as docs/model-guidance.json are hashed too.
-    const result = (await rebuild({})) ?? (await rebuild({ originalPluginSkills: true })) ?? (await rebuild({ noPlan: true })) ?? (await rebuild({ noCore: true })) ?? (await rebuild({ legacy: true }));
-    if (!result) throw new Error('rebuilt release content or lock mismatch');
+    // The project's own history comes before the older layouts: it gives a rolled back release at once (DH-2853).
+    let result = null, failed = null;
+    try { result = await rebuild({}); } catch (e) { failed = e; }
+    if (!result) {
+      const history = restoreActiveRelease(project, active);
+      if (history.restored) return true;
+      if (!failed) {
+        try { result = (await rebuild({ originalPluginSkills: true })) ?? (await rebuild({ noPlan: true })) ?? (await rebuild({ noCore: true })) ?? (await rebuild({ legacy: true })); } catch (e) { failed = e; }
+      }
+      if (!result) throw new Error(recoveryFailure(project, active, failed?.message ?? 'rebuilt release content or lock mismatch', history), { cause: failed ?? undefined });
+    }
     const dest = statePath(project, 'releases', active.release);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     const staging = fs.mkdtempSync(path.join(path.dirname(dest), '.rebuild-'));

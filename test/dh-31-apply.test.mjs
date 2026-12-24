@@ -156,6 +156,25 @@ test('apply creates and repairs setup, refuses edits, and remembers provider pro
   await assert.rejects(applyProject(project, { ...options, actor: '' }), /the actor is empty .*give --as <host>:<name>/);
 });
 
+test('a first apply ends with its next steps, and hb changes prints the rules', () => {
+  const dir = path.join(TEST_TMP, 'first-screen');
+  const origin = path.join(TEST_TMP, 'first-screen.git');
+  fs.mkdirSync(dir);
+  git(TEST_TMP, 'init', '--bare', '-q', origin);
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'remote', 'add', 'origin', origin);
+  writeJson(path.join(dir, 'harness.json'), { name: 'screen', version: '1.0.0', agents: ['claude'], checks: { test: 'true' },
+    components: { core: { kind: 'plugin', source: { type: 'local', path: path.join(root, 'components/core') } }, policy: { kind: 'policy', source: { type: 'local', path: path.join(root, 'components/policy') } } } });
+  const hb = (...args) => execFileSync(process.execPath, [path.join(root, 'bin/hb.mjs'), ...args, '--project', dir], { cwd: dir, encoding: 'utf8', stdio: 'pipe', windowsHide: true });
+  const rule = /^ *- Lean code/m;
+  const first = hb('apply', '--as', 'claude:test');
+  assert.doesNotMatch(first, rule);
+  assert.match(first, /hb start --as <host>:<name>/);
+  assert.match(first, /hb changes/);
+  assert.match(first, /next: hb doctor\n$/);
+  assert.match(hb('changes'), rule);
+});
+
 test("an agent's first apply with no name is refused before anything is written: the ledger's first commit needs one", async () => {
   const dir = path.join(TEST_TMP, 'first-apply');
   const origin = path.join(TEST_TMP, 'first-apply.git');

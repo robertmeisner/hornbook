@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { STATE_DIRS } from './names.mjs';
 import { releasePath } from './project.mjs';
-import { git } from './util.mjs';
+import { run } from './util.mjs';
 
 const ID = /^[\w+-][\w.+-]*$/; // readRelease's rule: a folder directly under releases
 const MODES = { 100644: 0o644, 100755: 0o755 };
@@ -16,8 +16,9 @@ const present = (file) => { try { fs.lstatSync(file); return true; } catch { ret
 
 // Writes release `id` from the newest first-parent commit of the integration ref that holds its release.json, under either
 // state folder name, into the state folder in use now. `integrationRef()` names that ref (null when none is known).
-// Returns { dir, commit } or { reason }; never throws, never replaces an existing path, and removes only its own scratch.
-export function restoreRelease(project, id, integrationRef) {
+// `env` is the environment of its Git commands. Returns { dir, commit } or { reason }; never throws, never replaces an existing path, and removes only its own scratch.
+export function restoreRelease(project, id, integrationRef, { env } = {}) {
+  const git = (cwd, ...args) => run('git', args, { cwd, env, allowFail: true });
   if (typeof id !== 'string' || !ID.test(id)) return { reason: `release ${JSON.stringify(id)} was not restored: its id is not a folder name` };
   let ref = null;
   const fail = (why) => ({ reason: `release ${id} was not restored from ${ref ?? 'the integration branch'}: ${why}` });
@@ -50,7 +51,7 @@ export function restoreRelease(project, id, integrationRef) {
       if (!m[4].startsWith(`${folder}/`) || rel.split('/').some((s) => !s || s === '.' || s === '..')) return fail(`${m[4]} is not a path inside the release folder`);
       entries.push({ mode: MODES[m[1]], sha: m[3], rel });
     }
-    const batch = spawnSync('git', ['cat-file', '--batch'], { cwd: project, input: `${entries.map((e) => e.sha).join('\n')}\n`, maxBuffer: 1 << 30, windowsHide: true });
+    const batch = spawnSync('git', ['cat-file', '--batch'], { cwd: project, env, input: `${entries.map((e) => e.sha).join('\n')}\n`, maxBuffer: 1 << 30, windowsHide: true });
     if (batch.status !== 0) return fail(`git cat-file failed: ${String(batch.stderr ?? batch.error?.message ?? '').trim().split('\n')[0]}`);
     let at = 0;
     for (const e of entries) {

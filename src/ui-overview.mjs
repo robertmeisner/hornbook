@@ -492,7 +492,7 @@ table.ov-table td.ov-reason{min-width:14em;overflow-wrap:anywhere}
 .ov-trend .trend-line{width:100%;height:auto;max-height:56px}
 .ov-trend .trend-series{fill:none;stroke:var(--accent);stroke-width:2}
 .ov-trend .trend-point{fill:var(--accent)}
-.ov-trend .trend-release{stroke:var(--warn);stroke-dasharray:2 2}
+.ov-trend .trend-release{stroke:var(--warn)}
 .ov-trend .trend-finding{font-size:var(--text-xs);color:var(--muted)}
 .ov-trend .trend-note{margin:0 0 6px;font-size:var(--text-sm);color:var(--muted)}
 ${TRACK_STYLE}`;

@@ -24,6 +24,13 @@ function section(text, heading) {
   const end = rest.search(/\n## /);
   return end === -1 ? rest : rest.slice(0, end);
 }
+// DH-2819: small repairs that belong together are one task. One rule in the skill, the draft step, AGENTS.md and the guide.
+const GROUPING = [
+  'mall repairs of one theme or one file', 'together into one task', 'each part with its own', 'criterion that a person can see', 'until the task fills one build',
+  'roughly 100 to 600 changed lines where a strong model builds and up to about 300 with another one', 'as much as one person reviews in one sitting',
+  'nobody has claimed', 'ifferent themes, risky changes and work that needs another approval stay separate', 'put in order where they share a file',
+];
+const noOldRule = (text, what) => assert.doesNotMatch(text, /put in order,? (?:and )?not merged/, `${what} still forbids the grouping`);
 const bullet = (text, start) => {
   const found = text.split('\n').filter((l) => l.startsWith(start));
   assert.equal(found.length, 1, `one line starts with ${start}`);
@@ -57,12 +64,12 @@ test('criterion 1: the Friction rule below "Further rules" says to look for an o
   ], 'the Friction bullet');
 });
 
-test('criterion 2: the coordinator duty merges the same outcome, orders a shared file, closes duplicates and obsolete ideas, pauses owner waits', () => {
+test('criterion 2: the coordinator duty merges the same outcome, groups small repairs that belong together, closes duplicates and obsolete ideas, pauses owner waits', () => {
   const duty = bullet(read(COORDINATOR), '- **Keep the backlog worth working from.**');
   present(duty, [
     'After each batch',
     'merge tasks with the same outcome, or the same change to the same code, into the one that goes on',
-    'tasks that only share a file are put in order, not merged',
+    ...GROUPING, 'whenever you write new tasks',
     "its outcome must be in the survivor's acceptance criteria",
     'closed as a duplicate',
     'Put an obsolete idea to the product owner to be closed',
@@ -70,6 +77,7 @@ test('criterion 2: the coordinator duty merges the same outcome, orders a shared
     "a groom's `Backlog overlap:` line as the proposal",
   ], 'the duty');
   assert.match(duty, / Reason: \S/);
+  noOldRule(duty, 'the duty');
 });
 
 test('criterion 3: backlog.md and the playbook say to look for an open task before each way of filing, and to add to it', () => {
@@ -97,10 +105,11 @@ test('criterion 4: the draft prompt asks for one Backlog overlap line with its s
     'one line in Implementation Notes that starts with `Backlog overlap:`',
     'merge it into one of the two, only when it has the same outcome or the same change to the same code',
     'close it as a duplicate or as obsolete', 'keep both and say which lands first',
-    'only shares a file', 'is put in order and not merged',
+    ...GROUPING,
     '`Backlog overlap: none`', '`Backlog overlap: not checked (<why>)`',
     'You only propose', 'you never close, merge, pause or file a task, and never write the backlog',
   ], 'the overlap paragraph');
+  noOldRule(paragraph, 'the overlap paragraph');
   // Its own line, between the paragraph on existing tests and the one on paths, and the `related` and `dependency` paragraph stays as it was.
   assert.ok(prompt.indexOf('Name existing tests whose expectations must change') < prompt.indexOf(paragraph), 'after the tests paragraph');
   assert.ok(prompt.indexOf(paragraph) < prompt.indexOf('Paths and the Implementation Plan guide planning'), 'before the paths paragraph');
@@ -113,10 +122,12 @@ test('criterion 5: AGENTS.md states the rule, its attribution and four parts', (
     'Every agent helps thin and groom the backlog',
     'first looks for an open task with the same purpose or the same files',
     'The coordinator merges tasks with the same outcome or the same change to the same code',
-    'human:robert', '2026-11-19',
+    ...GROUPING, 'when an agent writes new tasks',
+    'human:robert', '2026-11-19', '2026-12-24',
     '1. **Filing.**', "2. **The groom's overlap line.**", "3. **The coordinator's thinning after every batch.**", '4. **The shipped text.**',
     '`Backlog overlap:`', 'Tracked by DH-996',
   ], 'the AGENTS.md section');
+  noOldRule(rule, 'the AGENTS.md section');
 });
 
 test('the shipped text and the new draft paragraph carry no task id', () => {
@@ -127,9 +138,11 @@ test('the shipped text and the new draft paragraph carry no task id', () => {
 test('the guide, the readme reference and the workflows page say the same at each hit', () => {
   const guide = guideText().replace(/\r\n/g, '\n'); // the guide is an index plus topic files (DH-992)
   const duties = guide.split("### The coordinator's duties")[1].split('\n### ')[0];
-  present(duties, ['thinned after each batch', 'tasks that only share a file put in order', 'work that waits on an owner decision paused'], "the guide's coordinator duties");
+  present(duties, ['thinned after each batch', 'small repairs of one theme or one file', 'put in order where they share a file', 'work that waits on an owner decision paused'], "the guide's coordinator duties");
   assert.doesNotMatch(duties, /`hb /, 'the duties name no command');
   present(guide, ['**Backlog overlap.**', '`Backlog overlap: none`', '`Backlog overlap: not checked (<why>)`', 'a lesson is context and never new scope'], 'the guide');
+  present(guide.split('\n').find((l) => l.includes('**Backlog overlap.**')), GROUPING, "the guide's Backlog overlap paragraph");
+  noOldRule(guide, 'the guide');
   const friction = guide.split('**Recording friction yourself.**')[1].split('\n\n')[0];
   present(friction, ['look for an open task with the same purpose or the same files', '`hb task lesson <text> --task <id>` instead'], 'Recording friction yourself');
   const reference = read('docs/readme-reference.md').split('\n');
@@ -138,5 +151,5 @@ test('the guide, the readme reference and the workflows page say the same at eac
   present(coordinator, ['thinned after each batch'], 'the hb-coordinator paragraph');
   assert.doesNotMatch(coordinator, /`hb /, 'the hb-coordinator paragraph names no command');
   const draftRow = read('docs/workflows.md').split('\n').find((l) => l.startsWith('| `draft` |'));
-  present(draftRow, ['`Backlog overlap:`', 'It only proposes; the coordinator or PO writes the backlog.'], 'the draft row of the hornbook-groom table');
+  present(draftRow, ['`Backlog overlap:`', 'small repairs of one theme or one file', 'It only proposes; the coordinator or PO writes the backlog.'], 'the draft row of the hornbook-groom table');
 });

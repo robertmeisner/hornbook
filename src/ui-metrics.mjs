@@ -1048,7 +1048,7 @@ export const METRICS_VIEW = {
   label: 'Metrics',
   manual: 'metrics',
   icon: ICON,
-  help: '<strong>Metrics</strong> shows what <code>hb metrics</code> reports, by model cohort, with the previous period beside the current one and a six-week trend on each dashboard tile; comparisons across model setups are separate, labelled views. The line above the numbers says how old they are and whether a new report is being made. It is read-only and computes nothing.',
+  help: '<strong>Metrics</strong> shows what <code>hb metrics</code> reports, by model cohort, with the previous period beside the current one and a six-week trend on each dashboard tile; comparisons across model setups are separate, labelled views. It is read-only and computes nothing. The line above the numbers says how old they are and whether a new report is being made.',
   style: STYLE,
   keepOnSwitch: true,
   route({ project, parts, query, ctx, metrics = readMetrics, signal }) {

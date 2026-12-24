@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { gitStandIn } from './git-stand-in.mjs';
 import { TEST_TMP } from './temp-root.mjs';
 import { checkGateRules } from '../src/build.mjs';
 import { permission, withLock } from '../src/integrate.mjs';
@@ -100,12 +101,8 @@ test('the merge node refuses an integrated head, a conflict, a dirty tree, a mov
 // spawnSync maxBuffer (1 MiB), as the diffstat of an 11000-file merge did.
 const FLOOD = `head -c 2000000 /dev/zero | tr '\\0' x`;
 function gateWithGit(cwd, onMerge, ...a) {
-  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8', windowsHide: true }).stdout.trim();
-  const bin = fs.mkdtempSync(path.join(TEST_TMP, 'hb-fake-git-'));
-  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nREAL=${JSON.stringify(real)}\ncase " $* " in *" --abort "*) ;; *" merge "*) ${onMerge} ;; esac\nexec "$REAL" "$@"\n`, { mode: 0o755 });
-  try {
-    return spawnSync(process.execPath, [GATE, ...a], { cwd, encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
-  } finally { fs.rmSync(bin, { recursive: true, force: true }); }
+  const PATH = gitStandIn(`case " $* " in *" --abort "*) ;; *" merge "*) ${onMerge} ;; esac`);
+  return spawnSync(process.execPath, [GATE, ...a], { cwd, encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH } });
 }
 
 test('the merge node delivers a merge whose diffstat would pass the output buffer', { skip: process.platform === 'win32' }, () => {
@@ -128,9 +125,11 @@ test('a merge git refuses names git\'s reason and leaves the worktree clean', { 
 
 test('a merge whose output passes the buffer names the spawn error', { skip: process.platform === 'win32' }, () => {
   const fx = repo();
-  const flooded = gateWithGit(fx.dir, `${FLOOD}; exit 0`, 'integrate-merge', msg(fx.target, fx.reviewed));
+  const flooded = gateWithGit(fx.dir, `echo "stub: words before the flood" >&2; ${FLOOD}; exit 0`, 'integrate-merge', msg(fx.target, fx.reviewed));
+  // The length first (DH-2771): a message near this call's own output limit ends the gate, and its status is then null.
+  assert.ok(flooded.stderr.length < 2000, `the message has ${flooded.stderr.length} characters`);
   assert.equal(flooded.status, 1);
-  assert.match(flooded.stderr.slice(0, 500), new RegExp(`GATE FAILED: merging ${fx.reviewed} into ${fx.target} failed: .*ENOBUFS`));
+  assert.match(flooded.stderr, new RegExp(`GATE FAILED: merging ${fx.reviewed} into ${fx.target} failed: .*ENOBUFS.*stub: words before the flood`));
   assert.equal(git(fx.dir, 'rev-parse', 'HEAD'), fx.target);
   assert.equal(git(fx.dir, 'status', '--porcelain'), '');
 });

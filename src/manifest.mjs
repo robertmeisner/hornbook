@@ -316,6 +316,47 @@ function layerChanges(below, entries) {
   return out;
 }
 
+// DH-2911: what a layer may set beside policy.append: the bytes a harness keeps free for a project's own rules, what a rule that does not
+// fit does to the build, and the room the backlog summary keeps.
+const POLICY_SETTINGS = {
+  reserveBytes: [(v) => Number.isInteger(v) && v >= 0 && v <= 8500, 'a whole number of bytes from 0 to 8500'],
+  overflow: [(v) => v === 'warn' || v === 'stop', '"warn" or "stop"'],
+  summary: [(v) => v === 'full' || v === 'short', '"full" or "short"'],
+};
+function checkPolicy(policy, fail) {
+  if (policy === null) return;
+  if (typeof policy !== 'object' || Array.isArray(policy)) fail('policy must be an object');
+  for (const [key, value] of Object.entries(policy)) {
+    if (key === 'append') continue;
+    if (!Object.hasOwn(POLICY_SETTINGS, key)) fail(`policy.${key} is not a setting; use append, ${Object.keys(POLICY_SETTINGS).join(', ')}`);
+    const [valid, what] = POLICY_SETTINGS[key];
+    if (!valid(value)) fail(`policy.${key} must be ${what}`);
+  }
+}
+
+// The line of each policy.append entry in a manifest's text, by position, so two rules with the same text stay apart. The text has
+// already passed JSON.parse; a repeated key starts the list again, because the parser keeps the last one.
+function appendLines(text) {
+  const open = [];
+  let lines = [];
+  let line = 1;
+  for (const [token] of text.matchAll(/\n|"(?:[^"\\]+|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+/g)) {
+    const top = open.at(-1);
+    if (token === '\n') line++;
+    else if (token === '}' || token === ']') open.pop();
+    else if (token === ',') { if (top.object) top.key = null; }
+    else if (token === ':') continue;
+    else if (top?.object && top.key === null) top.key = JSON.parse(token);
+    else {
+      const at = open.map((o) => (o.object ? o.key : '[]')).join('\n');
+      if (at === 'policy' || at === 'policy\nappend') lines = [];
+      else if (at === 'policy\nappend\n[]') lines.push(line);
+      if (token === '{' || token === '[') open.push({ object: token === '{', key: null });
+    }
+  }
+  return lines;
+}
+
 // The checks each layer passes before the merge; `name` prefixes the message and names the layer.
 function checkLayer(raw, name) {
   const fail = (msg) => { throw new Error(`${name}: ${msg}`); };
@@ -331,6 +372,7 @@ function checkLayer(raw, name) {
   checkImprovement(raw.improvement, fail);
   checkTestBudget(raw.testBudget, fail);
   if ('lfs' in raw) checkLfs(raw.lfs, fail);
+  if ('policy' in raw) checkPolicy(raw.policy, fail);
 }
 
 // Merge order is base first, then the extending project; components merge by id.
@@ -352,6 +394,8 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
   const origins = new WeakMap();
   // DH-2866: the layers, the project first; a folder layer is known by its own name and version, never by its path.
   const layers = [];
+  // DH-2911: who added each policy.append line and where it stands, in the order of the merged list, and the layer whose overflow counts.
+  const policySources = { lines: [], overflow: null };
   // A repeated link is named with the links from its first appearance, so the message reads A -> B -> A.
   const link = (chain, id, label) => {
     const at = chain.findIndex((l) => l.id === id);
@@ -392,7 +436,8 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
   };
   // `gitRef` is set only on the layer a git reference resolved to; a layer under it has its own file or reference.
   const load = (file, chain, from, gitRef = null) => {
-    const raw = readJson(file);
+    const text = fs.readFileSync(file, 'utf8');
+    const raw = JSON.parse(text);
     if ('bases' in raw) throw new Error(`${MANIFEST}: bases is written by hb into ${LOCK}; remove it`);
     const rel = path.relative(PROFILES, file);
     const shipped = rel && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel);
@@ -417,12 +462,17 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
       }
       return out;
     };
-    const note = (below) => layers.unshift({
-      name: raw.name ?? null,
-      version: gitRef ? bases[gitRef].version : shipped ? readJson(path.join(builderRoot, 'package.json')).version : raw.version ?? null,
-      origin: file === root ? 'project' : gitRef ?? (shipped ? 'shipped' : 'folder'),
-      ...layerChanges(below, own.components),
-    });
+    // Called base first, as the merge adds the policy lines.
+    const note = (below) => {
+      const name = raw.name ?? null;
+      const version = gitRef ? bases[gitRef].version : shipped ? readJson(path.join(builderRoot, 'package.json')).version : raw.version ?? null;
+      layers.unshift({ name, version, origin: file === root ? 'project' : gitRef ?? (shipped ? 'shipped' : 'folder'), ...layerChanges(below, own.components) });
+      const at = path.basename(file) + (file === root ? '' : ` of ${name ?? 'the shared harness'}${version ? ` ${version}` : ''}`);
+      const owner = file === root ? 'project' : shipped ? 'base' : 'harness';
+      const lines = appendLines(text);
+      policySources.lines.push(...[...(raw.policy?.append ?? [])].map((_, i) => ({ owner, at: `${at} line ${lines[i]}` })));
+      if (raw.policy?.overflow !== undefined) policySources.overflow = at;
+    };
     if (!raw.extends) {
       note({});
       own.components = Object.fromEntries(Object.entries(own.components).filter(([, c]) => c));
@@ -459,7 +509,7 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
       limits: { ...base.limits, ...own.limits },
       ...((base.improvement || own.improvement) && { improvement: { ...base.improvement, ...own.improvement } }),
       ...((base.providers || own.providers) && { providers: mergeProviders(base.providers, own.providers) }),
-      policy: { append: [...(base.policy?.append ?? []), ...(own.policy?.append ?? [])] },
+      policy: { ...base.policy, ...own.policy, append: [...(base.policy?.append ?? []), ...(own.policy?.append ?? [])] },
     };
     origins.set(merged, setBy(origins.get(base)));
     return merged;
@@ -473,7 +523,7 @@ export function loadManifest(projectDir, { refresh = false, locked = false, offl
   Object.assign(layers[0], { name: manifest.name, version: manifest.version });
   // Only a harness between the project and the shipped one gives a record; every other project's release stays as it was.
   const harness = layers.some(({ origin }) => origin !== 'project' && origin !== 'shipped');
-  return { ...manifest, bases, componentBases, ...(harness && { layers }), ...(checksNone && { checksNone }) };
+  return { ...manifest, bases, componentBases, policySources, ...(harness && { layers }), ...(checksNone && { checksNone }) };
 }
 
 // A patch must never write one of these keys: an assignment to it reaches a prototype, directly or through a

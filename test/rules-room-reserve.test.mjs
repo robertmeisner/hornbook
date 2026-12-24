@@ -161,7 +161,7 @@ test('criterion 5: each left-out rule is named by its file and line, two rules w
   const line = JSON.stringify(twin);
   // Written by hand, so the expected line numbers are plain: the escapes, brackets and the other "append" must not mislead the count.
   const shop = folder(['{', '  "name": "shop", "version": "1.2.0", "agents": ["claude"],', '  "notes": { "append": ["not a rule"], "policy": { "append": ["nor this"] } },',
-    `  "components": ${JSON.stringify(components)},`, '  "policy": { "append": [', `    ${JSON.stringify(rule(ROOM - BASE - 100))},`, '', `    ${line}`, '  ] }', '}'].join('\n'));
+    `  "components": ${JSON.stringify(components)},`, '  "policy": { "append": [', `    ${JSON.stringify(rule(ROOM - BASE - 300))},`, '', `    ${line}`, '  ] }', '}'].join('\n'));
   const dir = folder(['{', '  "name": "my-shop",', '  "version": "1.0.0",', `  "extends": "../${path.basename(shop)}",`, '  "designReferences": ["art"],',
     '  "policy": {', '    "overflow": "warn",', `    "append": [${line},`, `      "short", ${line}]`, '  }', '}'].join('\r\n'));
   const expected = ['hornbook.json of shop 1.2.0 line 8', 'hornbook.json line 8', 'hornbook.json line 9', 'hornbook.json line 9', 'the setting designReferences'];

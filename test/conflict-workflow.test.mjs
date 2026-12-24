@@ -667,6 +667,54 @@ test('docs, git breaks off: a documentation conflict git cannot show is left to 
   assert.match(docText(r), MARKER);
 });
 
+// DH-2839: origin where main and hb/task/DH-9 each add an import at one place of lib.mjs, and where main and
+// hb/task/DH-10 change different words of one line of hb's lock file.
+function buildCode() {
+  const dir = fs.mkdtempSync(path.join(TEST_TMP, 'hb-conflict-code-'));
+  const seed = path.join(dir, 'seed');
+  fs.mkdirSync(path.join(seed, '.hornbook'), { recursive: true });
+  const write = (f, t) => fs.writeFileSync(path.join(seed, f), t);
+  const commit = (m) => { gitIn(seed, 'add', '-A'); gitIn(seed, 'commit', '-qm', m); };
+  const code = (imports) => `import fs from 'node:fs';\n${imports}\nexport const read = fs.readFileSync;\n`;
+  const lock = (a, b) => `{ "one": "${a}", "two": "${b}" }\n`;
+  const [ours, theirs] = ["import os from 'node:os';\n", "import path from 'node:path';\n"];
+  gitIn(seed, 'init', '-q', '-b', 'main');
+  write('lib.mjs', code(''));
+  write('hornbook.lock.json', lock('1', '1'));
+  write('.hornbook/ledger.json', ledgerText('rel-B'));
+  commit('base');
+  gitIn(seed, 'checkout', '-q', '-b', 'hb/task/DH-9');
+  write('lib.mjs', code(ours));
+  commit('DH-9 work');
+  gitIn(seed, 'checkout', '-q', '-b', 'hb/task/DH-10', 'main');
+  write('hornbook.lock.json', lock('2', '1'));
+  commit('DH-10 work');
+  gitIn(seed, 'checkout', '-q', 'main');
+  write('lib.mjs', code(theirs));
+  write('hornbook.lock.json', lock('1', '2'));
+  commit('main work');
+  const origin = path.join(dir, 'origin.git');
+  gitIn(dir, 'clone', '-q', '--bare', seed, origin);
+  return { origin, merged: code(ours + theirs) };
+}
+
+test('code: imports both sides added are merged and committed with no agent; hb\'s own lock file is left to the agent', () => {
+  const code = buildCode();
+  const r = run('DH-9', code.origin);
+  const prep = r.prepare();
+  assert.equal(prep.status, 0, prep.stderr);
+  assert.equal(prep.stdout.trim(), 'clean', 'nothing is left for the resolve step');
+  assert.deepEqual(conflictOf(r).wordMerged, ['lib.mjs']);
+  const fin = r.finish();
+  assert.equal(fin.status, 0, fin.stderr + fin.stdout);
+  assert.deepEqual(parents(r), [r.head, r.main]);
+  assert.equal(`${r.git('show', 'HEAD:lib.mjs')}\n`, code.merged);
+  const l = run('DH-10', code.origin);
+  assert.equal(l.prepare().stdout.trim(), 'conflict');
+  assert.deepEqual([conflictOf(l).conflicted, conflictOf(l).wordMerged], [['hornbook.lock.json'], []]);
+  assert.match(fs.readFileSync(path.join(l.repo, 'hornbook.lock.json'), 'utf8'), MARKER);
+});
+
 // DH-2771: git refuses with one line of more than 5,000 characters that ends in its reason.
 test('a merge or commit git refuses with a very long line is explained in a short one', { skip: process.platform === 'win32' }, () => {
   const r = run('DH-2');

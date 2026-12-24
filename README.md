@@ -92,7 +92,7 @@ Know four things before you start, whether an agent sets hb up or you do it your
 
 To run hb yourself instead, you need:
 
-- Node.js 22 or newer and Git 2.36 or newer; on Windows, use Git Bash.
+- Node.js 22 or newer and Git 2.38 or newer; on Windows, use Git Bash.
 - Supported platforms: `win32-x64` (Windows) and `linux-x64` (Linux), tested. macOS (`darwin-arm64`) is supported but unverified: advisory in Mac-only checks and required in full CI ([failure list](docs/investigations/dh-2432-macos-failures.md)). See the [support matrix](docs/capabilities.md#supported-platforms).
 - A coding tool such as Claude Code or Codex, installed, signed in and trusted for your project, or Pi with a provider API key.
 - An existing Git project with at least one commit and a test command. Set hb up in its top folder, not in a subfolder.
@@ -111,7 +111,7 @@ node ../hornbook/bin/hb.mjs start --as codex:builder
 node ../hornbook/bin/hb.mjs doctor
 ```
 
-Before `apply`, review the checks and the model choices (`modelSet`) in `hornbook.json`, and check who can access your Git remote: the backlog ledger and task branches are pushed there, unless you first set up [a private workflow remote](docs/guide/getting-started.md#a-private-workflow-remote). hb merges into the branch you are on: if it is not called `main`, write its name into the line with `"target"`, and if your main branch goes live by itself or takes changes only by pull request, use [another one](docs/guide/landing.md#landing-on-a-protected-branch). Use `--local-remote` only when the project has no remote yet. [Getting started](docs/guide/getting-started.md) covers existing projects, a clone of hb for one project, installation choices and accounts.
+Before `apply`, review the checks and the model choices (`modelSet`) in `hornbook.json`, and check who can access your Git remote: the backlog ledger and task branches are pushed there, unless you first set up [a private workflow remote](docs/guide/getting-started.md#a-private-workflow-remote). hb merges into your project's main branch, whatever its name: `init` writes it into the line with `"target"`, which is also where you change it before `apply`. If that branch goes live by itself or takes changes only by pull request, use [another one](docs/guide/landing.md#landing-on-a-protected-branch). Use `--local-remote` only when the project has no remote yet. [Getting started](docs/guide/getting-started.md) covers existing projects, a clone of hb for one project, installation choices and accounts.
 
 `apply` ends with the commands that stage exactly its files: run them, then commit and push, because workflows see only what has been pushed.
 

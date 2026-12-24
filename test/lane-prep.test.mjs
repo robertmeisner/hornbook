@@ -146,14 +146,48 @@ test('different words of one long line are merged word by word; the batch lands 
   assert.equal(checksRun(p), 1);
 });
 
-test('a conflict in a code file is never merged word by word: the task is left out with a hand-off for its claimant, and the lane goes on', () => {
+// DH-2839: small overlaps in code and JSON files no longer take a task out of the batch.
+test('two tasks that each add an import at one place land in one batch, once a reviewer has rechecked that merge', () => {
+  const code = (imports) => `import fs from 'node:fs';\n${imports}\nexport const read = fs.readFileSync;\n`;
+  const [one, two] = ["import os from 'node:os';\n", "import path from 'node:path';\n"];
+  const p = fixture({ base: { 'lib.mjs': code('') }, adds: { 'DH-1': { 'lib.mjs': code(one) }, 'DH-2': { 'lib.mjs': code(two) } } });
+  const before = originMain(p);
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.equal(prep.ok, true, prep.lines.join('\n'));
+  assert.deepEqual(prep.steps.map((s) => [s.task, s.samePatch, s.how]), [['DH-1', true, 'clean merge'], ['DH-2', false, 'conflict merged word by word: lib.mjs']]);
+  assert.equal(`${git(p.project, 'show', `${prep.head}:lib.mjs`)}\n`, code(one + two));
+  process.env.FAKE_CHECK_PASS = '1';
+  try { assert.equal(laneCheck(p.project).ok, true); } finally { delete process.env.FAKE_CHECK_PASS; }
+  assert.match(message(() => laneLand(p.project, { actor: COORD })), /nothing is pushed: DH-2: the integrated change differs from the reviewed one and has no recheck/);
+  untouched(p, before);
+  task(p.project, ['record', 'DH-2', 'recheck', '--file', writeJsonFile(tmp(), 'r.json', { subject: 'code', head: prep.steps[1].merge, findings: [] })], { as: 'claude:reviewer' });
+  assert.deepEqual(laneLand(p.project, { actor: COORD }).stages, { 'DH-1': 'ACCEPTANCE', 'DH-2': 'ACCEPTANCE' });
+  assert.equal(originMain(p), prep.head);
+});
+
+test('different words of one line of a JSON file and of an import stay in one batch, and the reviewer is shown each composed line', () => {
+  const files = (a, b) => ({
+    'data.json': `{ "text": "the ${a} word and the ${b} word of one string" }\n`,
+    'lib.mjs': `import { ${a}, middle, ${b} } from './names.mjs';\n`,
+  });
+  const p = fixture({ base: files('first', 'last'), adds: { 'DH-1': files('FIRST', 'last'), 'DH-2': files('first', 'LAST') } });
+  const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
+  assert.equal(prep.ok, true, prep.lines.join('\n'));
+  for (const [f, text] of Object.entries(files('FIRST', 'LAST'))) assert.equal(`${git(p.project, 'show', `${prep.head}:${f}`)}\n`, text);
+  JSON.parse(git(p.project, 'show', `${prep.head}:data.json`));
+  const material = fs.readFileSync(path.join(p.project, '.harness/integration/lane', prep.lane, 'recheck-DH-2.txt'), 'utf8');
+  for (const f of ['data.json', 'lib.mjs']) assert.ok(material.includes(`--- ${f}: 1 line(s) composed by the merge`), material);
+  assert.equal(laneDrop(p.project).ok, true);
+});
+
+test('a code file whose merged text is not valid is not merged: the task is left out with a hand-off for its claimant, and the lane goes on', () => {
   const p = fixture({ file: 'app.mjs' });
   const before = originMain(p);
   const prep = lanePrep(p.project, ['DH-1', 'DH-2']);
   assert.equal(prep.ok, false);
   assert.deepEqual([prep.added, prep.missing, prep.conflicts.map((c) => [c.task, c.files])], [['DH-1'], ['DH-2'], [['DH-2', ['app.mjs']]]]);
   const { record } = prep.conflicts[0];
-  assert.match(prep.lines.join('\n'), /DH-2: app\.mjs: not a prose file, so it is not merged word by word\nDH-2: left out: app\.mjs conflicts with the lane/);
+  assert.match(prep.lines.join('\n'), /DH-2: app\.mjs: the merged text is not valid JavaScript, so the file keeps its conflicts\nDH-2: left out: app\.mjs conflicts with the lane/);
   assert.ok(prep.lines.join('\n').includes(record));
   // The hand-off holds both sides of the file, the lane commit (and so the task) behind the other side, and the claimant's route.
   const text = fs.readFileSync(record, 'utf8');

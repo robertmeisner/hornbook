@@ -22,11 +22,12 @@ export function readFree(dir, env = process.env) {
 }
 
 // The `disk:` line and whether the run may start. Only a reading below a set requirement refuses.
+// The limit is read from the active release, so the advice names the steps that make a lower one count (DH-2723).
 export function diskDecision({ free, error, needGB = null, path: where }) {
   if (error !== undefined) return { ok: true, line: `disk: free space under ${where} cannot be read (${error}); the run starts without the disk check` };
   if (needGB == null) return { ok: true, line: `disk: ${gb(free)} free under ${where}; disk.runGB is not set, so no requirement is checked` };
   const need = needGB * GB;
-  if (free < need) return { ok: false, line: `disk: ${gb(free)} free under ${where}, below the ${gb(need)} one run needs (disk.runGB ${needGB}); free space there or lower disk.runGB in hornbook.json, then start the run again` };
+  if (free < need) return { ok: false, line: `disk: ${gb(free)} free under ${where}, below the ${gb(need)} one run needs (disk.runGB ${needGB}); free space there, or lower disk.runGB in hornbook.json, run hb build --bump patch and hb apply, and commit what hb apply lists; then start the run again` };
   return { ok: true, line: `disk: ${gb(free)} free under ${where}, ${gb(need)} needed (disk.runGB), ${gb(free - need)} left after the run` };
 }
 

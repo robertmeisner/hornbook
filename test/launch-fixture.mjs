@@ -46,8 +46,12 @@ export function onMarker(fs, root, file, act, signal, missing) {
   check();
 }
 
+// A test that is cut off runs no cleanup, so the engine ends by itself. Longer than the five minutes hb gives a launch,
+// shorter than the 30 minutes the suite gives a case.
+const ENGINE_MS = 900000;
+
 // Each engine invocation owns one row. The test publishes it by rename, independently of naming.
-function engine(root) {
+function engine(root, engineMs) {
   const fs = require('fs'), path = require('path');
   const file = name => path.join(root, name);
   const mark = name => fs.writeFileSync(file(name), '');
@@ -72,6 +76,7 @@ function engine(root) {
   }
   if (!launchMarkers(process.execPath).binary) return;
   require('module').runMain = () => {};
+  setTimeout(() => process.exit(1), engineMs).unref(); // Every wait below is a marker's, which keeps the process alive.
   const [cmd, arg] = process.argv.slice(2);
   const rows = path.basename(process.env.ARCHON_HOME) === 'previous' ? JSON.parse(fs.readFileSync(file('previous'))) : fs.readdirSync(root).filter(n => n.startsWith('row-')).map(n => JSON.parse(fs.readFileSync(file(n))));
   const send = data => { fs.writeSync(1, JSON.stringify(data)); process.exit(); };
@@ -122,7 +127,7 @@ export async function removeLaunchRoot(root, remove = fs.rmSync, pause = delay) 
   }
 }
 
-export function fixture(t, n, { mode, privateRoute = false } = {}) {
+export function fixture(t, n, { mode, privateRoute = false, engineMs = ENGINE_MS } = {}) {
   // Positional grooms (n = 0) are --task grooms of their IDs (DH-2251), so those tasks exist; 12 shares a snapshot.
   const { root, project: p } = setup(n || 12);
   const f = name => path.join(root, name);
@@ -186,7 +191,7 @@ export function fixture(t, n, { mode, privateRoute = false } = {}) {
   };
   const shim = f('launch engine.cjs');
   const nodeOptions = '--require=' + JSON.stringify(shim);
-  fs.writeFileSync(shim, onMarker.toString() + '\n' + launchMarkers.toString() + '\n(' + engine.toString() + ')(' + JSON.stringify(root) + ')');
+  fs.writeFileSync(shim, onMarker.toString() + '\n' + launchMarkers.toString() + '\n(' + engine.toString() + ')(' + JSON.stringify(root) + ', ' + engineMs + ')');
   const mark = name => fs.writeFileSync(f(name), '');
   // A wait with a signal has no limit of its own: the end of the launching command, which hb limits, cancels it.
   const wait = (name, signal) => new Promise((resolve, reject) => {

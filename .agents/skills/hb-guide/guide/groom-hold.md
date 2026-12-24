@@ -34,6 +34,7 @@ While an IDEA or REFINING task is held, `hb task status <id> --json` carries `gr
 - `hb pump` starts no groom of a held task. It reads the hold from the list row it already reads each cycle, and again from the fresh status read just before a groom, and says once per pump: `<id> is held from grooming (<reason>); this pump grooms it once hb task groom-hold <id> --clear --reason <why> is recorded`. It grooms the task in the first cycle after the hold is cleared.
 - `hb deliver` stops on a held REFINING task with outcome `blocked`, naming the reason and the clear command, before it would select the fast lane automatically or start a groom.
 - The brief's refine plan (`plan.refine` in `hb task brief --json`) leaves a held task out.
+- The next step (`hb task next-step <id>` and the `next:` lines after a write) names the hold where it would propose to refine the task: `<id> is held from grooming (<reason>); clear it with hb task groom-hold <id> --clear --reason "<why>"`. The start screen (`hb start`) and the brief's next action at the top of `hb brief` offer another task that waits on you first, and name a held one, to its coordinator or PO, only when nothing else does. Open findings are still weighed, and a groomed text still asks its PO for the approval.
 
 ## What it leaves alone
 

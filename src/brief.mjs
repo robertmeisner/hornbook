@@ -730,7 +730,7 @@ export function brief(project, { fetch = true, now = new Date().toISOString(), a
   const flow = flowPart(read, now);
   // Ranked from the parts above only; pump.lane is the setting the pump's lane size comes from (DH-1725).
   const moves = part(() => nextMoves({
-    flow, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,
+    flow, runs: runs.active, toRecord: runs.toRecord, backlog, tasks: Array.isArray(tasks) ? tasks : null, lane: lane.unavailable ? null : lane,
     laneSetting: readJson(manifestPath(project), null)?.pump?.lane, you: you?.unavailable ? null : you, as, pump: monitor, privateRoute: Boolean(route.key || fetchErr?.startsWith('workflow route: ')),
     launchBlock: pluginRefusal(journalLines(project)),
   }, { age: (since) => elapsed(since, now) }));

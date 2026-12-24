@@ -763,6 +763,20 @@ test('a task left out for a missing diff attestation joins the next lane once th
   assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane drop', 'lane prep DH-1', 'lane check', 'lane land']);
 });
 
+// DH-2836: a task left out because its branch holds another open task's reviewed code waits on that task's stage.
+test('a task left out for the code of another task is offered again once that task\'s stage has changed', async () => {
+  const stages = { 'DH-2': 'READY' };
+  const line = 'DH-1: left out: it holds the reviewed commit 0123456789ab of DH-2';
+  const p = project({ stages, preps: [{ ok: false, steps: [], missing: ['DH-1'], carrying: [{ task: 'DH-1', from: [{ task: 'DH-2', stage: 'READY', commits: ['0123456789ab'] }] }], lines: [line] }] });
+  await p.cycle(true);
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane drop'], 'unchanged stage of DH-2: still held');
+  stages['DH-2'] = 'CLOSED';
+  await p.cycle(true);
+  assert.deepEqual(p.lanes(), ['lane prep DH-1', 'lane drop', 'lane prep DH-1', 'lane check', 'lane land']);
+  assert.equal(p.lines.filter((l) => l.includes(line) && l.includes('stage of DH-2')).length, 1, p.lines.join('\n'));
+});
+
 test('a task held after its lane\'s checks failed is not offered again with an unchanged head, whatever its attestation', async () => {
   const p = project({ checks: [{ ok: false, suspects: ['DH-1'], lines: [] }], fastLanes: { 'DH-1': { selected: true, eligible: false, reason: STALE } } });
   await p.cycle(true);

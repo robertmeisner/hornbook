@@ -63,6 +63,13 @@ export function run(project, args, { as, env = {}, nodeArgs = [], cli = false } 
   return spawnSync(process.execPath, [...nodeArgs, statePath(project, 'bin/task.mjs'), ...full], { cwd: project, encoding: 'utf8', env: e, windowsHide: true });
 }
 
+// Takes the line out of the project's installed script that lets hb answer reads in its own process (DH-2829), as an older
+// release's script lacks it: for a test that watches or interrupts the starts of the program.
+export function startedOnly(project) {
+  const script = statePath(project, 'bin/task.mjs');
+  fs.writeFileSync(script, fs.readFileSync(script, 'utf8').replace(/^export const IN_PROCESS_READS = 1;$/m, ''));
+}
+
 // Runs the task script; returns parsed JSON for --json calls.
 export function task(project, args, { as, env = {}, fail = false, anyExit = false, cli = false } = {}) {
   const full = [...args, ...(as ? ['--as', as] : [])];

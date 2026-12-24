@@ -68,19 +68,20 @@ describe('checkout sync', () => {
     assert.equal(res.status, 0, res.stderr);
     const rel = `tasks/${path.basename(two)}`;
     assert.ok(res.stderr.includes(`because unsaved edits also changed on the ledger: ${rel}`), res.stderr);
-    assert.ok(res.stderr.includes('git -C backlog merge --ff-only refs/remotes/origin/hb/backlog'));
+    // The note names the save, which joins the edit with the ledger; only a refused save lists the steps by hand (DH-2679).
+    assert.match(res.stderr, /To update: hb task save DH-2 --as /);
+    assert.doesNotMatch(res.stderr, /git -C backlog/);
     assert.equal(checkoutHead(project), head);
     assert.equal(fs.readFileSync(two, 'utf8'), mine);
-    // Saving the conflicting task is refused with the same steps, and the checkout command runs as printed (DH-2677).
+    // Saving a task whose Description both sides changed is refused with the steps, and the checkout command runs as printed (DH-2677).
     const refusal = task(project, ['save', 'DH-2'], { as: 'claude:coord', fail: true });
     const [command] = refusal.match(/git -C backlog checkout -- .*?\.md"?/);
     const copied = spawnSync(command, { cwd: project, shell: true, encoding: 'utf8', windowsHide: true });
     assert.equal(copied.status, 0, `${command}\n${copied.stderr}`);
     assert.equal(fs.readFileSync(two, 'utf8'), before);
-    for (const text of [res.stderr, refusal]) {
-      assert.ok(text.includes(`git -C backlog checkout -- "${rel}"`), text);
-      assert.match(text, /do not copy the old file over it/);
-    }
+    assert.ok(refusal.includes(`git -C backlog checkout -- "${rel}"`), refusal);
+    assert.ok(refusal.includes('git -C backlog merge --ff-only refs/remotes/origin/hb/backlog'), refusal);
+    assert.match(refusal, /do not copy the old file over it/);
   });
 
   test('a saved file edited again before the checkout moves counts as a conflict', () => {

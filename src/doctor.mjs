@@ -13,7 +13,7 @@ import { boundaryLine } from './step-boundary.mjs';
 import { memoryTmpDecision, memoryTmpFacts, memoryTmpLine } from './run-memory-tmp.mjs';
 import { taskReads } from './task-reads.mjs';
 import { lfsEnv } from './integrate.mjs';
-import { checkSetupLine, lastCheckSetup } from './lfs-setup.mjs';
+import { checkSetupLine, lastCheckSetup, lfsTotal, size } from './lfs-setup.mjs';
 import { longPathsState } from './git-longpaths.mjs';
 import { runsInProgress } from './activation.mjs';
 import { HB_VAR, claudeConfig, claudeEnv, claudeLoginCommand, hasClaudeStep, namedFolder, removedNote, shellFolder } from './claude-config.mjs';
@@ -58,7 +58,7 @@ import { exists, git, hashFile, readJson, run, storeDir, treeHash, userHome } fr
 import { gitVersion } from './git-version.mjs';
 import { localRemoteLine, localRemoteStatus } from './local-remote-status.mjs';
 import { originPushLine, originPushStatus } from './origin-push.mjs';
-import { manifestName, showState, statePath, stateRel, workflowLayout, workflowFile, sharedWorkflowFile } from './names.mjs';
+import { manifestName, manifestPath, showState, statePath, stateRel, workflowLayout, workflowFile, sharedWorkflowFile } from './names.mjs';
 
 // A recorded caller as the warning line names it: the Git name and the e-mail-derived key, the one `unknown` caller.
 const callerText = ({ name, key }) => (name === null && key === null ? 'unknown' : `${name ?? '-'}/${key ?? '-'}`);
@@ -81,8 +81,9 @@ function backlogReport(project, { route, error } = routeOf(project)) {
   const unmarked = route.key && splitRoutingRefusal(statePath(project, 'bin/lib/remotes.mjs'), "the active release's task script");
   if (unmarked) return { state: 'unavailable', reason: unmarked.message };
   const calls = [['list', '--json', '--no-fetch'], ['who', '--json', '--no-fetch'], ['verify', '--ref', route.ref('hb/backlog'), '--json']];
-  // One task-script process answers the three reads on one ledger load (DH-1369).
-  const answers = taskReads(project, calls, { env: { ...process.env, HB_PROJECT: path.resolve(project) } });
+  // One task-script process answers the three reads on one ledger load (DH-1369). On a private route pushState then reads the
+  // refs this fetches, and a push from another clone or by URL moves none of them here, so no earlier fetch answers (DH-2722).
+  const answers = taskReads(project, calls, { env: { ...process.env, HB_PROJECT: path.resolve(project), ...(route.key && { HB_FETCH_WINDOW: '0' }) } });
   const results = [];
   for (const [i, args] of calls.entries()) {
     const result = answers[i];
@@ -531,8 +532,17 @@ export function gitConfigWarnings(counts, platform = process.platform) {
   return counts.filter((c) => c.count > 0).map(({ origin, count, stale }) => `${count} stale Archon worktree entr${count === 1 ? 'y' : 'ies'} in ${origin} (${staleProjects(stale)}); hb never edits this file; to back it up and remove just those, run: ${cleanupCommand(origin, stale, platform)}`);
 }
 
+// hb asks for a merge's result with `git merge-tree --write-tree`, new in Git 2.38 (DH-2722). An unreadable version says nothing.
+export function gitTooOldWarnings(version) {
+  const [major, minor] = (version ?? '').split('.').map(Number);
+  if (!version || major > 2 || (major === 2 && minor >= 38)) return [];
+  return [`Git ${version} is too old for hb: with a Git older than Git 2.38, hb integrate cannot land a finished task, and its message speaks of a conflict that does not exist; install Git 2.38 or newer`];
+}
+
 // Only the releases below were observed repairing a copied backlog fixture worktree; this is evidence, not a minimum.
-export function gitSnapshotWarnings(version) {
+// Those fixtures are Hornbook's own tests, so only a checkout of its source hears of them (DH-2722).
+export function gitSnapshotWarnings(version, project) {
+  if (!sourceCheckout(project)) return [];
   if (!version) return ['the Git version could not be read (git --version); copied backlog fixture worktrees were observed to fail on Git 2.43 and pass on Git 2.56, and no other release was measured'];
   const [, major, minor] = version.match(/^(\d+)\.(\d+)/) ?? [];
   if (Number(major) !== 2 || Number(minor) !== 43) return [];
@@ -999,7 +1009,8 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   // hb never writes the project's instruction files; a missing pointer is an optional info line (DH-2270).
   const pointer = missingPointer(project);
   if (pointer) report.pointerMissing = pointer;
-  report.warnings.push(...gitSnapshotWarnings(gitVersion()));
+  const gitFound = gitVersion();
+  report.warnings.push(...gitTooOldWarnings(gitFound), ...gitSnapshotWarnings(gitFound, project));
   // Probe and scratch runs leave projects in temporary folders; the person's Archon home is the one listed here.
   try {
     const roots = [os.tmpdir(), process.env.HB_TEST_TMP, path.join(userHome(), '.dev-harness', 'test-tmp'), path.join(os.homedir(), '.dev-harness', 'test-tmp'), path.join(storeDir(), 'test-tmp'), path.join(storeDir({}), 'test-tmp')];
@@ -1057,9 +1068,15 @@ export function doctor(project, { home = os.homedir(), versionOf = rtkVersion, e
   report.warnings.push(...catalog.warnings);
   report.models = { source, sets: modelSets(), file: MODELS_FILE };
   // DH-1137: information only; a project whose index holds no Git LFS file gets no lfs line.
-  const lfsFiles = git(project, 'ls-files', '-z', '--', ':(attr:filter=lfs)').stdout.split('\0').filter(Boolean).length;
+  const lfs = lfsTotal(project);
   const { lines, malformed } = readRuns(statePath(project, 'runs.jsonl'));
-  if (lfsFiles) report.lfs = { files: lfsFiles, runs: lfsEnv(project, active.release).GIT_LFS_SKIP_SMUDGE ? 'pointers' : 'content', setup: lastCheckSetup(lines) };
+  if (lfs) {
+    const pointers = (id) => !!lfsEnv(project, id).GIT_LFS_SKIP_SMUDGE;
+    const setup = lastCheckSetup(lines);
+    // A run of a release that gave the content had every file before its setup, so its record says nothing about the setup.
+    const everyFile = lfs.bytes > 0 && pointers(active.release) && pointers(setup?.release) && setup.exitCode === 0 && setup.lfs?.bytes >= lfs.bytes && setup.lfs.files >= lfs.files;
+    report.lfs = { ...lfs, runs: pointers(active.release) ? 'pointers' : 'content', setup, ...(everyFile && { everyFile }) };
+  }
   // An edit of checks or modelSet in the manifest reaches the workflows only in a new release.
   try {
     const manifest = loadManifest(project);
@@ -1199,11 +1216,12 @@ export function printDoctor(r) {
   if (r.backlog.state === 'ok') for (const c of r.backlog.claims) console.log(`claim ${c.task} ${c.actor} expires=${c.expires ?? 'none'} expired=${c.expired}`);
   for (const line of r.piPrices ?? []) console.log(line);
   if (r.models) console.log(`models: ${r.models.source}; sets ${r.models.sets.join(', ')}; override file ${r.models.file}`);
+  const lfsSize = r.lfs?.bytes ? size(r.lfs.bytes) ?? `${r.lfs.bytes} bytes` : null;
   if (r.lfs) console.log(`lfs: ${r.lfs.files} file${r.lfs.files === 1 ? '' : 's'} tracked in Git LFS; ${r.lfs.runs === 'pointers'
-    ? `runs of ${r.active} get pointer files ("lfs": { "runs": "pointers" }); checkSetup fills the files a check needs`
-    : `runs of ${r.active} get the LFS content; when worktree creation is slow or times out, try "lfs": { "runs": "pointers" } in ${manifestName(r.project)}, from the next release built`}`);
+    ? `runs of ${r.active} get pointer files ("lfs": { "runs": "pointers" })${lfsSize ? ` in place of ${lfsSize} of content` : ''}; checkSetup fills the files a check needs`
+    : `runs of ${r.active} get the LFS content${lfsSize ? `: each run gets a full copy of ${lfsSize}` : ''}; to avoid that, or when worktree creation is slow or times out, set "lfs": { "runs": "pointers" } in ${manifestName(r.project)}, from the next release built`}`);
   // DH-1560: a hand-built report may predate lfs.setup; doctor's own report always has it, null included.
-  if (r.lfs && r.lfs.setup !== undefined) console.log(checkSetupLine(r.lfs.setup));
+  if (r.lfs && r.lfs.setup !== undefined) console.log(checkSetupLine(r.lfs.setup, r.lfs.everyFile));
   if (r.longpaths) console.log(r.longpaths.source === 'hb' ? 'longpaths: runs get core.longpaths=true from hb; no Git config file is changed'
     : `longpaths: core.longpaths=${r.longpaths.value} from the environment is kept for runs`);
   if (r.checkWrites) console.log(`check writes: budget ${r.checkWrites.budget} MB per test file; ${r.checkWrites.measured ? 'measured' : 'unmeasured'} on ${r.checkWrites.platform}`);
@@ -1331,6 +1349,7 @@ export function doctorNext(r) {
       ? `node bin/hb.mjs upgrade --locked --bump patch (this checkout's own hb, from its root) prepares the version records again and builds and activates a new release in place of the interrupted ${target}`
       : `hb activate ${target} finishes the interrupted activation`);
   }
-  if (!out.length) out.push('hb start --as <host>:<name>');
+  // With a manifest and no active release hb start would only refuse: the release comes first (DH-2722).
+  if (!out.length) out.push(!r.active && r.project && exists(manifestPath(r.project)) ? 'hb apply --as <host>:<name>' : 'hb start --as <host>:<name>');
   return [...new Set(out)];
 }

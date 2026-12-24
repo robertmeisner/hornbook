@@ -137,7 +137,10 @@ export function pinRemote(id, source) {
   const refs = lsRemote(id, url, ['--tags', url]);
   const stable = latestStable(refs, source.constraint);
   if (stable) return stable;
-  if (source.constraint) throw new Error(`${id}: ${url}: no stable release matches ${source.constraint}`);
+  if (source.constraint) {
+    const newest = latestStable(refs);
+    throw new Error(`${id}: ${url}: no stable release matches ${source.constraint}${newest ? `; the newest stable version there is ${newest.version}` : ''}`);
+  }
   const commit = lsRemote(id, url, [url, 'HEAD']).split(/\s/)[0];
   return { tag: null, version: commit.slice(0, 12), commit };
 }
@@ -205,7 +208,15 @@ function checkoutSnapshot(source, commit, dir) {
   const env = withLongPaths(process.env);
   run('git', ['init', '-q'], { cwd: dir, env });
   // The fallback takes every branch and tag: a pinned tag need not sit on the default branch, and a server may refuse fetch by SHA.
-  if (!run('git', ['fetch', '-q', '--depth', '1', url, commit], { cwd: dir, env, allowFail: true }).ok) run('git', ['fetch', '-q', url, '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], { cwd: dir, env });
+  if (!run('git', ['fetch', '-q', '--depth', '1', url, commit], { cwd: dir, env, allowFail: true }).ok) {
+    run('git', ['fetch', '-q', url, '+refs/heads/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], { cwd: dir, env });
+    if (!run('git', ['cat-file', '-e', `${commit}^{commit}`], { cwd: dir, env, allowFail: true }).ok) {
+      const next = source.commit !== undefined
+        ? 'set source.commit in the manifest to a commit the repository has now'
+        : 'run hb update, which takes the newest version the manifest allows or says what to change there, and then hb upgrade --locked, which installs it';
+      throw new Error(`${url} does not hold the pinned commit ${commit}; its history may have been replaced. First ask its maintainers why; to take another version, ${next}`);
+    }
+  }
   const checkout = run('git', ['-c', 'core.autocrlf=false', 'checkout', '-q', commit], { cwd: dir, env });
   const gaps = snapshotGaps(dir, commit, env);
   if (gaps.length) {

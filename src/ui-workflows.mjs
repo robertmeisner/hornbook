@@ -31,8 +31,7 @@ import { LANDING_STYLE, closedLandings, findLanding, landingCells, landingHref, 
 import { fromMemory } from './ui-reads.mjs';
 import { landedPrefix } from './metrics-landings.mjs';
 import { releasePath } from './project.mjs';
-import { rewriteEffort, runArtifactsOf } from './archon.mjs';
-import { EFFORTS } from './models.mjs';
+import { launchedText, runArtifactsOf } from './archon.mjs';
 import { hashFile, sha256 } from './util.mjs';
 import { variantFile, variantText } from './provider-profiles.mjs';
 import { currentWorkflow } from './names.mjs';
@@ -544,12 +543,7 @@ function profileDefinition(project, workflow, release, profile, cache) {
         // The variant predates any task override. Only the launched source proves effort.
         let verified = source === sha256(text) ? text : null;
         const from = text.match(/^effort:\s*(\S+)/m)?.[1];
-        if (!verified && source && from) {
-          for (const to of EFFORTS) {
-            const rewritten = rewriteEffort(text, { from, to });
-            if (sha256(rewritten) === source) { verified = rewritten; break; }
-          }
-        }
+        if (!verified && source && from) verified = launchedText(text, { from, source });
         const definition = parseDefinition(verified ?? text, workflow);
         if (!verified) for (const node of definition.nodes) node.effort = null;
         if (definition.nodes.length && (variant || verified)) return { ...definition, [VERIFIED]: true };

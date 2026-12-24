@@ -96,6 +96,8 @@ export function rerunAlone(project, run, record, { results, singleTest, cwd, exe
   }
   for (const [id, result] of early) observe(id, result);
   if (early.size) record = { ...record, reruns };
+  // DH-2693: the failed files of a check ended at its limit are not why it failed, so none runs alone or is named.
+  if (record.timedOut) return record;
   if (progress?.interrupted || progress?.cleanupConfirmed === false) return record;
   if (progress?.confirmed) return { ...record, failedAlone: progress.confirmed };
   const list = resultsList(results), partial = partialFailure(record.exitCode, results, list);

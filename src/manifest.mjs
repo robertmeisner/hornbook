@@ -4,6 +4,7 @@ import { resolveLimits } from './limits.mjs';
 import { PROVIDER_TABLE, modelSets } from './models.mjs';
 import { modelClassesProblem } from './model-classes.mjs';
 import { ALLOWED } from './retrospect.mjs';
+import { landers } from '../components/backlog/lib/landing-gap.mjs';
 import { COMMIT, EXACT, pinRemote, snapshotComplete, snapshotDir, snapshotGit } from './resolve.mjs';
 import { baseManifestPath, lockPath, manifestName, manifestPath } from './names.mjs';
 import { bareFileName, exists, readJson, writeJson } from './util.mjs';
@@ -568,18 +569,24 @@ export const writeProjectManifest = (dir, m) => writeJson(manifestPath(dir), m);
 // A person is human:<name> and an agent <host>:<name>; the shape integration.allow accepts.
 const ACTOR = /^[a-z]+:\S+$/;
 
-// An upgraded or reapplied project that records no integration entry gets one for main, so its first integration does
-// not refuse. Only an absent entry is written: one that exists, even naming nobody, is the person's to change. The
-// caller prints the one line; a malformed actor is treated as no actor, so nothing invalid reaches integration.allow.
-export function ensureIntegrationAllow(dir, actor, { command = 'hb upgrade' } = {}) {
+// An upgraded or reapplied project that records no integration entry gets one for `branch`, the one its backlog records
+// (null when that cannot be read, then main), so its first integration does not refuse. Only an absent entry is written:
+// one that exists, even naming nobody, is the person's to change, and one that lets nobody land on that branch is named
+// with both ways out, because either name can be the wrong one (DH-2723). The caller prints the one line; a malformed
+// actor is treated as no actor, so nothing invalid reaches integration.allow.
+export function ensureIntegrationAllow(dir, actor, { command = 'hb upgrade', branch = null } = {}) {
   const name = manifestName(dir);
   const m = readProjectManifest(dir);
+  const target = branch ?? 'main';
+  if (Object.hasOwn(m, 'integration') && branch && !landers(JSON.stringify(m), branch).length) {
+    return { status: 'existing', line: `warn: integration.allow in ${name} lets nobody land on ${branch}, the branch the backlog records; nothing was changed. If ${branch} is right, let ${name} hold exactly one entry for it: { "target": ${JSON.stringify(branch)}, "actors": ["<host>:<name>"] }. If the backlog names the wrong branch, run hb task set integration <branch>.` };
+  }
   if (Object.hasOwn(m, 'integration')) return { status: 'existing', line: `integration.allow: ${name} already has an integration entry; left unchanged.` };
   if (!ACTOR.test(actor ?? '')) {
     const given = actor ? ` (${JSON.stringify(actor)} is not <host>:<name>, so nothing was written)` : '';
-    return { status: 'no-actor', line: `integration.allow is missing from ${name}; run ${command} --as <host:name> so that actor may integrate into main${given}.` };
+    return { status: 'no-actor', line: `integration.allow is missing from ${name}; run ${command} --as <host:name> so that actor may integrate into ${target}${given}.` };
   }
-  m.integration = { allow: [{ target: 'main', actors: [actor] }] };
+  m.integration = { allow: [{ target, actors: [actor] }] };
   writeProjectManifest(dir, m);
-  return { status: 'written', line: `integration.allow now names ${actor} for main; save ${name} with the setup files.` };
+  return { status: 'written', line: `integration.allow now names ${actor} for ${target}; save ${name} with the setup files.` };
 }

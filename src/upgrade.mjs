@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { routeIntegration } from './app-worktrees.mjs';
 import { applySetup, setupLines, stageSetup as runStageSetup } from './apply.mjs';
 import { observeUi, registerProviders, runRoute, taskScript, uiLine } from './archon.mjs';
 import { buildRelease, builderIdentity, lockProject } from './build.mjs';
@@ -177,7 +178,9 @@ export function goalReviewRefusal(bump, goals) {
 // activation commit on the project's own bare origin, and the integration journals that would block a launch. The allow
 // write comes before the setup list is computed, so the manifest is listed as a path to save.
 function readiness(project, actor, { stage = false } = {}) {
-  const allow = ensureIntegrationAllow(project, actor);
+  let branch = null;
+  try { branch = routeIntegration(project, runRoute(project)); } catch { /* the push line below names an unreadable route */ }
+  const allow = ensureIntegrationAllow(project, actor, { branch });
   const setup = applySetup(project);
   const lines = [allow.line, pushReadiness(project, setup), ...readyIntegrations(project)];
   // Staging runs after the setup and the readiness lines, so the push advice still waits for the commit, and it never

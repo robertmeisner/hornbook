@@ -72,23 +72,27 @@ describe('the doctor line', () => {
     codexTrusted: () => true, claudeHook: () => null, local: () => ({ entries: [], skipped: [] }), toolInstalled: () => true, jevLauncher: () => null,
   };
   // A git project with an active release and one filter=lfs file in its index; each entry of `runs` becomes a runs.jsonl
-  // line, oldest first, whose artifacts folder holds `setup` as check-setup.json when it is given.
-  function world(runs) {
+  // line, oldest first, whose artifacts folder holds `setup` as check-setup.json when it is given. `lfs: pointers` makes it a
+  // release whose runs get stand-ins; `earlier` is a second release, of content runs, that is still there.
+  function world(runs, { lfs, earlier, files = {} } = {}) {
     const dir = path.join(root, `doctor-${++n}`);
     const id = 'fixture-1.0.0';
     writeJson(path.join(dir, '.harness/active.json'), { release: id });
     writeJson(path.join(dir, `.harness/releases/${id}/release.json`), { id, components: {}, plugins: [], skills: {}, tools: {}, agents: ['claude'], archon: { provider: 'claude' } });
     writeJson(path.join(dir, `.harness/releases/${id}/archon/hornbook/.shared/checks.json`), { lint: 'x' });
+    if (lfs) writeJson(path.join(dir, `.harness/releases/${id}/archon/hornbook/.shared/lfs.json`), { runs: lfs });
+    if (earlier) writeJson(path.join(dir, `.harness/releases/${earlier}/release.json`), { id: earlier });
     writeJson(path.join(dir, 'harness.json'), { name: 'fixture', version: '1.0.0', archon: { provider: 'claude' }, checks: { lint: 'x' } });
     git(dir, 'init', '-q');
     fs.writeFileSync(path.join(dir, '.gitattributes'), ATTRIBUTES);
     fs.writeFileSync(path.join(dir, 'a.bin'), POINTER);
-    git(dir, 'add', '.gitattributes', 'a.bin');
-    const lines = runs.map(({ run, setup }) => {
+    for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
+    git(dir, 'add', '.gitattributes', 'a.bin', ...Object.keys(files));
+    const lines = runs.map(({ run, setup, release }) => {
       const artifacts = path.join(dir, 'artifacts', run);
       fs.mkdirSync(artifacts, { recursive: true });
       if (setup) writeJson(path.join(artifacts, 'check-setup.json'), setup);
-      return JSON.stringify({ run, workflow: 'hornbook-task', artifacts });
+      return JSON.stringify({ run, workflow: 'hornbook-task', release, artifacts });
     });
     fs.writeFileSync(path.join(dir, '.harness/runs.jsonl'), lines.join('\n') + '\n');
     const out = [];
@@ -125,6 +129,37 @@ describe('the doctor line', () => {
     assert.equal(missing.report.lfs.setup, null);
   });
 
+  test('doctor says how much every run copies, and when the setup filled every file', () => {
+    const lfsLine = (w) => w.all.find((l) => l.startsWith('lfs:'));
+    const setup = (bytes) => ({ ...base, exitCode: 0, durationMs: 4200, lfs: { files: 1, bytes } });
+    const now = 'fixture-1.0.0', earlier = 'fixture-0.9.0', every = /that is every LFS file: name in checkSetup only those a check reads$/;
+    const content = world([{ run: 'r', release: now, setup: setup(3000) }]);
+    assert.match(lfsLine(content), /^lfs: 1 file tracked in Git LFS.*3\.0 kB/);
+    assert.match(lfsLine(content), /each run gets a full copy/);
+    assert.ok(lfsLine(content).includes('"lfs": { "runs": "pointers" }'), lfsLine(content));
+    assert.equal(content.report.lfs.bytes, 3000);
+    assert.doesNotMatch(content.lines[0], every, 'the runs of this project get the content');
+
+    const all = world([{ run: 'r', release: now, setup: setup(3000) }], { lfs: 'pointers' });
+    assert.match(all.lines[0], every);
+    assert.match(lfsLine(all), /3\.0 kB/);
+    assert.doesNotMatch(lfsLine(all), /full copy/);
+    for (const [why, run, world2] of [
+      ['a part of the files', { release: now, setup: setup(2000) }, {}],
+      ['a run that got the content', { release: earlier, setup: setup(3000) }, { earlier }],
+      ['a release that is gone', { release: earlier, setup: setup(3000) }, {}],
+      ['a record without its release', { setup: setup(3000) }, {}],
+    ]) assert.doesNotMatch(world([{ run: 'r', ...run }], { lfs: 'pointers', ...world2 }).lines[0], every, why);
+  });
+
+  test('a file committed without a pointer is not in the total, and does not pass for a filled one', () => {
+    const files = { 'b.bin': 'x'.repeat(5000), 'c.bin': POINTER };
+    const { report, lines, all } = world([{ run: 'r', release: 'fixture-1.0.0', setup: { ...base, exitCode: 0, durationMs: 1, lfs: { files: 1, bytes: 5000 } } }], { lfs: 'pointers', files });
+    assert.equal(report.lfs.files, 3);
+    assert.equal(report.lfs.bytes, 6000, 'two pointer files with the same content are two copies');
+    assert.doesNotMatch(lines[0], /every LFS file/, all.join('\n'));
+  });
+
   test('the other line forms: timed out, not recorded, sizes', async () => {
     const { checkSetupLine } = await import('../src/lfs-setup.mjs');
     const s = { run: 'r', workflow: 'hornbook-selftest', exitCode: 0, timedOut: false, durationMs: 499 };
@@ -134,4 +169,39 @@ describe('the doctor line', () => {
     assert.equal(checkSetupLine({ ...s, durationMs: 360_500, lfs: { files: 9, bytes: 11_234_567_890 } }), 'lfs check setup: run r (hornbook-selftest) took 361 s; 11234567890 bytes (11.2 GB) of LFS content in its worktree');
     assert.equal(checkSetupLine({ ...s, lfs: { files: 2, bytes: 2_500_000 } }).includes('2500000 bytes (2.5 MB)'), true);
   });
+});
+
+// Windows cannot start such a stand-in from Git.
+test('the guide script gives Git LFS the files Git finds, and stops on a pattern without a file', { skip: process.platform === 'win32' }, () => {
+  const page = fs.readFileSync(path.join(ROOT, 'docs/guide/checks.md'), 'utf8');
+  const script = [...page.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]).find((block) => block.includes('checks/lfs-needs.txt'));
+  assert.ok(script, 'docs/guide/checks.md holds the setup script');
+  const dir = path.join(root, 'guide-script'), repo = path.join(dir, 'repo'), bin = path.join(dir, 'bin'), calls = path.join(dir, 'calls');
+  for (const name of ['a.wav', 'audio/a.wav', 'audio/sub/b.wav', 'audio/notes.txt', 'checks/lfs-needs.txt', 'scripts/lfs-restore.mjs']) {
+    fs.mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+    fs.writeFileSync(path.join(repo, name), name.endsWith('.mjs') ? script : 'content\n');
+  }
+  git(repo, 'init', '-q');
+  git(repo, 'add', '.');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'git-lfs'), `#!/bin/sh\nprintf '%s\\n' "$@" >> "${calls}"\n`, { mode: 0o755 });
+  const restore = (...needs) => {
+    fs.rmSync(calls, { force: true });
+    fs.writeFileSync(path.join(repo, 'checks/lfs-needs.txt'), ['# needed', ...needs, ''].join('\n'));
+    const r = spawnSync(process.execPath, ['scripts/lfs-restore.mjs'], { cwd: repo, encoding: 'utf8', windowsHide: true, env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+    return { ...r, given: fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trimEnd().split('\n') : null };
+  };
+  const found = restore('audio/*.wav');
+  assert.deepEqual(found.given, ['checkout', '--', 'audio/a.wav', 'audio/sub/b.wav'], found.stderr);
+  assert.equal(found.status, 0, found.stderr);
+  // Git LFS reads a name without a folder as a pattern for every folder; the slash keeps it to the top one.
+  assert.deepEqual(restore('a.wav').given, ['checkout', '--', '/a.wav']);
+  const missing = restore('audio/*.wav', 'video/*.mp4');
+  assert.equal(missing.status, 1, missing.stderr);
+  assert.match(missing.stderr, /video\/\*\.mp4/);
+  assert.doesNotMatch(missing.stderr, /node:internal/, 'no stack trace around the message');
+  assert.equal(missing.given, null);
+  const empty = restore();
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.equal(empty.given, null);
 });

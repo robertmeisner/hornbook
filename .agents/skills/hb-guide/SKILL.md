@@ -75,9 +75,9 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 
 ## This release
 
-- Release: `hornbook-0.12.737`.
-- Lock fingerprint: `529250c09de2a60d4213562a52a076a0b02bd1717fe65115958aabf8b711bf19`.
-- Builder version: `0.12.737`. `release.json` field `builder` holds the builder's fingerprint and revision.
+- Release: `hornbook-0.12.741`.
+- Lock fingerprint: `28c04cfbd4030d406c23cd9a322e4b1887ba740f6e54cdd36f479d19fceaf582`.
+- Builder version: `0.12.741`. `release.json` field `builder` holds the builder's fingerprint and revision.
 
 ### Components
 
@@ -90,16 +90,16 @@ At least once a week run `hb outdated` and check Hornbook builder and base updat
 - `read-guard`: plugin, version local-d7173ae875e2, enabled.
 - `shell-guard`: plugin, version local-017788d081cc, disabled.
 - `policy`: policy, version local-fa0a3789390d, enabled.
-- `backlog`: backlog, version local-fd0da83e8e3a, enabled.
-- `delivery`: plugin, version local-36037cf85be8, enabled.
-- `workflows`: workflows, version local-b85ca87480bc, enabled.
-- `authoring`: skills, version local-9c44f71e4944, enabled.
+- `backlog`: backlog, version local-325e33a198b1, enabled.
+- `delivery`: plugin, version local-b9858727e989, enabled.
+- `workflows`: workflows, version local-c6129944aa18, enabled.
+- `authoring`: skills, version local-e674bdc018c1, enabled.
 
 ### Workflows
 
 - `hornbook-adjudicate`: Weigh one task's open findings. A fresh agent proposes accepted, rejected or deferred for each, with a reason; the coordinator reads the proposal with hb run --check and confirms its sha256 with --digest. Start with --task <task id> [--subject <task|code>].
   Gates: `provenance`, `final-gate`. Run: `hb run hornbook-adjudicate`.
-- `hornbook-conflict`: Merge the integration branch into a claimed task branch that conflicts with it. Markdown and YAML are merged word by word first; a fresh agent resolves the rest, and another repairs its merge if a check fails. A merge that still fails is committed for hornbook-task to fix; a timeout or other problem commits nothing and goes to the coordinator. Start with --task <task id> --as <you>.
+- `hornbook-conflict`: Merge the integration branch into a claimed task branch that conflicts with it. Markdown, YAML, JavaScript and JSON files are merged word by word first; a fresh agent resolves the rest, and another repairs its merge if a check fails. A merge that still fails is committed for hornbook-task to fix; a timeout or other problem commits nothing and goes to the coordinator. Start with --task <task id> --as <you>.
   Gates: `provenance`, `check`, `final-gate`. Run: `hb run hornbook-conflict`.
 - `hornbook-groom`: Draft and review in rounds; adjudicate, then PO decides READY. Message is the task ID, e.g. "DH-3".
   Gates: `provenance`, `baseline-check`, `split-state`, `integrity`, `final-gate`. Run: `hb run hornbook-groom`.

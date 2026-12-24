@@ -1,7 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
-import http from 'node:http';
-import https from 'node:https';
 import path from 'node:path';
 
 // The protected route for a Claude review step (DH-2135). The dedicated key never enters the review's namespace: a helper in
@@ -68,6 +66,8 @@ const hop = new Set(['host', 'connection', 'keep-alive', 'proxy-authorization', 
 export async function startKeyHelper({ dir, key, upstream = UPSTREAM }) {
   if (!KEY_SHAPE.test(key ?? '')) throw new Error(`${KEY_VAR} is not a usable Anthropic API key`);
   if (helpers.has(dir)) throw new Error('a key helper already serves this protected run');
+  // Loaded here because nearly every command loads this file and only a protected review needs them.
+  const [{ default: http }, { default: https }] = await Promise.all([import('node:http'), import('node:https')]);
   const token = `sk-ant-hb-${randomBytes(24).toString('hex')}`;
   const want = Buffer.from(token);
   const target = new URL(upstream);

@@ -27,7 +27,7 @@ fs.writeFileSync(hook, `
   import fs from 'node:fs';
   export function load(url, context, next) {
     const result = next(url, context);
-    if (url.startsWith('file:')) fs.appendFileSync(${JSON.stringify(log)}, url + '\\n');
+    if (/^(?:file:|node:https?$)/.test(url)) fs.appendFileSync(${JSON.stringify(log)}, url + '\\n');
     return result;
   }
 `);
@@ -57,11 +57,13 @@ function trace(cwd, args) {
   fs.writeFileSync(log, '');
   const { stdout, stderr, status, error } = spawnSync(process.execPath, ['--import', 'data:text/javascript,' + preload, 'bin/hb.mjs', ...args], { windowsHide: true, cwd, encoding: 'utf8' });
   assert.ifError(error);
-  const modules = new Set(fs.readFileSync(log, 'utf8').trim().split('\n').map(url => path.relative(cwd, fileURLToPath(url)).split(path.sep).join('/')).filter(p => !p.startsWith('..')));
+  const urls = fs.readFileSync(log, 'utf8').trim().split('\n');
+  const web = [...new Set(urls.filter(url => url.startsWith('node:')))].sort();
+  const modules = new Set(urls.filter(url => !url.startsWith('node:')).map(url => path.relative(cwd, fileURLToPath(url)).split(path.sep).join('/')).filter(p => !p.startsWith('..')));
   assert.ok(modules.has('bin/hb.mjs'));
   const count = prefix => [...modules].filter(p => p.startsWith(prefix)).length;
   const ui = count('src/ui'), bench = count('src/bench');
-  return { stdout, stderr, status, modules, ui, bench };
+  return { stdout, stderr, status, modules, web, ui, bench };
 }
 
 test('the source task script keeps the frozen task help answer', () => {
@@ -86,13 +88,14 @@ test('forwarded task help and ordinary task commands stay light', () => {
   assert.ok(modules.size <= 150, `hb task list loaded ${modules.size} modules`);
 });
 
-test('everyday commands start without the dashboard, the health report and the benchmarks', () => {
+test('everyday commands start without the dashboard, the health report, the benchmarks and the web modules', () => {
   for (const args of [['brief'], ['run', 'hornbook-task'], ['lane', 'status']]) {
     const command = `hb ${args.join(' ')}`;
-    const { modules } = trace(root, [...args, '--project', TEST_TMP]);
+    const { modules, web } = trace(root, [...args, '--project', TEST_TMP]);
     console.log(`${command}: ${modules.size} modules`);
     assert.ok(modules.has('bin/hb-main.mjs'), command);
     assert.deepEqual(onUse(modules), [], command);
+    assert.deepEqual(web, [], `${command} loads Node's web modules`);
     assert.ok(modules.size <= 200, `${command} loaded ${modules.size} modules`);
   }
 });

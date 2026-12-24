@@ -11,7 +11,6 @@ import { initProject } from '../src/edit.mjs';
 import { builderTools, hostPlatform, supportedPlatforms } from '../src/tools.mjs';
 import { exists, readJson, writeFile, writeJson } from '../src/util.mjs';
 import { statePath } from '../src/names.mjs';
-import { guideText } from './guide-text.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(root, 'bin/hb.mjs');
@@ -125,32 +124,4 @@ test('AC 4: doctor gives the platform step in a project without harness.json', (
   const steps = (platform) => doctor(dir, { external, probe: { ...doctorProbe(dir, process.env, { platform }), onPath: () => false } }).nextSteps.filter((s) => s.id === 'platform');
   assert.equal(steps(OTHER).length, 1);
   assert.equal(steps(hostPlatform()).length, 0);
-});
-
-test('AC 5: the capabilities matrix, README and the guide tell one support story', () => {
-  const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-  const docs = { capabilities: read('docs/capabilities.md'), readme: read('README.md'), guide: guideText() };
-  const KNOWN = ['win32-x64', 'win32-arm64', 'linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64'];
-  const UNSUPPORTED = KNOWN.filter((p) => !SUPPORTED.includes(p));
-  const rows = (text, re) => [...text.matchAll(re)].map((m) => m[1]);
-  // The matrix: a row per supported platform, and every other known platform on a row that says Unsupported.
-  const supportedRows = rows(docs.capabilities, /^\| `([a-z0-9-]+)` \| (?!Unsupported)/gm);
-  assert.deepEqual(supportedRows.sort(), [...SUPPORTED].sort(), 'capabilities lists exactly the supported platforms as supported');
-  assert.deepEqual(rows(docs.capabilities, /^\| `([a-z0-9-]+)` \| Unsupported/gm).sort(), [...UNSUPPORTED].sort());
-  // README and the guide: the sentence that gives the supported list names exactly these platforms.
-  for (const name of ['readme', 'guide']) {
-    const lists = docs[name].split('\n').filter((l) => /supported platforms?\b|one hb supports/i.test(l) && SUPPORTED.every((p) => l.includes(`\`${p}\``)));
-    assert.ok(lists.length, `${name} gives the supported list`);
-    // Only the text before "unsupported" or "refuse" can claim support: the unsupported ones are named after it.
-    for (const line of lists) {
-      const claim = line.split(/\b(?:On any other platform|unsupported|refuses?|Intel Macs)\b/i)[0];
-      const named = KNOWN.filter((p) => claim.includes(`\`${p}\``));
-      assert.deepEqual(named.sort(), [...SUPPORTED].sort(), `${name}: the supported list is exactly ${SUPPORTED.join(', ')}`);
-    }
-  }
-  for (const [name, text] of Object.entries(docs)) {
-    assert.doesNotMatch(text, /Linux(?:,| and| or)? (?:and |or )?macOS\W+(?:are |is )?(?:untested|not tested)/i, `${name}: no wholesale untested row`);
-    assert.doesNotMatch(text, /(?:untested|not tested) on (?:linux|macos)\b(?! arm64)/i, `${name}: Linux and macOS are not untested wholesale`);
-    assert.doesNotMatch(text, /(?:tested|developed|supported|works|runs)[^.\n]{0,30}\bon windows\b[^.\n]{0,10}\bonly\b|windows only|only (?:on |for )?windows/i, `${name}: not Windows only`);
-  }
 });

@@ -82,7 +82,7 @@ import { git as routeGit } from '../components/backlog/lib/ledger.mjs';
 import { guardWorkflowWrite, hasFixedRoute, NO_FIXED_ROUTE, remoteRoles, resolveWorkflowRoute, splitRoutingRefusal, workflowConfig } from '../components/backlog/lib/remotes.mjs';
 import { HELP } from '../src/help-text.mjs';
 import { guardProject, withLocalGit } from './hb-gates.mjs';
-import { guardStagedGitContext, guardStagedWorkflow, inStateScripts, localOrientationGate } from './hb-project.mjs';
+import { guardStagedGitContext, guardStagedWorkflow, inStateScripts, localOrientationGate, noTaskScript } from './hb-project.mjs';
 
 export async function beforeProject(cmd, args, opts) {
   // One hb run command, its orientation gate included, asks git once for each committed release-state read it repeats;
@@ -335,9 +335,10 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
   // snapshot is verified before its code is loaded, so what parses is the code the release names.
   async function hostParser(snapshot, release) {
     try {
-      const build = await import(pathToFileURL(path.join(snapshot, 'src/build.mjs')).href);
       const models = await import(pathToFileURL(path.join(snapshot, 'src/models.mjs')).href);
-      return { checkGateRules: build.checkGateRules, checkSessionRules: build.checkSessionRules, parseNodes: models.parseNodes };
+      // A copy kept by an older hb has the rules only in its builder, which brings nearly the whole copy with it.
+      const rules = models.checkGateRules ? models : await import(pathToFileURL(path.join(snapshot, 'src/build.mjs')).href);
+      return { checkGateRules: rules.checkGateRules, checkSessionRules: rules.checkSessionRules, parseNodes: models.parseNodes };
     } catch (e) {
       throw new Error(`host ${snapshot} cannot read the rendered workflows of release ${release} (${e.message}); restore the recorded host snapshot with hb host import`);
     }
@@ -628,7 +629,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       let route = null, routeWarning = null;
       try { const config = workflowConfig(project, routeGit); route = config.alias === 'origin' ? null : resolveWorkflowRoute(project, config, routeGit); }
       catch (e) { routeWarning = `warn: ${e.message}; fix the remote or workflowRemote before hb apply`; route = false; }
-      const own = initNextSteps({ manifest: result.manifest, route, manifestFile: manifestName(project) });
+      const own = initNextSteps({ manifest: result.manifest, checks: result.checks, route, manifestFile: manifestName(project) });
       show({ ...result, nextSteps: [...items, ...own], nextStepsNote: note });
       if (routeWarning) toStderr(routeWarning);
       const printStep = (i) => toStderr(`next: ${i.step}`);
@@ -1155,7 +1156,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         return;
       }
       if (opts['release-custody']) throw new Error('--release-custody goes with --handoff <run-id>');
-      // Clearing a credits hold writes only the project state folder, so it needs neither an active release nor Archon.
+      // Clearing a stored hold writes only the project state folder, so it needs neither an active release nor Archon.
       if (given('clear-route-hold')) {
         if (args.length || ['detach', 'check', 'wait', 'digest', 'subject', 'head', 'task', 'branch', 'no-worktree', 'reconcile', 'reverify', 'close', 'recover-launch', 'preflight', 'resume', 'adopt', 'retire', 'park', 'reason', 'cancel', 'require-step-boundary'].some(given)) {
           throw new Error('--clear-route-hold takes only a provider route and --as host:name');
@@ -1163,7 +1164,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
         if (!actor) throw new Error('--clear-route-hold <route> needs --as host:name: the actor clearing the hold');
         const route = String(opts['clear-route-hold']);
         if (!/^[^/\s]+\/\S+$/.test(route)) throw new Error(`--clear-route-hold needs a provider route such as claude/claude-sonnet-5-5, not ${JSON.stringify(route)}`);
-        console.log(clearHold(project, route) ? `cleared ${route}` : `nothing was held on ${route}`);
+        console.log(clearHold(project, route) ? `cleared ${route}` : `nothing was held on ${route} in the stored holds; a paused run, or a run that failed on a limit in the last five minutes, can still hold it`);
         return;
       }
       const requireStepBoundary = opts['require-step-boundary'];
@@ -1550,7 +1551,7 @@ export async function dispatch({ cmd, args, opts, project, namedProjects, invoca
       };
       if (noHarnessProject(project)) return console.log(NO_HARNESS_TEXT);
       const script = statePath(project, 'bin/task.mjs');
-      if (!exists(script)) throw new Error(`this project has no backlog component; add it to ${manifestName(project)} and activate`);
+      if (!exists(script)) throw new Error(noTaskScript(project));
       const res = spawnSync(process.execPath, [script, 'start', ...(opts.as ? ['--as', opts.as] : []), ...(opts['no-fetch'] ? ['--no-fetch'] : []), ...(opts.json ? ['--json'] : [])],
         { cwd: project, encoding: 'utf8', env: { ...process.env, HB_PROJECT: project }, ...startEnv({ ...process.env, HB_PROJECT: project }), windowsHide: true });
       const legacyHelp = fs.readFileSync(script, 'utf8').match(/const HELP = `(usage: task\.mjs <command> \[args\][^`]*?)`;/)?.[1];

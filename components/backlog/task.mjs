@@ -34,6 +34,8 @@ export { handedOverRoleValue, ownershipOverlap } from './commands/editing.mjs';
 // The review records workflow runs write: a private e-mail address in their text is masked, not refused (DH-2187).
 export const MASKED_TYPES = new Set(['draft', 'grill', 'review', 'recheck', 'adjudication', 'run', 'verify']);
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
+// Says that this script can be loaded at once and answers hb's reads in hb's own process (src/task-reads.mjs, DH-2829).
+export const IN_PROCESS_READS = 1;
 
 // The state of the call in progress, set by runSync() or run() and null between calls:
 // { project, env, cwd, stdout: [text], stderr: [text], writers: { stdout, stderr, notice }, status, store, cmd }.
@@ -174,6 +176,8 @@ function built(commit, keep = keepsModel()) {
 // Its other reads (true) share the model alone, so a task's page is derived when it is asked for.
 const KEPT_READS = new Set(['list', 'report', 'show', 'status', 'findings', 'history', 'optimise list', 'decision list', 'decision show', 'who', 'verify', 'brief', 'start', 'goals show']);
 let kept = null;
+// Lets the kept model go, for a process that lives on after its reads.
+export function dropModel() { kept = null; batchCommit = null; }
 const keepsModel = () => !!call.keepModel && (KEPT_READS.has(call.cmd) || KEPT_READS.has(`${call.cmd} ${call.sub}`));
 function keptModel(commit) {
   if (!keepsModel() || kept?.commit !== commit || kept.project !== call.project || kept.route !== (call.route.key ?? null)) return null;
@@ -438,13 +442,20 @@ export function write(opts, actor, prepare, saved, fetched) {
   if (sync.state === 'behind') {
     const head = git(path.join(call.project, 'backlog'), ['rev-parse', 'HEAD']).out.slice(0, 12);
     out('stderr', `${sync.conflicts.length
-      ? `note: backlog/ stays at ${head} because unsaved edits also changed on the ledger: ${sync.conflicts.join(', ')}. To update: ${sync.conflicts.map((file) => RECOVERY(file, call.route)).join('; ')}`
+      ? `note: backlog/ stays at ${head} because unsaved edits also changed on the ledger: ${sync.conflicts.join(', ')}. To update: ${sync.conflicts.map(updateStep).join('; ')}`
       : `note: backlog/ stays at ${head} because it cannot fast-forward to the ledger tip`}\n`);
   }
   res.checkout = sync.state;
   res.after = last?.after ?? null;
   res.viewed = last?.viewed ?? new Set();
   return res;
+}
+
+// How an unsaved edit that also changed on the ledger is brought up to date: saving a task joins the two (DH-2679).
+function updateStep(file) {
+  let id;
+  try { if (file.startsWith('tasks/')) id = parseTask(fs.readFileSync(path.join(call.project, 'backlog', file), 'utf8')).meta.id; } catch { /* deleted or unreadable: the steps by hand */ }
+  return id ? `hb task save ${id} --as <who made the edit>, which joins the edit with the ledger` : RECOVERY(file, call.route);
 }
 
 // Refuses a write that adds a private e-mail address to the backlog (DH-2187), naming where it is but never the address.
@@ -602,14 +613,14 @@ export const mismatchText = (m) => `${m.task} ${m.field} is ${m.actual}; configu
 
 // A new IDEA task with the next id and ordinal: { id, change: [file, content] }. Its four roles are the project's role
 // defaults, as `new` gives them, because hb pump acts only on a task whose coordinator or PO is its actor.
-export function newIdea(model, { title, description = '', labels = [], ordinal, sourceTask }) {
+export function newIdea(model, { title, description = '', labels = [], ordinal, sourceTask, source }) {
   const prefix = model.config.task_prefix ?? 'TASK';
   const ids = [...model.tasks.keys()].map((id) => Number(id.split('-').pop())).filter(Number.isFinite);
   const id = `${prefix}-${Math.max(0, ...ids) + 1}`;
   const ordinals = [...model.tasks.values()].map((t) => t.meta.ordinal).filter(Number.isFinite);
   const { po = '', owner = '', coordinator = '', implementer = '' } = model.defaults;
   const meta = { id, title, status: 'IDEA', created_date: new Date().toISOString().slice(0, 16).replace('T', ' '), labels, dependencies: [],
-    ordinal: ordinal ? Number(ordinal) : Math.max(0, ...ordinals) + 1, po, owner, coordinator, implementer, ...creationBranches(model, sourceTask), environment: '', paths: [], permissions: '' };
+    ordinal: ordinal ? Number(ordinal) : Math.max(0, ...ordinals) + 1, po, owner, coordinator, implementer, ...creationBranches(model, sourceTask), environment: '', paths: [], permissions: '', source };
   return { id, change: [`tasks/${taskFileName(id, title)}`, renderTask(meta, { description, acceptance: [], dod: [] })] };
 }
 
@@ -732,10 +743,12 @@ export function stepView(model, id, actor) {
   const gate = (into) => d.gates.find((g) => g.into === into);
   const verify = verifyOf(valid);
   const integration = liveBranch(model.hb, t.meta.integration) || 'main';
-  // The other VERIFY tasks one lane can land with this one: same target, and the actor is coordinator or PO of each, as hb lane land requires.
-  const peers = d.stage === 'VERIFY' && lead
+  // The other VERIFY tasks one lane can land with this one: same target, and the actor is coordinator or PO of each, as hb
+  // lane land requires; none that waits for its clone's missing history, which has landed already (DH-2740).
+  const landable = (x) => x.stage === 'VERIFY' && !x.historyFetch;
+  const peers = landable(d) && lead
     ? openTasks(model).filter((o) => o.id !== id && !model.children.has(o.id) && (liveBranch(model.hb, o.meta.integration) || 'main') === integration
-      && (coordinatorFor(model, o, actor.id) || roleFor(model, o, 'po', actor.id)) && model.derived(o.id).stage === 'VERIFY').map((o) => o.id) : [];
+      && (coordinatorFor(model, o, actor.id) || roleFor(model, o, 'po', actor.id)) && landable(model.derived(o.id))).map((o) => o.id) : [];
   let nextReady = null;
   const pausedRunIds = ['IDEA', 'REFINING'].includes(d.stage) ? pausedRunsOf(model).get(id) ?? [] : [];
   if (d.stage === 'DONE') try { nextReady = proposeSet(model, null, 1, parallelSettings(model.hb)).tasks[0]?.id ?? null; } catch { /* the proposal is advice only */ }
@@ -747,9 +760,10 @@ export function stepView(model, id, actor) {
     waits: gate('IMPLEMENTING')?.reasons.find((r) => r.startsWith('dependency')) ?? null, openTask: d.open.task.length > 0, advice: d.advice?.length ?? 0, openCode: d.open.code.length > 0,
     onlyPo: gate('READY')?.reasons.length === 1 && gate('READY').reasons[0] === 'no PO approval for the current version',
     goalFit: hasGoalFit(model, id), reviewNeed: gate('VERIFY')?.reasons[0] ?? null, batchBaseline: d.batchBaseline, taskHead: d.inputs.taskBranch ?? null, admission: admissionSetting(model).value, integration, route: model.route, version: d.version,
-    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, nextReady, pausedRuns: pausedRunIds, file: t.file ? `backlog/${t.file}` : null,
+    verify: verify?.file ?? null, integrated: verify?.integrated ?? null, afterLanding: acceptanceWait(model, id, valid), peers, nextReady, pausedRuns: pausedRunIds, groomHold: d.groomHold, startHold: d.startHold, historyFetch: d.historyFetch, file: t.file ? `backlog/${t.file}` : null,
     continuation: ['IMPLEMENTING', 'REVIEW'].includes(d.stage) && d.claim
-      ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation') }) : null,
+      ? stoppedContinuation(call.project, { id, version: t.version, claim: d.claim, decisions: valid.filter((r) => r.type === 'interpretation'),
+        stage: d.stage, taskHead: d.inputs.taskBranch }) : null,
   };
 }
 
@@ -947,7 +961,7 @@ const HELP = `usage: task.mjs <command> [args]
   docs refresh [--commit ref]          refresh the browser documents
   init [--prefix DH] [--initial-prefix DH] [--adopt]
                                        create or adopt the ledger and the backlog/ checkout; --prefix sets it while the ledger holds no task, --initial-prefix only when creating
-  new --batch FILE --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?, priority?, scope?, excluded?, plan?, acceptance?, dod?, environment?, permissions?, paths?} (priority: high, medium or low; acceptance, dod and paths: arrays of one-line strings)
+  new --batch FILE [--po A] [--owner A] [--coordinator A] [--implementer A] --as ACTOR --json    create tasks in one ledger write from a JSON array of {title, description?, priority?, scope?, excluded?, plan?, acceptance?, dod?, environment?, permissions?, paths?, dependencies?} (priority: high, medium or low; acceptance, dod, paths and dependencies: arrays of one-line strings; dependencies: ids of tasks the backlog has), its roles set for every card by flags or project defaults
   new <title> [--source-task ID] [--priority high|medium|low] [--po A] [--owner A] [--coordinator A] [--implementer A] | save <id>
                                        add a task, its roles set by flags or project defaults; commit your edit of backlog/tasks/<file>;
                                        Open Questions and Implementation Notes are edited and saved without a new task version
@@ -1311,11 +1325,12 @@ const main = () => { try { return pathToFileURL(fs.realpathSync(process.argv[1])
 if (main()) {
   // A reader that closes early (hb task list | head) ends the script quietly, not with a stack trace.
   process.stdout.on('error', (e) => { if (e.code === 'EPIPE') process.exit(0); throw e; });
-  const res = await run(process.argv.slice(2), {
+  // No top-level await, which would keep hb from loading this file at once. A command that never settles exits 1.
+  process.exitCode = 1;
+  run(process.argv.slice(2), {
     project: process.env.HB_PROJECT ?? path.resolve(HERE, '../..'), env: process.env, cwd: process.cwd(),
     stdout: (s) => process.stdout.write(s), stderr: (s) => process.stderr.write(s),
     // On Windows process.stderr can hold a text back until the work ends; this line is of use only before that.
     notice: (s) => { try { fs.writeSync(2, s); } catch { process.stderr.write(s); } },
-  });
-  process.exitCode = res.status;
+  }).then((res) => { process.exitCode = res.status; });
 }

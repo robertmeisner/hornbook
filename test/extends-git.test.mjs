@@ -200,6 +200,18 @@ test('a caret range is not a version: no stable release matches', async () => {
   await assert.rejects(lockProject(project(ref(base, '^1.2'))), /no stable release matches \^1\.2/);
 });
 
+test('a version that is gone is refused with the newest one there is', async () => {
+  for (const gone of ['1.1.0', '2']) {
+    await assert.rejects(lockProject(project(ref(base, gone))), (err) => {
+      assert.ok(err.message.includes(`no stable release matches ${gone}`), err.message);
+      assert.match(err.message, /newest stable version there is 1\.3\.0/);
+      return true;
+    });
+  }
+  const untagged = remote('no-stable', [{ files: baseFiles('rc'), tag: 'v2.0.0-rc.1' }]);
+  await assert.rejects(lockProject(project(ref(untagged, '2'))), /no stable release matches 2$/);
+});
+
 test('a credential-bearing URL is refused, and no token reaches the lock or the output', () => {
   const token = 'NOTASECRET-7f3a';
   const dir = project(`git:https://user:${token}@example.invalid/repo@1.2`);

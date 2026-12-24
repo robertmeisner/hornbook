@@ -161,6 +161,67 @@ export function parseNodes(text) {
   return { lines, nodes, owner };
 }
 
+// The gate and session rules live here, not in build.mjs: the program that hands a command to the kept copy loads them
+// from that copy, and this file brings only a few others with it (DH-2833).
+
+// A skipped ancestor would let a run complete without its gate executing.
+export function checkGateRules(name, yaml) {
+  // Archon injects single-quoted values, so a quoted reference compares against literal quotes.
+  const quoted = yaml.split('\n').find((l) => /"\$[\w-]+\.output/.test(l) && !/^\s+when:/.test(l));
+  if (quoted) throw new Error(`${name}: assign node output to a variable before quoting it: ${quoted.trim()}`);
+  const nodes = new Map();
+  let cur;
+  for (const line of yaml.split('\n')) {
+    const id = line.match(/^\s+- id: ([\w-]+)/);
+    if (id) nodes.set(id[1], (cur = { deps: [], when: false, gate: false, allDone: false }));
+    if (!cur) continue;
+    const deps = line.match(/^\s+depends_on: \[(.*)\]/);
+    if (deps) cur.deps = deps[1].split(',').map((s) => s.trim()).filter(Boolean);
+    if (/^\s+when:/.test(line)) cur.when = true;
+    if (/# hb:gate/.test(line)) cur.gate = true;
+    if (/trigger_rule: all_done/.test(line)) cur.allDone = true;
+  }
+  const ancestors = (id, seen = new Set()) => {
+    for (const d of nodes.get(id)?.deps ?? []) if (!seen.has(d)) { seen.add(d); ancestors(d, seen); }
+    return seen;
+  };
+  const gates = [...nodes].filter(([, n]) => n.gate);
+  if (!gates.length) throw new Error(`${name}: workflow has no # hb:gate node`);
+  for (const [id, n] of gates) {
+    if (n.when) throw new Error(`${name}: gate ${id} must not use when:`);
+    const conditional = [...ancestors(id)].filter((a) => nodes.get(a)?.when);
+    if (conditional.length && !n.allDone) throw new Error(`${name}: gate ${id} has conditional ancestors ${conditional} without trigger_rule: all_done`);
+  }
+  return gates.map(([id]) => id);
+}
+
+export const RESUME = /^\{ *resume: *([\w-]+) *\}$/;
+export const keyValue = (lines, node, key) => {
+  const k = node.keys.find((x) => x.name === key && !x.claudeOnly);
+  return k && lines[k.line].slice(lines[k.line].indexOf(':') + 1).trim();
+};
+
+// Every prompt node says how its session starts, and a read-only judge never inherits an author's session:
+// it starts fresh or continues its own previous round. Returns { node: 'fresh' | { resume } } for the release record.
+export function checkSessionRules(name, yaml) {
+  const { lines, nodes } = parseNodes(yaml);
+  const sessions = {};
+  for (const n of nodes) {
+    const value = keyValue(lines, n, 'context');
+    if (value === undefined) {
+      if (n.ai && !n.loop) throw new Error(`${name}: ${n.id}: a prompt node must declare context`);
+      continue;
+    }
+    const src = value.match(RESUME)?.[1];
+    if (value !== 'fresh' && !src) throw new Error(`${name}: ${n.id}: context must be fresh or { resume: <node> }`);
+    sessions[n.id] = src ? { resume: src } : 'fresh';
+    const round = n.id.match(/^(.+)-r(\d+)$/);
+    const ownPrevious = round && Number(round[2]) > 1 && src === `${round[1]}-r${round[2] - 1}`;
+    if (keyValue(lines, n, 'mutates_checkout') === 'false' && src && !ownPrevious) throw new Error(`${name}: ${n.id}: a read-only node must be fresh or resume its own previous round`);
+  }
+  return sessions;
+}
+
 // Inline or block plugin lists in installed workflows. The owning key bounds the list, so prompt text cannot add entries.
 export function nodePlugins({ lines, owner }, node) {
   const at = node.keys.findIndex((key) => key.name === 'plugins' && !key.claudeOnly);
